@@ -122,6 +122,19 @@ test("only client demo comparisons stay frozen after the freshness window", (t) 
   );
 });
 
+test("a server-provided demo time survives hydration and product changes", () => {
+  const timestamp = "2025-03-01T12:00:00.000Z";
+  const client = createDemoSearch(Date.parse(timestamp));
+  for (const [pin, query] of [
+    ["560001", "milk"],
+    ["400001", "eggs"],
+  ]) {
+    const offer = client({ pin, query }).groups[0]?.offers[0];
+    assert.equal(offer?.observedAt, timestamp);
+    assert.equal(offer.fresh, true);
+  }
+});
+
 test("rejects malformed client requests with the exported error class", () => {
   const input = { pin: "560001", query: "milk" };
   for (const bad of [

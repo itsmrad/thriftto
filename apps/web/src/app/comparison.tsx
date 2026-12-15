@@ -4,7 +4,6 @@ import {
   createDemoSearch,
   DEMO_AREAS,
   InvalidSearchError,
-  type SearchResult,
 } from "@swiftto/comparison/demo";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
@@ -24,10 +23,13 @@ function title(name: string) {
     : name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-export default function Comparison({ initial }: { initial: SearchResult }) {
-  const [query, setQuery] = useState(initial.query);
-  const [result, setResult] = useState(initial);
-  const [selected, setSelected] = useState(initial.groups[0]?.sku);
+export default function Comparison({ demoTime }: { demoTime: number }) {
+  const [search] = useState(() => createDemoSearch(demoTime));
+  const [result, setResult] = useState(() =>
+    search({ pin: "560001", query: "milk" }),
+  );
+  const [query, setQuery] = useState(result.query);
+  const [selected, setSelected] = useState(result.groups[0]?.sku);
   const [error, setError] = useState("");
   const [discover, setDiscover] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
@@ -85,7 +87,7 @@ export default function Comparison({ initial }: { initial: SearchResult }) {
 
   function refresh(value: string, pin: string) {
     try {
-      const next = createDemoSearch()({ query: value, pin });
+      const next = search({ query: value, pin });
       setResult(next);
       setSelected(
         next.groups.find((item) => item.sku === selected)?.sku ??
