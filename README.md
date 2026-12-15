@@ -1,9 +1,8 @@
 # Swift To
 
-Compare quick-commerce item prices by Indian PIN code through a local HTTP
-API or an MCP client. Both use the same read-only search engine. There are
-**no live provider connections**. The Expo and React apps intentionally
-render nothing.
+Compare quick-commerce item prices by Indian PIN code. The shopping demo,
+local HTTP API and MCP tool use the same read-only search engine. There
+are **no live provider connections**.
 
 ## Setup
 
@@ -16,7 +15,24 @@ corepack pnpm install --frozen-lockfile
 corepack pnpm check
 ```
 
-## Try the demo
+## Try the shopping demo
+
+```sh
+corepack pnpm --filter @swiftto/web dev
+```
+
+Open [the web app](http://127.0.0.1:5173). For iOS or Android, run
+`corepack pnpm --filter @swiftto/mobile dev` and open the Expo session
+on a compatible device or simulator.
+
+Both apps use fictional observations for Bengaluru `560001`, Mumbai
+`400001` and Hyderabad `500001`. Try milk, eggs, atta, rice, bread, cooking
+oil or paneer. Saved products stay local to the browser or device. The
+apps use `@swiftto/comparison/demo` and do not need a running API or a local
+catalog. Demo time is fixed at the start of the client session so sample
+offers do not expire. HTTP and MCP use the actual clock.
+
+## Try the HTTP and MCP demo
 
 After setup, start the loopback-only API:
 
@@ -52,7 +68,7 @@ Recognized quantities such as `500ml` or `1.5 L` must appear in the pack
 itself. Units are not converted. For example, `milk 500ml` selects only
 the smaller demo pack.
 
-Choose one data source when starting the server:
+Choose one data source when starting the HTTP or MCP server:
 
 - `SWIFTTO_DEMO=1` generates fictional observations for Bengaluru `560001`.
   Search for `milk` to compare Sample Dairy Milk in separate 500 ml and 1 L
@@ -136,14 +152,15 @@ pnpm --filter @swiftto/mcp dev
 
 - `apps/mobile`: open the Metro session on an iOS or Android device or simulator.
   The build exports JavaScript bundles, not signed native binaries.
-- `apps/web`: open the local URL printed by Vite.
+- `apps/web`: Next.js serves the demo at `http://127.0.0.1:5173`.
 - `apps/api`: listens on `127.0.0.1:3000` by default.
 - `apps/mcp`: waits for protocol messages on stdin. For a client, build first
   and launch `node apps/mcp/dist/index.js` from this directory.
 
-`pnpm check` runs Biome, workspace builds, strict TypeScript checks and all
-workspace tests. Run `pnpm lint`, `pnpm typecheck`, `pnpm build` or `pnpm test`
+`pnpm check` runs Biome, workspace builds, strict TypeScript checks (including
+the test files) and all workspace tests. Run `pnpm lint`, `pnpm typecheck`,
+`pnpm build` or `pnpm test`
 individually. Use `pnpm format` to apply formatting.
 
-The API and MCP development commands build `packages/comparison` before
+All development commands build `packages/comparison` before
 starting. Run `pnpm build:comparison` to rebuild just the shared package.

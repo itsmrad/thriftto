@@ -4,3 +4,4 @@ packages:
 
 overrides:
   "@expo/fingerprint>minimatch@10": 11.0.13
+  "css-select@5>css-what@6": 8.1.0

@@ -9,8 +9,8 @@
   "scripts": {
     "dev": "corepack pnpm --filter @swiftto/api... run build && node dist/index.js",
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.ts"
   },
   "dependencies": {
     "@swiftto/comparison": "workspace:*"

@@ -80,6 +80,7 @@ test("demo is explicit, PIN-scoped, and uses all query tokens, not substrings", 
   assert.equal(result.mode, "demo");
   assert.equal(result.query, "MiLk 500ml toned");
   assert.equal(result.groups.length, 1);
+  assert.ok(result.groups[0]);
   assert.equal(
     new Set(result.groups[0].offers.map((offer) => offer.provider)).size,
     6,
@@ -121,6 +122,7 @@ test("only exact products and eligible stores compete; ties are preserved", () =
   assert.equal(result.fees, "unknown");
   assert.equal(result.comparison, "item-price-only");
   assert.equal(result.groups.length, 4);
+  assert.ok(result.groups[0]);
   assert.equal(result.groups[0].lowestPricePaise, 3050);
   assert.deepEqual(
     result.groups[0].offers.map((offer) => offer.lowest),
@@ -137,10 +139,12 @@ test("newest stock wins regardless of file order; stale and unavailable never wi
     row({ provider: "zepto", observedAt: ago(16), pricePaise: 50 }),
   );
   const group = search(input).groups[0];
+  assert.ok(group);
   assert.equal(group.lowestPricePaise, null);
   assert.ok(group.offers.every((offer) => !offer.lowest));
+  assert.ok(group.offers[0]);
   assert.equal(group.offers[0].available, false);
-  assert.equal(group.offers[1].fresh, false);
+  assert.equal(group.offers[1]?.fresh, false);
   assert.deepEqual(
     group.offers[0].history.map((point) => point.pricePaise),
     [3050, 200, 100],
@@ -150,16 +154,16 @@ test("newest stock wins regardless of file order; stale and unavailable never wi
 test("freshness is rechecked on every search", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now });
   const search = load(row({ observedAt: ago(15) }));
-  assert.equal(search(input).groups[0].lowestPricePaise, 3050);
+  assert.equal(search(input).groups[0]?.lowestPricePaise, 3050);
   t.mock.timers.tick(1);
-  assert.equal(search(input).groups[0].lowestPricePaise, null);
+  assert.equal(search(input).groups[0]?.lowestPricePaise, null);
 });
 
 test("bounds products, stores and history after ranking", () => {
   const search = load(
     ...Array.from({ length: 12 }, (_, i) => row({ storeId: `other-${i}` })),
     ...Array.from({ length: 6 }, (_, i) =>
-      row({ observedAt: ago(i + 1), pricePaise: 1000 }),
+      row({ observedAt: ago(6 - i), pricePaise: 1005 - i }),
     ),
     ...Array.from({ length: 10 }, (_, i) => row({ sku: `other-${i}` })),
   );
@@ -167,8 +171,15 @@ test("bounds products, stores and history after ranking", () => {
   assert.equal(result.groups.length, 10);
   assert.equal(result.truncated, true);
   const group = result.groups[0];
+  assert.ok(group);
   assert.equal(group.truncated, true);
   assert.equal(group.offers.length, 12);
-  assert.equal(group.offers[0].pricePaise, 1000);
-  assert.equal(group.offers[0].history.length, 5);
+  const best = group.offers[0];
+  assert.ok(best);
+  assert.equal(best.pricePaise, 1000);
+  assert.equal(best.history.length, 5);
+  assert.deepEqual(
+    best.history.map((point) => point.pricePaise),
+    [1000, 1001, 1002, 1003, 1004],
+  );
 });
