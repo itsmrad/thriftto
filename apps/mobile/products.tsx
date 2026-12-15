@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { Provider, SearchResult } from "@thriftto/comparison/demo";
+import type { SearchResult } from "@thriftto/comparison";
 import { useEffect, useState } from "react";
 import {
   Image,
@@ -13,6 +13,7 @@ import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { Button, palette as c, Icon, Reveal, serif } from "./ui";
 
 export type Group = SearchResult["groups"][number];
+export type Provider = Group["offers"][number]["provider"];
 export const stores: Record<Provider, string> = {
   blinkit: "Blinkit",
   zepto: "Zepto",
@@ -20,6 +21,7 @@ export const stores: Record<Provider, string> = {
   bigbasket: "BigBasket",
   "amazon-now": "Amazon Now",
   "flipkart-minutes": "Flipkart Minutes",
+  jiomart: "JioMart",
 };
 
 const groceries = [
@@ -101,7 +103,7 @@ export function Discovery({
         return (
           <View key={String(isSaved)} style={s.matches}>
             <Text accessibilityRole="header" style={s.heading}>
-              {isSaved ? "Saved groceries" : "Explore demo groceries"}
+              {isSaved ? "Saved groceries" : "Explore groceries"}
             </Text>
             {items.map(({ name, image }) => (
               <Button

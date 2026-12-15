@@ -1,7 +1,6 @@
-import type { Provider } from "@thriftto/comparison/demo";
 import { useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { type Group, price, stores } from "./products";
+import { type Group, type Provider, price, stores } from "./products";
 import { Button, palette as c, Icon, Reveal } from "./ui";
 
 type Offer = Group["offers"][number];
@@ -12,6 +11,7 @@ const marks: Record<Provider, [string, string, string]> = {
   bigbasket: ["bb", "#AFD974", "#18250A"],
   "amazon-now": ["a", "#344867", "#FFCF88"],
   "flipkart-minutes": ["F", "#3357B1", "#FFE688"],
+  jiomart: ["J", "#0A2885", "#FFFFFF"],
 };
 
 const timestamp = new Intl.DateTimeFormat("en-IN", {

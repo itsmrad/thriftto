@@ -1,3 +1,4 @@
+import type { PriceSearchResult } from "@thriftto/comparison";
 import {
   createDemoSearch,
   DEMO_AREAS,
@@ -36,11 +37,20 @@ import {
 import { demoArea, detectPin, indianPin } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
-import { Discovery, Product, useFavorites } from "./products";
+import {
+  COVERAGE,
+  type LiveArea,
+  liveArea,
+  livePrices,
+  pricesEndpoint,
+} from "./prices";
+import { Discovery, Product, stores, useFavorites } from "./products";
 import Shop from "./Shop";
 import { Button, palette as c, Icon, Mark, useReducedMotion } from "./ui";
 
-type Area = (typeof DEMO_AREAS)[number];
+type Area = (typeof DEMO_AREAS)[number] | LiveArea;
+type Result = SearchResult | PriceSearchResult | string;
+const live = pricesEndpoint();
 let demo: ReturnType<typeof createDemoSearch> | undefined;
 
 function search(area: Area, query: string): SearchResult | string {
@@ -99,7 +109,7 @@ function SearchBar({
       <TextInput
         ref={input}
         value={value}
-        accessibilityLabel="Search demo groceries"
+        accessibilityLabel="Search groceries"
         onChangeText={change}
         onFocus={() => {
           setFocused(true);
@@ -191,18 +201,18 @@ function Locations({
       stop();
       if ("error" in result) return setMessage(result.error);
       setPin(result.pin);
-      const match = demoArea(result.pin);
+      const match = live ? liveArea(result.pin) : demoArea(result.pin);
       setMessage(
         typeof match === "string"
           ? match
-          : `Suggested PIN: ${result.pin} · ${match.city}. Check it, then tap Use PIN to confirm.`,
+          : `Suggested PIN: ${result.pin}${live ? "" : ` · ${match.city}`}. Check it, then tap Use PIN to confirm.`,
       );
     });
   }
 
   function confirmPin() {
     stop();
-    const match = demoArea(pin);
+    const match = live ? liveArea(pin) : demoArea(pin);
     if (typeof match !== "string") return select(match);
     setMessage(match);
     if (!indianPin.test(pin.trim())) input.current?.focus();
@@ -241,7 +251,7 @@ function Locations({
           >
             <View style={s.header}>
               <Text accessibilityRole="header" style={s.heading}>
-                Choose a demo area
+                {live ? "Choose your PIN" : "Choose a demo area"}
               </Text>
               <Button accessibilityLabel="Close area picker" onPress={dismiss}>
                 <Icon name="close" />
@@ -295,8 +305,8 @@ function Locations({
                 {message}
               </Text>
             )}
-            <Text style={s.demo}>Demo areas</Text>
-            {DEMO_AREAS.map((option) => (
+            {!live && <Text style={s.demo}>Demo areas</Text>}
+            {(live ? [] : DEMO_AREAS).map((option) => (
               <Button
                 key={option.pin}
                 accessibilityState={{ selected: option.pin === area.pin }}
@@ -326,10 +336,16 @@ function Locations({
 }
 
 function Compare() {
-  const [area, setArea] = useState<Area>(DEMO_AREAS[0]);
+  const [area, setArea] = useState<Area>(
+    live ? { pin: "560001", city: "Deliver to" } : DEMO_AREAS[0],
+  );
   const [draft, setDraft] = useState("milk");
   const [query, setQuery] = useState("milk");
-  const [result, setResult] = useState(() => search(area, query));
+  const [result, setResult] = useState<Result | undefined>(() =>
+    live ? undefined : search(area, query),
+  );
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
   const [sku, setSku] = useState<string>();
   const [picker, setPicker] = useState(false);
   const [browsing, setBrowsing] = useState(false);
@@ -337,10 +353,28 @@ function Compare() {
   const reduced = useReducedMotion();
   const favorites = useFavorites();
   const scroll = useRef<ScrollViewInstance>(null);
-  const group =
-    typeof result !== "string"
-      ? (result.groups.find((entry) => entry.sku === sku) ?? result.groups[0])
-      : undefined;
+  const data = typeof result === "object" ? result : undefined;
+  const group = data
+    ? (data.groups.find((entry) => entry.sku === sku) ?? data.groups[0])
+    : undefined;
+  const showing = !browsing && draft === query;
+
+  function cancel() {
+    request.current?.abort();
+    request.current = null;
+  }
+
+  function show(next: Result, location: Area) {
+    setResult(next);
+    scroll.current?.scrollTo({ y: 0, animated: !reduced });
+    AccessibilityInfo.announceForAccessibility(
+      typeof next === "string"
+        ? next
+        : next.groups.length
+          ? `${next.groups.length} matching packs in ${live ? `PIN ${location.pin}` : location.city}`
+          : `No live prices yet at PIN ${location.pin}`,
+    );
+  }
 
   function submit(next: string, location = area) {
     Keyboard.dismiss();
@@ -349,13 +383,18 @@ function Compare() {
     setArea(location);
     setDraft(next);
     setQuery(next);
-    const data = search(location, next);
-    setResult(data);
-    scroll.current?.scrollTo({ y: 0, animated: !reduced });
-    AccessibilityInfo.announceForAccessibility(
-      typeof data === "string"
-        ? data
-        : `${data.groups.length} matching packs in ${location.city}`,
+    cancel();
+    if (!live) return show(search(location, next), location);
+    const controller = new AbortController();
+    request.current = controller;
+    setResult("Checking stores…");
+    livePrices(live, location.pin, next, controller.signal).then(
+      (found) => {
+        if (controller.signal.aborted) return;
+        request.current = null;
+        show(found, location);
+      },
+      () => {},
     );
   }
 
@@ -393,31 +432,39 @@ function Compare() {
         <SearchBar
           value={draft}
           browse={() => setBrowsing(true)}
-          change={setDraft}
+          change={(text) => {
+            cancel();
+            setDraft(text);
+          }}
           submit={() => submit(draft)}
         />
-        <Text style={s.demo}>Demo data · {area.city} · Not live</Text>
+        <Text style={s.demo}>
+          {live
+            ? `Live prices · PIN ${area.pin}`
+            : `Demo data · ${area.city} · Not live`}
+        </Text>
         <Button
           accessibilityLabel="Shop and capture prices"
           onPress={() => {
             Keyboard.dismiss();
             setShop(true);
           }}
+          style={s.shop}
         >
-          <Text style={s.action}>Shop & capture</Text>
+          <Icon name="arrow" color={c.ink} size={20} />
+          <Text style={s.pinLabel}>Shop & capture prices</Text>
         </Button>
-        {!browsing && draft === query && typeof result !== "string" && group ? (
+        {showing && data && group ? (
           <>
-            {result.truncated && (
+            {data.truncated && (
               <Text style={s.secondary}>
-                First {result.groups.length} matches. Refine your search for
-                more.
+                First {data.groups.length} matches. Refine your search for more.
               </Text>
             )}
             <Product
               favorites={favorites}
               group={group}
-              groups={result.groups}
+              groups={data.groups}
               choose={setSku}
               reduced={reduced}
             />
@@ -429,9 +476,11 @@ function Compare() {
           </>
         ) : (
           <>
-            {!browsing && draft === query && typeof result === "string" && (
+            {showing && result !== undefined && (
               <Text accessibilityRole="alert" style={s.notice}>
-                {result}
+                {typeof result === "string"
+                  ? result
+                  : `No live prices for “${query}” at PIN ${area.pin} yet.`}
               </Text>
             )}
             <Discovery
@@ -439,6 +488,24 @@ function Compare() {
               choose={(name) => submit(name)}
             />
           </>
+        )}
+        {showing && data && "coverage" in data && (
+          <View style={s.coverage}>
+            <Text accessibilityRole="header" style={s.city}>
+              Stores checked
+            </Text>
+            {data.coverage.map(({ provider, status }) => (
+              <View
+                key={provider}
+                accessible
+                accessibilityLabel={`${stores[provider]}: ${COVERAGE[status]}`}
+                style={s.status}
+              >
+                <Text style={s.city}>{stores[provider]}</Text>
+                <Text style={s.secondary}>{COVERAGE[status]}</Text>
+              </View>
+            ))}
+          </View>
         )}
         <SafeAreaView edges={["bottom"]} />
       </ScrollView>
@@ -548,6 +615,22 @@ const s = StyleSheet.create({
     maxWidth: "50%",
   },
   pinLabel: { color: c.ink, fontWeight: "700", flexShrink: 1 },
+  shop: {
+    gap: 8,
+    marginTop: 14,
+    justifyContent: "center",
+    backgroundColor: c.mint,
+    borderRadius: 22,
+    paddingHorizontal: 18,
+  },
+  coverage: { marginTop: 24, gap: 4 },
+  status: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+  },
   feedback: { color: c.ivory, marginTop: 10 },
   location: {
     gap: 14,
