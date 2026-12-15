@@ -14,7 +14,7 @@ import { dirname, isAbsolute, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { MAX_BYTES } from "./catalog.js";
-import { importOffers } from "./feed.js";
+import { classifyOffers } from "./feed.js";
 
 async function read(stream: Readable): Promise<string> {
   const chunks: Buffer[] = [];
@@ -45,7 +45,12 @@ function readFile(path: string) {
   return read(createReadStream(path, { fd }));
 }
 
-async function publish(input: string, output: string, ref: string) {
+async function publish(
+  input: string,
+  output: string,
+  ref: string,
+  partial: boolean,
+) {
   const repo = realpathSync(new URL("../../../", import.meta.url));
   if (
     !isAbsolute(output) ||
@@ -60,18 +65,26 @@ async function publish(input: string, output: string, ref: string) {
   const lock = `${output}.lock`;
   const fd = openSync(lock, "wx", 0o600);
   try {
+    let report: ReturnType<typeof classifyOffers>["report"];
     try {
       const existing: unknown = lstatSync(output, { throwIfNoEntry: false })
         ? JSON.parse(await readFile(output))
         : undefined;
-      const json = JSON.stringify(importOffers(input, ref, existing));
-      if (Buffer.byteLength(json) > MAX_BYTES) throw new Error();
-      writeFileSync(fd, json);
-      fsyncSync(fd);
+      const result = classifyOffers(input, ref, existing);
+      report = result.report;
+      if (!partial && report.rejected.length) throw new Error();
+      if (report.accepted > 0) {
+        const json = JSON.stringify(result.catalog);
+        if (Buffer.byteLength(json) > MAX_BYTES) throw new Error();
+        writeFileSync(fd, json);
+        fsyncSync(fd);
+      }
     } finally {
       closeSync(fd);
     }
-    renameSync(lock, output);
+    if (report.accepted > 0) renameSync(lock, output);
+    else unlinkSync(lock);
+    return report;
   } catch (error) {
     unlinkSync(lock);
     throw error;
@@ -83,7 +96,12 @@ let message =
 try {
   const option = { type: "string", multiple: true } as const;
   const { values } = parseArgs({
-    options: { input: option, output: option, "authorization-ref": option },
+    options: {
+      input: option,
+      output: option,
+      "authorization-ref": option,
+      partial: { type: "boolean", default: false },
+    },
   });
   const { input, output, "authorization-ref": ref } = values;
   if (
@@ -102,7 +120,8 @@ try {
     : readFile(input[0]));
   message =
     "Import failed. Check feed, authorization reference, catalog path and lock.";
-  await publish(source, output[0], ref[0]);
+  const report = await publish(source, output[0], ref[0], values.partial);
+  if (values.partial) process.stdout.write(JSON.stringify(report));
 } catch {
   console.error(message);
   process.exitCode = 1;

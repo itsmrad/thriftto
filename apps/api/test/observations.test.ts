@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { observationSchema } from "../../../packages/comparison/dist/catalog.js";
 import { createConfiguredServer } from "../dist/catalog.js";
 
 const token = "t".repeat(32);
@@ -70,6 +71,73 @@ function catalogEnv(path: string, extra: NodeJS.ProcessEnv = {}) {
     ...extra,
   };
 }
+
+test("500-row ingest does not validate catalog rows on the HTTP thread", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "thriftto-ingest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "catalog.json");
+  writeFileSync(
+    path,
+    JSON.stringify({ authorizationRef: ref, observations: [seed] }),
+  );
+  const post = await listen(t, catalogEnv(path));
+  const parse = t.mock.method(observationSchema, "parse", { times: 1 });
+  const rows = Array.from({ length: 500 }, (_, i) =>
+    offer({ storeId: `store-${i}`, observedAt }),
+  );
+  const response = await post("/v2/observations", {
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(rows),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { accepted: 500, rejected: [] });
+  assert.equal(parse.mock.callCount(), 0);
+  const catalog = JSON.parse(readFileSync(path, "utf8")) as {
+    observations: unknown[];
+  };
+  assert.equal(catalog.observations.length, 501);
+});
+
+test("concurrent ingests classify against the last published catalog", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "thriftto-ingest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "catalog.json");
+  writeFileSync(
+    path,
+    JSON.stringify({ authorizationRef: ref, observations: [seed] }),
+  );
+  const post = await listen(t, catalogEnv(path));
+  const responses = await Promise.all(
+    ["1", "2", "3"].map((priceInr) =>
+      post("/v2/observations", {
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify([
+          offer({ observedAt, storeId: "other", priceInr }),
+        ]),
+      }),
+    ),
+  );
+  assert.deepEqual(
+    responses.map(({ status }) => status),
+    [200, 200, 200],
+  );
+  assert.deepEqual(
+    responses.map(({ body }) => body.accepted).sort(),
+    [0, 0, 1],
+  );
+  for (const { body } of responses) {
+    assert.deepEqual(
+      body.rejected,
+      body.accepted ? [] : [{ line: 1, reason: "invalid observation" }],
+    );
+  }
+});
 
 test("observation ingest stays disabled without a long token", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "thriftto-ingest-"));

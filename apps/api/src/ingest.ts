@@ -1,16 +1,13 @@
-import { spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  lstatSync,
-  openSync,
-  readFileSync,
-  realpathSync,
-} from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const runImporter = promisify(execFile);
+const MAX_PENDING = 8;
+let pending = 0;
+let lastImport = Promise.resolve();
 
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_ROWS = 500;
@@ -20,17 +17,6 @@ export type IngestConfig = {
   token: string;
   catalogPath: string;
   authorizationRef: string;
-};
-
-type ImportOffers = (
-  input: string,
-  authorizationRef: string,
-  existing?: unknown,
-) => unknown;
-
-type Rejected = {
-  line: number;
-  reason: "invalid json" | "invalid observation";
 };
 
 function respond(res: ServerResponse, status: number, body: unknown): void {
@@ -73,55 +59,6 @@ function authorized(req: IncomingMessage, token: string): boolean {
   return provided.length > 0 && match;
 }
 
-function comparisonUrl(file: string): string {
-  return new URL(`../../../packages/comparison/dist/${file}`, import.meta.url)
-    .href;
-}
-
-async function loadImporter(): Promise<ImportOffers> {
-  const mod = (await import(comparisonUrl("feed.js"))) as {
-    importOffers: ImportOffers;
-  };
-  return mod.importOffers;
-}
-
-function outsideRepo(path: string): boolean {
-  const repo = realpathSync(new URL("../../../", import.meta.url));
-  const fromRepo = relative(repo, path);
-  return fromRepo.startsWith(`..${sep}`) || isAbsolute(fromRepo);
-}
-
-function readCatalog(path: string): unknown {
-  if (!isAbsolute(path) || path !== resolve(path) || !outsideRepo(path)) {
-    throw new Error("bad catalog path");
-  }
-  let stat: ReturnType<typeof lstatSync>;
-  try {
-    stat = lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-  if (
-    !stat.isFile() ||
-    stat.size > 4 * 1024 * 1024 ||
-    realpathSync(path) !== resolve(path)
-  ) {
-    throw new Error("bad catalog");
-  }
-  const fd = openSync(
-    path,
-    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
-  );
-  try {
-    const buf = readFileSync(fd);
-    if (buf.length !== stat.size) throw new Error("short read");
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buf));
-  } finally {
-    closeSync(fd);
-  }
-}
-
 function validRef(ref: string): boolean {
   return (
     ref.length > 0 &&
@@ -153,53 +90,28 @@ function rowsFrom(
   return value.map((row) => JSON.stringify(row));
 }
 
-function classify(
-  line: string,
-  importOffers: ImportOffers,
-  current: unknown,
-  ref: string,
-) {
-  try {
-    JSON.parse(line);
-  } catch {
-    return { ok: false as const, reason: "invalid json" as const };
-  }
-  try {
-    return {
-      ok: true as const,
-      next: importOffers(line, ref, current),
-    };
-  } catch {
-    return { ok: false as const, reason: "invalid observation" as const };
-  }
-}
-
-function publish(jsonl: string, output: string, ref: string): Promise<void> {
-  const script = fileURLToPath(new URL(comparisonUrl("import.js")));
-  return new Promise((resolvePromise, reject) => {
-    const childEnv = { ...process.env };
-    delete childEnv.THRIFTTO_INGEST_TOKEN;
-    const child = spawn(
-      process.execPath,
-      [script, "--input=-", `--output=${output}`, `--authorization-ref=${ref}`],
-      { env: childEnv, stdio: ["pipe", "ignore", "ignore"] },
-    );
-    const timer = setTimeout(() => child.kill(), 8_000);
-    let settled = false;
-    const finish = (error?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) reject(error);
-      else resolvePromise();
-    };
-    child.once("error", () => finish(new Error("publish failed")));
-    child.stdin.on("error", () => {});
-    child.once("close", (code) =>
-      finish(code === 0 ? undefined : new Error("publish failed")),
-    );
-    child.stdin.end(jsonl.endsWith("\n") ? jsonl : `${jsonl}\n`);
-  });
+async function publish(
+  lines: string[],
+  config: IngestConfig,
+): Promise<unknown> {
+  const script = fileURLToPath(
+    new URL("../../../packages/comparison/dist/import.js", import.meta.url),
+  );
+  const job = runImporter(
+    process.execPath,
+    [
+      script,
+      "--partial",
+      "--input=-",
+      `--output=${config.catalogPath}`,
+      `--authorization-ref=${config.authorizationRef}`,
+    ],
+    { env: {}, timeout: 8_000, encoding: "utf8" },
+  );
+  job.child.stdin?.on("error", () => {});
+  job.child.stdin?.end(`${lines.join("\n")}\n`);
+  const { stdout } = await job;
+  return JSON.parse(stdout);
 }
 
 async function acceptRows(
@@ -217,54 +129,22 @@ async function acceptRows(
   if (parsed === "too-many") {
     return { status: 400, body: { error: "Too many rows" } };
   }
-  let existing: unknown;
+  if (pending >= MAX_PENDING) {
+    return { status: 503, body: { error: "Ingest unavailable" } };
+  }
+  pending++;
+  const job = lastImport.then(() => publish(parsed, config));
+  lastImport = job.then(
+    () => {},
+    () => {},
+  );
   try {
-    existing = readCatalog(config.catalogPath);
+    return { status: 200, body: await job };
   } catch {
     return { status: 503, body: { error: "Ingest unavailable" } };
+  } finally {
+    pending--;
   }
-  if (
-    existing !== undefined &&
-    (!existing ||
-      typeof existing !== "object" ||
-      Array.isArray(existing) ||
-      (existing as { authorizationRef?: unknown }).authorizationRef !==
-        config.authorizationRef)
-  ) {
-    return { status: 503, body: { error: "Ingest unavailable" } };
-  }
-  const importOffers = await loadImporter();
-  const accepted: string[] = [];
-  const rejected: Rejected[] = [];
-  let current: unknown = existing;
-  for (let index = 0; index < parsed.length; index += 1) {
-    const line = parsed[index];
-    if (line === undefined) continue;
-    const result = classify(
-      line,
-      importOffers,
-      current,
-      config.authorizationRef,
-    );
-    if (result.ok) {
-      current = result.next;
-      accepted.push(line);
-    } else {
-      rejected.push({ line: index + 1, reason: result.reason });
-    }
-  }
-  if (accepted.length > 0) {
-    try {
-      await publish(
-        accepted.join("\n"),
-        config.catalogPath,
-        config.authorizationRef,
-      );
-    } catch {
-      return { status: 503, body: { error: "Ingest unavailable" } };
-    }
-  }
-  return { status: 200, body: { accepted: accepted.length, rejected } };
 }
 
 function readBody(

@@ -24,7 +24,7 @@ const text = z
   );
 
 const rows = z.array(z.unknown()).min(1).max(MAX_ROWS);
-const fileSchema = z.strictObject({
+export const fileSchema = z.strictObject({
   authorizationRef: text,
   observations: rows,
   productIds: rows.pipe(z.array(z.string().min(1).nullable())).optional(),
@@ -87,18 +87,17 @@ export function observationKey(row: Observation) {
   ]);
 }
 
-export function parseCatalogFile(input: unknown) {
-  const file = fileSchema.parse(input);
-  if (file.productIds && file.productIds.length !== file.observations.length) {
-    throw new Error();
-  }
+export function catalogIndex() {
   const sources = new Map<string, string>();
   const historyIds = new Map<string, string>();
   const products = new Map<string, string>();
-  const seen = new Set<string>();
+  const positions = new Map<string, number>();
   const now = Date.now();
-  const observations = file.observations.map((raw, index) => {
-    const row = observationSchema.parse(raw);
+  function record(
+    row: Observation,
+    id: string | null | undefined,
+    index: number,
+  ) {
     const { provider, sku, label, variant, pack, observedAt } = row;
     const date = new Date(observedAt);
     if (date.getTime() > now || date.toISOString() !== observedAt) {
@@ -106,22 +105,32 @@ export function parseCatalogFile(input: unknown) {
     }
     const product = JSON.stringify([label, variant, pack]);
     if (products.has(sku) && products.get(sku) !== product) throw new Error();
-    products.set(sku, product);
-    const id = file.productIds?.[index];
     if (id) {
       if (!isProductId(provider, id)) throw new Error();
       const source = JSON.stringify([provider, id]);
       if (sources.has(source) && sources.get(source) !== sku) throw new Error();
-      sources.set(source, sku);
       const history = JSON.stringify([provider, row.pin, row.storeId, sku]);
       if (historyIds.has(history) && historyIds.get(history) !== id) {
         throw new Error();
       }
+      sources.set(source, sku);
       historyIds.set(history, id);
     }
-    const key = observationKey(row);
-    if (seen.has(key)) throw new Error();
-    seen.add(key);
+    products.set(sku, product);
+    positions.set(observationKey(row), index);
+  }
+  return { positions, record };
+}
+
+export function parseCatalogFile(input: unknown, index = catalogIndex()) {
+  const file = fileSchema.parse(input);
+  if (file.productIds && file.productIds.length !== file.observations.length) {
+    throw new Error();
+  }
+  const observations = file.observations.map((raw, i) => {
+    const row = observationSchema.parse(raw);
+    if (index.positions.has(observationKey(row))) throw new Error();
+    index.record(row, file.productIds?.[i], i);
     return row;
   });
   return { ...file, observations };

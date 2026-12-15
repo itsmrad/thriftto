@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
+  catalogIndex,
+  fileSchema,
   MAX_BYTES,
   MAX_ROWS,
   observationKey,
@@ -21,23 +23,53 @@ export function importOffers(
   existing?: unknown,
 ) {
   try {
-    if (Buffer.byteLength(input) > MAX_BYTES) throw new Error();
-    const lines = input.split("\n", MAX_ROWS + 2);
-    if (lines.at(-1) === "") lines.pop();
-    if (!lines.length || lines.length > MAX_ROWS) throw new Error();
-
-    const file =
-      existing === undefined ? undefined : parseCatalogFile(existing);
-    if (file && file.authorizationRef !== authorizationRef) throw new Error();
-    const observations = file?.observations ?? [];
-    const productIds = file?.productIds ?? observations.map(() => null);
-    const positions = new Map(
-      observations.map((row, index) => [observationKey(row), index]),
+    const { catalog, report } = classifyOffers(
+      input,
+      authorizationRef,
+      existing,
     );
+    if (report.rejected.length) throw new Error();
+    return catalog;
+  } catch {
+    throw new Error("Invalid offer feed or catalog");
+  }
+}
 
-    for (const line of lines) {
+export function classifyOffers(
+  input: string,
+  authorizationRef: string,
+  existing?: unknown,
+) {
+  fileSchema.shape.authorizationRef.parse(authorizationRef);
+  if (Buffer.byteLength(input) > MAX_BYTES) throw new Error();
+  const lines = input.split("\n", MAX_ROWS + 2);
+  if (lines.at(-1) === "") lines.pop();
+  if (!lines.length || lines.length > MAX_ROWS) throw new Error();
+
+  const index = catalogIndex();
+  const file =
+    existing === undefined ? undefined : parseCatalogFile(existing, index);
+  if (file && file.authorizationRef !== authorizationRef) throw new Error();
+  const observations = file?.observations ?? [];
+  const productIds = file?.productIds ?? observations.map(() => null);
+  const catalog = { authorizationRef, observations, productIds };
+  let bytes = Buffer.byteLength(JSON.stringify(catalog));
+  const rejected: {
+    line: number;
+    reason: "invalid json" | "invalid observation";
+  }[] = [];
+
+  for (const [i, line] of lines.entries()) {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      rejected.push({ line: i + 1, reason: "invalid json" });
+      continue;
+    }
+    try {
       const { productUrl, priceInr, quickDeliveryConfirmed, ...fields } =
-        offerSchema.parse(JSON.parse(line));
+        offerSchema.parse(raw);
       const needsConfirmation =
         fields.provider === "bigbasket" || fields.provider === "jiomart";
       if (needsConfirmation !== (quickDeliveryConfirmed === true)) {
@@ -45,34 +77,38 @@ export function importOffers(
       }
       const id = productId(fields.provider, productUrl);
       const [whole, fraction = ""] = priceInr.split(".");
-      const pricePaise = Number(`${whole}${fraction.padEnd(2, "0")}`);
+      const pricePaise = observationSchema.shape.pricePaise.parse(
+        Number(`${whole}${fraction.padEnd(2, "0")}`),
+      );
       const row = { ...fields, pricePaise };
-      const key = observationKey(row);
-      const index = positions.get(key);
-      if (index === undefined) {
-        positions.set(key, observations.length);
-        observations.push(row);
-        productIds.push(id);
+      const position = index.positions.get(observationKey(row));
+      let nextBytes = bytes + Buffer.byteLength(JSON.stringify(id));
+      if (position === undefined) {
+        if (observations.length >= MAX_ROWS) throw new Error();
+        nextBytes +=
+          Buffer.byteLength(JSON.stringify(row)) +
+          (observations.length ? 2 : 0);
       } else {
         if (
-          !isDeepStrictEqual(observations[index], row) ||
-          (productIds[index] !== null && productIds[index] !== id)
+          !isDeepStrictEqual(observations[position], row) ||
+          (productIds[position] !== null && productIds[position] !== id)
         ) {
           throw new Error();
         }
-        productIds[index] = id;
+        nextBytes -= Buffer.byteLength(JSON.stringify(productIds[position]));
       }
+      if (nextBytes > MAX_BYTES) throw new Error();
+      const target = position ?? observations.length;
+      index.record(row, id, target);
+      observations[target] = row;
+      productIds[target] = id;
+      bytes = nextBytes;
+    } catch {
+      rejected.push({ line: i + 1, reason: "invalid observation" });
     }
-
-    const result = parseCatalogFile({
-      authorizationRef,
-      observations,
-      productIds,
-    });
-    if (Buffer.byteLength(JSON.stringify(result)) > MAX_BYTES)
-      throw new Error();
-    return result;
-  } catch {
-    throw new Error("Invalid offer feed or catalog");
   }
+  return {
+    catalog,
+    report: { accepted: lines.length - rejected.length, rejected },
+  };
 }

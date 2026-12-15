@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MAX_BYTES, MAX_ROWS } from "../dist/catalog.js";
-import { importOffers } from "../dist/feed.js";
+import { classifyOffers, importOffers } from "../dist/feed.js";
 
 const ref = "fixture-license";
 const offer = {
@@ -151,4 +151,46 @@ test("rejects malformed JSONL, invalid offers and unsafe prices without echoing 
 test("bounds bytes and input rows even for repeated offers", () => {
   assert.throws(() => importOffers(" ".repeat(MAX_BYTES) + line(), ref));
   assert.throws(() => importOffers(`${line()}\n`.repeat(MAX_ROWS + 1), ref));
+});
+
+test("partial ingest skips conflicts without reserving IDs and counts replays at capacity", () => {
+  const first = importOffers(line(), ref);
+  const existing = {
+    authorizationRef: ref,
+    observations: Array.from({ length: MAX_ROWS - 1 }, (_, i) => ({
+      ...first.observations[0],
+      storeId: `store-${i}`,
+    })),
+    productIds: Array<string>(MAX_ROWS - 1).fill("123"),
+  };
+  const other = {
+    sku: "other",
+    productUrl: "https://blinkit.com/prn/sample/prid/456",
+  };
+  const { report, catalog } = classifyOffers(
+    [
+      line({
+        storeId: "store-0",
+        productUrl: other.productUrl,
+        observedAt: "2025-03-02T12:00:00.000Z",
+      }),
+      line(other),
+      line(),
+      line(other),
+      "{",
+    ].join("\n"),
+    ref,
+    existing,
+  );
+  assert.deepEqual(report, {
+    accepted: 2,
+    rejected: [
+      { line: 1, reason: "invalid observation" },
+      { line: 3, reason: "invalid observation" },
+      { line: 5, reason: "invalid json" },
+    ],
+  });
+  assert.equal(catalog.observations.length, MAX_ROWS);
+  assert.equal(catalog.productIds.at(-1), "456");
+  assert.equal(existing.observations.length, MAX_ROWS - 1);
 });
