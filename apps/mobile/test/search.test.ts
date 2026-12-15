@@ -10,6 +10,7 @@ import {
   parseConnected,
   SEARCH_PAGES,
   type StoreResult,
+  searchNavigation,
   searchUrl,
   startSearch,
 } from "../search.ts";
@@ -134,6 +135,58 @@ test("only connected stores are searched, each loaded exactly once", () => {
   assert.equal(items[0]?.imageUrl, "https://cdn.zepto.example/a.jpg");
   assert.equal(items[0]?.productId, pvid);
   assert.ok(web.timers.every((timer) => timer.cleared));
+});
+
+test("Blinkit redirects stay on store hosts; diagnostics exclude queries, private paths and arbitrary messages", () => {
+  const url = "https://www.blinkit.com/s/?q=private#fragment";
+  assert.ok(searchNavigation("blinkit", url));
+  for (const invalid of [
+    "https://www.blinkit.com.evil.example/s/",
+    "https://www.blinkit.com/cart",
+    "https://www.zepto.com/search",
+    "https://private@www.blinkit.com/s/",
+  ])
+    assert.equal(searchNavigation("blinkit", invalid), false);
+  const web = fakeWebViews(["blinkit"]);
+  const message = (diagnostic: unknown) =>
+    web.fire("blinkit", {
+      type: "message",
+      url,
+      data: JSON.stringify({
+        type: "thriftto-capture",
+        candidates: [],
+        page: "ok",
+        diagnostic,
+      }),
+    });
+  message({ cards: 2, reason: "private" });
+  message({ cards: -1, reason: "priceAmbiguous" });
+  message({ cards: 1, reason: "priceAmbiguous", secret: "private" });
+  assert.equal(web.updates.length, 0);
+  message({ cards: 3, reason: "priceAmbiguous" });
+  assert.equal(web.loads.length, 1);
+  assert.equal(web.updates[0]?.[1].status, "attention");
+  assert.equal(
+    web.updates[0]?.[1].diagnostic,
+    "www.blinkit.com/s/ · ok · 0 ms · 3 cards · priceAmbiguous",
+  );
+  const slow = fakeWebViews(["blinkit"]);
+  slow.fire("blinkit", {
+    type: "loading",
+    url: "https://www.blinkit.com/search/private?q=secret",
+  });
+  slow.timers[0]?.fn();
+  assert.equal(
+    slow.updates[0]?.[1].diagnostic,
+    "www.blinkit.com/search/… · timeout · 15000 ms · 0 cards · no response",
+  );
+  const blocked = fakeWebViews(["blinkit"]);
+  blocked.fire("blinkit", { type: "error", reason: "blocked", url });
+  assert.equal(
+    blocked.updates[0]?.[1].diagnostic,
+    "www.blinkit.com/s/ · blocked · 0 ms · 0 cards · not parsed",
+  );
+  assert.equal(blocked.loads.length, 1);
 });
 
 test("no connected store means no page loads", () => {

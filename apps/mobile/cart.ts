@@ -173,11 +173,11 @@ export type AddResult =
   | { status: "attention"; reason: Attention; url: string };
 
 const REASONS = new Set(["no_button", "not_confirmed", "price_unreadable"]);
-const PAGES = new Set(["login", "location", "captcha"]);
+const PAGES = new Set(["login", "location", "captcha", "blocked"]);
 const KEYS = new Set(["type", "status", "added", "priceInr", "reason", "page"]);
 
 export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
-  if (job.kind !== "cart") return undefined;
+  if (job.kind !== "cart" || event.type === "loading") return undefined;
   if (event.type === "error")
     return { status: "attention", reason: "error", url: job.url };
   if (pageProvider(event.url) !== job.provider || sensitivePath(event.url))

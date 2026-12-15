@@ -1,29 +1,34 @@
 import {
-  parseAmazonNow,
-  parseBigbasket,
-  parseBlinkit,
-  parseFlipkartMinutes,
-  parseInstamart,
-  parseJiomart,
-  parseZepto,
+  readAmazonNow,
+  readBigbasket,
+  readBlinkit,
+  readFlipkartMinutes,
+  readInstamart,
+  readJiomart,
+  readZepto,
 } from "@thriftto/capture";
 import { instamartPage } from "./capture.ts";
 
-export function parserFor(url: URL) {
+export function readerFor(url: URL) {
   const host = url.hostname;
-  return host === "blinkit.com"
-    ? parseBlinkit
+  return host === "blinkit.com" || host === "www.blinkit.com"
+    ? readBlinkit
     : host === "www.zepto.com"
-      ? parseZepto
+      ? readZepto
       : instamartPage(url)
-        ? parseInstamart
+        ? readInstamart
         : host === "www.bigbasket.com"
-          ? parseBigbasket
+          ? readBigbasket
           : host === "www.amazon.in"
-            ? parseAmazonNow
+            ? readAmazonNow
             : host === "www.flipkart.com"
-              ? parseFlipkartMinutes
+              ? readFlipkartMinutes
               : host === "www.jiomart.com"
-                ? parseJiomart
+                ? readJiomart
                 : undefined;
+}
+
+export function parserFor(url: URL) {
+  const read = readerFor(url);
+  return read && ((doc: Document, page: URL) => read(doc, page).candidates);
 }

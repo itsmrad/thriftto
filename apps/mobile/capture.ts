@@ -71,7 +71,36 @@ const CANDIDATE_KEYS = new Set([
   "imageUrl",
   "mrpInr",
 ]);
-const PAGES = new Set(["ok", "login", "location", "captcha"]);
+const PAGES = new Set(["ok", "login", "location", "captcha", "blocked"]);
+const REASONS = [
+  "none",
+  "missingProductId",
+  "parserError",
+  "notProduct",
+  "hostMismatch",
+  "priceUnitUnknown",
+  "priceAmbiguous",
+  "availabilityUnknown",
+  "quickServiceUnknown",
+  "packUnknown",
+] as const;
+type ParserDiagnostic = { cards: number; reason: (typeof REASONS)[number] };
+
+function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
+  if (!value || typeof value !== "object") return;
+  const record = value as Record<string, unknown>;
+  const reason = REASONS.find((key) => key === record.reason);
+  const cards = record.cards;
+  if (
+    reason &&
+    typeof cards === "number" &&
+    Number.isInteger(cards) &&
+    cards >= 0 &&
+    cards <= 400 &&
+    Object.keys(record).length === 2
+  )
+    return { cards, reason };
+}
 const PRICE = /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/;
 const PIN = /^[1-9][0-9]{5}$/;
 const CONTROL = /[\p{Cc}\p{Bidi_Control}]/u;
@@ -99,7 +128,7 @@ export type ReviewItem = {
   mrpInr?: string;
 };
 
-export type Page = "ok" | "login" | "location" | "captcha";
+export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
 
 export type Dropped = { id: string; label: string; reason: string };
 
@@ -427,14 +456,20 @@ export function acceptCapture(raw: unknown, expected: Provider, now: Date) {
     return { error: "Couldn't read prices on this page." };
   }
   const message = raw as Record<string, unknown>;
+  const diagnostic = parserDiagnostic(message.diagnostic);
   if (
     message.type !== "thriftto-capture" ||
     !Array.isArray(message.candidates) ||
     message.candidates.length > MAX_CANDIDATES ||
     Object.keys(message).some(
-      (key) => key !== "type" && key !== "candidates" && key !== "page",
+      (key) =>
+        key !== "type" &&
+        key !== "candidates" &&
+        key !== "page" &&
+        !(key === "diagnostic" && diagnostic),
     ) ||
-    ("page" in message && !PAGES.has(String(message.page)))
+    ("page" in message &&
+      (typeof message.page !== "string" || !PAGES.has(message.page)))
   ) {
     return { error: "Couldn't read prices on this page." };
   }
@@ -468,7 +503,7 @@ export function acceptCapture(raw: unknown, expected: Provider, now: Date) {
       observedAt,
     });
   }
-  return { items, dropped, page };
+  return { items, dropped, page, ...(diagnostic ? { diagnostic } : {}) };
 }
 
 export function applyEdit(items: ReviewItem[], id: string, patch: ItemPatch) {

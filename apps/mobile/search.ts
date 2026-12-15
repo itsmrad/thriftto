@@ -6,6 +6,7 @@ import {
   type ReviewItem,
   toJsonl,
 } from "./capture.ts";
+import { sensitivePath } from "./paths.ts";
 
 /**
  * Public search-results links. None has been loaded by thriftto yet, so all are unverified.
@@ -95,7 +96,34 @@ export type Job =
 
 export type JobEvent =
   | { type: "message"; data: string; url: string }
-  | { type: "error"; url: string };
+  | { type: "loading"; url: string }
+  | { type: "error"; url: string; reason?: "blocked" | "navigation" };
+
+export function searchNavigation(provider: Provider, href: string) {
+  if (sensitivePath(href)) return false;
+  if (pageProvider(href) === provider) return true;
+  const url = URL.parse(href);
+  return (
+    provider === "blinkit" &&
+    url?.origin === "https://www.blinkit.com" &&
+    !url.username &&
+    !url.password
+  );
+}
+
+function diagnosticPath(provider: Provider, href: string) {
+  const url = URL.parse(href);
+  if (!url || !searchNavigation(provider, href)) return "route unavailable";
+  const path = url.pathname;
+  const safe =
+    /^\/(?:s|ps|search|instamart\/search|login|signin|sign-in|account\/login|ap\/signin|captcha|challenge)?\/?$/i.test(
+      path,
+    );
+  return (
+    url.hostname +
+    (safe ? path : path.startsWith("/search/") ? "/search/…" : "/…")
+  );
+}
 
 type Timers = {
   set: (fn: () => void, ms: number) => unknown;
@@ -171,13 +199,14 @@ export function runJobs<T>(options: {
   };
 }
 
-export type Attention = "login" | "location" | "captcha" | "error";
+export type Attention = "login" | "location" | "captcha" | "blocked" | "error";
 
-export type StoreResult =
+export type StoreResult = { diagnostic?: string } & (
   | { status: "found"; items: ReviewItem[] }
   | { status: "no_results" }
   | { status: "attention"; reason: Attention; url: string }
-  | { status: "timed_out"; url: string };
+  | { status: "timed_out"; url: string }
+);
 
 export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
   loading: "Searching…",
@@ -191,6 +220,7 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   login: "Sign in again on the store",
   location: "Set your delivery location on the store",
   captcha: "The store wants you to complete a check",
+  blocked: "The store blocked this search",
   error: "The store page didn’t load",
 };
 
@@ -198,17 +228,44 @@ export function settleSearch(
   job: Job,
   event: JobEvent,
   now: Date,
+  elapsed = 0,
 ): StoreResult | undefined {
+  if (event.type === "loading") return;
+  const describe = (page: string, cards: number, reason: string) =>
+    `${diagnosticPath(job.provider, event.url)} · ${page} · ${elapsed} ms · ${cards} cards · ${reason}`;
   if (event.type === "error")
-    return { status: "attention", reason: "error", url: job.url };
-  if (pageProvider(event.url) !== job.provider) return undefined;
+    return {
+      status: "attention",
+      reason: event.reason === "blocked" ? "blocked" : "error",
+      url: job.url,
+      diagnostic: describe(event.reason ?? "error", 0, "not parsed"),
+    };
+  if (!searchNavigation(job.provider, event.url)) return undefined;
   const result = acceptCapture(event.data, job.provider, now);
   if ("error" in result) return undefined;
+  const count = result.diagnostic?.cards ?? result.items.length;
+  const reason = result.diagnostic?.reason ?? "none";
+  const diagnostic = describe(
+    result.page,
+    count,
+    result.page !== "ok"
+      ? "not captured"
+      : !result.items.length && count && reason === "none"
+        ? "candidate rejected"
+        : reason,
+  );
   if (result.page !== "ok")
-    return { status: "attention", reason: result.page, url: event.url };
+    return {
+      status: "attention",
+      reason: result.page,
+      url: job.url,
+      diagnostic,
+    };
+  if (!result.items.length && (count || reason === "parserError"))
+    return { status: "attention", reason: "error", url: job.url, diagnostic };
   return result.items.length
-    ? { status: "found", items: result.items }
-    : { status: "no_results" };
+    ? { status: "found", items: result.items, diagnostic }
+    : { status: "no_results", diagnostic };
 }
 
 export function startSearch(options: {
@@ -230,12 +287,30 @@ export function startSearch(options: {
       url: searchUrl(provider, options.query),
     }),
   );
+  const now = options.now ?? (() => new Date());
+  const start = now().getTime();
+  const paths = new Map<string, string>();
   return runJobs<StoreResult>({
     jobs,
     mount: options.mount,
-    settle: (job, event) =>
-      settleSearch(job, event, options.now?.() ?? new Date()),
-    timeout: (job) => ({ status: "timed_out", url: job.url }),
+    settle: (job, event) => {
+      if (event.type === "loading") {
+        paths.set(job.id, diagnosticPath(job.provider, event.url));
+        return;
+      }
+      const time = now();
+      return settleSearch(
+        job,
+        event,
+        time,
+        Math.max(0, time.getTime() - start),
+      );
+    },
+    timeout: (job) => ({
+      status: "timed_out",
+      url: job.url,
+      diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(STORE_TIMEOUT_MS, now().getTime() - start)} ms · 0 cards · no response`,
+    }),
     update: (job, result) => options.update(job.provider, result),
     done: (results) =>
       options.done(

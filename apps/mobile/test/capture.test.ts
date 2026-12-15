@@ -437,6 +437,37 @@ test("in the background the bundled script waits for rendered listing cards", as
   );
 });
 
+test("Blinkit waits through a transient location prompt for a rendered listing", async () => {
+  const run = runBundle(
+    "<p>Select your delivery location</p>",
+    "https://www.blinkit.com/s/?q=private",
+    2500,
+  );
+  run.document.body.innerHTML =
+    '<div role="button" data-pf="" data-product-id="234"><div>Sample Milk</div><div>500 ml</div><span>₹27</span><s>₹31</s><div role="button" data-pf="">ADD</div></div>';
+  const raw = String(await run.posted);
+  assert.doesNotMatch(raw, /private|location prompt/);
+  const result = acceptCapture(raw, "blinkit", now);
+  assert.ok(!("error" in result));
+  assert.equal(result.page, "ok");
+  assert.deepEqual(result.diagnostic, { cards: 1, reason: "none" });
+  assert.equal(result.items[0]?.priceInr, "27");
+  assert.equal(result.items[0]?.mrpInr, "31");
+  assert.equal(result.items[0]?.available, true);
+  assert.doesNotMatch(JSON.stringify(result.items), /diagnostic|cards|reason/);
+});
+
+test("a blocked Blinkit page is not reported as an empty listing", async () => {
+  const run = runBundle(
+    "<p>Access denied</p>",
+    "https://blinkit.com/s/?q=private",
+    2000,
+  );
+  const raw = String(await run.posted);
+  assert.doesNotMatch(raw, /Access denied|private/);
+  assert.equal(JSON.parse(raw).page, "blocked");
+});
+
 test("captured image and MRP must be https and not below the price", () => {
   const base = {
     productUrl:

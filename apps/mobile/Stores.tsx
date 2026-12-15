@@ -29,7 +29,7 @@ import {
 } from "./capture";
 import { captureScript, cartScript } from "./capture.bundle";
 import { cartNavigation } from "./cart";
-import { sensitivePath } from "./paths";
+
 import { price } from "./products";
 import {
   ATTENTION_TEXT,
@@ -41,6 +41,7 @@ import {
   SETTLE_MS,
   STATUS_TEXT,
   type StoreResult,
+  searchNavigation,
 } from "./search";
 import { Button, palette as c, Icon } from "./ui";
 
@@ -224,15 +225,23 @@ export function HiddenPages({
           source: { uri: job.url },
           style: StyleSheet.absoluteFill,
           injectedJavaScript: script(job),
-          onLoadStart: () => {
+          onLoadStart: ({ nativeEvent }) => {
             loaded.current.add(job);
+            if (job.kind === "search")
+              report(job.id, { type: "loading", url: nativeEvent.url });
           },
-          onShouldStartLoadWithRequest: (request) =>
-            request.isTopFrame === false ||
-            (job.kind === "cart"
-              ? cartNavigation(request.url, loaded.current.has(job))
-              : !sensitivePath(request.url) &&
-                navigationDecision(request.url, true) === "load"),
+          onShouldStartLoadWithRequest: (request) => {
+            if (request.isTopFrame === false) return true;
+            if (job.kind === "cart")
+              return cartNavigation(request.url, loaded.current.has(job));
+            if (searchNavigation(job.provider, request.url)) return true;
+            report(job.id, {
+              type: "error",
+              url: request.url,
+              reason: "navigation",
+            });
+            return false;
+          },
           onMessage: (event) =>
             report(job.id, {
               type: "message",
@@ -241,7 +250,13 @@ export function HiddenPages({
             }),
           onHttpError: (event) => {
             if (event.nativeEvent.statusCode >= 400)
-              report(job.id, { type: "error", url: event.nativeEvent.url });
+              report(job.id, {
+                type: "error",
+                url: event.nativeEvent.url,
+                ...([403, 429].includes(event.nativeEvent.statusCode)
+                  ? { reason: "blocked" as const }
+                  : {}),
+              });
           },
           onError: (event) =>
             report(job.id, { type: "error", url: event.nativeEvent.url }),
@@ -302,6 +317,10 @@ export function ConnectStores({
                 ? result
                 : undefined;
             const name = STORES[provider].name;
+            const diagnostic =
+              typeof result === "object" && (attention || debug)
+                ? result.diagnostic
+                : undefined;
             const state = attention
               ? STATUS_TEXT.attention
               : on
@@ -310,7 +329,7 @@ export function ConnectStores({
             return (
               <View key={provider} style={s.row}>
                 <Button
-                  accessibilityLabel={`${name}, ${state}. ${on ? "Open store" : "Connect"}`}
+                  accessibilityLabel={`${name}, ${state}. ${diagnostic ?? ""} ${on ? "Open store" : "Connect"}`}
                   onPress={() =>
                     open({
                       provider,
@@ -323,6 +342,7 @@ export function ConnectStores({
                   <View style={s.grow}>
                     <Text style={s.name}>{name}</Text>
                     <Text style={[s.note, attention && s.warn]}>{state}</Text>
+                    {diagnostic && <Text style={s.note}>{diagnostic}</Text>}
                   </View>
                   <Icon name="arrow" color={c.muted} size={18} />
                 </Button>
@@ -404,6 +424,11 @@ export function Results({
               >
                 {detail}
               </Text>
+              {typeof result === "object" &&
+                "url" in result &&
+                result.diagnostic && (
+                  <Text style={s.note}>{result.diagnostic}</Text>
+                )}
             </View>
             {typeof result === "object" && "url" in result && (
               <Button
