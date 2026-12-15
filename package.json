@@ -9,6 +9,7 @@
   "scripts": {
     "build": "corepack pnpm -r run build",
     "build:comparison": "corepack pnpm --filter @thriftto/comparison --fail-if-no-match run build",
+    "catalog:import": "corepack pnpm build:comparison && node packages/comparison/dist/import.js",
     "typecheck": "corepack pnpm -r run typecheck",
     "lint": "biome lint .",
     "format": "biome format --write .",
