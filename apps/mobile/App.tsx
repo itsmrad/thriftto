@@ -1,10 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { PriceSearchResult } from "@thriftto/comparison";
-import {
-  GlassView,
-  isGlassEffectAPIAvailable,
-  isLiquidGlassAvailable,
-} from "expo-glass-effect";
 import * as Location from "expo-location";
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useRef, useState } from "react";
@@ -14,7 +9,6 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   type ScrollViewInstance,
@@ -62,7 +56,15 @@ import {
   type StoreResult,
   startSearch,
 } from "./search";
-import { Button, palette as c, Icon, Mark, useReducedMotion } from "./ui";
+import {
+  Button,
+  palette as c,
+  design,
+  Icon,
+  Mark,
+  Material,
+  useReducedMotion,
+} from "./ui";
 
 type Area = { pin: string };
 const live = pricesEndpoint();
@@ -80,30 +82,9 @@ function SearchBar({
 }) {
   const input = useRef<TextInputInstance>(null);
   const [focused, setFocused] = useState(false);
-  const [opaque, setOpaque] = useState(true);
-  useEffect(() => {
-    if (
-      Platform.OS !== "ios" ||
-      !isGlassEffectAPIAvailable() ||
-      !isLiquidGlassAvailable()
-    )
-      return;
-    void AccessibilityInfo.isReduceTransparencyEnabled().then(setOpaque);
-    const subscription = AccessibilityInfo.addEventListener(
-      "reduceTransparencyChanged",
-      setOpaque,
-    );
-    return () => subscription.remove();
-  }, []);
   return (
-    <View style={[s.search, opaque && s.fallback, focused && s.focus]}>
-      {!opaque && (
-        <GlassView
-          colorScheme="dark"
-          style={[StyleSheet.absoluteFill, s.glass]}
-          pointerEvents="none"
-        />
-      )}
+    <View style={[s.search, focused && s.focus]}>
+      <Material radius={design.field} />
       <Icon name="search" size={22} color={c.muted} />
       <TextInput
         ref={input}
@@ -180,7 +161,7 @@ function Locations({
   const cancel = useRef<(() => void) | null>(null);
   useEffect(() => () => cancel.current?.(), []);
   useEffect(() => {
-    if (Platform.OS === "ios" && message)
+    if (design.ios && message)
       AccessibilityInfo.announceForAccessibility(message);
   }, [message]);
 
@@ -228,7 +209,7 @@ function Locations({
       onRequestClose={dismiss}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={design.keyboard}
         style={[s.backdrop, { paddingTop: insets.top }]}
       >
         <Pressable
@@ -241,6 +222,7 @@ function Locations({
           accessibilityViewIsModal
           onAccessibilityEscape={dismiss}
         >
+          <Material radius={design.card} />
           <ScrollView
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
@@ -258,7 +240,13 @@ function Locations({
               thriftto doesn’t save your location. Set the same delivery
               location on each store.
             </Text>
-            <Button onPress={locate} style={s.locate}>
+            <Button
+              accessibilityLabel={
+                busy ? "Cancel lookup" : "Use current location"
+              }
+              onPress={locate}
+              style={s.locate}
+            >
               <Icon name="pin" color={c.mint} />
               <Text style={s.action}>
                 {busy ? "Cancel lookup" : "Use current location"}
@@ -289,7 +277,11 @@ function Locations({
                 selectionColor={c.mint}
                 style={s.input}
               />
-              <Button onPress={confirmPin} style={s.usePin}>
+              <Button
+                accessibilityLabel="Use PIN"
+                onPress={confirmPin}
+                style={s.usePin}
+              >
                 <Text style={s.pinLabel}>Use PIN</Text>
               </Button>
             </View>
@@ -507,19 +499,20 @@ function Compare() {
           }}
           style={s.shop}
         >
-          <Icon name="arrow" color={c.ink} size={20} />
           <Text style={s.pinLabel}>
             {connected.length
               ? `${connected.length} of 7 stores connected`
               : "Connect your stores"}
           </Text>
+          <Icon name="arrow" color={c.ink} size={20} />
         </Button>
         {cart.length > 0 && (
           <Button
             accessibilityLabel={`Cart, ${cartCount} items`}
             onPress={() => setCartOpen(true)}
-            style={s.ghost}
+            style={s.cart}
           >
+            <Icon name="bag" color={c.mint} />
             <Text style={s.action}>Cart · {cartCount}</Text>
           </Button>
         )}
@@ -534,6 +527,7 @@ function Compare() {
         )}
         {showing && searched && (
           <Results
+            reduced={reduced}
             connected={connected.filter((provider) => provider in storeResults)}
             results={storeResults}
             groups={groupByPack(found)}
@@ -709,66 +703,84 @@ const s = StyleSheet.create({
   brand: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
   wordmark: {
     color: c.ivory,
-    fontSize: 24,
+    fontSize: 27,
     fontWeight: "800",
     letterSpacing: -1.3,
     flexShrink: 1,
   },
-  picker: { gap: 7, flexShrink: 1 },
-  city: { color: c.ivory, fontWeight: "600", fontSize: 15 },
-  pin: { color: c.muted, fontSize: 13, letterSpacing: 1 },
+  picker: {
+    gap: 7,
+    flexShrink: 1,
+    paddingHorizontal: 10,
+    backgroundColor: c.surface,
+  },
+  city: { color: c.muted, fontWeight: "500", fontSize: 13 },
+  pin: { color: c.ivory, fontSize: 15, fontWeight: "600" },
   search: {
     flexDirection: "row",
     alignItems: "center",
     padding: 6,
     paddingLeft: 17,
-    borderRadius: 32,
+    borderRadius: design.field,
     borderWidth: 1,
-    borderColor: "#4B5B54",
+    borderColor: c.outline,
   },
-  fallback: { backgroundColor: "#212B28", borderTopColor: "#66766F" },
-  glass: { borderRadius: 32 },
+
   focus: { borderColor: c.mint, borderTopColor: c.mint },
   input: {
     flex: 1,
     minWidth: 0,
-    minHeight: 44,
+    minHeight: design.target,
     color: c.ivory,
-    fontSize: 19,
+    fontSize: design.body,
     fontWeight: "500",
     paddingHorizontal: 10,
   },
-  submit: { borderRadius: 22, backgroundColor: c.mint },
+  submit: { borderRadius: design.action, backgroundColor: c.mint },
   label: { fontSize: 13, marginTop: 10, color: c.muted, alignSelf: "center" },
   ghost: { alignSelf: "center", marginTop: 4 },
-  notice: { color: c.ivory, fontSize: 18, fontWeight: "500", paddingTop: 26 },
+  cart: { gap: 8, marginTop: 10, backgroundColor: c.tinted },
+  notice: {
+    color: c.warning,
+    fontSize: 16,
+    fontWeight: "500",
+    padding: 16,
+    marginTop: 16,
+    backgroundColor: c.surface,
+    borderRadius: design.action,
+  },
   backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "#0009" },
   sheet: {
-    backgroundColor: c.surface,
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
+    borderRadius: design.card,
     padding: 24,
     width: "100%",
     maxWidth: 680,
     alignSelf: "center",
     maxHeight: "100%",
   },
-  heading: { fontSize: 23, color: c.ivory, fontWeight: "700", flex: 1 },
-  locate: { gap: 8, marginVertical: 8 },
+  heading: {
+    fontSize: design.title,
+    color: c.ivory,
+    fontWeight: "700",
+    flex: 1,
+  },
+  locate: { gap: 8, marginVertical: 16, backgroundColor: c.ink },
   action: { color: c.mint, fontWeight: "600", fontSize: 16, flexShrink: 1 },
   usePin: {
     backgroundColor: c.mint,
-    borderRadius: 22,
+    borderRadius: design.action,
     paddingHorizontal: 14,
     maxWidth: "50%",
   },
-  pinLabel: { color: c.ink, fontWeight: "700", flexShrink: 1 },
+  pinLabel: { color: c.ink, fontWeight: "700", fontSize: 16, flexShrink: 1 },
   shop: {
+    minHeight: 52,
+    paddingVertical: 10,
     gap: 8,
     marginTop: 14,
     justifyContent: "center",
     backgroundColor: c.mint,
-    borderRadius: 22,
+    borderRadius: design.action,
     paddingHorizontal: 18,
   },
   coverage: { marginTop: 24, gap: 4 },
@@ -781,5 +793,11 @@ const s = StyleSheet.create({
     borderColor: c.border,
   },
   feedback: { color: c.ivory, marginTop: 10 },
-  secondary: { color: c.muted, fontSize: 14, marginTop: 4 },
+  secondary: {
+    color: c.muted,
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 4,
+    flexShrink: 1,
+  },
 });

@@ -28,7 +28,15 @@ import {
 import { price } from "./products";
 import { HiddenPages, type Visible } from "./Stores";
 import { ATTENTION_TEXT, type Job } from "./search";
-import { Button, palette as c, Icon } from "./ui";
+import {
+  Bar,
+  Button,
+  palette as c,
+  design,
+  Icon,
+  Skeleton,
+  StoreMark,
+} from "./ui";
 
 export function useCart() {
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -144,7 +152,7 @@ export function CartSheet({
     >
       <SafeAreaView style={s.root} edges={["top", "left", "right", "bottom"]}>
         <StatusBar barStyle="light-content" />
-        <View style={s.header}>
+        <Bar>
           <Text accessibilityRole="header" style={s.title}>
             {review ? `Before ${STORES[review.provider].name}` : "Your cart"}
           </Text>
@@ -157,7 +165,7 @@ export function CartSheet({
           >
             <Icon name="close" />
           </Button>
-        </View>
+        </Bar>
         <ScrollView contentContainerStyle={s.list}>
           {message ? (
             <Text accessibilityRole="alert" style={s.warn}>
@@ -173,7 +181,9 @@ export function CartSheet({
               <Text style={s.note}>
                 thriftto taps Add on each product page, the same way you would.
               </Text>
+              <Skeleton />
               <Button
+                accessibilityLabel="Stop adding items"
                 onPress={() => {
                   run.current?.cancel();
                   run.current = undefined;
@@ -199,6 +209,7 @@ export function CartSheet({
                   </Text>
                   {result?.status === "price_changed" && (
                     <Button
+                      accessibilityLabel={`Use the new price for ${item.label}`}
                       onPress={() =>
                         update((current) =>
                           updatePrice(current, item.key, result.priceInr),
@@ -213,6 +224,7 @@ export function CartSheet({
               ))}
               {blocked?.status === "attention" && (
                 <Button
+                  accessibilityLabel={`Open ${STORES[review.provider].name} to fix`}
                   onPress={() => {
                     const target = review.provider;
                     setReview(undefined);
@@ -226,6 +238,7 @@ export function CartSheet({
                 </Button>
               )}
               <Button
+                accessibilityLabel={`Continue to ${STORES[review.provider].name}`}
                 onPress={() => proceed(review.provider)}
                 style={s.primary}
               >
@@ -233,23 +246,34 @@ export function CartSheet({
                   Continue to {STORES[review.provider].name}
                 </Text>
               </Button>
-              <Button onPress={() => setReview(undefined)} style={s.left}>
+              <Button
+                accessibilityLabel="Edit cart"
+                onPress={() => setReview(undefined)}
+                style={s.left}
+              >
                 <Text style={s.action}>Edit cart</Text>
               </Button>
             </View>
           )}
           {!cart.length && (
-            <Text style={s.note}>
-              Your cart is empty. Add items from your search results.
-            </Text>
+            <View style={s.card}>
+              <Icon name="bag" size={32} color={c.mint} />
+              <Text accessibilityRole="header" style={s.store}>
+                Your cart is empty
+              </Text>
+              <Text style={s.note}>Add items from your search results.</Text>
+            </View>
           )}
           {sections(cart).map(({ provider, items, subtotalPaise }) => {
             const name = STORES[provider].name;
             return (
-              <View key={provider} style={s.section}>
-                <Text accessibilityRole="header" style={s.store}>
-                  {name}
-                </Text>
+              <View key={provider} style={s.card}>
+                <View style={s.storeRow}>
+                  <StoreMark provider={provider} />
+                  <Text accessibilityRole="header" style={s.store}>
+                    {name}
+                  </Text>
+                </View>
                 {items.map((item) => (
                   <View key={item.key} style={s.item}>
                     {item.imageUrl ? (
@@ -258,13 +282,9 @@ export function CartSheet({
                         style={s.image}
                         accessibilityIgnoresInvertColors
                       />
-                    ) : (
-                      <View style={s.image} />
-                    )}
+                    ) : null}
                     <View style={s.grow}>
-                      <Text style={s.name} numberOfLines={2}>
-                        {item.label}
-                      </Text>
+                      <Text style={s.name}>{item.label}</Text>
                       <Text style={s.note}>
                         {item.pack} ·{" "}
                         {price(Math.round(Number(item.priceInr) * 100))}
@@ -312,13 +332,15 @@ export function CartSheet({
                     </View>
                   </View>
                 ))}
-                <Text style={s.subtotal}>
-                  Item subtotal {price(subtotalPaise)}
-                </Text>
+                <View style={s.total}>
+                  <Text style={s.name}>Item subtotal</Text>
+                  <Text style={s.subtotal}>{price(subtotalPaise)}</Text>
+                </View>
                 <Text style={s.note}>
                   Delivery and fees shown at the store.
                 </Text>
                 <Button
+                  accessibilityLabel={`Checkout on ${name}`}
                   disabled={!!running}
                   onPress={() => checkout(provider)}
                   style={s.primary}
@@ -351,23 +373,22 @@ export function CartSheet({
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-    paddingHorizontal: 12,
+  title: {
+    color: c.ivory,
+    fontSize: design.title,
+    letterSpacing: -0.5,
+    fontWeight: "700",
+    flexShrink: 1,
   },
-  title: { color: c.ivory, fontSize: 20, fontWeight: "700", flexShrink: 1 },
   list: { padding: 16, gap: 8, paddingBottom: 32 },
-  note: { color: c.muted, fontSize: 14, marginTop: 2 },
-  warn: { color: "#F0B4A8", fontSize: 14, marginTop: 2 },
-  action: { color: c.mint, fontWeight: "600", fontSize: 15 },
-  name: { color: c.ivory, fontWeight: "600", fontSize: 16 },
+  note: { color: c.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
+  warn: { color: c.warning, fontSize: 14, marginTop: 2 },
+  action: { color: c.mint, fontWeight: "600", fontSize: 15, flexShrink: 1 },
+  name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
   card: {
-    gap: 6,
-    padding: 14,
-    borderRadius: 18,
+    gap: 10,
+    padding: 16,
+    borderRadius: design.card,
     backgroundColor: c.surface,
     borderWidth: 1,
     borderColor: c.border,
@@ -377,32 +398,60 @@ const s = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
   },
-  section: {
-    marginTop: 12,
-    gap: 8,
-    paddingTop: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
+  storeRow: { flexDirection: "row", gap: 12, alignItems: "center" },
+  store: { color: c.ivory, fontSize: 20, fontWeight: "700", flexShrink: 1 },
+  item: {
+    flexDirection: "row",
+    gap: 12,
+    paddingTop: 16,
+    borderTopWidth: 1,
     borderColor: c.border,
   },
-  store: { color: c.ivory, fontSize: 18, fontWeight: "700" },
-  item: { flexDirection: "row", gap: 12 },
   image: {
     width: 64,
     height: 64,
     borderRadius: 12,
     backgroundColor: c.surface,
   },
-  stepper: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
-  step: { borderWidth: 1, borderColor: c.border, borderRadius: 22 },
-  stepLabel: { color: c.ivory, fontSize: 20, fontWeight: "600" },
+  stepper: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 10,
+    flexWrap: "wrap",
+  },
+  step: { backgroundColor: c.ink, borderRadius: design.action },
+  stepLabel: { color: c.mint, fontSize: 20, fontWeight: "600" },
   quantity: { color: c.ivory, fontSize: 16, minWidth: 28, textAlign: "center" },
-  subtotal: { color: c.ivory, fontSize: 16, fontWeight: "700", marginTop: 4 },
+  total: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    flexWrap: "wrap",
+    borderTopWidth: 1,
+    borderColor: c.border,
+    paddingTop: 14,
+    marginTop: 6,
+  },
+  subtotal: {
+    color: c.ivory,
+    fontSize: 24,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
   primary: {
+    minHeight: 52,
     backgroundColor: c.mint,
-    borderRadius: 22,
+    borderRadius: design.action,
     paddingHorizontal: 18,
     marginTop: 6,
   },
-  primaryLabel: { color: c.ink, fontWeight: "700" },
+  primaryLabel: {
+    color: c.ink,
+    fontWeight: "700",
+    fontSize: 16,
+    flexShrink: 1,
+    textAlign: "center",
+  },
   left: { alignSelf: "flex-start" },
 });

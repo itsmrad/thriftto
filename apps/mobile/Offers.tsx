@@ -1,19 +1,9 @@
 import { useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { type Group, type Provider, price, stores } from "./products";
-import { Button, palette as c, Icon, Reveal } from "./ui";
+import { type Group, price, stores } from "./products";
+import { Button, palette as c, design, Icon, Reveal, StoreMark } from "./ui";
 
 type Offer = Group["offers"][number];
-const marks: Record<Provider, [string, string, string]> = {
-  blinkit: ["b", "#FBE36D", "#183327"],
-  zepto: ["Z", "#7A45D0", "#FFFFFF"],
-  instamart: ["i", "#B5471B", "#FFFFFF"],
-  bigbasket: ["bb", "#AFD974", "#18250A"],
-  "amazon-now": ["a", "#344867", "#FFCF88"],
-  "flipkart-minutes": ["F", "#3357B1", "#FFE688"],
-  jiomart: ["J", "#0A2885", "#FFFFFF"],
-};
-
 const timestamp = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata",
   day: "numeric",
@@ -76,7 +66,7 @@ export default function Offers({
           const id = `${offer.provider}:${offer.storeId}`;
           const open = expanded.includes(id);
           const name = stores[offer.provider];
-          const [mark, backgroundColor, color] = marks[offer.provider];
+
           const eligible = offer.available && offer.fresh;
           const status = !offer.fresh
             ? "Older observation"
@@ -105,18 +95,7 @@ export default function Offers({
                     {eligible ? index + 1 : "–"}
                   </Text>
                 )}
-                <View style={[s.monogram, { backgroundColor }]}>
-                  <Text
-                    allowFontScaling={false}
-                    style={[
-                      s.mark,
-                      { color },
-                      mark.length > 1 && { fontSize: 19 },
-                    ]}
-                  >
-                    {mark}
-                  </Text>
-                </View>
+                <StoreMark provider={offer.provider} />
                 <View style={[s.info, narrow && s.stacked]}>
                   <View style={s.nameBlock}>
                     <Text style={s.name}>{name}</Text>
@@ -167,7 +146,7 @@ const s = StyleSheet.create({
   section: { marginTop: 26, gap: 5 },
   heading: {
     color: c.ivory,
-    fontSize: 22,
+    fontSize: design.title,
     fontWeight: "700",
     letterSpacing: -0.55,
   },
@@ -175,19 +154,11 @@ const s = StyleSheet.create({
   list: {
     marginTop: 10,
     backgroundColor: c.surface,
-    borderRadius: 24,
+    borderRadius: design.card,
     overflow: "hidden",
   },
   rule: { borderColor: c.border, borderTopWidth: StyleSheet.hairlineWidth },
   row: { gap: 10, paddingHorizontal: 14, paddingVertical: 16 },
-  monogram: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  mark: { fontSize: 24, fontWeight: "800", letterSpacing: -1 },
   number: {
     fontWeight: "600",
     fontSize: 13,

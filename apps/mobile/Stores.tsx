@@ -42,7 +42,16 @@ import {
   STATUS_TEXT,
   type StoreResult,
 } from "./search";
-import { Button, palette as c, Icon } from "./ui";
+import {
+  Bar,
+  Button,
+  palette as c,
+  design,
+  Icon,
+  Reveal,
+  Skeleton,
+  StoreMark,
+} from "./ui";
 
 type NativeEvent<T> = { nativeEvent: T };
 type WebProps = {
@@ -126,7 +135,7 @@ export function StorePage({
     >
       <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
         <StatusBar barStyle="light-content" />
-        <View style={s.header}>
+        <Bar>
           <Button accessibilityLabel={`Close ${name}`} onPress={close}>
             <Icon name="close" />
           </Button>
@@ -140,25 +149,31 @@ export function StorePage({
           {page.mode === "buy" || page.mode === "checkout" ? (
             <View style={s.spacer} />
           ) : (
-            <Button onPress={done} style={s.done}>
+            <Button
+              accessibilityLabel={`Done with ${name}`}
+              onPress={done}
+              style={s.done}
+            >
               <Text style={s.doneLabel}>Done</Text>
             </Button>
           )}
+        </Bar>
+        <View style={s.instructions}>
+          {page.mode !== "buy" && (
+            <Text style={s.note}>
+              {page.mode === "connect"
+                ? `Sign in and set your delivery location on ${name}, then tap Done.`
+                : page.mode === "checkout"
+                  ? `Check your ${name} cart, choose payment and pay on ${name}. thriftto doesn’t see this page.`
+                  : `Fix what ${name} is asking for, then tap Done and try again.`}
+            </Text>
+          )}
+          {message ? (
+            <Text accessibilityRole="alert" style={s.warn}>
+              {message}
+            </Text>
+          ) : null}
         </View>
-        {page.mode !== "buy" && (
-          <Text style={s.note}>
-            {page.mode === "connect"
-              ? `Sign in and set your delivery location on ${name}, then tap Done.`
-              : page.mode === "checkout"
-                ? `Check your ${name} cart, choose payment and pay on ${name}. thriftto doesn’t see this page.`
-                : `Fix what ${name} is asking for, then tap Done and try again.`}
-          </Text>
-        )}
-        {message ? (
-          <Text accessibilityRole="alert" style={s.note}>
-            {message}
-          </Text>
-        ) : null}
         <View style={s.grow}>
           {createElement(Web, {
             ...shared,
@@ -278,16 +293,16 @@ export function ConnectStores({
     >
       <SafeAreaView style={s.root} edges={["top", "left", "right", "bottom"]}>
         <StatusBar barStyle="light-content" />
-        <View style={s.header}>
+        <Bar>
           <Text accessibilityRole="header" style={s.title}>
             Connect your stores
           </Text>
           <Button accessibilityLabel="Close store list" onPress={close}>
             <Icon name="close" />
           </Button>
-        </View>
+        </Bar>
         <ScrollView contentContainerStyle={s.list}>
-          <Text style={s.note}>
+          <Text style={s.intro}>
             Sign in once on each store. When you search, thriftto opens each
             connected store’s search page once on this device, in the
             background, and reads the prices shown. Your store sign-ins stay in
@@ -320,9 +335,14 @@ export function ConnectStores({
                   }
                   style={s.rowMain}
                 >
+                  <StoreMark provider={provider} />
                   <View style={s.grow}>
                     <Text style={s.name}>{name}</Text>
-                    <Text style={[s.note, attention && s.warn]}>{state}</Text>
+                    <Text
+                      style={[s.note, on && s.bestText, attention && s.warn]}
+                    >
+                      {state}
+                    </Text>
                   </View>
                   <Icon name="arrow" color={c.muted} size={18} />
                 </Button>
@@ -340,6 +360,8 @@ export function ConnectStores({
           <View style={s.row}>
             <Text style={[s.note, s.grow]}>Manual capture (debug)</Text>
             <Switch
+              accessibilityRole="switch"
+              hitSlop={10}
               accessibilityLabel="Manual capture (debug)"
               value={debug}
               onValueChange={setDebug}
@@ -360,6 +382,7 @@ function discount(item: ReviewItem) {
 }
 
 export function Results({
+  reduced,
   connected,
   results,
   groups,
@@ -373,10 +396,13 @@ export function Results({
   fix: (provider: Provider, url: string) => void;
   buy: (item: ReviewItem) => void;
   add: (item: ReviewItem) => void;
+  reduced: boolean;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / fontScale < 340;
   return (
     <View style={s.results}>
-      <Text accessibilityRole="header" style={s.name}>
+      <Text accessibilityRole="header" style={s.title}>
         Your stores
       </Text>
       {connected.map((provider) => {
@@ -385,15 +411,16 @@ export function Results({
         const name = STORES[provider].name;
         const detail =
           typeof result === "object" && result.status === "attention"
-            ? ATTENTION_TEXT[result.reason]
+            ? `Needs attention · ${ATTENTION_TEXT[result.reason]}`
             : STATUS_TEXT[status];
         return (
           <View
             key={provider}
             accessible={!(typeof result === "object" && "url" in result)}
             accessibilityLabel={`${name}: ${detail}`}
-            style={s.status}
+            style={s.row}
           >
+            <StoreMark provider={provider} />
             <View style={s.grow}>
               <Text style={s.name}>{name}</Text>
               <Text
@@ -404,79 +431,99 @@ export function Results({
               >
                 {detail}
               </Text>
+              {status === "loading" && <Skeleton />}
             </View>
             {typeof result === "object" && "url" in result && (
               <Button
                 accessibilityLabel={`Open ${name} to fix`}
+                style={s.open}
                 onPress={() => fix(provider, result.url)}
               >
-                <Text style={s.action}>Open {name}</Text>
+                <Text style={s.action}>Open</Text>
+                <Icon name="arrow" size={16} color={c.mint} />
               </Button>
             )}
           </View>
         );
       })}
-      {groups.map((group) => (
-        <View key={group.pack} style={s.group}>
-          <Text accessibilityRole="header" style={s.pack}>
-            {group.pack}
+      {connected.length > 0 &&
+        connected.every((provider) => {
+          const result = results[provider];
+          return typeof result === "object" && result.status === "no_results";
+        }) && (
+          <Text accessibilityRole="alert" style={s.intro}>
+            Try a shorter name or search without the pack size.
           </Text>
-          {group.items.map((item) => {
-            const best = group.best.has(item.id);
-            const off = discount(item);
-            const name = STORES[item.provider].name;
-            const priceText = price(Math.round(Number(item.priceInr) * 100));
-            return (
-              <View key={item.id} style={[s.offer, best && s.best]}>
-                {item.imageUrl ? (
-                  <Image
-                    source={{ uri: item.imageUrl }}
-                    style={s.image}
-                    accessibilityIgnoresInvertColors
-                  />
-                ) : (
-                  <View style={s.image} />
-                )}
-                <View style={s.grow}>
-                  <Text style={s.name} numberOfLines={2}>
-                    {item.label}
-                  </Text>
-                  <Text style={s.note}>
-                    {name} · {item.pack} ·{" "}
-                    {item.available ? "In stock" : "Out of stock"}
-                  </Text>
-                  <View style={s.prices}>
-                    <Text style={[s.price, best && s.bestText]}>
-                      {priceText}
+        )}
+      {groups.map((group) => (
+        <Reveal key={group.pack} reduced={reduced}>
+          <View style={s.group}>
+            <Text accessibilityRole="header" style={s.pack}>
+              {group.pack}
+            </Text>
+            {group.items.map((item) => {
+              const best = group.best.has(item.id);
+              const off = discount(item);
+              const name = STORES[item.provider].name;
+              const priceText = price(Math.round(Number(item.priceInr) * 100));
+              return (
+                <View
+                  key={item.id}
+                  style={[s.offer, best && s.best, compact && s.stacked]}
+                >
+                  {item.imageUrl ? (
+                    <Image
+                      source={{ uri: item.imageUrl }}
+                      style={s.image}
+                      accessibilityIgnoresInvertColors
+                    />
+                  ) : (
+                    <StoreMark provider={item.provider} />
+                  )}
+                  <View style={!compact && s.grow}>
+                    <Text style={s.name}>{item.label}</Text>
+                    <Text style={s.note}>
+                      {name} · {item.pack} ·{" "}
+                      {item.available ? "In stock" : "Out of stock"}
                     </Text>
-                    {item.mrpInr && (
-                      <Text style={s.mrp}>
-                        {price(Math.round(Number(item.mrpInr) * 100))}
+                    <View style={s.prices}>
+                      <Text style={[s.price, best && s.bestText]}>
+                        {priceText}
                       </Text>
-                    )}
-                    {off && <Text style={s.note}>{off}% off</Text>}
-                    {best && <Text style={s.bestText}>Cheapest</Text>}
-                  </View>
-                  <View style={s.actions}>
-                    <Button
-                      accessibilityLabel={`Add ${item.label} from ${name} to your thriftto cart`}
-                      onPress={() => add(item)}
-                      style={s.add}
-                    >
-                      <Text style={s.addLabel}>Add to cart</Text>
-                    </Button>
-                    <Button
-                      accessibilityLabel={`Buy ${item.label} on ${name}`}
-                      onPress={() => buy(item)}
-                    >
-                      <Text style={s.action}>Buy on {name}</Text>
-                    </Button>
+                      {item.mrpInr && (
+                        <Text style={s.mrp}>
+                          {price(Math.round(Number(item.mrpInr) * 100))}
+                        </Text>
+                      )}
+                      {off && <Text style={s.note}>{off}% off</Text>}
+                      {best && (
+                        <View style={s.badge}>
+                          <Icon name="check" size={14} color={c.ink} />
+                          <Text style={s.badgeLabel}>Cheapest</Text>
+                        </View>
+                      )}
+                    </View>
+                    <View style={s.actions}>
+                      <Button
+                        accessibilityLabel={`Add ${item.label} from ${name} to your thriftto cart`}
+                        onPress={() => add(item)}
+                        style={s.add}
+                      >
+                        <Text style={s.addLabel}>Add to cart</Text>
+                      </Button>
+                      <Button
+                        accessibilityLabel={`Buy ${item.label} on ${name}`}
+                        onPress={() => buy(item)}
+                      >
+                        <Text style={s.action}>Buy on {name}</Text>
+                      </Button>
+                    </View>
                   </View>
                 </View>
-              </View>
-            );
-          })}
-        </View>
+              );
+            })}
+          </View>
+        </Reveal>
       ))}
     </View>
   );
@@ -485,54 +532,69 @@ export function Results({
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
-  spacer: { width: 44 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-    paddingHorizontal: 12,
+  spacer: { width: design.target },
+  instructions: { paddingHorizontal: 20, paddingBottom: 12 },
+  intro: { color: c.muted, fontSize: 15, lineHeight: 22, marginBottom: 10 },
+  stacked: { flexDirection: "column" },
+  open: { gap: 6 },
+  title: {
+    color: c.ivory,
+    fontSize: design.title,
+    letterSpacing: -0.5,
+    fontWeight: "700",
+    flexShrink: 1,
   },
-  title: { color: c.ivory, fontSize: 20, fontWeight: "700", flexShrink: 1 },
-  done: { backgroundColor: c.mint, borderRadius: 22, paddingHorizontal: 16 },
+  done: {
+    backgroundColor: c.mint,
+    borderRadius: design.action,
+    paddingHorizontal: 16,
+  },
   doneLabel: { color: c.ink, fontWeight: "700" },
   web: { flex: 1, backgroundColor: "#fff" },
   hidden: { position: "absolute", left: 0, top: 0, opacity: 0 },
-  list: { padding: 16, gap: 4 },
-  note: { color: c.muted, fontSize: 14, paddingHorizontal: 0, marginTop: 2 },
-  warn: { color: "#F0B4A8" },
-  action: { color: c.mint, fontWeight: "600", fontSize: 15 },
+  list: { padding: 16, gap: 6 },
+  note: { color: c.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
+  warn: { color: c.warning },
+  action: { color: c.mint, fontWeight: "600", fontSize: 15, flexShrink: 1 },
   row: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: 8,
-    paddingVertical: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
+    gap: 12,
+    padding: 12,
+    borderRadius: design.card,
+    backgroundColor: c.surface,
   },
-  rowMain: { flex: 1, gap: 8, justifyContent: "flex-start" },
-  name: { color: c.ivory, fontWeight: "600", fontSize: 16 },
-  results: { marginTop: 24, gap: 4 },
-  status: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
+  rowMain: {
+    flexGrow: 1,
+    flexBasis: 175,
+    gap: 12,
+    justifyContent: "flex-start",
   },
+  name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
+  results: { marginTop: 24, gap: 8 },
   group: { marginTop: 20, gap: 8 },
   pack: { color: c.ivory, fontSize: 18, fontWeight: "700" },
   offer: {
     flexDirection: "row",
     gap: 12,
     padding: 12,
-    borderRadius: 18,
+    borderRadius: design.card,
     backgroundColor: c.surface,
     borderWidth: 1,
     borderColor: c.border,
   },
-  best: { borderColor: c.mint },
+  best: { borderColor: c.mint, backgroundColor: c.tinted },
+  badge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    backgroundColor: c.mint,
+  },
+  badgeLabel: { color: c.ink, fontSize: 13, fontWeight: "700" },
   image: { width: 64, height: 64, borderRadius: 12, backgroundColor: c.ink },
   prices: {
     flexDirection: "row",
@@ -541,7 +603,12 @@ const s = StyleSheet.create({
     gap: 8,
     marginTop: 4,
   },
-  price: { color: c.ivory, fontSize: 18, fontWeight: "700" },
+  price: {
+    color: c.ivory,
+    fontSize: 24,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
   mrp: { color: c.muted, textDecorationLine: "line-through" },
   bestText: { color: c.mint, fontWeight: "700" },
   actions: {
@@ -549,8 +616,12 @@ const s = StyleSheet.create({
     flexWrap: "wrap",
     alignItems: "center",
     gap: 12,
-    marginTop: 4,
+    marginTop: 12,
   },
-  add: { backgroundColor: c.mint, borderRadius: 22, paddingHorizontal: 14 },
+  add: {
+    backgroundColor: c.mint,
+    borderRadius: design.action,
+    paddingHorizontal: 14,
+  },
   addLabel: { color: c.ink, fontWeight: "700" },
 });

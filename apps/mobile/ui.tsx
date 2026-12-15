@@ -1,16 +1,43 @@
+import {
+  GlassView,
+  isGlassEffectAPIAvailable,
+  isLiquidGlassAvailable,
+} from "expo-glass-effect";
 import * as Haptics from "expo-haptics";
+import * as SystemUI from "expo-system-ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Animated,
+  Easing,
   Platform,
+  PlatformColor,
   Pressable,
   type PressableProps,
   type StyleProp,
   StyleSheet,
+  Text,
+  View,
   type ViewStyle,
 } from "react-native";
 import Svg, { Path } from "react-native-svg";
+import type { Provider } from "./products";
+
+const ios = Platform.OS === "ios";
+const android = Platform.OS === "android";
+export const design = {
+  target: ios ? 44 : 48,
+  card: ios ? 22 : 28,
+  action: ios ? 99 : 16,
+  field: ios ? 36 : 24,
+  title: ios ? 22 : 24,
+  body: ios ? 17 : 16,
+  duration: ios ? 200 : 260,
+  easing: ios ? Easing.out(Easing.cubic) : Easing.bezier(0.2, 0, 0, 1),
+  shadow: ios ? "0px 5px 14px #0000003D" : "0px 2px 6px #00000024",
+  keyboard: ios ? ("padding" as const) : undefined,
+  ios,
+};
 
 export const palette = {
   ink: "#101413",
@@ -19,9 +46,85 @@ export const palette = {
   muted: "#B5C1BA",
   mint: "#B7F2D1",
   ivory: "#F5F5ED",
+  raised: "#212B28",
+  outline: "#74877D",
+  warning: "#FFBEAA",
+  tinted: "#1B3329",
+  focus:
+    android && Number(Platform.Version) >= 31
+      ? PlatformColor("@android:color/system_accent1_200")
+      : "#B7F2D1",
 };
 
-export const serif = Platform.OS === "ios" ? "Georgia" : "serif";
+if (android)
+  void SystemUI.setBackgroundColorAsync(palette.ink).catch(() => undefined);
+
+export const serif = ios ? "Georgia" : "serif";
+
+export function Material({ radius }: { radius: number }) {
+  const [opaque, setOpaque] = useState(true);
+  useEffect(() => {
+    if (!ios || !isGlassEffectAPIAvailable() || !isLiquidGlassAvailable())
+      return;
+    void AccessibilityInfo.isReduceTransparencyEnabled().then(setOpaque);
+    const subscription = AccessibilityInfo.addEventListener(
+      "reduceTransparencyChanged",
+      setOpaque,
+    );
+    return () => subscription.remove();
+  }, []);
+  const style = [
+    StyleSheet.absoluteFill,
+    { borderRadius: radius, boxShadow: design.shadow },
+  ];
+  return opaque ? (
+    <View pointerEvents="none" style={[style, styles.fallback]} />
+  ) : (
+    <GlassView colorScheme="dark" style={style} pointerEvents="none" />
+  );
+}
+
+export function Bar({ children }: { children: ReactNode }) {
+  return (
+    <View style={styles.bar}>
+      <Material radius={design.card} />
+      {children}
+    </View>
+  );
+}
+
+export function Skeleton() {
+  return (
+    <View aria-hidden style={styles.skeleton}>
+      <View style={styles.bone} />
+      <View style={[styles.bone, { width: "60%" }]} />
+    </View>
+  );
+}
+
+const marks: Record<Provider, [string, string, string]> = {
+  blinkit: ["b", "#FBE36D", "#183327"],
+  zepto: ["Z", "#7A45D0", "#FFFFFF"],
+  instamart: ["i", "#B5471B", "#FFFFFF"],
+  bigbasket: ["bb", "#AFD974", "#18250A"],
+  "amazon-now": ["a", "#344867", "#FFCF88"],
+  "flipkart-minutes": ["F", "#3357B1", "#FFE688"],
+  jiomart: ["J", "#0A2885", "#FFFFFF"],
+};
+
+export function StoreMark({ provider }: { provider: Provider }) {
+  const [mark, backgroundColor, color] = marks[provider];
+  return (
+    <View aria-hidden style={[styles.monogram, { backgroundColor }]}>
+      <Text
+        allowFontScaling={false}
+        style={[styles.mark, { color }, mark.length > 1 && { fontSize: 19 }]}
+      >
+        {mark}
+      </Text>
+    </View>
+  );
+}
 
 const paths = {
   heart:
@@ -32,6 +135,7 @@ const paths = {
   up: "m6 15 6-6 6 6",
   close: "M6 6l12 12M6 18 18 6",
   check: "m4 12 5 5L20 6",
+  bag: "M4 8h16l1 13H3L4 8ZM8 10V7a4 4 0 0 1 8 0v3",
   pin: "M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
 };
 
@@ -75,11 +179,15 @@ export function Button({
   style,
   onPress,
   ...props
-}: Omit<PressableProps, "style"> & { style?: StyleProp<ViewStyle> }) {
+}: Omit<PressableProps, "style"> & {
+  accessibilityLabel: string;
+  style?: StyleProp<ViewStyle>;
+}) {
   const [focused, setFocused] = useState(false);
   return (
     <Pressable
       accessibilityRole="button"
+      android_ripple={{ color: "#8BADA54D", foreground: true }}
       {...props}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -92,7 +200,8 @@ export function Button({
       style={({ pressed }) => [
         styles.button,
         style,
-        pressed && { opacity: 0.65 },
+        pressed && ios && { opacity: 0.72 },
+        props.disabled && { opacity: 0.5 },
         focused && styles.focus,
       ]}
     />
@@ -127,7 +236,8 @@ export function Reveal({
     }
     const animation = Animated.timing(progress, {
       toValue: 1,
-      duration: 180,
+      duration: design.duration,
+      easing: design.easing,
       useNativeDriver: true,
     });
     animation.start();
@@ -141,7 +251,7 @@ export function Reveal({
           {
             translateY: progress.interpolate({
               inputRange: [0, 1],
-              outputRange: [6, 0],
+              outputRange: [ios ? 6 : 14, 0],
             }),
           },
         ],
@@ -153,12 +263,46 @@ export function Reveal({
 }
 
 const styles = StyleSheet.create({
+  monogram: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  mark: { fontSize: 24, fontWeight: "800", letterSpacing: -1 },
+  bar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginHorizontal: 12,
+    marginVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  fallback: {
+    backgroundColor: palette.raised,
+    borderWidth: ios ? 1 : 0,
+    borderColor: palette.border,
+    borderTopColor: "#53665D",
+  },
+  skeleton: { gap: 6, marginTop: 8 },
+  bone: {
+    backgroundColor: palette.border,
+    height: 8,
+    borderRadius: 4,
+    width: "85%",
+  },
   button: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: design.target,
+    minHeight: design.target,
+    maxWidth: "100%",
+    borderRadius: design.action,
+    overflow: "hidden",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
   },
-  focus: { outlineWidth: 2, outlineOffset: 2, outlineColor: palette.mint },
+  focus: { outlineWidth: 2, outlineOffset: 2, outlineColor: palette.focus },
 });

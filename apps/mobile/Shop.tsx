@@ -14,7 +14,6 @@ import {
   KeyboardAvoidingView,
   Linking,
   Modal,
-  Platform,
   ScrollView,
   Share,
   StatusBar,
@@ -47,7 +46,7 @@ import { captureScript } from "./capture.bundle";
 import { detectPin } from "./location";
 import { permit } from "./locationPermission";
 import { sensitivePath } from "./paths";
-import { Button, palette as c, Icon } from "./ui";
+import { Bar, Button, palette as c, design, Icon } from "./ui";
 
 type BrowserProps = {
   ref?: Ref<WebView>;
@@ -330,7 +329,7 @@ export default function Shop({
     >
       <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
         <StatusBar barStyle="light-content" />
-        <View style={s.header}>
+        <Bar>
           <Button accessibilityLabel="Close shop" onPress={requestClose}>
             <Icon name="close" />
           </Button>
@@ -343,7 +342,7 @@ export default function Shop({
           >
             <Text style={s.action}>Review {items.length}</Text>
           </Button>
-        </View>
+        </Bar>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -424,14 +423,14 @@ export default function Shop({
         <SafeAreaView edges={["bottom"]} />
         {review && (
           <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
+            behavior={design.keyboard}
             style={[StyleSheet.absoluteFill, s.sheet]}
           >
             <ScrollView
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={s.sheetContent}
             >
-              <View style={s.header}>
+              <Bar>
                 <Text accessibilityRole="header" style={s.title}>
                   Review prices
                 </Text>
@@ -441,13 +440,19 @@ export default function Shop({
                 >
                   <Icon name="close" />
                 </Button>
-              </View>
+              </Bar>
               <Text style={s.note}>
                 Your device’s geocoder may send your location to its provider.
                 thriftto doesn’t save your location. The PIN is the one you
                 confirm here, not one read from the store.
               </Text>
-              <Button onPress={locate} style={s.rowButton}>
+              <Button
+                accessibilityLabel={
+                  locating ? "Cancel lookup" : "Use current location"
+                }
+                onPress={locate}
+                style={s.rowButton}
+              >
                 <Icon name="pin" color={c.mint} />
                 <Text style={s.action}>
                   {locating ? "Cancel lookup" : "Use current location"}
@@ -467,7 +472,11 @@ export default function Shop({
                   selectionColor={c.mint}
                   style={s.field}
                 />
-                <Button onPress={confirmDelivery} style={s.usePin}>
+                <Button
+                  accessibilityLabel="Use PIN"
+                  onPress={confirmDelivery}
+                  style={s.usePin}
+                >
                   <Text style={s.saveLabel}>Use PIN</Text>
                 </Button>
               </View>
@@ -507,7 +516,7 @@ export default function Shop({
                     numeric
                     commit={(priceInr) => commit(item.id, { priceInr })}
                   />
-                  <View style={s.header}>
+                  <Bar>
                     <Button
                       accessibilityLabel={
                         item.available
@@ -530,7 +539,7 @@ export default function Shop({
                     >
                       <Text style={s.drop}>Remove</Text>
                     </Button>
-                  </View>
+                  </Bar>
                 </View>
               ))}
               <TextInput
@@ -556,12 +565,20 @@ export default function Shop({
                   {message}
                 </Text>
               ) : null}
-              <Button onPress={() => void send()} style={s.save}>
+              <Button
+                accessibilityLabel="Send to thriftto"
+                onPress={() => void send()}
+                style={s.save}
+              >
                 <Text style={s.saveLabel}>
                   {sending ? "Sending…" : "Send to thriftto"}
                 </Text>
               </Button>
-              <Button onPress={() => void share()} style={s.rowButton}>
+              <Button
+                accessibilityLabel="Share as JSONL"
+                onPress={() => void share()}
+                style={s.rowButton}
+              >
                 <Text style={s.action}>Share as JSONL</Text>
               </Button>
             </ScrollView>
@@ -570,10 +587,18 @@ export default function Shop({
         {discard && (
           <View style={[StyleSheet.absoluteFill, s.confirm]}>
             <Text style={s.title}>Discard saved prices?</Text>
-            <Button onPress={close} style={s.rowButton}>
+            <Button
+              accessibilityLabel="Discard"
+              onPress={close}
+              style={s.rowButton}
+            >
               <Text style={s.drop}>Discard</Text>
             </Button>
-            <Button onPress={() => setDiscard(false)} style={s.rowButton}>
+            <Button
+              accessibilityLabel="Keep"
+              onPress={() => setDiscard(false)}
+              style={s.rowButton}
+            >
               <Text style={s.action}>Keep</Text>
             </Button>
           </View>
@@ -585,20 +610,19 @@ export default function Shop({
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: c.ink },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-    paddingHorizontal: 12,
+  title: {
+    color: c.ivory,
+    fontSize: design.title,
+    letterSpacing: -0.5,
+    fontWeight: "700",
+    flexShrink: 1,
   },
-  title: { color: c.ivory, fontSize: 20, fontWeight: "700", flexShrink: 1 },
-  action: { color: c.mint, fontWeight: "600", fontSize: 15 },
+  action: { color: c.mint, fontWeight: "600", fontSize: 15, flexShrink: 1 },
   stores: { gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
   store: {
     borderWidth: 1,
     borderColor: c.border,
-    borderRadius: 22,
+    borderRadius: design.action,
     paddingHorizontal: 12,
   },
   storeOn: { borderColor: c.mint, backgroundColor: c.surface },
@@ -609,7 +633,7 @@ const s = StyleSheet.create({
   banner: { color: c.ivory, paddingHorizontal: 16, paddingTop: 8 },
   save: {
     margin: 12,
-    borderRadius: 22,
+    borderRadius: design.action,
     backgroundColor: c.mint,
     paddingHorizontal: 16,
   },
@@ -621,7 +645,7 @@ const s = StyleSheet.create({
   pinRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   field: {
     flex: 1,
-    minHeight: 44,
+    minHeight: design.target,
     color: c.ivory,
     borderWidth: 1,
     borderColor: c.border,
@@ -630,10 +654,10 @@ const s = StyleSheet.create({
   },
   usePin: {
     backgroundColor: c.mint,
-    borderRadius: 22,
+    borderRadius: design.action,
     paddingHorizontal: 14,
   },
-  drop: { color: "#F0B4A8", paddingVertical: 4 },
+  drop: { color: c.warning, paddingVertical: 4 },
   card: {
     gap: 8,
     paddingVertical: 12,

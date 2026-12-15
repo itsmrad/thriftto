@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
-import { Button, palette as c, Icon, Reveal, serif } from "./ui";
+import { Button, palette as c, design, Icon, Reveal, serif } from "./ui";
 
 export type Group = SearchResult["groups"][number];
 export type Provider = Group["offers"][number]["provider"];
@@ -108,6 +108,7 @@ export function Discovery({
             {items.map(({ name, image }) => (
               <Button
                 key={name}
+                accessibilityLabel={`Search for ${name}`}
                 style={s.choice}
                 onPress={() => choose(name.toLowerCase())}
               >
@@ -160,6 +161,7 @@ export function Product({
           {products.map((product) => (
             <Button
               key={product.sku}
+              accessibilityLabel={grocery(product)?.name ?? product.label}
               accessibilityState={{ selected: packs.includes(product) }}
               onPress={() => choose(product.sku)}
               style={s.option}
@@ -253,6 +255,7 @@ export function Product({
             return (
               <Button
                 key={sku}
+                accessibilityLabel={pack}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: selected }}
                 onPress={() => choose(sku)}
@@ -273,20 +276,23 @@ export function Product({
 
 const s = StyleSheet.create({
   discovery: { gap: 20, marginTop: 22 },
-  matches: { gap: 1 },
+  matches: { gap: 6 },
   heading: {
-    fontSize: 20,
+    fontSize: design.title,
+    letterSpacing: -0.55,
     fontWeight: "700",
     color: c.ivory,
-    marginBottom: 10,
+    marginBottom: 6,
   },
   choice: {
-    paddingVertical: 7,
-    gap: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
+    paddingVertical: 8,
+    paddingLeft: 10,
+    paddingRight: 18,
+    gap: 14,
+    borderRadius: design.card,
+    backgroundColor: c.surface,
   },
-  thumbnail: { width: 44, height: 44 },
+  thumbnail: { width: 50, height: 50 },
   item: { fontSize: 17, fontWeight: "600", color: c.ivory, flex: 1 },
   option: { marginRight: 22 },
   active: { color: c.mint, textDecorationLine: "underline", fontWeight: "700" },
@@ -326,11 +332,12 @@ const s = StyleSheet.create({
     right: -4,
     top: -8,
     backgroundColor: c.surface,
-    borderRadius: 22,
+    borderRadius: design.action,
     borderWidth: 1,
     borderColor: c.border,
   },
   segment: {
+    flexWrap: "wrap",
     backgroundColor: c.surface,
     borderWidth: 1,
     borderColor: c.border,
@@ -338,7 +345,7 @@ const s = StyleSheet.create({
     padding: 4,
     flexDirection: "row",
   },
-  pack: { flex: 1, gap: 6, borderRadius: 14 },
+  pack: { flexGrow: 1, gap: 6, paddingHorizontal: 10, borderRadius: 14 },
   selected: { backgroundColor: c.mint },
   packName: { fontWeight: "700", fontSize: 16, color: c.ivory, flexShrink: 1 },
 });
