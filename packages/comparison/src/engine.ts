@@ -1,5 +1,10 @@
 import { z } from "zod";
-import type { Catalog, Observation } from "./types.js";
+import {
+  CATALOG_PROVIDERS,
+  type Catalog,
+  type Observation,
+  type Provider,
+} from "./types.js";
 
 const MAX_GROUPS = 10;
 const MAX_OFFERS = 12;
@@ -19,7 +24,7 @@ const request = z.strictObject({
     .max(80),
 });
 
-function tokens(text: string) {
+function tokens(text: string): string[] {
   return (
     text
       .normalize("NFKC")
@@ -59,44 +64,80 @@ function groupBy(rows: Observation[], key: (row: Observation) => string) {
   return groups;
 }
 
-function indexProducts(observations: Observation[]) {
-  const products = groupBy(observations, (row) => row.sku);
-  return Array.from(products.values(), (rows) => {
-    const { sku, label, variant, pack } = firstRow(rows);
-    const stores = groupBy(rows, ({ provider, storeId }) =>
-      JSON.stringify([provider, storeId]),
-    );
-    return {
-      product: { sku, label, variant, pack },
-      words: new Set(tokens(`${label} ${variant} ${pack}`)),
-      quantities: new Set(quantities(tokens(pack))),
-      stores: Array.from(stores.values(), (history) =>
-        history
-          .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))
-          .slice(0, MAX_HISTORY),
-      ),
-    };
-  });
+function indexProduct(rows: Observation[]) {
+  const { sku, label, variant, pack } = firstRow(rows);
+  const stores = groupBy(rows, ({ provider, storeId }) =>
+    JSON.stringify([provider, storeId]),
+  );
+  return {
+    product: { sku, label, variant, pack },
+    stores: Array.from(stores.values(), (rows) => {
+      const timed = rows
+        .map((row) => ({ row, time: Date.parse(row.observedAt) }))
+        .sort((a, b) => b.time - a.time);
+      const history = timed.map(({ row }) => row);
+      return {
+        latest: firstRow(history),
+        time: timed[0]?.time ?? Number.NaN,
+        history: history.slice(0, MAX_HISTORY),
+      };
+    }),
+  };
 }
 
-function compare(stores: Observation[][], now: number) {
-  const offers = stores.map((rows) => {
-    const { provider, storeId, pricePaise, available, observedAt } =
-      firstRow(rows);
-    const age = now - Date.parse(observedAt);
-    const fresh = age >= 0 && age <= FRESH_MS;
+type Product = ReturnType<typeof indexProduct>;
+
+function indexProducts(observations: Observation[]) {
+  const providers = new Set(observations.map((row) => row.provider));
+  const postings = new Map<string, Set<Product>>();
+  for (const rows of groupBy(observations, (row) => row.sku).values()) {
+    const entry = indexProduct(rows);
+    const { label, variant, pack } = entry.product;
+    const keys = tokens(`${label} ${variant} ${pack}`);
+    keys.push(...quantities(tokens(pack)));
+    for (const key of keys) {
+      const posting = postings.get(key);
+      if (posting) posting.add(entry);
+      else postings.set(key, new Set([entry]));
+    }
+  }
+  return { providers, postings };
+}
+
+function* matchingProducts(
+  postings: Map<string, Set<Product>>,
+  terms: string[],
+) {
+  const sets: Set<Product>[] = [];
+  for (const key of [...terms, ...quantities(terms)]) {
+    const posting = postings.get(key);
+    if (!posting) return;
+    sets.push(posting);
+  }
+  sets.sort((a, b) => a.size - b.size);
+  const smallest = sets.shift();
+  if (!smallest) return;
+  for (const entry of smallest) {
+    if (sets.every((set) => set.has(entry))) yield entry;
+  }
+}
+
+function freshAt(time: number, now: number) {
+  const age = now - time;
+  return age >= 0 && age <= FRESH_MS;
+}
+
+function compare(stores: Product["stores"], now: number) {
+  const offers = stores.map(({ latest, time, history }) => {
+    const { provider, storeId, pricePaise, available, observedAt } = latest;
     return {
       provider,
       storeId,
       pricePaise,
       available,
       observedAt,
-      fresh,
-      history: rows.map(({ pricePaise, available, observedAt }) => ({
-        pricePaise,
-        available,
-        observedAt,
-      })),
+      fresh: freshAt(time, now),
+      history,
     };
   });
   const comparable = (offer: (typeof offers)[number]) =>
@@ -108,6 +149,11 @@ function compare(stores: Observation[][], now: number) {
     lowestPricePaise,
     offers: offers.slice(0, MAX_OFFERS).map((offer) => ({
       ...offer,
+      history: offer.history.map(({ pricePaise, available, observedAt }) => ({
+        pricePaise,
+        available,
+        observedAt,
+      })),
       lowest: comparable(offer) === lowestPricePaise,
     })),
     truncated: offers.length > MAX_OFFERS,
@@ -126,9 +172,37 @@ export type SearchResult = {
   truncated: boolean;
 };
 
-export function createCatalogSearch(
+export type CoverageStatus =
+  "in_stock" | "out_of_stock" | "stale" | "no_match" | "no_data";
+
+export type PriceSearchResult = SearchResult & {
+  coverage: { provider: Provider; status: CoverageStatus }[];
+};
+
+type Coverage = Map<Provider, CoverageStatus>;
+
+function recordCoverage(
+  coverage: Coverage,
+  stores: Product["stores"],
+  now: number,
+) {
+  for (const {
+    latest: { provider, available },
+    time,
+  } of stores) {
+    const current = coverage.get(provider);
+    if (current === "in_stock") continue;
+    if (freshAt(time, now)) {
+      coverage.set(provider, available ? "in_stock" : "out_of_stock");
+    } else if (current === "no_match") {
+      coverage.set(provider, "stale");
+    }
+  }
+}
+
+function createIndexedSearch(
   catalog: Catalog | undefined,
-  clock = () => Date.now(),
+  clock: () => number,
 ) {
   const byPin = new Map<string, ReturnType<typeof indexProducts>>();
   for (const [pin, rows] of groupBy(
@@ -138,7 +212,7 @@ export function createCatalogSearch(
     byPin.set(pin, indexProducts(rows));
   }
 
-  return (input: unknown): SearchResult => {
+  return (input: unknown, coverage?: Coverage): SearchResult => {
     const parsed = request.safeParse(input);
     if (!parsed.success) throw new InvalidSearchError("Invalid PIN or query");
     const { pin, query } = parsed.data;
@@ -146,13 +220,50 @@ export function createCatalogSearch(
     if (!terms.length) throw new InvalidSearchError("No searchable terms");
     if (!catalog) throw new DataUnavailableError("No catalog configured");
 
-    const required = quantities(terms);
-    const matches = (byPin.get(pin) ?? []).filter(
-      ({ words, quantities }) =>
-        terms.every((term) => words.has(term)) &&
-        required.every((pair) => quantities.has(pair)),
-    );
+    const index = byPin.get(pin);
     const now = clock();
+    const groups: SearchResult["groups"] = [];
+    let truncated = false;
+    if (index) {
+      if (coverage) {
+        for (const provider of index.providers)
+          coverage.set(provider, "no_match");
+      }
+      if (coverage) {
+        const inStock: Product[] = [];
+        const others: Product[] = [];
+        let count = 0;
+        for (const entry of matchingProducts(index.postings, terms)) {
+          count++;
+          recordCoverage(coverage, entry.stores, now);
+          const tier = entry.stores.some(
+            ({ latest, time }) => latest.available && freshAt(time, now),
+          )
+            ? inStock
+            : others;
+          if (tier.length < MAX_GROUPS) tier.push(entry);
+        }
+        for (const { product, stores } of [...inStock, ...others].slice(
+          0,
+          MAX_GROUPS,
+        )) {
+          groups.push({ ...product, ...compare(stores, now) });
+        }
+        truncated = count > MAX_GROUPS;
+      } else {
+        for (const { product, stores } of matchingProducts(
+          index.postings,
+          terms,
+        )) {
+          if (groups.length < MAX_GROUPS) {
+            groups.push({ ...product, ...compare(stores, now) });
+          } else {
+            truncated = true;
+            break;
+          }
+        }
+      }
+    }
     return {
       mode: catalog.mode,
       pin,
@@ -160,11 +271,42 @@ export function createCatalogSearch(
       currency: "INR",
       comparison: "item-price-only",
       fees: "unknown",
-      groups: matches.slice(0, MAX_GROUPS).map(({ product, stores }) => ({
-        ...product,
-        ...compare(stores, now),
-      })),
-      truncated: matches.length > MAX_GROUPS,
+      groups,
+      truncated,
     };
   };
+}
+
+export function createCatalogSearch(
+  catalog: Catalog | undefined,
+  clock = () => Date.now(),
+) {
+  return createSearches(catalog, clock).search;
+}
+
+export function createPriceSearch(
+  catalog: Catalog | undefined,
+  clock = () => Date.now(),
+) {
+  return createSearches(catalog, clock).prices;
+}
+
+export function createSearches(
+  catalog: Catalog | undefined,
+  clock = () => Date.now(),
+) {
+  const indexed = createIndexedSearch(catalog, clock);
+  const search = (input: unknown): SearchResult => indexed(input);
+  const prices = (input: unknown): PriceSearchResult => {
+    const statuses: Coverage = new Map();
+    const result = indexed(input, statuses);
+    return {
+      ...result,
+      coverage: CATALOG_PROVIDERS.map((provider) => ({
+        provider,
+        status: statuses.get(provider) ?? "no_data",
+      })),
+    };
+  };
+  return { search, prices };
 }

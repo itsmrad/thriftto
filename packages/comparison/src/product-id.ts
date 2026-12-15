@@ -5,6 +5,9 @@ export function isProductId(provider: Provider, id: string): boolean {
   switch (provider) {
     case "blinkit":
       return /^(?:0|[1-9]\d{0,11})$/.test(id);
+    case "bigbasket":
+    case "jiomart":
+      return /^[1-9]\d{0,11}$/.test(id);
     case "zepto":
       return /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id);
     case "instamart":
@@ -51,6 +54,18 @@ export function productId(provider: Provider, productUrl: string): string {
         id = /^\/item\/(\w+)\/?$/.exec(pathname)?.[1];
       } else if (hostname === "swiggy.com" || hostname === "www.swiggy.com") {
         id = /^\/instamart\/item\/(\w+)\/?$/.exec(pathname)?.[1];
+      }
+      break;
+    case "bigbasket":
+      if (hostname === "www.bigbasket.com") {
+        id = /^\/pd\/(\d+)\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/.exec(pathname)?.[1];
+      }
+      break;
+    case "jiomart":
+      if (hostname === "www.jiomart.com") {
+        id = /^\/product\/[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{6}-(\d+)\/?$/.exec(
+          pathname,
+        )?.[1];
       }
       break;
     case "amazon-now":

@@ -58,9 +58,10 @@ In another terminal:
 
 ```sh
 curl --json '{"pin":"560001","query":"milk"}' http://127.0.0.1:3000/v1/search
+curl --json '{"pin":"560001","query":"milk"}' http://127.0.0.1:3000/v2/prices
 ```
 
-`POST /v1/search` accepts up to 8 KiB of UTF-8 JSON. Set `THRIFTTO_API_PORT`
+Both POST routes accept up to 8 KiB of UTF-8 JSON. Set `THRIFTTO_API_PORT`
 to change the port. Use `127.0.0.1` or `localhost` as the host. If present,
 `Origin` must match the HTTP host and port. Invalid searches return 400;
 disallowed hosts or origins return 403; missing data returns 503.
@@ -69,8 +70,40 @@ The API has no authentication. Do not expose it to the network.
 For MCP, configure a stdio client to launch `node` with the absolute path
 to `apps/mcp/dist/index.js` as its argument and `THRIFTTO_DEMO=1` in its
 environment. Call the read-only `search_products` tool with the same JSON.
-Its `structuredContent` matches the API response. Treat product data as
+Its `structuredContent` matches `/v1/search`. Treat product data as
 untrusted text, not instructions.
+
+### Seven-store pricing
+
+`POST /v2/prices` returns the v1 fields plus `coverage`, an array of
+`{provider, status}` entries for `blinkit`, `zepto`, `instamart`, `bigbasket`,
+`amazon-now`, `flipkart-minutes` and `jiomart`. Search reads local observations
+only. The six-provider demo has no JioMart data.
+
+Coverage summarizes the entire query at the requested PIN **before** limiting
+groups or offers. Prices still compete only within an exact SKU and pack.
+For each provider, the first applicable status wins:
+
+| Status         | What the local snapshot shows                                        |
+| -------------- | -------------------------------------------------------------------- |
+| `in_stock`     | At least one fresh matching offer is available.                      |
+| `out_of_stock` | Fresh matches exist, but none are available.                         |
+| `stale`        | All matching offers are older than 15 minutes.                       |
+| `no_match`     | The provider has observations at this PIN, but none match the query. |
+| `no_data`      | The provider has no observations at this PIN.                        |
+
+Missing observations do not establish stock or delivery eligibility.
+Confirm quick-service coverage when sourcing observations, including
+BigBasket Now (`bigbasket`). A product URL cannot establish that channel.
+
+With `THRIFTTO_CATALOG_PATH`, each request checks the catalog file and,
+after the importer atomically replaces it, reloads one shared snapshot
+synchronously before answering. Catalogs are capped at 4 MiB and 10,000
+rows (a reload of that size is typically under 200 ms). `/v1/search` and
+`/v2/prices` then read that same snapshot. If the new file is missing or
+invalid, both return 503 until a valid catalog is in place; they never
+serve the previous snapshot or demo data. MCP keeps the snapshot loaded
+at startup.
 
 ## Search
 
@@ -95,7 +128,8 @@ Choose one data source when starting the HTTP or MCP server:
 
 Without either setting, searches report that data is unavailable. Conflicting
 settings or an invalid catalog prevent startup; there is no demo fallback.
-Restart the server to load a new snapshot.
+Restart MCP to load a new snapshot. The API reloads a replaced catalog
+file on the next request.
 
 ### Import an authorized provider feed
 
@@ -112,9 +146,12 @@ symlinks and an absolute, canonical output path in an existing directory
 only trusted operators can write to. Supply one UTF-8 JSON object per line
 with exactly these fields:
 
-- `provider`: `blinkit`, `zepto`, `instamart`, `amazon-now` or
-  `flipkart-minutes`; `productUrl`: the matching provider’s HTTPS product URL.
+- `provider`: `blinkit`, `zepto`, `instamart`, `bigbasket`, `amazon-now`,
+  `flipkart-minutes` or `jiomart`; `productUrl`: the provider's HTTPS product URL.
   See [supported URL patterns](packages/comparison/src/product-id.ts).
+- For `bigbasket` and `jiomart` only, include `"quickDeliveryConfirmed": true`
+  after independently confirming the offer is for quick delivery at that PIN.
+  Omit this field for all other providers. It is not stored in the catalog.
 - `pin`, `storeId`, `sku`, `label`, `variant`, `pack`: use a global SKU
   curated by the operator for one exact product, variant and pack across stores.
 - `priceInr`: a positive decimal string such as `"29.50"` (at most two
@@ -128,8 +165,9 @@ identical observations and rejects conflicts instead of overwriting them.
 Both input and merged output are limited to 4 MiB and 10,000 observations.
 The importer writes a `productIds` array aligned with `observations` to
 check product-to-SKU mappings across imports. Legacy rows may have `null`
-IDs. Search validates this metadata but does not return it. Restart the API
-or MCP server with `THRIFTTO_CATALOG_PATH` pointing to the output.
+IDs. Search validates this metadata but does not return it. Point
+`THRIFTTO_CATALOG_PATH` at the output. The API picks up later imports
+automatically; restart MCP to refresh it.
 
 Use the same non-secret authorization reference on subsequent imports.
 The importer writes `<output>.lock` before atomically replacing the catalog.
@@ -168,8 +206,7 @@ THRIFTTO_CATALOG_PATH=/absolute/path/catalog.json node apps/api/dist/index.js
 - Supply UTF-8 JSON up to 4 MiB, with 1–10,000 observations and no extra
   fields. `authorizationRef` is a non-secret reference to your permission
   record, not a verification of rights. It is not returned by search.
-- Use `blinkit`, `zepto`, `instamart`, `bigbasket`, `amazon-now` or
-  `flipkart-minutes`. Use the same SKU across providers only for identical
+- Use one of the seven provider IDs above. Use the same SKU across providers only for identical
   products. Label, variant and pack must be consistent per SKU.
 - Use trimmed, nonempty text fields up to 128 characters without control
   characters or bidirectional controls. Prices must be positive integers.

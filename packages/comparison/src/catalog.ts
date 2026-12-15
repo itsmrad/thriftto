@@ -10,7 +10,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
 import { isProductId } from "./product-id.js";
 import { milkCatalog } from "./samples.js";
-import { type Catalog, type Observation, PROVIDERS } from "./types.js";
+import { CATALOG_PROVIDERS, type Catalog, type Observation } from "./types.js";
 
 export const MAX_BYTES = 4 * 1024 * 1024;
 export const MAX_ROWS = 10_000;
@@ -32,7 +32,7 @@ const fileSchema = z.strictObject({
 
 export const observationSchema = z.strictObject({
   pin: z.string().regex(/^[1-9][0-9]{5}$/),
-  provider: z.enum(PROVIDERS),
+  provider: z.enum(CATALOG_PROVIDERS),
   storeId: text,
   sku: text,
   label: text,

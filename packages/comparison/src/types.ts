@@ -7,7 +7,9 @@ export const PROVIDERS = [
   "flipkart-minutes",
 ] as const;
 
-export type Provider = (typeof PROVIDERS)[number];
+export type DemoProvider = (typeof PROVIDERS)[number];
+export const CATALOG_PROVIDERS = [...PROVIDERS, "jiomart"] as const;
+export type Provider = (typeof CATALOG_PROVIDERS)[number];
 
 export type Observation = {
   pin: string;
