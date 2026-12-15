@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDERS } from "../capture.ts";
-import { liveArea, livePrices, pricesEndpoint } from "../prices.ts";
+import { livePrices, pricesEndpoint } from "../prices.ts";
 
 const endpoint = "http://100.117.152.35:8084/v2/prices";
 const observedAt = "2026-12-15T10:00:00.000Z";
@@ -64,8 +64,6 @@ test("live mode only turns on for a credential-free /v2/prices URL", () => {
       pricesEndpoint({ EXPO_PUBLIC_PRICES_ENDPOINT: raw }),
       undefined,
     );
-  assert.deepEqual(liveArea(" 110001 "), { pin: "110001", city: "Deliver to" });
-  assert.match(String(liveArea("012345")), /six digits/);
 });
 
 test("live search posts pin and query and returns groups with coverage", async (t) => {

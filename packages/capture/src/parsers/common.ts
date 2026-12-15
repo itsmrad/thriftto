@@ -47,6 +47,10 @@ export type Candidate = {
   confidence: Confidence;
   /** Required for the four quick-service providers. Omit otherwise. */
   quickService?: boolean;
+  /** Image as rendered on the page. UI only. */
+  imageUrl?: string;
+  /** Struck MRP shown next to the selling price. UI only. */
+  mrpInr?: string;
 };
 
 /** UI only. Do not put flags on the offer sent to the feed. */
@@ -81,6 +85,8 @@ export type ParsedOffer = {
   available?: boolean;
   quickService?: boolean;
   unitUnknown?: boolean;
+  imageUrl?: string;
+  mrpInr?: string;
 };
 
 export type CandidateDraft = {
@@ -95,6 +101,8 @@ export type CandidateDraft = {
   storeId?: string;
   productId?: string;
   quickService?: boolean;
+  imageUrl?: string;
+  mrpInr?: string;
 };
 
 export type DomPdp = {
@@ -465,11 +473,7 @@ export function embeddedPrice(
   return { ambiguous: true, unitUnknown: false };
 }
 
-export function domPdp(doc: Document): DomPdp {
-  const h1 = doc.querySelector("h1");
-  const label = textField(h1?.textContent ?? "");
-  const pack = packText(h1?.textContent ?? "") ?? packFromClass(doc);
-  const hits = collectPrices(doc);
+function pickPrice(hits: { inr: string; mrp: boolean; labeled: boolean }[]) {
   const selling = unique(hits.filter((hit) => !hit.mrp && hit.labeled));
   const unmarked = unique(hits.filter((hit) => !hit.mrp && !hit.labeled));
   const mrps = hits.filter((hit) => hit.mrp).map((hit) => hit.inr);
@@ -483,8 +487,16 @@ export function domPdp(doc: Document): DomPdp {
   } else if (unmarked && minMrp && inrPaise(unmarked) <= inrPaise(minMrp)) {
     priceInr = unmarked;
   }
+  return { priceInr, minMrp, ambiguous: !priceInr && hits.length > 0 };
+}
+
+export function domPdp(doc: Document): DomPdp {
+  const h1 = doc.querySelector("h1");
+  const label = textField(h1?.textContent ?? "");
+  const pack = packText(h1?.textContent ?? "") ?? packFromClass(doc);
+  const { priceInr, ambiguous } = pickPrice(collectPrices(doc));
   const available = availabilityFromText(visibleText(doc));
-  const row: DomPdp = { ambiguous: !priceInr && hits.length > 0 };
+  const row: DomPdp = { ambiguous };
   if (label) row.label = label;
   if (pack) row.pack = pack;
   if (priceInr) row.priceInr = priceInr;
@@ -524,12 +536,119 @@ export function candidate(draft: CandidateDraft): Candidate | undefined {
     available: draft.available,
     productId: id,
     confidence: draft.confidence,
+    ...display(draft, price),
   };
   if (requiresQuickService(draft.provider)) {
     if (typeof draft.quickService !== "boolean") return undefined;
     return { ...base, quickService: draft.quickService };
   }
   return base;
+}
+
+function display(draft: CandidateDraft, price: string) {
+  const out: { imageUrl?: string; mrpInr?: string } = {};
+  const image = imageHref(draft.imageUrl);
+  if (image) out.imageUrl = image;
+  const mrp = parseInr(draft.mrpInr);
+  if (mrp && inrPaise(mrp) >= inrPaise(price)) out.mrpInr = mrp;
+  return out;
+}
+
+function imageHref(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 2048 || /[\s\\]/.test(value))
+    return undefined;
+  const url = URL.parse(value);
+  if (url?.protocol !== "https:" || url.username || url.password)
+    return undefined;
+  return url.href;
+}
+
+/** shortcut: listing cards are read from rendered DOM by product links; unverified until real search pages are saved as fixtures. */
+export function domListing(
+  provider: CaptureProvider,
+  doc: Document,
+  url: URL,
+): ParsedOffer[] {
+  const idOf = (a: Element) => {
+    const href = URL.parse(a.getAttribute("href") ?? "", url)?.href;
+    const id = href ? productIdFromUrl(provider, href) : undefined;
+    return id && href ? { id, href } : undefined;
+  };
+  const ids = (root: Element) => {
+    const found = new Set<string>();
+    for (const a of root.querySelectorAll("a[href]")) {
+      const id = idOf(a)?.id;
+      if (id) found.add(id);
+      if (found.size > 1) break;
+    }
+    return found;
+  };
+  const offers: ParsedOffer[] = [];
+  const seen = new Set<string>();
+  for (const a of [...doc.querySelectorAll("body a[href]")].slice(0, 400)) {
+    if (offers.length >= MAX_ROWS) break;
+    const link = idOf(a);
+    if (!link || seen.has(link.id)) continue;
+    seen.add(link.id);
+    let card: Element = a;
+    for (let depth = 0; depth < 8; depth += 1) {
+      const parent: Element | null = card.parentElement;
+      if (!parent || parent === doc.body || ids(parent).size > 1) break;
+      card = parent;
+    }
+    const text = visibleText(card);
+    const hits = collectPrices(card);
+    const price = pickPrice(hits);
+    if (!price.priceInr && hits.every((hit) => !hit.mrp)) {
+      price.priceInr = unique(hits);
+      price.ambiguous = !price.priceInr;
+    }
+    const img = card.querySelector("img");
+    const label =
+      productName(a.getAttribute("aria-label")) ??
+      productName(img?.getAttribute("alt")) ??
+      longestLine(card);
+    if (!label) continue;
+    const add = [...card.querySelectorAll("button, [role=button]")].some((el) =>
+      /^\s*add\s*$/i.test(el.textContent ?? ""),
+    );
+    const offer: ParsedOffer = {
+      productUrl: link.href,
+      productId: link.id,
+      label,
+      variant: label,
+      storeId: "web",
+      ambiguous: price.ambiguous || !price.priceInr,
+    };
+    const pack = packText(label) ?? packText(text);
+    if (pack) offer.pack = pack;
+    if (price.priceInr) offer.priceInr = price.priceInr;
+    if (price.minMrp) offer.mrpInr = price.minMrp;
+    const available = availabilityFromText(text) ?? (add ? true : undefined);
+    if (available !== undefined) offer.available = available;
+    const image = imageHref(
+      URL.parse(img?.getAttribute("src") ?? "", url)?.href,
+    );
+    if (image) offer.imageUrl = image;
+    offers.push(offer);
+  }
+  return offers;
+}
+
+function longestLine(card: Element): string | undefined {
+  let best: string | undefined;
+  for (const el of [card, ...card.querySelectorAll("*")]) {
+    if (el.closest("script, style, noscript, button")) continue;
+    const line = productName(ownText(el));
+    if (
+      line &&
+      /\p{L}{3}/u.test(line) &&
+      !/₹|\brs\.?\s*\d|\boff\b|\bmins?\b/i.test(line) &&
+      line.length > (best?.length ?? 0)
+    )
+      best = line;
+  }
+  return best;
 }
 
 export function finishOffer(
@@ -574,6 +693,8 @@ export function finishOffer(
     storeId: offer.storeId,
     productId: offer.productId,
     ...(typeof service === "boolean" ? { quickService: service } : {}),
+    ...(offer.imageUrl ? { imageUrl: offer.imageUrl } : {}),
+    ...(offer.mrpInr ? { mrpInr: offer.mrpInr } : {}),
   });
   if (!row) return flag("notProduct", "Product URL or fields did not validate");
   return { candidate: row };
@@ -629,6 +750,8 @@ export function readStore(
       if (dom.available !== undefined) offer.available = dom.available;
       take([offer], "dom");
     }
+  } else if (!pageId) {
+    take(domListing(provider, doc, url), "dom");
   }
   const accepted = new Set(candidates.map((row) => row.productId));
   const kept = flags.filter((flag) => {
@@ -1114,10 +1237,14 @@ function marked(el: Element, words: string[], tags: string[]): boolean {
 }
 
 function collectPrices(
-  doc: Document,
+  root: Document | Element,
 ): { inr: string; mrp: boolean; labeled: boolean }[] {
   const hits: { inr: string; mrp: boolean; labeled: boolean }[] = [];
-  for (const el of doc.querySelectorAll("body *")) {
+  const els =
+    "body" in root
+      ? root.querySelectorAll("body *")
+      : [root, ...root.querySelectorAll("*")];
+  for (const el of els) {
     if (el.closest("script, style, noscript")) continue;
     const text = ownText(el);
     if (!/[₹]|rs\.?|inr/i.test(text)) continue;
@@ -1152,8 +1279,8 @@ function packFromClass(doc: Document): string | undefined {
   return undefined;
 }
 
-function visibleText(doc: Document): string {
-  const body = doc.body;
+function visibleText(root: Document | Element): string {
+  const body = "body" in root ? root.body : root;
   if (!body) return "";
   const parts: string[] = [];
   const walk = (node: Node) => {

@@ -369,7 +369,7 @@ export default function Shop({
             source: { uri },
             style: s.web,
             originWhitelist: ["https://*", "http://*"],
-            sharedCookiesEnabled: false,
+            sharedCookiesEnabled: true,
             setSupportMultipleWindows: false,
             javaScriptCanOpenWindowsAutomatically: false,
             allowsBackForwardNavigationGestures: true,

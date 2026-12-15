@@ -68,7 +68,10 @@ const CANDIDATE_KEYS = new Set([
   "priceInr",
   "available",
   "quickService",
+  "imageUrl",
+  "mrpInr",
 ]);
+const PAGES = new Set(["ok", "login", "location", "captcha"]);
 const PRICE = /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/;
 const PIN = /^[1-9][0-9]{5}$/;
 const CONTROL = /[\p{Cc}\p{Bidi_Control}]/u;
@@ -92,7 +95,11 @@ export type ReviewItem = {
   priceInr: string;
   available: boolean;
   observedAt: string;
+  imageUrl?: string;
+  mrpInr?: string;
 };
+
+export type Page = "ok" | "login" | "location" | "captcha";
 
 export type Dropped = { id: string; label: string; reason: string };
 
@@ -352,6 +359,25 @@ function parseCandidate(value: unknown, expected: Provider) {
     storeId = row.storeId;
   }
   if ("quickService" in row && typeof row.quickService !== "boolean") return;
+  const display: { imageUrl?: string; mrpInr?: string } = {};
+  if ("imageUrl" in row) {
+    const image =
+      typeof row.imageUrl === "string" && row.imageUrl.length <= 2048
+        ? URL.parse(row.imageUrl)
+        : null;
+    if (image?.protocol !== "https:" || image.username || image.password)
+      return;
+    display.imageUrl = image.href;
+  }
+  if ("mrpInr" in row) {
+    if (
+      typeof row.mrpInr !== "string" ||
+      !validPrice(row.mrpInr) ||
+      Number(row.mrpInr) < Number(row.priceInr)
+    )
+      return;
+    display.mrpInr = row.mrpInr;
+  }
   const quick = row.quickService;
   const label = row.label;
   if (QUICK_DROP.has(expected) && quick === false) {
@@ -372,6 +398,7 @@ function parseCandidate(value: unknown, expected: Provider) {
       pack: row.pack,
       priceInr: row.priceInr,
       available: row.available,
+      ...display,
     },
   };
 }
@@ -394,10 +421,14 @@ export function acceptCapture(raw: unknown, expected: Provider, now: Date) {
     message.type !== "thriftto-capture" ||
     !Array.isArray(message.candidates) ||
     message.candidates.length > MAX_CANDIDATES ||
-    Object.keys(message).some((key) => key !== "type" && key !== "candidates")
+    Object.keys(message).some(
+      (key) => key !== "type" && key !== "candidates" && key !== "page",
+    ) ||
+    ("page" in message && !PAGES.has(String(message.page)))
   ) {
     return { error: "Couldn't read prices on this page." };
   }
+  const page = (message.page ?? "ok") as Page;
   const observedAt = now.toISOString();
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(observedAt)) {
     return { error: "Couldn't read prices on this page." };
@@ -427,7 +458,7 @@ export function acceptCapture(raw: unknown, expected: Provider, now: Date) {
       observedAt,
     });
   }
-  return { items, dropped };
+  return { items, dropped, page };
 }
 
 export function applyEdit(items: ReviewItem[], id: string, patch: ItemPatch) {

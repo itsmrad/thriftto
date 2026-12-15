@@ -351,3 +351,109 @@ test("the bundle guard catches cookie access but allows privacy key names", () =
     assert.doesNotMatch(safe, forbiddenApi, safe);
   }
 });
+
+function runBundle(html: string, href: string, settle?: number) {
+  const { document } = parseHTML(`<html><body>${html}</body></html>`);
+  return {
+    document,
+    posted: new Promise<unknown>((resolve) => {
+      runInNewContext(captureScript, {
+        URL,
+        URLSearchParams,
+        Date,
+        setTimeout,
+        document,
+        location: { href },
+        addEventListener: (_: string, fn: () => void) => setTimeout(fn, 0),
+        window: {
+          __thrifttoSettle: settle,
+          ReactNativeWebView: { postMessage: resolve },
+        },
+      });
+    }),
+  };
+}
+
+test("the bundled script flags login, location and captcha pages without solving them", async () => {
+  for (const [html, page] of [
+    ['<form><input type="password"></form>', "login"],
+    ["<p>Please select your delivery location to see products</p>", "location"],
+    ['<iframe src="https://example.com/recaptcha/api2"></iframe>', "captcha"],
+    ["<p>Are you a robot?</p>", "captcha"],
+    ["<p>No results for milk</p>", "ok"],
+  ] as const) {
+    const message = JSON.parse(
+      String(await runBundle(html, "https://blinkit.com/s/?q=milk").posted),
+    );
+    assert.equal(message.page, page, html);
+    assert.deepEqual(acceptCapture(JSON.stringify(message), "blinkit", now), {
+      items: [],
+      dropped: [],
+      page,
+    });
+  }
+});
+
+test("in the background the bundled script waits for rendered listing cards", async () => {
+  const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
+  const run = runBundle("", "https://www.zepto.com/search?query=milk", 3000);
+  setTimeout(() => {
+    run.document.body.innerHTML = `<div><a href="/pn/amul/pvid/${pvid}"><img src="https://cdn.example/a.jpg" alt="Amul Taaza Toned Milk"><span>500 ml</span><span>₹27</span><s>₹29</s></a><button>ADD</button></div>`;
+  }, 100);
+  const review = acceptCapture(await run.posted, "zepto", now);
+  assert.ok(!("error" in review));
+  assert.equal(review.page, "ok");
+  assert.deepEqual(
+    review.items.map(({ productId, priceInr, mrpInr, imageUrl, pack }) => ({
+      productId,
+      priceInr,
+      mrpInr,
+      imageUrl,
+      pack,
+    })),
+    [
+      {
+        productId: pvid,
+        priceInr: "27",
+        mrpInr: "29",
+        imageUrl: "https://cdn.example/a.jpg",
+        pack: "500 ml",
+      },
+    ],
+  );
+});
+
+test("captured image and MRP must be https and not below the price", () => {
+  const base = {
+    productUrl:
+      "https://www.zepto.com/pn/a/pvid/2a231315-2b07-4de0-af4a-3a4f9c48ad0c",
+    productId: "2a231315-2b07-4de0-af4a-3a4f9c48ad0c",
+    label: "Milk",
+    variant: "Milk",
+    pack: "500 ml",
+    priceInr: "27",
+    available: true,
+  };
+  const read = (extra: object) =>
+    acceptCapture(
+      { type: "thriftto-capture", candidates: [{ ...base, ...extra }] },
+      "zepto",
+      now,
+    );
+  for (const extra of [
+    { imageUrl: "http://cdn.example/a.jpg" },
+    { imageUrl: "javascript:alert(1)" },
+    { imageUrl: "https://user:pw@cdn.example/a.jpg" },
+    { mrpInr: "26" },
+    { mrpInr: "abc" },
+  ]) {
+    const review = read(extra);
+    assert.ok(
+      !("error" in review) && review.items.length === 0,
+      JSON.stringify(extra),
+    );
+  }
+  const ok = read({ imageUrl: "https://cdn.example/a.jpg", mrpInr: "29" });
+  assert.ok(!("error" in ok));
+  assert.equal(ok.items[0]?.mrpInr, "29");
+});

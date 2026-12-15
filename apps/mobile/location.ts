@@ -1,14 +1,8 @@
-import { DEMO_AREAS } from "@thriftto/comparison/demo";
-
 export const indianPin = /^[1-9][0-9]{5}$/;
 
-export function demoArea(input: string) {
+export function pinArea(input: string): { pin: string } | string {
   const pin = input.trim();
-  if (!indianPin.test(pin)) return "Enter six digits, starting with 1–9.";
-  return (
-    DEMO_AREAS.find((area) => area.pin === pin) ??
-    `No demo prices for ${pin}. Choose one of the three areas below.`
-  );
+  return indianPin.test(pin) ? { pin } : "Enter six digits, starting with 1–9.";
 }
 
 type Coordinates = { latitude: number; longitude: number };

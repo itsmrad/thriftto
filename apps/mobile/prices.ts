@@ -2,8 +2,6 @@ import type { CoverageStatus, PriceSearchResult } from "@thriftto/comparison";
 import { PROVIDERS } from "./capture.ts";
 import { indianPin } from "./location.ts";
 
-export type LiveArea = { pin: string; city: string };
-
 export const COVERAGE: Record<CoverageStatus, string> = {
   in_stock: "In stock",
   out_of_stock: "Out of stock",
@@ -25,13 +23,6 @@ export function pricesEndpoint(env?: { EXPO_PUBLIC_PRICES_ENDPOINT?: string }) {
   } catch {
     return undefined;
   }
-}
-
-export function liveArea(input: string): LiveArea | string {
-  const pin = input.trim();
-  return indianPin.test(pin)
-    ? { pin, city: "Deliver to" }
-    : "Enter six digits, starting with 1–9.";
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
