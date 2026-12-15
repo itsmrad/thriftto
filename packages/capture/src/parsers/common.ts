@@ -118,8 +118,9 @@ export type DomPdp = {
 
 const PRICE_TEXT = /^(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?$/;
 const MARKED_PRICE = /(?:₹|\brs\.?|\binr)\s*(\d[\d,]*(?:\.\d{1,2})?)/gi;
+const MRP_LABEL = /\bm\.?\s*r\.?\s*p\.?\s*[:\-–—]?\s*$/i;
 const PACK =
-  /\b(\d+(?:\.\d+)?)\s*(ml|millilitre|milliliter|l|ltr|litre|liter|g|gm|gms|gram|grams|kg|kilogram|pcs|pc|pack|packs|pieces|piece|units?)\b/i;
+  /\b(?:pack\s+of\s+(\d+)|(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(ml|millilitre|milliliter|l|ltr|litre|liter|g|gm|gms|gram|grams|kg|kilogram|pcs|pc|pack|packs|pieces|piece|units?)(?:\s*[x×]\s*(\d+))?)\b/gi;
 const UNITS: Record<string, string> = {
   ml: "ml",
   millilitre: "ml",
@@ -343,12 +344,29 @@ export function explicitStock(
 }
 
 export function packText(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const match = PACK.exec(value);
-  const amount = match?.[1];
-  const unit = match?.[2] ? UNITS[match[2].toLowerCase()] : undefined;
-  if (!amount || !unit) return undefined;
-  return textField(`${amount} ${unit}`);
+  if (typeof value !== "string" || /[x×]\s*\d+\s*[x×]/i.test(value)) return;
+  let size: string | undefined;
+  let count: string | undefined;
+  for (const [, group, prefix, amount, rawUnit, suffix] of value.matchAll(
+    PACK,
+  )) {
+    if (rawUnit) {
+      const unit = UNITS[rawUnit.toLowerCase()];
+      const next = `${amount} ${unit}`;
+      if (!unit || !Number(amount) || (size && next !== size)) return;
+      size = next;
+    }
+    const multiplier = prefix ?? group ?? suffix;
+    if (!multiplier) continue;
+    if (
+      (prefix && suffix) ||
+      !/^[1-9]\d*$/.test(multiplier) ||
+      (count && count !== multiplier)
+    )
+      return;
+    count = multiplier;
+  }
+  if (size) return textField(count ? `${count} x ${size}` : size);
 }
 
 export function readJsonLd(doc: Document): unknown[] {
@@ -711,6 +729,11 @@ export function domListing(
     }
     if (link && seen.has(link.id)) continue;
     const text = visibleText(card);
+    if (
+      /\b(?:ad|sponsored|advertisement)\b/i.test(text) ||
+      card.querySelector('[aria-label="Sponsored" i], [aria-label="Ad" i]')
+    )
+      continue;
     const hits = collectPrices(card);
     stats.cardsSeen++;
     const price = pickPrice(hits);
@@ -724,7 +747,7 @@ export function domListing(
       productName(img?.getAttribute("alt")) ??
       longestLine(card);
     if (!label) continue;
-    const pack = packText(label) ?? packText(text);
+    const pack = packText(`${label} ${text}`);
     if (!link) {
       const raw = blinkitDomId(card);
       const matches = new Set(
@@ -796,7 +819,7 @@ function longestLine(card: Element): string | undefined {
     if (
       line &&
       /\p{L}{3}/u.test(line) &&
-      !/₹|\brs\.?\s*\d|\boff\b|\bmins?\b/i.test(line) &&
+      !/₹|\brs\.?\s*\d|\boff\b|\bmins?\b|^pack\s+of\s+\d/i.test(line) &&
       line.length > (best?.length ?? 0)
     )
       best = line;
@@ -1399,10 +1422,6 @@ function marked(el: Element, words: string[], tags: string[]): boolean {
     const blob =
       `${current.id} ${current.getAttribute("class") ?? ""} ${current.getAttribute("style") ?? ""}`.toLowerCase();
     if (words.some((word) => blob.includes(word))) return true;
-    const prev = (current.previousElementSibling?.textContent ?? "")
-      .trim()
-      .toLowerCase();
-    if (/^m\.?\s*r\.?\s*p\.?$/.test(prev)) return true;
     current = current.parentElement;
   }
   return false;
@@ -1412,14 +1431,11 @@ function collectPrices(
   root: Document | Element,
 ): { inr: string; mrp: boolean; labeled: boolean }[] {
   const hits: { inr: string; mrp: boolean; labeled: boolean }[] = [];
-  const els =
-    "body" in root
-      ? root.querySelectorAll("body *")
-      : [root, ...root.querySelectorAll("*")];
-  for (const el of els) {
-    if (el.closest("script, style, noscript")) continue;
-    const text = ownText(el);
-    if (!/[₹]|rs\.?|inr/i.test(text)) continue;
+  let preceding = "";
+  visitText(root, (text, el) => {
+    const before = preceding;
+    preceding = `${preceding} ${text.trim()}`.trim().slice(-32);
+    if (!/[₹]|rs\.?|inr/i.test(text)) return;
     const mrp = marked(
       el,
       ["mrp", "line-through", "linethrough", "strikethrough"],
@@ -1433,11 +1449,11 @@ function collectPrices(
       if (inr)
         hits.push({
           inr,
-          mrp: mrp || /\bmrp\s*:?\s*$/i.test(text.slice(0, match.index)),
+          mrp: mrp || MRP_LABEL.test(`${before} ${text.slice(0, match.index)}`),
           labeled,
         });
     }
-  }
+  });
   return hits;
 }
 
@@ -1456,13 +1472,15 @@ function packFromClass(doc: Document): string | undefined {
   return undefined;
 }
 
-function visibleText(root: Document | Element): string {
+function visitText(
+  root: Document | Element,
+  visit: (text: string, el: Element) => void,
+) {
   const body = "body" in root ? root.body : root;
-  if (!body) return "";
-  const parts: string[] = [];
+  if (!body) return;
   const walk = (node: Node) => {
     if (node.nodeType === 3) {
-      parts.push(node.textContent ?? "");
+      if (node.parentElement) visit(node.textContent ?? "", node.parentElement);
       return;
     }
     if (node.nodeType !== 1) return;
@@ -1475,8 +1493,12 @@ function visibleText(root: Document | Element): string {
       return;
     }
     for (const child of el.childNodes) walk(child);
-    parts.push(" ");
   };
   walk(body);
-  return parts.join("");
+}
+
+function visibleText(root: Document | Element): string {
+  const parts: string[] = [];
+  visitText(root, (text) => parts.push(text));
+  return parts.join(" ");
 }

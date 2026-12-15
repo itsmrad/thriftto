@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { parseBlinkit, readBlinkit } from "../dist/parsers/blinkit.js";
+import {
+  blinkitSearchCard,
+  packText,
+  searchIdentity,
+} from "../dist/parsers/common.js";
 import { parseZepto } from "../dist/parsers/zepto.js";
 
 // Synthetic rendered search pages. Real store search pages are not saved yet, so listing parsing is unverified.
@@ -11,6 +16,98 @@ function page(html: string, href: string) {
   );
   return { document: document as unknown as Document, url: new URL(href) };
 }
+
+function milkCard(price: string, pack = "500 ml", label = "Sample Milk") {
+  return `<div role="button" data-pf="" aria-label="${label}">
+    <div>${label}</div><div>${pack}</div><div>${price}</div><button>ADD</button></div>`;
+}
+
+test("compound packs preserve count and unit and reject ambiguous sizes", () => {
+  for (const pack of [
+    "2 x 500 ml",
+    "500 ml x 2",
+    "Pack of 2 (500 ml each)",
+    "2×500ml",
+    "500mlx2",
+  ])
+    assert.equal(packText(pack), "2 x 500 ml");
+  for (const pack of ["2 x 500 ml x 3", "500 ml + 200 ml", "0 x 500 ml"])
+    assert.equal(packText(pack), undefined);
+});
+
+test("Blinkit singles and multipacks have distinct listing and cart identities", () => {
+  const { document, url } = page(
+    milkCard("₹38") + milkCard("₹70", "2 x 500 ml"),
+    "https://blinkit.com/s/?q=milk",
+  );
+  const rows = parseBlinkit(document, url);
+  assert.deepEqual(
+    rows.map((row) => row.pack),
+    ["500 ml", "2 x 500 ml"],
+  );
+  assert.notEqual(rows[0]?.productId, rows[1]?.productId);
+  for (const row of rows)
+    assert.equal(
+      blinkitSearchCard(document, url, row.productId)?.priceInr,
+      row.priceInr,
+    );
+});
+
+test("a size in the title cannot mask a compound card pack", () => {
+  const { document, url } = page(
+    milkCard("₹70", "500 ml x 2", "Sample Milk 500 ml"),
+    "https://blinkit.com/s/?q=milk",
+  );
+  assert.equal(parseBlinkit(document, url)[0]?.pack, "2 x 500 ml");
+});
+
+test("a pack description does not replace the product name on a role card", () => {
+  const { document, url } = page(
+    `<div role="button" data-pf=""><div>Sample Milk</div>
+      <div>Pack of 2 (500 ml each)</div><span>₹70</span><button>ADD</button></div>`,
+    "https://blinkit.com/s/?q=milk",
+  );
+  const row = parseBlinkit(document, url)[0];
+  assert.equal(row?.label, "Sample Milk");
+  assert.equal(row.pack, "2 x 500 ml");
+});
+
+test("pack counts after a size are retained and nested multipliers rejected", () => {
+  assert.equal(packText("500 ml (Pack of 2)"), "2 x 500 ml");
+  assert.equal(packText("2 x 3 x 500 ml"), undefined);
+  assert.equal(packText("500 ml x 3 x 2"), undefined);
+});
+
+for (const [reason, price] of [
+  ["MRP-only", "<span>MRP:</span> ₹71"],
+  ["sponsored", "<span>Sponsored</span> ₹38"],
+] as const) {
+  test(`Blinkit excludes ${reason} listings and cart targets`, () => {
+    const { document, url } = page(
+      milkCard(price),
+      "https://blinkit.com/s/?q=milk",
+    );
+    const id = searchIdentity("blinkit", "Sample Milk", "500 ml");
+    assert.ok(id);
+    assert.deepEqual(
+      [
+        parseBlinkit(document, url).length,
+        blinkitSearchCard(document, url, id.productId)?.priceInr,
+      ],
+      [0, undefined],
+    );
+  });
+}
+
+test("MRP punctuation does not hide a separate selling price", () => {
+  const { document, url } = page(
+    milkCard("<span>M.R.P.:</span><span>₹71</span> ₹38"),
+    "https://blinkit.com/s/?q=milk",
+  );
+  const row = parseBlinkit(document, url)[0];
+  assert.equal(row?.priceInr, "38");
+  assert.equal(row.mrpInr, "71");
+});
 
 test("synthetic Blinkit role cards require a product identity and distinct selling price", () => {
   const roleCard = (
