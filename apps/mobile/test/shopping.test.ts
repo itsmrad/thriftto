@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { optimizeBasket } from "../basket/index.ts";
 import type { ReviewItem } from "../capture.ts";
-import { MAX_QUANTITY } from "../cart.ts";
+import { addToCart, MAX_QUANTITY, parseCart } from "../cart.ts";
 import {
+  addError,
   addSelection,
   availableQuantity,
   basketAdvice,
   cartSummary,
+  currentPrice,
   moveOffers,
   nextOrder,
   productsByName,
+  repriceAtPin,
 } from "../shopping.ts";
 
 const milk: ReviewItem = {
@@ -50,6 +54,79 @@ test("picker compares matching variants and packs, keeps ties and excludes disco
     ["milk", "other", "unavailable"],
   );
   assert.deepEqual(products[0]?.packs[0]?.best, new Set(["milk", "other"]));
+});
+
+test("saved carts keep one PIN and refuse cross-location and expired offers", () => {
+  const now = new Date(milk.observedAt);
+  const here = { ...milk, pin: "110001" };
+  const away = { ...milk, pin: "400001", priceInr: "1" };
+  const cart = addToCart([], here);
+  assert.deepEqual(parseCart(JSON.stringify(cart)), cart);
+  assert.equal(cart[0]?.pin, here.pin);
+  assert.equal(cart[0]?.observedAt, here.observedAt);
+  assert.deepEqual(addToCart(cart, away), cart);
+  assert.deepEqual(addSelection(cart, away, 1), cart);
+  assert.match(addError(cart, away, here.pin, now) ?? "", /Switch PIN/);
+  assert.match(addError(cart, milk, here.pin, now) ?? "", /delivery PIN/);
+  assert.equal(addError(cart, here, here.pin, now), undefined);
+  assert.deepEqual(
+    parseCart(JSON.stringify([...cart, ...addToCart([], away)])),
+    [],
+  );
+  assert.equal(
+    currentPrice(here, here.pin, new Date(now.getTime() + 1800000)),
+    true,
+  );
+  assert.equal(
+    currentPrice(here, here.pin, new Date(now.getTime() + 1800001)),
+    false,
+  );
+  assert.equal(currentPrice(here, away.pin, now), false);
+  const plans = optimizeBasket({
+    cart,
+    offers: [here, away, { ...away, provider: "zepto" }],
+    connected: ["blinkit", "zepto"],
+    now,
+  });
+  assert.equal(plans.current?.assignments[0]?.offer.priceInr, here.priceInr);
+  assert.equal(plans.savingsPaise, 0);
+  assert.equal(
+    optimizeBasket({ cart, offers: [away], connected: ["blinkit"], now })
+      .current,
+    null,
+  );
+});
+
+test("a PIN switch requires fresh in-stock quotes for the full original cart", () => {
+  const now = new Date(milk.observedAt);
+  const here = { ...milk, pin: "110001" };
+  const other = {
+    ...here,
+    productId: "102",
+    label: "Whole Milk",
+    productUrl: "https://blinkit.com/prn/milk/prid/102",
+  };
+  const cart = addToCart(addSelection([], here, 2), other);
+  const pin = "400001";
+  const fresh = { ...here, pin, priceInr: "32" };
+  const second = { ...other, pin };
+  for (const invalid of [
+    other,
+    { ...second, available: false },
+    { ...second, pack: "1 l" },
+    { ...second, observedAt: "invalid" },
+  ]) {
+    assert.equal(repriceAtPin(cart, [fresh, invalid], pin, now), undefined);
+  }
+  assert.equal(repriceAtPin(cart, [fresh], pin, now), undefined);
+  const switched = repriceAtPin(cart, [fresh, second], pin, now);
+  assert.deepEqual(
+    switched?.map((item) => item.pin),
+    [pin, pin],
+  );
+  assert.equal(switched?.[0]?.quantity, 2);
+  assert.equal(switched?.[0]?.priceInr, "32");
+  assert.equal(cart[0]?.pin, here.pin);
 });
 
 test("a swap moves the entire quantity or leaves every line intact", () => {

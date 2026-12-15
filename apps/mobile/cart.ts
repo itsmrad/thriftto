@@ -1,5 +1,6 @@
 import { searchIdentity } from "@thriftto/capture";
 import {
+  confirmPin,
   navigationDecision,
   PROVIDERS,
   type Provider,
@@ -41,6 +42,8 @@ export const CHECKOUT_PAGES: Record<
 };
 
 export type CartItem = {
+  pin?: string;
+  observedAt?: string;
   key: string;
   searchOnly?: true;
   provider: Provider;
@@ -68,6 +71,11 @@ function validItem(value: unknown): value is CartItem {
     (field as number) >= min &&
     (field as number) <= MAX_QUANTITY;
   return (
+    (row.pin === undefined ||
+      (typeof row.pin === "string" && confirmPin(row.pin) === row.pin)) &&
+    (row.observedAt === undefined ||
+      (typeof row.observedAt === "string" &&
+        Number.isFinite(Date.parse(row.observedAt)))) &&
     (PROVIDERS as readonly unknown[]).includes(row.provider) &&
     text(row.key) &&
     row.key === `${row.provider}:${row.productId}` &&
@@ -114,21 +122,34 @@ function validSearchItem(row: Record<string, unknown>) {
 export function parseCart(raw: string | null): CartItem[] {
   try {
     const value: unknown = JSON.parse(raw ?? "[]");
-    return Array.isArray(value) ? value.filter(validItem) : [];
+    const items = Array.isArray(value) ? value.filter(validItem) : [];
+    return items.every((item) => item.pin === items[0]?.pin) ? items : [];
   } catch {
     return [];
   }
 }
 
 export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
+  if (cart.some((entry) => entry.pin !== item.pin)) return [...cart];
   const key = `${item.provider}:${item.productId}`;
   if (cart.some((entry) => entry.key === key))
     return setQuantity(
-      cart,
+      item.pin
+        ? cart.map((entry) =>
+            entry.key === key
+              ? {
+                  ...entry,
+                  priceInr: item.priceInr,
+                  observedAt: item.observedAt,
+                }
+              : entry,
+          )
+        : cart,
       key,
       (cart.find((entry) => entry.key === key)?.quantity ?? 0) + 1,
     );
   const next: CartItem = {
+    ...(item.pin ? { pin: item.pin, observedAt: item.observedAt } : {}),
     key,
     provider: item.provider,
     productUrl: item.productUrl,

@@ -5,6 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import { useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  Alert,
   AppState,
   Keyboard,
   ScrollView,
@@ -40,6 +41,7 @@ import {
   useConnected,
   type Visible,
 } from "./Stores";
+import { SwitchPin } from "./SwitchPin";
 import {
   deliver,
   type Job,
@@ -47,7 +49,7 @@ import {
   type StoreResult,
   startSearch,
 } from "./search";
-import { addSelection, type OrderSession } from "./shopping";
+import { addError, addSelection, type OrderSession } from "./shopping";
 import {
   Button,
   palette as c,
@@ -272,6 +274,8 @@ async function savedToken() {
 
 function Compare() {
   const [area, setArea] = useState<Area>();
+  const [switchTo, setSwitchTo] = useState<string>();
+  const [pendingQuery, setPendingQuery] = useState<string>();
   const [draft, setDraft] = useState("milk");
   const [query, setQuery] = useState("milk");
   const [result, setResult] = useState<PriceSearchResult | string>();
@@ -292,7 +296,11 @@ function Compare() {
   const [browsing, setBrowsing] = useState(false);
   const [shop, setShop] = useState(false);
   const { connected, connect, disconnect } = useConnected();
-  const { cart, update: updateCart } = useCart();
+  const { cart, update: updateCart, ready } = useCart();
+  const cartPin = cart[0]?.pin;
+  useEffect(() => {
+    if (cartPin) setArea({ pin: cartPin });
+  }, [cartPin]);
   const [cartOpen, setCartOpen] = useState(false);
   const [orders, setOrders] = useState<OrderSession>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
@@ -320,7 +328,7 @@ function Compare() {
     run.current = null;
   }
 
-  function searchStores(next: string, pin: string | undefined) {
+  function searchStores(next: string, pin: string) {
     if (!connected.length) return;
     setStoreResults(
       Object.fromEntries(connected.map((provider) => [provider, "loading"])),
@@ -328,6 +336,7 @@ function Compare() {
     setFound([]);
     setNote("");
     const current = startSearch({
+      pin,
       query: next,
       connected,
       mount: setJobs,
@@ -370,11 +379,11 @@ function Compare() {
   }
 
   function submit(next: string, location = area) {
-    if (location?.pin !== area?.pin) setBasketOffers([]);
+    if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
     if (next !== query) setSku(undefined);
-    setArea(location);
+
     setDraft(next);
     setQuery(next);
     cancel();
@@ -387,12 +396,17 @@ function Compare() {
       return;
     }
     setResult(undefined);
-    searchStores(next, location?.pin);
+    if (!location || cart.some((item) => item.pin !== location.pin)) {
+      setPendingQuery(next);
+      setPicker(true);
+      return;
+    }
+    searchStores(next, location.pin);
     scroll.current?.scrollTo({ y: 0, animated: !reduced });
     if (!live) return;
     const controller = new AbortController();
     request.current = controller;
-    livePrices(live, location?.pin ?? "", next, controller.signal).then(
+    livePrices(live, location.pin, next, controller.signal).then(
       (prices) => {
         if (controller.signal.aborted) return;
         request.current = null;
@@ -402,6 +416,16 @@ function Compare() {
     );
   }
 
+  function changeArea(next: Area) {
+    cancel();
+    setArea(next);
+    setBasketOffers([]);
+    setFound([]);
+    setStoreResults({});
+    setResult(undefined);
+    setNote("");
+    setOrders(undefined);
+  }
   function finishPage() {
     if (page && page.mode !== "buy") {
       if (!connected.includes(page.provider)) connect(page.provider);
@@ -429,6 +453,7 @@ function Compare() {
             <Text style={s.wordmark}>thriftto</Text>
           </View>
           <Button
+            disabled={!ready}
             accessibilityLabel={
               area ? `Delivery PIN ${area.pin}. Change PIN` : "Set delivery PIN"
             }
@@ -495,6 +520,11 @@ function Compare() {
               })
             }
             add={(item, quantity) => {
+              const error = addError(cart, item, area?.pin, new Date());
+              if (error) {
+                Alert.alert("Couldn’t add item", error);
+                return;
+              }
               setBasketOffers((previous) => {
                 const offers = new Map<string, ReviewItem>();
                 for (const offer of [...previous, ...found]) {
@@ -611,6 +641,11 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          choosePin={() => {
+            setCartOpen(false);
+            setOrders(undefined);
+            setPicker(true);
+          }}
           setOffers={setBasketOffers}
           offers={basketOffers}
           orders={orders}
@@ -648,15 +683,40 @@ function Compare() {
           close={() => setShop(false)}
         />
       )}
+      {switchTo && (
+        <SwitchPin
+          pin={switchTo}
+          cart={cart}
+          connected={connected}
+          close={() => setSwitchTo(undefined)}
+          reduced={reduced}
+          complete={(updated, offers) => {
+            changeArea({ pin: switchTo });
+            updateCart(() => updated);
+            setBasketOffers(offers);
+            setSwitchTo(undefined);
+            setCartOpen(true);
+          }}
+        />
+      )}
       {picker && (
         <Locations
           area={area}
-          close={() => setPicker(false)}
+          close={() => {
+            setPendingQuery(undefined);
+            setPicker(false);
+          }}
           reduced={reduced}
           select={(next) => {
-            if (next.pin !== area?.pin) setBasketOffers([]);
             setPicker(false);
-            setArea(next);
+            setPendingQuery(undefined);
+            if (cart.length && cartPin !== next.pin) {
+              cancel();
+              setSwitchTo(next.pin);
+              return;
+            }
+            if (next.pin !== area?.pin) changeArea(next);
+            if (pendingQuery) submit(pendingQuery, next);
           }}
         />
       )}

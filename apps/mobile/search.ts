@@ -231,6 +231,7 @@ export function settleSearch(
   event: JobEvent,
   now: Date,
   elapsed = 0,
+  pin?: string,
 ): StoreResult | undefined {
   if (event.type === "loading") return;
   const describe = (page: string, cards: number, reason: string) =>
@@ -270,11 +271,18 @@ export function settleSearch(
   if (!result.items.length && (count || reason === "parserError"))
     return { status: "attention", reason: "error", url: job.url, diagnostic };
   return result.items.length
-    ? { status: "found", items: result.items, diagnostic: diagnostic + counts }
+    ? {
+        status: "found",
+        items: pin
+          ? result.items.map((item) => ({ ...item, pin }))
+          : result.items,
+        diagnostic: diagnostic + counts,
+      }
     : { status: "no_results", diagnostic };
 }
 
 export function startSearch(options: {
+  pin?: string;
   query: string;
   connected: readonly Provider[];
   mount: (active: readonly Job[]) => void;
@@ -310,6 +318,7 @@ export function startSearch(options: {
         event,
         time,
         Math.max(0, time.getTime() - start),
+        options.pin,
       );
     },
     timeout: (job) => ({

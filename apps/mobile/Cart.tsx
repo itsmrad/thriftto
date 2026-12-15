@@ -36,11 +36,13 @@ import {
 } from "./ui";
 
 export function useCart() {
+  const [ready, setReady] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
   useEffect(() => {
     void AsyncStorage.getItem(CART_KEY)
       .then((raw) => setCart(parseCart(raw)))
-      .catch(() => setCart([]));
+      .catch(() => setCart([]))
+      .finally(() => setReady(true));
   }, []);
   function update(change: (current: CartItem[]) => CartItem[]) {
     setCart((current) => {
@@ -51,7 +53,7 @@ export function useCart() {
       return next;
     });
   }
-  return { cart, update };
+  return { cart, update, ready };
 }
 
 function outcomeText(item: CartItem, result: AddResult | undefined) {
@@ -74,6 +76,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
 }
 
 export function CartSheet({
+  choosePin,
   offers,
   setOffers,
   orders,
@@ -85,6 +88,7 @@ export function CartSheet({
   close,
   reduced,
 }: {
+  choosePin: () => void;
   orders: OrderSession | undefined;
   offers: readonly ReviewItem[];
   setOffers: (next: ReviewItem[]) => void;
@@ -96,6 +100,7 @@ export function CartSheet({
   close: () => void;
   reduced: boolean;
 }) {
+  const pin = cart[0]?.pin;
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const run = useRef<ReturnType<typeof startCheckout>>(undefined);
   const [running, setRunning] = useState<{
@@ -124,10 +129,11 @@ export function CartSheet({
   useEffect(() => () => run.current?.cancel(), []);
 
   function refresh(item: CartItem) {
-    if (run.current || !connected.length) return;
+    if (run.current || !connected.length || !pin) return;
     setMessage("");
     setRefreshing(item.key);
     run.current = startRecheck({
+      pin,
       cart: [item],
       connected,
       mount: setJobs,
@@ -150,13 +156,27 @@ export function CartSheet({
           setMessage(
             `Couldn’t confirm ${item.label} on ${STORES[item.provider].name}. The cart still shows the saved price.`,
           );
-        else if (current.priceInr !== item.priceInr)
-          update((cart) => updatePrice(cart, item.key, current.priceInr));
+        else
+          update((cart) =>
+            cart.map((entry) =>
+              entry.key === item.key
+                ? {
+                    ...entry,
+                    priceInr: current.priceInr,
+                    observedAt: current.observedAt,
+                  }
+                : entry,
+            ),
+          );
       },
     });
   }
 
   function checkout(provider: Provider) {
+    if (!pin || cart.some((item) => item.pin !== pin)) {
+      setMessage("Confirm one PIN for all items before checkout.");
+      return;
+    }
     if (run.current) return;
     setMessage("");
     if (!connected.includes(provider)) {
@@ -221,6 +241,27 @@ export function CartSheet({
         />
       }
     >
+      {cart.length > 0 && (
+        <View style={s.location}>
+          <Icon name="pin" color={c.mint} />
+          <View style={s.grow}>
+            <Text style={s.name}>
+              {pin ? `Delivery PIN ${pin}` : "Confirm your delivery PIN"}
+            </Text>
+            <Text style={s.note}>
+              Set the same delivery location on every store before checkout.
+            </Text>
+          </View>
+          {!busy && !review && (
+            <Button
+              accessibilityLabel="Choose delivery PIN"
+              onPress={choosePin}
+            >
+              <Text style={s.action}>{pin ? "Change" : "Set PIN"}</Text>
+            </Button>
+          )}
+        </View>
+      )}
       {message ? (
         <Text accessibilityRole="alert" style={s.warn}>
           {message}
@@ -318,7 +359,7 @@ export function CartSheet({
           <Text style={s.note}>Add items from your search results.</Text>
         </View>
       )}
-      {!review && !running && !orders && cart.length > 0 && (
+      {pin && !review && !running && !orders && cart.length > 0 && (
         <View style={s.panel}>
           <View style={s.summary}>
             <Text style={s.name}>Estimated total</Text>
@@ -364,7 +405,7 @@ export function CartSheet({
           )}
         </View>
       )}
-      {!review && !busy && stores.length > 1 && !orders && (
+      {pin && !review && !busy && stores.length > 1 && !orders && (
         <Button
           accessibilityLabel={`Review ${stores.length} orders one at a time`}
           style={s.primary}
@@ -483,7 +524,7 @@ export function CartSheet({
                         <Text style={s.stepLabel}>+</Text>
                       </Button>
                     </View>
-                    {!orders && !review && connected.length > 0 && (
+                    {pin && !orders && !review && connected.length > 0 && (
                       <Button
                         accessibilityLabel={`Refresh prices for ${item.label}, ${item.pack}, once per connected store`}
                         disabled={busy}
@@ -534,7 +575,7 @@ export function CartSheet({
               )}
               <Button
                 accessibilityLabel={`Checkout on ${name}`}
-                disabled={busy}
+                disabled={busy || !pin}
                 onPress={() => checkout(provider)}
                 style={s.primary}
               >
@@ -568,6 +609,13 @@ export function CartSheet({
 }
 
 const s = StyleSheet.create({
+  location: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 6,
+    marginBottom: 8,
+  },
   panel: {
     backgroundColor: c.surface,
     padding: 16,

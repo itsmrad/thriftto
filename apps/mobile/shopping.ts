@@ -1,5 +1,5 @@
 import { FEE_CONFIG, feesFor, optimizeBasket } from "./basket/index.ts";
-import type { Provider, ReviewItem } from "./capture.ts";
+import { confirmPin, type Provider, type ReviewItem } from "./capture.ts";
 import {
   addToCart,
   type CartItem,
@@ -35,11 +35,66 @@ export function productsByName(
 }
 
 export function availableQuantity(cart: readonly CartItem[], item: ReviewItem) {
-  if (!item.available) return 0;
+  if (!item.available || cart.some((entry) => entry.pin !== item.pin)) return 0;
   const current = cart.find(
     (entry) => entry.key === `${item.provider}:${item.productId}`,
   );
   return MAX_QUANTITY - (current?.quantity ?? 0);
+}
+
+export function currentPrice(
+  item: { pin?: string; observedAt?: string },
+  pin: string | undefined,
+  now: Date,
+) {
+  if (!pin || confirmPin(pin) !== pin || item.pin !== pin || !item.observedAt)
+    return false;
+  const age = now.getTime() - Date.parse(item.observedAt);
+  return age >= 0 && age <= 30 * 60_000;
+}
+
+export function addError(
+  cart: readonly CartItem[],
+  item: ReviewItem,
+  pin: string | undefined,
+  now: Date,
+) {
+  if (!pin || !item.pin || cart.some((entry) => !entry.pin))
+    return "Choose a delivery PIN and re-check prices before adding items.";
+  if (item.pin !== pin || cart.some((entry) => entry.pin !== pin))
+    return `Your cart is for PIN ${cart[0]?.pin ?? pin}. Switch PIN and re-check prices first.`;
+  if (!currentPrice(item, pin, now))
+    return "That price has expired. Search again to add this item.";
+  if (!availableQuantity(cart, item))
+    return "This item is unavailable or already at the cart limit.";
+}
+
+export function repriceAtPin(
+  cart: readonly CartItem[],
+  offers: readonly ReviewItem[],
+  pin: string,
+  now: Date,
+) {
+  const next: CartItem[] = [];
+  for (const item of cart) {
+    const offer = offers.find(
+      (offer) =>
+        offer.provider === item.provider &&
+        offer.productId === item.productId &&
+        offer.label === item.label &&
+        offer.pack === item.pack &&
+        offer.available &&
+        currentPrice(offer, pin, now),
+    );
+    if (!offer) return;
+    next.push({
+      ...item,
+      pin,
+      observedAt: offer.observedAt,
+      priceInr: offer.priceInr,
+    });
+  }
+  return next;
 }
 
 export function addSelection(
@@ -90,6 +145,11 @@ export function basketAdvice(
   connected: readonly Provider[],
   now: Date,
 ) {
+  const expired = cart.filter(
+    (item) => item.pin !== undefined && !currentPrice(item, cart[0]?.pin, now),
+  );
+  if (expired.length)
+    return { stale: expired.map((item) => item.key), suggestion: undefined };
   const { best, current, savingsPaise, actions, stale, nudges } =
     optimizeBasket({
       cart,

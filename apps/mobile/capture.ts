@@ -113,6 +113,7 @@ export const TOKEN_KEY = "thriftto.ingestToken";
 export const DEFAULT_INGEST = "http://127.0.0.1:3000/v2/observations";
 
 export type ReviewItem = {
+  pin?: string;
   id: string;
   needsSkuMapping: true;
   searchOnly?: true;
@@ -568,7 +569,12 @@ function observation(item: ReviewItem, pin: string): Observation {
 }
 
 export function toJsonl(items: ReviewItem[], pin: string) {
-  if (confirmPin(pin) !== pin || !items.length) return;
+  if (
+    confirmPin(pin) !== pin ||
+    !items.length ||
+    items.some((item) => item.pin !== undefined && item.pin !== pin)
+  )
+    return;
   const verified = items.filter((item) => !item.searchOnly);
   if (!verified.length) return;
   return verified

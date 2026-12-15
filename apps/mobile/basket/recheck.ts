@@ -33,6 +33,7 @@ export function planRecheck(
 }
 
 export function startRecheck(options: {
+  pin?: string;
   cart: readonly CartItem[];
   connected: readonly Provider[];
   mount: (active: readonly Job[]) => void;
@@ -45,7 +46,7 @@ export function startRecheck(options: {
     mount: options.mount,
     update: options.update,
     settle: (job, event) =>
-      settleSearch(job, event, options.now?.() ?? new Date()),
+      settleSearch(job, event, options.now?.() ?? new Date(), 0, options.pin),
     timeout: (job) => ({ status: "timed_out", url: job.url }),
     done: (results) =>
       options.done(

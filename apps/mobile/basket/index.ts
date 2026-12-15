@@ -156,8 +156,10 @@ export function optimizeBasket({
   fees?: Rules;
 }) {
   const stores = PROVIDERS.filter((p) => connected.includes(p));
+  const pin = cart[0]?.pin;
   const latest = new Map<string, ReviewItem>();
   for (const o of offers) {
+    if (o.pin !== pin) continue;
     const key = `${o.provider}:${o.productId}`;
     const prior = latest.get(key);
     if (
@@ -177,6 +179,7 @@ export function optimizeBasket({
   }
   const currentChoices: Choice[] = [];
   const rows = cart.map((item) => {
+    if (item.pin !== pin) return [];
     const row = new Map<number, Choice>();
     if (
       !Number.isInteger(item.quantity) ||
