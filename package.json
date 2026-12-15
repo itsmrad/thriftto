@@ -1,0 +1,21 @@
+{
+  "name": "@swiftto/workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "build": "corepack pnpm -r run build",
+    "typecheck": "corepack pnpm -r run typecheck",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "test": "corepack pnpm -r run test",
+    "check": "biome ci . && corepack pnpm typecheck && corepack pnpm build && corepack pnpm test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "typescript": "6.0.3"
+  }
+}
