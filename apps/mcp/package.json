@@ -7,13 +7,15 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "dev": "node src/index.ts",
+    "dev": "corepack pnpm --filter @swiftto/mcp... run build >&2 && node dist/index.js",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsc -p tsconfig.json && node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.5.0"
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@swiftto/comparison": "workspace:*",
+    "zod": "^4.2.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.5.0",
