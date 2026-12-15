@@ -10,7 +10,6 @@ import {
   Image,
   Linking,
   Modal,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Switch,
@@ -49,6 +48,7 @@ import {
   design,
   Icon,
   Reveal,
+  Sheet,
   Skeleton,
   StoreMark,
 } from "./ui";
@@ -286,91 +286,77 @@ export function ConnectStores({
   reduced: boolean;
 }) {
   return (
-    <Modal
-      animationType={reduced ? "none" : "slide"}
-      onRequestClose={close}
-      statusBarTranslucent
+    <Sheet
+      title="Connect your stores"
+      closeLabel="Close store list"
+      close={close}
+      reduced={reduced}
     >
-      <SafeAreaView style={s.root} edges={["top", "left", "right", "bottom"]}>
-        <StatusBar barStyle="light-content" />
-        <Bar>
-          <Text accessibilityRole="header" style={s.title}>
-            Connect your stores
-          </Text>
-          <Button accessibilityLabel="Close store list" onPress={close}>
-            <Icon name="close" />
-          </Button>
-        </Bar>
-        <ScrollView contentContainerStyle={s.list}>
-          <Text style={s.intro}>
-            Sign in once on each store. When you search, thriftto opens each
-            connected store’s search page once on this device, in the
-            background, and reads the prices shown. Your store sign-ins stay in
-            this app’s browser on this device; thriftto never reads them.
-          </Text>
-          {PROVIDERS.map((provider) => {
-            const on = connected.includes(provider);
-            const result = results[provider];
-            const attention =
-              typeof result === "object" &&
-              (result.status === "attention" || result.status === "timed_out")
-                ? result
-                : undefined;
-            const name = STORES[provider].name;
-            const state = attention
-              ? STATUS_TEXT.attention
-              : on
-                ? "Connected"
-                : "Not connected";
-            return (
-              <View key={provider} style={s.row}>
-                <Button
-                  accessibilityLabel={`${name}, ${state}. ${on ? "Open store" : "Connect"}`}
-                  onPress={() =>
-                    open({
-                      provider,
-                      uri: attention ? attention.url : STORES[provider].start,
-                      mode: attention ? "fix" : "connect",
-                    })
-                  }
-                  style={s.rowMain}
-                >
-                  <StoreMark provider={provider} />
-                  <View style={s.grow}>
-                    <Text style={s.name}>{name}</Text>
-                    <Text
-                      style={[s.note, on && s.bestText, attention && s.warn]}
-                    >
-                      {state}
-                    </Text>
-                  </View>
-                  <Icon name="arrow" color={c.muted} size={18} />
-                </Button>
-                {on && (
-                  <Button
-                    accessibilityLabel={`Disconnect ${name}`}
-                    onPress={() => disconnect(provider)}
-                  >
-                    <Text style={s.action}>Disconnect</Text>
-                  </Button>
-                )}
+      <Text style={s.intro}>
+        Sign in once on each store. When you search, thriftto opens each
+        connected store’s search page once on this device, in the background,
+        and reads the prices shown. Your store sign-ins stay in this app’s
+        browser on this device; thriftto never reads them.
+      </Text>
+      {PROVIDERS.map((provider) => {
+        const on = connected.includes(provider);
+        const result = results[provider];
+        const attention =
+          typeof result === "object" &&
+          (result.status === "attention" || result.status === "timed_out")
+            ? result
+            : undefined;
+        const name = STORES[provider].name;
+        const state = attention
+          ? STATUS_TEXT.attention
+          : on
+            ? "Connected"
+            : "Not connected";
+        return (
+          <View key={provider} style={s.row}>
+            <Button
+              accessibilityLabel={`${name}, ${state}. ${on ? "Open store" : "Connect"}`}
+              onPress={() =>
+                open({
+                  provider,
+                  uri: attention ? attention.url : STORES[provider].start,
+                  mode: attention ? "fix" : "connect",
+                })
+              }
+              style={s.rowMain}
+            >
+              <StoreMark provider={provider} />
+              <View style={s.grow}>
+                <Text style={s.name}>{name}</Text>
+                <Text style={[s.note, on && s.bestText, attention && s.warn]}>
+                  {state}
+                </Text>
               </View>
-            );
-          })}
-          <View style={s.row}>
-            <Text style={[s.note, s.grow]}>Manual capture (debug)</Text>
-            <Switch
-              accessibilityRole="switch"
-              hitSlop={10}
-              accessibilityLabel="Manual capture (debug)"
-              value={debug}
-              onValueChange={setDebug}
-              trackColor={{ true: c.mint, false: c.border }}
-            />
+              <Icon name="arrow" color={c.muted} size={18} />
+            </Button>
+            {on && (
+              <Button
+                accessibilityLabel={`Disconnect ${name}`}
+                onPress={() => disconnect(provider)}
+              >
+                <Text style={s.action}>Disconnect</Text>
+              </Button>
+            )}
           </View>
-        </ScrollView>
-      </SafeAreaView>
-    </Modal>
+        );
+      })}
+      <View style={s.row}>
+        <Text style={[s.note, s.grow]}>Manual capture (debug)</Text>
+        <Switch
+          accessibilityRole="switch"
+          hitSlop={10}
+          accessibilityLabel="Manual capture (debug)"
+          value={debug}
+          onValueChange={setDebug}
+          trackColor={{ true: c.mint, false: c.border }}
+        />
+      </View>
+    </Sheet>
   );
 }
 
@@ -552,7 +538,6 @@ const s = StyleSheet.create({
   doneLabel: { color: c.ink, fontWeight: "700" },
   web: { flex: 1, backgroundColor: "#fff" },
   hidden: { position: "absolute", left: 0, top: 0, opacity: 0 },
-  list: { padding: 16, gap: 6 },
   note: { color: c.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
   warn: { color: c.warning },
   action: { color: c.mint, fontWeight: "600", fontSize: 15, flexShrink: 1 },

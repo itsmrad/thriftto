@@ -7,9 +7,6 @@ import {
   AccessibilityInfo,
   AppState,
   Keyboard,
-  KeyboardAvoidingView,
-  Modal,
-  Pressable,
   ScrollView,
   type ScrollViewInstance,
   StatusBar,
@@ -19,11 +16,7 @@ import {
   type TextInputInstance,
   View,
 } from "react-native";
-import {
-  SafeAreaProvider,
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { CartSheet, useCart } from "./Cart";
 import {
   ingestEndpoint,
@@ -63,6 +56,7 @@ import {
   Icon,
   Mark,
   Material,
+  Sheet,
   useReducedMotion,
 } from "./ui";
 
@@ -102,7 +96,7 @@ function SearchBar({
         autoCorrect={false}
         selectTextOnFocus
         placeholder="Search groceries"
-        placeholderTextColor={c.muted}
+        placeholderTextColor={c.placeholder}
         keyboardAppearance="dark"
         selectionColor={c.mint}
         style={s.input}
@@ -152,7 +146,6 @@ function Locations({
   close: () => void;
   reduced: boolean;
 }) {
-  const insets = useSafeAreaInsets();
   const [pin, setPin] = useState(area?.pin ?? "");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -203,101 +196,70 @@ function Locations({
   }
 
   return (
-    <Modal
-      transparent
-      animationType={reduced ? "none" : "fade"}
-      onRequestClose={dismiss}
+    <Sheet
+      title="Choose your PIN"
+      closeLabel="Close PIN picker"
+      close={dismiss}
+      reduced={reduced}
     >
-      <KeyboardAvoidingView
-        behavior={design.keyboard}
-        style={[s.backdrop, { paddingTop: insets.top }]}
+      <Text style={s.secondary}>
+        Your device’s geocoder may send your location to its provider. thriftto
+        doesn’t save your location. Set the same delivery location on each
+        store.
+      </Text>
+      <Button
+        accessibilityLabel={busy ? "Cancel lookup" : "Use current location"}
+        onPress={locate}
+        style={s.locate}
       >
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={dismiss}
-          accessible={false}
+        <Icon name="pin" color={c.mint} />
+        <Text style={s.action}>
+          {busy ? "Cancel lookup" : "Use current location"}
+        </Text>
+      </Button>
+      <View style={[s.search, focused && s.focus]}>
+        <TextInput
+          ref={input}
+          accessibilityLabel="Six-digit Indian PIN"
+          value={pin}
+          onChangeText={(value) => {
+            stop();
+            setPin(value);
+          }}
+          onFocus={() => {
+            if (cancel.current) stop();
+            setFocused(true);
+          }}
+          onBlur={() => setFocused(false)}
+          inputMode="numeric"
+          keyboardAppearance="dark"
+          autoComplete="off"
+          autoCorrect={false}
+          returnKeyType="done"
+          onSubmitEditing={confirmPin}
+          placeholder="Indian PIN"
+          placeholderTextColor={c.placeholder}
+          selectionColor={c.mint}
+          style={s.input}
         />
-        <View
-          style={[s.sheet, { paddingBottom: insets.bottom + 16 }]}
-          accessibilityViewIsModal
-          onAccessibilityEscape={dismiss}
+        <Button
+          accessibilityLabel="Use PIN"
+          onPress={confirmPin}
+          style={s.usePin}
         >
-          <Material radius={design.card} />
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-          >
-            <View style={s.header}>
-              <Text accessibilityRole="header" style={s.heading}>
-                Choose your PIN
-              </Text>
-              <Button accessibilityLabel="Close PIN picker" onPress={dismiss}>
-                <Icon name="close" />
-              </Button>
-            </View>
-            <Text style={s.secondary}>
-              Your device’s geocoder may send your location to its provider.
-              thriftto doesn’t save your location. Set the same delivery
-              location on each store.
-            </Text>
-            <Button
-              accessibilityLabel={
-                busy ? "Cancel lookup" : "Use current location"
-              }
-              onPress={locate}
-              style={s.locate}
-            >
-              <Icon name="pin" color={c.mint} />
-              <Text style={s.action}>
-                {busy ? "Cancel lookup" : "Use current location"}
-              </Text>
-            </Button>
-            <View style={[s.search, focused && s.focus]}>
-              <TextInput
-                ref={input}
-                accessibilityLabel="Six-digit Indian PIN"
-                value={pin}
-                onChangeText={(value) => {
-                  stop();
-                  setPin(value);
-                }}
-                onFocus={() => {
-                  if (cancel.current) stop();
-                  setFocused(true);
-                }}
-                onBlur={() => setFocused(false)}
-                inputMode="numeric"
-                keyboardAppearance="dark"
-                autoComplete="off"
-                autoCorrect={false}
-                returnKeyType="done"
-                onSubmitEditing={confirmPin}
-                placeholder="Indian PIN"
-                placeholderTextColor={c.muted}
-                selectionColor={c.mint}
-                style={s.input}
-              />
-              <Button
-                accessibilityLabel="Use PIN"
-                onPress={confirmPin}
-                style={s.usePin}
-              >
-                <Text style={s.pinLabel}>Use PIN</Text>
-              </Button>
-            </View>
-            {message && (
-              <Text
-                accessibilityRole="alert"
-                accessibilityLiveRegion="polite"
-                style={s.feedback}
-              >
-                {message}
-              </Text>
-            )}
-          </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+          <Text style={s.pinLabel}>Use PIN</Text>
+        </Button>
+      </View>
+      {message && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={s.feedback}
+        >
+          {message}
+        </Text>
+      )}
+    </Sheet>
   );
 }
 
@@ -719,8 +681,8 @@ const s = StyleSheet.create({
   search: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 6,
-    paddingLeft: 17,
+    padding: 8,
+    paddingLeft: 18,
     borderRadius: design.field,
     borderWidth: 1,
     borderColor: c.outline,
@@ -732,9 +694,11 @@ const s = StyleSheet.create({
     minWidth: 0,
     minHeight: design.target,
     color: c.ivory,
-    fontSize: design.body,
+    fontSize: 19,
     fontWeight: "500",
-    paddingHorizontal: 10,
+    textAlignVertical: "center",
+    paddingVertical: 8,
+    paddingHorizontal: 12,
   },
   submit: { borderRadius: design.action, backgroundColor: c.mint },
   label: { fontSize: 13, marginTop: 10, color: c.muted, alignSelf: "center" },
@@ -749,22 +713,13 @@ const s = StyleSheet.create({
     backgroundColor: c.surface,
     borderRadius: design.action,
   },
-  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "#0009" },
-  sheet: {
-    borderRadius: design.card,
-    padding: 24,
-    width: "100%",
-    maxWidth: 680,
-    alignSelf: "center",
-    maxHeight: "100%",
+  locate: {
+    gap: 8,
+    marginVertical: 8,
+    backgroundColor: c.ink,
+    paddingHorizontal: 12,
+    minHeight: 52,
   },
-  heading: {
-    fontSize: design.title,
-    color: c.ivory,
-    fontWeight: "700",
-    flex: 1,
-  },
-  locate: { gap: 8, marginVertical: 16, backgroundColor: c.ink },
   action: { color: c.mint, fontWeight: "600", fontSize: 16, flexShrink: 1 },
   usePin: {
     backgroundColor: c.mint,
@@ -772,10 +727,10 @@ const s = StyleSheet.create({
     paddingHorizontal: 14,
     maxWidth: "50%",
   },
-  pinLabel: { color: c.ink, fontWeight: "700", fontSize: 16, flexShrink: 1 },
+  pinLabel: { ...design.buttonText, color: c.ink },
   shop: {
     minHeight: 52,
-    paddingVertical: 10,
+    paddingVertical: 6,
     gap: 8,
     marginTop: 14,
     justifyContent: "center",

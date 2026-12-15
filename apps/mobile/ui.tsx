@@ -10,16 +10,20 @@ import {
   AccessibilityInfo,
   Animated,
   Easing,
+  KeyboardAvoidingView,
+  Modal,
   Platform,
   PlatformColor,
   Pressable,
   type PressableProps,
+  ScrollView,
   type StyleProp,
   StyleSheet,
   Text,
   View,
   type ViewStyle,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import type { Provider } from "./products";
 
@@ -32,6 +36,13 @@ export const design = {
   field: ios ? 36 : 24,
   title: ios ? 22 : 24,
   body: ios ? 17 : 16,
+  buttonText: {
+    fontSize: ios ? 17 : 16,
+    fontWeight: "700",
+    flexShrink: 1,
+    textAlign: "center",
+    paddingVertical: 8,
+  } as const,
   duration: ios ? 200 : 260,
   easing: ios ? Easing.out(Easing.cubic) : Easing.bezier(0.2, 0, 0, 1),
   shadow: ios ? "0px 5px 14px #0000003D" : "0px 2px 6px #00000024",
@@ -44,6 +55,7 @@ export const palette = {
   surface: "#1A211F",
   border: "#303B36",
   muted: "#B5C1BA",
+  placeholder: "#CBD6CF",
   mint: "#B7F2D1",
   ivory: "#F5F5ED",
   raised: "#212B28",
@@ -93,6 +105,69 @@ export function Bar({ children }: { children: ReactNode }) {
   );
 }
 
+export function Sheet({
+  children,
+  title,
+  closeLabel,
+  close,
+  reduced,
+  background,
+}: {
+  children: ReactNode;
+  title: string;
+  closeLabel: string;
+  close: () => void;
+  reduced: boolean;
+  background?: ReactNode;
+}) {
+  return (
+    <Modal
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType={reduced ? "none" : "fade"}
+      onRequestClose={close}
+    >
+      <KeyboardAvoidingView style={styles.scrim} behavior={design.keyboard}>
+        <Pressable
+          accessible={false}
+          style={StyleSheet.absoluteFill}
+          onPress={close}
+        />
+        <SafeAreaView pointerEvents="box-none" style={styles.inset}>
+          <View
+            style={styles.sheet}
+            accessibilityViewIsModal
+            onAccessibilityEscape={close}
+          >
+            <Material radius={design.card} />
+            <View style={styles.heading}>
+              <Text accessibilityRole="header" style={styles.title}>
+                {title}
+              </Text>
+              <Button
+                accessibilityLabel={closeLabel}
+                onPress={close}
+                style={styles.close}
+              >
+                <Icon name="close" size={18} />
+              </Button>
+            </View>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              contentContainerStyle={styles.content}
+            >
+              {children}
+            </ScrollView>
+          </View>
+        </SafeAreaView>
+        {background}
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
 export function Skeleton() {
   return (
     <View aria-hidden style={styles.skeleton}>
@@ -112,13 +187,27 @@ const marks: Record<Provider, [string, string, string]> = {
   jiomart: ["J", "#0A2885", "#FFFFFF"],
 };
 
-export function StoreMark({ provider }: { provider: Provider }) {
+export function StoreMark({
+  provider,
+  small = false,
+}: {
+  provider: Provider;
+  small?: boolean;
+}) {
   const [mark, backgroundColor, color] = marks[provider];
   return (
-    <View aria-hidden style={[styles.monogram, { backgroundColor }]}>
+    <View
+      aria-hidden
+      style={[styles.monogram, small && styles.small, { backgroundColor }]}
+    >
       <Text
         allowFontScaling={false}
-        style={[styles.mark, { color }, mark.length > 1 && { fontSize: 19 }]}
+        style={[
+          styles.mark,
+          { color },
+          mark.length > 1 && { fontSize: 19 },
+          small && { fontSize: mark.length > 1 ? 13 : 16 },
+        ]}
       >
         {mark}
       </Text>
@@ -263,6 +352,36 @@ export function Reveal({
 }
 
 const styles = StyleSheet.create({
+  scrim: { flex: 1, backgroundColor: "#000000A3" },
+  inset: { flex: 1, justifyContent: "flex-end", padding: 16 },
+  sheet: {
+    alignSelf: "center",
+    maxWidth: 640,
+    width: "100%",
+    maxHeight: "95%",
+    borderRadius: design.card,
+    boxShadow: "0px 12px 28px #00000066",
+    backgroundColor: ios ? "#10141399" : palette.raised,
+    elevation: 8,
+  },
+  heading: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    padding: 16,
+    paddingLeft: 20,
+  },
+  title: {
+    color: palette.ivory,
+    fontSize: design.title,
+    fontWeight: "700",
+    flexShrink: 1,
+    letterSpacing: -0.6,
+  },
+  close: { backgroundColor: ios ? "#FFFFFF17" : palette.ink },
+  content: { paddingHorizontal: 16, paddingBottom: 20, gap: 8 },
+  small: { width: 26, height: 26, borderRadius: 9 },
   monogram: {
     width: 40,
     height: 40,
