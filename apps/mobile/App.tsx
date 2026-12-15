@@ -303,6 +303,7 @@ function Compare() {
   }, [cartPin]);
   const [cartOpen, setCartOpen] = useState(false);
   const [orders, setOrders] = useState<OrderSession>();
+  const [handoff, setHandoff] = useState<Provider>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const reduced = useReducedMotion();
   const favorites = useFavorites();
@@ -506,6 +507,7 @@ function Compare() {
         )}
         {showing && searched && (
           <Results
+            refresh={() => submit(query)}
             cart={cart}
             reduced={reduced}
             connected={connected}
@@ -562,6 +564,7 @@ function Compare() {
               reduced={reduced}
             />
             <Offers
+              refresh={() => submit(query)}
               key={`${area?.pin}:${group.sku}`}
               group={group}
               reduced={reduced}
@@ -641,6 +644,7 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          handoff={handoff}
           choosePin={() => {
             setCartOpen(false);
             setOrders(undefined);
@@ -659,6 +663,7 @@ function Compare() {
           }}
           close={() => {
             setCartOpen(false);
+            setHandoff(undefined);
             setOrders(undefined);
           }}
           reduced={reduced}
@@ -671,7 +676,10 @@ function Compare() {
           done={finishPage}
           close={() => {
             setPage(undefined);
-            if (page.mode === "checkout") setCartOpen(true);
+            if (page.mode === "checkout") {
+              setHandoff(page.provider);
+              setCartOpen(true);
+            }
           }}
           reduced={reduced}
         />

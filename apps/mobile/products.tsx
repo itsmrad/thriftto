@@ -10,7 +10,16 @@ import {
   View,
 } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
-import { Button, palette as c, design, Icon, Reveal, serif } from "./ui";
+import { quoteAge, unitPrice } from "./quotes";
+import {
+  Button,
+  palette as c,
+  design,
+  Icon,
+  Reveal,
+  serif,
+  useQuoteTime,
+} from "./ui";
 
 export type Group = SearchResult["groups"][number];
 export type Provider = Group["offers"][number]["provider"];
@@ -141,7 +150,14 @@ export function Product({
   const compact = width / fontScale < 305;
   const item = grocery(group);
   const saved = item && favorites.saved?.includes(item.name);
-  const winners = group.offers.filter((offer) => offer.lowest);
+  const now = useQuoteTime();
+  const winners = group.offers.filter(
+    (offer) =>
+      offer.lowest &&
+      offer.available &&
+      offer.fresh &&
+      !quoteAge(offer.observedAt, now).stale,
+  );
   const first = winners[0];
   const packs = groups.filter(
     (other) => other.label === group.label && other.variant === group.variant,
@@ -188,6 +204,10 @@ export function Product({
             {group.lowestPricePaise !== null && first ? (
               <View accessibilityLiveRegion="polite">
                 <Text style={s.price}>{price(group.lowestPricePaise)}</Text>
+                <Text style={s.caption}>
+                  {unitPrice(group.pack, group.lowestPricePaise)?.label}{" "}
+                  {quoteAge(first.observedAt, now).label}
+                </Text>
                 <Text style={s.lowest}>
                   {winners.length === 1
                     ? `Lowest at ${stores[first.provider]}`

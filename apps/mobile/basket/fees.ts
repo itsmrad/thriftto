@@ -49,7 +49,7 @@ export const FEE_CONFIG = {
   } satisfies Record<Provider, StoreFees>,
 };
 
-export function feesFor(rule: StoreFees, subtotal: number): number | null {
+export function feeLines(rule: StoreFees, subtotal: number) {
   const {
     freeAtPaise,
     handlingPaise,
@@ -57,23 +57,33 @@ export function feesFor(rule: StoreFees, subtotal: number): number | null {
     smallCartPaise,
     deliveryPaise,
   } = rule;
-  if (
-    handlingPaise === null ||
-    (smallBelowPaise === null &&
-      (smallCartPaise !== 0 || rule.smallDeliveryPaise !== undefined))
-  )
-    return null;
   const small = subtotal < (smallBelowPaise ?? 0);
-  const penalty = small ? smallCartPaise : 0;
+  const penalty =
+    smallBelowPaise === null && smallCartPaise !== 0
+      ? null
+      : small
+        ? smallCartPaise
+        : 0;
   const delivery =
     freeAtPaise !== null && subtotal >= freeAtPaise
       ? 0
       : freeAtPaise === null && deliveryPaise !== 0
         ? null
-        : small
-          ? (rule.smallDeliveryPaise ?? deliveryPaise)
-          : deliveryPaise;
-  return delivery === null || penalty === null
+        : smallBelowPaise === null && rule.smallDeliveryPaise !== undefined
+          ? null
+          : small
+            ? (rule.smallDeliveryPaise ?? deliveryPaise)
+            : deliveryPaise;
+  return { delivery, handling: handlingPaise, smallCart: penalty, other: null };
+}
+
+export function feesFor(rule: StoreFees, subtotal: number): number | null {
+  const {
+    delivery,
+    handling: handlingPaise,
+    smallCart: penalty,
+  } = feeLines(rule, subtotal);
+  return handlingPaise === null || delivery === null || penalty === null
     ? null
     : handlingPaise + delivery + penalty;
 }

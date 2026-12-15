@@ -5,6 +5,7 @@ import {
   STORES,
 } from "../capture.ts";
 import { type CartItem, MAX_QUANTITY, paise } from "../cart.ts";
+import { quoteAge } from "../quotes.ts";
 import { FEE_CONFIG, feesFor, type StoreFees } from "./fees.ts";
 
 export { FEE_CONFIG, FEE_NOTICE, feesFor, type StoreFees } from "./fees.ts";
@@ -180,6 +181,10 @@ export function optimizeBasket({
   const currentChoices: Choice[] = [];
   const rows = cart.map((item) => {
     if (item.pin !== pin) return [];
+    if (pin && quoteAge(item.observedAt, now).stale) {
+      stale.push(item.key);
+      return [];
+    }
     const row = new Map<number, Choice>();
     if (
       !Number.isInteger(item.quantity) ||
@@ -202,8 +207,7 @@ export function optimizeBasket({
         original !== offer
       )
         continue;
-      const age = now.getTime() - Date.parse(offer.observedAt);
-      if (!(age >= 0 && age <= 30 * 60_000)) {
+      if (quoteAge(offer.observedAt, now).stale) {
         if (!stale.includes(item.key)) stale.push(item.key);
         continue;
       }

@@ -51,6 +51,7 @@ import {
   Sheet,
   Skeleton,
   StoreMark,
+  useQuoteTime,
 } from "./ui";
 
 type NativeEvent<T> = { nativeEvent: T };
@@ -395,6 +396,7 @@ function chipState(
 }
 
 export function Results({
+  refresh,
   cart,
   reduced,
   connected,
@@ -407,12 +409,14 @@ export function Results({
   connected: readonly Provider[];
   results: Partial<Record<Provider, StoreResult | "loading">>;
   items: readonly ReviewItem[];
+  refresh: () => void;
   fix: (provider: Provider, url: string) => void;
   buy: (item: ReviewItem) => void;
   cart: readonly CartItem[];
   add: (item: ReviewItem, quantity: number) => void;
   reduced: boolean;
 }) {
+  const now = useQuoteTime();
   const products = productsByName(items, connected);
   const providers = [
     ...connected,
@@ -503,6 +507,8 @@ export function Results({
       ))}
       {products.map((product) => (
         <ProductCard
+          now={now}
+          refresh={refresh}
           key={product.key}
           product={product}
           cart={cart}

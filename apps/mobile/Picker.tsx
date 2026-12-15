@@ -3,6 +3,7 @@ import { Image, StyleSheet, Text, View } from "react-native";
 import { type ReviewItem, STORES } from "./capture";
 import { type CartItem, paise } from "./cart";
 import { price } from "./products";
+import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
 import type { PackGroup } from "./search";
 import { availableQuantity, type ProductPacks } from "./shopping";
 import {
@@ -16,6 +17,8 @@ import {
 } from "./ui";
 
 type Props = {
+  now: Date;
+  refresh: () => void;
   product: ProductPacks;
   cart: readonly CartItem[];
   reduced: boolean;
@@ -23,16 +26,24 @@ type Props = {
   add: (item: ReviewItem, count: number) => void;
 };
 
-function Amount({ item }: { item: ReviewItem }) {
+function Amount({ item, now }: { item: ReviewItem; now: Date }) {
   const value = paise(item.priceInr);
   const mrp = item.mrpInr ? paise(item.mrpInr) : 0;
   const discount = mrp > value ? Math.floor(((mrp - value) * 100) / mrp) : 0;
+  const unit = unitPrice(item.pack, value);
+  const age = quoteAge(item.observedAt, now);
   return (
-    <View style={s.amount}>
-      <Text style={s.price}>{price(value)}</Text>
-      {mrp > value && <Text style={s.mrp}>{price(mrp)}</Text>}
-      {discount > 0 && <Text style={s.mint}>{discount}% off</Text>}
-    </View>
+    <>
+      <View style={s.amount}>
+        <Text style={s.price}>{price(value)}</Text>
+        {mrp > value && <Text style={s.mrp}>{price(mrp)}</Text>}
+        {discount > 0 && <Text style={s.mint}>{discount}% off</Text>}
+      </View>
+      <Text style={[s.meta, age.stale && s.warning]}>
+        {unit ? `${unit.label} · ` : ""}
+        {age.label}
+      </Text>
+    </>
   );
 }
 
@@ -66,12 +77,13 @@ export function ProductCard(props: Props) {
   const item = pack?.items[0];
   if (!item || !pack) return null;
   const count = new Set(pack.items.map((entry) => entry.provider)).size;
+  const stale = quoteAge(item.observedAt, props.now).stale;
   const details = `${count} store${count === 1 ? "" : "s"}${product.packs.length > 1 ? ` · ${product.packs.length} packs` : ""}`;
   return (
     <Reveal reduced={reduced}>
       <View style={s.card}>
         <Button
-          accessibilityLabel={`Compare ${item.label}, ${pack.pack}, ${details}`}
+          accessibilityLabel={`Compare ${item.label}, ${pack.pack}, ${item.available ? price(paise(item.priceInr)) : "Out of stock"}, ${quoteAge(item.observedAt, props.now).label}, ${details}`}
           onPress={() => setInitial(0)}
           style={s.summary}
         >
@@ -80,7 +92,7 @@ export function ProductCard(props: Props) {
             <Text style={s.note}>{pack.pack}</Text>
             <Text style={s.name}>{item.label}</Text>
             {item.available ? (
-              <Amount item={item} />
+              <Amount item={item} now={props.now} />
             ) : (
               <Text style={s.note}>Out of stock</Text>
             )}
@@ -90,18 +102,22 @@ export function ProductCard(props: Props) {
         <View style={s.row}>
           <StoreMark small provider={item.provider} />
           <Text style={[s.note, s.grow]}>
-            {item.available
+            {item.available && !stale
               ? `Lowest at ${STORES[item.provider].name}`
               : STORES[item.provider].name}
           </Text>
           <Button
-            accessibilityLabel={`Add ${item.label}, choose store and quantity`}
-            disabled={!item.available}
+            accessibilityLabel={
+              stale
+                ? `Refresh prices for ${item.label}`
+                : `Add ${item.label}, choose store and quantity`
+            }
+            disabled={!stale && !item.available}
             style={s.add}
-            onPress={() => setInitial(1)}
+            onPress={() => (stale ? props.refresh() : setInitial(1))}
           >
-            <Text style={s.addText}>ADD</Text>
-            <Icon name="plus" color={c.ink} size={16} />
+            <Text style={s.addText}>{stale ? "Re-check" : "ADD"}</Text>
+            {!stale && <Icon name="plus" color={c.ink} size={16} />}
           </Button>
         </View>
       </View>
@@ -117,6 +133,8 @@ export function ProductCard(props: Props) {
 }
 
 function ProductSheet({
+  now,
+  refresh,
   product,
   cart,
   reduced,
@@ -126,6 +144,7 @@ function ProductSheet({
   close,
 }: Props & { initial: number; close: () => void }) {
   const [selected, setSelected] = useState(product.packs[0]?.items[0]?.id);
+  const [compare, setCompare] = useState(false);
   const [quantity, setQuantity] = useState(initial);
   const group =
     product.packs.find((pack) =>
@@ -134,15 +153,21 @@ function ProductSheet({
   const item =
     group?.items.find((entry) => entry.id === selected) ?? group?.items[0];
   if (!item || !group) return null;
+  const ranked = rankedPacks(product.packs, now);
+  const stale = quoteAge(item.observedAt, now).stale;
+  const gap = group.items.find((entry) => !entry.available);
+  const other = gap && alternative(product.packs, gap, now);
   const limit = availableQuantity(cart, item);
-  const count = Math.min(quantity, limit);
+  const count = stale ? 0 : Math.min(quantity, limit);
   const total = price(paise(item.priceInr) * count);
   const name = STORES[item.provider].name;
   const label = `${count} item${count === 1 ? "" : "s"} · ${total} · Add to cart`;
   const savings =
     group.items.reduce(
       (max, entry) =>
-        entry.available ? Math.max(max, paise(entry.priceInr)) : max,
+        entry.available && !quoteAge(entry.observedAt, now).stale
+          ? Math.max(max, paise(entry.priceInr))
+          : max,
       0,
     ) - paise(item.priceInr);
   function choose(next: ReviewItem) {
@@ -168,7 +193,18 @@ function ProductSheet({
             >
               <Text style={s.link}>Buy on {name}</Text>
             </Button>
-            {count > 0 ? (
+            {stale ? (
+              <Button
+                accessibilityLabel="Re-check prices"
+                style={s.add}
+                onPress={() => {
+                  close();
+                  refresh();
+                }}
+              >
+                <Text style={s.addText}>Re-check</Text>
+              </Button>
+            ) : count > 0 ? (
               <View style={s.stepper}>
                 <Button
                   accessibilityLabel="Decrease quantity"
@@ -247,6 +283,51 @@ function ProductSheet({
           </Button>
         ))}
       </View>
+      {ranked.length > 1 && (
+        <Button
+          accessibilityLabel="Compare different packs by unit price"
+          accessibilityState={{ expanded: compare }}
+          onPress={() => setCompare(!compare)}
+        >
+          <Text style={s.mint}>
+            {compare ? "Hide unit comparison" : "Compare packs by unit price"}
+          </Text>
+          <Icon name={compare ? "up" : "down"} color={c.mint} />
+        </Button>
+      )}
+      {compare && ranked.length > 1 && (
+        <View>
+          <Text style={s.note}>
+            Different pack sizes · lowest unit price first
+          </Text>
+          {ranked.map(({ item: entry, unit }) => (
+            <Button
+              key={entry.id}
+              style={s.line}
+              accessibilityLabel={`Select ${entry.pack} at ${unit.label}`}
+              onPress={() => {
+                choose(entry);
+                setCompare(false);
+              }}
+            >
+              <Text style={s.mint}>
+                {entry.pack} · {unit.label} · {price(paise(entry.priceInr))}
+              </Text>
+            </Button>
+          ))}
+        </View>
+      )}
+      {gap && other && (
+        <Button
+          accessibilityLabel={`Choose ${other.pack} from ${STORES[other.provider].name}`}
+          onPress={() => choose(other)}
+        >
+          <Text style={s.mint}>
+            {STORES[gap.provider].name} unavailable · Choose {other.pack} at{" "}
+            {STORES[other.provider].name}
+          </Text>
+        </Button>
+      )}
       <View
         accessibilityRole="radiogroup"
         accessibilityLabel="Choose a store"
@@ -254,6 +335,7 @@ function ProductSheet({
       >
         {group.items.map((entry) => (
           <StoreOffer
+            now={now}
             key={entry.id}
             item={entry}
             group={group}
@@ -262,7 +344,7 @@ function ProductSheet({
           />
         ))}
       </View>
-      {savings > 0 && group.best.has(item.id) && (
+      {!stale && savings > 0 && group.best.has(item.id) && (
         <Text style={s.mint}>Save {price(savings)} vs the most expensive</Text>
       )}
     </Sheet>
@@ -270,6 +352,7 @@ function ProductSheet({
 }
 
 function StoreOffer({
+  now,
   item,
   group,
   selected,
@@ -277,17 +360,19 @@ function StoreOffer({
 }: {
   item: ReviewItem;
   group: PackGroup;
+  now: Date;
   selected: boolean;
   choose: (item: ReviewItem) => void;
 }) {
-  const best = group.best.has(item.id);
+  const age = quoteAge(item.observedAt, now);
+  const best = !age.stale && group.best.has(item.id);
   const stock = item.available ? "In stock" : "Out of stock";
   const name = STORES[item.provider].name;
   return (
     <Button
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
-      accessibilityLabel={`${name}, ${price(paise(item.priceInr))}, ${stock}${best ? ", cheapest" : ""}${item.mrpInr ? `, MRP ${price(paise(item.mrpInr))}` : ""}`}
+      accessibilityLabel={`${name}, ${price(paise(item.priceInr))}, ${stock}, ${age.label}, ${unitPrice(item.pack, paise(item.priceInr))?.label ?? ""}${best ? ", cheapest" : ""}${item.mrpInr ? `, MRP ${price(paise(item.mrpInr))}` : ""}`}
       disabled={!item.available}
       style={[s.offer, selected && s.selected]}
       onPress={() => choose(item)}
@@ -298,7 +383,11 @@ function StoreOffer({
           <Text style={s.name}>{name}</Text>
           {best && <Text style={s.badge}>Cheapest</Text>}
         </View>
-        <Amount item={item} />
+        {item.available ? (
+          <Amount item={item} now={now} />
+        ) : (
+          <Text style={s.note}>— · {age.label}</Text>
+        )}
         <Text style={s.note}>{stock}</Text>
       </View>
       <View style={[s.radio, selected && s.checked]}>
@@ -309,6 +398,8 @@ function StoreOffer({
 }
 
 const s = StyleSheet.create({
+  meta: { fontSize: 13, color: c.muted },
+  warning: { color: c.warning },
   card: {
     backgroundColor: c.surface,
     borderRadius: design.comparison,

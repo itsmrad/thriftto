@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Animated,
+  AppState,
   Easing,
   KeyboardAvoidingView,
   Modal,
@@ -305,6 +306,21 @@ export function Button({
   );
 }
 
+export function useQuoteTime() {
+  const [, setTick] = useState(Date.now);
+  useEffect(() => {
+    const update = () => setTick(Date.now());
+    const timer = setInterval(update, 30_000);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") update();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, []);
+  return new Date();
+}
 export function useReducedMotion() {
   const [reduced, setReduced] = useState(true);
   useEffect(() => {

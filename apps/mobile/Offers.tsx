@@ -1,7 +1,16 @@
 import { useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { type Group, price, stores } from "./products";
-import { Button, palette as c, design, Icon, Reveal, StoreMark } from "./ui";
+import { quoteAge, unitPrice } from "./quotes";
+import {
+  Button,
+  palette as c,
+  design,
+  Icon,
+  Reveal,
+  StoreMark,
+  useQuoteTime,
+} from "./ui";
 
 type Offer = Group["offers"][number];
 const timestamp = new Intl.DateTimeFormat("en-IN", {
@@ -40,13 +49,16 @@ function History({ offer }: { offer: Offer }) {
 }
 
 export default function Offers({
+  refresh,
   group,
   reduced,
 }: {
   group: Group;
+  refresh: () => void;
   reduced: boolean;
 }) {
   const [expanded, setExpanded] = useState<string[]>([]);
+  const now = useQuoteTime();
   const { width, fontScale } = useWindowDimensions();
   const narrow = width / fontScale < 340;
   const latest = group.offers[0]?.observedAt;
@@ -67,12 +79,14 @@ export default function Offers({
           const open = expanded.includes(id);
           const name = stores[offer.provider];
 
-          const eligible = offer.available && offer.fresh;
-          const status = !offer.fresh
-            ? "Older observation"
-            : offer.available
-              ? "In stock"
-              : "Out of stock";
+          const age = quoteAge(offer.observedAt, now);
+          const eligible = offer.available && offer.fresh && !age.stale;
+          const status =
+            !offer.fresh || age.stale
+              ? "Older observation"
+              : offer.available
+                ? "In stock"
+                : "Out of stock";
           return (
             <View key={id} style={[index > 0 && s.rule, open && s.open]}>
               <Button
@@ -101,8 +115,14 @@ export default function Offers({
                     <Text style={s.name}>{name}</Text>
                     <Text style={[s.caption, offer.lowest && s.highlight]}>
                       {status}
-                      {offer.lowest && " · Lowest"}
+                      {eligible && offer.lowest && " · Lowest"}
                     </Text>
+                    <Text style={s.caption}>{age.label}</Text>
+                    {eligible && (
+                      <Text style={s.caption}>
+                        {unitPrice(group.pack, offer.pricePaise)?.label}
+                      </Text>
+                    )}
                   </View>
                   <Text
                     style={[
@@ -129,6 +149,13 @@ export default function Offers({
           );
         })}
       </View>
+      {group.offers.some(
+        (offer) => !offer.fresh || quoteAge(offer.observedAt, now).stale,
+      ) && (
+        <Button accessibilityLabel="Re-check prices" onPress={refresh}>
+          <Text style={s.highlight}>Re-check prices</Text>
+        </Button>
+      )}
       {group.truncated && (
         <Text style={s.caption}>
           Showing the first {group.offers.length} stores.

@@ -1,3 +1,4 @@
+import { feeLines } from "./basket/fees.ts";
 import { FEE_CONFIG, feesFor, optimizeBasket } from "./basket/index.ts";
 import { confirmPin, type Provider, type ReviewItem } from "./capture.ts";
 import {
@@ -8,6 +9,7 @@ import {
   sections,
   setQuantity,
 } from "./cart.ts";
+import { quoteAge } from "./quotes.ts";
 import { groupByPack, type PackGroup } from "./search.ts";
 
 export type ProductPacks = { key: string; packs: PackGroup[] };
@@ -49,8 +51,7 @@ export function currentPrice(
 ) {
   if (!pin || confirmPin(pin) !== pin || item.pin !== pin || !item.observedAt)
     return false;
-  const age = now.getTime() - Date.parse(item.observedAt);
-  return age >= 0 && age <= 30 * 60_000;
+  return !quoteAge(item.observedAt, now).stale;
 }
 
 export function addError(
@@ -124,8 +125,15 @@ export function nextOrder(session: OrderSession, cart: readonly CartItem[]) {
 export function cartSummary(cart: readonly CartItem[]) {
   const stores = sections(cart).map((store) => {
     const rule = FEE_CONFIG.stores[store.provider];
+    const lines = feeLines(rule, store.subtotalPaise);
+    const from = Object.values(lines).reduce<number>(
+      (sum, fee) => (fee === null ? sum : sum + fee),
+      store.subtotalPaise,
+    );
     return {
       ...store,
+      lines,
+      from,
       fee: feesFor(rule, store.subtotalPaise),
       threshold: rule.freeAtPaise,
     };
@@ -136,7 +144,13 @@ export function cartSummary(cart: readonly CartItem[]) {
       sum === null || store.fee === null ? null : sum + store.fee,
     0,
   );
-  return { stores, items, fees, total: fees === null ? null : items + fees };
+  return {
+    stores,
+    items,
+    fees,
+    from: stores.reduce((sum, store) => sum + store.from, 0),
+    total: fees === null ? null : items + fees,
+  };
 }
 
 export function basketAdvice(

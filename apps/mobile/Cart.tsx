@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Image, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Image, Linking, StyleSheet, Text, View } from "react-native";
 import { FEE_NOTICE, startRecheck } from "./basket";
 import { type Provider, type ReviewItem, STORES } from "./capture";
 import {
@@ -10,6 +10,7 @@ import {
   CHECKOUT_PAGES,
   clearStore,
   type Outcome,
+  paise,
   parseCart,
   recordAdds,
   setQuantity,
@@ -17,11 +18,13 @@ import {
   updatePrice,
 } from "./cart";
 import { price } from "./products";
+import { quoteAge, support, unitPrice } from "./quotes";
 import { HiddenPages, type Visible } from "./Stores";
 import { ATTENTION_TEXT, type Job } from "./search";
 import {
   basketAdvice,
   cartSummary,
+  currentPrice,
   nextOrder,
   type OrderSession,
 } from "./shopping";
@@ -33,6 +36,7 @@ import {
   Sheet,
   Skeleton,
   StoreMark,
+  useQuoteTime,
 } from "./ui";
 
 export function useCart() {
@@ -76,6 +80,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
 }
 
 export function CartSheet({
+  handoff,
   choosePin,
   offers,
   setOffers,
@@ -89,6 +94,7 @@ export function CartSheet({
   reduced,
 }: {
   choosePin: () => void;
+  handoff: Provider | undefined;
   orders: OrderSession | undefined;
   offers: readonly ReviewItem[];
   setOffers: (next: ReviewItem[]) => void;
@@ -115,11 +121,13 @@ export function CartSheet({
   const [message, setMessage] = useState("");
   const [refreshing, setRefreshing] = useState<string>();
   const busy = !!running || !!refreshing;
-  const { stores, items: itemsTotal, fees, total } = cartSummary(cart);
-  const { suggestion, stale } = useMemo(
-    () => basketAdvice(cart, offers, connected, new Date()),
-    [cart, offers, connected],
-  );
+  const now = useQuoteTime();
+  const expired = cart.some((item) => !currentPrice(item, pin, now));
+  const { stores, items: itemsTotal, fees, from } = cartSummary(cart);
+  const { suggestion, stale } =
+    busy || orders || review
+      ? { suggestion: undefined, stale: [] as string[] }
+      : basketAdvice(cart, offers, connected, now);
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
   const orderTitle =
@@ -175,6 +183,15 @@ export function CartSheet({
   function checkout(provider: Provider) {
     if (!pin || cart.some((item) => item.pin !== pin)) {
       setMessage("Confirm one PIN for all items before checkout.");
+      return;
+    }
+    if (
+      cart.some(
+        (item) =>
+          item.provider === provider && !currentPrice(item, pin, new Date()),
+      )
+    ) {
+      setMessage("Refresh stale prices before checkout.");
       return;
     }
     if (run.current) return;
@@ -262,6 +279,35 @@ export function CartSheet({
           )}
         </View>
       )}
+      {handoff &&
+        cart.some((item) => item.provider === handoff) &&
+        !review &&
+        !running && (
+          <View style={s.card}>
+            <Text accessibilityRole="header" style={s.name}>
+              When {STORES[handoff].name} delivers
+            </Text>
+            <Text style={s.note}>
+              • Check item count, variants and seals.{"\n"}• Read expiry and
+              best-before dates.{"\n"}• Compare printed MRP with what you paid.
+              {"\n"}• Report missing or damaged items to the store.
+            </Text>
+            <Button
+              accessibilityLabel={`Open ${STORES[handoff].name} help`}
+              style={s.apply}
+              onPress={() =>
+                void Linking.openURL(support[handoff]).catch(() =>
+                  setMessage(
+                    "Couldn’t open help. Use the store’s Help section.",
+                  ),
+                )
+              }
+            >
+              <Text style={s.action}>Open {STORES[handoff].name} help</Text>
+              <Icon name="arrow" color={c.mint} />
+            </Button>
+          </View>
+        )}
       {message ? (
         <Text accessibilityRole="alert" style={s.warn}>
           {message}
@@ -362,18 +408,26 @@ export function CartSheet({
       {pin && !review && !running && !orders && cart.length > 0 && (
         <View style={s.panel}>
           <View style={s.summary}>
-            <Text style={s.name}>Estimated total</Text>
-            <Text style={s.amount}>{total === null ? "—" : price(total)}</Text>
+            <Text style={s.name}>
+              {expired ? "Refresh stale prices" : "Estimated total"}
+            </Text>
+            <Text style={s.amount}>
+              {expired ? "—" : `From ${price(from)}`}
+            </Text>
           </View>
-          <Text style={s.note}>
-            {price(itemsTotal)} items ·{" "}
-            {fees === null ? "Fees —" : `${price(fees)} delivery & fees`}
-          </Text>
+          {!expired && (
+            <Text style={s.note}>
+              {price(itemsTotal)} items ·{" "}
+              {fees === null ? "Fees —" : `${price(fees)} delivery & fees`}
+            </Text>
+          )}
+          <Text style={s.note}>Other fees: unknown, shown at store.</Text>
           <Text style={s.note}>Nov 2026 fees · {FEE_NOTICE}</Text>
           {suggestion && !busy && (
             <View style={s.suggestion}>
               <Text style={s.save}>
-                Suggested · Save {price(suggestion.savingsPaise)}
+                Suggested · Save {price(suggestion.savingsPaise)} before unknown
+                fees
               </Text>
               <Text style={s.explanation}>{suggestion.description}</Text>
               <Button
@@ -450,8 +504,9 @@ export function CartSheet({
       )}
       {stores
         .filter((store) => !active || active === store.provider)
-        .map(({ provider, items, subtotalPaise, fee, threshold }) => {
+        .map(({ provider, items, subtotalPaise, lines, from, threshold }) => {
           const name = STORES[provider].name;
+          const outdated = items.some((item) => !currentPrice(item, pin, now));
           const progress = threshold
             ? Math.min(100, Math.floor((subtotalPaise * 100) / threshold))
             : 0;
@@ -477,6 +532,14 @@ export function CartSheet({
                     <Text style={s.note}>
                       {item.pack} ·{" "}
                       {price(Math.round(Number(item.priceInr) * 100))}
+                    </Text>
+                    <Text style={s.note}>
+                      {unitPrice(item.pack, paise(item.priceInr))?.label}
+                    </Text>
+                    <Text
+                      style={currentPrice(item, pin, now) ? s.note : s.warn}
+                    >
+                      {quoteAge(item.observedAt, now).label}
                     </Text>
                     {item.added > 0 && (
                       <Text style={s.note}>
@@ -524,34 +587,58 @@ export function CartSheet({
                         <Text style={s.stepLabel}>+</Text>
                       </Button>
                     </View>
-                    {pin && !orders && !review && connected.length > 0 && (
-                      <Button
-                        accessibilityLabel={`Refresh prices for ${item.label}, ${item.pack}, once per connected store`}
-                        disabled={busy}
-                        style={s.left}
-                        onPress={() => refresh(item)}
-                      >
-                        <Text style={s.action}>
-                          {refreshing === item.key
-                            ? "Checking stores…"
-                            : stale.includes(item.key)
-                              ? "Prices expired · Refresh"
-                              : "Refresh prices"}
-                        </Text>
-                      </Button>
-                    )}
+                    {pin &&
+                      (!orders || outdated) &&
+                      !review &&
+                      connected.length > 0 && (
+                        <Button
+                          accessibilityLabel={`Refresh prices for ${item.label}, ${item.pack}, once per connected store`}
+                          disabled={busy}
+                          style={s.left}
+                          onPress={() => refresh(item)}
+                        >
+                          <Text style={s.action}>
+                            {refreshing === item.key
+                              ? "Checking stores…"
+                              : stale.includes(item.key)
+                                ? "Prices expired · Refresh"
+                                : "Refresh prices"}
+                          </Text>
+                        </Button>
+                      )}
                   </View>
                 </View>
               ))}
               <View style={s.total}>
                 <Text style={s.name}>Item subtotal</Text>
-                <Text style={s.subtotal}>{price(subtotalPaise)}</Text>
+                <Text style={s.subtotal}>
+                  {outdated ? "—" : price(subtotalPaise)}
+                </Text>
               </View>
-              <Text style={s.note}>
-                Delivery & fees ·{" "}
-                {fee === null ? "—" : `${price(fee)} estimated`}
-              </Text>
-              {threshold !== null && threshold > 0 && (
+              {!outdated && (
+                <>
+                  {Object.entries({
+                    Delivery: lines.delivery,
+                    Handling: lines.handling,
+                    "Small cart": lines.smallCart,
+                    "Other fees": lines.other,
+                  }).map(([label, value]) => (
+                    <View key={label} style={s.summary}>
+                      <Text style={s.note}>{label}</Text>
+                      <Text style={s.note}>
+                        {value === null
+                          ? "Unknown, shown at store"
+                          : price(value)}
+                      </Text>
+                    </View>
+                  ))}
+                  <View style={s.summary}>
+                    <Text style={s.name}>Store estimate</Text>
+                    <Text style={s.name}>From {price(from)}</Text>
+                  </View>
+                </>
+              )}
+              {!outdated && threshold !== null && threshold > 0 && (
                 <View style={s.delivery}>
                   <Text style={s.note}>
                     {subtotalPaise >= threshold
@@ -570,12 +657,12 @@ export function CartSheet({
                   </View>
                 </View>
               )}
-              {(orders || review || running) && (
+              {!outdated && (
                 <Text style={s.note}>Nov 2026 fees · {FEE_NOTICE}</Text>
               )}
               <Button
                 accessibilityLabel={`Checkout on ${name}`}
-                disabled={busy || !pin}
+                disabled={busy || !pin || outdated}
                 onPress={() => checkout(provider)}
                 style={s.primary}
               >
