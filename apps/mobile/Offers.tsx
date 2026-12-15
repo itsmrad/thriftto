@@ -1,4 +1,4 @@
-import type { Provider } from "@swiftto/comparison/demo";
+import type { Provider } from "@thriftto/comparison/demo";
 import { useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { type Group, price, stores } from "./products";

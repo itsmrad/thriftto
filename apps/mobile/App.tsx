@@ -3,7 +3,7 @@ import {
   DEMO_AREAS,
   InvalidSearchError,
   type SearchResult,
-} from "@swiftto/comparison/demo";
+} from "@thriftto/comparison/demo";
 import {
   GlassView,
   isGlassEffectAPIAvailable,
@@ -241,9 +241,9 @@ function Compare() {
         contentContainerStyle={s.content}
       >
         <View style={s.header}>
-          <View accessible accessibilityLabel="Swift To" style={s.brand}>
+          <View accessible accessibilityLabel="thriftto" style={s.brand}>
             <Mark />
-            <Text style={s.wordmark}>Swift To</Text>
+            <Text style={s.wordmark}>thriftto</Text>
           </View>
           <Button
             accessibilityLabel={`${area.city}, PIN ${area.pin}. Change area`}

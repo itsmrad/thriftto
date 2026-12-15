@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Swift To",
-    "slug": "swiftto",
+    "name": "thriftto",
+    "slug": "thriftto",
     "platforms": ["ios", "android"],
     "userInterfaceStyle": "dark",
     "backgroundColor": "#101413"

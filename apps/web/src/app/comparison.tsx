@@ -4,7 +4,7 @@ import {
   createDemoSearch,
   DEMO_AREAS,
   InvalidSearchError,
-} from "@swiftto/comparison/demo";
+} from "@thriftto/comparison/demo";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
@@ -113,7 +113,7 @@ export default function Comparison({ demoTime }: { demoTime: number }) {
               d="M1 18 17 4h20L21 18H1Zm2 18 16-14h20L23 36H3Z"
             />
           </svg>
-          Swift To
+          thriftto
         </div>
         <button
           type="button"

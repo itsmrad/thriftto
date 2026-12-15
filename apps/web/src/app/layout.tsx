@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {
-  title: "Swift To — Compare grocery prices",
+  title: "thriftto — Compare grocery prices",
   description:
     "Compare sample grocery prices, availability and price history by PIN in India.",
 };

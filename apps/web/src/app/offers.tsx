@@ -1,4 +1,4 @@
-import type { Provider, SearchResult } from "@swiftto/comparison/demo";
+import type { Provider, SearchResult } from "@thriftto/comparison/demo";
 import { useId, useState } from "react";
 import { Icon } from "./icons";
 

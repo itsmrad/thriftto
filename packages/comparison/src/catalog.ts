@@ -98,7 +98,7 @@ function parseCatalog(input: unknown): Catalog {
 }
 
 export function loadCatalog(env: NodeJS.ProcessEnv): Catalog | undefined {
-  const { SWIFTTO_DEMO: demo, SWIFTTO_CATALOG_PATH: path } = env;
+  const { THRIFTTO_DEMO: demo, THRIFTTO_CATALOG_PATH: path } = env;
   if (demo === undefined && path === undefined) return undefined;
   if (demo === "1" && path === undefined) return milkCatalog();
   if (demo === undefined && path) {

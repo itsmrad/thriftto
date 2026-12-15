@@ -1,5 +1,5 @@
 {
-  "name": "@swiftto/web",
+  "name": "@thriftto/web",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -12,7 +12,7 @@
   "dependencies": {
     "@fontsource-variable/manrope": "5.3.2",
     "@fontsource-variable/newsreader": "5.3.1",
-    "@swiftto/comparison": "workspace:*",
+    "@thriftto/comparison": "workspace:*",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"

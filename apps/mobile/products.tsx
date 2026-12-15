@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { Provider, SearchResult } from "@swiftto/comparison/demo";
+import type { Provider, SearchResult } from "@thriftto/comparison/demo";
 import { useEffect, useState } from "react";
 import {
   Image,

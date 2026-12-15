@@ -23,14 +23,14 @@ const file = { authorizationRef: "private-ref", observations: [row] };
 const invalid = { name: "Error", message: "Invalid catalog configuration" };
 
 function fixture(t: TestContext, base = tmpdir()) {
-  const dir = mkdtempSync(join(base, "swiftto-"));
+  const dir = mkdtempSync(join(base, "thriftto-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "catalog.json");
   return {
     path,
     read(input: unknown) {
       writeFileSync(path, JSON.stringify(input));
-      return loadCatalog({ SWIFTTO_CATALOG_PATH: path });
+      return loadCatalog({ THRIFTTO_CATALOG_PATH: path });
     },
   };
 }
@@ -38,17 +38,17 @@ function fixture(t: TestContext, base = tmpdir()) {
 test("no implicit sample data or fallback from invalid configuration", () => {
   assert.equal(loadCatalog({}), undefined);
   for (const env of [
-    { SWIFTTO_DEMO: "true" },
-    { SWIFTTO_DEMO: "1", SWIFTTO_CATALOG_PATH: "/missing.json" },
-    { SWIFTTO_CATALOG_PATH: "" },
-    { SWIFTTO_CATALOG_PATH: "catalog.json" },
+    { THRIFTTO_DEMO: "true" },
+    { THRIFTTO_DEMO: "1", THRIFTTO_CATALOG_PATH: "/missing.json" },
+    { THRIFTTO_CATALOG_PATH: "" },
+    { THRIFTTO_CATALOG_PATH: "catalog.json" },
   ]) {
     assert.throws(() => loadCatalog(env), invalid);
   }
 });
 
 test("demo has two isolated packs with six providers and sample history", () => {
-  const catalog = loadCatalog({ SWIFTTO_DEMO: "1" });
+  const catalog = loadCatalog({ THRIFTTO_DEMO: "1" });
   assert.equal(catalog?.mode, "demo");
   const rows = catalog.observations;
   assert.equal(rows.length, 36);
@@ -142,14 +142,17 @@ test("rejects valid catalogs in the repo, including through symlinks", (t) => {
   assert.throws(() => local.read(file), invalid);
   const { path } = fixture(t);
   symlinkSync(local.path, path);
-  assert.throws(() => loadCatalog({ SWIFTTO_CATALOG_PATH: path }), invalid);
+  assert.throws(() => loadCatalog({ THRIFTTO_CATALOG_PATH: path }), invalid);
 });
 
 test("rejects missing, non-file, malformed and oversized inputs", (t) => {
   const { path } = fixture(t);
-  const read = () => loadCatalog({ SWIFTTO_CATALOG_PATH: path });
+  const read = () => loadCatalog({ THRIFTTO_CATALOG_PATH: path });
   assert.throws(read, invalid);
-  assert.throws(() => loadCatalog({ SWIFTTO_CATALOG_PATH: tmpdir() }), invalid);
+  assert.throws(
+    () => loadCatalog({ THRIFTTO_CATALOG_PATH: tmpdir() }),
+    invalid,
+  );
   writeFileSync(path, '{"authorizationRef":"private-ref"');
   assert.throws(read, invalid);
   writeFileSync(path, `${JSON.stringify(file)}${" ".repeat(4 * 1024 * 1024)}`);

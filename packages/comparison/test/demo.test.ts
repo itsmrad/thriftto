@@ -7,7 +7,7 @@ import {
   PROVIDERS,
   type Provider,
   type SearchResult,
-} from "@swiftto/comparison/demo";
+} from "@thriftto/comparison/demo";
 import { loadCatalog } from "../dist/catalog.js";
 import { createSearch } from "../dist/index.js";
 
@@ -86,7 +86,7 @@ test("only available offers win and histories include the newest point", () => {
 
 test("client and Node milk samples agree at the same snapshot time", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  const catalog = loadCatalog({ SWIFTTO_DEMO: "1" });
+  const catalog = loadCatalog({ THRIFTTO_DEMO: "1" });
   assert.ok(catalog);
   const result = createDemoSearch()({ pin: "560001", query: "milk 500ml" });
   const [group] = result.groups;
@@ -107,7 +107,7 @@ test("client and Node milk samples agree at the same snapshot time", (t) => {
 test("only client demo comparisons stay frozen after the freshness window", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const client = createDemoSearch();
-  const server = createSearch({ SWIFTTO_DEMO: "1" });
+  const server = createSearch({ THRIFTTO_DEMO: "1" });
   const input = { pin: "560001", query: "milk" };
   const initial = client(input);
   assert.deepEqual(

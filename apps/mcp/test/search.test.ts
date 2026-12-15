@@ -35,7 +35,7 @@ async function withClient(
   env: Record<string, string>,
   run: (client: Client) => Promise<void>,
 ) {
-  const client = new Client({ name: "swiftto-search-test", version: "0.1.0" });
+  const client = new Client({ name: "thriftto-search-test", version: "0.1.0" });
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL("../dist/index.js", import.meta.url))],
@@ -52,7 +52,7 @@ async function withClient(
 test("search tool returns labeled demo results over stdio", {
   timeout: 10_000,
 }, async () => {
-  await withClient({ SWIFTTO_DEMO: "1" }, async (client) => {
+  await withClient({ THRIFTTO_DEMO: "1" }, async (client) => {
     const { tools } = await client.listTools();
     const tool = tools.find(({ name }) => name === "search_products");
     assert.ok(tool);
@@ -101,7 +101,7 @@ test("search reports unavailable data without configuration", {
 });
 
 test("search rejects invalid input safely", { timeout: 10_000 }, async () => {
-  await withClient({ SWIFTTO_DEMO: "1" }, async (client) => {
+  await withClient({ THRIFTTO_DEMO: "1" }, async (client) => {
     for (const args of [
       { pin: "000000", query: "milk" },
       { pin: "560001", query: " " },

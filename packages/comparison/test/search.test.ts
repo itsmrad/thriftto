@@ -31,14 +31,14 @@ function row(changes: Partial<Observation> = {}): Observation {
 }
 
 function load(...observations: Observation[]) {
-  const dir = mkdtempSync(join(tmpdir(), "swiftto-"));
+  const dir = mkdtempSync(join(tmpdir(), "thriftto-"));
   try {
     const path = join(dir, "catalog.json");
     writeFileSync(
       path,
       JSON.stringify({ authorizationRef: "private", observations }),
     );
-    return createSearch({ SWIFTTO_CATALOG_PATH: path });
+    return createSearch({ THRIFTTO_CATALOG_PATH: path });
   } finally {
     rmSync(dir, { recursive: true });
   }
@@ -75,7 +75,7 @@ test("validates the entire request before checking configuration", () => {
 });
 
 test("demo is explicit, PIN-scoped, and uses all query tokens, not substrings", () => {
-  const search = createSearch({ SWIFTTO_DEMO: "1" });
+  const search = createSearch({ THRIFTTO_DEMO: "1" });
   const result = search({ ...input, query: "  MiLk 500ml toned " });
   assert.equal(result.mode, "demo");
   assert.equal(result.query, "MiLk 500ml toned");
