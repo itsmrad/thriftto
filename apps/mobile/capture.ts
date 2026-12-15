@@ -329,6 +329,10 @@ function productIdentity(productUrl: string) {
   return { provider, productId: id, productUrl: product };
 }
 
+export function productPage(url: string) {
+  return productIdentity(url) !== undefined;
+}
+
 function parseCandidate(value: unknown, expected: Provider) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
   const row = value as Record<string, unknown>;

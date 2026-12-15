@@ -30,6 +30,7 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
+import { CartSheet, useCart } from "./Cart";
 import {
   ingestEndpoint,
   type Provider,
@@ -38,6 +39,7 @@ import {
   sendObservations,
   TOKEN_KEY,
 } from "./capture";
+import { addToCart } from "./cart";
 import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
@@ -336,6 +338,9 @@ function Compare() {
   const [browsing, setBrowsing] = useState(false);
   const [shop, setShop] = useState(false);
   const { connected, connect, disconnect } = useConnected();
+  const { cart, update: updateCart } = useCart();
+  const [cartOpen, setCartOpen] = useState(false);
+  const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const reduced = useReducedMotion();
   const favorites = useFavorites();
   const scroll = useRef<ScrollViewInstance>(null);
@@ -509,6 +514,15 @@ function Compare() {
               : "Connect your stores"}
           </Text>
         </Button>
+        {cart.length > 0 && (
+          <Button
+            accessibilityLabel={`Cart, ${cartCount} items`}
+            onPress={() => setCartOpen(true)}
+            style={s.ghost}
+          >
+            <Text style={s.action}>Cart · {cartCount}</Text>
+          </Button>
+        )}
         {debug && (
           <Button
             accessibilityLabel="Manual capture (debug)"
@@ -531,6 +545,12 @@ function Compare() {
                 mode: "buy",
               })
             }
+            add={(item) => {
+              updateCart((current) => addToCart(current, item));
+              AccessibilityInfo.announceForAccessibility(
+                `Added ${item.label} to your cart`,
+              );
+            }}
           />
         )}
         {showing && note ? <Text style={s.label}>{note}</Text> : null}
@@ -611,12 +631,28 @@ function Compare() {
           reduced={reduced}
         />
       )}
+      {cartOpen && (
+        <CartSheet
+          cart={cart}
+          update={updateCart}
+          connected={connected}
+          open={(next) => {
+            setCartOpen(false);
+            setPage(next);
+          }}
+          close={() => setCartOpen(false)}
+          reduced={reduced}
+        />
+      )}
       {page && (
         <StorePage
           key={`${page.provider}:${page.uri}`}
           page={page}
           done={finishPage}
-          close={() => setPage(undefined)}
+          close={() => {
+            setPage(undefined);
+            if (page.mode === "checkout") setCartOpen(true);
+          }}
           reduced={reduced}
         />
       )}

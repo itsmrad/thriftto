@@ -1,0 +1,297 @@
+import {
+  navigationDecision,
+  PROVIDERS,
+  type Provider,
+  pageProvider,
+  productPage,
+  type ReviewItem,
+} from "./capture.ts";
+import { sensitivePath } from "./paths.ts";
+import { type Attention, type Job, type JobEvent, runJobs } from "./search.ts";
+
+export const CART_KEY = "thriftto.cart";
+export const MAX_QUANTITY = 10;
+export const ITEM_TIMEOUT_MS = 30_000;
+
+/**
+ * Pages opened visibly for payment. None has been opened by thriftto yet, so all are unverified.
+ * thriftto never injects scripts or reads these pages.
+ */
+export const CHECKOUT_PAGES: Record<
+  Provider,
+  { url: string; verified: false }
+> = {
+  blinkit: { url: "https://blinkit.com/", verified: false },
+  zepto: { url: "https://www.zepto.com/", verified: false },
+  instamart: {
+    url: "https://www.swiggy.com/instamart/checkout",
+    verified: false,
+  },
+  bigbasket: { url: "https://www.bigbasket.com/basket/", verified: false },
+  "amazon-now": {
+    url: "https://www.amazon.in/gp/cart/view.html",
+    verified: false,
+  },
+  "flipkart-minutes": {
+    url: "https://www.flipkart.com/viewcart?marketplace=HYPERLOCAL",
+    verified: false,
+  },
+  jiomart: { url: "https://www.jiomart.com/cart", verified: false },
+};
+
+export type CartItem = {
+  key: string;
+  provider: Provider;
+  productUrl: string;
+  productId: string;
+  label: string;
+  pack: string;
+  priceInr: string;
+  quantity: number;
+  /** How many of this item thriftto already added to the store's cart. */
+  added: number;
+  imageUrl?: string;
+};
+
+const PRICE = /^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/;
+export const paise = (inr: string) => Math.round(Number(inr) * 100);
+
+function validItem(value: unknown): value is CartItem {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  const text = (field: unknown) =>
+    typeof field === "string" && field.length > 0 && field.length <= 2048;
+  const count = (field: unknown, min: number) =>
+    Number.isInteger(field) &&
+    (field as number) >= min &&
+    (field as number) <= MAX_QUANTITY;
+  return (
+    (PROVIDERS as readonly unknown[]).includes(row.provider) &&
+    text(row.key) &&
+    row.key === `${row.provider}:${row.productId}` &&
+    text(row.productUrl) &&
+    pageProvider(row.productUrl as string) === row.provider &&
+    productPage(row.productUrl as string) &&
+    text(row.productId) &&
+    text(row.label) &&
+    text(row.pack) &&
+    typeof row.priceInr === "string" &&
+    PRICE.test(row.priceInr) &&
+    count(row.quantity, 1) &&
+    count(row.added, 0) &&
+    (row.imageUrl === undefined ||
+      (text(row.imageUrl) &&
+        URL.parse(row.imageUrl as string)?.protocol === "https:"))
+  );
+}
+
+export function parseCart(raw: string | null): CartItem[] {
+  try {
+    const value: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(value) ? value.filter(validItem) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
+  const key = `${item.provider}:${item.productId}`;
+  if (cart.some((entry) => entry.key === key))
+    return setQuantity(
+      cart,
+      key,
+      (cart.find((entry) => entry.key === key)?.quantity ?? 0) + 1,
+    );
+  const next: CartItem = {
+    key,
+    provider: item.provider,
+    productUrl: item.productUrl,
+    productId: item.productId,
+    label: item.label,
+    pack: item.pack,
+    priceInr: item.priceInr,
+    quantity: 1,
+    added: 0,
+    ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+  };
+  return validItem(next) ? [...cart, next] : [...cart];
+}
+
+export function setQuantity(
+  cart: readonly CartItem[],
+  key: string,
+  quantity: number,
+) {
+  if (quantity < 1) return cart.filter((entry) => entry.key !== key);
+  return cart.map((entry) =>
+    entry.key === key
+      ? { ...entry, quantity: Math.min(MAX_QUANTITY, Math.floor(quantity)) }
+      : entry,
+  );
+}
+
+export function updatePrice(
+  cart: readonly CartItem[],
+  key: string,
+  priceInr: string,
+) {
+  return PRICE.test(priceInr)
+    ? cart.map((entry) => (entry.key === key ? { ...entry, priceInr } : entry))
+    : [...cart];
+}
+
+export function clearStore(cart: readonly CartItem[], provider: Provider) {
+  return cart.filter((entry) => entry.provider !== provider);
+}
+
+export function sections(cart: readonly CartItem[]) {
+  return PROVIDERS.flatMap((provider) => {
+    const items = cart.filter((entry) => entry.provider === provider);
+    return items.length
+      ? [
+          {
+            provider,
+            items,
+            subtotalPaise: items.reduce(
+              (sum, entry) => sum + paise(entry.priceInr) * entry.quantity,
+              0,
+            ),
+          },
+        ]
+      : [];
+  });
+}
+
+export type AddResult =
+  | { status: "added"; added: number }
+  | { status: "price_changed"; added: number; priceInr: string }
+  | {
+      status: "failed";
+      added: number;
+      reason: "no_button" | "not_confirmed" | "price_unreadable" | "timed_out";
+    }
+  | { status: "attention"; reason: Attention; url: string };
+
+const REASONS = new Set(["no_button", "not_confirmed", "price_unreadable"]);
+const PAGES = new Set(["login", "location", "captcha"]);
+const KEYS = new Set(["type", "status", "added", "priceInr", "reason", "page"]);
+
+export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
+  if (job.kind !== "cart") return undefined;
+  if (event.type === "error")
+    return { status: "attention", reason: "error", url: job.url };
+  if (pageProvider(event.url) !== job.provider || sensitivePath(event.url))
+    return undefined;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(event.data);
+  } catch {
+    return undefined;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const m = raw as Record<string, unknown>;
+  if (
+    m.type !== "thriftto-cart" ||
+    Object.keys(m).some((key) => !KEYS.has(key))
+  )
+    return undefined;
+  const added =
+    Number.isInteger(m.added) &&
+    (m.added as number) >= 0 &&
+    (m.added as number) <= job.quantity
+      ? (m.added as number)
+      : undefined;
+  if (added === undefined) return undefined;
+  const seen =
+    typeof m.priceInr === "string" && PRICE.test(m.priceInr)
+      ? m.priceInr
+      : undefined;
+  if (m.status === "attention" && PAGES.has(String(m.page)))
+    return { status: "attention", reason: m.page as Attention, url: event.url };
+  if (m.status === "failed" && REASONS.has(String(m.reason)))
+    return {
+      status: "failed",
+      added,
+      reason: m.reason as "no_button" | "not_confirmed" | "price_unreadable",
+    };
+  if ((m.status === "price_changed" || m.status === "added") && seen) {
+    if (paise(seen) !== paise(job.priceInr))
+      return { status: "price_changed", added, priceInr: seen };
+    if (m.status === "added" && added === job.quantity)
+      return { status: "added", added };
+    return { status: "failed", added, reason: "not_confirmed" };
+  }
+  return undefined;
+}
+
+/** Hidden cart pages load their product page once; later product pages are blocked so a script never runs twice. */
+export function cartNavigation(url: string, loaded: boolean) {
+  if (sensitivePath(url) || navigationDecision(url, true) !== "load")
+    return false;
+  return !loaded || !productPage(url);
+}
+
+export type Outcome = { item: CartItem; result: AddResult | undefined };
+
+export function startCheckout(options: {
+  provider: Provider;
+  cart: readonly CartItem[];
+  connected: readonly Provider[];
+  mount: (active: readonly Job[]) => void;
+  update: (item: CartItem, result: AddResult) => void;
+  done: (outcomes: Outcome[]) => void;
+  timers?: Parameters<typeof runJobs>[0]["timers"];
+}) {
+  const items = options.cart.filter(
+    (entry) =>
+      entry.provider === options.provider && entry.quantity > entry.added,
+  );
+  if (!options.connected.includes(options.provider)) {
+    options.done(items.map((item) => ({ item, result: undefined })));
+    return undefined;
+  }
+  const jobs = items.map(
+    (item): Job => ({
+      id: item.key,
+      kind: "cart",
+      provider: item.provider,
+      url: item.productUrl,
+      productId: item.productId,
+      quantity: item.quantity - item.added,
+      priceInr: item.priceInr,
+    }),
+  );
+  const byKey = new Map(items.map((item) => [item.key, item]));
+  return runJobs<AddResult>({
+    jobs,
+    parallel: 1,
+    timeoutMs: ITEM_TIMEOUT_MS,
+    mount: options.mount,
+    settle: settleAdd,
+    timeout: () => ({ status: "failed", added: 0, reason: "timed_out" }),
+    abort: (result) => result.status === "attention",
+    update: (job, result) => {
+      const item = byKey.get(job.id);
+      if (item) options.update(item, result);
+    },
+    done: (results) =>
+      options.done(
+        items.map((item) => ({ item, result: results.get(item.key) })),
+      ),
+    ...(options.timers ? { timers: options.timers } : {}),
+  });
+}
+
+export function recordAdds(cart: readonly CartItem[], outcomes: Outcome[]) {
+  const added = new Map(
+    outcomes.map(({ item, result }) => [
+      item.key,
+      result && "added" in result ? result.added : 0,
+    ]),
+  );
+  return cart.map((entry) =>
+    added.has(entry.key)
+      ? { ...entry, added: entry.added + (added.get(entry.key) ?? 0) }
+      : entry,
+  );
+}

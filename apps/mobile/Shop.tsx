@@ -46,6 +46,7 @@ import {
 import { captureScript } from "./capture.bundle";
 import { detectPin } from "./location";
 import { permit } from "./locationPermission";
+import { sensitivePath } from "./paths";
 import { Button, palette as c, Icon } from "./ui";
 
 type BrowserProps = {
@@ -184,6 +185,8 @@ export default function Shop({
   }
 
   function savePrices() {
+    if (sensitivePath(pageUrl))
+      return setMessage("Capture is off on cart, checkout and payment pages.");
     const provider = pageProvider(pageUrl);
     if (!provider || busy) {
       if (!provider) setMessage("Open a store page first.");

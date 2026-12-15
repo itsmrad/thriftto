@@ -80,13 +80,18 @@ export function parseConnected(raw: string | null): Provider[] {
   }
 }
 
-/** A page a hidden WebView loads once. "search" today; "cart" can reuse the runner. */
-export type Job = {
-  id: string;
-  kind: "search";
-  provider: Provider;
-  url: string;
-};
+/** A page a hidden WebView loads once: a store search, or one item's add-to-cart. */
+export type Job =
+  | { id: string; kind: "search"; provider: Provider; url: string }
+  | {
+      id: string;
+      kind: "cart";
+      provider: Provider;
+      url: string;
+      productId: string;
+      quantity: number;
+      priceInr: string;
+    };
 
 export type JobEvent =
   | { type: "message"; data: string; url: string }
@@ -111,6 +116,8 @@ export function runJobs<T>(options: {
   done: (results: ReadonlyMap<string, T>) => void;
   timeoutMs?: number;
   timers?: Timers;
+  parallel?: number;
+  abort?: (result: T) => boolean;
 }) {
   const timers = options.timers ?? realTimers;
   const queue = [...options.jobs];
@@ -125,11 +132,12 @@ export function runJobs<T>(options: {
     active.delete(id);
     results.set(id, result);
     options.update(run.job, result);
+    if (options.abort?.(result)) queue.length = 0;
     fill();
   }
 
   function fill() {
-    while (queue.length && active.size < MAX_PARALLEL) {
+    while (queue.length && active.size < (options.parallel ?? MAX_PARALLEL)) {
       const job = queue.shift() as Job;
       const timer = timers.set(
         () => finish(job.id, options.timeout(job)),

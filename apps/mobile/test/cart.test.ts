@@ -1,0 +1,439 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { parseHTML } from "linkedom";
+import { cartScript } from "../capture.bundle.ts";
+import type { Provider, ReviewItem } from "../capture.ts";
+import {
+  type AddResult,
+  addToCart,
+  type CartItem,
+  CHECKOUT_PAGES,
+  cartNavigation,
+  clearStore,
+  type Outcome,
+  parseCart,
+  recordAdds,
+  sections,
+  setQuantity,
+  startCheckout,
+  updatePrice,
+} from "../cart.ts";
+import { sensitivePath } from "../paths.ts";
+import type { Job, JobEvent } from "../search.ts";
+
+const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
+const pvid2 = "3b231315-2b07-4de0-af4a-3a4f9c48ad0d";
+const pvid3 = "4c231315-2b07-4de0-af4a-3a4f9c48ad0e";
+const url = (id: string) => `https://www.zepto.com/pn/milk/pvid/${id}`;
+
+function review(id: string, overrides: Partial<ReviewItem> = {}): ReviewItem {
+  return {
+    id: `zepto:${id}:x`,
+    needsSkuMapping: true,
+    provider: "zepto",
+    productUrl: url(id),
+    productId: id,
+    storeId: "web",
+    sku: `zepto:${id}`,
+    label: "Amul Taaza Toned Milk",
+    variant: "Amul Taaza Toned Milk",
+    pack: "500 ml",
+    priceInr: "27",
+    available: true,
+    observedAt: "2026-12-15T10:00:00.000Z",
+    imageUrl: "https://cdn.example/a.jpg",
+    ...overrides,
+  };
+}
+
+test("cart items add, step, reprice and clear per store", () => {
+  let cart = addToCart([], review(pvid));
+  cart = addToCart(cart, review(pvid));
+  cart = addToCart(cart, review(pvid2, { priceInr: "48.5", pack: "1 l" }));
+  cart = addToCart(
+    cart,
+    review("x", {
+      provider: "blinkit",
+      productUrl: "https://blinkit.com/prn/milk/prid/101",
+      productId: "101",
+    }),
+  );
+  assert.deepEqual(
+    cart.map((entry) => [entry.key, entry.quantity, entry.added]),
+    [
+      [`zepto:${pvid}`, 2, 0],
+      [`zepto:${pvid2}`, 1, 0],
+      ["blinkit:101", 1, 0],
+    ],
+  );
+  assert.deepEqual(
+    sections(cart).map((section) => [section.provider, section.subtotalPaise]),
+    [
+      ["blinkit", 2700],
+      ["zepto", 2 * 2700 + 4850],
+    ],
+  );
+  cart = setQuantity(cart, `zepto:${pvid}`, 99);
+  assert.equal(cart[0]?.quantity, 10);
+  cart = setQuantity(cart, `zepto:${pvid2}`, 0);
+  assert.equal(cart.length, 2);
+  cart = updatePrice(cart, `zepto:${pvid}`, "29");
+  assert.equal(cart[0]?.priceInr, "29");
+  assert.equal(updatePrice(cart, `zepto:${pvid}`, "-1")[0]?.priceInr, "29");
+  assert.deepEqual(
+    clearStore(cart, "zepto").map((entry) => entry.provider),
+    ["blinkit"],
+  );
+  assert.deepEqual(
+    addToCart(
+      [],
+      review("x", { productUrl: "https://evil.example/pn/a/pvid/x" }),
+    ),
+    [],
+  );
+});
+
+test("the saved cart is parsed strictly", () => {
+  const good = addToCart([], review(pvid));
+  assert.deepEqual(parseCart(JSON.stringify(good)), good);
+  for (const bad of [
+    { ...good[0], quantity: 0 },
+    { ...good[0], quantity: 11 },
+    { ...good[0], key: "zepto:other" },
+    { ...good[0], provider: "evil" },
+    { ...good[0], priceInr: "1e3" },
+    { ...good[0], productUrl: "https://www.zepto.com/cart" },
+    { ...good[0], imageUrl: "javascript:alert(1)" },
+  ])
+    assert.deepEqual(parseCart(JSON.stringify([bad])), []);
+  for (const raw of [null, "", "{", '{"a":1}'])
+    assert.deepEqual(parseCart(raw), []);
+});
+
+test("capture is off on cart, checkout, payment, order and address paths", () => {
+  for (const href of [
+    "https://www.amazon.in/gp/cart/view.html",
+    "https://www.amazon.in/gp/buy/spc/handlers/display.html",
+    "https://www.flipkart.com/viewcart?marketplace=HYPERLOCAL",
+    "https://www.bigbasket.com/basket/",
+    "https://www.swiggy.com/instamart/checkout",
+    "https://www.jiomart.com/checkout/payment",
+    "https://blinkit.com/account/addresses",
+    "https://www.zepto.com/orders/123",
+    "not a url",
+  ])
+    assert.equal(sensitivePath(href), true, href);
+  for (const href of [
+    url(pvid),
+    "https://www.zepto.com/pn/cartoon-cookies/pvid/x",
+    "https://blinkit.com/s/?q=milk",
+  ])
+    assert.equal(sensitivePath(href), false, href);
+  for (const page of Object.values(CHECKOUT_PAGES)) {
+    assert.equal(page.verified, false);
+    assert.equal(new URL(page.url).protocol, "https:");
+  }
+});
+
+test("hidden cart pages load their product page once and never checkout pages", () => {
+  assert.equal(cartNavigation(url(pvid), false), true);
+  assert.equal(cartNavigation(url(pvid), true), false);
+  assert.equal(cartNavigation(url(pvid2), true), false);
+  assert.equal(cartNavigation("https://www.zepto.com/login", true), true);
+  assert.equal(cartNavigation("https://www.zepto.com/cart", false), false);
+  assert.equal(
+    cartNavigation("https://evil.example/pn/a/pvid/x", false),
+    false,
+  );
+});
+
+type Timer = { fn: () => void; ms: number; cleared: boolean };
+
+function fakeCheckout(
+  cart: CartItem[],
+  connected: readonly Provider[] = ["zepto"],
+) {
+  const loads: Job[] = [];
+  const timers: Timer[] = [];
+  let mounted: readonly Job[] = [];
+  const updates: [string, AddResult][] = [];
+  let outcomes: Outcome[] | undefined;
+  const run = startCheckout({
+    provider: "zepto",
+    cart,
+    connected,
+    mount: (active) => {
+      for (const job of active) if (!mounted.includes(job)) loads.push(job);
+      mounted = active;
+    },
+    update: (item, result) => updates.push([item.key, result]),
+    done: (all) => {
+      outcomes = all;
+    },
+    timers: {
+      set: (fn, ms) => {
+        const timer = { fn, ms, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clear: (handle) => {
+        (handle as Timer).cleared = true;
+      },
+    },
+  });
+  const reply = (
+    key: string,
+    message: object,
+    at = url(key.split(":")[1] ?? ""),
+  ) =>
+    run?.event(key, {
+      type: "message",
+      data: JSON.stringify({ type: "thriftto-cart", ...message }),
+      url: at,
+    } satisfies JobEvent);
+  return {
+    run,
+    loads,
+    timers,
+    updates,
+    mounted: () => mounted,
+    outcomes: () => outcomes,
+    reply,
+  };
+}
+
+function threeItems() {
+  let cart = addToCart([], review(pvid));
+  cart = setQuantity(cart, `zepto:${pvid}`, 3);
+  cart = addToCart(cart, review(pvid2));
+  cart = addToCart(cart, review(pvid3));
+  return cart.map((entry, index) =>
+    index === 0 ? { ...entry, added: 1 } : entry,
+  );
+}
+
+test("checkout needs a connected store and loads nothing otherwise", () => {
+  const web = fakeCheckout(threeItems(), ["blinkit"]);
+  assert.equal(web.run, undefined);
+  assert.equal(web.loads.length, 0);
+  assert.deepEqual(
+    web.outcomes()?.map(({ result }) => result),
+    [undefined, undefined, undefined],
+  );
+});
+
+test("items are added one at a time, once each, for the remaining quantity", () => {
+  const web = fakeCheckout(threeItems());
+  assert.deepEqual(
+    web.mounted().map((job) => [job.id, job.kind === "cart" && job.quantity]),
+    [[`zepto:${pvid}`, 2]],
+  );
+  assert.equal(web.timers[0]?.ms, 30_000);
+  web.reply(`zepto:${pvid}`, { status: "added", added: 2, priceInr: "27" });
+  web.reply(`zepto:${pvid}`, { status: "added", added: 2, priceInr: "27" });
+  assert.deepEqual(
+    web.mounted().map((job) => job.id),
+    [`zepto:${pvid2}`],
+  );
+  web.reply(`zepto:${pvid2}`, { status: "added", added: 1, priceInr: "27.00" });
+  web.reply(`zepto:${pvid3}`, { status: "added", added: 1, priceInr: "27" });
+  assert.equal(web.loads.length, 3);
+  assert.deepEqual(web.mounted(), []);
+  const outcomes = web.outcomes() ?? [];
+  assert.ok(outcomes.every(({ result }) => result?.status === "added"));
+  const recorded = recordAdds(threeItems(), outcomes);
+  assert.deepEqual(
+    recorded.map((entry) => entry.added),
+    [3, 1, 1],
+  );
+});
+
+test("a login, location, captcha or error page aborts the rest", () => {
+  for (const event of [
+    { status: "attention", page: "login", added: 0 },
+    { status: "attention", page: "location", added: 0 },
+    { status: "attention", page: "captcha", added: 0 },
+    "error",
+  ] as const) {
+    const web = fakeCheckout(threeItems());
+    web.reply(`zepto:${pvid}`, { status: "added", added: 2, priceInr: "27" });
+    if (event === "error")
+      web.run?.event(`zepto:${pvid2}`, { type: "error", url: url(pvid2) });
+    else web.reply(`zepto:${pvid2}`, event, "https://www.zepto.com/login");
+    assert.equal(web.loads.length, 2);
+    assert.deepEqual(web.mounted(), []);
+    const results = (web.outcomes() ?? []).map(({ result }) => result?.status);
+    assert.deepEqual(results, ["added", "attention", undefined]);
+  }
+});
+
+test("price changes and partial adds are reported, not hidden", () => {
+  const web = fakeCheckout(threeItems());
+  web.reply(`zepto:${pvid}`, {
+    status: "price_changed",
+    added: 0,
+    priceInr: "31",
+  });
+  web.reply(`zepto:${pvid2}`, { status: "added", added: 1, priceInr: "30" });
+  web.reply(`zepto:${pvid3}`, {
+    status: "failed",
+    reason: "not_confirmed",
+    added: 0,
+  });
+  assert.deepEqual(
+    web.updates.map(([, result]) => result),
+    [
+      { status: "price_changed", added: 0, priceInr: "31" },
+      { status: "price_changed", added: 1, priceInr: "30" },
+      { status: "failed", added: 0, reason: "not_confirmed" },
+    ],
+  );
+});
+
+test("forged, oversized, wrong-host or checkout-page messages are ignored", () => {
+  const web = fakeCheckout(threeItems());
+  const key = `zepto:${pvid}`;
+  web.reply(
+    key,
+    { status: "added", added: 2, priceInr: "27" },
+    "https://evil.example/x",
+  );
+  web.reply(
+    key,
+    { status: "added", added: 2, priceInr: "27" },
+    "https://www.zepto.com/cart",
+  );
+  web.reply(key, { status: "added", added: 9, priceInr: "27" });
+  web.reply(key, { status: "added", added: 2, priceInr: "27", extra: 1 });
+  web.reply(key, { status: "failed", reason: "made_up", added: 0 });
+  web.reply(key, { status: "attention", page: "admin", added: 0 });
+  web.run?.event(key, { type: "message", data: "{oops", url: url(pvid) });
+  assert.equal(web.updates.length, 0);
+  web.timers[0]?.fn();
+  assert.deepEqual(web.updates[0]?.[1], {
+    status: "failed",
+    added: 0,
+    reason: "timed_out",
+  });
+});
+
+function productPage(clicks: { count: number }, price = "27") {
+  const { document, window } = parseHTML(`<html><body>
+    <script type="application/ld+json">${JSON.stringify({
+      "@type": "Product",
+      name: "Amul Taaza Toned Milk 500 ml",
+      url: url(pvid),
+      offers: {
+        "@type": "Offer",
+        priceCurrency: "INR",
+        price,
+        availability: "https://schema.org/InStock",
+      },
+    })}</script>
+    <h1>Amul Taaza Toned Milk</h1><div id="slot"><button id="add">ADD</button></div>
+    <section><a href="/pn/other/pvid/${pvid2}"><button>ADD</button></a></section>
+  </body></html>`);
+  const proto = Object.getPrototypeOf(document.createElement("button"));
+  proto.getBoundingClientRect = () => ({ width: 40, height: 20 });
+  const slot = document.getElementById("slot") as unknown as HTMLElement;
+  const render = () => {
+    slot.innerHTML = `<button aria-label="Decrease">−</button><span>${clicks.count}</span><button aria-label="Increase">+</button>`;
+    slot.lastElementChild?.addEventListener("click", () => {
+      clicks.count += 1;
+      render();
+    });
+  };
+  document.getElementById("add")?.addEventListener("click", () => {
+    clicks.count += 1;
+    render();
+  });
+  return { document, window };
+}
+
+function runCart(document: unknown, href: string, params: object) {
+  return new Promise<Record<string, unknown>>((resolve) => {
+    runInNewContext(cartScript, {
+      URL,
+      URLSearchParams,
+      Date,
+      setTimeout,
+      document,
+      location: { href, pathname: new URL(href).pathname },
+      getComputedStyle: () => ({ visibility: "visible", display: "block" }),
+      addEventListener: (_: string, fn: () => void) => setTimeout(fn, 0),
+      window: {
+        __thrifttoCart: params,
+        ReactNativeWebView: {
+          postMessage: (message: string) => resolve(JSON.parse(message)),
+        },
+      },
+    });
+  });
+}
+
+test("the bundled cart script taps the visible Add control and confirms each add", async () => {
+  const clicks = { count: 0 };
+  const { document } = productPage(clicks);
+  const message = await runCart(document, url(pvid), {
+    productId: pvid,
+    quantity: 3,
+    priceInr: "27",
+  });
+  assert.deepEqual(message, {
+    type: "thriftto-cart",
+    status: "added",
+    added: 3,
+    priceInr: "27",
+  });
+  assert.equal(clicks.count, 3);
+});
+
+test("the bundled cart script does not add when the price changed", async () => {
+  const clicks = { count: 0 };
+  const { document } = productPage(clicks, "31");
+  const message = await runCart(document, url(pvid), {
+    productId: pvid,
+    quantity: 1,
+    priceInr: "27",
+  });
+  assert.deepEqual(message, {
+    type: "thriftto-cart",
+    status: "price_changed",
+    added: 0,
+    priceInr: "31",
+  });
+  assert.equal(clicks.count, 0);
+});
+
+test("the bundled cart script stops on a sign-in page and stays off on checkout", async () => {
+  const { document } = parseHTML(
+    '<html><body><form><input type="password"></form></body></html>',
+  );
+  assert.deepEqual(
+    await runCart(document, "https://www.zepto.com/login", {
+      productId: pvid,
+      quantity: 1,
+      priceInr: "27",
+    }),
+    { type: "thriftto-cart", status: "attention", page: "login", added: 0 },
+  );
+  let posted = false;
+  runInNewContext(cartScript, {
+    URL,
+    document,
+    location: { href: "https://www.zepto.com/checkout", pathname: "/checkout" },
+    addEventListener: () => {
+      posted = true;
+    },
+    window: {
+      __thrifttoCart: { productId: pvid, quantity: 1, priceInr: "27" },
+      ReactNativeWebView: {
+        postMessage: () => {
+          posted = true;
+        },
+      },
+    },
+  });
+  assert.equal(posted, false);
+});

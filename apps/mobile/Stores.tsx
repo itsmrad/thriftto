@@ -1,5 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { type ComponentType, createElement, useEffect, useState } from "react";
+import {
+  type ComponentType,
+  createElement,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Image,
   Linking,
@@ -21,7 +27,9 @@ import {
   type ReviewItem,
   STORES,
 } from "./capture";
-import { captureScript } from "./capture.bundle";
+import { captureScript, cartScript } from "./capture.bundle";
+import { cartNavigation } from "./cart";
+import { sensitivePath } from "./paths";
 import { price } from "./products";
 import {
   ATTENTION_TEXT,
@@ -46,6 +54,7 @@ type WebProps = {
   javaScriptCanOpenWindowsAutomatically?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
   injectedJavaScript?: string;
+  onLoadStart?: (event: NativeEvent<{ url: string }>) => void;
   onShouldStartLoadWithRequest?: (request: {
     url: string;
     isTopFrame?: boolean;
@@ -92,7 +101,7 @@ export function useConnected() {
 export type Visible = {
   provider: Provider;
   uri: string;
-  mode: "connect" | "fix" | "buy";
+  mode: "connect" | "fix" | "buy" | "checkout";
 };
 
 export function StorePage({
@@ -122,9 +131,13 @@ export function StorePage({
             <Icon name="close" />
           </Button>
           <Text accessibilityRole="header" style={s.title}>
-            {page.mode === "buy" ? `Buy on ${name}` : name}
+            {page.mode === "buy"
+              ? `Buy on ${name}`
+              : page.mode === "checkout"
+                ? `Pay on ${name}`
+                : name}
           </Text>
-          {page.mode === "buy" ? (
+          {page.mode === "buy" || page.mode === "checkout" ? (
             <View style={s.spacer} />
           ) : (
             <Button onPress={done} style={s.done}>
@@ -136,7 +149,9 @@ export function StorePage({
           <Text style={s.note}>
             {page.mode === "connect"
               ? `Sign in and set your delivery location on ${name}, then tap Done.`
-              : `Fix what ${name} is asking for, then tap Done and search again.`}
+              : page.mode === "checkout"
+                ? `Check your ${name} cart, choose payment and pay on ${name}. thriftto doesn’t see this page.`
+                : `Fix what ${name} is asking for, then tap Done and try again.`}
           </Text>
         )}
         {message ? (
@@ -185,7 +200,16 @@ export function HiddenPages({
   report: (id: string, event: JobEvent) => void;
 }) {
   const { width, height } = useWindowDimensions();
-  const script = `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
+  const loaded = useRef(new WeakSet<Job>());
+  const search = `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
+  const script = (job: Job) =>
+    job.kind === "cart"
+      ? `window.__thrifttoCart=${JSON.stringify({
+          productId: job.productId,
+          quantity: job.quantity,
+          priceInr: job.priceInr,
+        })};${cartScript}`
+      : search;
   return (
     <View
       pointerEvents="none"
@@ -199,9 +223,16 @@ export function HiddenPages({
           key: job.id,
           source: { uri: job.url },
           style: StyleSheet.absoluteFill,
-          injectedJavaScript: script,
+          injectedJavaScript: script(job),
+          onLoadStart: () => {
+            loaded.current.add(job);
+          },
           onShouldStartLoadWithRequest: (request) =>
-            navigationDecision(request.url, request.isTopFrame) === "load",
+            request.isTopFrame === false ||
+            (job.kind === "cart"
+              ? cartNavigation(request.url, loaded.current.has(job))
+              : !sensitivePath(request.url) &&
+                navigationDecision(request.url, true) === "load"),
           onMessage: (event) =>
             report(job.id, {
               type: "message",
@@ -334,12 +365,14 @@ export function Results({
   groups,
   fix,
   buy,
+  add,
 }: {
   connected: readonly Provider[];
   results: Partial<Record<Provider, StoreResult | "loading">>;
   groups: PackGroup[];
   fix: (provider: Provider, url: string) => void;
   buy: (item: ReviewItem) => void;
+  add: (item: ReviewItem) => void;
 }) {
   return (
     <View style={s.results}>
@@ -424,13 +457,21 @@ export function Results({
                     {off && <Text style={s.note}>{off}% off</Text>}
                     {best && <Text style={s.bestText}>Cheapest</Text>}
                   </View>
-                  <Button
-                    accessibilityLabel={`Buy ${item.label} on ${name}`}
-                    onPress={() => buy(item)}
-                    style={s.buy}
-                  >
-                    <Text style={s.action}>Buy on {name}</Text>
-                  </Button>
+                  <View style={s.actions}>
+                    <Button
+                      accessibilityLabel={`Add ${item.label} from ${name} to your thriftto cart`}
+                      onPress={() => add(item)}
+                      style={s.add}
+                    >
+                      <Text style={s.addLabel}>Add to cart</Text>
+                    </Button>
+                    <Button
+                      accessibilityLabel={`Buy ${item.label} on ${name}`}
+                      onPress={() => buy(item)}
+                    >
+                      <Text style={s.action}>Buy on {name}</Text>
+                    </Button>
+                  </View>
                 </View>
               </View>
             );
@@ -503,5 +544,13 @@ const s = StyleSheet.create({
   price: { color: c.ivory, fontSize: 18, fontWeight: "700" },
   mrp: { color: c.muted, textDecorationLine: "line-through" },
   bestText: { color: c.mint, fontWeight: "700" },
-  buy: { alignSelf: "flex-start" },
+  actions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 12,
+    marginTop: 4,
+  },
+  add: { backgroundColor: c.mint, borderRadius: 22, paddingHorizontal: 14 },
+  addLabel: { color: c.ink, fontWeight: "700" },
 });
