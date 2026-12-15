@@ -1,3 +1,4 @@
+import { searchIdentity } from "@thriftto/capture";
 import {
   navigationDecision,
   PROVIDERS,
@@ -41,6 +42,7 @@ export const CHECKOUT_PAGES: Record<
 
 export type CartItem = {
   key: string;
+  searchOnly?: true;
   provider: Provider;
   productUrl: string;
   productId: string;
@@ -71,7 +73,11 @@ function validItem(value: unknown): value is CartItem {
     row.key === `${row.provider}:${row.productId}` &&
     text(row.productUrl) &&
     pageProvider(row.productUrl as string) === row.provider &&
-    productPage(row.productUrl as string) &&
+    (row.searchOnly === true
+      ? validSearchItem(row)
+      : row.searchOnly === undefined &&
+        productPage(row.productUrl as string) &&
+        !String(row.productId).startsWith("search-")) &&
     text(row.productId) &&
     text(row.label) &&
     text(row.pack) &&
@@ -82,6 +88,26 @@ function validItem(value: unknown): value is CartItem {
     (row.imageUrl === undefined ||
       (text(row.imageUrl) &&
         URL.parse(row.imageUrl as string)?.protocol === "https:"))
+  );
+}
+
+function validSearchItem(row: Record<string, unknown>) {
+  if (
+    typeof row.label !== "string" ||
+    typeof row.pack !== "string" ||
+    row.label.length > 128 ||
+    row.pack.length > 128
+  )
+    return false;
+  const identity = searchIdentity(
+    row.provider as Provider,
+    row.label,
+    row.pack,
+  );
+  return (
+    !!identity &&
+    identity.productId === row.productId &&
+    identity.productUrl === row.productUrl
   );
 }
 
@@ -107,6 +133,7 @@ export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
     provider: item.provider,
     productUrl: item.productUrl,
     productId: item.productId,
+    ...(item.searchOnly ? { searchOnly: true as const } : {}),
     label: item.label,
     pack: item.pack,
     priceInr: item.priceInr,
@@ -257,6 +284,7 @@ export function startCheckout(options: {
       provider: item.provider,
       url: item.productUrl,
       productId: item.productId,
+      ...(item.searchOnly ? { searchOnly: true as const } : {}),
       quantity: item.quantity - item.added,
       priceInr: item.priceInr,
     }),

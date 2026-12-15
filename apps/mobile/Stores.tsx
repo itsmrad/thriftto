@@ -207,6 +207,7 @@ export function HiddenPages({
     job.kind === "cart"
       ? `window.__thrifttoCart=${JSON.stringify({
           productId: job.productId,
+          searchOnly: job.searchOnly,
           quantity: job.quantity,
           priceInr: job.priceInr,
         })};${cartScript}`
@@ -233,7 +234,9 @@ export function HiddenPages({
           onShouldStartLoadWithRequest: (request) => {
             if (request.isTopFrame === false) return true;
             if (job.kind === "cart")
-              return cartNavigation(request.url, loaded.current.has(job));
+              return job.searchOnly
+                ? !loaded.current.has(job) && request.url === job.url
+                : cartNavigation(request.url, loaded.current.has(job));
             if (searchNavigation(job.provider, request.url)) return true;
             report(job.id, {
               type: "error",

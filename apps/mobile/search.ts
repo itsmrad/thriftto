@@ -53,8 +53,9 @@ export const SEARCH_PAGES: Record<
     verified: false,
   },
   jiomart: {
-    url: (q) => `https://www.jiomart.com/search/${q}`,
-    source: "Indexed JioMart page https://www.jiomart.com/search/chicken",
+    url: (q) => `https://www.jiomart.com/products?q=${q}`,
+    source:
+      "JioMart desktop search form and saved rendered results at /products?q=milk",
     verified: false,
   },
 };
@@ -90,6 +91,7 @@ export type Job =
       provider: Provider;
       url: string;
       productId: string;
+      searchOnly?: true;
       quantity: number;
       priceInr: string;
     };
@@ -116,7 +118,7 @@ function diagnosticPath(provider: Provider, href: string) {
   if (!url || !searchNavigation(provider, href)) return "route unavailable";
   const path = url.pathname;
   const safe =
-    /^\/(?:s|ps|search|instamart\/search|login|signin|sign-in|account\/login|ap\/signin|captcha|challenge)?\/?$/i.test(
+    /^\/(?:s|ps|products|search|instamart\/search|login|signin|sign-in|account\/login|ap\/signin|captcha|challenge)?\/?$/i.test(
       path,
     );
   return (
@@ -245,6 +247,7 @@ export function settleSearch(
   if ("error" in result) return undefined;
   const count = result.diagnostic?.cards ?? result.items.length;
   const reason = result.diagnostic?.reason ?? "none";
+  const synthetic = result.items.filter((item) => item.searchOnly).length;
   const diagnostic = describe(
     result.page,
     count,
@@ -254,6 +257,9 @@ export function settleSearch(
         ? "candidate rejected"
         : reason,
   );
+  const counts = result.items.length
+    ? ` · ${result.items.length - synthetic} real / ${synthetic} synthetic`
+    : "";
   if (result.page !== "ok")
     return {
       status: "attention",
@@ -264,7 +270,7 @@ export function settleSearch(
   if (!result.items.length && (count || reason === "parserError"))
     return { status: "attention", reason: "error", url: job.url, diagnostic };
   return result.items.length
-    ? { status: "found", items: result.items, diagnostic }
+    ? { status: "found", items: result.items, diagnostic: diagnostic + counts }
     : { status: "no_results", diagnostic };
 }
 

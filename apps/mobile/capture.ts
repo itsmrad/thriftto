@@ -1,3 +1,4 @@
+import { searchIdentity } from "@thriftto/capture";
 export const PROVIDERS = [
   "blinkit",
   "zepto",
@@ -60,6 +61,7 @@ const QUICK_DROP = new Set<Provider>([
 const QUICK_CONFIRM = new Set<Provider>(["bigbasket", "jiomart"]);
 const CANDIDATE_KEYS = new Set([
   "productUrl",
+  "searchOnly",
   "productId",
   "storeId",
   "label",
@@ -113,6 +115,7 @@ export const DEFAULT_INGEST = "http://127.0.0.1:3000/v2/observations";
 export type ReviewItem = {
   id: string;
   needsSkuMapping: true;
+  searchOnly?: true;
   provider: Provider;
   productUrl: string;
   productId: string;
@@ -384,7 +387,15 @@ function parseCandidate(value: unknown, expected: Provider) {
   ) {
     return;
   }
-  const identity = productIdentity(row.productUrl);
+  if ("searchOnly" in row && row.searchOnly !== true) return;
+  const fallback = row.searchOnly
+    ? searchIdentity(expected, row.label, row.pack)
+    : undefined;
+  if (row.searchOnly && (!fallback || fallback.productUrl !== row.productUrl))
+    return;
+  const identity = fallback
+    ? { ...fallback, provider: expected }
+    : productIdentity(row.productUrl);
   if (
     !identity ||
     identity.provider !== expected ||
@@ -430,6 +441,7 @@ function parseCandidate(value: unknown, expected: Provider) {
       provider: expected,
       productUrl: identity.productUrl,
       productId: identity.productId,
+      ...(fallback ? { searchOnly: true as const } : {}),
       storeId,
       sku: `${expected}:${identity.productId}`,
       label: row.label,
@@ -557,7 +569,11 @@ function observation(item: ReviewItem, pin: string): Observation {
 
 export function toJsonl(items: ReviewItem[], pin: string) {
   if (confirmPin(pin) !== pin || !items.length) return;
-  return items.map((item) => JSON.stringify(observation(item, pin))).join("\n");
+  const verified = items.filter((item) => !item.searchOnly);
+  if (!verified.length) return;
+  return verified
+    .map((item) => JSON.stringify(observation(item, pin)))
+    .join("\n");
 }
 
 export async function sendObservations(

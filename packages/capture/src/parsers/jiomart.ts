@@ -5,9 +5,12 @@ import {
   type Candidate,
   embeddedPrice,
   explicitStock,
+  finishOffer,
+  noteSkuMapping,
   type PageRead,
   type ParsedOffer,
   packText,
+  parseInr,
   productIdFromUrl,
   readNextData,
   readStore,
@@ -237,7 +240,83 @@ function embeddedJiomart(doc: Document, url: URL): ParsedOffer[] {
   return [...found.values()];
 }
 
+function listing(doc: Document): PageRead | undefined {
+  const cards = doc.querySelectorAll(
+    ".product-listing__searchResultGrid [data-product-slug]",
+  );
+  if (!cards.length) return;
+  const result: PageRead = {
+    candidates: [],
+    flags: [],
+    cardsSeen: cards.length,
+  };
+  const seen = new Set<string>();
+  for (const card of cards) {
+    if (result.candidates.length >= 40) break;
+    const wrapper = card.querySelector(".productCard__cardWrapper");
+    if (
+      !wrapper ||
+      wrapper.closest("[hidden]") ||
+      /\b(?:Ad|Sponsored)\b/i.test(wrapper.textContent ?? "")
+    )
+      continue;
+    const slug = card.getAttribute("data-product-slug");
+    if (!slug || !/^[a-z0-9-]+$/.test(slug)) continue;
+    const productUrl = `https://www.jiomart.com/product/${slug}`;
+    const productId = productIdFromUrl("jiomart", productUrl);
+    const label = textField(
+      wrapper.querySelector(".productCard__productTitle")?.textContent,
+    );
+    if (!productId || !label || seen.has(productId)) continue;
+    const pack = packText(
+      wrapper.querySelector(".productCard__sizeSpan")?.textContent,
+    );
+    const priceInr = parseInr(
+      wrapper.querySelector(".PriceContainer__currentPrice")?.textContent,
+    );
+    const mrpInr = parseInr(
+      wrapper.querySelector(".PriceContainer__originalPrice")?.textContent,
+    );
+    const add = wrapper.querySelector(
+      'button[aria-label="Add to cart"]:not([disabled]):not([aria-disabled=true])',
+    );
+    const available =
+      availabilityFromText(wrapper.textContent ?? "") ??
+      (add ? true : undefined);
+    const offer: ParsedOffer = {
+      productUrl,
+      productId,
+      label,
+      variant: label,
+      storeId: "web",
+      ambiguous: !priceInr || !!(mrpInr && Number(mrpInr) < Number(priceInr)),
+    };
+    if (wrapper.classList.contains("quickDelivery")) offer.quickService = true;
+    if (pack) offer.pack = pack;
+    if (priceInr) offer.priceInr = priceInr;
+    if (mrpInr) offer.mrpInr = mrpInr;
+    if (available !== undefined) offer.available = available;
+    const row = finishOffer("jiomart", offer, "dom");
+    if ("flag" in row) result.flags.push(row.flag);
+    else {
+      seen.add(productId);
+      result.candidates.push(row.candidate);
+    }
+  }
+  result.flags = noteSkuMapping(result.flags, result.candidates.length);
+  return result;
+}
+
 export function readJiomart(doc: Document, url: URL): PageRead {
+  if (
+    url.origin === "https://www.jiomart.com" &&
+    !url.username &&
+    !url.password &&
+    /^\/products\/?$/.test(url.pathname)
+  ) {
+    const result = listing(doc);
+    if (result) return result;
+  }
   const report = readStore(
     "jiomart",
     doc,

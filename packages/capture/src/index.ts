@@ -4,6 +4,7 @@ export { parseBlinkit, readBlinkit } from "./parsers/blinkit.js";
 export {
   availabilityFromSchema,
   availabilityFromText,
+  blinkitSearchCard,
   CAPTURE_PROVIDERS,
   type Candidate,
   type CandidateDraft,
@@ -37,6 +38,7 @@ export {
   redactPageSample,
   requiresQuickService,
   schemaSellingPrice,
+  searchIdentity,
   sellingFromPair,
   storeId,
   textField,
@@ -47,6 +49,10 @@ export {
   parseFlipkartMinutes,
   readFlipkartMinutes,
 } from "./parsers/flipkart-minutes.js";
-export { parseInstamart, readInstamart } from "./parsers/instamart.js";
+export {
+  instamartSearchCard,
+  parseInstamart,
+  readInstamart,
+} from "./parsers/instamart.js";
 export { parseJiomart, readJiomart } from "./parsers/jiomart.js";
 export { parseZepto, readZepto } from "./parsers/zepto.js";

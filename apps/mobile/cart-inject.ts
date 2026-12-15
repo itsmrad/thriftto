@@ -1,3 +1,4 @@
+import { blinkitSearchCard, instamartSearchCard } from "@thriftto/capture";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
 import { parserFor } from "./store-parser";
@@ -8,7 +9,8 @@ type CartWindow = Window & {
 };
 
 /** shortcut: ADD and + controls are found by visible label text; unverified on every store until a phone test. */
-const ADD = /^(?:add|add to cart|add to basket|add to bag|add item)$/i;
+const ADD =
+  /^(?:add|add to cart|add to basket|add to bag|add item|add item to cart)$/i;
 const PLUS =
   /^(?:\+|increase(?: quantity)?|increment|add one(?: more)?|plus)$/i;
 const SETTLE_MS = 8000;
@@ -16,7 +18,7 @@ const CONFIRM_MS = 3000;
 
 const view = window as CartWindow;
 const params = view.__thrifttoCart as
-  | { productId: string; quantity: number; priceInr: string }
+  | { productId: string; quantity: number; priceInr: string; searchOnly?: true }
   | undefined;
 const paise = (inr: string) => Math.round(Number(inr) * 100);
 let added = 0;
@@ -62,7 +64,32 @@ function forThisProduct(el: Element, id: string) {
   return !link || (link.getAttribute("href") ?? "").toLowerCase().includes(id);
 }
 
+function searchCard(id: string) {
+  if (
+    url.origin === "https://www.swiggy.com" &&
+    url.pathname === "/instamart/search" &&
+    location.href === url.href
+  )
+    return instamartSearchCard(document, id);
+  if (
+    url.origin !== "https://blinkit.com" ||
+    !/^\/s\/?$/.test(url.pathname) ||
+    location.href !== url.href
+  )
+    return;
+  return blinkitSearchCard(document, url, id);
+}
+
 function control(match: RegExp, id: string) {
+  if (sensitivePath(location.href)) return;
+  if (params?.searchOnly) {
+    const found = searchCard(id);
+    if (!found) return;
+    const buttons = [
+      ...found.element.querySelectorAll<HTMLElement>('button,[role="button"]'),
+    ].filter((el) => match.test(label(el)) && visible(el));
+    return buttons.length === 1 ? buttons[0] : undefined;
+  }
   return [...document.querySelectorAll('button, [role="button"]')].find(
     (el) => match.test(label(el)) && visible(el) && forThisProduct(el, id),
   ) as HTMLElement | undefined;
@@ -81,6 +108,7 @@ function count(id: string) {
 
 function price(id: string) {
   try {
+    if (params?.searchOnly) return searchCard(id)?.priceInr;
     return parserFor(url)?.(document, url).find(
       (row) => row.productId.toLowerCase() === id,
     )?.priceInr;
@@ -91,7 +119,11 @@ function price(id: string) {
 
 async function clickOnce(id: string, before: number) {
   const button = before === 0 ? control(ADD, id) : control(PLUS, id);
-  if (!button) return false;
+  if (
+    !button ||
+    (params?.searchOnly && paise(price(id) ?? "0") !== paise(params.priceInr))
+  )
+    return false;
   button.click();
   return (
     (await until(() => {
@@ -131,7 +163,7 @@ async function run(id: string, quantity: number, expected: string) {
         priceInr: seen,
       });
     if (!(await clickOnce(id, before))) {
-      if (retried || (count(id) ?? 0) !== before)
+      if (params?.searchOnly || retried || (count(id) ?? 0) !== before)
         return post({
           status: "failed",
           reason: "not_confirmed",
@@ -150,6 +182,7 @@ if (
   !sensitivePath(location.href) &&
   params &&
   /^[\w-]{1,64}$/.test(params.productId) &&
+  (params.searchOnly === true) === params.productId.startsWith("search-") &&
   Number.isInteger(params.quantity) &&
   params.quantity > 0 &&
   params.quantity <= 10 &&

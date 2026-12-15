@@ -1,5 +1,6 @@
 import { isProductId } from "../../../comparison/dist/product-id.js";
 import {
+  availabilityFromText,
   type Candidate,
   embeddedPrice,
   explicitStock,
@@ -13,6 +14,7 @@ import {
   productIdFromUrl,
   readNextData,
   readStore,
+  searchIdentity,
   storeId,
   textField,
   visibleInrAmounts,
@@ -163,6 +165,87 @@ function storeFrom(value: unknown): unknown {
   return isRecord(value) ? value.storeId : undefined;
 }
 
+export function instamartCards(doc: Document) {
+  const rows: { element: Element; offer: ParsedOffer; sponsored: boolean }[] =
+    [];
+  for (const tile of doc.querySelectorAll(
+    '[data-testid="item-collection-card-full"]',
+  )) {
+    const element = tile.parentElement;
+    const details = tile.nextElementSibling;
+    const label = textField(
+      tile.querySelector("img[alt]")?.getAttribute("alt"),
+    );
+    const pack = packText(details?.firstElementChild?.textContent);
+    if (!element || !label || !pack || element.closest("[hidden]")) continue;
+    const prices = details?.lastElementChild;
+    const priceInr = parseInr(prices?.firstElementChild?.textContent);
+    const mrpInr = parseInr(
+      prices?.firstElementChild?.nextElementSibling?.textContent,
+    );
+    const sponsored = [
+      ...tile.querySelectorAll('[data-testid="badge-wrapper"]'),
+    ].some((badge) =>
+      /^(?:ad|sponsored)$/i.test(badge.textContent?.trim() ?? ""),
+    );
+    const identity = searchIdentity("instamart", label, pack);
+    if (!identity) continue;
+    const offer: ParsedOffer = {
+      productId: identity.productId,
+      productUrl: identity.productUrl,
+      label,
+      variant: label,
+      pack,
+      storeId: "web",
+      ambiguous: !priceInr || !!(mrpInr && Number(mrpInr) < Number(priceInr)),
+    };
+    if (priceInr) offer.priceInr = priceInr;
+    if (mrpInr) offer.mrpInr = mrpInr;
+    const add = tile.querySelector(
+      '[data-testid="buttonpair-add"][aria-label="Add item to cart"]:not([aria-disabled=true]):not([disabled])',
+    );
+    const available =
+      availabilityFromText(element.textContent ?? "") ??
+      (add ? true : undefined);
+    if (available !== undefined) offer.available = available;
+    rows.push({ element, offer, sponsored });
+    if (rows.length === 100) break;
+  }
+  return rows;
+}
+
+export function instamartSearchCard(doc: Document, id: string) {
+  const matches = instamartCards(doc).filter(
+    (row) => !row.sponsored && row.offer.productId === id,
+  );
+  const row = matches[0];
+  if (matches.length !== 1 || !row?.offer.priceInr || row.offer.ambiguous)
+    return;
+  return { element: row.element, priceInr: row.offer.priceInr };
+}
+
+function listing(doc: Document): PageRead {
+  const rows = instamartCards(doc);
+  const result: PageRead = {
+    candidates: [],
+    flags: [],
+    cardsSeen: rows.length,
+  };
+  const seen = new Set<string>();
+  for (const { offer, sponsored } of rows) {
+    if (sponsored || seen.has(offer.productId)) continue;
+    const row = finishOffer("instamart", offer, "dom");
+    if ("flag" in row) result.flags.push(row.flag);
+    else {
+      seen.add(offer.productId);
+      result.candidates.push(row.candidate);
+    }
+    if (result.candidates.length === 40) break;
+  }
+  result.flags = noteSkuMapping(result.flags, result.candidates.length);
+  return result;
+}
+
 export function readInstamart(doc: Document, url: URL): PageRead {
   const swiggy =
     (url.origin === "https://www.swiggy.com" ||
@@ -178,6 +261,12 @@ export function readInstamart(doc: Document, url: URL): PageRead {
       flags: [{ code: "hostMismatch", detail: "Open Swiggy Instamart" }],
     };
   }
+  if (
+    swiggy &&
+    /^\/instamart\/search\/?$/.test(url.pathname) &&
+    doc.querySelector('[data-testid="item-collection-card-full"]')
+  )
+    return listing(doc);
   const roots = [readNextData(doc)];
   const stores = new Set<string>();
   for (const script of doc.querySelectorAll("script:not([src])")) {

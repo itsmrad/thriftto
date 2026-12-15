@@ -88,6 +88,45 @@ test("linkless Blinkit cards match only one embedded product with the same name,
   }
 });
 
+test("Blinkit prefers delivered product ids, otherwise keys a search by normalized label and pack", () => {
+  const read = (
+    attrs = "",
+    extra = "",
+    label = "Sample Milk",
+    pack = "500 ml",
+  ) => {
+    const { document, url } = page(
+      `<div role="button" data-pf="" ${attrs}>${extra}<div>${label}</div><div>${pack}</div><span>₹38</span><button>ADD</button></div>`,
+      "https://blinkit.com/s/?q=milk",
+    );
+    return parseBlinkit(document, url)[0];
+  };
+  assert.equal(read('data-pid="121"')?.productId, "121");
+  assert.equal(read('id="product-card-122"')?.productId, "122");
+  assert.equal(read('data-test-id="product_123"')?.productId, "123");
+  assert.equal(
+    read('data-pid="121"', '<a href="/prn/real/prid/124">Sample Milk</a>')
+      ?.productId,
+    "124",
+  );
+  assert.equal(
+    read(
+      "",
+      '<img src="https://cdn.grofers.com/app/images/products/sliding_image/125a.jpg">',
+    )?.productId,
+    "125",
+  );
+  const fallback = read();
+  assert.equal(fallback?.searchOnly, true);
+  assert.equal(fallback?.productUrl, "https://blinkit.com/s/?q=Sample%20Milk");
+  assert.match(fallback?.productId ?? "", /^search-[a-f0-9]{8}$/);
+  assert.equal(read("", "", "sample   milk")?.productId, fallback?.productId);
+  assert.notEqual(
+    read("", "", "Sample Milk", "1 ltr")?.productId,
+    fallback?.productId,
+  );
+});
+
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 const pvid2 = "3b231315-2b07-4de0-af4a-3a4f9c48ad0d";
 
