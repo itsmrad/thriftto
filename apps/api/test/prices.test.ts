@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { catalogEnv } from "../../../packages/comparison/test/fixture.ts";
 import { createConfiguredServer } from "../dist/catalog.js";
 
 const input = { pin: "560001", query: "milk 500ml" };
@@ -34,7 +35,7 @@ async function listen(t: TestContext, env: NodeJS.ProcessEnv) {
 }
 
 test("prices uses the same HTTP boundary and strict input as v1", async (t) => {
-  const post = await listen(t, { THRIFTTO_DEMO: "1" });
+  const post = await listen(t, catalogEnv(t));
   const v1 = await post({}, "/v1/search");
   assert.equal(v1.status, 200);
   assert.ok(!("coverage" in v1.body));

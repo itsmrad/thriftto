@@ -1,14 +1,12 @@
-export const PROVIDERS = [
+export const CATALOG_PROVIDERS = [
   "blinkit",
   "zepto",
   "instamart",
   "bigbasket",
   "amazon-now",
   "flipkart-minutes",
+  "jiomart",
 ] as const;
-
-export type DemoProvider = (typeof PROVIDERS)[number];
-export const CATALOG_PROVIDERS = [...PROVIDERS, "jiomart"] as const;
 export type Provider = (typeof CATALOG_PROVIDERS)[number];
 
 export type Observation = {
@@ -25,6 +23,6 @@ export type Observation = {
 };
 
 export type Catalog = {
-  mode: "demo" | "catalog";
+  mode: "catalog";
   observations: Observation[];
 };

@@ -7,11 +7,6 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./demo": {
-      "types": "./dist/demo.d.ts",
-      "import": "./dist/demo.js",
-      "default": "./dist/demo.js"
     }
   },
   "engines": {

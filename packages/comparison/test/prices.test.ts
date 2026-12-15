@@ -6,8 +6,8 @@ import {
   DataUnavailableError,
   InvalidSearchError,
 } from "../dist/engine.js";
-import { milkCatalog } from "../dist/samples.js";
 import { CATALOG_PROVIDERS, type Observation } from "../dist/types.js";
+import { milkCatalog } from "./fixture.ts";
 
 const input = { pin: "560001", query: "milk" };
 const now = Date.UTC(2026, 0, 1);
@@ -40,7 +40,7 @@ test("validates v2 before reporting a missing catalog", () => {
   assert.throws(() => search(input), DataUnavailableError);
 });
 
-test("demo adds provider coverage without changing the v1 result", () => {
+test("v2 adds provider coverage without changing the v1 result", () => {
   const catalog = milkCatalog();
   const { coverage, ...result } = createPriceSearch(catalog)(input);
   assert.deepEqual(result, createCatalogSearch(catalog)(input));
