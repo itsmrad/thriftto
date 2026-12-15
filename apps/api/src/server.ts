@@ -4,6 +4,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import {
+  createPriceSearch,
   type createSearch,
   DataUnavailableError,
   InvalidSearchError,
@@ -25,6 +26,7 @@ function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
   search: ReturnType<typeof createSearch>,
+  prices: ReturnType<typeof createPriceSearch>,
 ): void {
   const hosts = req.headersDistinct.host;
   const origins = req.headersDistinct.origin;
@@ -43,7 +45,7 @@ function handleRequest(
     req.resume();
     return;
   }
-  if (req.url !== "/v1/search") {
+  if (req.url !== "/v1/search" && req.url !== "/v2/prices") {
     respond(res, 404, { error: "Not found" });
     req.resume();
     return;
@@ -100,7 +102,11 @@ function handleRequest(
       return;
     }
     try {
-      respond(res, 200, search(input));
+      respond(
+        res,
+        200,
+        req.url === "/v2/prices" ? prices(input) : search(input),
+      );
     } catch (error) {
       if (error instanceof InvalidSearchError) {
         respond(res, 400, { error: "Invalid search" });
@@ -113,10 +119,13 @@ function handleRequest(
   });
 }
 
-export function createApiServer(search: ReturnType<typeof createSearch>) {
+export function createApiServer(
+  search: ReturnType<typeof createSearch>,
+  prices = createPriceSearch(undefined),
+) {
   const server = createServer(
     { connectionsCheckingInterval: 1000 },
-    (req, res) => handleRequest(req, res, search),
+    (req, res) => handleRequest(req, res, search, prices),
   );
   server.headersTimeout = TIMEOUT_MS;
   server.requestTimeout = TIMEOUT_MS;

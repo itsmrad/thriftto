@@ -10,13 +10,7 @@ import {
 import { productId } from "./product-id.js";
 
 const offerSchema = observationSchema.omit({ pricePaise: true }).extend({
-  provider: z.enum([
-    "blinkit",
-    "zepto",
-    "instamart",
-    "amazon-now",
-    "flipkart-minutes",
-  ]),
+  quickDeliveryConfirmed: z.literal(true).optional(),
   productUrl: z.string(),
   priceInr: z.string().regex(/^(0|[1-9]\d{0,13})(\.\d{1,2})?$/),
 });
@@ -42,9 +36,13 @@ export function importOffers(
     );
 
     for (const line of lines) {
-      const { productUrl, priceInr, ...fields } = offerSchema.parse(
-        JSON.parse(line),
-      );
+      const { productUrl, priceInr, quickDeliveryConfirmed, ...fields } =
+        offerSchema.parse(JSON.parse(line));
+      const needsConfirmation =
+        fields.provider === "bigbasket" || fields.provider === "jiomart";
+      if (needsConfirmation !== (quickDeliveryConfirmed === true)) {
+        throw new Error();
+      }
       const id = productId(fields.provider, productUrl);
       const [whole, fraction = ""] = priceInr.split(".");
       const pricePaise = Number(`${whole}${fraction.padEnd(2, "0")}`);
