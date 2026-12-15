@@ -1,28 +1,19 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Icon } from "./icons";
-import { type Group, prices, rank, seen, statuses, stores } from "./prices";
+import { Icon, Store } from "./icons";
+import {
+  comparablePacks,
+  type Group,
+  prices,
+  rank,
+  seen,
+  statuses,
+  stores,
+} from "./prices";
 import { Add, Shortcut } from "./shopping";
+import { money, unitPrice } from "./units";
 
 const categories = ["Milk", "Eggs", "Atta", "Rice", "Bread", "Oil", "Paneer"];
-const initials = {
-  blinkit: "b",
-  zepto: "Z",
-  instamart: "i",
-  bigbasket: "bb",
-  "amazon-now": "a",
-  "flipkart-minutes": "F",
-  jiomart: "J",
-};
-
-function Store({ id }: { id: keyof typeof stores }) {
-  return (
-    <span className={`store ${id}`} aria-hidden="true">
-      {initials[id]}
-    </span>
-  );
-}
-
 function Photo({ name, size }: { name: string; size: number }) {
   return (
     <Image
@@ -57,7 +48,12 @@ function Home() {
         </div>
       </section>
       <section>
-        <h2>Explore groceries</h2>
+        <div className="line">
+          <h2>Explore groceries</h2>
+          <Link className="paste" href="/list">
+            Paste a list <Icon name="arrow" />
+          </Link>
+        </div>
         <div className="categories">
           {categories.map((name) => (
             <Shortcut name={name} key={name}>
@@ -70,13 +66,37 @@ function Home() {
   );
 }
 
-const rupees = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 2,
-});
-const money = (paise: number) => rupees.format(paise / 100);
+function CompareSizes({ groups, pin }: { groups: Group[]; pin: string }) {
+  const sets = comparablePacks(groups);
+  if (!sets.length) return null;
+  return (
+    <details className="panel sizes">
+      <summary>Compare unit prices across pack sizes</summary>
+      <p>
+        PIN {pin} · Cheapest available offer for each size, ordered by unit
+        price. Packs are still ranked separately below.
+      </p>
+      {sets.map((rows) => (
+        <div key={rows[0]?.key}>
+          <h3>
+            {rows[0]?.group.label} · {rows[0]?.group.variant}
+          </h3>
+          {rows.map(({ group, rate, provider, lowest }) => (
+            <div className="line entry" key={group.sku}>
+              <div>
+                <strong>{group.pack}</strong>
+                <p>
+                  {stores[provider]} · {money(lowest)} per pack
+                </p>
+              </div>
+              <strong>{rate.text}</strong>
+            </div>
+          ))}
+        </div>
+      ))}
+    </details>
+  );
+}
 const date = new Intl.DateTimeFormat("en-IN", {
   dateStyle: "medium",
   timeStyle: "short",
@@ -149,7 +169,7 @@ function Product({
               name,
               pin,
               observedAt: offers[0].observedAt,
-              offer: `${stores[offers[0].provider]} · ${money(lowest)}`,
+              offer: `${stores[offers[0].provider]} · ${money(lowest)} · ${unitPrice(pack, lowest)?.text ?? "Unit price unknown"}`,
             }}
           />
         )}
@@ -177,7 +197,7 @@ function Product({
                   <strong>{stores[provider]}</strong>
                   <p>
                     {!fresh
-                      ? "Out of date · "
+                      ? "Price may be old · "
                       : !available
                         ? "Out of stock · "
                         : ""}
@@ -196,6 +216,9 @@ function Product({
                   <strong>{money(pricePaise)}</strong>
                 </div>
               </div>
+              <p className="rate">
+                {unitPrice(pack, pricePaise)?.text ?? "Unit price unknown"}
+              </p>
               {detail && (
                 <details>
                   <summary>Price history (IST)</summary>
@@ -252,6 +275,9 @@ async function Results({
         </Link>
       ) : (
         <div className="chips">
+          <Link className="paste" href={`/list?pin=${pin}`}>
+            Paste a list <Icon name="arrow" />
+          </Link>
           {categories.map((name) => (
             <Shortcut key={name} name={name} />
           ))}
@@ -285,6 +311,7 @@ async function Results({
             PIN {pin} · Item prices only, before fees. Only in-stock prices seen
             within 15 minutes compete.
           </p>
+          {!sku && <CompareSizes groups={groups} pin={pin} />}
           <div className={sku ? "detail" : "grid"}>
             {groups.map((group) => (
               <Product

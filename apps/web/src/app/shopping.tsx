@@ -2,7 +2,7 @@
 
 import Form from "next/form";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -65,6 +65,7 @@ export function Add({ item }: { item: Item }) {
 }
 
 export function Header() {
+  const comparing = usePathname() === "/list";
   const params = useSearchParams();
   const dialog = useRef<HTMLDialogElement>(null);
   const confirm = useRef<HTMLDialogElement>(null);
@@ -89,53 +90,55 @@ export function Header() {
         <Link href="/" className="logo">
           thriftto
         </Link>
-        <Form
-          action="/"
-          role="search"
-          id="search"
-          key={`${pin}:${query}`}
-          onSubmit={(event) => {
-            const value = pinInput.current?.value;
-            if (value && active && value !== active) {
-              event.preventDefault();
-              setNextPin(value);
-              confirm.current?.showModal();
-            }
-          }}
-        >
-          <label>
-            <Icon name="pin" />
-            <input
-              name="pin"
-              ref={pinInput}
-              inputMode="numeric"
-              autoComplete="postal-code"
-              pattern="[1-9][0-9]{5}"
-              maxLength={6}
-              required
-              defaultValue={pin}
-              aria-label="Six-digit Indian PIN"
-              placeholder="Set PIN"
-              title="Six digits starting with 1–9"
-            />
-          </label>
-          <label>
-            <Icon name="search" />
-            <input
-              type="search"
-              name="q"
-              minLength={2}
-              maxLength={80}
-              required
-              defaultValue={query}
-              aria-label="Search groceries"
-              placeholder="Search"
-            />
-          </label>
-          <button type="submit" aria-label="Compare prices">
-            <Icon name="arrow" />
-          </button>
-        </Form>
+        {!comparing && (
+          <Form
+            action="/"
+            role="search"
+            id="search"
+            key={`${pin}:${query}`}
+            onSubmit={(event) => {
+              const value = pinInput.current?.value;
+              if (value && active && value !== active) {
+                event.preventDefault();
+                setNextPin(value);
+                confirm.current?.showModal();
+              }
+            }}
+          >
+            <label>
+              <Icon name="pin" />
+              <input
+                name="pin"
+                ref={pinInput}
+                inputMode="numeric"
+                autoComplete="postal-code"
+                pattern="[1-9][0-9]{5}"
+                maxLength={6}
+                required
+                defaultValue={pin}
+                aria-label="Six-digit Indian PIN"
+                placeholder="Set PIN"
+                title="Six digits starting with 1–9"
+              />
+            </label>
+            <label>
+              <Icon name="search" />
+              <input
+                type="search"
+                name="q"
+                minLength={2}
+                maxLength={80}
+                required
+                defaultValue={query}
+                aria-label="Search groceries"
+                placeholder="Search"
+              />
+            </label>
+            <button type="submit" aria-label="Compare prices">
+              <Icon name="arrow" />
+            </button>
+          </Form>
+        )}
         <dialog ref={confirm} aria-labelledby="switch-title" onCancel={keepPin}>
           <h2 id="switch-title">
             Switch to {nextPin}? Your cart prices are for {active}.
@@ -153,9 +156,15 @@ export function Header() {
             </button>
           </div>
         </dialog>
-        <a className="get" href="#app">
-          Get the app
-        </a>
+        {comparing ? (
+          <Link className="get" href="/">
+            Search
+          </Link>
+        ) : (
+          <a className="get" href="#app">
+            Get the app
+          </a>
+        )}
         <button
           className="list"
           type="button"
@@ -195,6 +204,10 @@ export function Header() {
       </div>
     </header>
   );
+}
+
+export function useListPin() {
+  return useContext(List)?.items[0]?.pin;
 }
 
 export function Shortcut({

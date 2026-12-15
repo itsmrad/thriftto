@@ -25,3 +25,21 @@ export function Icon({ name }: { name: keyof typeof paths }) {
     </svg>
   );
 }
+
+const initials = {
+  blinkit: "b",
+  zepto: "Z",
+  instamart: "i",
+  bigbasket: "bb",
+  "amazon-now": "a",
+  "flipkart-minutes": "F",
+  jiomart: "J",
+};
+
+export function Store({ id }: { id: keyof typeof initials }) {
+  return (
+    <span className={`store ${id}`} aria-hidden="true">
+      {initials[id]}
+    </span>
+  );
+}

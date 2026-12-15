@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { basket, parseLines } from "../src/app/list/basket.ts";
 import { changeList } from "../src/app/list.ts";
-import { type Group, prices, rank, seen, stores } from "../src/app/prices.ts";
+import {
+  comparablePacks,
+  type Group,
+  prices,
+  rank,
+  seen,
+  stores,
+} from "../src/app/prices.ts";
+import { unitPrice } from "../src/app/units.ts";
 
 const now = Date.now();
 const observedAt = new Date(now - 12 * 60_000).toISOString();
@@ -30,6 +39,83 @@ const group: Group = {
   truncated: false,
   offers: [offer],
 };
+
+test("unit rates normalize common packs and multipacks but never guess bundles", () => {
+  assert.equal(unitPrice("500 ml", 2700)?.text, "₹5.4 / 100 ml");
+  assert.equal(unitPrice("1.5 L", 9000)?.text, "₹6 / 100 ml");
+  assert.equal(unitPrice("2 × 200 g", 8400)?.text, "₹21 / 100 g");
+  assert.equal(unitPrice("1 kg x 2", 5200)?.text, "₹2.6 / 100 g");
+  assert.equal(unitPrice("12 pcs", 9600)?.text, "₹8 / piece");
+  for (const pack of [
+    "",
+    "0 ml",
+    "0.5 piece",
+    "1 kg + 50 g",
+    "2 x 4 x 5 g",
+    "2 bags",
+  ])
+    assert.equal(unitPrice(pack, 2700), undefined);
+  const rows = comparablePacks([
+    group,
+    { ...group, pack: "1 L", sku: "large" },
+    { ...group, pack: "2 kg" },
+    { ...group, pack: "3 L", variant: "Skimmed" },
+    { ...group, label: "Other", pack: "2 L" },
+  ]);
+  assert.deepEqual(
+    rows.map((rows) => rows.map((row) => row.group.sku)),
+    [["large", "milk"]],
+  );
+});
+
+test("list parsing keeps duplicates and pack sizes, rejects invalid quantities and long lists", () => {
+  const parsed = parseLines("2 × Milk 500 ml\n• Bread x3\r\nMilk 500 ml");
+  assert.ok(Array.isArray(parsed));
+  assert.deepEqual(
+    parsed.map((line) => [line.query, line.quantity]),
+    [
+      ["Milk 500 ml", 2],
+      ["Bread", 3],
+      ["Milk 500 ml", 1],
+    ],
+  );
+  assert.equal(new Set(parsed.map((row) => row.id)).size, 3);
+  for (const input of [
+    "0 x Bread",
+    "Bread x 100",
+    "Bread\n?!",
+    "milk\n".repeat(13),
+  ])
+    assert.equal(typeof parseLines(input), "string");
+});
+
+test("basket totals require every line at one store, PIN and fresh timestamp", () => {
+  const line = { id: "a", query: "milk", quantity: 2, pin, group };
+  const second = { ...line, id: "b", quantity: 1 };
+  const rows = basket(pin, [line, second], now);
+  assert.equal(rows.length, 7);
+  assert.equal(rows[0]?.total, 8100);
+  assert.deepEqual(rows[0]?.amounts, [5400, 2700]);
+  assert.equal(rows[1]?.total, null);
+  for (const invalid of [
+    { ...second, pin: "110001" },
+    { ...second, group: undefined },
+    ...[
+      { available: false },
+      { fresh: false },
+      { storeId: "b" },
+      { observedAt: new Date(now - 901000).toISOString() },
+    ].map((change) => ({
+      ...second,
+      group: { ...group, offers: [{ ...offer, ...change }] },
+    })),
+  ]) {
+    const [first] = basket(pin, [line, invalid], now);
+    assert.equal(first?.total, null);
+    assert.equal(first?.count, 1);
+    assert.deepEqual(first?.amounts, [5400, undefined]);
+  }
+});
 
 test("only fresh in-stock offers can win or affect savings", () => {
   const ranked = rank({

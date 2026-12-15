@@ -1,23 +1,15 @@
-import type { CoverageStatus, PriceSearchResult } from "@thriftto/comparison";
+import type { CoverageStatus } from "@thriftto/comparison";
 import { z } from "zod";
+import { type Provider, stores } from "./stores.ts";
+import { unitPrice } from "./units.ts";
 
-type Provider = PriceSearchResult["coverage"][number]["provider"];
-export const stores = {
-  blinkit: "Blinkit",
-  zepto: "Zepto",
-  instamart: "Instamart",
-  bigbasket: "BigBasket",
-  "amazon-now": "Amazon Now",
-  "flipkart-minutes": "Flipkart Minutes",
-  jiomart: "JioMart",
-} satisfies Record<Provider, string>;
-
+export { stores };
 export const statuses = {
   in_stock: "In stock",
   out_of_stock: "Out of stock",
   no_match: "No match",
   no_data: "No prices yet",
-  stale: "Out of date",
+  stale: "Price may be old",
 } satisfies Record<CoverageStatus, string>;
 
 const text = z
@@ -124,4 +116,24 @@ export function seen(time: string, now: number) {
   if (minutes < 60) return `Seen ${minutes} min ago`;
   if (minutes < 1440) return `Seen ${Math.floor(minutes / 60)} hr ago`;
   return `Seen ${Math.floor(minutes / 1440)} d ago`;
+}
+
+export function comparablePacks(groups: Group[]) {
+  const rows = groups.flatMap((group) => {
+    const { lowest, offers } = rank(group);
+    if (!lowest || !offers[0]) return [];
+    const rate = unitPrice(group.pack, lowest);
+    if (!rate) return [];
+    const key = JSON.stringify([group.label, group.variant, rate.basis]);
+    return [{ key, group, rate, lowest, provider: offers[0].provider }];
+  });
+  const sets = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const set = sets.get(row.key) ?? [];
+    set.push(row);
+    sets.set(row.key, set);
+  }
+  return [...sets.values()]
+    .filter((set) => new Set(set.map((row) => row.group.pack)).size > 1)
+    .map((set) => set.sort((a, b) => a.rate.paise - b.rate.paise));
 }

@@ -125,8 +125,8 @@ p + p {
 .line,
 .bar,
 .logo,
-form,
-label,
+:where(header) form,
+:where(header) label,
 .list,
 .app,
 .product,
@@ -180,32 +180,32 @@ header {
   );
   background: var(--mint);
 }
-form,
+:where(header) form,
 .list,
 .shortcut,
 dialog button {
   border-radius: 99px;
   background: var(--raised);
 }
-form {
+:where(header) form {
   flex: 1;
   padding: 5px 6px 5px 18px;
   border: 1px solid #74877d;
   gap: 14px;
 }
-label {
+:where(header) label {
   gap: 9px;
   min-width: 0;
 }
-label:first-child {
+:where(header) label:first-child {
   padding-right: 12px;
   border-right: 1px solid #74877d;
 }
-label:nth-child(2),
+:where(header) label:nth-child(2),
 .grow {
   flex: 1;
 }
-label .icon {
+:where(header) label .icon {
   color: var(--mint);
 }
 input {
@@ -221,13 +221,13 @@ input::placeholder {
   color: #cbd6cf;
   opacity: 1;
 }
-form button,
+:where(header) form button,
 .stepper,
 .badge {
   background: var(--mint);
   color: var(--ink);
 }
-form button,
+:where(header) form button,
 dialog button {
   display: grid;
   place-items: center;
@@ -636,7 +636,7 @@ summary {
     background: #31453b;
   }
   .stepper:hover,
-  form button:hover {
+  :where(header) form button:hover {
     background: #d8ffea;
   }
 }
@@ -671,19 +671,19 @@ summary {
   .logo {
     margin-right: auto;
   }
-  form {
+  :where(header) form {
     order: 2;
     flex-basis: 100%;
     padding: 3px 4px 3px 13px;
     gap: 9px;
   }
-  label {
+  :where(header) label {
     gap: 6px;
   }
-  label:nth-child(2) svg {
+  :where(header) label:nth-child(2) svg {
     display: none;
   }
-  label:first-child {
+  :where(header) label:first-child {
     padding-right: 5px;
   }
   .get,
@@ -799,6 +799,122 @@ summary {
   .badge .icon {
     display: none;
   }
+}
+.paste {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  flex: none;
+  color: var(--mint);
+  font-weight: 800;
+  font-size: 0.94rem;
+}
+.chips .paste {
+  padding-right: 8px;
+}
+.sizes {
+  margin-top: 16px;
+  padding: 6px 22px;
+}
+.sizes summary {
+  font-size: 1rem;
+  font-weight: 800;
+}
+.sizes[open] {
+  padding-bottom: 24px;
+}
+.sizes .entry > strong {
+  white-space: nowrap;
+  color: var(--mint);
+}
+.panel .rate {
+  font-size: 0.82rem;
+  text-align: right;
+  margin-top: 5px;
+  color: var(--mint);
+}
+.compare {
+  max-width: 920px;
+}
+.editor,
+.review {
+  padding: clamp(18px, 3vw, 30px);
+  margin-top: 22px;
+}
+.editor {
+  display: grid;
+  gap: 15px;
+}
+.editor label {
+  font-weight: 800;
+}
+.editor input,
+.editor textarea,
+.review select {
+  width: 100%;
+  min-height: 48px;
+  font:
+    500 1rem / 1.6 "Manrope Variable",
+    system-ui,
+    sans-serif;
+  background: var(--ink);
+  color: inherit;
+  border: 1px solid #74877d;
+  display: block;
+  border-radius: 13px;
+  padding: 10px 14px;
+  margin-top: 6px;
+  resize: vertical;
+}
+.editor input {
+  max-width: 200px;
+}
+.editor textarea::placeholder {
+  color: var(--muted);
+}
+.editor button[type="submit"] {
+  color: var(--ink);
+  background: var(--mint);
+  border-radius: 16px;
+  padding: 10px 24px;
+  min-height: 48px;
+  justify-self: start;
+}
+.editor button:disabled {
+  background: var(--muted);
+  cursor: not-allowed;
+}
+.baskets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+.baskets h3 {
+  margin: 0;
+}
+.baskets .amount {
+  display: block;
+  margin-top: 12px;
+  color: var(--mint);
+}
+.baskets .incomplete {
+  color: var(--muted);
+  font-size: 1.1rem;
+}
+.baskets .entry > div {
+  text-align: right;
+  flex: none;
+}
+.editor p,
+.review p,
+.baskets .entry p {
+  font-size: 0.9rem;
+}
+.missing,
+.editor [role="alert"] {
+  color: #ffbeaa;
 }
 @media (prefers-reduced-motion: reduce) {
   *,

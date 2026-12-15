@@ -29,6 +29,13 @@ PIN and query to the local API (default `127.0.0.1:3000`; set
 these fields and may appear in browser history. Live store sessions stay
 in the mobile app.
 
+Use **Paste a list** (`/list`) for up to 12 lines, e.g. `2 × Milk 500 ml`.
+Parsing stays in the browser. Only an explicit check sends the PIN and
+distinct item queries to the local API. Choose exact packs for ambiguous
+matches. A store gets an item total only if one branch has fresh, available
+offers for every line. Delivery and other fees are unknown. Unit prices
+compare only the same label and variant within weight, volume or piece count.
+
 On iOS and Android, **Use current location** requests foreground access
 for a single lookup. Android requests approximate location; iOS defaults
 to reduced accuracy. The device geocoder may send coordinates to its
