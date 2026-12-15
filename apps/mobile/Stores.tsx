@@ -7,9 +7,11 @@ import {
   useState,
 } from "react";
 import {
+  ActivityIndicator,
   Image,
   Linking,
   Modal,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Switch,
@@ -27,7 +29,7 @@ import {
   STORES,
 } from "./capture";
 import { captureScript, cartScript } from "./capture.bundle";
-import { cartNavigation } from "./cart";
+import { cartNavigation, paise } from "./cart";
 import { sensitivePath } from "./paths";
 import { price } from "./products";
 import {
@@ -367,6 +369,17 @@ function discount(item: ReviewItem) {
   return off > 0 ? off : undefined;
 }
 
+function chipState(
+  connected: boolean,
+  result: StoreResult | "loading" | undefined,
+) {
+  if (!connected) return "Not connected";
+  if (!result) return "Search again";
+  if (result === "loading") return STATUS_TEXT.loading;
+  if (result.status === "found") return `${result.items.length} found`;
+  return result.status === "no_results" ? "No matches" : STATUS_TEXT.attention;
+}
+
 export function Results({
   reduced,
   connected,
@@ -384,133 +397,245 @@ export function Results({
   add: (item: ReviewItem) => void;
   reduced: boolean;
 }) {
-  const { width, fontScale } = useWindowDimensions();
-  const compact = width / fontScale < 340;
+  const providers = [
+    ...connected,
+    ...PROVIDERS.filter((provider) => !connected.includes(provider)),
+  ];
+  const searching = connected.some(
+    (provider) => results[provider] === "loading",
+  );
+  const issues = connected.flatMap((provider) => {
+    const result = results[provider];
+    if (typeof result !== "object" || !("url" in result)) return [];
+    return [
+      {
+        provider,
+        url: result.url,
+        hint:
+          result.status === "attention"
+            ? ATTENTION_TEXT[result.reason]
+            : STATUS_TEXT.timed_out,
+      },
+    ];
+  });
   return (
     <View style={s.results}>
       <Text accessibilityRole="header" style={s.title}>
         Your stores
       </Text>
-      {connected.map((provider) => {
-        const result = results[provider];
-        const status = typeof result === "object" ? result.status : "loading";
-        const name = STORES[provider].name;
-        const detail =
-          typeof result === "object" && result.status === "attention"
-            ? `Needs attention · ${ATTENTION_TEXT[result.reason]}`
-            : STATUS_TEXT[status];
-        return (
-          <View
-            key={provider}
-            accessible={!(typeof result === "object" && "url" in result)}
-            accessibilityLabel={`${name}: ${detail}`}
-            style={s.row}
-          >
-            <StoreMark provider={provider} />
-            <View style={s.grow}>
-              <Text style={s.name}>{name}</Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={s.chips}
+      >
+        {providers.map((provider) => {
+          const name = STORES[provider].name;
+          const on = connected.includes(provider);
+          const result = on ? results[provider] : undefined;
+          const issue = issues.find((entry) => entry.provider === provider);
+          const state = chipState(on, result);
+          const content = (
+            <>
+              <StoreMark small provider={provider} />
+              {result === "loading" && !reduced && (
+                <ActivityIndicator size="small" color={c.mint} />
+              )}
               <Text
                 style={[
-                  s.note,
-                  (status === "attention" || status === "timed_out") && s.warn,
+                  s.chipText,
+                  issue && s.warn,
+                  typeof result === "object" &&
+                    result.status === "found" &&
+                    s.bestText,
                 ]}
               >
-                {detail}
+                {state}
               </Text>
-              {status === "loading" && <Skeleton />}
+              {issue && <Icon name="arrow" size={16} color={c.warning} />}
+            </>
+          );
+          return issue ? (
+            <Button
+              key={provider}
+              accessibilityLabel={`${name}: ${state}. ${issue.hint}. Open ${name} to fix`}
+              style={[s.chip, s.issue]}
+              onPress={() => fix(provider, issue.url)}
+            >
+              {content}
+            </Button>
+          ) : (
+            <View
+              key={provider}
+              accessible
+              accessibilityLabel={`${name}: ${state}`}
+              style={s.chip}
+            >
+              {content}
             </View>
-            {typeof result === "object" && "url" in result && (
+          );
+        })}
+      </ScrollView>
+      {issues.map(({ provider, hint }) => (
+        <Text key={provider} style={[s.note, s.warn]}>
+          {STORES[provider].name}: {hint}.
+        </Text>
+      ))}
+      {groups.map((group) => (
+        <Reveal key={group.pack} reduced={reduced}>
+          <Comparison group={group} buy={buy} add={add} />
+        </Reveal>
+      ))}
+      {searching ? (
+        <View
+          accessible
+          accessibilityLabel="Searching your stores"
+          accessibilityState={{ busy: true }}
+          style={s.comparison}
+        >
+          <View style={s.product}>
+            <View style={s.image} />
+            <View style={s.grow}>
+              <Skeleton />
+            </View>
+          </View>
+          <View style={s.offer}>
+            <Skeleton />
+            <Skeleton />
+          </View>
+        </View>
+      ) : (
+        !groups.length && (
+          <View style={s.empty}>
+            <Icon name="search" size={30} color={c.mint} />
+            <Text accessibilityRole="header" style={s.name}>
+              No matches yet
+            </Text>
+            <Text style={s.note}>
+              {issues.length
+                ? "Open a highlighted store above, then search again."
+                : connected.length
+                  ? "Try a shorter name or leave out the pack size."
+                  : "Connect a store to start comparing prices."}
+            </Text>
+          </View>
+        )
+      )}
+    </View>
+  );
+}
+
+function Comparison({
+  group,
+  buy,
+  add,
+}: {
+  group: PackGroup;
+  buy: (item: ReviewItem) => void;
+  add: (item: ReviewItem) => void;
+}) {
+  const first = group.items[0];
+  if (!first) return null;
+  const sameProduct = group.items.every((item) => item.label === first.label);
+  const highest = group.items.reduce(
+    (max, item) => (item.available ? Math.max(max, paise(item.priceInr)) : max),
+    0,
+  );
+  const savings = highest - paise(first.priceInr);
+  return (
+    <View style={s.comparison}>
+      <View style={s.product}>
+        {sameProduct && first.imageUrl ? (
+          <Image
+            source={{ uri: first.imageUrl }}
+            style={s.image}
+            resizeMode="contain"
+            accessibilityIgnoresInvertColors
+          />
+        ) : (
+          <Icon name="bag" color={c.mint} size={34} />
+        )}
+        <View style={s.grow}>
+          <Text accessibilityRole="header" style={s.pack}>
+            {group.pack}
+          </Text>
+          <Text style={s.productName}>
+            {sameProduct ? first.label : "Compare this pack"}
+          </Text>
+        </View>
+      </View>
+      {group.items.map((item) => {
+        const best = group.best.has(item.id);
+        const off = discount(item);
+        const name = STORES[item.provider].name;
+        return (
+          <View key={item.id} style={[s.offer, best && s.best]}>
+            <View style={s.merchant}>
+              <StoreMark provider={item.provider} />
+              <View style={s.storeInfo}>
+                <Text style={s.name}>{name}</Text>
+                <Text style={s.note}>
+                  {item.available ? "In stock" : "Out of stock"}
+                </Text>
+              </View>
+              {best && (
+                <View style={s.badge}>
+                  <Icon name="check" size={15} color={c.ink} />
+                  <Text style={s.badgeLabel}>Cheapest</Text>
+                </View>
+              )}
+            </View>
+            {!sameProduct && (
+              <View style={s.merchant}>
+                {item.imageUrl && (
+                  <Image
+                    source={{ uri: item.imageUrl }}
+                    style={s.image}
+                    resizeMode="contain"
+                    accessibilityIgnoresInvertColors
+                  />
+                )}
+                <Text style={[s.name, s.grow]}>{item.label}</Text>
+              </View>
+            )}
+            <View style={s.prices}>
+              <Text style={[s.price, best && s.bestText]}>
+                {price(paise(item.priceInr))}
+              </Text>
+              {off && item.mrpInr && (
+                <>
+                  <Text style={s.mrp}>{price(paise(item.mrpInr))}</Text>
+                  <Text style={s.discount}>{off}% off</Text>
+                </>
+              )}
+            </View>
+            {best && savings > 0 && (
+              <Text style={s.saving}>
+                Save {price(savings)} vs the most expensive
+                {sameProduct ? "" : " in this pack size"}
+              </Text>
+            )}
+            <View style={s.actions}>
               <Button
-                accessibilityLabel={`Open ${name} to fix`}
-                style={s.open}
-                onPress={() => fix(provider, result.url)}
+                accessibilityLabel={`Add ${item.label} from ${name} to your thriftto cart`}
+                onPress={() => add(item)}
+                style={[s.add, best && s.primary]}
               >
-                <Text style={s.action}>Open</Text>
+                <Text style={[s.addLabel, best && s.primaryText]}>
+                  Add to cart
+                </Text>
+              </Button>
+              <Button
+                accessibilityLabel={`Buy ${item.label} on ${name}`}
+                onPress={() => buy(item)}
+                style={s.buy}
+              >
+                <Text style={s.action}>Buy on {name}</Text>
                 <Icon name="arrow" size={16} color={c.mint} />
               </Button>
-            )}
+            </View>
           </View>
         );
       })}
-      {connected.length > 0 &&
-        connected.every((provider) => {
-          const result = results[provider];
-          return typeof result === "object" && result.status === "no_results";
-        }) && (
-          <Text accessibilityRole="alert" style={s.intro}>
-            Try a shorter name or search without the pack size.
-          </Text>
-        )}
-      {groups.map((group) => (
-        <Reveal key={group.pack} reduced={reduced}>
-          <View style={s.group}>
-            <Text accessibilityRole="header" style={s.pack}>
-              {group.pack}
-            </Text>
-            {group.items.map((item) => {
-              const best = group.best.has(item.id);
-              const off = discount(item);
-              const name = STORES[item.provider].name;
-              const priceText = price(Math.round(Number(item.priceInr) * 100));
-              return (
-                <View
-                  key={item.id}
-                  style={[s.offer, best && s.best, compact && s.stacked]}
-                >
-                  {item.imageUrl ? (
-                    <Image
-                      source={{ uri: item.imageUrl }}
-                      style={s.image}
-                      accessibilityIgnoresInvertColors
-                    />
-                  ) : (
-                    <StoreMark provider={item.provider} />
-                  )}
-                  <View style={!compact && s.grow}>
-                    <Text style={s.name}>{item.label}</Text>
-                    <Text style={s.note}>
-                      {name} · {item.pack} ·{" "}
-                      {item.available ? "In stock" : "Out of stock"}
-                    </Text>
-                    <View style={s.prices}>
-                      <Text style={[s.price, best && s.bestText]}>
-                        {priceText}
-                      </Text>
-                      {item.mrpInr && (
-                        <Text style={s.mrp}>
-                          {price(Math.round(Number(item.mrpInr) * 100))}
-                        </Text>
-                      )}
-                      {off && <Text style={s.note}>{off}% off</Text>}
-                      {best && (
-                        <View style={s.badge}>
-                          <Icon name="check" size={14} color={c.ink} />
-                          <Text style={s.badgeLabel}>Cheapest</Text>
-                        </View>
-                      )}
-                    </View>
-                    <View style={s.actions}>
-                      <Button
-                        accessibilityLabel={`Add ${item.label} from ${name} to your thriftto cart`}
-                        onPress={() => add(item)}
-                        style={s.add}
-                      >
-                        <Text style={s.addLabel}>Add to cart</Text>
-                      </Button>
-                      <Button
-                        accessibilityLabel={`Buy ${item.label} on ${name}`}
-                        onPress={() => buy(item)}
-                      >
-                        <Text style={s.action}>Buy on {name}</Text>
-                      </Button>
-                    </View>
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        </Reveal>
-      ))}
     </View>
   );
 }
@@ -521,8 +646,6 @@ const s = StyleSheet.create({
   spacer: { width: design.target },
   instructions: { paddingHorizontal: 20, paddingBottom: 12 },
   intro: { color: c.muted, fontSize: 15, lineHeight: 22, marginBottom: 10 },
-  stacked: { flexDirection: "column" },
-  open: { gap: 6 },
   title: {
     color: c.ivory,
     fontSize: design.title,
@@ -557,56 +680,109 @@ const s = StyleSheet.create({
     justifyContent: "flex-start",
   },
   name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
-  results: { marginTop: 24, gap: 8 },
-  group: { marginTop: 20, gap: 8 },
-  pack: { color: c.ivory, fontSize: 18, fontWeight: "700" },
-  offer: {
+  results: { marginTop: 24, gap: 12 },
+  chips: { gap: 8 },
+  chip: {
+    minHeight: design.target,
     flexDirection: "row",
-    gap: 12,
-    padding: 12,
-    borderRadius: design.card,
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: design.chip,
     backgroundColor: c.surface,
+  },
+  issue: { backgroundColor: "#382925" },
+  chipText: { fontSize: 14, fontWeight: "600", color: c.muted },
+  comparison: {
+    marginTop: 6,
+    padding: 8,
+    gap: 8,
+    borderRadius: design.comparison,
+    backgroundColor: c.surface,
+    boxShadow: design.shadow,
     borderWidth: 1,
     borderColor: c.border,
   },
-  best: { borderColor: c.mint, backgroundColor: c.tinted },
+  empty: {
+    gap: 8,
+    alignItems: "center",
+    padding: 24,
+    backgroundColor: c.surface,
+    borderRadius: design.card,
+  },
+  product: { flexDirection: "row", alignItems: "center", padding: 10, gap: 16 },
+  image: { width: 68, height: 68, borderRadius: 16, backgroundColor: c.raised },
+  pack: {
+    color: c.mint,
+    fontSize: 15,
+    fontWeight: "700",
+    letterSpacing: 0.4,
+    marginBottom: 4,
+  },
+  productName: {
+    color: c.ivory,
+    fontSize: 21,
+    letterSpacing: -0.5,
+    fontWeight: "700",
+  },
+  offer: {
+    padding: 16,
+    gap: 10,
+    borderRadius: design.offer,
+    backgroundColor: c.ink,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  best: { borderColor: "#73B997", backgroundColor: c.tinted },
+  merchant: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  storeInfo: { flexGrow: 1, flexBasis: 96 },
   badge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 12,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: design.chip,
     backgroundColor: c.mint,
   },
-  badgeLabel: { color: c.ink, fontSize: 13, fontWeight: "700" },
-  image: { width: 64, height: 64, borderRadius: 12, backgroundColor: c.ink },
+  badgeLabel: { color: c.ink, fontSize: 13, fontWeight: "700", flexShrink: 1 },
   prices: {
     flexDirection: "row",
     alignItems: "baseline",
     flexWrap: "wrap",
-    gap: 8,
-    marginTop: 4,
+    gap: 10,
   },
   price: {
-    color: c.ivory,
-    fontSize: 24,
+    fontSize: 32,
     fontWeight: "700",
+    letterSpacing: -1,
+    color: c.ivory,
     fontVariant: ["tabular-nums"],
   },
-  mrp: { color: c.muted, textDecorationLine: "line-through" },
+  mrp: {
+    fontSize: 16,
+    color: c.muted,
+    textDecorationLine: "line-through",
+    fontVariant: ["tabular-nums"],
+  },
   bestText: { color: c.mint, fontWeight: "700" },
-  actions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: 12,
-    marginTop: 12,
+  discount: { color: c.mint, fontWeight: "700", fontSize: 15 },
+  saving: {
+    fontSize: 15,
+    color: c.mint,
+    fontWeight: "500",
+    fontVariant: ["tabular-nums"],
   },
-  add: {
-    backgroundColor: c.mint,
-    borderRadius: design.action,
-    paddingHorizontal: 14,
-  },
-  addLabel: { color: c.ink, fontWeight: "700" },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
+  add: { paddingHorizontal: 14, flexGrow: 1, backgroundColor: c.tinted },
+  buy: { flexGrow: 1, gap: 6 },
+  primary: { backgroundColor: c.mint },
+  addLabel: { ...design.buttonText, color: c.mint },
+  primaryText: { color: c.ink },
 });

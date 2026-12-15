@@ -34,6 +34,9 @@ export const design = {
   card: ios ? 22 : 28,
   action: ios ? 99 : 16,
   field: ios ? 36 : 24,
+  chip: ios ? 24 : 14,
+  comparison: ios ? 26 : 32,
+  offer: ios ? 16 : 22,
   title: ios ? 22 : 24,
   body: ios ? 17 : 16,
   buttonText: {
@@ -142,6 +145,7 @@ export function Sheet({
           >
             <Material radius={design.card} />
             <View style={styles.heading}>
+              {ios && <View style={{ width: design.target }} />}
               <Text accessibilityRole="header" style={styles.title}>
                 {title}
               </Text>
@@ -359,6 +363,7 @@ const styles = StyleSheet.create({
     maxWidth: 640,
     width: "100%",
     maxHeight: "95%",
+    paddingBottom: 14,
     borderRadius: design.card,
     boxShadow: "0px 12px 28px #00000066",
     backgroundColor: ios ? "#10141399" : palette.raised,
@@ -370,17 +375,18 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
     padding: 16,
-    paddingLeft: 20,
+    paddingLeft: ios ? 16 : 20,
   },
   title: {
     color: palette.ivory,
-    fontSize: design.title,
+    fontSize: ios ? 19 : design.title,
+    textAlign: ios ? "center" : "left",
     fontWeight: "700",
     flexShrink: 1,
     letterSpacing: -0.6,
   },
   close: { backgroundColor: ios ? "#FFFFFF17" : palette.ink },
-  content: { paddingHorizontal: 16, paddingBottom: 20, gap: 8 },
+  content: { paddingHorizontal: 16, paddingBottom: 6, gap: 8 },
   small: { width: 26, height: 26, borderRadius: 9 },
   monogram: {
     width: 40,

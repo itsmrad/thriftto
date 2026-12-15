@@ -490,7 +490,7 @@ function Compare() {
         {showing && searched && (
           <Results
             reduced={reduced}
-            connected={connected.filter((provider) => provider in storeResults)}
+            connected={connected}
             results={storeResults}
             groups={groupByPack(found)}
             fix={(provider, uri) => setPage({ provider, uri, mode: "fix" })}
