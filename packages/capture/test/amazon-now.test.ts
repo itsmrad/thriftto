@@ -4,6 +4,22 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { parseAmazonNow, readAmazonNow } from "../dist/parsers/amazon-now.js";
 
+test("Amazon Now Chrome search saves show branding but no priced items", () => {
+  for (const name of ["amazon-now-listing", "amazon-now-milk-listing"]) {
+    const { document } = parseHTML(
+      readFileSync(new URL(`./fixtures/${name}.html`, import.meta.url), "utf8"),
+    );
+    const url = new URL("https://www.amazon.in/");
+    assert.deepEqual(parseAmazonNow(document, url), []);
+    assert.equal(readAmazonNow(document, url).flags[0]?.code, "notProduct");
+    const product = document.createElement("script");
+    product.type = "application/ld+json";
+    product.textContent = JSON.stringify(offer);
+    document.body.append(product);
+    assert.equal(parseAmazonNow(document, url)[0]?.quickService, true);
+  }
+});
+
 const asin = "TESTASIN01";
 const productUrl = new URL(`https://www.amazon.in/dp/${asin}`);
 const slugged = new URL(`https://www.amazon.in/amazon-now/dp/${asin}`);

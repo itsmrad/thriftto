@@ -148,11 +148,16 @@ export function parseToken(input: string) {
 
 function storeHost(hostname: string) {
   const host = hostname.toLowerCase();
+  if (host === "instamart.in" || host === "swiggy.com") return "instamart";
   return PROVIDERS.find((provider) => STORES[provider].host === host);
 }
 
-function instamartPath(pathname: string) {
-  return pathname === "/instamart" || pathname.startsWith("/instamart/");
+export function instamartPage(url: URL) {
+  if (url.hostname === "instamart.in") return productPage(url.href);
+  return (
+    (url.hostname === "www.swiggy.com" || url.hostname === "swiggy.com") &&
+    /^\/instamart(?:\/|$)/.test(url.pathname)
+  );
 }
 
 export function navigationDecision(
@@ -179,7 +184,7 @@ export function navigationDecision(
   if (parsed.port) return "external";
   const provider = storeHost(parsed.hostname);
   if (!provider) return "external";
-  if (provider === "instamart" && !instamartPath(parsed.pathname)) {
+  if (provider === "instamart" && !instamartPage(parsed)) {
     return "external";
   }
   return "load";
@@ -201,6 +206,7 @@ function blockedIngestHost(hostname: string) {
     "zepto.com",
     "zeptonow.com",
     "swiggy.com",
+    "instamart.in",
     "flipkart.com",
     "amazon.in",
     "bigbasket.com",
@@ -293,7 +299,7 @@ function productIdentity(productUrl: string) {
     id = /^\/pn\/[\w-]+\/pvid\/([\w-]+)\/?$/.exec(pathname)?.[1]?.toLowerCase();
   } else if (hostname === "instamart.in") {
     provider = "instamart";
-    id = /^\/item\/(\w+)\/?$/.exec(pathname)?.[1];
+    id = /^\/(?:item\/|p\/[\w-]+-)(\w+)\/?$/.exec(pathname)?.[1];
   } else if (hostname === "swiggy.com" || hostname === "www.swiggy.com") {
     provider = "instamart";
     id = /^\/instamart\/item\/(\w+)\/?$/.exec(pathname)?.[1];

@@ -4,6 +4,18 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { parseBigbasket, readBigbasket } from "../dist/parsers/bigbasket.js";
 
+test("BigBasket Chrome search save has placeholders, not offers", () => {
+  const { document } = parseHTML(
+    readFileSync(
+      new URL("./fixtures/bigbasket-listing.html", import.meta.url),
+      "utf8",
+    ),
+  );
+  const url = new URL("https://www.bigbasket.com/ps//");
+  assert.deepEqual(parseBigbasket(document, url), []);
+  assert.equal(readBigbasket(document, url).flags[0]?.code, "notProduct");
+});
+
 const id = "400123";
 const productUrl = new URL(
   `https://www.bigbasket.com/pd/${id}/sample-toned-milk`,

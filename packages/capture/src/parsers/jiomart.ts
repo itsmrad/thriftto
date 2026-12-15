@@ -38,7 +38,6 @@ const BOOL_KEYS = [
 ] as const;
 const SERVICE_VALUES = new Set(["quick", "quick delivery", "jiomart quick"]);
 const TEXT = /\bjiomart quick\b|\bquick delivery\b/i;
-const TOKEN = /(?:^|[^a-z0-9])(?:jiomart-quick|quick-delivery)(?:[^a-z0-9]|$)/i;
 
 function digitId(value: unknown): string | undefined {
   const raw =
@@ -69,21 +68,21 @@ function productLink(
   id: string,
   obj: Record<string, unknown>,
   page: URL,
-): string {
+): string | undefined {
   for (const key of ["url", "productUrl", "product_url", "link"]) {
     if (typeof obj[key] !== "string") continue;
     try {
       const url = new URL(obj[key], page);
-      const href = `${url.origin}${url.pathname}${url.search}`;
+      const href = `${url.origin}${url.pathname}`;
       if (productIdFromUrl("jiomart", href) === id) return href;
     } catch {
       // Ignore a non-URL embedded next to the product id.
     }
   }
   if (productIdFromUrl("jiomart", page.href) === id) {
-    return `${page.origin}${page.pathname}${page.search}`;
+    return `${page.origin}${page.pathname}`;
   }
-  return `https://www.jiomart.com/product/item-abc123-${id}`;
+  return undefined;
 }
 
 function labelOf(...values: unknown[]): string | undefined {
@@ -166,15 +165,17 @@ function pageShows(doc: Document): boolean {
   const root = doc.body ?? doc.documentElement;
   if (!root) return false;
   for (const el of root.querySelectorAll("*")) {
-    if (el.closest("script, style, noscript")) continue;
-    const blob = `${el.id} ${el.getAttribute("class") ?? ""}`;
-    if (TOKEN.test(blob)) return true;
+    if (
+      el.closest(
+        "script, style, noscript, nav, footer, header, [hidden], [aria-hidden=true]",
+      )
+    )
+      continue;
     const marked = (el.getAttribute("data-service") ?? "")
       .replace(/\s+/g, " ")
       .trim();
     if (marked.length > 0 && marked.length <= 48 && TEXT.test(marked))
       return true;
-    if (el.closest("nav, footer, header")) continue;
     for (const bit of [
       ownText(el),
       el.getAttribute("aria-label") ?? "",
@@ -185,15 +186,6 @@ function pageShows(doc: Document): boolean {
       if (value.length > 0 && value.length <= 48 && TEXT.test(value))
         return true;
     }
-  }
-  for (const block of jsonBlocks(doc)) {
-    let found = false;
-    walkObjects(block, (obj) => {
-      for (const key of BOOL_KEYS) {
-        if (obj[key] === true) found = true;
-      }
-    });
-    if (found) return true;
   }
   return false;
 }
@@ -206,6 +198,8 @@ function embeddedJiomart(doc: Document, url: URL): ParsedOffer[] {
       if (found.size >= 40) return;
       const id = fieldId(obj);
       if (!id || found.has(id)) return;
+      const productUrl = productLink(id, obj, url);
+      if (!productUrl) return;
       const label = labelOf(
         obj.product_name,
         obj.productName,
@@ -223,7 +217,7 @@ function embeddedJiomart(doc: Document, url: URL): ParsedOffer[] {
         packText(obj.unit) ??
         packText(label);
       const row: ParsedOffer = {
-        productUrl: productLink(id, obj, url),
+        productUrl,
         productId: id,
         label,
         variant: labelOf(obj.variant, obj.flavor, obj.flavour) ?? label,
@@ -231,7 +225,8 @@ function embeddedJiomart(doc: Document, url: URL): ParsedOffer[] {
         ambiguous: priced.ambiguous,
       };
       if (pack) row.pack = pack;
-      if (priced.priceInr) row.priceInr = priced.priceInr;
+      if (priced.priceInr && visible.has(priced.priceInr))
+        row.priceInr = priced.priceInr;
       if (priced.unitUnknown) row.unitUnknown = true;
       const available = stockOf(obj);
       if (available !== undefined) row.available = available;
@@ -243,7 +238,21 @@ function embeddedJiomart(doc: Document, url: URL): ParsedOffer[] {
 }
 
 export function readJiomart(doc: Document, url: URL): PageRead {
-  return readStore("jiomart", doc, url, embeddedJiomart, pageShows(doc));
+  const report = readStore(
+    "jiomart",
+    doc,
+    url,
+    embeddedJiomart,
+    pageShows(doc),
+  );
+  report.flags = report.flags.filter(
+    (flag, i, flags) =>
+      flags.findIndex(
+        (other) =>
+          other.code === flag.code && other.productUrl === flag.productUrl,
+      ) === i,
+  );
+  return report;
 }
 
 export function parseJiomart(doc: Document, url: URL): Candidate[] {

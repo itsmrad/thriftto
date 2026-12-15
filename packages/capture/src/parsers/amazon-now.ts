@@ -50,7 +50,6 @@ const LEGACY_PRICE = [
 const BOOL_KEYS = ["amazonNow", "isAmazonNow", "is_amazon_now"] as const;
 const SERVICE_VALUES = new Set(["amazon now", "amazon-now", "amazon_now"]);
 const TEXT = /\bamazon now\b/i;
-const TOKEN = /(?:^|[^a-z0-9])amazon-?now(?:[^a-z0-9]|$)/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -80,14 +79,14 @@ function productLink(
     if (typeof obj[key] !== "string") continue;
     try {
       const url = new URL(obj[key], page);
-      const href = `${url.origin}${url.pathname}${url.search}`;
+      const href = `${url.origin}${url.pathname}`;
       if (productIdFromUrl("amazon-now", href) === id) return href;
     } catch {
       // Ignore a non-URL embedded next to the ASIN.
     }
   }
   if (productIdFromUrl("amazon-now", page.href) === id) {
-    return `${page.origin}${page.pathname}${page.search}`;
+    return `${page.origin}${page.pathname}`;
   }
   return `https://www.amazon.in/dp/${id}`;
 }
@@ -183,9 +182,13 @@ function pageShows(doc: Document): boolean {
   const root = doc.body ?? doc.documentElement;
   if (!root) return false;
   for (const el of root.querySelectorAll("*")) {
-    if (el.closest("script, style, noscript")) continue;
-    const blob = `${el.id} ${el.getAttribute("class") ?? ""}`;
-    if (TOKEN.test(blob)) return true;
+    if (
+      el.closest(
+        "script, style, noscript, nav, footer, [hidden], [aria-hidden=true]",
+      )
+    )
+      continue;
+    if (el.matches('img[alt="Amazon Now Logo" i]')) return true;
     const marked = (el.getAttribute("data-service") ?? "")
       .replace(/\s+/g, " ")
       .trim();
@@ -203,15 +206,6 @@ function pageShows(doc: Document): boolean {
       if (value.length > 0 && value.length <= 48 && TEXT.test(value))
         return true;
     }
-  }
-  for (const block of jsonBlocks(doc)) {
-    let found = false;
-    walkObjects(block, (obj) => {
-      for (const key of BOOL_KEYS) {
-        if (obj[key] === true) found = true;
-      }
-    });
-    if (found) return true;
   }
   return false;
 }
@@ -243,7 +237,8 @@ function embeddedAmazon(doc: Document, url: URL): ParsedOffer[] {
         ambiguous: priced.ambiguous,
       };
       if (pack) row.pack = pack;
-      if (priced.priceInr) row.priceInr = priced.priceInr;
+      if (priced.priceInr && visible.has(priced.priceInr))
+        row.priceInr = priced.priceInr;
       if (priced.unitUnknown) row.unitUnknown = true;
       const available = stockOf(obj);
       if (available !== undefined) row.available = available;
@@ -296,7 +291,7 @@ function amazonBlock(doc: Document, url: URL): ParsedOffer | undefined {
     doc.querySelector("#availability")?.textContent ?? "",
   );
   const row: ParsedOffer = {
-    productUrl: `${url.origin}${url.pathname}${url.search}`,
+    productUrl: `${url.origin}${url.pathname}`,
     productId: id,
     label,
     variant: textField(flavor?.textContent ?? "") ?? label,

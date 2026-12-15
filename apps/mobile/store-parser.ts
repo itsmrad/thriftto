@@ -7,16 +7,15 @@ import {
   parseJiomart,
   parseZepto,
 } from "@thriftto/capture";
+import { instamartPage } from "./capture.ts";
 
 export function parserFor(url: URL) {
   const host = url.hostname;
-  const path = url.pathname;
   return host === "blinkit.com"
     ? parseBlinkit
     : host === "www.zepto.com"
       ? parseZepto
-      : host === "www.swiggy.com" &&
-          (path === "/instamart" || path.startsWith("/instamart/"))
+      : instamartPage(url)
         ? parseInstamart
         : host === "www.bigbasket.com"
           ? parseBigbasket

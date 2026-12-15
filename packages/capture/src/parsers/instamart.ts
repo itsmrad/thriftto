@@ -3,9 +3,14 @@ import {
   type Candidate,
   embeddedPrice,
   explicitStock,
+  finishOffer,
+  jsonLdOffers,
+  noteSkuMapping,
   type PageRead,
   type ParsedOffer,
   packText,
+  parseInr,
+  productIdFromUrl,
   readNextData,
   readStore,
   storeId,
@@ -159,11 +164,14 @@ function storeFrom(value: unknown): unknown {
 }
 
 export function readInstamart(doc: Document, url: URL): PageRead {
+  const swiggy =
+    (url.origin === "https://www.swiggy.com" ||
+      url.origin === "https://swiggy.com") &&
+    /^\/instamart(?:\/|$)/.test(url.pathname);
   if (
-    url.origin !== "https://www.swiggy.com" ||
+    (!swiggy && url.origin !== "https://instamart.in") ||
     url.username ||
-    url.password ||
-    !/^\/instamart(?:\/|$)/.test(url.pathname)
+    url.password
   ) {
     return {
       candidates: [],
@@ -171,7 +179,15 @@ export function readInstamart(doc: Document, url: URL): PageRead {
     };
   }
   const roots = [readNextData(doc)];
+  const stores = new Set<string>();
   for (const script of doc.querySelectorAll("script:not([src])")) {
+    const text = script.textContent ?? "";
+    if (/^\s*window\.___INITIAL_STATE___\s*=/.test(text)) {
+      const id = /"storeDetailsV2"\s*:\s*\{\s*"storeId"\s*:\s*"(\d+)"/.exec(
+        text,
+      )?.[1];
+      if (id) stores.add(storeId(id));
+    }
     const json =
       /^\s*window\.__(?:PRELOADED|INITIAL)_STATE__\s*=\s*(\{[\s\S]*\})\s*;?\s*$/.exec(
         script.textContent ?? "",
@@ -186,11 +202,43 @@ export function readInstamart(doc: Document, url: URL): PageRead {
         });
     } catch {}
   }
-  const stores = new Set<string>();
   walkObjects(roots, (obj) => {
     const id = storeId(storeFrom(obj.storeDetailsV2));
     if (id !== "web") stores.add(id);
   });
+  const canonical =
+    doc.querySelector('link[rel="canonical"]')?.getAttribute("href") ?? "";
+  const slugId = /^https:\/\/instamart\.in\/p\/[\w-]+-([A-Z0-9]{10})\/?$/.exec(
+    canonical,
+  )?.[1];
+  const pageId = productIdFromUrl("instamart", url.href);
+  const details = doc.querySelector(
+    '[data-testid="item-collection-pdp-price-details"]',
+  );
+  if (details && slugId && (!pageId || pageId === slugId)) {
+    const page = new URL(canonical);
+    const offers = jsonLdOffers(doc, "instamart", page);
+    const pack = packText(details.firstElementChild?.textContent);
+    const price = parseInr(
+      details.querySelector('[data-testid="item-offer-price"]')?.textContent,
+    );
+    const offer = offers[0];
+    if (
+      offers.length === 1 &&
+      offer?.productId === slugId &&
+      pack &&
+      price &&
+      offer.priceInr === price
+    ) {
+      offer.pack = pack;
+      offer.productUrl = page.href;
+      if (stores.size === 1) offer.storeId = [...stores][0] ?? "web";
+      const result = finishOffer("instamart", offer, "jsonld");
+      if ("candidate" in result)
+        return { candidates: [result.candidate], flags: noteSkuMapping([], 1) };
+      return { candidates: [], flags: [result.flag] };
+    }
+  }
   const result = readStore(
     "instamart",
     doc,

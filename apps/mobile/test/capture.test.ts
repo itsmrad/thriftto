@@ -68,6 +68,20 @@ function saved(provider: Provider, change: Record<string, unknown> = {}) {
   return result;
 }
 
+test("Instamart product links stay in the app without allowing unrelated routes", () => {
+  const productUrl =
+    "https://instamart.in/p/amul-gold-pasteurised-full-cream-milk-TYF3262KU8";
+  assert.equal(pageProvider(productUrl), "instamart");
+  assert.equal(pageProvider("https://swiggy.com/instamart"), "instamart");
+  assert.equal(pageProvider("https://instamart.in/p/invalid"), undefined);
+  assert.equal(pageProvider("https://instamart.in/checkout"), undefined);
+  assert.equal(
+    saved("instamart", { productUrl, productId: "TYF3262KU8" }).items[0]
+      ?.productUrl,
+    productUrl,
+  );
+});
+
 test("confirms any Indian PIN and does not guess", () => {
   for (const pin of ["560001", "110001", " 400001 "]) {
     const confirmed = confirmPin(pin);
