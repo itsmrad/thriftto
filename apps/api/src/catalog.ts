@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import { createSearches, loadCatalog } from "@thriftto/comparison";
+import { ingestConfig } from "./ingest.js";
 import { createApiServer } from "./server.js";
 
 function version(path: string) {
@@ -11,7 +12,8 @@ export function createConfiguredServer(env: NodeJS.ProcessEnv) {
   const path = env.THRIFTTO_CATALOG_PATH;
   let loaded = path && version(path);
   let current = createSearches(loadCatalog(env));
-  if (!path) return createApiServer(current.search, current.prices);
+  const ingest = ingestConfig(env);
+  if (!path) return createApiServer(current.search, current.prices, ingest);
 
   const unavailable = createSearches(undefined);
   function refresh() {
@@ -33,5 +35,6 @@ export function createConfiguredServer(env: NodeJS.ProcessEnv) {
   return createApiServer(
     (input) => refresh().search(input),
     (input) => refresh().prices(input),
+    ingest,
   );
 }

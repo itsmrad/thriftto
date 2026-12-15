@@ -1,0 +1,31 @@
+{
+  "name": "@thriftto/capture",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DOM-only store page parsers. Inject dist/capture.js; it sets window.__thrifttoCapture.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./inject": "./dist/capture.js"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && esbuild src/inject.ts --bundle --format=iife --platform=browser --target=es2022 --outfile=dist/capture.js",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "tsc -p tsconfig.json && esbuild src/inject.ts --bundle --format=iife --platform=browser --target=es2022 --outfile=dist/capture.js && node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@thriftto/comparison": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "esbuild": "0.25.12",
+    "linkedom": "0.18.12",
+    "typescript": "^6.0.3"
+  }
+}

@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { parseHTML } from "linkedom";
+import { parseJiomart, readJiomart } from "../dist/parsers/jiomart.js";
+
+const id = "400123";
+const productUrl = new URL(
+  `https://www.jiomart.com/product/sample-toned-milk-abc123-${id}`,
+);
+const slugged = new URL(
+  `https://www.jiomart.com/product/quick-delivery-milk-abc123-${id}`,
+);
+
+function page(html: string, url: URL = productUrl) {
+  const { document } = parseHTML(
+    `<!doctype html><html><body>${html}</body></html>`,
+  );
+  return { document: document as unknown as Document, url };
+}
+
+const jsonLd = (body: unknown) =>
+  `<script type="application/ld+json">${JSON.stringify(body)}</script>`;
+
+const offer = {
+  "@type": "Product",
+  name: "Sample Milk",
+  color: "Toned",
+  size: "500 ml",
+  url: productUrl.href,
+  offers: {
+    "@type": "Offer",
+    priceCurrency: "INR",
+    price: "19",
+    availability: "https://schema.org/OutOfStock",
+    priceSpecification: {
+      priceType: "https://schema.org/ListPrice",
+      price: "25",
+      priceCurrency: "INR",
+    },
+  },
+};
+
+test("JioMart JSON-LD does not infer quick delivery from the slug", () => {
+  const body = { ...offer, url: slugged.href };
+  const { document, url } = page(jsonLd(body), slugged);
+  const report = readJiomart(document, url);
+  const row = report.candidates[0];
+  assert.ok(row);
+  assert.equal(row.provider, "jiomart");
+  assert.equal(row.productId, id);
+  assert.equal(row.sku, `jiomart:${id}`);
+  assert.equal(row.priceInr, "19");
+  assert.equal(row.available, false);
+  assert.equal(row.pack, "500 ml");
+  assert.equal(row.variant, "Toned");
+  assert.equal(row.storeId, "web");
+  assert.equal(row.quickService, false);
+  assert.equal(row.confidence, "jsonld");
+  assert.equal("pin" in row, false);
+  assert.equal("observedAt" in row, false);
+  assert.ok(report.flags.some((flag) => flag.code === "needsSkuMapping"));
+  assert.deepEqual(parseJiomart(document, url), report.candidates);
+});
+
+test("JioMart Quick text and a product flag mark quick delivery", () => {
+  const badge = page(
+    `${jsonLd(offer)}<span class="jiomart-quick">JioMart Quick</span>`,
+  );
+  assert.equal(
+    readJiomart(badge.document, badge.url).candidates[0]?.quickService,
+    true,
+  );
+  const footer = page(
+    `${jsonLd(offer)}<footer>Quick delivery in select cities</footer>`,
+  );
+  assert.equal(
+    readJiomart(footer.document, footer.url).candidates[0]?.quickService,
+    false,
+  );
+  const html = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(
+    {
+      product: {
+        product_id: id,
+        product_name: "Sample Milk",
+        weight: "500 ml",
+        selling_price: 42.5,
+        mrp: 50,
+        in_stock: false,
+        storeId: "sample-store",
+        delivery_type: "quick",
+        customerName: "Ada Example",
+      },
+    },
+  )}</script><p>₹42.5</p><p>MRP ₹50</p>`;
+  const row = readJiomart(page(html).document, productUrl).candidates[0];
+  assert.equal(row?.priceInr, "42.5");
+  assert.equal(row?.available, false);
+  assert.equal(row?.quickService, true);
+  assert.equal(row?.confidence, "embedded");
+  assert.equal(row?.storeId, "sample-store");
+  assert.doesNotMatch(JSON.stringify(row), /Ada Example/);
+});
+
+test("MRP alone, unconfirmed paise, and missing stock are not saved", () => {
+  const listOnly = structuredClone(offer);
+  delete (listOnly.offers as { price?: string }).price;
+  const listed = readJiomart(page(jsonLd(listOnly)).document, productUrl);
+  assert.equal(listed.candidates.length, 0);
+  assert.ok(listed.flags.some((flag) => flag.code === "priceAmbiguous"));
+
+  const hidden = `<script type="application/json">${JSON.stringify({
+    product_id: id,
+    product_name: "Sample Milk",
+    weight: "500 ml",
+    selling_price: 4250,
+    mrp: 5000,
+    inStock: true,
+  })}</script><p>In stock</p>`;
+  const skipped = readJiomart(page(hidden).document, productUrl);
+  assert.equal(skipped.candidates.length, 0);
+  assert.ok(skipped.flags.some((flag) => flag.code === "priceUnitUnknown"));
+
+  const quiet = structuredClone(offer);
+  delete (quiet.offers as { availability?: string }).availability;
+  const unknown = readJiomart(page(jsonLd(quiet)).document, productUrl);
+  assert.equal(unknown.candidates.length, 0);
+  assert.ok(unknown.flags.some((flag) => flag.code === "availabilityUnknown"));
+});
+
+test("visible DOM keeps the selling price and rejects another host", () => {
+  const html = `<h1>Sample Milk 500 ml</h1><span class="mrp"><s>₹50</s></span><span class="selling">₹42.5</span><p>In stock</p><p>Quick delivery</p>`;
+  const row = readJiomart(page(html).document, productUrl).candidates[0];
+  assert.equal(row?.priceInr, "42.5");
+  assert.equal(row?.confidence, "dom");
+  assert.equal(row?.quickService, true);
+  assert.equal(row?.available, true);
+  const other = new URL("https://www.amazon.in/dp/TESTASIN01");
+  assert.equal(
+    readJiomart(page(html, other).document, other).flags[0]?.code,
+    "hostMismatch",
+  );
+  const source = readFileSync(
+    new URL("../src/parsers/jiomart.ts", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    source,
+    /document\.cookie|localStorage|sessionStorage|indexedDB|XMLHttpRequest|\bfetch\s*\(|chrome\./,
+  );
+});

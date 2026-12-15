@@ -61,11 +61,14 @@ curl --json '{"pin":"560001","query":"milk"}' http://127.0.0.1:3000/v1/search
 curl --json '{"pin":"560001","query":"milk"}' http://127.0.0.1:3000/v2/prices
 ```
 
-Both POST routes accept up to 8 KiB of UTF-8 JSON. Set `THRIFTTO_API_PORT`
+Search POST routes accept up to 8 KiB of UTF-8 JSON. Set `THRIFTTO_API_PORT`
 to change the port. Use `127.0.0.1` or `localhost` as the host. If present,
-`Origin` must match the HTTP host and port. Invalid searches return 400;
+`Origin` must match the HTTP host and port on search routes. Observation
+ingest rejects every `Origin`. Invalid searches return 400;
 disallowed hosts or origins return 403; missing data returns 503.
-The API has no authentication. Do not expose it to the network.
+Search routes have no authentication. Do not expose the API to the
+network. `POST /v2/observations` is disabled unless a bearer token is
+configured; see [Submit observations](#submit-observations).
 
 For MCP, configure a stdio client to launch `node` with the absolute path
 to `apps/mcp/dist/index.js` as its argument and `THRIFTTO_DEMO=1` in its
@@ -175,6 +178,43 @@ If interrupted, confirm no writer is running before moving a stale lock
 aside securely. It may contain private catalog data. Retry the import;
 never publish the lock as a catalog.
 
+### Submit observations
+
+`POST /v2/observations` is the only HTTP write. It stores observations you
+already have permission to process and display. It does not call stores,
+read cookies, or log request bodies. The route is absent (404) unless
+`THRIFTTO_INGEST_TOKEN` is at least 32 characters and contains no spaces
+or control characters. Send `Authorization: Bearer <token>`. A missing or
+wrong token returns 401. The comparison is constant-time.
+
+Do not send an `Origin` header. Any `Origin` is rejected with 403, and the
+response never includes CORS headers. Call the route from the local app,
+not a browser page.
+
+Set `THRIFTTO_CATALOG_PATH` and `THRIFTTO_AUTHORIZATION_REF` to the same
+absolute catalog and non-secret reference used by `catalog:import`. The
+reference must match the catalog on disk. The route runs each row through
+the importer and, when at least one row is accepted, writes with that
+importer's lock file and atomic replace. The next `/v1/search` or
+`/v2/prices` request reloads the snapshot. An unset or unreadable catalog
+path, a reference mismatch, or a failed write returns 503 and does not
+report rows as accepted. Start the API only after the catalog file exists.
+
+Send at most 256 KiB and 500 rows. Use `application/json` for a JSON array,
+or `application/jsonl` or `application/x-ndjson` for one object per line.
+Fields match the importer, including `priceInr` and `productUrl`. A
+processed request returns 200:
+
+```json
+{ "accepted": 1, "rejected": [{ "line": 2, "reason": "invalid observation" }] }
+```
+
+`line` is the 1-based row. `reason` is `invalid json` or
+`invalid observation` and does not include the submitted row. Conflicting
+rows are rejected. Identical rows are kept. If every row is rejected, the
+catalog is not rewritten. An empty body or more than 500 rows returns 400.
+A larger body returns 413.
+
 ### Authorized catalog
 
 Example schema with fictional values (the timestamp is deliberately stale):
@@ -212,8 +252,9 @@ THRIFTTO_CATALOG_PATH=/absolute/path/catalog.json node apps/api/dist/index.js
   characters or bidirectional controls. Prices must be positive integers.
   Each PIN/provider/store/SKU
   combination may appear once per UTC timestamp (milliseconds and `Z`
-  required, no future dates). Include older observations for history;
-  the server does not collect or persist new prices.
+  required, no future dates). Include older observations for history. Search does not collect prices.
+  Only `catalog:import` or an authorized `POST /v2/observations` writes
+  the catalog.
 
 ### Reading results
 

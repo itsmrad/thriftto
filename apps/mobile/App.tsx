@@ -37,6 +37,7 @@ import { demoArea, detectPin, indianPin } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
 import { Discovery, Product, useFavorites } from "./products";
+import Shop from "./Shop";
 import { Button, palette as c, Icon, Mark, useReducedMotion } from "./ui";
 
 type Area = (typeof DEMO_AREAS)[number];
@@ -332,6 +333,7 @@ function Compare() {
   const [sku, setSku] = useState<string>();
   const [picker, setPicker] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  const [shop, setShop] = useState(false);
   const reduced = useReducedMotion();
   const favorites = useFavorites();
   const scroll = useRef<ScrollViewInstance>(null);
@@ -395,6 +397,15 @@ function Compare() {
           submit={() => submit(draft)}
         />
         <Text style={s.demo}>Demo data · {area.city} · Not live</Text>
+        <Button
+          accessibilityLabel="Shop and capture prices"
+          onPress={() => {
+            Keyboard.dismiss();
+            setShop(true);
+          }}
+        >
+          <Text style={s.action}>Shop & capture</Text>
+        </Button>
         {!browsing && draft === query && typeof result !== "string" && group ? (
           <>
             {result.truncated && (
@@ -431,6 +442,13 @@ function Compare() {
         )}
         <SafeAreaView edges={["bottom"]} />
       </ScrollView>
+      {shop && (
+        <Shop
+          initialPin={area.pin}
+          reduced={reduced}
+          close={() => setShop(false)}
+        />
+      )}
       {picker && (
         <Locations
           area={area}

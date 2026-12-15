@@ -9,6 +9,7 @@ import {
   DataUnavailableError,
   InvalidSearchError,
 } from "@thriftto/comparison";
+import { handleObservations, type IngestConfig } from "./ingest.js";
 
 const MAX_BODY_BYTES = 8 * 1024;
 const TIMEOUT_MS = 10_000;
@@ -27,6 +28,7 @@ function handleRequest(
   res: ServerResponse,
   search: ReturnType<typeof createSearch>,
   prices: ReturnType<typeof createPriceSearch>,
+  ingest: IngestConfig | undefined,
 ): void {
   const hosts = req.headersDistinct.host;
   const origins = req.headersDistinct.origin;
@@ -43,6 +45,10 @@ function handleRequest(
   ) {
     respond(res, 403, { error: "Forbidden" });
     req.resume();
+    return;
+  }
+  if (req.url === "/v2/observations") {
+    handleObservations(req, res, ingest);
     return;
   }
   if (req.url !== "/v1/search" && req.url !== "/v2/prices") {
@@ -122,10 +128,11 @@ function handleRequest(
 export function createApiServer(
   search: ReturnType<typeof createSearch>,
   prices = createPriceSearch(undefined),
+  ingest?: IngestConfig,
 ) {
   const server = createServer(
     { connectionsCheckingInterval: 1000 },
-    (req, res) => handleRequest(req, res, search, prices),
+    (req, res) => handleRequest(req, res, search, prices, ingest),
   );
   server.headersTimeout = TIMEOUT_MS;
   server.requestTimeout = TIMEOUT_MS;

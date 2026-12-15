@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { parseHTML } from "linkedom";
+import { parseAmazonNow, readAmazonNow } from "../dist/parsers/amazon-now.js";
+
+const asin = "TESTASIN01";
+const productUrl = new URL(`https://www.amazon.in/dp/${asin}`);
+const slugged = new URL(`https://www.amazon.in/amazon-now/dp/${asin}`);
+
+function page(html: string, url: URL = productUrl) {
+  const { document } = parseHTML(
+    `<!doctype html><html><body>${html}</body></html>`,
+  );
+  return { document: document as unknown as Document, url };
+}
+
+const jsonLd = (body: unknown) =>
+  `<script type="application/ld+json">${JSON.stringify(body)}</script>`;
+
+const offer = {
+  "@context": "https://schema.org",
+  "@type": "Product",
+  name: "Sample Milk",
+  color: "Toned",
+  size: "500 ml",
+  url: productUrl.href,
+  offers: {
+    "@type": "Offer",
+    priceCurrency: "INR",
+    price: "42.50",
+    priceSpecification: {
+      "@type": "UnitPriceSpecification",
+      priceType: "https://schema.org/ListPrice",
+      price: "50",
+      priceCurrency: "INR",
+    },
+    availability: "https://schema.org/InStock",
+  },
+};
+
+test("Amazon Now JSON-LD uses the offer price and does not infer Now from the URL", () => {
+  const { document, url } = page(jsonLd(offer), slugged);
+  const report = readAmazonNow(document, url);
+  assert.equal(report.candidates.length, 1);
+  const row = report.candidates[0];
+  assert.ok(row);
+  assert.equal(row.provider, "amazon-now");
+  assert.equal(row.productId, asin);
+  assert.equal(row.sku, `amazon-now:${asin}`);
+  assert.equal(row.priceInr, "42.5");
+  assert.equal(row.available, true);
+  assert.equal(row.pack, "500 ml");
+  assert.equal(row.variant, "Toned");
+  assert.equal(row.storeId, "web");
+  assert.equal(row.confidence, "jsonld");
+  assert.equal(row.quickService, false);
+  assert.equal("needsSkuMapping" in row, false);
+  assert.equal("pin" in row, false);
+  assert.equal("observedAt" in row, false);
+  assert.ok(report.flags.some((flag) => flag.code === "needsSkuMapping"));
+  assert.deepEqual(parseAmazonNow(document, url), report.candidates);
+});
+
+test("a body badge marks Amazon Now; a nav link and MRP-only stock do not", () => {
+  const marked = page(
+    `${jsonLd(offer)}<span class="amazon-now-badge">Amazon Now</span>`,
+  );
+  assert.equal(
+    readAmazonNow(marked.document, marked.url).candidates[0]?.quickService,
+    true,
+  );
+  const nav = page(`${jsonLd(offer)}<nav><a>Amazon Now</a></nav>`);
+  assert.equal(
+    readAmazonNow(nav.document, nav.url).candidates[0]?.quickService,
+    false,
+  );
+  const listOnly = structuredClone(offer);
+  delete (listOnly.offers as { price?: string }).price;
+  const listed = readAmazonNow(page(jsonLd(listOnly)).document, productUrl);
+  assert.equal(listed.candidates.length, 0);
+  assert.ok(listed.flags.some((flag) => flag.code === "priceAmbiguous"));
+  const quiet = structuredClone(offer);
+  delete (quiet.offers as { availability?: string }).availability;
+  const skipped = readAmazonNow(page(jsonLd(quiet)).document, productUrl);
+  assert.equal(skipped.candidates.length, 0);
+  assert.ok(skipped.flags.some((flag) => flag.code === "availabilityUnknown"));
+});
+
+test("embedded Amazon prices must match a visible rupee amount and ignore contact fields", () => {
+  const html = `<script type="application/json">${JSON.stringify({
+    asin,
+    title: "Sample Milk",
+    size: "500 ml",
+    priceToPay: { amount: 42.5 },
+    listPrice: { amount: 50 },
+    inStock: true,
+    storeId: "dark-9",
+    phone: "9000000000",
+    address: "12 Fake Street",
+    service: "amazon now",
+  })}</script><p>₹42.5</p><p>MRP ₹50</p><p>PIN 560001</p>`;
+  const row = readAmazonNow(page(html).document, productUrl).candidates[0];
+  assert.equal(row?.priceInr, "42.5");
+  assert.equal(row?.available, true);
+  assert.equal(row?.storeId, "dark-9");
+  assert.equal(row?.confidence, "embedded");
+  assert.equal(row?.quickService, true);
+  assert.doesNotMatch(JSON.stringify(row), /9000000000|Fake Street|560001/);
+
+  const hidden = `<script type="application/json">${JSON.stringify({
+    asin,
+    title: "Sample Milk",
+    size: "500 ml",
+    buyingPrice: 4250,
+    listPrice: 5000,
+    inStock: true,
+  })}</script><p>In stock</p>`;
+  const skipped = readAmazonNow(page(hidden).document, productUrl);
+  assert.equal(skipped.candidates.length, 0);
+  assert.ok(skipped.flags.some((flag) => flag.code === "priceUnitUnknown"));
+});
+
+test("the Amazon price block uses the non-struck selling price", () => {
+  const html = `<span id="productTitle">Sample Milk 500 ml</span>
+    <div id="corePriceDisplay_desktop_feature_div">
+      <span class="a-price a-text-price"><span class="a-offscreen">₹50</span></span>
+      <span class="a-price"><span class="a-offscreen">₹42.5</span></span>
+    </div>
+    <div id="availability">In stock.</div>
+    <span data-store-id="dark-9"></span>`;
+  const row = readAmazonNow(page(html).document, productUrl).candidates[0];
+  assert.equal(row?.priceInr, "42.5");
+  assert.equal(row?.confidence, "dom");
+  assert.equal(row?.pack, "500 ml");
+  assert.equal(row?.storeId, "dark-9");
+  assert.equal(row?.quickService, false);
+  assert.equal(row?.available, true);
+
+  const mrpOnly = `<span id="productTitle">Sample Milk 500 ml</span>
+    <div id="corePriceDisplay_desktop_feature_div">
+      <span class="a-price a-text-price"><span class="a-offscreen">₹50</span></span>
+    </div>
+    <div id="availability">In stock.</div>`;
+  assert.equal(
+    readAmazonNow(page(mrpOnly).document, productUrl).candidates.length,
+    0,
+  );
+});
+
+test("JSON-LD price wins over a different price-block amount", () => {
+  const html = `${jsonLd(offer)}
+    <div id="corePriceDisplay_desktop_feature_div">
+      <span class="a-price"><span class="a-offscreen">₹99</span></span>
+    </div>`;
+  const row = readAmazonNow(page(html).document, productUrl).candidates[0];
+  assert.equal(row?.priceInr, "42.5");
+  assert.equal(row?.confidence, "jsonld");
+});
+
+test("another host is rejected and the parser does not touch the network", () => {
+  const other = new URL("https://www.bigbasket.com/pd/400123/sample-milk");
+  const report = readAmazonNow(page(jsonLd(offer), other).document, other);
+  assert.equal(report.candidates.length, 0);
+  assert.equal(report.flags[0]?.code, "hostMismatch");
+  const source = readFileSync(
+    new URL("../src/parsers/amazon-now.ts", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    source,
+    /document\.cookie|localStorage|sessionStorage|indexedDB|XMLHttpRequest|\bfetch\s*\(|chrome\./,
+  );
+});
