@@ -35,6 +35,8 @@ export default function Comparison({ demoTime }: { demoTime: number }) {
   const [saved, setSaved] = useState<string[]>([]);
   const [temporary, setTemporary] = useState(false);
   const location = useRef<HTMLDialogElement>(null);
+  const pinInput = useRef<HTMLInputElement>(null);
+  const [pinError, setPinError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const group = result.groups.find((item) => item.sku === selected);
   const product = group && productName(group);
@@ -103,6 +105,11 @@ export default function Comparison({ demoTime }: { demoTime: number }) {
     }
   }
 
+  function chooseArea(pin: string) {
+    location.current?.close();
+    refresh(result.query, pin);
+  }
+
   return (
     <main>
       <header>
@@ -119,13 +126,23 @@ export default function Comparison({ demoTime }: { demoTime: number }) {
           type="button"
           className="location"
           aria-haspopup="dialog"
-          onClick={() => location.current?.showModal()}
+          onClick={() => {
+            location.current?.showModal();
+            pinInput.current?.focus();
+          }}
         >
           <Icon name="pin" />
           {city} · {result.pin}
           <Icon name="down" />
         </button>
-        <dialog ref={location} aria-labelledby="choose">
+        <dialog
+          ref={location}
+          aria-labelledby="choose"
+          onClose={() => {
+            if (pinInput.current) pinInput.current.value = "";
+            setPinError("");
+          }}
+        >
           <div className="dialogTitle">
             <h2 id="choose">Choose a PIN</h2>
             <button
@@ -136,17 +153,48 @@ export default function Comparison({ demoTime }: { demoTime: number }) {
               <Icon name="close" />
             </button>
           </div>
-          <p>Sample prices by area</p>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const pin = pinInput.current?.value.trim() ?? "";
+              if (!/^[1-9][0-9]{5}$/.test(pin)) {
+                setPinError("Enter a 6-digit Indian PIN starting with 1–9.");
+              } else if (!DEMO_AREAS.some((area) => area.pin === pin)) {
+                setPinError(
+                  "No demo prices for this PIN. Choose an area below.",
+                );
+              } else {
+                chooseArea(pin);
+                return;
+              }
+              pinInput.current?.focus();
+            }}
+          >
+            <input
+              ref={pinInput}
+              aria-label="Indian PIN code"
+              aria-invalid={!!pinError}
+              aria-describedby="pin-error"
+              placeholder="6-digit PIN"
+              inputMode="numeric"
+              autoComplete="off"
+              onChange={() => setPinError("")}
+            />
+            <button type="submit" className="submit">
+              Use PIN
+            </button>
+          </form>
+          <p id="pin-error" role="alert">
+            {pinError}
+          </p>
+          <p>Demo areas · Sample prices only</p>
           {DEMO_AREAS.map((area) => (
             <button
               className="area"
               type="button"
               key={area.pin}
               aria-pressed={area.pin === result.pin}
-              onClick={() => {
-                location.current?.close();
-                refresh(result.query, area.pin);
-              }}
+              onClick={() => chooseArea(area.pin)}
             >
               <Icon name="pin" />
               <span>

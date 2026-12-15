@@ -32,6 +32,20 @@ apps use `@thriftto/comparison/demo` and do not need a running API or a local
 catalog. Demo time is fixed at the start of the client session so sample
 offers do not expire. HTTP and MCP use the actual clock.
 
+### Choose a location
+
+Open the area picker to select a demo area or enter a six-digit Indian PIN.
+Only the three PINs above have sample prices. An unsupported PIN leaves
+the current area unchanged.
+
+On iOS and Android, **Use current location** requests foreground access
+for a single lookup. Android requests approximate location; iOS defaults
+to reduced accuracy. The device geocoder may send coordinates to its
+provider. thriftto does not store coordinates or send them to its own
+server. Check the suggested PIN and tap **Use PIN** to confirm it.
+You can cancel or enter a PIN manually without granting permission.
+The web app never requests location access.
+
 ## Try the HTTP and MCP demo
 
 After setup, start the loopback-only API:

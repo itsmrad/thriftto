@@ -175,6 +175,9 @@ form {
     inset 0 1px 1px #ffffff0d,
     0 8px 20px #0001;
 }
+dialog form {
+  margin: 12px 0 16px;
+}
 form:focus-within {
   border-color: var(--mint);
   box-shadow: 0 0 0 3px #b7f2d11a;
@@ -208,6 +211,13 @@ input::-webkit-search-cancel-button {
   padding: 0 24px;
   gap: 16px;
   min-height: 48px;
+}
+dialog .submit {
+  padding-inline: 16px;
+}
+dialog [role="alert"]:not(:empty) {
+  color: #ffb9a8;
+  margin-bottom: 16px;
 }
 .suggestions {
   position: absolute;

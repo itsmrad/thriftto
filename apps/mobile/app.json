@@ -3,6 +3,22 @@
     "name": "thriftto",
     "slug": "thriftto",
     "platforms": ["ios", "android"],
+    "android": {
+      "blockedPermissions": ["android.permission.ACCESS_FINE_LOCATION"]
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Let thriftto suggest an Indian PIN for you to confirm using your device’s geocoder.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "locationFullAccuracyPermission": false,
+          "isIosReducedAccuracyByDefault": true,
+          "motionUsagePermission": false
+        }
+      ]
+    ],
     "userInterfaceStyle": "dark",
     "backgroundColor": "#101413"
   }

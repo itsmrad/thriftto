@@ -9,10 +9,13 @@ import {
   isGlassEffectAPIAvailable,
   isLiquidGlassAvailable,
 } from "expo-glass-effect";
+import * as Location from "expo-location";
 import { useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  AppState,
   Keyboard,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -30,6 +33,8 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
+import { demoArea, detectPin, indianPin } from "./location";
+import { permit } from "./locationPermission";
 import Offers from "./Offers";
 import { Discovery, Product, useFavorites } from "./products";
 import { Button, palette as c, Icon, Mark, useReducedMotion } from "./ui";
@@ -133,6 +138,18 @@ function SearchBar({
   );
 }
 
+const device = {
+  foreground: () => AppState.currentState !== "background",
+  enabled: Location.hasServicesEnabledAsync,
+  permit,
+  position: () =>
+    Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.Balanced,
+      mayShowUserSettingsDialog: false,
+    }),
+  geocode: Location.reverseGeocodeAsync,
+};
+
 function Locations({
   area,
   select,
@@ -145,37 +162,147 @@ function Locations({
   reduced: boolean;
 }) {
   const insets = useSafeAreaInsets();
+  const [pin, setPin] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const input = useRef<TextInputInstance>(null);
+  const cancel = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancel.current?.(), []);
+  useEffect(() => {
+    if (Platform.OS === "ios" && message)
+      AccessibilityInfo.announceForAccessibility(message);
+  }, [message]);
+
+  function stop() {
+    cancel.current?.();
+    cancel.current = null;
+    setBusy(false);
+    setMessage("");
+  }
+
+  function locate() {
+    Keyboard.dismiss();
+    if (cancel.current) return stop();
+    setBusy(true);
+    setMessage("Looking up your PIN…");
+    cancel.current = detectPin(device, (result) => {
+      stop();
+      if ("error" in result) return setMessage(result.error);
+      setPin(result.pin);
+      const match = demoArea(result.pin);
+      setMessage(
+        typeof match === "string"
+          ? match
+          : `Suggested PIN: ${result.pin} · ${match.city}. Check it, then tap Use PIN to confirm.`,
+      );
+    });
+  }
+
+  function confirmPin() {
+    stop();
+    const match = demoArea(pin);
+    if (typeof match !== "string") return select(match);
+    setMessage(match);
+    if (!indianPin.test(pin.trim())) input.current?.focus();
+    else Keyboard.dismiss();
+  }
+
+  function dismiss() {
+    stop();
+    Keyboard.dismiss();
+    close();
+  }
+
   return (
     <Modal
       transparent
       animationType={reduced ? "none" : "fade"}
-      onRequestClose={close}
+      onRequestClose={dismiss}
     >
-      <View style={[s.backdrop, { paddingTop: insets.top }]}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        style={[s.backdrop, { paddingTop: insets.top }]}
+      >
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={close}
+          onPress={dismiss}
           accessible={false}
         />
         <View
           style={[s.sheet, { paddingBottom: insets.bottom + 16 }]}
           accessibilityViewIsModal
-          onAccessibilityEscape={close}
+          onAccessibilityEscape={dismiss}
         >
-          <View style={s.header}>
-            <Text accessibilityRole="header" style={s.heading}>
-              Choose a demo area
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+          >
+            <View style={s.header}>
+              <Text accessibilityRole="header" style={s.heading}>
+                Choose a demo area
+              </Text>
+              <Button accessibilityLabel="Close area picker" onPress={dismiss}>
+                <Icon name="close" />
+              </Button>
+            </View>
+            <Text style={s.secondary}>
+              Your device’s geocoder may send your location to its provider.
+              thriftto doesn’t save your location.
             </Text>
-            <Button accessibilityLabel="Close area picker" onPress={close}>
-              <Icon name="close" />
+            <Button onPress={locate} style={s.locate}>
+              <Icon name="pin" color={c.mint} />
+              <Text style={s.action}>
+                {busy ? "Cancel lookup" : "Use current location"}
+              </Text>
             </Button>
-          </View>
-          <ScrollView>
+            <View style={[s.search, focused && s.focus]}>
+              <TextInput
+                ref={input}
+                accessibilityLabel="Six-digit Indian PIN"
+                value={pin}
+                onChangeText={(value) => {
+                  stop();
+                  setPin(value);
+                }}
+                onFocus={() => {
+                  if (cancel.current) stop();
+                  setFocused(true);
+                }}
+                onBlur={() => setFocused(false)}
+                inputMode="numeric"
+                keyboardAppearance="dark"
+                autoComplete="off"
+                autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={confirmPin}
+                placeholder="Indian PIN"
+                placeholderTextColor={c.muted}
+                selectionColor={c.mint}
+                style={s.input}
+              />
+              <Button onPress={confirmPin} style={s.usePin}>
+                <Text style={s.pinLabel}>Use PIN</Text>
+              </Button>
+            </View>
+            {message && (
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                style={s.feedback}
+              >
+                {message}
+              </Text>
+            )}
+            <Text style={s.demo}>Demo areas</Text>
             {DEMO_AREAS.map((option) => (
               <Button
                 key={option.pin}
                 accessibilityState={{ selected: option.pin === area.pin }}
-                onPress={() => select(option)}
+                onPress={() => {
+                  stop();
+                  select(option);
+                }}
                 style={s.location}
               >
                 <Icon name="pin" color={c.mint} />
@@ -192,7 +319,7 @@ function Locations({
             ))}
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -394,6 +521,16 @@ const s = StyleSheet.create({
     maxHeight: "100%",
   },
   heading: { fontSize: 23, color: c.ivory, fontWeight: "700", flex: 1 },
+  locate: { gap: 8, marginVertical: 8 },
+  action: { color: c.mint, fontWeight: "600", fontSize: 16, flexShrink: 1 },
+  usePin: {
+    backgroundColor: c.mint,
+    borderRadius: 22,
+    paddingHorizontal: 14,
+    maxWidth: "50%",
+  },
+  pinLabel: { color: c.ink, fontWeight: "700", flexShrink: 1 },
+  feedback: { color: c.ivory, marginTop: 10 },
   location: {
     gap: 14,
     paddingVertical: 16,
