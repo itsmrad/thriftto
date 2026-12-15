@@ -1,5 +1,5 @@
 {
-  "name": "@swiftto/workspace",
+  "name": "@thriftto/workspace",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.29.0",
@@ -8,12 +8,12 @@
   },
   "scripts": {
     "build": "corepack pnpm -r run build",
-    "build:comparison": "corepack pnpm --filter @swiftto/comparison --fail-if-no-match run build",
-    "typecheck": "corepack pnpm build:comparison && corepack pnpm -r run typecheck",
+    "build:comparison": "corepack pnpm --filter @thriftto/comparison --fail-if-no-match run build",
+    "typecheck": "corepack pnpm -r run typecheck",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "test": "corepack pnpm -r run test",
-    "check": "biome ci . && corepack pnpm build && corepack pnpm -r run typecheck && corepack pnpm test"
+    "check": "biome ci . && corepack pnpm build && corepack pnpm typecheck && corepack pnpm test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

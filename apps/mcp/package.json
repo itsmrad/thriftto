@@ -1,5 +1,5 @@
 {
-  "name": "@swiftto/mcp",
+  "name": "@thriftto/mcp",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,14 +7,14 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "dev": "corepack pnpm --filter @swiftto/mcp... run build >&2 && node dist/index.js",
+    "dev": "corepack pnpm --filter @thriftto/mcp... run build >&2 && node dist/index.js",
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.5.0",
-    "@swiftto/comparison": "workspace:*",
+    "@thriftto/comparison": "workspace:*",
     "zod": "^4.2.0"
   },
   "devDependencies": {

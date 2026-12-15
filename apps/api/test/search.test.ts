@@ -1,32 +1,57 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { request } from "node:http";
+import { type IncomingHttpHeaders, request, type Server } from "node:http";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { createSearch } from "@swiftto/comparison";
+import { createSearch } from "@thriftto/comparison";
 import { createApiServer } from "../dist/server.js";
 
-async function withServer(env, run) {
+function listeningPort(server: Server) {
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  return address.port;
+}
+
+async function withServer(
+  env: NodeJS.ProcessEnv,
+  run: (port: number, search: ReturnType<typeof createSearch>) => Promise<void>,
+) {
   const search = createSearch(env);
   const server = createApiServer(search);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {
-    await run(server.address().port, search);
+    await run(listeningPort(server), search);
   } finally {
     server.closeAllConnections();
-    await new Promise((resolve, reject) =>
+    await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve())),
     );
   }
 }
 
+type RequestOptions = {
+  method?: string;
+  path?: string;
+  body?: string | Buffer;
+  headers?: Record<string, string>;
+};
+
 function call(
-  port,
-  { method = "POST", path = "/v1/search", body = "", headers = {} } = {},
+  port: number,
+  {
+    method = "POST",
+    path = "/v1/search",
+    body = "",
+    headers = {},
+  }: RequestOptions = {},
 ) {
-  return new Promise((resolve, reject) => {
+  return new Promise<{
+    status: number | undefined;
+    headers: IncomingHttpHeaders;
+    body: unknown;
+  }>((resolve, reject) => {
     const req = request(
       {
         host: "127.0.0.1",
@@ -36,8 +61,8 @@ function call(
         headers: { "content-type": "application/json", ...headers },
       },
       (res) => {
-        const chunks = [];
-        res.on("data", (chunk) => chunks.push(chunk));
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
         res.on("end", () =>
           resolve({
             status: res.statusCode,
@@ -53,7 +78,7 @@ function call(
 }
 
 test("serves the comparison result unchanged and rejects invalid requests", async () => {
-  const env = { SWIFTTO_DEMO: "1" };
+  const env = { THRIFTTO_DEMO: "1" };
   const input = { pin: "560001", query: "milk" };
   await withServer(env, async (port, search) => {
     const result = await call(port, { body: JSON.stringify(input) });
@@ -89,7 +114,7 @@ test("reports unavailable data without exposing configuration", async () => {
 });
 
 test("accepts local Host and same-origin requests but rejects foreign authorities", async () => {
-  await withServer({ SWIFTTO_DEMO: "1" }, async (port) => {
+  await withServer({ THRIFTTO_DEMO: "1" }, async (port) => {
     const body = JSON.stringify({ pin: "560001", query: "milk" });
     for (const host of [`127.0.0.1:${port}`, `localhost:${port}`]) {
       assert.equal((await call(port, { body, headers: { host } })).status, 200);
@@ -126,7 +151,7 @@ test("accepts local Host and same-origin requests but rejects foreign authoritie
 });
 
 test("rejects malformed UTF-8 instead of replacing bytes", async () => {
-  await withServer({ SWIFTTO_DEMO: "1" }, async (port) => {
+  await withServer({ THRIFTTO_DEMO: "1" }, async (port) => {
     const body = Buffer.concat([
       Buffer.from('{"pin":"560001","query":"mi'),
       Buffer.from([0xff]),
@@ -145,7 +170,7 @@ test("hides unexpected errors and rejects oversized streamed bodies", async () =
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {
-    const port = server.address().port;
+    const port = listeningPort(server);
     const result = await call(port, { body: "{}" });
     assert.equal(result.status, 500);
     assert.deepEqual(result.body, { error: "Internal server error" });
@@ -156,7 +181,7 @@ test("hides unexpected errors and rejects oversized streamed bodies", async () =
     assert.equal(streamed.status, 413);
   } finally {
     server.closeAllConnections();
-    await new Promise((resolve, reject) =>
+    await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve())),
     );
   }
@@ -168,7 +193,7 @@ test("fails startup without exposing corrupt configuration details", () => {
     [fileURLToPath(new URL("../dist/index.js", import.meta.url))],
     {
       env: {
-        SWIFTTO_CATALOG_PATH: "/nonexistent/swiftto-sensitive-catalog.json",
+        THRIFTTO_CATALOG_PATH: "/nonexistent/thriftto-sensitive-catalog.json",
       },
       encoding: "utf8",
       timeout: 10_000,

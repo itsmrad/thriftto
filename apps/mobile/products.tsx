@@ -1,0 +1,342 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { Provider, SearchResult } from "@thriftto/comparison/demo";
+import { useEffect, useState } from "react";
+import {
+  Image,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
+import { Button, palette as c, Icon, Reveal, serif } from "./ui";
+
+export type Group = SearchResult["groups"][number];
+export const stores: Record<Provider, string> = {
+  blinkit: "Blinkit",
+  zepto: "Zepto",
+  instamart: "Instamart",
+  bigbasket: "BigBasket",
+  "amazon-now": "Amazon Now",
+  "flipkart-minutes": "Flipkart Minutes",
+};
+
+const groceries = [
+  { name: "Milk", image: require("./assets/products/milk.png") },
+  { name: "Eggs", image: require("./assets/products/eggs.png") },
+  { name: "Atta", image: require("./assets/products/atta.png") },
+  { name: "Rice", image: require("./assets/products/rice.png") },
+  { name: "Bread", image: require("./assets/products/bread.png") },
+  { name: "Cooking Oil", image: require("./assets/products/oil.png") },
+  { name: "Paneer", image: require("./assets/products/paneer.png") },
+];
+
+const favoritesKey = "swiftto:saved";
+
+export function useFavorites() {
+  const [saved, setSaved] = useState<string[]>();
+  const [temporary, setTemporary] = useState(false);
+  useEffect(() => {
+    async function read() {
+      try {
+        const stored: unknown = JSON.parse(
+          (await AsyncStorage.getItem(favoritesKey)) ?? "[]",
+        );
+        if (
+          !Array.isArray(stored) ||
+          !stored.every((item) => typeof item === "string")
+        ) {
+          throw new Error("Invalid saved groceries");
+        }
+        setSaved(
+          groceries
+            .map((item) => item.name)
+            .filter((name) => stored.includes(name)),
+        );
+      } catch {
+        setTemporary(true);
+        setSaved([]);
+      }
+    }
+    void read();
+  }, []);
+
+  function toggle(name: string) {
+    if (!saved) return;
+    const next = saved.includes(name)
+      ? saved.filter((item) => item !== name)
+      : [...saved, name];
+    setSaved(next);
+    if (temporary) return;
+    void AsyncStorage.setItem(favoritesKey, JSON.stringify(next)).catch(() =>
+      setTemporary(true),
+    );
+  }
+  return { saved, toggle, temporary };
+}
+
+export function price(paise: number) {
+  return `₹${(paise / 100).toFixed(paise % 100 ? 2 : 0)}`;
+}
+
+function grocery(group: Group) {
+  return groceries.find(({ name }) => group.label.endsWith(name));
+}
+
+export function Discovery({
+  choose,
+  saved,
+}: {
+  choose: (name: string) => void;
+  saved: string[] | undefined;
+}) {
+  return (
+    <View style={s.discovery}>
+      {[true, false].map((isSaved) => {
+        const items = groceries.filter(
+          ({ name }) => !!saved?.includes(name) === isSaved,
+        );
+        if (!items.length) return null;
+        return (
+          <View key={String(isSaved)} style={s.matches}>
+            <Text accessibilityRole="header" style={s.heading}>
+              {isSaved ? "Saved groceries" : "Explore demo groceries"}
+            </Text>
+            {items.map(({ name, image }) => (
+              <Button
+                key={name}
+                style={s.choice}
+                onPress={() => choose(name.toLowerCase())}
+              >
+                <Image source={image} style={s.thumbnail} />
+                <Text style={s.item}>{name}</Text>
+                <Icon name="arrow" size={17} color={c.muted} />
+              </Button>
+            ))}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+export function Product({
+  group,
+  groups,
+  choose,
+  reduced,
+  favorites,
+}: {
+  group: Group;
+  groups: Group[];
+  choose: (sku: string) => void;
+  reduced: boolean;
+  favorites: ReturnType<typeof useFavorites>;
+}) {
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / fontScale < 305;
+  const item = grocery(group);
+  const saved = item && favorites.saved?.includes(item.name);
+  const winners = group.offers.filter((offer) => offer.lowest);
+  const first = winners[0];
+  const packs = groups.filter(
+    (other) => other.label === group.label && other.variant === group.variant,
+  );
+  const products = groups.filter(
+    (entry, index) =>
+      groups.findIndex(
+        (other) =>
+          other.label === entry.label && other.variant === entry.variant,
+      ) === index,
+  );
+  const size = Math.min(200, width * (compact ? 0.3 : 0.43));
+  return (
+    <View>
+      {products.length > 1 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          {products.map((product) => (
+            <Button
+              key={product.sku}
+              accessibilityState={{ selected: packs.includes(product) }}
+              onPress={() => choose(product.sku)}
+              style={s.option}
+            >
+              <Text style={[s.caption, packs.includes(product) && s.active]}>
+                {grocery(product)?.name ?? product.label}
+              </Text>
+            </Button>
+          ))}
+        </ScrollView>
+      )}
+      <Reveal key={group.sku} reduced={reduced}>
+        <View style={s.hero}>
+          <View style={s.summary}>
+            <Text style={s.eyebrow}>
+              {saved ? "SAVED IN SEARCH" : "YOUR SEARCH"}
+            </Text>
+            <Text style={s.title} accessibilityRole="header">
+              {item?.name ?? group.label}
+            </Text>
+            <Text style={s.caption}>
+              {group.variant} · {group.pack}
+            </Text>
+            {group.lowestPricePaise !== null && first ? (
+              <View accessibilityLiveRegion="polite">
+                <Text style={s.price}>{price(group.lowestPricePaise)}</Text>
+                <Text style={s.lowest}>
+                  {winners.length === 1
+                    ? `Lowest at ${stores[first.provider]}`
+                    : `Lowest at ${winners.length} stores`}
+                </Text>
+              </View>
+            ) : (
+              <Text style={s.caption}>No prices to compare</Text>
+            )}
+          </View>
+          {item && (
+            <View style={{ width: size, height: size }}>
+              <View pointerEvents="none" style={s.halo}>
+                <Svg width="100%" height="100%">
+                  <Defs>
+                    <RadialGradient
+                      id="aura"
+                      cx="50%"
+                      cy="50%"
+                      rx="50%"
+                      ry="50%"
+                    >
+                      <Stop offset="0" stopColor={c.mint} stopOpacity={0.26} />
+                      <Stop offset="1" stopColor={c.mint} stopOpacity={0} />
+                    </RadialGradient>
+                  </Defs>
+                  <Rect width="100%" height="100%" fill="url(#aura)" />
+                </Svg>
+              </View>
+              <Image source={item.image} style={s.art} resizeMode="contain" />
+              <Button
+                accessibilityLabel={
+                  saved
+                    ? `Remove ${item.name} from saved groceries`
+                    : `Save ${item.name}`
+                }
+                accessibilityState={{ selected: !!saved }}
+                disabled={!favorites.saved}
+                onPress={() => favorites.toggle(item.name)}
+                style={s.favorite}
+              >
+                <Icon
+                  name="heart"
+                  color={saved ? c.mint : c.ivory}
+                  filled={!!saved}
+                />
+              </Button>
+            </View>
+          )}
+        </View>
+      </Reveal>
+      {favorites.temporary && (
+        <Text accessibilityRole="alert" style={s.caption}>
+          Saved groceries are only available during this session.
+        </Text>
+      )}
+      {packs.length > 1 && (
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Pack size"
+          style={s.segment}
+        >
+          {packs.map(({ pack, sku }) => {
+            const selected = sku === group.sku;
+            return (
+              <Button
+                key={sku}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: selected }}
+                onPress={() => choose(sku)}
+                style={[s.pack, selected && s.selected]}
+              >
+                {selected && <Icon name="check" size={17} color={c.ink} />}
+                <Text style={[s.packName, selected && { color: c.ink }]}>
+                  {pack}
+                </Text>
+              </Button>
+            );
+          })}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  discovery: { gap: 20, marginTop: 22 },
+  matches: { gap: 1 },
+  heading: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: c.ivory,
+    marginBottom: 10,
+  },
+  choice: {
+    paddingVertical: 7,
+    gap: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+  },
+  thumbnail: { width: 44, height: 44 },
+  item: { fontSize: 17, fontWeight: "600", color: c.ivory, flex: 1 },
+  option: { marginRight: 22 },
+  active: { color: c.mint, textDecorationLine: "underline", fontWeight: "700" },
+  hero: { flexDirection: "row", alignItems: "center", marginVertical: 20 },
+  summary: { flex: 1, gap: 3 },
+  eyebrow: {
+    fontSize: 10,
+    letterSpacing: 1.35,
+    fontWeight: "700",
+    color: c.muted,
+  },
+  title: {
+    fontSize: 37,
+    letterSpacing: -1.3,
+    color: c.ivory,
+    fontFamily: serif,
+  },
+  caption: { fontSize: 15, color: c.muted },
+  price: {
+    fontSize: 48,
+    fontWeight: "700",
+    letterSpacing: -2,
+    color: c.ivory,
+    marginTop: 10,
+  },
+  lowest: { fontSize: 14, fontWeight: "600", color: c.mint },
+  halo: {
+    position: "absolute",
+    width: "145%",
+    height: "145%",
+    left: "-22.5%",
+    top: "-22.5%",
+  },
+  art: { width: "100%", height: "100%" },
+  favorite: {
+    position: "absolute",
+    right: -4,
+    top: -8,
+    backgroundColor: c.surface,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: c.border,
+  },
+  segment: {
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.border,
+    borderRadius: 18,
+    padding: 4,
+    flexDirection: "row",
+  },
+  pack: { flex: 1, gap: 6, borderRadius: 14 },
+  selected: { backgroundColor: c.mint },
+  packName: { fontWeight: "700", fontSize: 16, color: c.ivory, flexShrink: 1 },
+});

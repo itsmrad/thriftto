@@ -8,7 +8,8 @@ import {
 } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
-import { type Catalog, type Observation, PROVIDERS } from "./types.js";
+import { milkCatalog } from "./samples.js";
+import { type Catalog, PROVIDERS } from "./types.js";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const text = z
@@ -96,38 +97,10 @@ function parseCatalog(input: unknown): Catalog {
   return { mode: "catalog", observations };
 }
 
-function demoCatalog(): Catalog {
-  const now = Date.now();
-  const observations: Observation[] = [];
-  for (const [index, provider] of PROVIDERS.entries()) {
-    const available = provider !== "flipkart-minutes";
-    for (const [ml, price] of [
-      [500, available ? 2900 + index * 100 : 2700],
-      [1000, available ? 5500 + Math.abs(index - 1) * 100 : 5300],
-    ] as const) {
-      for (const daysAgo of [2, 1, 0]) {
-        observations.push({
-          pin: "560001",
-          provider,
-          storeId: `sample-${provider}`,
-          sku: `sample-toned-${ml}`,
-          label: "Sample Dairy Milk",
-          variant: "Toned",
-          pack: ml === 500 ? "500 ml" : "1 L",
-          available,
-          pricePaise: price + daysAgo * 100,
-          observedAt: new Date(now - daysAgo * 86_400_000).toISOString(),
-        });
-      }
-    }
-  }
-  return { mode: "demo", observations };
-}
-
 export function loadCatalog(env: NodeJS.ProcessEnv): Catalog | undefined {
-  const { SWIFTTO_DEMO: demo, SWIFTTO_CATALOG_PATH: path } = env;
+  const { THRIFTTO_DEMO: demo, THRIFTTO_CATALOG_PATH: path } = env;
   if (demo === undefined && path === undefined) return undefined;
-  if (demo === "1" && path === undefined) return demoCatalog();
+  if (demo === "1" && path === undefined) return milkCatalog();
   if (demo === undefined && path) {
     try {
       return parseCatalog(readFile(path));

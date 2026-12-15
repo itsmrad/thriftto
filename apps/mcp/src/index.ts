@@ -4,7 +4,7 @@ import {
   createSearch,
   DataUnavailableError,
   InvalidSearchError,
-} from "@swiftto/comparison";
+} from "@thriftto/comparison";
 import { z } from "zod";
 
 let search: ReturnType<typeof createSearch>;
@@ -16,7 +16,7 @@ try {
 }
 
 serveStdio(() => {
-  const server = new McpServer({ name: "swiftto-mcp", version: "0.1.0" });
+  const server = new McpServer({ name: "thriftto-mcp", version: "0.1.0" });
   server.registerTool(
     "search_products",
     {

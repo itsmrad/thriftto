@@ -7,7 +7,7 @@ import {
   type createSearch,
   DataUnavailableError,
   InvalidSearchError,
-} from "@swiftto/comparison";
+} from "@thriftto/comparison";
 
 const MAX_BODY_BYTES = 8 * 1024;
 const TIMEOUT_MS = 10_000;

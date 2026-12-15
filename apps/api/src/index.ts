@@ -1,7 +1,7 @@
-import { createSearch } from "@swiftto/comparison";
+import { createSearch } from "@thriftto/comparison";
 import { createApiServer } from "./server.js";
 
-const portText = process.env.SWIFTTO_API_PORT ?? "3000";
+const portText = process.env.THRIFTTO_API_PORT ?? "3000";
 if (!/^(?:[1-9][0-9]{0,4})$/.test(portText) || Number(portText) > 65535) {
   throw new Error("Invalid API port");
 }
