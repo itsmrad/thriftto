@@ -5,6 +5,9 @@ import { MAX_QUANTITY } from "../cart.ts";
 import {
   addSelection,
   availableQuantity,
+  basketAdvice,
+  cartSummary,
+  moveOffers,
   nextOrder,
   productsByName,
 } from "../shopping.ts";
@@ -47,6 +50,76 @@ test("picker compares matching variants and packs, keeps ties and excludes disco
     ["milk", "other", "unavailable"],
   );
   assert.deepEqual(products[0]?.packs[0]?.best, new Set(["milk", "other"]));
+});
+
+test("a swap moves the entire quantity or leaves every line intact", () => {
+  const cart = addSelection([], milk, 3);
+  const item = cart[0];
+  assert.ok(item);
+  const productId = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
+  const offer: ReviewItem = {
+    ...milk,
+    provider: "zepto",
+    productId,
+    productUrl: `https://www.zepto.com/pn/milk/pvid/${productId}`,
+  };
+  const moved = moveOffers(cart, [{ item, offer }]);
+  assert.equal(moved?.[0]?.provider, "zepto");
+  assert.equal(moved?.[0]?.quantity, 3);
+  assert.equal(
+    moveOffers(cart, [{ item, offer: { ...offer, available: false } }]),
+    undefined,
+  );
+  const pending = { ...item, added: 1 };
+  assert.equal(moveOffers([pending], [{ item: pending, offer }]), undefined);
+  const existing = addSelection([], offer, 9)[0];
+  assert.ok(existing);
+  assert.equal(
+    moveOffers(
+      [item, existing],
+      [
+        { item, offer },
+        { item: existing, offer },
+      ],
+    ),
+    undefined,
+  );
+  assert.equal(cart[0]?.provider, "blinkit");
+  const now = new Date(milk.observedAt);
+  const { suggestion } = basketAdvice(
+    cart,
+    [milk, offer],
+    ["blinkit", "zepto"],
+    now,
+  );
+  assert.ok(suggestion);
+  const before = cartSummary(cart);
+  const after = cartSummary(suggestion.next);
+  assert.ok(before.total !== null && after.total !== null);
+  assert.equal(before.total - after.total, suggestion.savingsPaise);
+  assert.equal(after.items, before.items);
+  assert.equal(
+    basketAdvice(cart, [milk, offer], ["blinkit"], now).suggestion,
+    undefined,
+  );
+  assert.equal(
+    basketAdvice(
+      cart,
+      [milk, offer],
+      ["blinkit", "zepto"],
+      new Date(now.getTime() + 31 * 60_000),
+    ).suggestion,
+    undefined,
+  );
+  assert.equal(
+    basketAdvice(
+      cart,
+      [{ ...milk, priceInr: "32" }, offer],
+      ["blinkit", "zepto"],
+      now,
+    ).suggestion,
+    undefined,
+  );
 });
 
 test("picker only commits an available quantity and never exceeds cart capacity", () => {

@@ -282,6 +282,7 @@ function Compare() {
     Partial<Record<Provider, StoreResult | "loading">>
   >({});
   const [found, setFound] = useState<ReviewItem[]>([]);
+  const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
   const [note, setNote] = useState("");
   const [page, setPage] = useState<Visible>();
   const [storesOpen, setStoresOpen] = useState(false);
@@ -369,6 +370,7 @@ function Compare() {
   }
 
   function submit(next: string, location = area) {
+    if (location?.pin !== area?.pin) setBasketOffers([]);
     Keyboard.dismiss();
     setBrowsing(false);
     if (next !== query) setSku(undefined);
@@ -493,6 +495,17 @@ function Compare() {
               })
             }
             add={(item, quantity) => {
+              setBasketOffers((previous) => {
+                const offers = new Map<string, ReviewItem>();
+                for (const offer of [...previous, ...found]) {
+                  if (
+                    offer.label === item.label ||
+                    cart.some((entry) => entry.label === offer.label)
+                  )
+                    offers.set(`${offer.provider}:${offer.productId}`, offer);
+                }
+                return [...offers.values()];
+              });
               updateCart((current) => addSelection(current, item, quantity));
               AccessibilityInfo.announceForAccessibility(
                 `Added ${quantity} ${item.label} to your cart`,
@@ -598,6 +611,8 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          setOffers={setBasketOffers}
+          offers={basketOffers}
           orders={orders}
           setOrders={setOrders}
           cart={cart}
@@ -639,6 +654,7 @@ function Compare() {
           close={() => setPicker(false)}
           reduced={reduced}
           select={(next) => {
+            if (next.pin !== area?.pin) setBasketOffers([]);
             setPicker(false);
             setArea(next);
           }}

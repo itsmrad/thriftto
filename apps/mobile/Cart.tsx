@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
-import { type Provider, STORES } from "./capture";
+import { FEE_NOTICE, startRecheck } from "./basket";
+import { type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type AddResult,
   CART_KEY,
@@ -11,7 +12,6 @@ import {
   type Outcome,
   parseCart,
   recordAdds,
-  sections,
   setQuantity,
   startCheckout,
   updatePrice,
@@ -19,7 +19,12 @@ import {
 import { price } from "./products";
 import { HiddenPages, type Visible } from "./Stores";
 import { ATTENTION_TEXT, type Job } from "./search";
-import { nextOrder, type OrderSession } from "./shopping";
+import {
+  basketAdvice,
+  cartSummary,
+  nextOrder,
+  type OrderSession,
+} from "./shopping";
 import {
   Button,
   palette as c,
@@ -69,6 +74,8 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
 }
 
 export function CartSheet({
+  offers,
+  setOffers,
   orders,
   setOrders,
   cart,
@@ -79,6 +86,8 @@ export function CartSheet({
   reduced,
 }: {
   orders: OrderSession | undefined;
+  offers: readonly ReviewItem[];
+  setOffers: (next: ReviewItem[]) => void;
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
   update: (change: (current: CartItem[]) => CartItem[]) => void;
@@ -99,7 +108,13 @@ export function CartSheet({
     outcomes: Outcome[];
   }>();
   const [message, setMessage] = useState("");
-  const stores = sections(cart);
+  const [refreshing, setRefreshing] = useState<string>();
+  const busy = !!running || !!refreshing;
+  const { stores, items: itemsTotal, fees, total } = cartSummary(cart);
+  const { suggestion, stale } = useMemo(
+    () => basketAdvice(cart, offers, connected, new Date()),
+    [cart, offers, connected],
+  );
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
   const orderTitle =
@@ -108,7 +123,41 @@ export function CartSheet({
       : undefined;
   useEffect(() => () => run.current?.cancel(), []);
 
+  function refresh(item: CartItem) {
+    if (run.current || !connected.length) return;
+    setMessage("");
+    setRefreshing(item.key);
+    run.current = startRecheck({
+      cart: [item],
+      connected,
+      mount: setJobs,
+      update: () => {},
+      done: (items) => {
+        run.current = undefined;
+        setRefreshing(undefined);
+        const matches = (offer: ReviewItem) =>
+          offer.label.toLowerCase() === item.label.toLowerCase() &&
+          offer.pack.toLowerCase().replace(/\s/g, "") ===
+            item.pack.toLowerCase().replace(/\s/g, "");
+        const fresh = items.filter(matches);
+        setOffers([...offers.filter((offer) => !matches(offer)), ...fresh]);
+        const current = fresh.find(
+          (offer) =>
+            offer.provider === item.provider &&
+            offer.productId === item.productId,
+        );
+        if (!current?.available)
+          setMessage(
+            `Couldn’t confirm ${item.label} on ${STORES[item.provider].name}. The cart still shows the saved price.`,
+          );
+        else if (current.priceInr !== item.priceInr)
+          update((cart) => updatePrice(cart, item.key, current.priceInr));
+      },
+    });
+  }
+
   function checkout(provider: Provider) {
+    if (run.current) return;
     setMessage("");
     if (!connected.includes(provider)) {
       setMessage(`Connect ${STORES[provider].name} first.`);
@@ -269,7 +318,53 @@ export function CartSheet({
           <Text style={s.note}>Add items from your search results.</Text>
         </View>
       )}
-      {!review && !running && stores.length > 1 && !orders && (
+      {!review && !running && !orders && cart.length > 0 && (
+        <View style={s.panel}>
+          <View style={s.summary}>
+            <Text style={s.name}>Estimated total</Text>
+            <Text style={s.amount}>{total === null ? "—" : price(total)}</Text>
+          </View>
+          <Text style={s.note}>
+            {price(itemsTotal)} items ·{" "}
+            {fees === null ? "Fees —" : `${price(fees)} delivery & fees`}
+          </Text>
+          <Text style={s.note}>Nov 2026 fees · {FEE_NOTICE}</Text>
+          {suggestion && !busy && (
+            <View style={s.suggestion}>
+              <Text style={s.save}>
+                Suggested · Save {price(suggestion.savingsPaise)}
+              </Text>
+              <Text style={s.explanation}>{suggestion.description}</Text>
+              <Button
+                accessibilityLabel={`Apply suggestion. ${suggestion.description}`}
+                style={s.apply}
+                onPress={() => {
+                  const { suggestion: fresh } = basketAdvice(
+                    cart,
+                    offers,
+                    connected,
+                    new Date(),
+                  );
+                  if (!fresh || fresh.description !== suggestion.description) {
+                    setMessage(
+                      "Prices expired. Search again for current offers.",
+                    );
+                    return;
+                  }
+                  update((current) =>
+                    current === cart ? fresh.next : current,
+                  );
+                  setMessage("");
+                }}
+              >
+                <Text style={s.action}>Apply swap</Text>
+                <Icon name="arrow" color={c.mint} size={18} />
+              </Button>
+            </View>
+          )}
+        </View>
+      )}
+      {!review && !busy && stores.length > 1 && !orders && (
         <Button
           accessibilityLabel={`Review ${stores.length} orders one at a time`}
           style={s.primary}
@@ -314,8 +409,11 @@ export function CartSheet({
       )}
       {stores
         .filter((store) => !active || active === store.provider)
-        .map(({ provider, items, subtotalPaise }) => {
+        .map(({ provider, items, subtotalPaise, fee, threshold }) => {
           const name = STORES[provider].name;
+          const progress = threshold
+            ? Math.min(100, Math.floor((subtotalPaise * 100) / threshold))
+            : 0;
           return (
             <View key={provider} style={s.card}>
               <View style={s.storeRow}>
@@ -350,7 +448,7 @@ export function CartSheet({
                     <View style={s.stepper}>
                       <Button
                         accessibilityLabel={`Remove one ${item.label}`}
-                        disabled={!!running}
+                        disabled={busy}
                         onPress={() => {
                           if (
                             orders &&
@@ -374,7 +472,7 @@ export function CartSheet({
                       </Text>
                       <Button
                         accessibilityLabel={`Add one ${item.label}`}
-                        disabled={!!running || item.quantity >= 10}
+                        disabled={busy || item.quantity >= 10}
                         onPress={() =>
                           update((current) =>
                             setQuantity(current, item.key, item.quantity + 1),
@@ -385,6 +483,22 @@ export function CartSheet({
                         <Text style={s.stepLabel}>+</Text>
                       </Button>
                     </View>
+                    {!orders && !review && connected.length > 0 && (
+                      <Button
+                        accessibilityLabel={`Refresh prices for ${item.label}, ${item.pack}, once per connected store`}
+                        disabled={busy}
+                        style={s.left}
+                        onPress={() => refresh(item)}
+                      >
+                        <Text style={s.action}>
+                          {refreshing === item.key
+                            ? "Checking stores…"
+                            : stale.includes(item.key)
+                              ? "Prices expired · Refresh"
+                              : "Refresh prices"}
+                        </Text>
+                      </Button>
+                    )}
                   </View>
                 </View>
               ))}
@@ -392,10 +506,35 @@ export function CartSheet({
                 <Text style={s.name}>Item subtotal</Text>
                 <Text style={s.subtotal}>{price(subtotalPaise)}</Text>
               </View>
-              <Text style={s.note}>Delivery and fees shown at the store.</Text>
+              <Text style={s.note}>
+                Delivery & fees ·{" "}
+                {fee === null ? "—" : `${price(fee)} estimated`}
+              </Text>
+              {threshold !== null && threshold > 0 && (
+                <View style={s.delivery}>
+                  <Text style={s.note}>
+                    {subtotalPaise >= threshold
+                      ? `Free delivery threshold reached on ${name}`
+                      : `${price(threshold - subtotalPaise)} more for free delivery on ${name}`}
+                  </Text>
+                  <View
+                    accessibilityRole="progressbar"
+                    accessibilityLabel={`Free delivery on ${name}`}
+                    accessibilityValue={{ min: 0, max: 100, now: progress }}
+                    style={s.track}
+                  >
+                    <View
+                      style={[s.filled, { height: 6, width: `${progress}%` }]}
+                    />
+                  </View>
+                </View>
+              )}
+              {(orders || review || running) && (
+                <Text style={s.note}>Nov 2026 fees · {FEE_NOTICE}</Text>
+              )}
               <Button
                 accessibilityLabel={`Checkout on ${name}`}
-                disabled={!!running}
+                disabled={busy}
                 onPress={() => checkout(provider)}
                 style={s.primary}
               >
@@ -403,7 +542,7 @@ export function CartSheet({
               </Button>
               <Button
                 accessibilityLabel={`Mark ${name} order done and clear it`}
-                disabled={!!running}
+                disabled={busy}
                 onPress={() => {
                   update((current) => clearStore(current, provider));
                   if (orders) {
@@ -429,6 +568,50 @@ export function CartSheet({
 }
 
 const s = StyleSheet.create({
+  panel: {
+    backgroundColor: c.surface,
+    padding: 16,
+    borderRadius: design.card,
+    gap: 5,
+  },
+  summary: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  amount: {
+    fontSize: 28,
+    letterSpacing: -0.8,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    color: c.ivory,
+  },
+  suggestion: {
+    marginTop: 10,
+    padding: 14,
+    backgroundColor: c.tinted,
+    borderRadius: design.offer,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: "#558F71",
+  },
+  save: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: c.mint,
+    fontVariant: ["tabular-nums"],
+  },
+  explanation: { fontSize: 15, lineHeight: 21, color: c.ivory },
+  apply: { backgroundColor: c.ink, gap: 8 },
+  delivery: { gap: 8 },
+  track: {
+    height: 6,
+    borderRadius: 4,
+    backgroundColor: c.border,
+    overflow: "hidden",
+  },
   progress: { flex: 1, height: 5, borderRadius: 5, backgroundColor: c.border },
   filled: { backgroundColor: c.mint },
   grow: { flex: 1 },
@@ -491,6 +674,7 @@ const s = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   primary: {
+    gap: 8,
     minHeight: 52,
     backgroundColor: c.mint,
     borderRadius: design.action,
