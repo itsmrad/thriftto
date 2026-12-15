@@ -13,7 +13,10 @@
     "test": "tsc -p tsconfig.json && node --test test/*.test.ts"
   },
   "dependencies": {
-    "@thriftto/comparison": "workspace:*"
+    "@ai-sdk/anthropic": "4.0.121",
+    "@thriftto/comparison": "workspace:*",
+    "ai": "7.1.6",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

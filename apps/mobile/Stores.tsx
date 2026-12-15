@@ -41,7 +41,6 @@ import {
   type StoreResult,
   searchNavigation,
 } from "./search";
-import { productsByName } from "./shopping";
 import {
   Bar,
   Button,
@@ -53,6 +52,7 @@ import {
   StoreMark,
   useQuoteTime,
 } from "./ui";
+import { type Ask, useProducts } from "./useAssistant";
 
 type NativeEvent<T> = { nativeEvent: T };
 type WebProps = {
@@ -396,6 +396,7 @@ function chipState(
 }
 
 export function Results({
+  ask,
   refresh,
   cart,
   reduced,
@@ -406,6 +407,7 @@ export function Results({
   buy,
   add,
 }: {
+  ask: Ask | undefined;
   connected: readonly Provider[];
   results: Partial<Record<Provider, StoreResult | "loading">>;
   items: readonly ReviewItem[];
@@ -417,7 +419,6 @@ export function Results({
   reduced: boolean;
 }) {
   const now = useQuoteTime();
-  const products = productsByName(items, connected);
   const providers = [
     ...connected,
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
@@ -425,6 +426,7 @@ export function Results({
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
+  const products = useProducts(items, connected, searching ? undefined : ask);
   const issues = connected.flatMap((provider) => {
     const result = results[provider];
     if (typeof result !== "object" || !("url" in result)) return [];

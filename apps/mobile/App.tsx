@@ -18,6 +18,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { Assistant } from "./Assistant";
 import { CartSheet, useCart } from "./Cart";
 import {
   ingestEndpoint,
@@ -27,6 +28,7 @@ import {
   sendObservations,
   TOKEN_KEY,
 } from "./capture";
+import { selection } from "./list";
 import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
@@ -60,6 +62,7 @@ import {
   Sheet,
   useReducedMotion,
 } from "./ui";
+import { useAssistant } from "./useAssistant";
 
 type Area = { pin: string };
 const live = pricesEndpoint();
@@ -297,6 +300,7 @@ function Compare() {
   const [shop, setShop] = useState(false);
   const { connected, connect, disconnect } = useConnected();
   const { cart, update: updateCart, ready } = useCart();
+  const ask = useAssistant();
   const cartPin = cart[0]?.pin;
   useEffect(() => {
     if (cartPin) setArea({ pin: cartPin });
@@ -481,6 +485,31 @@ function Compare() {
           }}
           submit={() => submit(draft)}
         />
+        <Assistant
+          pin={ready ? area?.pin : undefined}
+          ask={ask}
+          cart={cart}
+          connected={connected}
+          reduced={reduced}
+          searching={jobs.length > 0}
+          add={(lines) => {
+            const next = selection(lines, cart, area?.pin, new Date());
+            if (!next) {
+              Alert.alert(
+                "Couldn’t add list",
+                "Check your delivery PIN, quantities and price freshness.",
+              );
+              return false;
+            }
+            setBasketOffers((previous) => [
+              ...previous,
+              ...lines.flatMap((line) => line.items ?? []),
+            ]);
+            updateCart(() => next);
+            setCartOpen(true);
+            return true;
+          }}
+        />
         <Button
           accessibilityLabel={`Connect your stores. ${connected.length} of 7 connected`}
           onPress={() => {
@@ -507,6 +536,7 @@ function Compare() {
         )}
         {showing && searched && (
           <Results
+            ask={ask}
             refresh={() => submit(query)}
             cart={cart}
             reduced={reduced}
@@ -644,6 +674,7 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          ask={ask}
           handoff={handoff}
           choosePin={() => {
             setCartOpen(false);

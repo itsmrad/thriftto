@@ -5,6 +5,13 @@ packages:
 allowBuilds:
   esbuild: true
 
+minimumReleaseAgeExclude:
+  - "@ai-sdk/anthropic@4.0.121"
+  - "@ai-sdk/gateway@4.0.168"
+  - "@ai-sdk/provider-utils@5.0.93"
+  - "@ai-sdk/provider@4.0.41"
+  - ai@7.1.6
+
 overrides:
   "@expo/fingerprint>minimatch@10": 11.0.13
   "css-select@5>css-what@6": 8.1.0

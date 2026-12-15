@@ -1,0 +1,110 @@
+import { match, type Request, request } from "@thriftto/comparison/assist";
+import type { ReviewItem } from "./capture.ts";
+import { pricesEndpoint } from "./prices.ts";
+import { groupByPack } from "./search.ts";
+import type { ProductPacks } from "./shopping.ts";
+
+export function assistantEndpoint(prices = pricesEndpoint()) {
+  if (!prices) return;
+  const url = new URL(prices);
+  if (
+    url.protocol !== "https:" &&
+    !["127.0.0.1", "localhost"].includes(url.hostname)
+  )
+    return;
+  url.pathname = url.pathname.replace(/\/prices$/, "/assist");
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
+export async function assist(
+  input: Request,
+  signal: AbortSignal,
+  unavailable: () => void,
+) {
+  const url = assistantEndpoint();
+  const body = request.safeParse(input).data;
+  if (!url || !body) return;
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  if (signal.aborted) return;
+  signal.addEventListener("abort", stop);
+  const timer = setTimeout(stop, 11_000);
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      credentials: "omit",
+      redirect: "error",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (
+      response.status === 503 &&
+      !signal.aborted &&
+      (input.task === "basket" || input.task === "status")
+    )
+      unavailable();
+    if (response.ok) return (await response.json()) as unknown;
+  } catch {
+    return;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+const describe = (item: ReviewItem) => ({
+  title:
+    item.variant && item.variant !== item.label
+      ? `${item.label} ${item.variant}`
+      : item.label,
+  pack: item.pack,
+});
+const size = (s: string) => s.toLowerCase().replace(/\s+/g, "");
+
+export async function matchProducts(
+  products: ProductPacks[],
+  ask: (input: Request) => Promise<unknown>,
+) {
+  const result = products.slice();
+  let attempts = 0;
+  for (const [i, left] of result.entries()) {
+    const a = left.packs[0]?.items[0];
+    if (!a || left.packs.length !== 1) continue;
+    for (let j = i + 1; j < result.length; j++) {
+      const right = result[j];
+      const b = right?.packs[0]?.items[0];
+      if (
+        !b ||
+        !right ||
+        right.packs.length !== 1 ||
+        a.provider === b.provider ||
+        size(a.pack) !== size(b.pack)
+      )
+        continue;
+      const words = a.label.toLowerCase().split(/\s+/);
+      if (
+        !b.label
+          .toLowerCase()
+          .split(/\s+/)
+          .some((w) => w.length >= 3 && words.includes(w))
+      )
+        continue;
+      if (++attempts > 3) return result;
+      const answer = await ask({
+        task: "match",
+        offers: [describe(a), describe(b)],
+      });
+      if (!match.safeParse(answer).data?.same) continue;
+      const items = [...left.packs, ...right.packs].flatMap(
+        (group) => group.items,
+      );
+      result[i] = { key: left.key, packs: groupByPack(items, size) };
+      result.splice(j, 1);
+      break;
+    }
+  }
+  return result;
+}
