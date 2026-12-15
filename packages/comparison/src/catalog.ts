@@ -93,6 +93,7 @@ export function parseCatalogFile(input: unknown) {
     throw new Error();
   }
   const sources = new Map<string, string>();
+  const historyIds = new Map<string, string>();
   const products = new Map<string, string>();
   const seen = new Set<string>();
   const now = Date.now();
@@ -112,6 +113,11 @@ export function parseCatalogFile(input: unknown) {
       const source = JSON.stringify([provider, id]);
       if (sources.has(source) && sources.get(source) !== sku) throw new Error();
       sources.set(source, sku);
+      const history = JSON.stringify([provider, row.pin, row.storeId, sku]);
+      if (historyIds.has(history) && historyIds.get(history) !== id) {
+        throw new Error();
+      }
+      historyIds.set(history, id);
     }
     const key = observationKey(row);
     if (seen.has(key)) throw new Error();

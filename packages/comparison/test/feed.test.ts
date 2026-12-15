@@ -108,6 +108,23 @@ test("rejects conflicting observations, packs and product remaps within and acro
   }
 });
 
+test("a store's SKU history cannot switch known product IDs", () => {
+  const first = importOffers(line(), ref);
+  const later = {
+    productUrl: "https://blinkit.com/prn/sample/prid/456",
+    observedAt: "2025-03-02T12:00:00.000Z",
+  };
+  assert.throws(() => importOffers(line(later), ref, first));
+  assert.deepEqual(
+    importOffers(line({ ...later, storeId: "another" }), ref, first).productIds,
+    ["123", "456"],
+  );
+  assert.deepEqual(
+    importOffers(line(later), ref, { ...first, productIds: [null] }).productIds,
+    [null, "456"],
+  );
+});
+
 test("rejects malformed JSONL, invalid offers and unsafe prices without echoing input", () => {
   assert.throws(() => importOffers(line(), " "));
   for (const input of [
