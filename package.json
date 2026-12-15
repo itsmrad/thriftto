@@ -8,11 +8,12 @@
   },
   "scripts": {
     "build": "corepack pnpm -r run build",
-    "typecheck": "corepack pnpm -r run typecheck",
+    "build:comparison": "corepack pnpm --filter @swiftto/comparison --fail-if-no-match run build",
+    "typecheck": "corepack pnpm build:comparison && corepack pnpm -r run typecheck",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "test": "corepack pnpm -r run test",
-    "check": "biome ci . && corepack pnpm typecheck && corepack pnpm build && corepack pnpm test"
+    "check": "biome ci . && corepack pnpm build && corepack pnpm -r run typecheck && corepack pnpm test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

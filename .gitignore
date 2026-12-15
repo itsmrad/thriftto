@@ -19,3 +19,5 @@ coverage/
 *.keystore
 *.mobileprovision
 credentials.json
+catalog.json
+*.catalog.json
