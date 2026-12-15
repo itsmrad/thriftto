@@ -1,0 +1,275 @@
+import {
+  PROVIDERS,
+  type Provider,
+  type ReviewItem,
+  STORES,
+} from "../capture.ts";
+import { type CartItem, MAX_QUANTITY, paise } from "../cart.ts";
+import { FEE_CONFIG, feesFor, type StoreFees } from "./fees.ts";
+
+export { FEE_CONFIG, FEE_NOTICE, feesFor, type StoreFees } from "./fees.ts";
+export { planRecheck, startRecheck } from "./recheck.ts";
+
+type Assignment = { item: CartItem; offer: ReviewItem };
+type Choice = Assignment & { store: number; cost: number };
+type Rules = Record<Provider, StoreFees>;
+export type BasketPlan = {
+  assignments: Assignment[];
+  orders: {
+    provider: Provider;
+    itemsPaise: number;
+    feesPaise: number | null;
+    freeAtPaise: number | null;
+  }[];
+  totalPaise: number | null;
+};
+
+const normalize = (s: string) => s.toLowerCase().trim().replace(/\s+/g, " ");
+const pack = (s: string) => normalize(s).replace(/(\d) (kg|g|ml|l)\b/g, "$1$2");
+const money = (n: number) => `₹${(n / 100).toFixed(n % 100 ? 2 : 0)}`;
+
+function plan(choices: readonly Choice[], rules: Rules): BasketPlan {
+  const sums = new Map<Provider, number>();
+  for (const { offer, cost } of choices)
+    sums.set(offer.provider, (sums.get(offer.provider) ?? 0) + cost);
+  const orders = [...sums].map(([provider, itemsPaise]) => ({
+    provider,
+    itemsPaise,
+    feesPaise: feesFor(rules[provider], itemsPaise),
+    freeAtPaise: rules[provider].freeAtPaise,
+  }));
+  return {
+    assignments: choices.map(({ item, offer }) => ({ item, offer })),
+    orders,
+    totalPaise: orders.reduce<number | null>(
+      (total, o) =>
+        total === null || o.feesPaise === null
+          ? null
+          : total + o.itemsPaise + o.feesPaise,
+      0,
+    ),
+  };
+}
+
+function solve(
+  rows: Choice[][],
+  stores: Provider[],
+  rules: Rules,
+  maxOrders: number,
+  current: BasketPlan | null,
+) {
+  let best = current && current.orders.length <= maxOrders ? current : null;
+  let limit = best?.totalPaise ?? Infinity;
+  let exact = true;
+  let budget = 50000;
+  const candidates = [];
+  for (let mask = 1; mask < 1 << stores.length; mask++) {
+    const active = stores.flatMap((_, i) => (mask & (1 << i) ? [i] : []));
+    if (active.length > maxOrders || active.length > rows.length) continue;
+    const options = rows.map((row) => row.filter((c) => mask & (1 << c.store)));
+    if (options.some((row) => !row.length)) continue;
+    const cheapest = options.map((row) => row[0] as Choice);
+    const seed = plan(cheapest, rules);
+    if (!best || (seed.totalPaise ?? Infinity) < limit) {
+      best = seed;
+      limit = seed.totalPaise ?? Infinity;
+    }
+    const lower = cheapest.reduce((sum, c) => sum + c.cost, 0);
+    if (lower < limit) candidates.push({ active, options, lower });
+  }
+  const sums = stores.map(() => 0);
+  const rates = stores.map((p) => rules[p]);
+  const paidRates = rates.map((rule) =>
+    feesFor(rule, (rule.freeAtPaise ?? 0) - 1),
+  );
+  const path: Choice[] = [];
+  for (const { active, options, lower } of candidates.sort(
+    (a, b) => a.lower - b.lower,
+  )) {
+    if (lower >= limit) break;
+    const remaining = stores.map(() => 0);
+    for (const row of options)
+      for (const c of row)
+        remaining[c.store] = (remaining[c.store] ?? 0) + c.cost;
+    function search(i: number, floor: number) {
+      if (floor >= limit || !exact) return;
+      if (--budget < 0) {
+        exact = false;
+        return;
+      }
+      let bound = floor;
+      let required = 0;
+      for (const s of active) {
+        const potential = (sums[s] ?? 0) + (remaining[s] ?? 0);
+        if (!potential) return;
+        const rule = rates[s] as StoreFees;
+        const minimum = feesFor(rule, potential);
+        if (minimum === null) return;
+        bound += minimum;
+        if (bound >= limit) return;
+        const threshold = rule.freeAtPaise ?? 0;
+        const paid = paidRates[s];
+        required += Math.max(
+          sums[s] ?? 0,
+          paid != null && floor + paid >= limit ? threshold : 0,
+        );
+      }
+      if (required + bound - floor >= limit) return;
+      const row = options[i];
+      if (!row) {
+        const result = plan(path, rules);
+        if (result.totalPaise !== null && result.totalPaise < limit) {
+          limit = result.totalPaise;
+          best = result;
+        }
+        return;
+      }
+      for (const c of row)
+        remaining[c.store] = (remaining[c.store] ?? 0) - c.cost;
+      for (const c of row) {
+        path[i] = c;
+        sums[c.store] = (sums[c.store] ?? 0) + c.cost;
+        search(i + 1, floor + c.cost - (row[0] as Choice).cost);
+        sums[c.store] = (sums[c.store] ?? 0) - c.cost;
+      }
+      for (const c of row)
+        remaining[c.store] = (remaining[c.store] ?? 0) + c.cost;
+    }
+    search(0, lower);
+  }
+  return { best, exact };
+}
+
+export function optimizeBasket({
+  cart,
+  offers,
+  connected,
+  now,
+  maxOrders = 3,
+  fees = FEE_CONFIG.stores,
+}: {
+  cart: readonly CartItem[];
+  offers: readonly ReviewItem[];
+  connected: readonly Provider[];
+  now: Date;
+  maxOrders?: number;
+  fees?: Rules;
+}) {
+  const stores = PROVIDERS.filter((p) => connected.includes(p));
+  const latest = new Map<string, ReviewItem>();
+  for (const o of offers) {
+    const key = `${o.provider}:${o.productId}`;
+    const prior = latest.get(key);
+    if (
+      !prior ||
+      o.observedAt > prior.observedAt ||
+      (o.observedAt === prior.observedAt && !o.available)
+    )
+      latest.set(key, o);
+  }
+  const stale: string[] = [];
+  const byLabel = new Map<string, ReviewItem[]>();
+  for (const offer of latest.values()) {
+    const key = normalize(offer.label);
+    const group = byLabel.get(key);
+    if (group) group.push(offer);
+    else byLabel.set(key, [offer]);
+  }
+  const currentChoices: Choice[] = [];
+  const rows = cart.map((item) => {
+    const row = new Map<number, Choice>();
+    if (
+      !Number.isInteger(item.quantity) ||
+      item.quantity < 1 ||
+      item.quantity > MAX_QUANTITY
+    )
+      return [];
+    const original = latest.get(item.key);
+    const variant = normalize(original?.variant ?? item.label);
+    for (const offer of byLabel.get(normalize(item.label)) ?? []) {
+      const store = stores.indexOf(offer.provider);
+      if (
+        store < 0 ||
+        pack(offer.pack) !== pack(item.pack) ||
+        normalize(offer.variant) !== variant
+      )
+        continue;
+      if (
+        (item.added > 0 || offer.provider === item.provider) &&
+        original !== offer
+      )
+        continue;
+      const age = now.getTime() - Date.parse(offer.observedAt);
+      if (!(age >= 0 && age <= 30 * 60_000)) {
+        if (!stale.includes(item.key)) stale.push(item.key);
+        continue;
+      }
+      if (
+        !offer.available ||
+        !/^(0|[1-9]\d{0,6})(\.\d{1,2})?$/.test(offer.priceInr)
+      )
+        continue;
+      const cost = paise(offer.priceInr) * item.quantity;
+      if (!cost) continue;
+      const c = { item, offer, cost, store };
+      if (original === offer) currentChoices.push(c);
+      const prior = row.get(store);
+      if (
+        !prior ||
+        cost < prior.cost ||
+        (cost === prior.cost && offer.productId < prior.offer.productId)
+      )
+        row.set(store, c);
+    }
+    return [...row.values()].sort(
+      (a, b) => a.cost - b.cost || a.store - b.store,
+    );
+  });
+  const current =
+    currentChoices.length === cart.length ? plan(currentChoices, fees) : null;
+  const { best, exact } = solve(
+    rows,
+    stores,
+    fees,
+    Number.isInteger(maxOrders) ? maxOrders : 0,
+    current,
+  );
+  const savingsPaise =
+    current?.totalPaise != null && best?.totalPaise != null
+      ? current.totalPaise - best.totalPaise
+      : null;
+  const actions: string[] = [];
+  const nudges: string[] = [];
+  if (best && savingsPaise !== null && savingsPaise > 0) {
+    const moves = best.assignments.filter(
+      ({ item, offer }) => item.provider !== offer.provider,
+    );
+    const reached = best.orders.filter((o) => {
+      const before = current?.orders.find((b) => b.provider === o.provider);
+      return (
+        o.freeAtPaise !== null &&
+        o.itemsPaise >= o.freeAtPaise &&
+        (before?.itemsPaise ?? 0) < o.freeAtPaise
+      );
+    });
+    const text = moves
+      .map(
+        ({ item, offer }) =>
+          `Move ${item.label} ${item.pack} ×${item.quantity} from ${STORES[item.provider].name} to ${STORES[offer.provider].name}`,
+      )
+      .join("; ");
+    actions.push(
+      `${text}: save ${money(savingsPaise)}${reached.length ? ` and reach free delivery on ${reached.map((o) => STORES[o.provider].name).join(", ")}` : ""}.`,
+    );
+  }
+  for (const order of best?.orders ?? []) {
+    if (order.freeAtPaise === null || order.feesPaise === null) continue;
+    const gap = order.freeAtPaise - order.itemsPaise;
+    const after = feesFor(fees[order.provider], order.freeAtPaise);
+    if (gap > 0 && after !== null && gap < order.feesPaise - after)
+      nudges.push(
+        `Add ${money(gap)} more on ${STORES[order.provider].name} to get free delivery.`,
+      );
+  }
+  return { current, best, stale, savingsPaise, actions, nudges, exact };
+}
