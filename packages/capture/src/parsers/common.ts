@@ -56,6 +56,7 @@ export type Candidate = {
 /** UI only. Do not put flags on the offer sent to the feed. */
 export type CaptureFlag = {
   code:
+    | "missingProductId"
     | "needsSkuMapping"
     | "availabilityUnknown"
     | "priceAmbiguous"
@@ -71,6 +72,7 @@ export type CaptureFlag = {
 export type PageRead = {
   candidates: Candidate[];
   flags: CaptureFlag[];
+  cardsSeen?: number;
 };
 
 export type ParsedOffer = {
@@ -568,6 +570,7 @@ export function domListing(
   provider: CaptureProvider,
   doc: Document,
   url: URL,
+  stats = { cardsSeen: 0, missingId: false },
 ): ParsedOffer[] {
   const idOf = (a: Element) => {
     const href = URL.parse(a.getAttribute("href") ?? "", url)?.href;
@@ -585,19 +588,45 @@ export function domListing(
   };
   const offers: ParsedOffer[] = [];
   const seen = new Set<string>();
-  for (const a of [...doc.querySelectorAll("body a[href]")].slice(0, 400)) {
+  const blinkit = provider === "blinkit" && /^\/s\/?$/.test(url.pathname);
+  // Unverified on a hydrated Blinkit search: related cards in saved product HTML use nested button roles.
+  const selector = blinkit
+    ? 'body a[href], [data-product-id], [data-productid], [role="button"][data-pf]'
+    : "body a[href]";
+  const embedded = blinkit ? [...blinkitItems(doc)] : [];
+  for (const a of [...doc.querySelectorAll(selector)].slice(0, 400)) {
     if (offers.length >= MAX_ROWS) break;
-    const link = idOf(a);
-    if (!link || seen.has(link.id)) continue;
-    seen.add(link.id);
+    if (a.closest('[hidden], [aria-hidden="true"]')) continue;
+    const anchor = a.matches("a[href]");
+    let link = anchor ? idOf(a) : undefined;
+    if (anchor && !link) continue;
+    if (
+      !anchor &&
+      (a.closest("a[href]") ||
+        a.querySelector("a[href]") ||
+        !a.textContent?.includes("₹") ||
+        a.parentElement?.closest("[data-product-id], [data-productid]"))
+    )
+      continue;
     let card: Element = a;
-    for (let depth = 0; depth < 8; depth += 1) {
+    for (let depth = 0; anchor && depth < 8; depth += 1) {
       const parent: Element | null = card.parentElement;
       if (!parent || parent === doc.body || ids(parent).size > 1) break;
+      if (
+        blinkit &&
+        (card.matches(
+          "[data-product-id], [data-productid], [role=button][data-pf]",
+        ) ||
+          (parent.querySelector("[data-product-id], [data-productid]") &&
+            !parent.matches("[data-product-id], [data-productid]")))
+      )
+        break;
       card = parent;
     }
+    if (link && seen.has(link.id)) continue;
     const text = visibleText(card);
     const hits = collectPrices(card);
+    stats.cardsSeen++;
     const price = pickPrice(hits);
     if (!price.priceInr && hits.every((hit) => !hit.mrp)) {
       price.priceInr = unique(hits);
@@ -609,8 +638,34 @@ export function domListing(
       productName(img?.getAttribute("alt")) ??
       longestLine(card);
     if (!label) continue;
-    const add = [...card.querySelectorAll("button, [role=button]")].some((el) =>
-      /^\s*add\s*$/i.test(el.textContent ?? ""),
+    const pack = packText(label) ?? packText(text);
+    if (!link) {
+      const raw =
+        card.getAttribute("data-product-id") ??
+        card.getAttribute("data-productid");
+      const matches = new Set(
+        embedded
+          .filter(
+            (item) =>
+              item.name === label &&
+              item.unit === pack &&
+              item.price === price.priceInr,
+          )
+          .map((item) => item.product_id),
+      );
+      const id = raw ?? (matches.size === 1 ? String([...matches][0]) : "");
+      if (!/^[1-9]\d{0,11}$/.test(id)) {
+        stats.missingId = true;
+        continue;
+      }
+      if (seen.has(id)) continue;
+      link = { id, href: `https://blinkit.com/prn/item/prid/${id}` };
+    }
+    seen.add(link.id);
+    const add = [...card.querySelectorAll("button, [role=button]")].some(
+      (el) =>
+        !el.matches('[disabled],[aria-disabled="true"],[hidden]') &&
+        /^\s*add(?: to cart)?\s*$/i.test(el.textContent ?? ""),
     );
     const offer: ParsedOffer = {
       productUrl: link.href,
@@ -620,15 +675,13 @@ export function domListing(
       storeId: "web",
       ambiguous: price.ambiguous || !price.priceInr,
     };
-    const pack = packText(label) ?? packText(text);
     if (pack) offer.pack = pack;
     if (price.priceInr) offer.priceInr = price.priceInr;
     if (price.minMrp) offer.mrpInr = price.minMrp;
     const available = availabilityFromText(text) ?? (add ? true : undefined);
     if (available !== undefined) offer.available = available;
-    const image = imageHref(
-      URL.parse(img?.getAttribute("src") ?? "", url)?.href,
-    );
+    const src = img?.getAttribute("src");
+    const image = src && imageHref(URL.parse(src, url)?.href);
     if (image) offer.imageUrl = image;
     offers.push(offer);
   }
@@ -731,6 +784,7 @@ export function readStore(
       } else if (flags.length < MAX_FLAGS) flags.push(result.flag);
     }
   };
+  const stats = { cardsSeen: 0, missingId: false };
   take(jsonLdOffers(doc, provider, url), "jsonld");
   take(embedded(doc, url), "embedded");
   const pageId = productIdFromUrl(provider, url.href);
@@ -751,7 +805,12 @@ export function readStore(
       take([offer], "dom");
     }
   } else if (!pageId) {
-    take(domListing(provider, doc, url), "dom");
+    take(domListing(provider, doc, url, stats), "dom");
+    if (stats.missingId)
+      flags.push({
+        code: "missingProductId",
+        detail: "No unambiguous product ID for a listing card",
+      });
   }
   const accepted = new Set(candidates.map((row) => row.productId));
   const kept = flags.filter((flag) => {
@@ -762,7 +821,11 @@ export function readStore(
   if (!candidates.length && kept.length === 0) {
     kept.push({ code: "notProduct", detail: "No priced product on this page" });
   }
-  return { candidates, flags: noteSkuMapping(kept, candidates.length) };
+  return {
+    candidates,
+    flags: noteSkuMapping(kept, candidates.length),
+    cardsSeen: Math.max(stats.cardsSeen, candidates.length),
+  };
 }
 
 export function noteSkuMapping(
@@ -786,6 +849,11 @@ export function emptyRead(): PageRead {
 }
 
 function blinkitDetail(doc: Document, id: string) {
+  for (const item of blinkitItems(doc))
+    if (String(item.product_id) === id) return item;
+}
+
+function* blinkitItems(doc: Document) {
   for (const script of doc.querySelectorAll("script:not([src])")) {
     const text = script.textContent ?? "";
     if (
@@ -799,11 +867,13 @@ function blinkitDetail(doc: Document, id: string) {
       if (!match[1]) continue;
       try {
         const item: unknown = JSON.parse(match[1]);
-        if (!isRecord(item) || String(item.product_id) !== id) continue;
+        if (!isRecord(item) || !/^[1-9]\d{0,11}$/.test(String(item.product_id)))
+          continue;
         const unit = packText(item.unit);
         if (!unit) continue;
-        return {
-          product_id: Number(id),
+        yield {
+          name: productName(item.product_name),
+          product_id: Number(item.product_id),
           merchant_id: /^\d{1,9}$/.test(String(item.merchant_id))
             ? String(item.merchant_id)
             : "web",
@@ -1258,7 +1328,12 @@ function collectPrices(
       marked(el, ["selling", "sale-price", "offer-price", "final-price"], []);
     for (const match of text.matchAll(MARKED_PRICE)) {
       const inr = parseInr(match[0]);
-      if (inr) hits.push({ inr, mrp, labeled });
+      if (inr)
+        hits.push({
+          inr,
+          mrp: mrp || /\bmrp\s*:?\s*$/i.test(text.slice(0, match.index)),
+          labeled,
+        });
     }
   }
   return hits;

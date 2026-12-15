@@ -32,7 +32,6 @@ const SERVICE_VALUES = new Set([
   "quick delivery",
 ]);
 const TEXT = /\bbbnow\b|\bbb now\b|\bbigbasket now\b|\bquick delivery\b/i;
-const TOKEN = /(?:^|[^a-z0-9])bbnow(?:[^a-z0-9]|$)/i;
 
 function digitId(value: unknown): string | undefined {
   const raw =
@@ -63,21 +62,21 @@ function productLink(
   id: string,
   obj: Record<string, unknown>,
   page: URL,
-): string {
+): string | undefined {
   for (const key of ["url", "productUrl", "product_url", "absolute_url"]) {
     if (typeof obj[key] !== "string") continue;
     try {
       const url = new URL(obj[key], page);
-      const href = `${url.origin}${url.pathname}${url.search}`;
+      const href = `${url.origin}${url.pathname}`;
       if (productIdFromUrl("bigbasket", href) === id) return href;
     } catch {
       // Ignore a non-URL embedded next to the product id.
     }
   }
   if (productIdFromUrl("bigbasket", page.href) === id) {
-    return `${page.origin}${page.pathname}${page.search}`;
+    return `${page.origin}${page.pathname}`;
   }
-  return `https://www.bigbasket.com/pd/${id}/item`;
+  return undefined;
 }
 
 function labelOf(...values: unknown[]): string | undefined {
@@ -156,15 +155,17 @@ function pageShows(doc: Document): boolean {
   const root = doc.body ?? doc.documentElement;
   if (!root) return false;
   for (const el of root.querySelectorAll("*")) {
-    if (el.closest("script, style, noscript")) continue;
-    const blob = `${el.id} ${el.getAttribute("class") ?? ""}`;
-    if (TOKEN.test(blob)) return true;
+    if (
+      el.closest(
+        "script, style, noscript, nav, footer, header, [hidden], [aria-hidden=true]",
+      )
+    )
+      continue;
     const marked = (el.getAttribute("data-service") ?? "")
       .replace(/\s+/g, " ")
       .trim();
     if (marked.length > 0 && marked.length <= 48 && TEXT.test(marked))
       return true;
-    if (el.closest("nav, footer, header")) continue;
     for (const bit of [
       ownText(el),
       el.getAttribute("aria-label") ?? "",
@@ -177,13 +178,12 @@ function pageShows(doc: Document): boolean {
     }
   }
   for (const block of jsonBlocks(doc)) {
-    let found = false;
-    walkObjects(block, (obj) => {
-      for (const key of BOOL_KEYS) {
-        if (obj[key] === true) found = true;
-      }
-    });
-    if (found) return true;
+    if (
+      block &&
+      typeof block === "object" &&
+      BOOL_KEYS.some((key) => Reflect.get(block, key) === true)
+    )
+      return true;
   }
   return false;
 }
@@ -196,6 +196,8 @@ function embeddedBigbasket(doc: Document, url: URL): ParsedOffer[] {
       if (found.size >= 40) return;
       const id = fieldId(obj);
       if (!id || found.has(id)) return;
+      const productUrl = productLink(id, obj, url);
+      if (!productUrl) return;
       const label = labelOf(obj.name, obj.title, obj.desc, obj.product_name);
       if (!label) return;
       const priced = embeddedPrice(obj, visible, KEYS);
@@ -208,7 +210,7 @@ function embeddedBigbasket(doc: Document, url: URL): ParsedOffer[] {
         packText(obj.pack) ??
         packText(label);
       const row: ParsedOffer = {
-        productUrl: productLink(id, obj, url),
+        productUrl,
         productId: id,
         label,
         variant:
@@ -217,7 +219,8 @@ function embeddedBigbasket(doc: Document, url: URL): ParsedOffer[] {
         ambiguous: priced.ambiguous,
       };
       if (pack) row.pack = pack;
-      if (priced.priceInr) row.priceInr = priced.priceInr;
+      if (priced.priceInr && visible.has(priced.priceInr))
+        row.priceInr = priced.priceInr;
       if (priced.unitUnknown) row.unitUnknown = true;
       const available = stockOf(obj);
       if (available !== undefined) row.available = available;

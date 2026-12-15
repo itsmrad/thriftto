@@ -1,6 +1,49 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
+
+test("saved Minutes pages: selected pack and rendered search cards only; skip XtraSaver and MRP", () => {
+  const fixture = (name: string) =>
+    parseHTML(
+      readFileSync(
+        new URL(`fixtures/flipkart-minutes-${name}.html`, import.meta.url),
+        "utf8",
+      ),
+    ).document as unknown as Document;
+  const doc = fixture("product");
+  const pdp = parseFlipkartMinutes(
+    doc,
+    new URL(
+      doc.querySelector("link[rel=canonical]")?.getAttribute("href") ?? "",
+    ),
+  );
+  const search = parseFlipkartMinutes(
+    fixture("search"),
+    new URL("https://www.flipkart.com/search"),
+  );
+  assert.equal(pdp.length, 1);
+  assert.equal(pdp[0]?.confidence, "jsonld");
+  assert.equal(pdp[0]?.productId, "MLKEUGQGVYFKTHWZ");
+  assert.equal(pdp[0]?.label, "Amul Taaza Toned Milk");
+  assert.equal(pdp[0]?.pack, "200 ml");
+  assert.equal(pdp[0]?.priceInr, "18");
+  assert.ok([...pdp, ...search].every((r) => r.available && r.quickService));
+  assert.deepEqual(
+    search.map((r) => [r.label, r.pack, r.priceInr]),
+    [
+      ["Amul Taaza Toned Milk", "200 ml", "18"],
+      ["EPIGAMIA Strawberry Milk Shake", "180 ml", "33"],
+      ["Amul Lactose Free Milk", "250 ml", "26"],
+      ["EPIGAMIA Vanilla Milk Shake", "180 ml", "32"],
+      ["Amul Cow Milk", "1 l", "82"],
+      ["Amul Gold Milk", "1 l", "86"],
+      ["Phab 10 g Protein Milkshake - Double Chocolate", "200 ml", "69"],
+      ["Phab 10 g Protein Milkshake - Kulfi Caramel", "200 ml", "69"],
+    ],
+  );
+});
+
 import {
   parseFlipkartMinutes,
   readFlipkartMinutes,

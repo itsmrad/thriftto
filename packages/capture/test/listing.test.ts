@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
-import { parseBlinkit } from "../dist/parsers/blinkit.js";
+import { parseBlinkit, readBlinkit } from "../dist/parsers/blinkit.js";
 import { parseZepto } from "../dist/parsers/zepto.js";
 
 // Synthetic rendered search pages. Real store search pages are not saved yet, so listing parsing is unverified.
@@ -11,6 +11,82 @@ function page(html: string, href: string) {
   );
   return { document: document as unknown as Document, url: new URL(href) };
 }
+
+test("synthetic Blinkit role cards require a product identity and distinct selling price", () => {
+  const roleCard = (
+    id: string,
+    price: string,
+    control: string,
+  ) => `<div role="button" data-pf="" ${id}>
+    <div>Sample Toned Milk</div><div>1 ltr</div>
+    <div>${price}</div>${control}</div>`;
+  const add = '<div role="button" data-pf=""><div>ADD</div></div>';
+  const { document, url } = page(
+    [
+      roleCard(
+        'data-product-id="123"',
+        '<span>₹61</span><span class="tw-line-through">₹71</span>',
+        add,
+      ),
+      roleCard('data-productid="124"', "<span>MRP ₹71</span>", add),
+      roleCard('data-product-id="125"', "₹62", "<button disabled>ADD</button>"),
+      roleCard('data-product-id="126"', "₹56", "<span>Out of stock</span>"),
+      roleCard("", "₹48", add),
+    ].join(""),
+    "https://www.blinkit.com/s/?q=milk",
+  );
+  const report = readBlinkit(document, url);
+  assert.equal(report.cardsSeen, 5);
+  assert.deepEqual(
+    report.candidates.map((x) => [
+      x.productId,
+      x.label,
+      x.pack,
+      x.priceInr,
+      x.mrpInr,
+      x.available,
+      x.imageUrl,
+    ]),
+    [
+      ["123", "Sample Toned Milk", "1 l", "61", "71", true, undefined],
+      ["126", "Sample Toned Milk", "1 l", "56", undefined, false, undefined],
+    ],
+  );
+  assert.deepEqual(
+    report.flags.map((x) => x.code),
+    [
+      "priceAmbiguous",
+      "availabilityUnknown",
+      "missingProductId",
+      "needsSkuMapping",
+    ],
+  );
+});
+
+test("linkless Blinkit cards match only one embedded product with the same name, price and unit", () => {
+  const item = {
+    product_id: 222,
+    product_name: "Sample Toned Milk",
+    unit: "1 ltr",
+    price: 61,
+    mrp: 80,
+  };
+  for (const [other, expected] of [
+    [{ ...item, product_id: 333, price: 66 }, ["222"]],
+    [{ ...item, product_id: 333 }, []],
+  ] as const) {
+    const state = JSON.stringify([{ cart_item: item }, { cart_item: other }]);
+    const { document, url } = page(
+      `<script>window.grofers.PRELOADED_STATE = ${state};</script>
+    <div role="button" data-pf=""><div>Sample Toned Milk</div><div>1 ltr</div><div>₹61</div><div role="button" data-pf="">ADD</div></div>`,
+      "https://blinkit.com/s/?q=milk",
+    );
+    assert.deepEqual(
+      parseBlinkit(document, url).map((x) => x.productId),
+      expected,
+    );
+  }
+});
 
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 const pvid2 = "3b231315-2b07-4de0-af4a-3a4f9c48ad0d";

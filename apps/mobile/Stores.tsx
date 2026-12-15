@@ -30,7 +30,6 @@ import {
 } from "./capture";
 import { captureScript, cartScript } from "./capture.bundle";
 import { cartNavigation, paise } from "./cart";
-import { sensitivePath } from "./paths";
 import { price } from "./products";
 import {
   ATTENTION_TEXT,
@@ -42,6 +41,7 @@ import {
   SETTLE_MS,
   STATUS_TEXT,
   type StoreResult,
+  searchNavigation,
 } from "./search";
 import {
   Bar,
@@ -241,15 +241,23 @@ export function HiddenPages({
           source: { uri: job.url },
           style: StyleSheet.absoluteFill,
           injectedJavaScript: script(job),
-          onLoadStart: () => {
+          onLoadStart: ({ nativeEvent }) => {
             loaded.current.add(job);
+            if (job.kind === "search")
+              report(job.id, { type: "loading", url: nativeEvent.url });
           },
-          onShouldStartLoadWithRequest: (request) =>
-            request.isTopFrame === false ||
-            (job.kind === "cart"
-              ? cartNavigation(request.url, loaded.current.has(job))
-              : !sensitivePath(request.url) &&
-                navigationDecision(request.url, true) === "load"),
+          onShouldStartLoadWithRequest: (request) => {
+            if (request.isTopFrame === false) return true;
+            if (job.kind === "cart")
+              return cartNavigation(request.url, loaded.current.has(job));
+            if (searchNavigation(job.provider, request.url)) return true;
+            report(job.id, {
+              type: "error",
+              url: request.url,
+              reason: "navigation",
+            });
+            return false;
+          },
           onMessage: (event) =>
             report(job.id, {
               type: "message",
@@ -258,7 +266,13 @@ export function HiddenPages({
             }),
           onHttpError: (event) => {
             if (event.nativeEvent.statusCode >= 400)
-              report(job.id, { type: "error", url: event.nativeEvent.url });
+              report(job.id, {
+                type: "error",
+                url: event.nativeEvent.url,
+                ...([403, 429].includes(event.nativeEvent.statusCode)
+                  ? { reason: "blocked" as const }
+                  : {}),
+              });
           },
           onError: (event) =>
             report(job.id, { type: "error", url: event.nativeEvent.url }),
@@ -309,6 +323,10 @@ export function ConnectStores({
             ? result
             : undefined;
         const name = STORES[provider].name;
+        const diagnostic =
+          typeof result === "object" && (attention || debug)
+            ? result.diagnostic
+            : undefined;
         const state = attention
           ? STATUS_TEXT.attention
           : on
@@ -317,7 +335,7 @@ export function ConnectStores({
         return (
           <View key={provider} style={s.row}>
             <Button
-              accessibilityLabel={`${name}, ${state}. ${on ? "Open store" : "Connect"}`}
+              accessibilityLabel={`${name}, ${state}. ${diagnostic ?? ""} ${on ? "Open store" : "Connect"}`}
               onPress={() =>
                 open({
                   provider,
@@ -333,6 +351,7 @@ export function ConnectStores({
                 <Text style={[s.note, on && s.bestText, attention && s.warn]}>
                   {state}
                 </Text>
+                {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
@@ -411,6 +430,7 @@ export function Results({
       {
         provider,
         url: result.url,
+        diagnostic: result.diagnostic,
         hint:
           result.status === "attention"
             ? ATTENTION_TEXT[result.reason]
@@ -475,10 +495,13 @@ export function Results({
           );
         })}
       </ScrollView>
-      {issues.map(({ provider, hint }) => (
-        <Text key={provider} style={[s.note, s.warn]}>
-          {STORES[provider].name}: {hint}.
-        </Text>
+      {issues.map(({ provider, hint, diagnostic }) => (
+        <View key={provider} style={s.detail}>
+          <Text style={[s.note, s.warn]}>
+            {STORES[provider].name}: {hint}.
+          </Text>
+          {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
+        </View>
       ))}
       {groups.map((group) => (
         <Reveal key={group.pack} reduced={reduced}>
@@ -641,6 +664,18 @@ function Comparison({
 }
 
 const s = StyleSheet.create({
+  detail: {
+    backgroundColor: c.surface,
+    padding: 14,
+    borderRadius: design.offer,
+  },
+  diagnostic: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: c.muted,
+    marginTop: 6,
+    fontVariant: ["tabular-nums"],
+  },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   spacer: { width: design.target },

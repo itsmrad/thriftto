@@ -4,6 +4,50 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { parseJiomart, readJiomart } from "../dist/parsers/jiomart.js";
 
+test("JioMart Chrome saves: empty offer price and empty listing yield no prices", () => {
+  for (const kind of ["product", "listing"]) {
+    const { document } = parseHTML(
+      readFileSync(
+        new URL(`./fixtures/jiomart-${kind}.html`, import.meta.url),
+        "utf8",
+      ),
+    );
+    const url = new URL(
+      document.querySelector("link[rel=canonical]")?.getAttribute("href") ?? "",
+    );
+    const report = readJiomart(document, url);
+    assert.deepEqual(report.candidates, []);
+    assert.deepEqual(
+      report.flags.map((flag) => flag.code),
+      [kind === "product" ? "priceAmbiguous" : "notProduct"],
+    );
+    assert.deepEqual(parseJiomart(document, url), []);
+    if (kind === "product")
+      assert.equal(
+        report.flags[0]?.productUrl,
+        "https://www.jiomart.com/product/amul-a2-buffalo-milk-1-l-mffn9u-7542016",
+      );
+  }
+});
+
+test("a product without a delivered URL or visible price cannot become a listing offer", () => {
+  const item = {
+    product_id: "400123",
+    product_name: "Sample Milk 1 L",
+    selling_price: "₹23",
+    in_stock: true,
+  };
+  const embedded = `<script type="application/json">${JSON.stringify(item)}</script>`;
+  assert.deepEqual(parseJiomart(page(embedded).document, productUrl), []);
+  assert.deepEqual(
+    parseJiomart(
+      page(`${embedded}<span>₹23</span>`).document,
+      new URL("https://www.jiomart.com/products"),
+    ),
+    [],
+  );
+});
+
 const id = "400123";
 const productUrl = new URL(
   `https://www.jiomart.com/product/sample-toned-milk-abc123-${id}`,

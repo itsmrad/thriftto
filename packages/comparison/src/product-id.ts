@@ -51,7 +51,7 @@ export function productId(provider: Provider, productUrl: string): string {
       break;
     case "instamart":
       if (hostname === "instamart.in") {
-        id = /^\/item\/(\w+)\/?$/.exec(pathname)?.[1];
+        id = /^\/(?:item\/|p\/[\w-]+-)(\w+)\/?$/.exec(pathname)?.[1];
       } else if (hostname === "swiggy.com" || hostname === "www.swiggy.com") {
         id = /^\/instamart\/item\/(\w+)\/?$/.exec(pathname)?.[1];
       }

@@ -1,7 +1,54 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { parseInstamart, readInstamart } from "../dist/parsers/instamart.js";
+
+test("saved Instamart pages: use the PDP pack and offer, not related products", () => {
+  const fixture = (name: string) =>
+    parseHTML(
+      readFileSync(
+        new URL(`fixtures/instamart-${name}.html`, import.meta.url),
+        "utf8",
+      ),
+    ).document as unknown as Document;
+  const doc = fixture("product");
+  const rows = parseInstamart(
+    doc,
+    new URL(
+      doc.querySelector("link[rel=canonical]")?.getAttribute("href") ?? "",
+    ),
+  );
+  assert.deepEqual(
+    rows.map((r) => [
+      r.productId,
+      r.label,
+      r.pack,
+      r.priceInr,
+      r.available,
+      r.confidence,
+    ]),
+    [
+      [
+        "TYF3262KU8",
+        "Amul Gold Pasteurised Full Cream Milk",
+        "500 ml",
+        "38",
+        true,
+        "jsonld",
+      ],
+    ],
+  );
+  assert.notEqual(rows[0]?.storeId, "web");
+  assert.equal(
+    rows[0]?.productUrl,
+    doc.querySelector("link[rel=canonical]")?.getAttribute("href"),
+  );
+  assert.deepEqual(
+    parseInstamart(fixture("search"), new URL("https://instamart.in/search")),
+    [],
+  );
+});
 
 const url = new URL(
   "https://www.swiggy.com/instamart/item/FAKE000001?ref=discard",

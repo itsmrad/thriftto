@@ -3,6 +3,9 @@ import {
   type Candidate,
   embeddedPrice,
   explicitStock,
+  finishOffer,
+  jsonLdOffers,
+  noteSkuMapping,
   type PageRead,
   type ParsedOffer,
   packText,
@@ -179,6 +182,11 @@ function embeddedFlipkart(
   data: unknown,
 ): ParsedOffer[] {
   const visibleAmounts = visibleInrAmounts(doc);
+  const cards = new Map<string, Element>();
+  for (const link of doc.querySelectorAll('a[href*="/p/itm"]')) {
+    const pid = pathOf(link.getAttribute("href") ?? "", url)?.pid;
+    if (pid && link.parentElement) cards.set(pid, link.parentElement);
+  }
   const found = new Map<string, ParsedOffer>();
   walkObjects(data, (obj) => {
     if (found.size >= 40) return;
@@ -189,9 +197,13 @@ function embeddedFlipkart(
     const href = productLink(id, obj, url);
     if (!href) return;
     const flat = priced(obj);
+    const titles = isRecord(obj.titles) ? obj.titles : undefined;
+    const card = cards.get(id);
+    if (titles && obj.baseUrl && !card) return;
     const cost = embeddedPrice(flat, visibleAmounts, KEYS);
     if (!cost.priceInr && !cost.ambiguous) return;
     const pack =
+      packText(titles?.subtitle) ??
       packText(obj.quantity) ??
       packText(obj.pack) ??
       packText(obj.unit) ??
@@ -205,6 +217,15 @@ function embeddedFlipkart(
       ambiguous: cost.ambiguous,
     };
     if (pack) row.pack = pack;
+    if (
+      cost.priceInr &&
+      card &&
+      ![...card.querySelectorAll("div,span")].some(
+        (el) =>
+          !el.children.length && el.textContent?.trim() === `₹${cost.priceInr}`,
+      )
+    )
+      return;
     if (cost.priceInr && visibleAmounts.has(cost.priceInr))
       row.priceInr = cost.priceInr;
     if (cost.unitUnknown || (cost.priceInr && !row.priceInr))
@@ -228,6 +249,7 @@ export function readFlipkartMinutes(doc: Document, url: URL): PageRead {
     };
   }
   const data = [readNextData(doc)];
+  let marketplace: string | undefined;
   for (const script of doc.querySelectorAll("script:not([src])")) {
     const json =
       /^\s*window\.__INITIAL_STATE__\s*=\s*(\{[\s\S]*\})\s*;?\s*$/.exec(
@@ -236,8 +258,26 @@ export function readFlipkartMinutes(doc: Document, url: URL): PageRead {
     if (!json) continue;
     try {
       const state: unknown = JSON.parse(json);
-      if (isRecord(state))
-        data.push(state.pageDataV4, state.multiWidgetState, state.products);
+      if (isRecord(state)) {
+        const widgets = state.multiWidgetState;
+        if (isRecord(widgets)) {
+          const meta = widgets.pageMeta;
+          if (isRecord(meta) && typeof meta.marketPlace === "string")
+            marketplace = meta.marketPlace;
+          if (
+            isRecord(widgets.widgetsData) &&
+            Array.isArray(widgets.widgetsData.slots)
+          ) {
+            for (const slot of widgets.widgetsData.slots) {
+              if (!isRecord(slot) || !isRecord(slot.slotData)) continue;
+              const widget = slot.slotData.widget;
+              if (isRecord(widget) && isRecord(widget.data))
+                data.push(widget.data.products);
+            }
+          }
+        }
+        data.push(state.pageDataV4, state.products);
+      }
     } catch {}
   }
   const service = new Map<string, boolean>();
@@ -271,8 +311,40 @@ export function readFlipkartMinutes(doc: Document, url: URL): PageRead {
       )
     );
   });
-  const pageId = minutesId(pathOf(url.href, url)?.pid);
-  const pageLink = pageId && productLink(pageId, {}, url);
+  const og = doc
+    .querySelector('meta[property="og:url"]')
+    ?.getAttribute("content");
+  const ogPath = og && pathOf(og, url);
+  const pageId =
+    minutesId(pathOf(url.href, url)?.pid) ??
+    (ogPath ? minutesId(ogPath.pid) : undefined);
+  const pageLink = pageId && productLink(pageId, og ? { url: og } : {}, url);
+  const quick = marketplace ? marketplace === "HYPERLOCAL" : branded;
+  if (pageLink && ogPath && pageId === ogPath.pid) {
+    const page = new URL(pageLink);
+    const offers = jsonLdOffers(doc, "flipkart-minutes", page);
+    const offer = offers[0];
+    const title = doc.querySelector("h1")?.textContent;
+    const pack = packText(title?.match(/\(([^()]*)\)\s*$/)?.[1]);
+    if (
+      offers.length === 1 &&
+      offer?.productId === pageId &&
+      pack &&
+      title?.startsWith(offer.label)
+    ) {
+      offer.pack = pack;
+      offer.productUrl = page.href;
+      const result = finishOffer(
+        "flipkart-minutes",
+        offer,
+        "jsonld",
+        service.get(pageId) ?? quick,
+      );
+      if ("candidate" in result)
+        return { candidates: [result.candidate], flags: noteSkuMapping([], 1) };
+      return { candidates: [], flags: [result.flag] };
+    }
+  }
   const result = readStore(
     "flipkart-minutes",
     doc,
@@ -281,7 +353,7 @@ export function readFlipkartMinutes(doc: Document, url: URL): PageRead {
     false,
   );
   for (const row of result.candidates) {
-    row.quickService = service.get(row.productId) ?? branded;
+    row.quickService = service.get(row.productId) ?? quick;
     const link = new URL(row.productUrl);
     row.productUrl = `${link.origin}${link.pathname}?marketplace=HYPERLOCAL&pid=${row.productId}`;
   }

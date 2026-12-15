@@ -1,9 +1,15 @@
-export type Page = "ok" | "login" | "location" | "captcha";
+export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
 
 export function pageState(found: number): Page {
-  const text = (document.body?.textContent ?? "")
-    .slice(0, 50_000)
-    .toLowerCase();
+  // biome-ignore lint/performance/useDomNodeTextContent: hidden templates and inline scripts contain location prompts.
+  const text = (document.body?.innerText ?? "").slice(0, 50_000).toLowerCase();
+  if (
+    !found &&
+    /access denied|request blocked|403 forbidden|you have been blocked/.test(
+      text,
+    )
+  )
+    return "blocked";
   if (
     document.querySelector(
       'iframe[src*="captcha"], iframe[src*="challenge"], [id*="captcha" i], [class*="captcha" i]',
