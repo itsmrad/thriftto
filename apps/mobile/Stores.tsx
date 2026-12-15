@@ -8,7 +8,6 @@ import {
 } from "react";
 import {
   ActivityIndicator,
-  Image,
   Linking,
   Modal,
   ScrollView,
@@ -29,27 +28,26 @@ import {
   STORES,
 } from "./capture";
 import { captureScript, cartScript } from "./capture.bundle";
-import { cartNavigation, paise } from "./cart";
-import { price } from "./products";
+import { type CartItem, cartNavigation } from "./cart";
+import { ProductCard } from "./Picker";
 import {
   ATTENTION_TEXT,
   CONNECTED_KEY,
   type Job,
   type JobEvent,
-  type PackGroup,
   parseConnected,
   SETTLE_MS,
   STATUS_TEXT,
   type StoreResult,
   searchNavigation,
 } from "./search";
+import { productsByName } from "./shopping";
 import {
   Bar,
   Button,
   palette as c,
   design,
   Icon,
-  Reveal,
   Sheet,
   Skeleton,
   StoreMark,
@@ -110,6 +108,7 @@ export function useConnected() {
 }
 
 export type Visible = {
+  orderTitle?: string;
   provider: Provider;
   uri: string;
   mode: "connect" | "fix" | "buy" | "checkout";
@@ -145,7 +144,7 @@ export function StorePage({
             {page.mode === "buy"
               ? `Buy on ${name}`
               : page.mode === "checkout"
-                ? `Pay on ${name}`
+                ? (page.orderTitle ?? `Pay on ${name}`)
                 : name}
           </Text>
           {page.mode === "buy" || page.mode === "checkout" ? (
@@ -381,13 +380,6 @@ export function ConnectStores({
   );
 }
 
-function discount(item: ReviewItem) {
-  if (!item.mrpInr) return undefined;
-  const mrp = Number(item.mrpInr);
-  const off = Math.floor(((mrp - Number(item.priceInr)) / mrp) * 100);
-  return off > 0 ? off : undefined;
-}
-
 function chipState(
   connected: boolean,
   result: StoreResult | "loading" | undefined,
@@ -400,22 +392,25 @@ function chipState(
 }
 
 export function Results({
+  cart,
   reduced,
   connected,
   results,
-  groups,
+  items,
   fix,
   buy,
   add,
 }: {
   connected: readonly Provider[];
   results: Partial<Record<Provider, StoreResult | "loading">>;
-  groups: PackGroup[];
+  items: readonly ReviewItem[];
   fix: (provider: Provider, url: string) => void;
   buy: (item: ReviewItem) => void;
-  add: (item: ReviewItem) => void;
+  cart: readonly CartItem[];
+  add: (item: ReviewItem, quantity: number) => void;
   reduced: boolean;
 }) {
+  const products = productsByName(items, connected);
   const providers = [
     ...connected,
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
@@ -503,10 +498,15 @@ export function Results({
           {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>
       ))}
-      {groups.map((group) => (
-        <Reveal key={group.pack} reduced={reduced}>
-          <Comparison group={group} buy={buy} add={add} />
-        </Reveal>
+      {products.map((product) => (
+        <ProductCard
+          key={product.key}
+          product={product}
+          cart={cart}
+          buy={buy}
+          add={add}
+          reduced={reduced}
+        />
       ))}
       {searching ? (
         <View
@@ -527,7 +527,7 @@ export function Results({
           </View>
         </View>
       ) : (
-        !groups.length && (
+        !products.length && (
           <View style={s.empty}>
             <Icon name="search" size={30} color={c.mint} />
             <Text accessibilityRole="header" style={s.name}>
@@ -543,122 +543,6 @@ export function Results({
           </View>
         )
       )}
-    </View>
-  );
-}
-
-function Comparison({
-  group,
-  buy,
-  add,
-}: {
-  group: PackGroup;
-  buy: (item: ReviewItem) => void;
-  add: (item: ReviewItem) => void;
-}) {
-  const first = group.items[0];
-  if (!first) return null;
-  const sameProduct = group.items.every((item) => item.label === first.label);
-  const highest = group.items.reduce(
-    (max, item) => (item.available ? Math.max(max, paise(item.priceInr)) : max),
-    0,
-  );
-  const savings = highest - paise(first.priceInr);
-  return (
-    <View style={s.comparison}>
-      <View style={s.product}>
-        {sameProduct && first.imageUrl ? (
-          <Image
-            source={{ uri: first.imageUrl }}
-            style={s.image}
-            resizeMode="contain"
-            accessibilityIgnoresInvertColors
-          />
-        ) : (
-          <Icon name="bag" color={c.mint} size={34} />
-        )}
-        <View style={s.grow}>
-          <Text accessibilityRole="header" style={s.pack}>
-            {group.pack}
-          </Text>
-          <Text style={s.productName}>
-            {sameProduct ? first.label : "Compare this pack"}
-          </Text>
-        </View>
-      </View>
-      {group.items.map((item) => {
-        const best = group.best.has(item.id);
-        const off = discount(item);
-        const name = STORES[item.provider].name;
-        return (
-          <View key={item.id} style={[s.offer, best && s.best]}>
-            <View style={s.merchant}>
-              <StoreMark provider={item.provider} />
-              <View style={s.storeInfo}>
-                <Text style={s.name}>{name}</Text>
-                <Text style={s.note}>
-                  {item.available ? "In stock" : "Out of stock"}
-                </Text>
-              </View>
-              {best && (
-                <View style={s.badge}>
-                  <Icon name="check" size={15} color={c.ink} />
-                  <Text style={s.badgeLabel}>Cheapest</Text>
-                </View>
-              )}
-            </View>
-            {!sameProduct && (
-              <View style={s.merchant}>
-                {item.imageUrl && (
-                  <Image
-                    source={{ uri: item.imageUrl }}
-                    style={s.image}
-                    resizeMode="contain"
-                    accessibilityIgnoresInvertColors
-                  />
-                )}
-                <Text style={[s.name, s.grow]}>{item.label}</Text>
-              </View>
-            )}
-            <View style={s.prices}>
-              <Text style={[s.price, best && s.bestText]}>
-                {price(paise(item.priceInr))}
-              </Text>
-              {off && item.mrpInr && (
-                <>
-                  <Text style={s.mrp}>{price(paise(item.mrpInr))}</Text>
-                  <Text style={s.discount}>{off}% off</Text>
-                </>
-              )}
-            </View>
-            {best && savings > 0 && (
-              <Text style={s.saving}>
-                Save {price(savings)} vs the most expensive
-                {sameProduct ? "" : " in this pack size"}
-              </Text>
-            )}
-            <View style={s.actions}>
-              <Button
-                accessibilityLabel={`Add ${item.label} from ${name} to your thriftto cart`}
-                onPress={() => add(item)}
-                style={[s.add, best && s.primary]}
-              >
-                <Text style={[s.addLabel, best && s.primaryText]}>
-                  Add to cart
-                </Text>
-              </Button>
-              <Button
-                accessibilityLabel={`Buy ${item.label} on ${name}`}
-                onPress={() => buy(item)}
-                style={s.buy}
-              >
-                <Text style={s.action}>Buy on {name}</Text>
-                <Icon name="arrow" size={16} color={c.mint} />
-              </Button>
-            </View>
-          </View>
-        );
-      })}
     </View>
   );
 }
@@ -748,19 +632,6 @@ const s = StyleSheet.create({
   },
   product: { flexDirection: "row", alignItems: "center", padding: 10, gap: 16 },
   image: { width: 68, height: 68, borderRadius: 16, backgroundColor: c.raised },
-  pack: {
-    color: c.mint,
-    fontSize: 15,
-    fontWeight: "700",
-    letterSpacing: 0.4,
-    marginBottom: 4,
-  },
-  productName: {
-    color: c.ivory,
-    fontSize: 21,
-    letterSpacing: -0.5,
-    fontWeight: "700",
-  },
   offer: {
     padding: 16,
     gap: 10,
@@ -769,55 +640,5 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: "transparent",
   },
-  best: { borderColor: "#73B997", backgroundColor: c.tinted },
-  merchant: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 10,
-  },
-  storeInfo: { flexGrow: 1, flexBasis: 96 },
-  badge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: design.chip,
-    backgroundColor: c.mint,
-  },
-  badgeLabel: { color: c.ink, fontSize: 13, fontWeight: "700", flexShrink: 1 },
-  prices: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    flexWrap: "wrap",
-    gap: 10,
-  },
-  price: {
-    fontSize: 32,
-    fontWeight: "700",
-    letterSpacing: -1,
-    color: c.ivory,
-    fontVariant: ["tabular-nums"],
-  },
-  mrp: {
-    fontSize: 16,
-    color: c.muted,
-    textDecorationLine: "line-through",
-    fontVariant: ["tabular-nums"],
-  },
   bestText: { color: c.mint, fontWeight: "700" },
-  discount: { color: c.mint, fontWeight: "700", fontSize: 15 },
-  saving: {
-    fontSize: 15,
-    color: c.mint,
-    fontWeight: "500",
-    fontVariant: ["tabular-nums"],
-  },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
-  add: { paddingHorizontal: 14, flexGrow: 1, backgroundColor: c.tinted },
-  buy: { flexGrow: 1, gap: 6 },
-  primary: { backgroundColor: c.mint },
-  addLabel: { ...design.buttonText, color: c.mint },
-  primaryText: { color: c.ink },
 });

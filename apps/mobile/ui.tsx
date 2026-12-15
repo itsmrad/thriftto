@@ -115,6 +115,7 @@ export function Sheet({
   close,
   reduced,
   background,
+  footer,
 }: {
   children: ReactNode;
   title: string;
@@ -122,6 +123,7 @@ export function Sheet({
   close: () => void;
   reduced: boolean;
   background?: ReactNode;
+  footer?: ReactNode;
 }) {
   return (
     <Modal
@@ -164,6 +166,7 @@ export function Sheet({
             >
               {children}
             </ScrollView>
+            {footer}
           </View>
         </SafeAreaView>
         {background}
@@ -220,6 +223,7 @@ export function StoreMark({
 }
 
 const paths = {
+  plus: "M5 12h14M12 5v14",
   heart:
     "M12 21S2 15 2 8.5a5.5 5.5 0 0 1 10-3.2 5.5 5.5 0 0 1 10 3.2C22 15 12 21 12 21Z",
   search: "M17 17l4 4 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0",

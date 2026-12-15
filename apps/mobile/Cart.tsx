@@ -19,6 +19,7 @@ import {
 import { price } from "./products";
 import { HiddenPages, type Visible } from "./Stores";
 import { ATTENTION_TEXT, type Job } from "./search";
+import { nextOrder, type OrderSession } from "./shopping";
 import {
   Button,
   palette as c,
@@ -68,6 +69,8 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
 }
 
 export function CartSheet({
+  orders,
+  setOrders,
   cart,
   update,
   connected,
@@ -75,6 +78,8 @@ export function CartSheet({
   close,
   reduced,
 }: {
+  orders: OrderSession | undefined;
+  setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
   update: (change: (current: CartItem[]) => CartItem[]) => void;
   connected: readonly Provider[];
@@ -94,6 +99,13 @@ export function CartSheet({
     outcomes: Outcome[];
   }>();
   const [message, setMessage] = useState("");
+  const stores = sections(cart);
+  const active = orders?.providers[orders.index];
+  const following = orders && nextOrder(orders, cart);
+  const orderTitle =
+    orders && active
+      ? `Order ${orders.index + 1} of ${orders.providers.length}: ${STORES[active].name}`
+      : undefined;
   useEffect(() => () => run.current?.cancel(), []);
 
   function checkout(provider: Provider) {
@@ -128,7 +140,12 @@ export function CartSheet({
 
   function proceed(provider: Provider) {
     setReview(undefined);
-    open({ provider, uri: CHECKOUT_PAGES[provider].url, mode: "checkout" });
+    open({
+      provider,
+      uri: CHECKOUT_PAGES[provider].url,
+      mode: "checkout",
+      ...(orderTitle ? { orderTitle } : {}),
+    });
   }
 
   const blocked = review?.outcomes.find(
@@ -137,7 +154,11 @@ export function CartSheet({
 
   return (
     <Sheet
-      title={review ? `Before ${STORES[review.provider].name}` : "Your cart"}
+      title={
+        review
+          ? `Before ${STORES[review.provider].name}`
+          : (orderTitle ?? "Your cart")
+      }
       closeLabel="Close cart"
       close={() => {
         run.current?.cancel();
@@ -248,103 +269,168 @@ export function CartSheet({
           <Text style={s.note}>Add items from your search results.</Text>
         </View>
       )}
-      {sections(cart).map(({ provider, items, subtotalPaise }) => {
-        const name = STORES[provider].name;
-        return (
-          <View key={provider} style={s.card}>
-            <View style={s.storeRow}>
-              <StoreMark provider={provider} />
-              <Text accessibilityRole="header" style={s.store}>
-                {name}
-              </Text>
-            </View>
-            {items.map((item) => (
-              <View key={item.key} style={s.item}>
-                {item.imageUrl ? (
-                  <Image
-                    source={{ uri: item.imageUrl }}
-                    style={s.image}
-                    accessibilityIgnoresInvertColors
-                  />
-                ) : null}
-                <View style={s.grow}>
-                  <Text style={s.name}>{item.label}</Text>
-                  <Text style={s.note}>
-                    {item.pack} ·{" "}
-                    {price(Math.round(Number(item.priceInr) * 100))}
-                  </Text>
-                  {item.added > 0 && (
+      {!review && !running && stores.length > 1 && !orders && (
+        <Button
+          accessibilityLabel={`Review ${stores.length} orders one at a time`}
+          style={s.primary}
+          onPress={() => {
+            setMessage("");
+            setOrders({
+              providers: stores.map((store) => store.provider),
+              index: 0,
+            });
+          }}
+        >
+          <Text style={s.primaryLabel}>Review {stores.length} orders</Text>
+          <Icon name="arrow" color={c.ink} />
+        </Button>
+      )}
+      {orders && active && !review && (
+        <View style={s.card}>
+          <View style={s.storeRow}>
+            {orders.providers.map((provider, index) => (
+              <View
+                key={provider}
+                style={[s.progress, index <= orders.index && s.filled]}
+              />
+            ))}
+          </View>
+          <Text style={s.note}>
+            Check each store’s cart and complete payment yourself. thriftto
+            never places an order or pays.
+          </Text>
+          <Button
+            disabled={!!running}
+            accessibilityLabel="Return to all stores"
+            style={s.left}
+            onPress={() => {
+              setOrders(undefined);
+              setMessage("");
+            }}
+          >
+            <Text style={s.action}>Back to all stores</Text>
+          </Button>
+        </View>
+      )}
+      {stores
+        .filter((store) => !active || active === store.provider)
+        .map(({ provider, items, subtotalPaise }) => {
+          const name = STORES[provider].name;
+          return (
+            <View key={provider} style={s.card}>
+              <View style={s.storeRow}>
+                <StoreMark provider={provider} />
+                <Text accessibilityRole="header" style={s.store}>
+                  {name}
+                </Text>
+              </View>
+              {items.map((item) => (
+                <View key={item.key} style={s.item}>
+                  {item.imageUrl ? (
+                    <Image
+                      source={{ uri: item.imageUrl }}
+                      style={s.image}
+                      accessibilityIgnoresInvertColors
+                    />
+                  ) : null}
+                  <View style={s.grow}>
+                    <Text style={s.name}>{item.label}</Text>
                     <Text style={s.note}>
-                      {item.added} already in your {name} cart
-                      {item.quantity < item.added
-                        ? ". Remove the extra on the store."
-                        : ""}
+                      {item.pack} ·{" "}
+                      {price(Math.round(Number(item.priceInr) * 100))}
                     </Text>
-                  )}
-                  <View style={s.stepper}>
-                    <Button
-                      accessibilityLabel={`Remove one ${item.label}`}
-                      disabled={!!running}
-                      onPress={() =>
-                        update((current) =>
-                          setQuantity(current, item.key, item.quantity - 1),
-                        )
-                      }
-                      style={s.step}
-                    >
-                      <Text style={s.stepLabel}>−</Text>
-                    </Button>
-                    <Text
-                      accessibilityLabel={`Quantity ${item.quantity}`}
-                      style={s.quantity}
-                    >
-                      {item.quantity}
-                    </Text>
-                    <Button
-                      accessibilityLabel={`Add one ${item.label}`}
-                      disabled={!!running || item.quantity >= 10}
-                      onPress={() =>
-                        update((current) =>
-                          setQuantity(current, item.key, item.quantity + 1),
-                        )
-                      }
-                      style={s.step}
-                    >
-                      <Text style={s.stepLabel}>+</Text>
-                    </Button>
+                    {item.added > 0 && (
+                      <Text style={s.note}>
+                        {item.added} already in your {name} cart
+                        {item.quantity < item.added
+                          ? ". Remove the extra on the store."
+                          : ""}
+                      </Text>
+                    )}
+                    <View style={s.stepper}>
+                      <Button
+                        accessibilityLabel={`Remove one ${item.label}`}
+                        disabled={!!running}
+                        onPress={() => {
+                          if (
+                            orders &&
+                            item.quantity === 1 &&
+                            items.length === 1
+                          )
+                            setOrders(following);
+                          update((current) =>
+                            setQuantity(current, item.key, item.quantity - 1),
+                          );
+                        }}
+                        style={s.step}
+                      >
+                        <Text style={s.stepLabel}>−</Text>
+                      </Button>
+                      <Text
+                        accessibilityLabel={`Quantity ${item.quantity}`}
+                        style={s.quantity}
+                      >
+                        {item.quantity}
+                      </Text>
+                      <Button
+                        accessibilityLabel={`Add one ${item.label}`}
+                        disabled={!!running || item.quantity >= 10}
+                        onPress={() =>
+                          update((current) =>
+                            setQuantity(current, item.key, item.quantity + 1),
+                          )
+                        }
+                        style={s.step}
+                      >
+                        <Text style={s.stepLabel}>+</Text>
+                      </Button>
+                    </View>
                   </View>
                 </View>
+              ))}
+              <View style={s.total}>
+                <Text style={s.name}>Item subtotal</Text>
+                <Text style={s.subtotal}>{price(subtotalPaise)}</Text>
               </View>
-            ))}
-            <View style={s.total}>
-              <Text style={s.name}>Item subtotal</Text>
-              <Text style={s.subtotal}>{price(subtotalPaise)}</Text>
+              <Text style={s.note}>Delivery and fees shown at the store.</Text>
+              <Button
+                accessibilityLabel={`Checkout on ${name}`}
+                disabled={!!running}
+                onPress={() => checkout(provider)}
+                style={s.primary}
+              >
+                <Text style={s.primaryLabel}>Checkout on {name}</Text>
+              </Button>
+              <Button
+                accessibilityLabel={`Mark ${name} order done and clear it`}
+                disabled={!!running}
+                onPress={() => {
+                  update((current) => clearStore(current, provider));
+                  if (orders) {
+                    setMessage("");
+                    setOrders(following);
+                  }
+                }}
+                style={s.left}
+              >
+                <Text style={s.action}>
+                  {following
+                    ? "Mark done · Next store"
+                    : orders
+                      ? "Mark done · Finish"
+                      : "Mark done"}
+                </Text>
+              </Button>
             </View>
-            <Text style={s.note}>Delivery and fees shown at the store.</Text>
-            <Button
-              accessibilityLabel={`Checkout on ${name}`}
-              disabled={!!running}
-              onPress={() => checkout(provider)}
-              style={s.primary}
-            >
-              <Text style={s.primaryLabel}>Checkout on {name}</Text>
-            </Button>
-            <Button
-              accessibilityLabel={`Mark ${name} order done and clear it`}
-              disabled={!!running}
-              onPress={() => update((current) => clearStore(current, provider))}
-              style={s.left}
-            >
-              <Text style={s.action}>Mark done</Text>
-            </Button>
-          </View>
-        );
-      })}
+          );
+        })}
     </Sheet>
   );
 }
 
 const s = StyleSheet.create({
+  progress: { flex: 1, height: 5, borderRadius: 5, backgroundColor: c.border },
+  filled: { backgroundColor: c.mint },
   grow: { flex: 1 },
   note: { color: c.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
   warn: { color: c.warning, fontSize: 14, marginTop: 2 },

@@ -26,7 +26,6 @@ import {
   sendObservations,
   TOKEN_KEY,
 } from "./capture";
-import { addToCart } from "./cart";
 import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
@@ -43,12 +42,12 @@ import {
 } from "./Stores";
 import {
   deliver,
-  groupByPack,
   type Job,
   KEPT_KEY,
   type StoreResult,
   startSearch,
 } from "./search";
+import { addSelection, type OrderSession } from "./shopping";
 import {
   Button,
   palette as c,
@@ -294,6 +293,7 @@ function Compare() {
   const { connected, connect, disconnect } = useConnected();
   const { cart, update: updateCart } = useCart();
   const [cartOpen, setCartOpen] = useState(false);
+  const [orders, setOrders] = useState<OrderSession>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const reduced = useReducedMotion();
   const favorites = useFavorites();
@@ -468,16 +468,6 @@ function Compare() {
           </Text>
           <Icon name="arrow" color={c.ink} size={20} />
         </Button>
-        {cart.length > 0 && (
-          <Button
-            accessibilityLabel={`Cart, ${cartCount} items`}
-            onPress={() => setCartOpen(true)}
-            style={s.cart}
-          >
-            <Icon name="bag" color={c.mint} />
-            <Text style={s.action}>Cart · {cartCount}</Text>
-          </Button>
-        )}
         {debug && (
           <Button
             accessibilityLabel="Manual capture (debug)"
@@ -489,10 +479,11 @@ function Compare() {
         )}
         {showing && searched && (
           <Results
+            cart={cart}
             reduced={reduced}
             connected={connected}
             results={storeResults}
-            groups={groupByPack(found)}
+            items={found}
             fix={(provider, uri) => setPage({ provider, uri, mode: "fix" })}
             buy={(item) =>
               setPage({
@@ -501,10 +492,10 @@ function Compare() {
                 mode: "buy",
               })
             }
-            add={(item) => {
-              updateCart((current) => addToCart(current, item));
+            add={(item, quantity) => {
+              updateCart((current) => addSelection(current, item, quantity));
               AccessibilityInfo.announceForAccessibility(
-                `Added ${item.label} to your cart`,
+                `Added ${quantity} ${item.label} to your cart`,
               );
             }}
           />
@@ -566,8 +557,26 @@ function Compare() {
             ))}
           </View>
         )}
-        <SafeAreaView edges={["bottom"]} />
+        {!cart.length && <SafeAreaView edges={["bottom"]} />}
       </ScrollView>
+      {cart.length > 0 && (
+        <SafeAreaView edges={["bottom"]} style={s.cartBar}>
+          <Button
+            accessibilityLabel={`View cart, ${cartCount} items`}
+            onPress={() => {
+              Keyboard.dismiss();
+              setCartOpen(true);
+            }}
+            style={s.cart}
+          >
+            <Icon name="bag" color={c.ink} />
+            <Text style={s.pinLabel}>
+              View cart · {cartCount} {cartCount === 1 ? "item" : "items"}
+            </Text>
+            <Icon name="arrow" color={c.ink} />
+          </Button>
+        </SafeAreaView>
+      )}
       <HiddenPages
         jobs={jobs}
         report={(id, event) => run.current?.event(id, event)}
@@ -589,6 +598,8 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          orders={orders}
+          setOrders={setOrders}
           cart={cart}
           update={updateCart}
           connected={connected}
@@ -596,7 +607,10 @@ function Compare() {
             setCartOpen(false);
             setPage(next);
           }}
-          close={() => setCartOpen(false)}
+          close={() => {
+            setCartOpen(false);
+            setOrders(undefined);
+          }}
           reduced={reduced}
         />
       )}
@@ -703,7 +717,14 @@ const s = StyleSheet.create({
   submit: { borderRadius: design.action, backgroundColor: c.mint },
   label: { fontSize: 13, marginTop: 10, color: c.muted, alignSelf: "center" },
   ghost: { alignSelf: "center", marginTop: 4 },
-  cart: { gap: 8, marginTop: 10, backgroundColor: c.tinted },
+  cartBar: {
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
+  },
+  cart: { gap: 12, minHeight: 54, backgroundColor: c.mint },
   notice: {
     color: c.warning,
     fontSize: 16,
