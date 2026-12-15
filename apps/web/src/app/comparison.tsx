@@ -313,7 +313,7 @@ export default function Comparison({ demoTime }: { demoTime: number }) {
                     alt={group.label}
                     width={512}
                     height={512}
-                    unoptimized
+                    sizes="(max-width: 760px) 114px, 316px"
                     preload
                   />
                 </>
