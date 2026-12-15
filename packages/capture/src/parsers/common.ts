@@ -45,6 +45,7 @@ export type Candidate = {
   available: boolean;
   productId: string;
   confidence: Confidence;
+  searchOnly?: true;
   /** Required for the four quick-service providers. Omit otherwise. */
   quickService?: boolean;
   /** Image as rendered on the page. UI only. */
@@ -506,8 +507,39 @@ export function domPdp(doc: Document): DomPdp {
   return row;
 }
 
+export function searchIdentity(
+  provider: CaptureProvider,
+  label: string,
+  pack: string,
+) {
+  if (provider !== "blinkit" && provider !== "instamart") return;
+  if (/\p{Cs}/u.test(label)) return;
+  const normalized = [provider, label, pack]
+    .map((value) =>
+      value.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " "),
+    )
+    .join("\n");
+  let hash = 2166136261;
+  for (let i = 0; i < normalized.length; i++)
+    hash = Math.imul(hash ^ normalized.charCodeAt(i), 16777619);
+  const base =
+    provider === "blinkit"
+      ? "https://blinkit.com/s/?q="
+      : "https://www.swiggy.com/instamart/search?query=";
+  return {
+    productId: `search-${(hash >>> 0).toString(16).padStart(8, "0")}`,
+    productUrl: base + encodeURIComponent(label),
+    searchOnly: true as const,
+  };
+}
+
 export function candidate(draft: CandidateDraft): Candidate | undefined {
-  const id = productIdFromUrl(draft.provider, draft.productUrl);
+  const fallback = draft.productId?.startsWith("search-")
+    ? searchIdentity(draft.provider, draft.label, draft.pack)
+    : undefined;
+  if (fallback && fallback.productUrl !== draft.productUrl) return;
+  const id =
+    fallback?.productId ?? productIdFromUrl(draft.provider, draft.productUrl);
   if (!id || (draft.productId !== undefined && draft.productId !== id)) {
     return undefined;
   }
@@ -539,6 +571,7 @@ export function candidate(draft: CandidateDraft): Candidate | undefined {
     productId: id,
     confidence: draft.confidence,
     ...display(draft, price),
+    ...fallback,
   };
   if (requiresQuickService(draft.provider)) {
     if (typeof draft.quickService !== "boolean") return undefined;
@@ -565,12 +598,65 @@ function imageHref(value: unknown): string | undefined {
   return url.href;
 }
 
-/** shortcut: listing cards are read from rendered DOM by product links; unverified until real search pages are saved as fixtures. */
+function blinkitDomId(card: Element) {
+  for (const node of [
+    card,
+    ...card.querySelectorAll(
+      "[data-product-id],[data-productid],[data-pid],[data-prid],[data-test-id],[data-testid],[id]",
+    ),
+  ]) {
+    for (const attr of [
+      "data-product-id",
+      "data-productid",
+      "data-pid",
+      "data-prid",
+      "id",
+      "data-test-id",
+      "data-testid",
+    ]) {
+      const value = node.getAttribute(attr);
+      if (!value) continue;
+      if (
+        (attr.startsWith("data-p") || (node === card && attr === "id")) &&
+        /^[1-9]\d{0,11}$/.test(value)
+      )
+        return value;
+      const tagged =
+        /(?:^|[-_:])(?:product(?:[-_]?card)?|prid|pid|sku)[-_:]+([1-9]\d{0,11})(?:$|[-_:])/i.exec(
+          value,
+        );
+      if (tagged) return tagged[1];
+    }
+  }
+  const image = URL.parse(card.querySelector("img")?.getAttribute("src") ?? "");
+  if (
+    image?.protocol !== "https:" ||
+    !/(^|\.)(?:blinkit|grofers)\.com$/.test(image.hostname)
+  )
+    return;
+  return /\/(?:products?|prid|pid)\/(?:sliding_image\/)?([1-9]\d{0,11})(?:\/|[-_]|[a-z]?\.)/.exec(
+    image.pathname,
+  )?.[1];
+}
+
+export function blinkitSearchCard(doc: Document, url: URL, id: string) {
+  const matches: { element: Element; priceInr: string }[] = [];
+  domListing("blinkit", doc, url, undefined, (card, offer) => {
+    if (
+      offer.pack &&
+      offer.priceInr &&
+      searchIdentity("blinkit", offer.label, offer.pack)?.productId === id
+    )
+      matches.push({ element: card, priceInr: offer.priceInr });
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
 export function domListing(
   provider: CaptureProvider,
   doc: Document,
   url: URL,
   stats = { cardsSeen: 0, missingId: false },
+  matchCard?: (element: Element, offer: ParsedOffer) => void,
 ): ParsedOffer[] {
   const idOf = (a: Element) => {
     const href = URL.parse(a.getAttribute("href") ?? "", url)?.href;
@@ -591,7 +677,7 @@ export function domListing(
   const blinkit = provider === "blinkit" && /^\/s\/?$/.test(url.pathname);
   // Unverified on a hydrated Blinkit search: related cards in saved product HTML use nested button roles.
   const selector = blinkit
-    ? 'body a[href], [data-product-id], [data-productid], [role="button"][data-pf]'
+    ? 'body a[href], [data-product-id], [data-productid], [data-pid], [data-prid], [role="button"][data-pf], [data-testid*="product-card"], [data-test-id*="product-card"], [id^="product-card"]'
     : "body a[href]";
   const embedded = blinkit ? [...blinkitItems(doc)] : [];
   for (const a of [...doc.querySelectorAll(selector)].slice(0, 400)) {
@@ -640,9 +726,7 @@ export function domListing(
     if (!label) continue;
     const pack = packText(label) ?? packText(text);
     if (!link) {
-      const raw =
-        card.getAttribute("data-product-id") ??
-        card.getAttribute("data-productid");
+      const raw = blinkitDomId(card);
       const matches = new Set(
         embedded
           .filter(
@@ -654,12 +738,17 @@ export function domListing(
           .map((item) => item.product_id),
       );
       const id = raw ?? (matches.size === 1 ? String([...matches][0]) : "");
-      if (!/^[1-9]\d{0,11}$/.test(id)) {
-        stats.missingId = true;
-        continue;
+      if (id) {
+        link = { id, href: `https://blinkit.com/prn/item/prid/${id}` };
+      } else {
+        const fallback =
+          pack && !matches.size && searchIdentity(provider, label, pack);
+        if (!fallback) {
+          stats.missingId = true;
+          continue;
+        }
+        link = { id: fallback.productId, href: fallback.productUrl };
       }
-      if (seen.has(id)) continue;
-      link = { id, href: `https://blinkit.com/prn/item/prid/${id}` };
     }
     seen.add(link.id);
     const add = [...card.querySelectorAll("button, [role=button]")].some(
@@ -683,9 +772,20 @@ export function domListing(
     const src = img?.getAttribute("src");
     const image = src && imageHref(URL.parse(src, url)?.href);
     if (image) offer.imageUrl = image;
+    matchCard?.(card, offer);
     offers.push(offer);
   }
-  return offers;
+  return offers.filter((offer) => {
+    if (!offer.productId.startsWith("search-")) return true;
+    const unique =
+      offers.filter(
+        (other) =>
+          other.pack === offer.pack &&
+          other.label.toLowerCase() === offer.label.toLowerCase(),
+      ).length === 1;
+    if (!unique) stats.missingId = true;
+    return unique;
+  });
 }
 
 function longestLine(card: Element): string | undefined {
@@ -736,7 +836,9 @@ export function finishOffer(
   if (!offer.pack) return flag("packUnknown", "No pack size on the page");
   const row = candidate({
     provider,
-    productUrl,
+    productUrl: offer.productId.startsWith("search-")
+      ? offer.productUrl
+      : productUrl,
     label: offer.label,
     variant: offer.variant || offer.label,
     pack: offer.pack,

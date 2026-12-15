@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
 import { cartScript } from "../capture.bundle.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
@@ -371,6 +372,45 @@ function runCart(document: unknown, href: string, params: object) {
     });
   });
 }
+
+test("a Blinkit fallback survives the cart and taps only the exact search result", async () => {
+  const identity = searchIdentity("blinkit", "Sample Milk", "500 ml");
+  assert.ok(identity);
+  const item = review(identity.productId, {
+    ...identity,
+    provider: "blinkit",
+    label: "Sample Milk",
+    pack: "500 ml",
+    priceInr: "27",
+  });
+  const cart = addToCart([], item);
+  assert.equal(cart[0]?.searchOnly, true);
+  assert.deepEqual(parseCart(JSON.stringify(cart)), cart);
+  const card = (pack: string) =>
+    `<div role="button" data-pf=""><div>Sample Milk</div><div>${pack}</div><div>₹27</div><div><button>ADD</button></div></div>`;
+  const { document } = parseHTML(
+    `<html><body>${card("1 ltr")}${card("500 ml")}</body></html>`,
+  );
+  const buttons = [...document.querySelectorAll("button")];
+  Object.getPrototypeOf(
+    document.createElement("button"),
+  ).getBoundingClientRect = () => ({ width: 40, height: 20 });
+  const hits: number[] = [];
+  for (const [i, button] of buttons.entries()) {
+    button.addEventListener("click", () => {
+      hits.push(i);
+      const box = button.parentElement;
+      if (box) box.innerHTML = "<span>1</span><button>+</button>";
+    });
+  }
+  const result = await runCart(document, identity.productUrl, {
+    ...identity,
+    quantity: 1,
+    priceInr: "27",
+  });
+  assert.deepEqual(hits, [1]);
+  assert.equal(result.status, "added");
+});
 
 test("the bundled cart script taps the visible Add control and confirms each add", async () => {
   const clicks = { count: 0 };

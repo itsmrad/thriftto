@@ -19,6 +19,7 @@ import {
   unconfirmedQuickReason,
 } from "../capture.ts";
 import { indianPin } from "../location.ts";
+import { settleSearch } from "../search.ts";
 
 const now = new Date("2025-03-01T12:00:00.000Z");
 const urls: Record<Provider, string> = {
@@ -466,6 +467,40 @@ test("a blocked Blinkit page is not reported as an empty listing", async () => {
   const raw = String(await run.posted);
   assert.doesNotMatch(raw, /Access denied|private/);
   assert.equal(JSON.parse(raw).page, "blocked");
+});
+
+test("malformed search labels cannot break capture", () => {
+  assert.equal(
+    saved("blinkit", { searchOnly: true, label: "\ud800" }).items.length,
+    0,
+  );
+});
+
+test("synthetic search rows stay out of the feed and diagnostics count both identities", async () => {
+  const url = "https://blinkit.com/s/?q=milk";
+  const card = (attrs: string, label: string) =>
+    `<div role="button" data-pf="" ${attrs}><div>${label}</div><div>500 ml</div><div>₹27</div><button>ADD</button></div>`;
+  const data = String(
+    await runBundle(
+      card('data-pid="123"', "Real Milk") + card("", "Sample Milk"),
+      url,
+      1000,
+    ).posted,
+  );
+  const result = settleSearch(
+    { kind: "search", provider: "blinkit", id: "blinkit", url },
+    { type: "message", url, data },
+    now,
+  );
+  assert.ok(result?.status === "found");
+  assert.match(result.diagnostic ?? "", /1 real \/ 1 synthetic/);
+  assert.equal(result.items.length, 2);
+  assert.equal(result.items[1]?.searchOnly, true);
+  assert.doesNotMatch(
+    toJsonl(result.items, "560001") ?? "",
+    /Sample Milk|search-/,
+  );
+  assert.equal(toJsonl(result.items.slice(1), "560001"), undefined);
 });
 
 test("captured image and MRP must be https and not below the price", () => {

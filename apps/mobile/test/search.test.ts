@@ -189,6 +189,15 @@ test("Blinkit redirects stay on store hosts; diagnostics exclude queries, privat
   assert.equal(blocked.loads.length, 1);
 });
 
+test("JioMart opens one products search with the encoded query", () => {
+  const web = fakeWebViews(["jiomart"]);
+  assert.deepEqual(
+    web.loads.map((job) => job.url),
+    ["https://www.jiomart.com/products?q=toned%20milk"],
+  );
+  web.run.cancel();
+});
+
 test("no connected store means no page loads", () => {
   const web = fakeWebViews([]);
   assert.equal(web.loads.length, 0);
