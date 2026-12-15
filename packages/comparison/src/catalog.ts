@@ -8,10 +8,12 @@ import {
 } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
+import { isProductId } from "./product-id.js";
 import { milkCatalog } from "./samples.js";
-import { type Catalog, PROVIDERS } from "./types.js";
+import { type Catalog, type Observation, PROVIDERS } from "./types.js";
 
-const MAX_BYTES = 4 * 1024 * 1024;
+export const MAX_BYTES = 4 * 1024 * 1024;
+export const MAX_ROWS = 10_000;
 const text = z
   .string()
   .min(1)
@@ -21,12 +23,14 @@ const text = z
       value === value.trim() && !/[\p{Cc}\p{Bidi_Control}]/u.test(value),
   );
 
+const rows = z.array(z.unknown()).min(1).max(MAX_ROWS);
 const fileSchema = z.strictObject({
   authorizationRef: text,
-  observations: z.array(z.unknown()).min(1).max(10_000),
+  observations: rows,
+  productIds: rows.pipe(z.array(z.string().min(1).nullable())).optional(),
 });
 
-const observationSchema = z.strictObject({
+export const observationSchema = z.strictObject({
   pin: z.string().regex(/^[1-9][0-9]{5}$/),
   provider: z.enum(PROVIDERS),
   storeId: text,
@@ -73,15 +77,28 @@ function readFile(path: string): unknown {
   }
 }
 
-function parseCatalog(input: unknown): Catalog {
+export function observationKey(row: Observation) {
+  return JSON.stringify([
+    row.pin,
+    row.provider,
+    row.storeId,
+    row.sku,
+    row.observedAt,
+  ]);
+}
+
+export function parseCatalogFile(input: unknown) {
   const file = fileSchema.parse(input);
+  if (file.productIds && file.productIds.length !== file.observations.length) {
+    throw new Error();
+  }
+  const sources = new Map<string, string>();
   const products = new Map<string, string>();
   const seen = new Set<string>();
   const now = Date.now();
-  const observations = file.observations.map((raw) => {
+  const observations = file.observations.map((raw, index) => {
     const row = observationSchema.parse(raw);
-    const { pin, provider, storeId, sku, label, variant, pack, observedAt } =
-      row;
+    const { provider, sku, label, variant, pack, observedAt } = row;
     const date = new Date(observedAt);
     if (date.getTime() > now || date.toISOString() !== observedAt) {
       throw new Error();
@@ -89,12 +106,19 @@ function parseCatalog(input: unknown): Catalog {
     const product = JSON.stringify([label, variant, pack]);
     if (products.has(sku) && products.get(sku) !== product) throw new Error();
     products.set(sku, product);
-    const key = JSON.stringify([pin, provider, storeId, sku, observedAt]);
+    const id = file.productIds?.[index];
+    if (id) {
+      if (!isProductId(provider, id)) throw new Error();
+      const source = JSON.stringify([provider, id]);
+      if (sources.has(source) && sources.get(source) !== sku) throw new Error();
+      sources.set(source, sku);
+    }
+    const key = observationKey(row);
     if (seen.has(key)) throw new Error();
     seen.add(key);
     return row;
   });
-  return { mode: "catalog", observations };
+  return { ...file, observations };
 }
 
 export function loadCatalog(env: NodeJS.ProcessEnv): Catalog | undefined {
@@ -103,7 +127,8 @@ export function loadCatalog(env: NodeJS.ProcessEnv): Catalog | undefined {
   if (demo === "1" && path === undefined) return milkCatalog();
   if (demo === undefined && path) {
     try {
-      return parseCatalog(readFile(path));
+      const { observations } = parseCatalogFile(readFile(path));
+      return { mode: "catalog", observations };
     } catch {
       throw new Error("Invalid catalog configuration");
     }

@@ -97,6 +97,46 @@ Without either setting, searches report that data is unavailable. Conflicting
 settings or an invalid catalog prevent startup; there is no demo fallback.
 Restart the server to load a new snapshot.
 
+### Import an authorized provider feed
+
+Use only observations you have permission to process, retain and display.
+Keep the feed and catalog outside the repository. From the repository root:
+
+```sh
+corepack pnpm catalog:import --input /absolute/path/feed.jsonl \
+  --output /absolute/path/catalog.json --authorization-ref example-permission-record
+```
+
+Use `--input -` to read from stdin instead. Use regular files without
+symlinks and an absolute, canonical output path in an existing directory
+only trusted operators can write to. Supply one UTF-8 JSON object per line
+with exactly these fields:
+
+- `provider`: `blinkit`, `zepto`, `instamart`, `amazon-now` or
+  `flipkart-minutes`; `productUrl`: the matching provider’s HTTPS product URL.
+  See [supported URL patterns](packages/comparison/src/product-id.ts).
+- `pin`, `storeId`, `sku`, `label`, `variant`, `pack`: use a global SKU
+  curated by the operator for one exact product, variant and pack across stores.
+- `priceInr`: a positive decimal string such as `"29.50"` (at most two
+  fractional digits, no rounding); `available`: `true` or `false`;
+  `observedAt`: UTC with milliseconds, e.g. `2025-03-01T12:00:00.000Z`.
+
+URLs are parsed locally for product identity, never fetched or copied to
+the catalog. They do not prove permission, channel, PIN coverage, price or stock.
+Never supply credentials. Reusing an output catalog keeps history, skips
+identical observations and rejects conflicts instead of overwriting them.
+Both input and merged output are limited to 4 MiB and 10,000 observations.
+The importer writes a `productIds` array aligned with `observations` to
+check product-to-SKU mappings across imports. Legacy rows may have `null`
+IDs. Search validates this metadata but does not return it. Restart the API
+or MCP server with `THRIFTTO_CATALOG_PATH` pointing to the output.
+
+Use the same non-secret authorization reference on subsequent imports.
+The importer writes `<output>.lock` before atomically replacing the catalog.
+If interrupted, confirm no writer is running before moving a stale lock
+aside securely. It may contain private catalog data. Retry the import;
+never publish the lock as a catalog.
+
 ### Authorized catalog
 
 Example schema with fictional values (the timestamp is deliberately stale):
