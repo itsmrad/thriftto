@@ -1,7 +1,9 @@
+import { interruption } from "./address-search";
+
 function visible(element: HTMLElement) {
   if (
     element.closest(
-      "[hidden],[aria-hidden=true],[aria-disabled=true],[disabled]",
+      "[hidden],[aria-hidden=true],[aria-disabled=true],[disabled],[role=dialog],[aria-modal=true],[data-testid*='address' i]:not(input),[data-testid*='location' i]:not(input)",
     )
   )
     return false;
@@ -40,7 +42,7 @@ export function nowSearch(query: string) {
     if (submitted) return true;
     const fields = [
       ...document.querySelectorAll<HTMLInputElement>(
-        'input[data-testid="search-input"][role="searchbox"]',
+        'input[data-testid="search-input"],input[role="searchbox"]:not([data-testid*="address" i]):not([data-testid*="location" i])',
       ),
     ].filter(visible);
     const field = fields[0];
@@ -71,7 +73,8 @@ export function nowSearch(query: string) {
         location.href !== href ||
         document !== original ||
         !visible(field) ||
-        needsNowLocation()
+        needsNowLocation() ||
+        interruption()
       )
         return false;
       setter.call(field, query);

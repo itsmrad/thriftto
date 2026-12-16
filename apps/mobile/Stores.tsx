@@ -31,14 +31,17 @@ import { PROVIDERS, type Provider, STORES } from "./capture";
 import { captureScript, cartScript } from "./capture.bundle";
 
 import {
+  ADDRESS_PAGES,
   ATTENTION_TEXT,
   CONNECTED_KEY,
   type Job,
   type JobEvent,
+  minutesFallback,
   parseConnected,
   SETTLE_MS,
   STATUS_TEXT,
   type StoreResult,
+  startSearch,
 } from "./search";
 
 import {
@@ -113,8 +116,21 @@ export type Visible = {
   orderTitle?: string;
   provider: Provider;
   uri: string;
-  mode: "connect" | "fix" | "buy" | "checkout";
+  mode: "connect" | "address" | "fix" | "buy" | "checkout";
 };
+
+function addressHint(
+  provider: Provider,
+  result: StoreResult | "loading" | undefined,
+) {
+  if (
+    ADDRESS_PAGES[provider] &&
+    typeof result === "object" &&
+    result.status === "attention" &&
+    result.reason === "location"
+  )
+    return `Set your delivery address on ${STORES[provider].name}`;
+}
 
 export function StorePage({
   reconcile,
@@ -131,7 +147,34 @@ export function StorePage({
 }) {
   const [uri, setUri] = useState(page.uri);
   const [loaded, setLoaded] = useState(false);
+  const [jobs, setJobs] = useState<readonly Job[]>([]);
+  const [notice, setNotice] = useState("");
+  const verification = useRef<ReturnType<typeof startSearch> | undefined>(
+    undefined,
+  );
+  useEffect(() => () => verification.current?.cancel(), []);
   const name = STORES[page.provider].name;
+  function finish() {
+    if (page.mode !== "address") return done();
+    if (verification.current || !loaded) return;
+    setNotice("Checking for prices…");
+    verification.current = startSearch({
+      query: "milk",
+      connected: [page.provider],
+      mount: setJobs,
+      update: (provider, outcome) => {
+        if (outcome.status !== "found")
+          setNotice(
+            addressHint(provider, outcome) ??
+              "Couldn’t verify prices. Check the store and try again.",
+          );
+      },
+      done: (items) => {
+        verification.current = undefined;
+        if (items.length) done();
+      },
+    });
+  }
   return (
     <Modal
       animationType={reduced ? "none" : "slide"}
@@ -156,7 +199,8 @@ export function StorePage({
           ) : (
             <Button
               accessibilityLabel={`Done with ${name}`}
-              onPress={done}
+              disabled={page.mode === "address" && (!loaded || !!jobs.length)}
+              onPress={finish}
               style={s.done}
             >
               <Text style={s.doneLabel}>Done</Text>
@@ -166,14 +210,24 @@ export function StorePage({
         <View style={s.instructions}>
           {page.mode !== "buy" && (
             <Text style={s.note}>
-              {page.mode === "connect"
-                ? `Sign in and set your delivery location on ${name}, then tap Done.`
-                : page.mode === "checkout"
-                  ? `Check your ${name} cart, choose payment and pay on ${name}. thriftto doesn’t see this page.`
-                  : `Fix what ${name} is asking for, then tap Done and try again.`}
+              {page.mode === "address"
+                ? `Choose your delivery address on ${name}. thriftto never reads or saves it. Tap Done to check prices with a milk search.`
+                : page.mode === "connect" && ADDRESS_PAGES[page.provider]
+                  ? `Sign in on ${name}, then tap Done to choose your delivery address.`
+                  : page.mode === "connect"
+                    ? `Sign in and set your delivery location on ${name}, then tap Done.`
+                    : page.mode === "checkout"
+                      ? `Check your ${name} cart, choose payment and pay on ${name}. thriftto doesn’t see this page.`
+                      : `Fix what ${name} is asking for, then tap Done and try again.`}
+            </Text>
+          )}
+          {!!notice && (
+            <Text accessibilityLiveRegion="polite" style={s.note}>
+              {notice}
             </Text>
           )}
         </View>
+        <HiddenPages jobs={jobs} report={verification.current?.event} />
         <View style={s.grow}>
           {createElement(Web, {
             ...shared,
@@ -224,12 +278,34 @@ function jobIdentity(job: Job) {
 
 type Report = (id: string, event: JobEvent) => void;
 function HiddenPage({ job, report }: { job: Job; report: Report }) {
+  const [active, setActive] = useState(job);
+  return (
+    <JobPage
+      key={jobIdentity(active)}
+      job={active}
+      report={report}
+      fallback={setActive}
+    />
+  );
+}
+function JobPage({
+  job,
+  report,
+  fallback,
+}: {
+  job: Job;
+  report: Report;
+  fallback: (job: Job) => void;
+}) {
   const web = useRef<WebView>(null);
   const [channel] = useState(() =>
     bridge(
       jobIdentity(job),
       job.url,
       job.kind === "cart" ? job.productId : undefined,
+      job.kind === "search" && job.provider === "amazon-now"
+        ? job.storefrontQuery
+        : undefined,
     ),
   );
   const started = useRef<string | undefined>(undefined);
@@ -237,9 +313,9 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     channel.invalidate();
     const location =
       job.kind === "search" &&
-      job.provider === "flipkart-minutes" &&
       !!url &&
-      minutesLocationGate(url);
+      ((job.provider === "flipkart-minutes" && minutesLocationGate(url)) ||
+        (url !== job.url && url === ADDRESS_PAGES[job.provider]));
     report(job.id, {
       type: "error",
       reason: location ? "location" : "navigation",
@@ -247,7 +323,16 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     });
   }
   useEffect(() => () => channel.invalidate(), [channel]);
-  if (!canInspect(job.url)) return null;
+  if (
+    !(
+      canInspect(job.url) ||
+      (job.kind === "search" &&
+        job.provider === "amazon-now" &&
+        job.storefrontQuery &&
+        job.url === ADDRESS_PAGES["amazon-now"])
+    )
+  )
+    return null;
   return createElement(Web, {
     ...shared,
     ref: web,
@@ -285,7 +370,7 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
       const code =
         job.kind === "cart"
           ? `window.__thrifttoCart=${JSON.stringify(job)};${cartScript}`
-          : `window.__thrifttoSettle=${SETTLE_MS};window.__thrifttoQuery=${JSON.stringify(job.storefrontQuery)};${captureScript}`;
+          : `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
       web.current?.injectJavaScript(channel.script(code));
     },
     onMessage: ({ nativeEvent }) => {
@@ -297,6 +382,14 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
         return;
       channel.invalidate();
+      if (
+        job.kind === "search" &&
+        job.provider === "flipkart-minutes" &&
+        nativeEvent.url === job.url
+      ) {
+        const url = minutesFallback(job.url, nativeEvent.statusCode);
+        if (url) return fallback({ ...job, url });
+      }
       report(job.id, {
         type: "error",
         url: job.url,
@@ -363,9 +456,9 @@ export function ConnectStores({
     >
       <Text style={s.intro}>
         Sign in once on each store. When you search, thriftto opens each
-        connected store’s search page once on this device, in the background,
-        and reads the prices shown. Your store sign-ins stay in this app’s
-        browser on this device; thriftto never reads them.
+        connected store’s search page on this device, in the background, and
+        reads the prices shown. Your store sign-ins stay in this app’s browser
+        on this device; thriftto never reads them.
       </Text>
       {PROVIDERS.map((provider) => {
         const on = connected.includes(provider);
@@ -380,15 +473,14 @@ export function ConnectStores({
           typeof result === "object" && (attention || debug)
             ? result.diagnostic
             : undefined;
-        const state = attention
-          ? attention.status === "attention" &&
-            attention.reason === "location" &&
-            provider === "flipkart-minutes"
-            ? "Open Flipkart Minutes and choose your delivery location once"
-            : STATUS_TEXT.attention
-          : on
-            ? "Connected"
-            : "Not connected";
+        const address = addressHint(provider, result);
+        const state =
+          address ??
+          (attention
+            ? STATUS_TEXT.attention
+            : on
+              ? "Connected"
+              : "Not connected");
         return (
           <View key={provider} style={s.row}>
             <Button
@@ -396,8 +488,12 @@ export function ConnectStores({
               onPress={() =>
                 open({
                   provider,
-                  uri: attention ? attention.url : STORES[provider].start,
-                  mode: attention ? "fix" : "connect",
+                  uri: address
+                    ? (ADDRESS_PAGES[provider] ?? STORES[provider].start)
+                    : attention
+                      ? attention.url
+                      : STORES[provider].start,
+                  mode: address ? "address" : attention ? "fix" : "connect",
                 })
               }
               style={s.rowMain}
@@ -459,7 +555,7 @@ export function Results({
   reduced: boolean;
   connected: readonly Provider[];
   results: Partial<Record<Provider, StoreResult | "loading">>;
-  fix: (provider: Provider, url: string) => void;
+  fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
   hasProducts: boolean;
 }) {
   const providers = [
@@ -472,16 +568,16 @@ export function Results({
   const issues = connected.flatMap((provider) => {
     const result = results[provider];
     if (typeof result !== "object" || !("url" in result)) return [];
+    const address = addressHint(provider, result);
     return [
       {
         provider,
-        url: result.url,
+        address,
+        url: address ? (ADDRESS_PAGES[provider] ?? result.url) : result.url,
         diagnostic: result.diagnostic,
         hint:
           result.status === "attention"
-            ? provider === "flipkart-minutes" && result.reason === "location"
-              ? "Open Flipkart Minutes and choose your delivery location once"
-              : ATTENTION_TEXT[result.reason]
+            ? (address ?? ATTENTION_TEXT[result.reason])
             : STATUS_TEXT.timed_out,
       },
     ];
@@ -501,7 +597,7 @@ export function Results({
           const on = connected.includes(provider);
           const result = on ? results[provider] : undefined;
           const issue = issues.find((entry) => entry.provider === provider);
-          const state = chipState(on, result);
+          const state = issue?.address ?? chipState(on, result);
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -525,9 +621,14 @@ export function Results({
           return issue ? (
             <Button
               key={provider}
-              accessibilityLabel={`${name}: ${state}. ${issue.hint}. Open ${name} to fix`}
+              accessibilityLabel={
+                issue.address ??
+                `${name}: ${state}. ${issue.hint}. Open ${name} to fix`
+              }
               style={[s.chip, s.issue]}
-              onPress={() => fix(provider, issue.url)}
+              onPress={() =>
+                fix(provider, issue.url, issue.address ? "address" : "fix")
+              }
             >
               {content}
             </Button>

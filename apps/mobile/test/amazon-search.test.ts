@@ -23,6 +23,7 @@ function storefront(
     covered?: boolean;
     reroute?: boolean;
     noSubmit?: boolean;
+    sheet?: "before" | "after";
   } = {},
 ) {
   const { document, window: dom } = parseHTML(`<html><body>
@@ -44,12 +45,22 @@ function storefront(
   document.querySelector("#other")?.addEventListener("click", () => {
     throw Error("wrong control");
   });
-  const location = { href: target.url, pathname: "/tez/browse" };
+  const location = { href: target.url, pathname: "/tez/browse/home" };
+  const sheet = `<div role="dialog" data-testid="address-bottom-sheet"><button>REDACTED</button></div>`;
+  if (options.sheet === "before")
+    document.body.insertAdjacentHTML("beforeend", sheet);
+  Object.defineProperty(document.body, "innerText", {
+    get() {
+      throw new Error("must not read the whole page");
+    },
+  });
   button.addEventListener("click", () => {
     clicks.push("submit");
     assert.equal(field.value, "milk");
     if (options.reroute) location.href = "https://www.amazon.in/cart";
     document.body.innerHTML = parseHTML(results).document.body.innerHTML;
+    if (options.sheet === "after")
+      document.body.insertAdjacentHTML("beforeend", sheet);
   });
   if (options.noSubmit) button.remove();
   const front: Element[] = [];
@@ -75,7 +86,7 @@ function storefront(
     value: (x: number) =>
       options.covered ? null : front[Math.floor(x / 100) - 1],
   });
-  const channel = bridge("test", target.url);
+  const channel = bridge("test", target.url, undefined, target.storefrontQuery);
   assert.ok(channel.commit(target.url));
   let ms = 0;
   const replies: string[] = [];
@@ -100,9 +111,7 @@ function storefront(
       }),
   };
   runInNewContext(
-    channel.script(
-      `window.__thrifttoSettle=8000;window.__thrifttoQuery="milk";${captureScript}`,
-    ),
+    channel.script(`window.__thrifttoSettle=8000;${captureScript}`),
     context,
   );
   while (timers.length && ms <= 8000) timers.shift()?.();
@@ -141,4 +150,18 @@ test("Now stops at a location gate, a covered control or navigation away", () =>
   assert.deepEqual(storefront({ covered: true }).clicks, []);
   assert.deepEqual(storefront({ noSubmit: true }).clicks, ["open", "input"]);
   assert.equal(storefront({ reroute: true }).replies.length, 0);
+});
+
+test("Now never interacts with an address sheet before or after submission", () => {
+  for (const sheet of ["before", "after"] as const) {
+    const { clicks, result, replies } = storefront({ sheet });
+    assert.deepEqual(
+      clicks,
+      sheet === "before" ? [] : ["open", "input", "submit"],
+    );
+    assert.ok(
+      result && result.status === "attention" && result.reason === "location",
+    );
+    assert.ok(!replies.join("").includes("REDACTED"));
+  }
 });

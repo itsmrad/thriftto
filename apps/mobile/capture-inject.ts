@@ -1,6 +1,7 @@
 import type { PageRead } from "@thriftto/capture";
+import { interruption, minutesListing } from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
-import { searchDestinations } from "./bridge";
+import { NOW_HOME, searchDestinations } from "./bridge";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
 import { readerFor } from "./store-parser";
@@ -18,7 +19,9 @@ const started = Date.now();
 const href = location.href;
 const initialDocument = document;
 const destinations = searchDestinations(href);
-const nowStore = new URL(href).pathname === "/tez/browse";
+const nowStore = href === NOW_HOME;
+const minutes =
+  /^https:\/\/www\.flipkart\.com\/(?:search|hyperlocal\/pr)\/?\?/.test(href);
 const submit =
   nowStore && typeof view.__thrifttoQuery === "string" && wait
     ? nowSearch(view.__thrifttoQuery)
@@ -33,7 +36,7 @@ function poll() {
   const url = new URL(href);
   if (nowStore) {
     const elapsed = Date.now() - started;
-    const gate = needsNowLocation() ? "location" : pageState(0);
+    const gate = interruption() ?? (needsNowLocation() ? "location" : "ok");
     if (gate !== "ok" || !submit || elapsed >= wait) {
       view.ReactNativeWebView?.postMessage(
         JSON.stringify({
@@ -57,14 +60,21 @@ function poll() {
   const read = readerFor(url);
   if (!read) return;
   let report: PageRead | undefined;
+  const state =
+    minutes || nowStore || url.pathname === "/tez/browse"
+      ? (interruption() ?? "ok")
+      : undefined;
   try {
-    report = read(initialDocument, url);
+    if (!state || state === "ok")
+      report = minutes
+        ? minutesListing(initialDocument.body, url)
+        : read(initialDocument, url);
   } catch {
     report = undefined;
   }
   if (!current()) return;
   const rows = report?.candidates ?? [];
-  const page = pageState(rows.length);
+  const page = state ?? pageState(rows.length);
   if (!current()) return;
   const elapsed = Date.now() - started;
   const blinkit =
@@ -97,4 +107,4 @@ function poll() {
   );
 }
 
-if (capturePath(href)) poll();
+if (submit || capturePath(href)) poll();

@@ -1038,6 +1038,12 @@ const SEARCH_ROUTES: Record<CaptureProvider, readonly [string, string]> = {
 export function sensitivePath(href: string): boolean {
   const url = URL.parse(href);
   if (!url || url.pathname.includes("%") || /[%/!]/.test(url.hash)) return true;
+  if (
+    /^\/(?:tez\/browse\/home|flipkart-minutes-store|hyperlocal-preview-page)(?:\/|$)/i.test(
+      url.pathname,
+    )
+  )
+    return true;
   return /(?:^|[/#])(?:(?:cart|viewcart|basket|pay|orders?|wallet|buy|location)(?:$|[^\w])|checkout|payment|address)/i.test(
     url.pathname + url.hash,
   );
@@ -1053,7 +1059,9 @@ export function capturePath(href: string): boolean {
       href,
     );
   const [path, query] = SEARCH_ROUTES[provider];
-  if (url.pathname.replace(/\/$/, "") !== path)
+  const minutesFallback =
+    provider === "flipkart-minutes" && url.pathname === "/hyperlocal/pr";
+  if (!minutesFallback && url.pathname.replace(/\/$/, "") !== path)
     return !!productIdFromUrl(provider, href);
   const terms = url.searchParams.getAll(query);
   if (terms.length !== 1 || !terms[0]?.trim()) return false;
@@ -1071,7 +1079,10 @@ export function capturePath(href: string): boolean {
     );
   if (provider === "flipkart-minutes")
     return (
-      url.searchParams.size === 2 &&
+      (minutesFallback
+        ? url.searchParams.size === 3 &&
+          url.searchParams.get("sid") === "search.flipkart.com"
+        : url.searchParams.size === 2) &&
       url.searchParams.get("marketplace") === "HYPERLOCAL"
     );
   return url.searchParams.size === 1;

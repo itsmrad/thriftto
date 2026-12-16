@@ -1,6 +1,7 @@
 import { navigationDecision } from "./capture.ts";
 import { capturePath } from "./paths.ts";
 export const canInspect = capturePath;
+export const NOW_HOME = "https://www.amazon.in/tez/browse/home";
 export function visibleDecision(href: string, top?: boolean) {
   const decision = navigationDecision(href, true);
   return top === false && decision === "external" ? "block" : decision;
@@ -45,7 +46,17 @@ export function minutesLocationGate(href: string) {
   );
 }
 
-export function bridge(operation: string, href: string, product?: string) {
+export function bridge(
+  operation: string,
+  href: string,
+  product?: string,
+  nowQuery?: string,
+) {
+  const nowSearch =
+    !product &&
+    href === NOW_HOME &&
+    !!nowQuery?.trim() &&
+    nowQuery.length <= 80;
   const destinations = product ? [href] : searchDestinations(href);
   let committed: string | undefined;
   let closed = false;
@@ -61,7 +72,7 @@ export function bridge(operation: string, href: string, product?: string) {
         closed ||
         (committed && !canonicalCommit) ||
         !destinations.includes(url) ||
-        !canInspect(url)
+        !(canInspect(url) || nowSearch)
       ) {
         closed = true;
         return false;
@@ -80,7 +91,7 @@ export function bridge(operation: string, href: string, product?: string) {
         const documentAtStart=document;
         const send=window.ReactNativeWebView.postMessage.bind(window.ReactNativeWebView);
         const context=${payload};
-        ((window)=>{${code}
+        ((window)=>{${nowSearch ? `window.__thrifttoQuery=${JSON.stringify(nowQuery)};` : ""}${code}
         })({ReactNativeWebView:{postMessage(data){
           if(allowed.includes(location.href)&&document===documentAtStart)send(JSON.stringify({...context,data}));
         }}});

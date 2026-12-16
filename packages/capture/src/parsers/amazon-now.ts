@@ -328,7 +328,11 @@ function fromBlock(
 
 function nowResults(doc: Document, url: URL): PageRead {
   const report: PageRead = { candidates: [], flags: [], cardsSeen: 0 };
-  if (!capturePath(url.href)) return report;
+  if (
+    url.href !== "https://www.amazon.in/tez/browse/home" &&
+    !capturePath(url.href)
+  )
+    return report;
   // Result selectors are provisional until a location-confirmed storefront fixture is available.
   const cards = doc.querySelectorAll(
     '[data-testid="search-results"] [data-asin], [data-testid="search-result-card"][data-asin]',
@@ -338,7 +342,10 @@ function nowResults(doc: Document, url: URL): PageRead {
   for (const card of cards) {
     if (report.candidates.length >= 40) break;
     if (
-      card.closest("[hidden],[aria-hidden=true]") ||
+      card.closest(
+        "[hidden],[aria-hidden=true],[role=dialog],[aria-modal=true],header,nav,footer,[data-testid*='address' i]",
+      ) ||
+      card.querySelector("[data-testid*='address' i],form,[role=dialog]") ||
       /\bsponsored\b/i.test(card.textContent ?? "")
     )
       continue;
@@ -408,7 +415,8 @@ function nowResults(doc: Document, url: URL): PageRead {
 }
 
 export function readAmazonNow(doc: Document, url: URL): PageRead {
-  if (url.pathname === "/tez/browse") return nowResults(doc, url);
+  if (url.pathname === "/tez/browse" || url.pathname === "/tez/browse/home")
+    return nowResults(doc, url);
   const quick = pageShows(doc);
   const report = readStore("amazon-now", doc, url, embeddedAmazon, quick);
   if (report.candidates.length || hostProvider(url) !== "amazon-now") {

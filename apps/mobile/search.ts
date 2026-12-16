@@ -1,15 +1,28 @@
+import { NOW_HOME } from "./bridge.ts";
 import {
   acceptCapture,
   PROVIDERS,
   type Provider,
   pageProvider,
   type ReviewItem,
-  STORES,
   toJsonl,
   type UploadResult,
   unsentObservations,
 } from "./capture.ts";
 import { sensitivePath } from "./paths.ts";
+
+export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
+  "amazon-now": NOW_HOME,
+  "flipkart-minutes":
+    "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
+};
+
+export function minutesFallback(href: string, status: number) {
+  if (status !== 404) return;
+  const query = URL.parse(href)?.searchParams.get("q");
+  if (!query || href !== searchUrl("flipkart-minutes", query)) return;
+  return `https://www.flipkart.com/hyperlocal/pr?q=${encodeURIComponent(query)}&marketplace=HYPERLOCAL&sid=search.flipkart.com`;
+}
 
 /**
  * Public route patterns. Only automatic providers are offered for connected search.
@@ -44,9 +57,8 @@ export const SEARCH_PAGES: Record<
     verified: false,
   },
   "amazon-now": {
-    url: () => STORES["amazon-now"].start,
-    source:
-      "Amazon Now storefront uses a visible in-page product search rather than a query URL.",
+    url: () => NOW_HOME,
+    source: "Amazon Now storefront search control; no query URL.",
     verified: false,
   },
   "flipkart-minutes": {
@@ -268,7 +280,17 @@ export function settleSearch(
       url: job.url,
       diagnostic: describe(event.reason ?? "error", 0, "not parsed"),
     };
-  if (!searchNavigation(job.provider, event.url)) return undefined;
+  if (
+    !(
+      job.kind === "search" &&
+      job.provider === "amazon-now" &&
+      job.storefrontQuery &&
+      event.url === NOW_HOME &&
+      job.url === NOW_HOME
+    ) &&
+    !searchNavigation(job.provider, event.url)
+  )
+    return undefined;
   const result = acceptCapture(event.data, job.provider, now);
   if ("error" in result) return undefined;
   const count = result.diagnostic?.cards ?? result.items.length;

@@ -38,6 +38,7 @@ import {
 } from "./Stores";
 import { PinConfirmation, SwitchPin } from "./SwitchPin";
 import {
+  ADDRESS_PAGES,
   type Job,
   PRODUCTION_PARALLEL,
   type StoreResult,
@@ -420,6 +421,13 @@ function Compare() {
     setOrders(undefined);
   }
   function finishPage() {
+    if (page?.mode === "connect" || page?.mode === "fix") {
+      const uri = ADDRESS_PAGES[page.provider];
+      if (uri) {
+        setPage({ provider: page.provider, uri, mode: "address" });
+        return;
+      }
+    }
     if (page && page.mode !== "buy") {
       if (!connected.includes(page.provider)) connect(page.provider);
       setStoreResults((all) => {
@@ -576,7 +584,10 @@ function Compare() {
                 connected={connected}
                 results={storeResults}
                 hasProducts={products.length > 0}
-                fix={(provider, uri) => setPage({ provider, uri, mode: "fix" })}
+                fix={(provider, uri, mode) => {
+                  cancel();
+                  setPage({ provider, uri, mode });
+                }}
               />
             )}
             {showing && searched && matches.canAsk && (
@@ -691,6 +702,7 @@ function Compare() {
           connected={connected}
           results={storeResults}
           open={(next) => {
+            cancel();
             setStoresOpen(false);
             setPage(next);
           }}
@@ -772,7 +784,7 @@ function Compare() {
                 }
               : undefined
           }
-          key={`${page.provider}:${page.uri}`}
+          key={`${page.provider}:${page.mode}:${page.uri}`}
           page={page}
           done={finishPage}
           close={() => {

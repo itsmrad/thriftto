@@ -88,10 +88,7 @@ test("each store encodes its search query in a link or exclusively in the Now se
     assert.equal(SEARCH_PAGES[provider].verified, false);
     assert.ok(SEARCH_PAGES[provider].source.length > 10);
     if (provider === "amazon-now") {
-      assert.equal(
-        url.href,
-        "https://www.amazon.in/tez/browse?qcbrand=qqfsWw9RkO",
-      );
+      assert.equal(url.href, "https://www.amazon.in/tez/browse/home");
       const web = fakeWebViews([provider]);
       assert.deepEqual(web.loads, [
         {

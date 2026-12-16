@@ -62,7 +62,10 @@ test("mobile capture reads only supported provider search and product routes", (
   for (const provider of Object.keys(
     SEARCH_PAGES,
   ) as (keyof typeof SEARCH_PAGES)[]) {
-    assert.ok(inject(searchUrl(provider, "milk")).reads(), provider);
+    const run = inject(searchUrl(provider, "milk"));
+    if (provider === "amazon-now")
+      assert.equal(run.reads() + run.timers.length + run.messages.length, 0);
+    else assert.ok(run.reads(), provider);
   }
 });
 
