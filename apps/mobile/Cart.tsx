@@ -438,7 +438,7 @@ export function CartSheet({
     >
       {cart.length > 0 && (
         <View style={s.location}>
-          <Icon name="pin" color={c.green} />
+          <Icon name="pin" color={c.ivory} />
           <View style={s.grow}>
             <Text style={s.name}>
               {pin ? `Delivery PIN ${pin}` : "Confirm your delivery PIN"}
@@ -1123,7 +1123,7 @@ const s = StyleSheet.create({
   grow: { flex: 1, minWidth: 0 },
   note: { ...type.meta, color: c.muted },
   warn: { ...type.meta, color: c.warning },
-  action: { ...type.label, color: c.green, flexShrink: 1 },
+  action: { ...type.label, color: c.ivory, flexShrink: 1 },
   name: { ...type.bodyStrong, color: c.ivory },
   card: {
     gap: space.s,
@@ -1157,24 +1157,24 @@ const s = StyleSheet.create({
     marginTop: space.xs,
     paddingHorizontal: space.s,
     borderRadius: space.xs,
-    backgroundColor: c.greenSoft,
+    backgroundColor: c.raised,
   },
   chipPinned: { backgroundColor: c.ink },
-  chipLabel: { ...type.caption, fontWeight: "600", color: c.green },
+  chipLabel: { ...type.caption, fontWeight: "600", color: c.muted },
   stepper: {
     flexDirection: "row",
     alignItems: "center",
     width: 88,
     minHeight: 36,
     borderRadius: radius.s,
-    backgroundColor: c.green,
+    backgroundColor: c.raised,
   },
   step: { flex: 1, minWidth: 0, minHeight: 36, borderRadius: radius.s },
-  stepLabel: { ...type.title, color: c.onGreen },
+  stepLabel: { ...type.title, color: c.ivory },
   quantity: {
     ...type.label,
-    fontWeight: "800",
-    color: c.onGreen,
+    fontWeight: "700",
+    color: c.ivory,
     minWidth: 20,
     textAlign: "center",
     ...numerals,

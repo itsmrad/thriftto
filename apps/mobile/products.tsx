@@ -34,13 +34,25 @@ export const stores: Record<Provider, string> = {
 };
 
 export const groceries = [
-  { name: "Milk", image: require("./assets/products/milk.png") },
-  { name: "Eggs", image: require("./assets/products/eggs.png") },
-  { name: "Atta", image: require("./assets/products/atta.png") },
-  { name: "Rice", image: require("./assets/products/rice.png") },
-  { name: "Bread", image: require("./assets/products/bread.png") },
-  { name: "Cooking Oil", image: require("./assets/products/oil.png") },
-  { name: "Paneer", image: require("./assets/products/paneer.png") },
+  { name: "Milk", short: "Milk", image: require("./assets/products/milk.png") },
+  { name: "Eggs", short: "Eggs", image: require("./assets/products/eggs.png") },
+  { name: "Atta", short: "Atta", image: require("./assets/products/atta.png") },
+  { name: "Rice", short: "Rice", image: require("./assets/products/rice.png") },
+  {
+    name: "Bread",
+    short: "Bread",
+    image: require("./assets/products/bread.png"),
+  },
+  {
+    name: "Cooking Oil",
+    short: "Oil",
+    image: require("./assets/products/oil.png"),
+  },
+  {
+    name: "Paneer",
+    short: "Paneer",
+    image: require("./assets/products/paneer.png"),
+  },
 ];
 
 const favoritesKey = "swiftto:saved";
@@ -127,50 +139,64 @@ export function useRecentSearches() {
   return { recent, remember };
 }
 
+export type RecentItem = { label: string; pack: string; imageUrl?: string };
+
+const itemsKey = "thriftto.recentItems";
+
+function recentItem(value: unknown): RecentItem | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { label, pack, imageUrl } = value as Record<string, unknown>;
+  if (typeof label !== "string" || !label || label.length > 128) return;
+  if (typeof pack !== "string" || pack.length > 32) return;
+  const photo =
+    typeof imageUrl === "string" &&
+    imageUrl.length <= 2048 &&
+    URL.parse(imageUrl)?.protocol === "https:"
+      ? imageUrl
+      : undefined;
+  return photo ? { label, pack, imageUrl: photo } : { label, pack };
+}
+
+/** Products the person added to a cart, newest first, kept on this device only. */
+export function useRecentItems() {
+  const [items, setItems] = useState<RecentItem[]>([]);
+  useEffect(() => {
+    void AsyncStorage.getItem(itemsKey)
+      .then((raw) => {
+        const value: unknown = JSON.parse(raw ?? "[]");
+        if (Array.isArray(value))
+          setItems(
+            value
+              .map(recentItem)
+              .filter((item) => !!item)
+              .slice(0, 12),
+          );
+      })
+      .catch(() => {});
+  }, []);
+  function remember(next: RecentItem) {
+    const item = recentItem(next);
+    if (!item) return;
+    setItems((current) => {
+      const list = [
+        item,
+        ...current.filter(
+          (entry) => entry.label !== item.label || entry.pack !== item.pack,
+        ),
+      ].slice(0, 12);
+      void AsyncStorage.setItem(itemsKey, JSON.stringify(list)).catch(() => {});
+      return list;
+    });
+  }
+  return { items, remember };
+}
+
 export function price(paise: number) {
   return `₹${(paise / 100).toFixed(paise % 100 ? 2 : 0)}`;
 }
 
 function grocery(group: Group) {
   return groceries.find(({ name }) => group.label.endsWith(name));
-}
-
-export function Discovery({
-  choose,
-  saved,
-}: {
-  choose: (name: string) => void;
-  saved: string[] | undefined;
-}) {
-  return (
-    <View style={s.discovery}>
-      {[true, false].map((isSaved) => {
-        const items = groceries.filter(
-          ({ name }) => !!saved?.includes(name) === isSaved,
-        );
-        if (!items.length) return null;
-        return (
-          <View key={String(isSaved)} style={s.matches}>
-            <Text accessibilityRole="header" style={s.heading}>
-              {isSaved ? "Saved groceries" : "Explore groceries"}
-            </Text>
-            {items.map(({ name, image }) => (
-              <Button
-                key={name}
-                accessibilityLabel={`Search for ${name}`}
-                style={s.choice}
-                onPress={() => choose(name.toLowerCase())}
-              >
-                <Image source={image} style={s.thumbnail} />
-                <Text style={s.item}>{name}</Text>
-                <Icon name="arrow" size={17} color={c.muted} />
-              </Button>
-            ))}
-          </View>
-        );
-      })}
-    </View>
-  );
 }
 
 export function Product({

@@ -2,22 +2,30 @@
 
 export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 32 } as const;
 
+/** One family, three weights: regular for reading, semibold for labels, bold for prices and titles. */
+export const weights = {
+  regular: "400",
+  semibold: "600",
+  bold: "700",
+} as const;
+
 const ramp = (
   fontSize: number,
   lineHeight: number,
-  fontWeight: "400" | "500" | "600" | "700" | "800",
+  fontWeight: (typeof weights)[keyof typeof weights],
 ) => ({ fontSize, lineHeight, fontWeight });
 
 export const type = {
-  caption: ramp(12, 16, "500"),
+  micro: ramp(11, 14, "400"),
+  caption: ramp(12, 16, "400"),
   meta: ramp(13, 18, "400"),
   label: ramp(13, 18, "600"),
   body: ramp(15, 20, "400"),
   bodyStrong: ramp(15, 20, "600"),
+  price: ramp(15, 20, "700"),
   title: ramp(17, 22, "700"),
-  price: ramp(20, 24, "800"),
-  heading: ramp(24, 28, "800"),
-  display: ramp(28, 34, "800"),
+  heading: ramp(20, 26, "700"),
+  display: ramp(24, 30, "700"),
 } as const;
 
 export const numerals = { fontVariant: ["tabular-nums" as const] };
@@ -34,44 +42,46 @@ export const GRID_TEXT_SCALE = 1.5;
 
 export const themes = {
   dark: {
-    ink: "#0B0D0C",
-    surface: "#171A19",
-    raised: "#1F2321",
-    border: "#2C3330",
-    ivory: "#F2F4F3",
-    muted: "#A9B3AE",
-    placeholder: "#8F9A95",
-    outline: "#5E6B65",
-    mint: "#5BD88E",
+    ink: "#0C0C0D",
+    surface: "#18181A",
+    raised: "#222225",
+    border: "#2C2C30",
+    ivory: "#F3F3F4",
+    muted: "#A1A1A8",
+    placeholder: "#8E8E95",
+    outline: "#6B6B72",
+    mint: "#3DCB6C",
     warning: "#FFB4A1",
-    tinted: "#173323",
-    tile: "#F2F4F3",
-    tileBorder: "#F2F4F3",
-    green: "#4CD681",
-    greenSoft: "#11261A",
-    onGreen: "#05180C",
-    glass: "#0B0D0CB3",
-    hint: "#FFFFFF17",
+    amber: "#F2B544",
+    tinted: "#13281B",
+    tile: "#EDEDEE",
+    tileBorder: "#EDEDEE",
+    green: "#3DCB6C",
+    greenSoft: "#0F2116",
+    onGreen: "#04150A",
+    glass: "#0C0C0DB3",
+    hint: "#FFFFFF14",
   },
   light: {
-    ink: "#F4F6F5",
+    ink: "#F5F5F6",
     surface: "#FFFFFF",
-    raised: "#F4F6F5",
-    border: "#E1E6E3",
-    ivory: "#111714",
-    muted: "#56625D",
-    placeholder: "#66726D",
-    outline: "#8A9892",
-    mint: "#0A7A1C",
+    raised: "#EEEEF0",
+    border: "#E3E3E6",
+    ivory: "#141416",
+    muted: "#5E5E66",
+    placeholder: "#6B6B73",
+    outline: "#8B8B93",
+    mint: "#0B7A2A",
     warning: "#B3261E",
-    tinted: "#E7F5EA",
+    amber: "#B26B00",
+    tinted: "#E8F5EC",
     tile: "#FFFFFF",
-    tileBorder: "#E1E6E3",
-    green: "#0A7A1C",
-    greenSoft: "#EEF8F0",
+    tileBorder: "#E3E3E6",
+    green: "#0B7A2A",
+    greenSoft: "#FFFFFF",
     onGreen: "#FFFFFF",
     glass: "#FFFFFFB3",
-    hint: "#0000000F",
+    hint: "#0000000D",
   },
 };
 

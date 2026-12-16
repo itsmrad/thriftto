@@ -1,7 +1,13 @@
 import type { PriceSearchResult } from "@thriftto/comparison";
 import { fetch } from "expo/fetch";
 import * as Location from "expo-location";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import {
   AccessibilityInfo,
   Alert,
@@ -24,6 +30,7 @@ import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import { needsReview, reconcileStore, setPinned, setQuantity } from "./cart";
 import type { TestAdd } from "./dev-e2e";
 import { brands, byBrand, type Sort, sortProducts, suggest } from "./grid";
+import { Home } from "./Home";
 import { selection } from "./list";
 import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
@@ -40,11 +47,11 @@ import {
 } from "./ProductGrid";
 import { livePrices, pricesEndpoint, storeCoverage } from "./prices";
 import {
-  Discovery,
   groceries,
   Product,
   stores,
   useFavorites,
+  useRecentItems,
   useRecentSearches,
 } from "./products";
 import Shop from "./Shop";
@@ -80,7 +87,6 @@ import {
   palette as c,
   design,
   Icon,
-  Mark,
   Sheet,
   scheme,
   useQuoteTime,
@@ -91,22 +97,37 @@ import { useAssistant, useProducts } from "./useAssistant";
 type Area = { pin: string };
 const live = pricesEndpoint();
 
+const placeholders = ["milk", "atta", "eggs", "paneer", "rice", "bread", "oil"];
+
 function SearchBar({
   value,
   change,
   submit,
   browse,
+  input,
+  reduced,
 }: {
   value: string;
   change: (text: string) => void;
   submit: () => void;
   browse: () => void;
+  input: RefObject<TextInputInstance | null>;
+  reduced: boolean;
 }) {
-  const input = useRef<TextInputInstance>(null);
   const [focused, setFocused] = useState(false);
+  const [hint, setHint] = useState(0);
+  const rotating = !reduced && !focused && !value;
+  useEffect(() => {
+    if (!rotating) return;
+    const timer = setInterval(
+      () => setHint((index) => (index + 1) % placeholders.length),
+      2500,
+    );
+    return () => clearInterval(timer);
+  }, [rotating]);
   return (
     <View style={[s.search, focused && s.focus]}>
-      <Icon name="search" size={20} color={c.muted} />
+      <Icon name="search" size={18} color={c.ivory} />
       <TextInput
         ref={input}
         value={value}
@@ -122,10 +143,10 @@ function SearchBar({
         autoCapitalize="none"
         autoCorrect={false}
         selectTextOnFocus
-        placeholder="Search groceries"
+        placeholder={`Search \u201C${placeholders[hint]}\u201D`}
         placeholderTextColor={c.placeholder}
         keyboardAppearance={scheme}
-        selectionColor={c.mint}
+        selectionColor={c.green}
         style={s.input}
       />
       {value.length > 0 && (
@@ -135,17 +156,20 @@ function SearchBar({
             change("");
             input.current?.focus();
           }}
+          style={s.clear}
         >
-          <Icon name="close" color={c.muted} size={18} />
+          <Icon name="close" color={c.muted} size={16} />
         </Button>
       )}
-      <Button
-        accessibilityLabel="Compare prices"
-        onPress={submit}
-        style={s.submit}
-      >
-        <Icon name="arrow" color={c.onGreen} size={20} />
-      </Button>
+      {value.trim().length > 0 && (
+        <Button
+          accessibilityLabel="Compare prices"
+          onPress={submit}
+          style={s.submit}
+        >
+          <Icon name="arrow" color={c.ink} size={16} />
+        </Button>
+      )}
     </View>
   );
 }
@@ -295,8 +319,8 @@ function Compare() {
   const [switchTo, setSwitchTo] = useState<string>();
   const [pendingQuery, setPendingQuery] = useState<string>();
   const [approval, setApproval] = useState<{ query: string; pin: string }>();
-  const [draft, setDraft] = useState("milk");
-  const [query, setQuery] = useState("milk");
+  const [draft, setDraft] = useState("");
+  const [query, setQuery] = useState("");
   const [result, setResult] = useState<PriceSearchResult | string>();
   const request = useRef<AbortController | null>(null);
   const run = useRef<ReturnType<typeof startSearch> | null>(null);
@@ -322,6 +346,8 @@ function Compare() {
   const [brand, setBrand] = useState<string>();
   const [brandsOpen, setBrandsOpen] = useState(false);
   const { recent, remember } = useRecentSearches();
+  const recentItems = useRecentItems();
+  const input = useRef<TextInputInstance>(null);
   const { connected, states, record, connect, disconnect } = useConnected();
   const { cart, update: updateCart, ready, savedPin, savePin } = useCart();
   const ask = useAssistant();
@@ -541,6 +567,11 @@ function Compare() {
       }
       return [...offers.values()];
     });
+    recentItems.remember({
+      label: item.label,
+      pack: item.pack,
+      ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+    });
     const key = `${item.provider}:${item.productId}`;
     const count = (cart: readonly { key: string; quantity: number }[]) =>
       cart.find((entry) => entry.key === key)?.quantity ?? 0;
@@ -689,6 +720,50 @@ function Compare() {
       <StatusBar
         barStyle={scheme === "light" ? "dark-content" : "light-content"}
       />
+      <View style={s.top}>
+        <View style={s.header}>
+          <Button
+            disabled={!ready}
+            accessibilityLabel={
+              area ? `Delivery PIN ${area.pin}. Change PIN` : "Set delivery PIN"
+            }
+            onPress={() => {
+              Keyboard.dismiss();
+              setPicker(true);
+            }}
+            style={s.picker}
+          >
+            <Text style={s.city}>Deliver to</Text>
+            <View style={s.pinRow}>
+              <Text numberOfLines={1} style={s.pin}>
+                {area?.pin ?? "Set PIN"}
+              </Text>
+              <Icon name="down" size={16} />
+            </View>
+          </Button>
+          <Button
+            accessibilityLabel={`Connect your stores. ${connected.length} of ${PROVIDERS.length} connected`}
+            onPress={() => {
+              Keyboard.dismiss();
+              setStoresOpen(true);
+            }}
+            style={s.round}
+          >
+            <Icon name="store" size={20} />
+          </Button>
+        </View>
+        <SearchBar
+          input={input}
+          reduced={reduced}
+          value={draft}
+          browse={() => setBrowsing(true)}
+          change={(text) => {
+            cancel();
+            setDraft(text);
+          }}
+          submit={() => submit(draft)}
+        />
+      </View>
       <FlatList
         key={columns}
         data={sorted}
@@ -724,41 +799,6 @@ function Compare() {
         contentContainerStyle={s.content}
         ListHeaderComponent={
           <>
-            <View style={s.header}>
-              <View accessible accessibilityLabel="thriftto" style={s.brand}>
-                <Mark />
-                <Text style={s.wordmark}>thriftto</Text>
-              </View>
-              <Button
-                disabled={!ready}
-                accessibilityLabel={
-                  area
-                    ? `Delivery PIN ${area.pin}. Change PIN`
-                    : "Set delivery PIN"
-                }
-                onPress={() => {
-                  Keyboard.dismiss();
-                  setPicker(true);
-                }}
-                style={s.picker}
-              >
-                <Icon name="pin" color={c.mint} size={18} />
-                <View style={s.shrink}>
-                  <Text style={s.city}>Deliver to</Text>
-                  <Text style={s.pin}>{area?.pin ?? "Set PIN"}</Text>
-                </View>
-                <Icon name="down" size={16} />
-              </Button>
-            </View>
-            <SearchBar
-              value={draft}
-              browse={() => setBrowsing(true)}
-              change={(text) => {
-                cancel();
-                setDraft(text);
-              }}
-              submit={() => submit(draft)}
-            />
             {browsing && (
               <Suggestions items={hints} choose={(text) => submit(text)} />
             )}
@@ -787,25 +827,6 @@ function Compare() {
                 return true;
               }}
             />
-            <Button
-              accessibilityLabel={`Connect your stores. ${connected.length} of ${PROVIDERS.length} connected`}
-              onPress={() => {
-                Keyboard.dismiss();
-                setStoresOpen(true);
-              }}
-              style={[s.shop, connected.length > 0 && s.shopQuiet]}
-            >
-              <Text style={connected.length ? s.shopText : s.pinLabel}>
-                {connected.length
-                  ? `${connected.length} of ${PROVIDERS.length} stores connected`
-                  : "Connect your stores"}
-              </Text>
-              <Icon
-                name="arrow"
-                color={connected.length ? c.muted : c.ink}
-                size={18}
-              />
-            </Button>
             {debug && (
               <Button
                 accessibilityLabel="Manual capture (debug)"
@@ -899,9 +920,17 @@ function Compare() {
                   </Text>
                 )}
                 {!searched && !(browsing && hints.length) && (
-                  <Discovery
-                    saved={favorites.saved}
-                    choose={(name) => submit(name)}
+                  <Home
+                    width={Math.min(width, 680) - 2 * space.l}
+                    states={states}
+                    connected={connected}
+                    recent={recentItems.items}
+                    search={(name) => submit(name)}
+                    focus={() => input.current?.focus()}
+                    manage={() => {
+                      Keyboard.dismiss();
+                      setStoresOpen(true);
+                    }}
                   />
                 )}
               </>
@@ -1193,58 +1222,72 @@ const s = StyleSheet.create({
     maxWidth: 680,
     alignSelf: "center",
   },
+  top: {
+    paddingHorizontal: space.l,
+    paddingTop: space.xs,
+    paddingBottom: space.m,
+    gap: space.m,
+    width: "100%",
+    maxWidth: 680,
+    alignSelf: "center",
+    backgroundColor: c.ink,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.border,
+  },
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: space.s,
-    marginBottom: space.l,
-  },
-  brand: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
-  wordmark: {
-    ...type.heading,
-    color: c.ivory,
-    letterSpacing: -0.6,
-    flexShrink: 1,
   },
   picker: {
-    gap: space.s,
     flexShrink: 1,
-    minHeight: 40,
-    paddingHorizontal: space.m,
-    borderRadius: radius.pill,
+    minWidth: 0,
+    alignItems: "flex-start",
+    flexDirection: "column",
+    gap: 0,
+  },
+  pinRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
+  round: {
+    width: 44,
+    height: 44,
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 22,
     backgroundColor: c.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
   },
   city: { ...type.caption, color: c.muted },
-  pin: { ...type.label, color: c.ivory, ...numerals },
+  pin: { ...type.title, color: c.ivory, ...numerals },
   search: {
     flexDirection: "row",
     alignItems: "center",
     gap: space.s,
-    minHeight: 48,
+    minHeight: 44,
     paddingLeft: space.m,
     paddingRight: space.xs,
     borderRadius: radius.m,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
+    borderWidth: 1,
+    borderColor: c.surface,
     backgroundColor: c.surface,
   },
-
-  focus: { borderColor: c.green },
+  focus: { borderColor: c.outline },
   input: {
     flex: 1,
     minWidth: 0,
-    minHeight: 44,
-    fontSize: type.title.fontSize,
+    minHeight: 40,
+    fontSize: type.body.fontSize,
     color: c.ivory,
     textAlignVertical: "center",
     paddingVertical: 0,
   },
+  clear: { minWidth: 32, minHeight: 32, borderRadius: 16 },
   submit: {
-    minWidth: 40,
-    minHeight: 40,
-    borderRadius: radius.s,
-    backgroundColor: c.green,
+    minWidth: 32,
+    minHeight: 32,
+    borderRadius: 16,
+    backgroundColor: c.ivory,
   },
   label: { fontSize: 13, marginTop: 10, color: c.muted, alignSelf: "center" },
   ghost: { alignSelf: "center", marginTop: 4 },
@@ -1264,7 +1307,7 @@ const s = StyleSheet.create({
   notice: {
     color: c.warning,
     fontSize: 16,
-    fontWeight: "500",
+    fontWeight: "600",
     padding: 16,
     marginTop: 16,
     backgroundColor: c.surface,
@@ -1285,22 +1328,7 @@ const s = StyleSheet.create({
     maxWidth: "50%",
   },
   pinLabel: { ...design.buttonText, color: c.ink },
-  shopQuiet: {
-    backgroundColor: c.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
-  },
-  shopText: { ...type.bodyStrong, color: c.ivory, flexShrink: 1 },
   cartText: { ...type.title, color: c.onGreen, ...numerals },
-  shop: {
-    minHeight: 48,
-    gap: space.s,
-    marginTop: space.m,
-    justifyContent: "space-between",
-    paddingHorizontal: space.l,
-    borderRadius: radius.m,
-    backgroundColor: c.green,
-  },
   coverage: { marginTop: 24, gap: 4 },
   section: { marginTop: 24 },
   status: {

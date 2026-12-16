@@ -103,8 +103,8 @@ function renderScreen(
     "./products": {
       useFavorites: () => ({}),
       useRecentSearches: () => ({ recent: [], remember() {} }),
+      useRecentItems: () => ({ items: [], remember() {} }),
       groceries: [],
-      Discovery: "Discovery",
       price: String,
     },
     "./ui": {
@@ -122,6 +122,7 @@ function renderScreen(
       useReducedMotion: () => true,
     },
     "./Assistant": { Assistant: "assistant" },
+    "./Home": { Home: "home" },
     "./prices": { pricesEndpoint: () => undefined },
     "./useAssistant": {
       useAssistant: () => undefined,
@@ -1011,6 +1012,9 @@ test("dismissing a new query and opening the cart never leave unrelated results 
       },
     },
   );
+  act(() => {
+    find("TextInput").props.onChangeText("milk");
+  });
   press("Compare prices");
   act(() => {
     find("approval").props.onConfirm();

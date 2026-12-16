@@ -37,7 +37,7 @@ export function gridColumns(width: number, fontScale: number) {
   };
 }
 
-const ADD_WIDTH = 56;
+const CONTROL_WIDTH = 64;
 
 export function FilterBar({
   sort,
@@ -265,13 +265,15 @@ export function ProductTile({
   const store = low && STORES[low.item.provider].name;
   const stale = !low && pack.items.some((item) => item.available);
   const unit = low?.unit?.label ?? "";
+  const options =
+    product.packs.length > 1 ? `${product.packs.length} options` : "";
   const others = low?.others
     ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
     : "";
   const summary = low
     ? `${price(low.pricePaise)}, lowest on ${store}${others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
     : stale
-      ? "price older than 30 minutes"
+      ? "price outdated"
       : "out of stock";
   const fixed = (lineHeight: number, lines = 1) => ({
     height: Math.ceil(lineHeight * lines * k),
@@ -287,17 +289,8 @@ export function ProductTile({
         <ProductImage large uri={pack.imageUrl ?? shown.imageUrl} />
       </Button>
       <View style={s.actions}>
-        <View style={s.packChip}>
-          <Text
-            numberOfLines={1}
-            maxFontSizeMultiplier={GRID_TEXT_SCALE}
-            style={s.packText}
-          >
-            {pack.pack}
-          </Text>
-        </View>
         {count > 0 && last ? (
-          <View style={s.stepper}>
+          <View style={[s.control, s.stepper]}>
             <Button
               accessibilityLabel={`Remove one ${last.label}, ${last.pack}`}
               disabled={needsReview(last)}
@@ -330,33 +323,56 @@ export function ProductTile({
             accessibilityLabel={
               stale
                 ? `Check prices for ${shown.label}`
-                : `Add ${shown.label}, ${pack.pack}`
+                : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}`
             }
             disabled={!low && !stale}
             onPress={stale ? refresh : open}
-            style={[s.add, !low && !stale && s.addOff]}
+            style={[s.control, s.add, !low && !stale && s.addOff]}
           >
-            <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.addText}>
-              {stale ? "CHECK" : "ADD"}
-            </Text>
+            <View style={s.addInner}>
+              <Text
+                maxFontSizeMultiplier={GRID_TEXT_SCALE}
+                style={[s.addText, !low && !stale && s.addTextOff]}
+              >
+                {stale ? "CHECK" : "ADD"}
+              </Text>
+              {options && !stale ? (
+                <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={GRID_TEXT_SCALE}
+                  style={s.addOptions}
+                >
+                  {options}
+                </Text>
+              ) : null}
+            </View>
           </Button>
         )}
       </View>
-      <Text
-        maxFontSizeMultiplier={GRID_TEXT_SCALE}
-        style={[s.options, fixed(t.caption.lineHeight)]}
-      >
-        {product.packs.length > 1 ? `${product.packs.length} options` : ""}
-      </Text>
       <Text
         numberOfLines={1}
         maxFontSizeMultiplier={GRID_TEXT_SCALE}
         style={[s.priceRow, fixed(t.price.lineHeight)]}
       >
-        <Text style={s.price}>{low ? price(low.pricePaise) : "—"}</Text>
-        {low?.mrpPaise ? (
-          <Text style={s.mrp}> {price(low.mrpPaise)}</Text>
-        ) : null}
+        {low ? (
+          <>
+            <Text style={s.price}>{price(low.pricePaise)}</Text>
+            {low.mrpPaise ? (
+              <Text style={s.mrp}> {price(low.mrpPaise)}</Text>
+            ) : null}
+          </>
+        ) : (
+          <Text style={s.status}>
+            {stale ? "Price outdated" : "Out of stock"}
+          </Text>
+        )}
+      </Text>
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={GRID_TEXT_SCALE}
+        style={[s.unit, fixed(t.micro.lineHeight)]}
+      >
+        {unit}
       </Text>
       <Text
         numberOfLines={2}
@@ -365,27 +381,23 @@ export function ProductTile({
       >
         {shown.label}
       </Text>
-      <View style={[s.metaRow, fixed(t.caption.lineHeight)]}>
-        {low && <StoreDot provider={low.item.provider} />}
-        <Text
-          numberOfLines={1}
-          maxFontSizeMultiplier={GRID_TEXT_SCALE}
-          style={[s.meta, low && s.lowest]}
-        >
-          {low
-            ? `Lowest on ${store}`
-            : stale
-              ? "Price older than 30 min"
-              : "Out of stock"}
-        </Text>
-      </View>
       <Text
         numberOfLines={1}
         maxFontSizeMultiplier={GRID_TEXT_SCALE}
         style={[s.meta, fixed(t.caption.lineHeight)]}
       >
-        {unit}
+        {pack.pack}
       </Text>
+      <View style={[s.metaRow, fixed(t.caption.lineHeight)]}>
+        {low && <StoreDot provider={low.item.provider} />}
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={GRID_TEXT_SCALE}
+          style={s.meta}
+        >
+          {store ?? ""}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -447,7 +459,7 @@ export function AddSheet({
               onPress={() => setQuantity(count - 1)}
               style={s.stepLarge}
             >
-              <Icon name="minus" size={16} color={c.onGreen} />
+              <Icon name="minus" size={16} color={c.ivory} />
             </Button>
             <Text
               accessibilityLiveRegion="polite"
@@ -462,7 +474,7 @@ export function AddSheet({
               onPress={() => setQuantity(count + 1)}
               style={s.stepLarge}
             >
-              <Icon name="plus" size={16} color={c.onGreen} />
+              <Icon name="plus" size={16} color={c.ivory} />
             </Button>
           </View>
           <Button
@@ -493,13 +505,9 @@ export function AddSheet({
           </Text>
           <Text style={s.metaBody}>{pack.pack}</Text>
           {only ? (
-            <Text style={[s.metaBody, s.lowest]}>
-              Only on {STORES[only].name}
-            </Text>
+            <Text style={s.heroPrice}>Only on {STORES[only].name}</Text>
           ) : low ? (
-            <Text style={[s.metaBody, s.lowest]}>
-              From {price(low.pricePaise)}
-            </Text>
+            <Text style={s.heroPrice}>From {price(low.pricePaise)}</Text>
           ) : null}
         </View>
       </View>
@@ -620,18 +628,18 @@ const s = StyleSheet.create({
   chips: { gap: space.s, paddingVertical: space.s },
   sorts: { flexDirection: "row", gap: space.s },
   chip: {
-    minHeight: 36,
+    minHeight: 32,
     minWidth: 0,
     gap: space.xs,
     paddingHorizontal: space.m,
-    borderRadius: radius.pill,
+    borderRadius: radius.s,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
-    backgroundColor: c.surface,
+    backgroundColor: c.ink,
   },
-  chipOn: { backgroundColor: c.greenSoft, borderColor: c.green },
-  chipText: { ...t.label, color: c.ivory },
-  chipTextOn: { color: c.green },
+  chipOn: { backgroundColor: c.raised, borderColor: c.ivory },
+  chipText: { ...t.meta, color: c.ivory },
+  chipTextOn: { fontWeight: "600" },
   listRow: {
     justifyContent: "flex-start",
     gap: space.m,
@@ -666,75 +674,67 @@ const s = StyleSheet.create({
     borderRadius: radius.m,
     backgroundColor: c.surface,
   },
-  bonePrice: { width: "45%", height: t.price.lineHeight, marginTop: 44 },
+  bonePrice: { width: "45%", height: t.price.lineHeight, marginTop: 20 },
   boneName: { width: "90%", height: 2 * t.label.lineHeight, marginTop: 4 },
   boneMeta: { width: "70%", height: t.caption.lineHeight, marginTop: 4 },
   boneUnit: { width: "50%", height: t.caption.lineHeight },
   tilePress: { borderRadius: radius.m, minWidth: 0, minHeight: 0 },
   actions: {
     flexDirection: "row",
-    alignItems: "flex-end",
-    justifyContent: "space-between",
-    gap: space.xs,
-    marginTop: -space.s,
+    justifyContent: "flex-end",
+    marginTop: -20,
+    marginRight: space.xs,
+    height: 36,
   },
-  packChip: {
-    flexShrink: 1,
-    minWidth: 0,
-    height: 20,
-    justifyContent: "center",
-    paddingHorizontal: 6,
-    borderRadius: space.xs,
-    backgroundColor: c.surface,
-  },
-  packText: { ...t.caption, fontWeight: "600", color: c.ivory },
+  control: { width: CONTROL_WIDTH, minWidth: CONTROL_WIDTH, height: 36 },
   add: {
-    width: ADD_WIDTH,
-    minWidth: ADD_WIDTH,
-    minHeight: 32,
+    minHeight: 36,
     borderRadius: radius.s,
     borderWidth: 1,
     borderColor: c.green,
     backgroundColor: c.greenSoft,
+    boxShadow: "0px 1px 3px #00000033",
   },
+  addInner: { alignItems: "center" },
   addOff: { borderColor: c.border, backgroundColor: c.surface },
-  addText: { ...t.label, fontWeight: "800", color: c.green },
+  addText: { ...t.label, fontWeight: "700", color: c.green, lineHeight: 16 },
+  addTextOff: { color: c.muted },
+  addOptions: { ...t.micro, color: c.muted, marginTop: -2 },
   stepper: {
-    width: ADD_WIDTH,
-    minHeight: 32,
     flexDirection: "row",
     alignItems: "center",
     borderRadius: radius.s,
     backgroundColor: c.green,
   },
-  stepButton: { flex: 1, minWidth: 0, minHeight: 32, borderRadius: radius.s },
+  stepButton: { flex: 1, minWidth: 0, minHeight: 36, borderRadius: radius.s },
   stepCount: {
     ...t.label,
-    fontWeight: "800",
+    fontWeight: "700",
     color: c.onGreen,
     minWidth: 16,
     textAlign: "center",
     ...numerals,
   },
-  options: { ...t.caption, color: c.muted, textAlign: "right" },
   priceRow: { marginTop: space.xs },
   price: { ...t.price, color: c.ivory, ...numerals },
   mrp: {
-    ...t.caption,
+    ...t.micro,
     color: c.muted,
     textDecorationLine: "line-through",
     ...numerals,
   },
+  status: { ...t.meta, color: c.muted },
+  unit: { ...t.micro, color: c.muted, ...numerals },
   name: { ...t.label, color: c.ivory, marginTop: space.xs },
   metaRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    marginTop: space.xs,
   },
   meta: { ...t.caption, color: c.muted, flexShrink: 1 },
   metaBody: { ...t.meta, color: c.muted },
   lowest: { color: c.green, fontWeight: "600" },
+  heroPrice: { ...t.bodyStrong, color: c.ivory, marginTop: space.xs },
   footer: {
     flexDirection: "row",
     alignItems: "center",
@@ -749,12 +749,12 @@ const s = StyleSheet.create({
     alignItems: "center",
     minHeight: 48,
     borderRadius: radius.m,
-    backgroundColor: c.green,
+    backgroundColor: c.raised,
   },
   stepLarge: { minWidth: 44, minHeight: 48, borderRadius: radius.m },
   stepLargeCount: {
     ...t.title,
-    color: c.onGreen,
+    color: c.ivory,
     minWidth: 20,
     textAlign: "center",
     ...numerals,

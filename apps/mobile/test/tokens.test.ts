@@ -25,6 +25,10 @@ test("spacing sits on the 4-pt grid and every line height is a whole step", () =
     [...new Set(Object.values(type).map((r) => r.fontSize))].sort(
       (a, b) => a - b,
     ),
-    [12, 13, 15, 17, 20, 24, 28],
+    [11, 12, 13, 15, 17, 20, 24],
+  );
+  assert.deepEqual(
+    [...new Set(Object.values(type).map((r) => r.fontWeight))].sort(),
+    ["400", "600", "700"],
   );
 });

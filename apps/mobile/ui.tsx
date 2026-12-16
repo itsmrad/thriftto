@@ -217,15 +217,26 @@ const marks: Record<Provider, [string, string, string]> = {
 export function StoreMark({
   provider,
   small = false,
+  size,
 }: {
   provider: Provider;
   small?: boolean;
+  size?: number;
 }) {
   const [mark, backgroundColor, color] = marks[provider];
   return (
     <View
       aria-hidden
-      style={[styles.monogram, small && styles.small, { backgroundColor }]}
+      style={[
+        styles.monogram,
+        small && styles.small,
+        size !== undefined && {
+          width: size,
+          height: size,
+          borderRadius: Math.round(size * 0.28),
+        },
+        { backgroundColor },
+      ]}
     >
       <Text
         allowFontScaling={false}
@@ -234,6 +245,9 @@ export function StoreMark({
           { color },
           mark.length > 1 && { fontSize: 19 },
           small && { fontSize: mark.length > 1 ? 13 : 16 },
+          size !== undefined && {
+            fontSize: Math.round(size * (mark.length > 1 ? 0.4 : 0.5)),
+          },
         ]}
       >
         {mark}
@@ -266,6 +280,11 @@ const paths = {
   check: "m4 12 5 5L20 6",
   bag: "M4 8h16l1 13H3L4 8ZM8 10V7a4 4 0 0 1 8 0v3",
   pin: "M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  next: "m9 6 6 6-6 6",
+  store:
+    "M3 9.5 4.5 4h15L21 9.5M3 9.5a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M5 12v8h14v-8M10 20v-5h4v5",
+  repeat:
+    "M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.3L3 16M3 21v-5h5",
 };
 
 export function Icon({
@@ -329,7 +348,7 @@ export function Button({
       style={({ pressed }) => [
         styles.button,
         style,
-        pressed && ios && { opacity: 0.72 },
+        pressed && ios && { opacity: 0.7, transform: [{ scale: 0.98 }] },
         props.disabled && { opacity: 0.5 },
         focused && styles.focus,
       ]}
@@ -440,7 +459,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  mark: { fontSize: 24, fontWeight: "800", letterSpacing: -1 },
+  mark: { fontSize: 24, fontWeight: "700", letterSpacing: -1 },
   bar: {
     flexDirection: "row",
     alignItems: "center",

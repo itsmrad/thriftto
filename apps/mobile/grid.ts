@@ -101,7 +101,7 @@ export function storeOptions(
         : !shown.available
           ? "Out of stock"
           : !item
-            ? "Price older than 30 min"
+            ? "Price outdated"
             : !availableQuantity(cart, item)
               ? `Cart limit or another ${STORES[provider].name} branch`
               : undefined;
