@@ -508,6 +508,7 @@ function runCart(
   params: object,
   reports: unknown[] = [],
   diagnostic?: ReturnType<typeof cartDiagnostic>,
+  tick?: (elapsed: number) => void,
 ) {
   let now = 0;
   return new Promise<Record<string, unknown>>((resolve) => {
@@ -521,6 +522,7 @@ function runCart(
       },
       setTimeout: (fn: () => void, ms: number) => {
         now += ms;
+        tick?.(now);
         queueMicrotask(fn);
       },
       document,
@@ -595,6 +597,61 @@ test("listing adds require a unique product, visible label, pack, price and matc
       assert.equal(clicks, taps, html);
       assert.equal(result.status === "added", confirmed, html);
     }
+  }
+});
+
+test("Minutes waits for a settled stepper and surfaces store rejections instead of optimistic counts", async () => {
+  const productId = "SAMPLE1234567890";
+  const href = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  const product = `/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=${productId}`;
+  const add = "<div>ADD</div>";
+  const stepper =
+    "<div><svg></svg><div><div><div>1</div></div></div><svg></svg></div>";
+  for (const [message, expected] of [
+    ["", "added"],
+    ["rollback", "not_confirmed"],
+    ["Set your delivery address", "location"],
+    ["Not deliverable to this location", "not_deliverable"],
+    ["Maximum quantity reached", "quantity_limit"],
+    ["Something went wrong", "not_confirmed"],
+  ] as const) {
+    const { document } = parseHTML(
+      `<html><body><a href="${product}"><span>Toned Milk</span><span>500 ml</span><span>₹27</span><div id="slot">${add}</div></a><div role="alert"></div></body></html>`,
+    );
+    for (const el of [
+      ...document.querySelectorAll("div,span"),
+      document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+    ])
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 20,
+        height: 20,
+      });
+    const slot = document.getElementById("slot");
+    const alert = document.querySelector("[role=alert]");
+    assert.ok(slot && alert);
+    let clicks = 0;
+    let elapsed = 0;
+    slot.onclick = () => {
+      clicks++;
+      slot.innerHTML = stepper;
+    };
+    const result = await runCart(
+      document,
+      href,
+      { ...target, productId, label: "Toned Milk" },
+      [],
+      undefined,
+      (ms) => {
+        elapsed = ms;
+        if (ms === 250) slot.innerHTML = add;
+        if (ms === 1750 && message !== "rollback") slot.innerHTML = stepper;
+        if (ms === 2000 && message !== "rollback") alert.textContent = message;
+      },
+    );
+    assert.equal(clicks, 1);
+    assert.equal(result.reason ?? result.page ?? result.status, expected);
+    if (expected === "added") assert.ok(elapsed >= 3250);
+    else assert.equal(result.added, 0);
   }
 });
 

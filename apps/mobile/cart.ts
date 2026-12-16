@@ -297,7 +297,13 @@ export type AddResult =
       status: "failed";
       observed?: number;
       added: number;
-      reason: "no_button" | "not_confirmed" | "price_unreadable" | "timed_out";
+      reason:
+        | "no_button"
+        | "not_confirmed"
+        | "price_unreadable"
+        | "timed_out"
+        | "not_deliverable"
+        | "quantity_limit";
     }
   | { status: "attention"; reason: Attention; url: string };
 
@@ -358,6 +364,13 @@ export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
     return { status: "progress", added };
   if (m.status === "attention" && PAGES.has(String(m.page)))
     return { status: "attention", reason: m.page as Attention, url: event.url };
+  if (
+    job.provider === "flipkart-minutes" &&
+    m.status === "failed" &&
+    added === 0 &&
+    (m.reason === "not_deliverable" || m.reason === "quantity_limit")
+  )
+    return { status: "failed", added, reason: m.reason };
   if (m.status === "failed" && REASONS.has(String(m.reason)))
     return {
       status: "failed",

@@ -59,6 +59,8 @@ export function cartDiagnostic(
       finished = true;
       const reason = [
         "price_unreadable",
+        "not_deliverable",
+        "quantity_limit",
         "navigation",
         "http_error",
         "load_error",

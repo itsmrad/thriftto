@@ -103,6 +103,8 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
       return `Stopped: ${ATTENTION_TEXT[result.reason]}.`;
     case "failed":
       return {
+        not_deliverable: "Flipkart Minutes: not deliverable to this location.",
+        quantity_limit: "Flipkart Minutes: quantity limit reached.",
         no_button: "Not added: couldn’t find the Add button.",
         not_confirmed:
           result.observed === undefined
