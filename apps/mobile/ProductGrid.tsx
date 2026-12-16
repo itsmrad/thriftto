@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { type Provider, type ReviewItem, STORES } from "./capture";
+import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import {
   cartLines,
@@ -157,39 +157,41 @@ export function Suggestions({
   if (!items.length) return null;
   return (
     <View style={s.suggestions}>
-      {items.map((item) => (
-        <Button
-          key={`${item.kind}:${item.text}`}
-          accessibilityLabel={`Search for ${item.text}${item.kind === "recent" ? ", recent search" : ""}`}
-          onPress={() => choose(item.text)}
-          style={s.listRow}
-        >
-          <View style={s.thumb}>
-            {item.image ? (
-              <Image
-                source={
-                  typeof item.image === "number"
-                    ? item.image
-                    : { uri: item.image }
-                }
-                style={s.thumbImage}
-                resizeMode="contain"
-                accessibilityIgnoresInvertColors
-              />
-            ) : (
-              <Icon
-                name={item.kind === "recent" ? "clock" : "search"}
-                size={18}
-                color={c.muted}
-              />
-            )}
-          </View>
-          <Text numberOfLines={1} style={[s.listText, s.grow]}>
-            {item.text}
-          </Text>
-          <Icon name="arrow" size={16} color={c.muted} />
-        </Button>
-      ))}
+      {items.map((item) => {
+        const image =
+          typeof item.image === "number"
+            ? item.image
+            : mediaUrl(item.provider, item.image);
+        return (
+          <Button
+            key={`${item.kind}:${item.text}`}
+            accessibilityLabel={`Search for ${item.text}${item.kind === "recent" ? ", recent search" : ""}`}
+            onPress={() => choose(item.text)}
+            style={s.listRow}
+          >
+            <View style={s.thumb}>
+              {image ? (
+                <Image
+                  source={typeof image === "number" ? image : { uri: image }}
+                  style={s.thumbImage}
+                  resizeMode="contain"
+                  accessibilityIgnoresInvertColors
+                />
+              ) : (
+                <Icon
+                  name={item.kind === "recent" ? "clock" : "search"}
+                  size={18}
+                  color={c.muted}
+                />
+              )}
+            </View>
+            <Text numberOfLines={1} style={[s.listText, s.grow]}>
+              {item.text}
+            </Text>
+            <Icon name="arrow" size={16} color={c.muted} />
+          </Button>
+        );
+      })}
     </View>
   );
 }
@@ -287,7 +289,12 @@ export function ProductTile({
           onPress={details}
           style={s.tilePress}
         >
-          <ProductImage large bare uri={pack.imageUrl ?? shown.imageUrl} />
+          <ProductImage
+            large
+            bare
+            provider={pack.imageProvider}
+            uri={pack.imageUrl}
+          />
         </Button>
         <View style={s.bar}>
           <Text
@@ -439,10 +446,9 @@ export function AddSheet({
   const selectable = options.filter((o) => !o.reason);
   const only = selectable.length === 1 ? selectable[0]?.provider : undefined;
   const choice: Choice = only ?? chosen;
-  const photo =
-    pack.imageUrl ??
-    low?.item.imageUrl ??
-    product.packs.find((entry) => entry.imageUrl)?.imageUrl;
+  const photo = pack.imageUrl
+    ? pack
+    : product.packs.find((entry) => entry.imageUrl);
   const picked =
     choice === "auto"
       ? low?.item
@@ -505,7 +511,11 @@ export function AddSheet({
     >
       <View style={s.hero}>
         <View style={s.heroPhoto}>
-          <ProductImage large uri={photo} />
+          <ProductImage
+            large
+            provider={photo?.imageProvider}
+            uri={photo?.imageUrl}
+          />
         </View>
         <View style={s.grow}>
           <Text accessibilityRole="header" numberOfLines={3} style={s.title}>

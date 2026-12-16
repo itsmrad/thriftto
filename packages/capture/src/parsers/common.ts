@@ -1,3 +1,4 @@
+import { mediaUrl } from "../../../comparison/dist/image.js";
 import { productId } from "../../../comparison/dist/product-id.js";
 
 export const CAPTURE_PROVIDERS = [
@@ -600,32 +601,26 @@ export function candidate(draft: CandidateDraft): Candidate | undefined {
 
 function display(draft: CandidateDraft, price: string) {
   const out: { imageUrl?: string; mrpInr?: string } = {};
-  const image = imageHref(draft.imageUrl);
+  const image = mediaUrl(draft.provider, draft.imageUrl);
   if (image) out.imageUrl = image;
   const mrp = parseInr(draft.mrpInr);
   if (mrp && inrPaise(mrp) >= inrPaise(price)) out.mrpInr = mrp;
   return out;
 }
 
-function imageHref(value: unknown): string | undefined {
-  if (typeof value !== "string" || value.length > 2048 || /[\s\\]/.test(value))
-    return undefined;
-  const url = URL.parse(value);
-  if (url?.protocol !== "https:" || url.username || url.password)
-    return undefined;
-  return url.href;
-}
-
 const decorative =
   /(?:^|[^a-z])(?:icon|badge|logo|sprite|placeholder|spacer|blank|pixel|loader|shimmer|rating|wishlist|discount)(?:[^a-z]|$)/i;
 
 export function productImage(card: Element, page: URL) {
+  const provider = hostProvider(page);
   function source(raw: string | null) {
     if (!raw?.trim() || raw.length > 2048 || /[\s\\]/.test(raw)) return;
-    const url = URL.parse(raw, page);
-    if (!url || /\.svgz?$/i.test(url.pathname) || decorative.test(url.pathname))
+    try {
+      const url = new URL(raw, page);
+      if (!decorative.test(url.pathname)) return mediaUrl(provider, url.href);
+    } catch {
       return;
-    return imageHref(url.href);
+    }
   }
   function largest(raw: string | null) {
     let best: string | undefined;
@@ -705,14 +700,13 @@ function blinkitDomId(card: Element) {
       if (tagged) return tagged[1];
     }
   }
-  const image = URL.parse(card.querySelector("img")?.getAttribute("src") ?? "");
-  if (
-    image?.protocol !== "https:" ||
-    !/(^|\.)(?:blinkit|grofers)\.com$/.test(image.hostname)
-  )
-    return;
+  const image = mediaUrl(
+    "blinkit",
+    card.querySelector("img")?.getAttribute("src"),
+  );
+  if (!image) return;
   return /\/(?:products?|prid|pid)\/(?:sliding_image\/)?([1-9]\d{0,11})(?:\/|[-_]|[a-z]?\.)/.exec(
-    image.pathname,
+    image,
   )?.[1];
 }
 
@@ -751,8 +745,9 @@ export function domListing(
   provider: CaptureProvider,
   doc: Document,
   url: URL,
-  stats = { cardsSeen: 0, missingId: false },
+  stats = { cardsSeen: 0, missingId: false, excluded: new Set<string>() },
   matchCard?: (element: Element, offer: ParsedOffer) => void,
+  inspectCard?: (card: Element, id: string) => void,
 ): ParsedOffer[] {
   const idOf = (a: Element) => {
     const href = URL.parse(a.getAttribute("href") ?? "", url)?.href;
@@ -778,7 +773,6 @@ export function domListing(
   const embedded = blinkit ? [...blinkitItems(doc)] : [];
   const hidden = concealed(doc);
   for (const a of [...doc.querySelectorAll(selector)].slice(0, 400)) {
-    if (offers.length >= MAX_ROWS) break;
     if (hidden(a)) continue;
     const anchor = a.matches("a[href]");
     let link = anchor ? idOf(a) : undefined;
@@ -787,12 +781,18 @@ export function domListing(
       !anchor &&
       (a.closest("a[href]") ||
         a.querySelector("a[href]") ||
-        !a.textContent?.includes("₹") ||
         a.parentElement?.closest("[data-product-id], [data-productid]"))
     )
       continue;
     let card: Element = a;
+    const item =
+      provider === "bigbasket" && a.closest("li, article, [role=listitem]");
+    if (item && link && ids(item).size > 1) {
+      stats.excluded.add(link.id);
+      continue;
+    }
     for (let depth = 0; anchor && depth < 8; depth += 1) {
+      if (card === item) break;
       const parent: Element | null = card.parentElement;
       if (!parent || parent === doc.body || ids(parent).size > 1) break;
       if (
@@ -806,18 +806,28 @@ export function domListing(
         break;
       card = parent;
     }
-    if (link && seen.has(link.id)) continue;
     const text = visibleText(card);
-    if (
+    const adLabel =
+      '[aria-label="Sponsored" i], [aria-label="Ad" i], [aria-label="Advertisement" i]';
+    const sponsored =
       /\b(?:ad|sponsored|advertisement)\b/i.test(text) ||
-      card.querySelector('[aria-label="Sponsored" i], [aria-label="Ad" i]')
-    )
-      continue;
+      card.matches(adLabel) ||
+      !!card.querySelector(adLabel);
+    const raw = link?.id ?? blinkitDomId(card);
+    if (raw) {
+      if (sponsored) {
+        stats.excluded.add(raw);
+        continue;
+      }
+      inspectCard?.(card, raw);
+      if (seen.has(raw) || offers.length >= MAX_ROWS) continue;
+    }
+    if (!anchor && !text.includes("₹")) continue;
     const hits =
       provider === "zepto" && a.matches('[data-testid="product-card"]')
         ? zeptoPrices(a)
         : collectPrices(card);
-    stats.cardsSeen++;
+    if (!sponsored) stats.cardsSeen++;
     const price = pickPrice(hits);
     if (!price.priceInr && hits.every((hit) => !hit.mrp)) {
       price.priceInr = unique(hits);
@@ -831,7 +841,6 @@ export function domListing(
     if (!label) continue;
     const pack = packText(`${label} ${text}`);
     if (!link) {
-      const raw = blinkitDomId(card);
       const matches = new Set(
         embedded
           .filter(
@@ -842,6 +851,11 @@ export function domListing(
           )
           .map((item) => item.product_id),
       );
+      if (sponsored || (!raw && matches.size > 1)) {
+        for (const id of matches) stats.excluded.add(String(id));
+        if (!sponsored) stats.missingId = true;
+        continue;
+      }
       const id = raw ?? (matches.size === 1 ? String([...matches][0]) : "");
       if (id) {
         link = { id, href: `https://blinkit.com/prn/item/prid/${id}` };
@@ -855,6 +869,7 @@ export function domListing(
         link = { id: fallback.productId, href: fallback.productUrl };
       }
     }
+    if (offers.length >= MAX_ROWS) continue;
     seen.add(link.id);
     const add = [...card.querySelectorAll("button, [role=button]")].some(
       (el) =>
@@ -880,6 +895,7 @@ export function domListing(
     offers.push(offer);
   }
   return offers.filter((offer) => {
+    if (stats.excluded.has(offer.productId)) return false;
     if (!offer.productId.startsWith("search-")) return true;
     const unique =
       offers.filter(
@@ -964,7 +980,8 @@ export function readStore(
   doc: Document,
   url: URL,
   embedded: (doc: Document, url: URL) => ParsedOffer[],
-  quickService?: boolean,
+  quickService?: boolean | ((id: string) => boolean),
+  inspectCard?: (card: Element, id: string) => void,
 ): PageRead {
   if (hostProvider(url) !== provider) {
     return {
@@ -975,14 +992,27 @@ export function readStore(
   const seen = new Set<string>();
   const flags: CaptureFlag[] = [];
   const candidates: Candidate[] = [];
+  const stats = { cardsSeen: 0, missingId: false, excluded: new Set<string>() };
+  const pageId = productIdFromUrl(provider, url.href);
+  const listing = pageId
+    ? []
+    : domListing(provider, doc, url, stats, undefined, inspectCard);
+  const embeddedRows = embedded(doc, url);
   const take = (offers: readonly ParsedOffer[], confidence: Confidence) => {
     for (const offer of offers) {
-      if (seen.has(offer.productId) || candidates.length >= MAX_ROWS) continue;
+      if (
+        stats.excluded.has(offer.productId) ||
+        seen.has(offer.productId) ||
+        candidates.length >= MAX_ROWS
+      )
+        continue;
       const result = finishOffer(
         provider,
         offer,
         confidence,
-        offer.quickService ?? quickService,
+        typeof quickService === "function"
+          ? quickService(offer.productId)
+          : quickService,
       );
       if ("candidate" in result) {
         seen.add(result.candidate.productId);
@@ -990,10 +1020,8 @@ export function readStore(
       } else if (flags.length < MAX_FLAGS) flags.push(result.flag);
     }
   };
-  const stats = { cardsSeen: 0, missingId: false };
   take(jsonLdOffers(doc, provider, url), "jsonld");
-  take(embedded(doc, url), "embedded");
-  const pageId = productIdFromUrl(provider, url.href);
+  take(embeddedRows, "embedded");
   if (pageId && !seen.has(pageId)) {
     const dom = domPdp(doc);
     if (dom.label) {
@@ -1011,7 +1039,6 @@ export function readStore(
       take([offer], "dom");
     }
   } else if (!pageId) {
-    const listing = domListing(provider, doc, url, stats);
     for (const item of candidates) {
       const photo = listing.find(
         (offer) => offer.productId === item.productId,

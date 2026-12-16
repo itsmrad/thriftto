@@ -1,5 +1,5 @@
 import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
-import { PROVIDERS, type Provider, STORES } from "./capture";
+import { mediaUrl, PROVIDERS, type Provider, STORES } from "./capture";
 import { groceries, type RecentItem } from "./products";
 import type { Connections } from "./search";
 import { radius, space, type as t } from "./tokens";
@@ -173,31 +173,34 @@ export function Home({
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={s.rail}
           >
-            {recent.map((item) => (
-              <Button
-                key={`${item.label}:${item.pack}`}
-                accessibilityLabel={`Search for ${item.label}, ${item.pack}`}
-                onPress={() => search(item.label)}
-                style={s.again}
-              >
-                <View style={s.againPhoto}>
-                  {item.imageUrl ? (
-                    <Image
-                      source={{ uri: item.imageUrl }}
-                      style={s.againImage}
-                      resizeMode="contain"
-                      accessibilityIgnoresInvertColors
-                    />
-                  ) : (
-                    <Icon name="bag" size={28} color="#949C9B" />
-                  )}
-                </View>
-                <Text numberOfLines={2} style={s.againName}>
-                  {item.label}
-                </Text>
-                <Text style={s.againPack}>{item.pack}</Text>
-              </Button>
-            ))}
+            {recent.map((item) => {
+              const uri = mediaUrl(item.provider, item.imageUrl);
+              return (
+                <Button
+                  key={`${item.label}:${item.pack}`}
+                  accessibilityLabel={`Search for ${item.label}, ${item.pack}`}
+                  onPress={() => search(item.label)}
+                  style={s.again}
+                >
+                  <View style={s.againPhoto}>
+                    {uri ? (
+                      <Image
+                        source={{ uri }}
+                        style={s.againImage}
+                        resizeMode="contain"
+                        accessibilityIgnoresInvertColors
+                      />
+                    ) : (
+                      <Icon name="bag" size={28} color="#949C9B" />
+                    )}
+                  </View>
+                  <Text numberOfLines={2} style={s.againName}>
+                    {item.label}
+                  </Text>
+                  <Text style={s.againPack}>{item.pack}</Text>
+                </Button>
+              );
+            })}
           </ScrollView>
         </>
       )}

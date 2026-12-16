@@ -35,6 +35,7 @@ const SERVICE_VALUES = new Set([
 const TEXT = /\bbbnow\b|\bbb now\b|\bbigbasket now\b|\bquick delivery\b/i;
 // The bbnow card badge and location bar read "10 mins" / "Delivers in 8 mins".
 const MINUTES = /^(?:delivers in )?\d{1,2} mins?$/i;
+const SCHEDULED = /\b(?:scheduled?|tomorrow|next[ -]day|delivery slot)\b/i;
 
 function digitId(value: unknown): string | undefined {
   const raw =
@@ -110,9 +111,11 @@ function stockOf(obj: Record<string, unknown>): boolean | undefined {
   return undefined;
 }
 
-function objectQuick(obj: Record<string, unknown>): boolean {
+function objectQuick(obj: Record<string, unknown>): boolean | undefined {
+  let quick: boolean | undefined;
   for (const key of BOOL_KEYS) {
-    if (obj[key] === true) return true;
+    if (obj[key] === false) return false;
+    if (obj[key] === true) quick = true;
   }
   for (const key of [
     "deliveryType",
@@ -121,14 +124,11 @@ function objectQuick(obj: Record<string, unknown>): boolean {
     "fulfillment",
   ]) {
     const value = obj[key];
-    if (
-      typeof value === "string" &&
-      SERVICE_VALUES.has(value.trim().toLowerCase())
-    ) {
-      return true;
-    }
+    if (typeof value !== "string") continue;
+    if (SCHEDULED.test(value)) return false;
+    if (SERVICE_VALUES.has(value.trim().toLowerCase())) quick = true;
   }
-  return false;
+  return quick;
 }
 
 function jsonBlocks(doc: Document): unknown[] {
@@ -154,57 +154,51 @@ function jsonBlocks(doc: Document): unknown[] {
   return blocks;
 }
 
-function pageShows(doc: Document): boolean {
-  const root = doc.body ?? doc.documentElement;
-  if (!root) return false;
-  const hidden = concealed(doc);
-  for (const el of root.querySelectorAll("*")) {
+function delivery(root: Element, hidden: (el: Element) => boolean) {
+  let quick: boolean | undefined;
+  for (const el of [root, ...root.querySelectorAll("*")]) {
     if (
       el.closest("script, style, noscript, nav, footer, header") ||
       hidden(el)
     )
       continue;
-    const marked = (el.getAttribute("data-service") ?? "")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (marked.length > 0 && marked.length <= 48 && TEXT.test(marked))
-      return true;
     for (const bit of [
       ownText(el),
+      el.getAttribute("data-service") ?? "",
       el.getAttribute("aria-label") ?? "",
       el.getAttribute("alt") ?? "",
       el.getAttribute("title") ?? "",
     ]) {
       const value = bit.replace(/\s+/g, " ").trim();
+      if (SCHEDULED.test(value)) return false;
       if (
         value.length > 0 &&
         value.length <= 48 &&
         (TEXT.test(value) || MINUTES.test(value))
       )
-        return true;
+        quick = true;
     }
   }
-  for (const block of jsonBlocks(doc)) {
-    if (
-      block &&
-      typeof block === "object" &&
-      BOOL_KEYS.some((key) => Reflect.get(block, key) === true)
-    )
-      return true;
-  }
-  return false;
+  return quick;
 }
 
-function embeddedBigbasket(doc: Document, url: URL): ParsedOffer[] {
+function embeddedBigbasket(
+  doc: Document,
+  url: URL,
+  record: (id: string, quick?: boolean) => void,
+): ParsedOffer[] {
   const visible = visibleInrAmounts(doc);
   const found = new Map<string, ParsedOffer>();
+  const pageId = productIdFromUrl("bigbasket", url.href);
   for (const block of jsonBlocks(doc)) {
     walkObjects(block, (obj) => {
-      if (found.size >= 40) return;
       const id = fieldId(obj);
-      if (!id || found.has(id)) return;
+      if (obj === block && pageId && !id) record(pageId, objectQuick(obj));
+      if (!id) return;
       const productUrl = productLink(id, obj, url);
       if (!productUrl) return;
+      record(id, objectQuick(obj));
+      if (found.size >= 40 || found.has(id)) return;
       const label = labelOf(obj.name, obj.title, obj.desc, obj.product_name);
       if (!label) return;
       const priced = embeddedPrice(obj, visible, KEYS);
@@ -231,7 +225,6 @@ function embeddedBigbasket(doc: Document, url: URL): ParsedOffer[] {
       if (priced.unitUnknown) row.unitUnknown = true;
       const available = stockOf(obj);
       if (available !== undefined) row.available = available;
-      if (objectQuick(obj)) row.quickService = true;
       found.set(id, row);
     });
   }
@@ -239,7 +232,30 @@ function embeddedBigbasket(doc: Document, url: URL): ParsedOffer[] {
 }
 
 export function readBigbasket(doc: Document, url: URL): PageRead {
-  return readStore("bigbasket", doc, url, embeddedBigbasket, pageShows(doc));
+  const service = new Map<string, boolean>();
+  const record = (id: string, quick?: boolean) => {
+    if (quick !== undefined && service.get(id) !== false)
+      service.set(id, quick);
+  };
+  const hidden = concealed(doc);
+  const pageId = productIdFromUrl("bigbasket", url.href);
+  if (pageId && doc.body) {
+    const related = [...doc.body.querySelectorAll("a[href]")].some((anchor) => {
+      const href = URL.parse(anchor.getAttribute("href") ?? "", url);
+      const id = href && productIdFromUrl("bigbasket", href.href);
+      return id && id !== pageId;
+    });
+    const quick = delivery(doc.body, hidden);
+    if (!related || quick === false) record(pageId, quick);
+  }
+  return readStore(
+    "bigbasket",
+    doc,
+    url,
+    (doc, url) => embeddedBigbasket(doc, url, record),
+    (id) => service.get(id) === true,
+    (card, id) => record(id, delivery(card, hidden)),
+  );
 }
 
 export function parseBigbasket(doc: Document, url: URL): Candidate[] {

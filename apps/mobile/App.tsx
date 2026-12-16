@@ -1,5 +1,6 @@
 import type { PriceSearchResult } from "@thriftto/comparison";
 import { fetch } from "expo/fetch";
+import { randomUUID } from "expo-crypto";
 import * as Location from "expo-location";
 import {
   type RefObject,
@@ -568,6 +569,7 @@ function Compare() {
       return [...offers.values()];
     });
     recentItems.remember({
+      provider: item.provider,
       label: item.label,
       pack: item.pack,
       ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
@@ -589,10 +591,10 @@ function Compare() {
   const [testAdd, setTestAdd] = useState<TestAdd>();
   const adding = useRef(false);
   const lastSearch = useRef<ReviewItem[]>([]);
-  const onTestLink = useEffectEvent((raw: string) => {
+  const onTestLink = useEffectEvent((raw: string, session: string) => {
     if (typeof __DEV__ === "undefined" || !__DEV__) return;
     const { drive } = require("./dev-e2e") as typeof import("./dev-e2e");
-    drive(raw, {
+    drive(raw, session, {
       busy:
         !!run.current ||
         !!request.current ||
@@ -681,14 +683,19 @@ function Compare() {
   });
   useEffect(() => {
     if (typeof __DEV__ === "undefined" || !__DEV__ || !ready) return;
+    const session = randomUUID();
+    const metro: { log(level: "log", args: string[]): void } =
+      // biome-ignore lint/suspicious/noReactNativeDeepImports: Only Metro should receive the session, not the device console.
+      require("react-native/Libraries/Utilities/HMRClient").default;
+    metro.log("log", ["[thriftto-e2e] session:", session]);
     let active = true;
     const sub = Linking.addEventListener("url", ({ url }) => {
       active = false;
-      onTestLink(url);
+      onTestLink(url, session);
     });
     void Linking.getInitialURL()
       .then((url) => {
-        if (active && url) onTestLink(url);
+        if (active && url) onTestLink(url, session);
       })
       .catch(() => {});
     return () => {

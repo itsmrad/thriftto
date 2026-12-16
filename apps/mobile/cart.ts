@@ -2,6 +2,7 @@ import { searchIdentity } from "@thriftto/capture";
 import { NOW_HOME } from "./bridge.ts";
 import {
   confirmPin,
+  mediaUrl,
   navigationDecision,
   PROVIDERS,
   type Provider,
@@ -148,8 +149,7 @@ function validItem(value: unknown): value is CartItem {
     (row.uncertain === undefined || row.uncertain === true) &&
     (row.pinned === undefined || row.pinned === true) &&
     (row.imageUrl === undefined ||
-      (text(row.imageUrl) &&
-        URL.parse(row.imageUrl as string)?.protocol === "https:"))
+      (text(row.imageUrl) && /^https:\/\//i.test(row.imageUrl as string)))
   );
 }
 
@@ -173,11 +173,30 @@ function validSearchItem(row: Record<string, unknown>) {
   );
 }
 
-export function parseCart(raw: string | null): CartItem[] {
+export function cleanCartImage(item: CartItem): CartItem {
+  if (item.imageUrl === undefined) return item;
+  const { imageUrl, ...line } = item;
+  const image = mediaUrl(item.provider, imageUrl);
+  if (image === imageUrl) return item;
+  return image ? { ...line, imageUrl: image } : line;
+}
+
+export function parseCart(
+  raw: string | null,
+  migrateImages?: (items: CartItem[]) => void,
+): CartItem[] {
   try {
     const value: unknown = JSON.parse(raw ?? "[]");
-    const items = Array.isArray(value) ? value.filter(validItem) : [];
-    return items.every((item) => item.pin === items[0]?.pin) ? items : [];
+    if (!Array.isArray(value)) return [];
+    const items = value.filter(validItem);
+    if (!items.every((item) => item.pin === items[0]?.pin)) return [];
+    const clean = items.map(cleanCartImage);
+    if (
+      items.length === value.length &&
+      clean.some((item, i) => item !== items[i])
+    )
+      migrateImages?.(clean);
+    return clean;
   } catch {
     return [];
   }
@@ -222,7 +241,7 @@ export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
     added: 0,
     ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
   };
-  return validItem(next) ? [...cart, next] : [...cart];
+  return validItem(next) ? [...cart, cleanCartImage(next)] : [...cart];
 }
 
 export function setQuantity(

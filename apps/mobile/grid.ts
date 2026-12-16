@@ -1,4 +1,4 @@
-import { type Provider, type ReviewItem, STORES } from "./capture.ts";
+import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture.ts";
 import { type CartItem, paise } from "./cart.ts";
 import { packSize, quoteAge, unitPrice } from "./quotes.ts";
 import type { PackGroup } from "./search.ts";
@@ -156,6 +156,7 @@ export function byBrand(products: readonly ProductPacks[], brand?: string) {
 }
 
 export type Suggestion = {
+  provider?: Provider;
   text: string;
   kind: "recent" | "product" | "grocery";
   image?: string | number;
@@ -166,7 +167,7 @@ export function suggest(
   draft: string,
   recent: readonly string[],
   groceries: readonly { name: string; image: number }[],
-  seen: readonly { label: string; imageUrl?: string }[],
+  seen: readonly { label: string; provider: Provider; imageUrl?: string }[],
 ) {
   const typed = text(draft).split(" ").filter(Boolean);
   const hit = (value: string) => {
@@ -192,11 +193,13 @@ export function suggest(
         image: item.image,
       });
   for (const item of seen)
-    if (hit(item.label))
+    if (hit(item.label)) {
+      const image = mediaUrl(item.provider, item.imageUrl);
       add({
         text: item.label,
         kind: "product",
-        ...(item.imageUrl ? { image: item.imageUrl } : {}),
+        ...(image ? { image, provider: item.provider } : {}),
       });
+    }
   return out;
 }

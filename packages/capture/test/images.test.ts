@@ -12,65 +12,71 @@ import {
   parseZepto,
 } from "../dist/index.js";
 
-const image = "https://cdn.example/milk.webp";
 const load = (name: string) =>
   parseHTML(
     readFileSync(new URL(`./fixtures/${name}.html`, import.meta.url), "utf8"),
   ).document;
-for (const [fixture, parse, href, path, photo] of [
+for (const [fixture, parse, href, path, image, photo] of [
   [
     "blinkit-listing",
     parseBlinkit,
     "https://blinkit.com/s/?q=milk",
     "/prn/sample/prid/123",
-    `<img srcset="/small.jpg 180w, ${image} 720w" src="/medium.jpg">`,
+    "https://cdn.grofers.com/milk.webp",
+    `<img srcset="/small.jpg 180w, PHOTO 720w" src="/medium.jpg">`,
   ],
   [
     "zepto-listing",
     parseZepto,
     "https://www.zepto.com/search?query=milk",
     "/pn/sample/pvid/2a231315-2b07-4de0-af4a-3a4f9c48ad0c",
-    `<img src="data:image/svg+xml,empty" data-src="${image}">`,
+    "https://cdn.zeptonow.com/milk.webp",
+    `<img src="data:image/svg+xml,empty" data-src="PHOTO">`,
   ],
   [
     "bigbasket-listing",
     parseBigbasket,
     "https://www.bigbasket.com/ps/?q=milk",
     "/pd/12345/sample-milk",
-    `<picture><source srcset="${image} 2x, /small.jpg 1x"><img src="/blank.svg"></picture>`,
+    "https://www.bbassets.com/milk.webp",
+    `<picture><source srcset="PHOTO 2x, /small.jpg 1x"><img src="/blank.svg"></picture>`,
   ],
 ] as const) {
   test(`${fixture}: select the product photo, not tiny art, badges or placeholders`, () => {
     const doc = load(fixture);
-    doc.body.innerHTML = `<article><a href="${path}" aria-label="Sample Milk"><img width="16" src="/small.png"><img alt="Offer badge" src="/sale.png">${photo}<span>500 ml</span><span>₹32</span></a><button>Add</button></article>`;
+    doc.body.innerHTML = `<article><a href="${path}" aria-label="Sample Milk"><img width="16" src="/small.png"><img alt="Offer badge" src="/sale.png">${photo.replace("PHOTO", `${image}?size=200#fragment`)}<span>500 ml</span><span>₹32</span></a><button>Add</button></article>`;
     assert.equal(parse(doc, new URL(href))[0]?.imageUrl, image);
   });
 }
 
-for (const [fixture, parse, href, selector] of [
+for (const [fixture, parse, href, selector, image] of [
   [
     "amazon-now-results",
     parseAmazonNow,
     "https://www.amazon.in/tez/browse/home",
     "article",
+    "https://m.media-amazon.com/milk.webp",
   ],
   [
     "flipkart-minutes-search",
     parseFlipkartMinutes,
     "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
     "a",
+    "https://rukminim2.flixcart.com/milk.webp",
   ],
   [
     "live-instamart-search",
     parseInstamart,
     "https://www.swiggy.com/instamart/search?query=milk",
     "img",
+    "https://media-assets.swiggy.com/milk.webp",
   ],
   [
     "live-jiomart-search",
     parseJiomart,
     "https://www.jiomart.com/products?q=milk",
     "img",
+    "https://www.jiomart.com/images/milk.webp",
   ],
 ] as const) {
   test(`${fixture}: retain lazy images on the correct parsed cards`, () => {
@@ -80,7 +86,7 @@ for (const [fixture, parse, href, selector] of [
       img.setAttribute("src", "https://cdn.example/placeholder.png");
       img.setAttribute(
         "data-srcset",
-        `http://unsafe.example/img 4x, ${image} 2x, /small.jpg 1x`,
+        `https://cdn.grofers.com/img 4x, ${image}?w=200 2x, /small.jpg 1x`,
       );
       if (img !== el) el.append(img);
     }

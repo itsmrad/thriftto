@@ -1,5 +1,5 @@
 import type { CoverageStatus, PriceSearchResult } from "@thriftto/comparison";
-import { PROVIDERS } from "./capture.ts";
+import { mediaUrl, PROVIDERS } from "./capture.ts";
 import { indianPin } from "./location.ts";
 import { MAX_AGE } from "./quotes.ts";
 import { ATTENTION_TEXT, STATUS_TEXT, type StoreResult } from "./search.ts";
@@ -77,19 +77,6 @@ function offer(value: unknown) {
 }
 
 function group(value: unknown) {
-  if (record(value) && value.imageUrl !== undefined) {
-    const image =
-      typeof value.imageUrl === "string" && value.imageUrl.length <= 2048
-        ? URL.parse(value.imageUrl)
-        : null;
-    if (
-      image?.protocol !== "https:" ||
-      image.username ||
-      image.password ||
-      /\.svgz?$/i.test(image.pathname)
-    )
-      return false;
-  }
   return (
     record(value) &&
     text(value.sku) &&
@@ -159,7 +146,16 @@ export async function livePrices(
     if (response.status === 400) return invalid;
     if (!response.ok) return unavailable;
     const data: unknown = await response.json();
-    return valid(data, pin) ? data : unavailable;
+    if (!valid(data, pin)) return unavailable;
+    for (const group of data.groups) {
+      if (group.imageUrl === undefined) continue;
+      const image = group.offers
+        .map(({ provider }) => mediaUrl(provider, group.imageUrl))
+        .find(Boolean);
+      if (!image) return unavailable;
+      group.imageUrl = image;
+    }
+    return data;
   } catch (error) {
     if (signal.aborted) throw error;
     return unavailable;

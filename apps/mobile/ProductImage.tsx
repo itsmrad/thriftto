@@ -1,18 +1,22 @@
 import { useState } from "react";
 import { Image, StyleSheet, View } from "react-native";
+import { mediaUrl, type Provider } from "./capture";
 import { radius, space } from "./tokens";
 import { palette as c, Icon } from "./ui";
 
 export function ProductImage({
-  uri,
+  uri: source,
+  provider,
   large = false,
   bare = false,
 }: {
   uri: string | undefined;
+  provider: Provider | undefined;
   large?: boolean;
   bare?: boolean;
 }) {
   const [loaded, setLoaded] = useState<string>();
+  const uri = mediaUrl(provider, source);
   const ready = !!uri && loaded === uri;
   return (
     <View

@@ -27,7 +27,7 @@ type Actions = {
   ) => string;
 };
 
-function request(raw: string) {
+function request(raw: string, session: string) {
   if (
     raw.length > 512 ||
     !/^(?:exp:\/\/127\.0\.0\.1:8081\/--\/dev\/e2e|thriftto:\/\/\/?dev\/e2e)\?[^#]+$/.test(
@@ -41,6 +41,13 @@ function request(raw: string) {
   } catch {
     return;
   }
+  if (
+    !session ||
+    params.getAll("token").length !== 1 ||
+    params.get("token") !== session
+  )
+    return;
+  params.delete("token");
   const action = params.get("action");
   if (action === "pin") {
     const pin = params.get("pin");
@@ -105,9 +112,9 @@ function summary(item: ReviewItem) {
   };
 }
 
-export function drive(raw: string, app: Actions) {
+export function drive(raw: string, session: string, app: Actions) {
   if (typeof __DEV__ === "undefined" || !__DEV__) return;
-  const cmd = request(raw);
+  const cmd = request(raw, session);
   if (!cmd) return;
   const { action, provider } = cmd;
   function log(status: string, detail: object = {}) {

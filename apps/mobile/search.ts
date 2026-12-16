@@ -1,6 +1,7 @@
 import { NOW_HOME } from "./bridge.ts";
 import {
   acceptCapture,
+  mediaUrl,
   PROVIDERS,
   type Provider,
   pageProvider,
@@ -460,6 +461,7 @@ export function startSearch(options: {
 
 export type PackGroup = {
   imageUrl?: string;
+  imageProvider?: Provider;
   pack: string;
   items: ReviewItem[];
   best: ReadonlySet<string>;
@@ -491,8 +493,16 @@ export function groupByPack(
               .map((item) => item.id)
           : [],
       );
-      const imageUrl = sorted.find((item) => item.imageUrl)?.imageUrl;
-      return { pack, items: sorted, best, ...(imageUrl ? { imageUrl } : {}) };
+      const result: PackGroup = { pack, items: sorted, best };
+      for (const item of sorted) {
+        const image = mediaUrl(item.provider, item.imageUrl);
+        if (image) {
+          result.imageUrl = image;
+          result.imageProvider = item.provider;
+          break;
+        }
+      }
+      return result;
     })
     .sort((a, b) => {
       const low = (group: PackGroup) =>

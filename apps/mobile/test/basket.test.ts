@@ -280,8 +280,8 @@ test("rechecks dedupe and cap products, search only connected stores, and cancel
     line(offer("blinkit", 60, `Item ${i}`)),
   );
   const jobs = planRecheck([...cart, ...cart], ["zepto", "zepto", "blinkit"]);
-  assert.equal(jobs.length, 60);
-  assert.equal(new Set(jobs.map((j) => j.url)).size, 60);
+  assert.equal(jobs.length, 14);
+  assert.equal(new Set(jobs.map((j) => j.url)).size, 14);
   assert.ok(jobs.every((j) => j.kind === "search"));
   let mounted: readonly Job[] = [];
   let completed = 0;
@@ -311,7 +311,7 @@ test("rechecks dedupe and cap products, search only connected stores, and cancel
     update: () => {},
     done: () => assert.fail(),
   });
-  assert.equal(mounted.length, 7);
+  assert.equal(mounted.length, 2);
   cancelled.cancel();
   assert.equal(mounted.length, 0);
 });

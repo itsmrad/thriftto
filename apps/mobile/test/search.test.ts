@@ -81,7 +81,7 @@ function candidate(overrides: Record<string, unknown> = {}) {
     pack: "500 ml",
     priceInr: "27",
     mrpInr: "29",
-    imageUrl: "https://cdn.zepto.example/a.jpg",
+    imageUrl: "https://cdn.zeptonow.com/a.jpg",
     available: true,
     ...overrides,
   };
@@ -213,7 +213,7 @@ test("only connected stores are searched, each loaded exactly once", () => {
   assert.equal(items.length, 1);
   assert.equal(items[0]?.priceInr, "27");
   assert.equal(items[0]?.mrpInr, "29");
-  assert.equal(items[0]?.imageUrl, "https://cdn.zepto.example/a.jpg");
+  assert.equal(items[0]?.imageUrl, "https://cdn.zeptonow.com/a.jpg");
   assert.equal(items[0]?.productId, pvid);
   assert.ok(web.timers.every((timer) => timer.cleared));
 });
@@ -394,8 +394,8 @@ function item(overrides: Partial<ReviewItem>): ReviewItem {
 }
 
 test("pack thumbnails prefer the best offer and fall back within the same pack", () => {
-  const best = "https://cdn.example/best.jpg";
-  const other = "https://cdn.example/other.jpg";
+  const best = "https://cdn.zeptonow.com/best.jpg";
+  const other = "https://cdn.zeptonow.com/other.jpg";
   const offers = [
     item({ priceInr: "32", imageUrl: other }),
     item({ priceInr: "30", imageUrl: best }),

@@ -1,3 +1,4 @@
+export { mediaUrl } from "../../comparison/dist/image.js";
 export { parseAmazonNow, readAmazonNow } from "./parsers/amazon-now.js";
 export { parseBigbasket, readBigbasket } from "./parsers/bigbasket.js";
 export { parseBlinkit, readBlinkit } from "./parsers/blinkit.js";

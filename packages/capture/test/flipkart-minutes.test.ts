@@ -18,10 +18,32 @@ test("saved Minutes pages: selected pack and rendered search cards only; skip Xt
       doc.querySelector("link[rel=canonical]")?.getAttribute("href") ?? "",
     ),
   );
+  const listing = fixture("search");
+  const advertised = [...listing.querySelectorAll("a[href*='/p/itm']")].filter(
+    (link) => {
+      let card = link;
+      while (
+        card.parentElement?.querySelectorAll("a[href*='/p/itm']").length === 1
+      )
+        card = card.parentElement;
+      return [...card.querySelectorAll("div")].some(
+        (node) => node.textContent?.trim() === "AD",
+      );
+    },
+  );
+  assert.equal(advertised.length, 4);
   const search = parseFlipkartMinutes(
-    fixture("search"),
+    listing,
     new URL("https://www.flipkart.com/search"),
   );
+  for (const link of advertised) {
+    const id = new URL(
+      link.getAttribute("href") ?? "",
+      "https://www.flipkart.com",
+    ).searchParams.get("pid");
+    assert.ok(id);
+    assert.ok(!search.some((item) => item.productId === id));
+  }
   assert.equal(pdp.length, 1);
   assert.equal(pdp[0]?.confidence, "jsonld");
   assert.equal(pdp[0]?.productId, "MLKEUGQGVYFKTHWZ");
@@ -33,13 +55,9 @@ test("saved Minutes pages: selected pack and rendered search cards only; skip Xt
     search.map((r) => [r.label, r.pack, r.priceInr]),
     [
       ["Amul Taaza Toned Milk", "200 ml", "18"],
-      ["EPIGAMIA Strawberry Milk Shake", "180 ml", "33"],
       ["Amul Lactose Free Milk", "250 ml", "26"],
-      ["EPIGAMIA Vanilla Milk Shake", "180 ml", "32"],
       ["Amul Cow Milk", "1 l", "82"],
       ["Amul Gold Milk", "1 l", "86"],
-      ["Phab 10 g Protein Milkshake - Double Chocolate", "200 ml", "69"],
-      ["Phab 10 g Protein Milkshake - Kulfi Caramel", "200 ml", "69"],
     ],
   );
 });

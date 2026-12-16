@@ -413,7 +413,7 @@ test("in the background the bundled script waits for rendered listing cards", as
   const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
   const run = runBundle("", "https://www.zepto.com/search?query=milk", 3000);
   setTimeout(() => {
-    run.document.body.innerHTML = `<div><a href="/pn/amul/pvid/${pvid}"><img src="https://cdn.example/a.jpg" alt="Amul Taaza Toned Milk"><span>500 ml</span><span>₹27</span><s>₹29</s></a><button>ADD</button></div>`;
+    run.document.body.innerHTML = `<div><a href="/pn/amul/pvid/${pvid}"><img src="https://cdn.zeptonow.com/a.jpg" alt="Amul Taaza Toned Milk"><span>500 ml</span><span>₹27</span><s>₹29</s></a><button>ADD</button></div>`;
   }, 100);
   const review = acceptCapture(await run.posted, "zepto", now);
   assert.ok(!("error" in review));
@@ -431,7 +431,7 @@ test("in the background the bundled script waits for rendered listing cards", as
         productId: pvid,
         priceInr: "27",
         mrpInr: "29",
-        imageUrl: "https://cdn.example/a.jpg",
+        imageUrl: "https://cdn.zeptonow.com/a.jpg",
         pack: "500 ml",
       },
     ],
@@ -522,6 +522,8 @@ test("captured image and MRP must be https and not below the price", () => {
     );
   for (const extra of [
     { imageUrl: "http://cdn.example/a.jpg" },
+    { imageUrl: "https://cdn.example/a.jpg" },
+    { imageUrl: "https://cdn.grofers.com/a.jpg" },
     { imageUrl: "javascript:alert(1)" },
     { imageUrl: "https://user:pw@cdn.example/a.jpg" },
     { mrpInr: "26" },
@@ -533,8 +535,12 @@ test("captured image and MRP must be https and not below the price", () => {
       JSON.stringify(extra),
     );
   }
-  const ok = read({ imageUrl: "https://cdn.example/a.jpg", mrpInr: "29" });
+  const ok = read({
+    imageUrl: "https://cdn.zeptonow.com/a.jpg?w=200#fragment",
+    mrpInr: "29",
+  });
   assert.ok(!("error" in ok));
+  assert.equal(ok.items[0]?.imageUrl, "https://cdn.zeptonow.com/a.jpg");
   assert.equal(ok.items[0]?.mrpInr, "29");
 });
 
@@ -543,6 +549,32 @@ const bigbasketCard = (id: string, slug: string, name: string, price: string) =>
   `<li><div><a href="/pd/${id}/${slug}/"><div><div><img alt="${name} 1 L " src="https://www.bbassets.com/media/uploads/p/s/${id}_8-${slug}.jpg"></div><span>₹1 OFF</span></div></a></div><div><h3><a href="/pd/${id}/${slug}/"><div><div>Amul</div><div>10 mins</div></div><div>${name}</div></a><div><p>1 L </p><button></button></div></h3></div><div><span>${price}</span><s>₹86</s></div><div><div role="group"><button><p>Add</p></button></div></div></li>`;
 const bigbasketPage = (cards: string) =>
   `<div aria-hidden="true"><p>Select location to view product availability in your area</p><main>${cards}</main></div><div role="dialog" aria-modal="true"><p>Get the bigbasket app</p><button>Continue with web</button></div>`;
+
+test("login and location controls override real cards, unlike promotions", async () => {
+  const card = bigbasketCard(
+    "40175764",
+    "milk",
+    "Amul Gold Homogenised Milk",
+    "₹83",
+  );
+  for (const [controls, expected] of [
+    ['<input type="password">', "login"],
+    ['<input type="tel">', "login"],
+    ["<button>Send OTP</button>", "login"],
+    ['<input placeholder="Enter pincode">', "location"],
+    ["<button>Select delivery address</button>", "location"],
+    ["<button>View discounts</button>", "ok"],
+  ] as const) {
+    const html = `${card}<div role="dialog">${controls}</div>`;
+    const result = JSON.parse(
+      String(
+        await runBundle(html, "https://www.bigbasket.com/ps/?q=milk").posted,
+      ),
+    );
+    assert.equal(result.page, expected);
+    assert.equal(result.candidates.length, expected === "ok" ? 1 : 0);
+  }
+});
 
 test("BigBasket's location hint is not a gate while product cards are on the page", async () => {
   const href = "https://www.bigbasket.com/ps/?q=amul%20milk";

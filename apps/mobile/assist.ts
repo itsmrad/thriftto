@@ -55,7 +55,7 @@ export function withConsent(send: Ask, confirm: () => Promise<boolean>): Ask {
 export function assistantEndpoint(prices = pricesEndpoint()) {
   if (!prices) return;
   const url = new URL(prices);
-  if (!allowedTransport(prices, url, true)) return;
+  if (!allowedTransport(prices, url)) return;
   url.pathname = url.pathname.replace(/\/prices$/, "/assist");
   url.search = "";
   url.hash = "";

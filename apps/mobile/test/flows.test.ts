@@ -39,7 +39,7 @@ const lines = cart.addToCart(cart.addToCart([], offer), {
 const stores = ["blinkit", "zepto"];
 
 function renderScreen(
-  name: "App" | "Cart" | "Stores" | "ProductImage",
+  name: "App" | "Cart" | "Stores" | "Shop" | "ProductImage",
   props: Record<string, unknown>,
   overrides: Record<string, unknown> = {},
   component?: string,
@@ -158,6 +158,7 @@ function renderScreen(
   runInNewContext(code, {
     __DEV__: dev,
     URL,
+    console,
     module,
     exports: module.exports,
     require: (id: string) =>
@@ -191,7 +192,7 @@ function renderScreen(
 test("product thumbnails keep their footprint and a silent placeholder on load failure", () => {
   const { renderer, find } = renderScreen(
     "ProductImage",
-    { uri: "https://cdn.example/milk.jpg" },
+    { provider: "blinkit", uri: "https://cdn.grofers.com/milk.jpg" },
     {},
     "ProductImage",
   );
@@ -211,6 +212,48 @@ test("product thumbnails keep their footprint and a silent placeholder on load f
   assert.ok(find("icon"));
   assert.equal(find("View"), tile);
   act(() => renderer.unmount());
+});
+
+test("visible store failures discard the failing URL and disable reconciliation", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const name of ["Stores", "Shop"] as const) {
+    const uri = "https://blinkit.com/";
+    const modal = renderScreen(
+      name,
+      {
+        page: { provider: "blinkit", mode: "checkout", uri },
+        reconcile: () => assert.fail("must not reconcile"),
+        initialPin: "",
+      },
+      {},
+      name === "Shop" ? "default" : "StorePage",
+    );
+    const web = modal.find("web").props;
+    act(() => web.onLoad({ nativeEvent: { url: uri } }));
+    act(() =>
+      web.onError({
+        nativeEvent: {
+          url: `${uri}?private-marker`,
+          description: "private-marker",
+        },
+      }),
+    );
+    const rendered = JSON.stringify(modal.renderer.toJSON());
+    assert.match(rendered, /Close and retry/);
+    assert.doesNotMatch(rendered, /private-marker/);
+    if (name === "Stores")
+      assert.equal(
+        modal.renderer.root.findByProps({
+          accessibilityLabel: "I checked my cart on Blinkit",
+        }).props.disabled,
+        true,
+      );
+    act(() => modal.renderer.unmount());
+  }
+  assert.doesNotMatch(
+    JSON.stringify(warn.mock.calls.map((call) => call.arguments)),
+    /private-marker/,
+  );
 });
 
 test("duplicate WKWebView history finishes preserve the pending capture but a new navigation fails", () => {
@@ -635,8 +678,7 @@ test("a stale uncertain line never blocks a fresh sibling or gets replayed", asy
   });
   assert.ok(
     renderer.root.findByProps({
-      accessibilityLabel:
-        "Refresh prices for all items, once per connected store",
+      accessibilityLabel: "Refresh cart prices",
     }),
   );
   press("Checkout on Blinkit");
@@ -682,13 +724,13 @@ test("test links are inert in release; development runs one search, selection an
   const driver = require("../dev-e2e.ts");
   const base = "exp://127.0.0.1:8081/--/dev/e2e?provider=blinkit&action=";
   globals.__DEV__ = false;
-  driver.drive(`${base}cart`, {
+  driver.drive(`${base}cart&token=job`, "job", {
     cart: () => assert.fail("Production must ignore links"),
   });
-  driver.drive("thriftto://dev/e2e?action=reset", {
+  driver.drive("thriftto://dev/e2e?action=reset&token=job", "job", {
     reset: () => assert.fail("Release must ignore resets"),
   });
-  driver.drive("thriftto://dev/e2e?action=pin&pin=560001", {
+  driver.drive("thriftto://dev/e2e?action=pin&pin=560001&token=job", "job", {
     pin: () => assert.fail("Release must ignore PIN changes"),
   });
   assert.equal(logs.length, 0);
@@ -703,6 +745,7 @@ test("test links are inert in release; development runs one search, selection an
   );
   act(() => release.renderer.unmount());
   globals.__DEV__ = true;
+  const metro = t.mock.fn();
   let emit!: (event: { url: string }) => void;
   const remove = test.mock.fn();
   const searches: Parameters<typeof startSearch>[0][] = [];
@@ -719,6 +762,7 @@ test("test links are inert in release; development runs one search, selection an
         },
       },
       "./dev-e2e": driver,
+      "react-native/Libraries/Utilities/HMRClient": { default: { log: metro } },
       "./location": require("../location.ts"),
       "./Cart.tsx": {
         CartSheet: "Cart",
@@ -760,7 +804,19 @@ test("test links are inert in release; development runs one search, selection an
     true,
   );
   await act(async () => {});
-  const fire = async (url: string) => act(async () => emit({ url }));
+  assert.equal(searches.length, 0);
+  assert.equal(metro.mock.callCount(), 1);
+  assert.equal(metro.mock.calls[0]?.arguments[1][1], "job");
+  for (const token of ["", "&token=wrong", "&token=job&token=job"]) {
+    await act(async () =>
+      emit({ url: `thriftto://dev/e2e?action=reset${token}` }),
+    );
+    assert.equal(current.length, 1);
+    assert.equal(logs.length, 0);
+  }
+  const fire = async (url: string) =>
+    act(async () => emit({ url: `${url}&token=job` }));
+  await fire(`${base}status`);
   const finish = (index: number) => {
     const search = searches[index];
     assert.ok(search);
@@ -1070,7 +1126,7 @@ test("refresh refuses an otherwise identical price from another branch or varian
         },
       },
     );
-    press("Refresh prices for all items, once per connected store");
+    press("Refresh cart prices");
     act(() => {
       find("approval").props.onConfirm();
     });
@@ -1078,6 +1134,60 @@ test("refresh refuses an otherwise identical price from another branch or varian
     assert.equal(updated, false);
     act(() => renderer.unmount());
   }
+});
+
+test("stopping refresh keeps completed quotes, shows the remaining count and resumes unfinished searches", () => {
+  const template = lines[0];
+  assert.ok(template);
+  const cart = Array.from({ length: 16 }, (_, i) => ({
+    ...template,
+    key: `blinkit:${i}`,
+    productId: String(i),
+    label: `Item ${i}`,
+  }));
+  let current: typeof lines = cart;
+  let run!: Parameters<typeof import("../basket/index.ts").startRecheck>[0];
+  const { renderer, find, press } = renderScreen(
+    "Cart",
+    {
+      cart,
+      offers: [],
+      connected: ["blinkit"],
+      update: (change: (items: typeof lines) => typeof lines) => {
+        current = change(current);
+      },
+      setOffers: () => {},
+    },
+    {
+      "./basket": {
+        startRecheck: (options: typeof run) => {
+          run = options;
+          return { cancel() {} };
+        },
+      },
+    },
+  );
+  press("Refresh cart prices");
+  act(() => find("approval").props.onConfirm());
+  assert.equal(run.jobs?.length, 14);
+  const first = run.jobs?.[0];
+  assert.ok(first);
+  act(() =>
+    run.update(first, {
+      status: "found",
+      items: [{ ...offer, label: "Item 0", productId: "0", priceInr: "27" }],
+    }),
+  );
+  press("Stop refreshing prices");
+  assert.equal(current[0]?.priceInr, "27");
+  assert.ok(renderer.root.findByProps({ children: "15 more not refreshed" }));
+  press("Continue refreshing cart prices");
+  act(() => find("approval").props.onConfirm());
+  assert.equal(run.jobs?.length, 14);
+  assert.notEqual(run.jobs?.[0]?.url, first.url);
+  act(() => run.done([]));
+  assert.ok(renderer.root.findByProps({ children: "1 more not refreshed" }));
+  act(() => renderer.unmount());
 });
 
 test("the cart shows what auto-adjust saves against one store, applies the split and pins items", () => {
@@ -1160,8 +1270,7 @@ test("the cart shows what auto-adjust saves against one store, applies the split
     assert.ok(texts().includes(text), text);
   assert.ok(
     renderer.root.findByProps({
-      accessibilityLabel:
-        "Refresh prices for all items, once per connected store",
+      accessibilityLabel: "Refresh cart prices",
     }),
   );
   act(() =>

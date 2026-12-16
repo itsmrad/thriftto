@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { quoteAge, unitPrice } from "./quotes";
+import { type RecentItem, recentItem } from "./recent-item";
 import {
   Button,
   palette as c,
@@ -139,23 +140,9 @@ export function useRecentSearches() {
   return { recent, remember };
 }
 
-export type RecentItem = { label: string; pack: string; imageUrl?: string };
+export type { RecentItem };
 
 const itemsKey = "thriftto.recentItems";
-
-function recentItem(value: unknown): RecentItem | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const { label, pack, imageUrl } = value as Record<string, unknown>;
-  if (typeof label !== "string" || !label || label.length > 128) return;
-  if (typeof pack !== "string" || pack.length > 32) return;
-  const photo =
-    typeof imageUrl === "string" &&
-    imageUrl.length <= 2048 &&
-    URL.parse(imageUrl)?.protocol === "https:"
-      ? imageUrl
-      : undefined;
-  return photo ? { label, pack, imageUrl: photo } : { label, pack };
-}
 
 /** Products the person added to a cart, newest first, kept on this device only. */
 export function useRecentItems() {
@@ -164,13 +151,14 @@ export function useRecentItems() {
     void AsyncStorage.getItem(itemsKey)
       .then((raw) => {
         const value: unknown = JSON.parse(raw ?? "[]");
-        if (Array.isArray(value))
-          setItems(
-            value
-              .map(recentItem)
-              .filter((item) => !!item)
-              .slice(0, 12),
-          );
+        if (!Array.isArray(value)) return;
+        const clean = value
+          .map(recentItem)
+          .filter((item) => !!item)
+          .slice(0, 12);
+        setItems(clean);
+        const saved = JSON.stringify(clean);
+        if (raw && raw !== saved) return AsyncStorage.setItem(itemsKey, saved);
       })
       .catch(() => {});
   }, []);

@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
+import { mediaUrl } from "./image.js";
 import { isProductId } from "./product-id.js";
 import { CATALOG_PROVIDERS, type Catalog, type Observation } from "./types.js";
 
@@ -40,19 +41,7 @@ export const observationSchema = z.strictObject({
   available: z.boolean(),
   pricePaise: z.int().positive(),
   observedAt: z.iso.datetime({ precision: 3 }),
-  imageUrl: z
-    .string()
-    .max(2048)
-    .refine((value) => {
-      const url = URL.parse(value);
-      return (
-        url?.protocol === "https:" &&
-        !url.username &&
-        !url.password &&
-        !/\.svgz?$/i.test(url.pathname)
-      );
-    })
-    .optional(),
+  imageUrl: z.string().max(2048).optional(),
 });
 
 function readFile(path: string): unknown {
@@ -141,6 +130,11 @@ export function parseCatalogFile(input: unknown, index = catalogIndex()) {
   }
   const observations = file.observations.map((raw, i) => {
     const row = observationSchema.parse(raw);
+    if (row.imageUrl !== undefined) {
+      const image = mediaUrl(row.provider, row.imageUrl);
+      if (!image) throw new Error();
+      row.imageUrl = image;
+    }
     if (index.positions.has(observationKey(row))) throw new Error();
     index.record(row, file.productIds?.[i], i);
     return row;

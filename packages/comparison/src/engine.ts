@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mediaUrl } from "./image.js";
 import {
   CATALOG_PROVIDERS,
   type Catalog,
@@ -146,12 +147,14 @@ function compare(stores: Product["stores"], now: number, limit: number) {
   offers.sort((a, b) => comparable(a) - comparable(b));
   const lowestPricePaise =
     offers.find((offer) => offer.fresh && offer.available)?.pricePaise ?? null;
-  const imageUrl = offers.find((offer) => offer.history[0]?.imageUrl)
-    ?.history[0]?.imageUrl;
+  const visible = offers.slice(0, limit);
+  const imageUrl = visible
+    .map((offer) => mediaUrl(offer.provider, offer.history[0]?.imageUrl))
+    .find(Boolean);
   return {
     ...(imageUrl ? { imageUrl } : {}),
     lowestPricePaise,
-    offers: offers.slice(0, limit).map((offer) => ({
+    offers: visible.map((offer) => ({
       ...offer,
       history: offer.history.map(({ pricePaise, available, observedAt }) => ({
         pricePaise,

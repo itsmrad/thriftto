@@ -60,10 +60,10 @@ function poll() {
   const read = readerFor(url);
   if (!read) return;
   let report: PageRead | undefined;
+  const gate = interruption();
   const state =
-    minutes || nowStore || url.pathname === "/tez/browse"
-      ? (interruption() ?? "ok")
-      : undefined;
+    gate ??
+    (minutes || nowStore || url.pathname === "/tez/browse" ? "ok" : undefined);
   try {
     if (!state || state === "ok")
       report = minutes
@@ -87,7 +87,7 @@ function poll() {
     /(?:^|\n)0 items?(?:\n|$)/i.test(initialDocument.body?.innerText ?? "");
   const pending =
     (page === "ok" && !bigbasketEmpty) ||
-    (blinkit && page === "location" && elapsed < 1500);
+    (!gate && blinkit && page === "location" && elapsed < 1500);
   if (!rows.length && pending && elapsed < wait) {
     setTimeout(poll, 500);
     return;

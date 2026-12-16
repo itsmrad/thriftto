@@ -8,17 +8,20 @@ import {
 } from "expo/config-plugins";
 
 const withPilotNetwork: ConfigPlugin = (config) => {
-  if (process.env.EXPO_PUBLIC_PRICES_ENDPOINT !== "http://100.69.234.6:8084")
-    return config;
+  const preview =
+    process.env.EAS_BUILD_PROFILE === "preview" &&
+    process.env.EXPO_PUBLIC_BUILD_PROFILE === "preview" &&
+    process.env.EXPO_PUBLIC_PRICES_ENDPOINT === "http://100.69.234.6:8084";
 
   withAndroidManifest(config, (mod) => {
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(
       mod.modResults,
     );
-    app.$["android:networkSecurityConfig"] = "@xml/pilot_network";
+    if (preview) app.$["android:networkSecurityConfig"] = "@xml/pilot_network";
     app.$["android:usesCleartextTraffic"] = "false";
     return mod;
   });
+  if (!preview) return config;
   return withDangerousMod(config, [
     "android",
     async (mod) => {

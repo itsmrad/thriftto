@@ -299,11 +299,11 @@ test("a rendered listing yields one row per product card with image and MRP", ()
   const { document, url } = page(
     `<main>
       <div class="card"><a href="/pn/amul-taaza/pvid/${pvid}">
-        <img src="https://cdn.zepto.example/a.jpg?w=200" alt="Amul Taaza Toned Milk">
+        <img src="https://cdn.zeptonow.com/a.jpg?w=200" alt="Amul Taaza Toned Milk">
         <span>500 ml</span><span>₹27</span><s>₹29</s></a>
         <button>ADD</button></div>
       <div class="card"><a href="/pn/nandini/pvid/${pvid2}">
-        <img src="/b.jpg" alt="Nandini Toned Milk">
+        <img src="//cdn.zeptonow.com/b.jpg" alt="Nandini Toned Milk">
         <span>1 l</span><span>₹48</span><span>Out of stock</span></a></div>
       <a href="/pn/amul-taaza/pvid/${pvid}">Amul again</a>
     </main>`,
@@ -340,7 +340,7 @@ test("a rendered listing yields one row per product card with image and MRP", ()
         priceInr: "27",
         mrpInr: "29",
         available: true,
-        imageUrl: "https://cdn.zepto.example/a.jpg?w=200",
+        imageUrl: "https://cdn.zeptonow.com/a.jpg",
         confidence: "dom",
       },
       {
@@ -350,7 +350,7 @@ test("a rendered listing yields one row per product card with image and MRP", ()
         priceInr: "48",
         mrpInr: undefined,
         available: false,
-        imageUrl: "https://www.zepto.com/b.jpg",
+        imageUrl: "https://cdn.zeptonow.com/b.jpg",
         confidence: "dom",
       },
     ],

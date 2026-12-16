@@ -75,6 +75,7 @@ type BrowserProps = {
   onOpenWindow?: (event: { nativeEvent: { targetUrl: string } }) => void;
   onNavigationStateChange?: (nav: { url: string }) => void;
   onLoadStart?: () => void;
+  onError?: () => void;
   onLoad?: (event: { nativeEvent: { url: string } }) => void;
   onMessage?: (event: { nativeEvent: { data: string; url: string } }) => void;
 };
@@ -419,6 +420,10 @@ export default function Shop({
               }
             },
             onLoadStart: invalidate,
+            onError: () => {
+              invalidate();
+              setMessage("Couldn’t load the store. Close and retry.");
+            },
             onLoad: ({ nativeEvent }) => {
               committed.current = nativeEvent.url;
               setPageUrl(nativeEvent.url);
