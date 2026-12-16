@@ -165,6 +165,38 @@ function storeFrom(value: unknown): unknown {
   return isRecord(value) ? value.storeId : undefined;
 }
 
+const listPrice =
+  /m\.?\s*r\.?\s*p\.?|list[-_ ]?price|line[-_ ]?through|strike[-_ ]?through/i;
+
+function sellingPrice(prices: Element | null | undefined) {
+  const slot = prices?.firstElementChild;
+  if (!prices || !slot || listPrice.test(prices.firstChild?.nodeValue ?? ""))
+    return;
+  for (const node of [prices, slot, ...slot.querySelectorAll("*")]) {
+    if (node.matches("s, del, strike")) return;
+    for (const key of ["id", "class", "style", "aria-label", "data-testid"]) {
+      if (listPrice.test(node.getAttribute(key) ?? "")) return;
+    }
+  }
+  return parseInr(slot.textContent);
+}
+
+function isSponsored(element: Element) {
+  const ad = /\b(?:ad|sponsored|advertisement)\b/i;
+  for (const node of [element, ...element.querySelectorAll("*")]) {
+    if (
+      ad.test(node.getAttribute("aria-label") ?? "") ||
+      (node.matches('[data-testid="badge-wrapper"]') &&
+        ad.test(node.textContent ?? ""))
+    )
+      return true;
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3 && ad.test(child.textContent ?? "")) return true;
+    }
+  }
+  return false;
+}
+
 export function instamartCards(doc: Document) {
   const rows: { element: Element; offer: ParsedOffer; sponsored: boolean }[] =
     [];
@@ -179,15 +211,11 @@ export function instamartCards(doc: Document) {
     const pack = packText(details?.firstElementChild?.textContent);
     if (!element || !label || !pack || element.closest("[hidden]")) continue;
     const prices = details?.lastElementChild;
-    const priceInr = parseInr(prices?.firstElementChild?.textContent);
+    const priceInr = sellingPrice(prices);
     const mrpInr = parseInr(
       prices?.firstElementChild?.nextElementSibling?.textContent,
     );
-    const sponsored = [
-      ...tile.querySelectorAll('[data-testid="badge-wrapper"]'),
-    ].some((badge) =>
-      /^(?:ad|sponsored)$/i.test(badge.textContent?.trim() ?? ""),
-    );
+    const sponsored = isSponsored(element);
     const identity = searchIdentity("instamart", label, pack);
     if (!identity) continue;
     const offer: ParsedOffer = {

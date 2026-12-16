@@ -7,6 +7,10 @@ import {
   packText,
   searchIdentity,
 } from "../dist/parsers/common.js";
+import {
+  instamartSearchCard,
+  parseInstamart,
+} from "../dist/parsers/instamart.js";
 import { parseZepto } from "../dist/parsers/zepto.js";
 
 // Synthetic rendered search pages. Real store search pages are not saved yet, so listing parsing is unverified.
@@ -98,6 +102,57 @@ for (const [reason, price] of [
     );
   });
 }
+
+for (const [reason, prices, badge] of [
+  ["struck-only", "<s>₹75</s>", ""],
+  ["nested deletion", "<span><del>75</del></span>", ""],
+  [
+    "styled strike",
+    '<span style="text-decoration: line-through">75</span>',
+    "",
+  ],
+  ["MRP class", '<span class="mrp">75</span>', ""],
+  ["list price", '<span aria-label="List price">₹75</span>', ""],
+  ["MRP prefix", "M.R.P.: <span>₹75</span>", ""],
+  [
+    "sponsored",
+    "<span>₹45</span>",
+    '<span aria-label="Sponsored">Sponsored</span>',
+  ],
+  ["accessible ad", "<span>₹45</span>", '<span aria-label="Ad"></span>'],
+  ["text ad", "<span>₹45</span>", "<span>Advertisement</span>"],
+] as const) {
+  test(`Instamart excludes ${reason} listings and cart targets`, () => {
+    const { document, url } = page(
+      `<div><div data-testid="item-collection-card-full"><img alt="Sample Milk">
+        <button data-testid="buttonpair-add" aria-label="Add item to cart"></button>${badge}</div>
+        <div><div>500 ml</div><div>${prices}</div></div></div>`,
+      "https://www.swiggy.com/instamart/search?query=milk",
+    );
+    const id = searchIdentity("instamart", "Sample Milk", "500 ml");
+    assert.ok(id);
+    assert.deepEqual(
+      [
+        parseInstamart(document, url).length,
+        instamartSearchCard(document, id.productId)?.priceInr,
+      ],
+      [0, undefined],
+    );
+  });
+}
+
+test("Instamart keeps a selling price beside a struck MRP for listing and cart", () => {
+  const { document, url } = page(
+    `<div><div data-testid="item-collection-card-full"><img alt="Sample Milk">
+      <button data-testid="buttonpair-add" aria-label="Add item to cart"></button></div>
+      <div><div>500 ml</div><div><span>₹45</span><s>₹75</s></div></div></div>`,
+    "https://www.swiggy.com/instamart/search?query=milk",
+  );
+  const row = parseInstamart(document, url)[0];
+  assert.equal(row?.priceInr, "45");
+  assert.equal(row.mrpInr, "75");
+  assert.equal(instamartSearchCard(document, row.productId)?.priceInr, "45");
+});
 
 test("MRP punctuation does not hide a separate selling price", () => {
   const { document, url } = page(
