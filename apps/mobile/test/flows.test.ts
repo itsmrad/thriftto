@@ -198,6 +198,44 @@ test("duplicate WKWebView history finishes preserve the pending capture but a ne
   act(() => renderer.unmount());
 });
 
+test("JioMart cart history finishes keep a single committed job; a real navigation still stops it", () => {
+  const url = "https://www.jiomart.com/product/amul-gold-milk-mffn9u-123";
+  const report = test.mock.fn();
+  const { find, renderer } = renderScreen(
+    "Stores",
+    {
+      jobs: [
+        {
+          kind: "cart",
+          id: "j",
+          provider: "jiomart",
+          url,
+          productId: "123",
+          pack: "500 ml",
+          quantity: 1,
+          priceInr: "38",
+        },
+      ],
+      report,
+    },
+    { "./ui": { design: { ios: true }, palette: {} } },
+    "HiddenPages",
+  );
+  const web = find("web").props;
+  const event = { nativeEvent: { url } };
+  web.onLoadStart(event);
+  web.onLoad(event);
+  web.onLoad({ ...event, nativeEvent: { url, navigationType: "other" } });
+  web.onLoad(event);
+  assert.equal(report.mock.callCount(), 0);
+  assert.equal(
+    web.onShouldStartLoadWithRequest({ url, isTopFrame: true }),
+    false,
+  );
+  assert.equal(report.mock.calls[0]?.arguments[1].reason, "navigation");
+  act(() => renderer.unmount());
+});
+
 test("an address-gated chip opens the store chooser directly", () => {
   const fix = test.mock.fn();
   const connected = ["amazon-now", "flipkart-minutes"];
@@ -601,6 +639,9 @@ test("test links are inert in release; development runs one search, selection an
   driver.drive(`${base}cart`, {
     cart: () => assert.fail("Production must ignore links"),
   });
+  driver.drive("thriftto://dev/e2e?action=reset", {
+    reset: () => assert.fail("Release must ignore resets"),
+  });
   assert.equal(logs.length, 0);
   const release = renderScreen(
     "App",
@@ -730,6 +771,14 @@ test("test links are inert in release; development runs one search, selection an
   assert.equal(find("page").props.page.mode, "checkout");
   assert.match(logs[3] ?? "", /\/viewcart/);
   assert.equal(logs.length, 4);
+  assert.match(logs[2] ?? "", /"confirmedStoreCount":0/);
+  await fire("thriftto://dev/e2e?action=reset");
+  assert.equal(current.length, 0);
+  assert.match(logs[4] ?? "", /"status":"reset"/);
+  await fire(`${base}add&q=milk&pick=1`);
+  assert.equal(find("Cart").props.testAdd.key, lines[0]?.key);
+  act(() => find("Cart").props.testAdd.reply("1 added on Blinkit.", "added"));
+  assert.match(logs[5] ?? "", /"confirmedStoreCount":1/);
   assert.equal(searches.length, 2);
   assert.doesNotMatch(
     logs.join(""),

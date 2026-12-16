@@ -61,6 +61,32 @@ test("search prioritizes matching packs over cheaper sizes and excludes unrelate
   assert.deepEqual(productsByName([milk], ["blinkit"], "milkshake 500 ml"), []);
 });
 
+test("milk searches keep named variants with separate packs and optional descriptors", () => {
+  const items = [
+    "Amul Gold",
+    "Amul Taaza Fresh Pouch",
+    "Amul Fresh Milk Pouch",
+    "Amul Butter",
+    "Chocolate Cookies",
+  ].map((label, index) => ({
+    ...milk,
+    label,
+    variant: label,
+    id: String(index),
+    priceInr: "38",
+  }));
+  const results = productsByName(items, ["blinkit"], "amul milk 500 ml");
+  assert.deepEqual(results.map((row) => row.packs[0]?.items[0]?.label).sort(), [
+    "Amul Fresh Milk Pouch",
+    "Amul Gold",
+    "Amul Taaza Fresh Pouch",
+  ]);
+  assert.equal(
+    productsByName(items, ["blinkit"], "Amul fresh milk pouch 500 ml").length,
+    3,
+  );
+});
+
 test("live store counts override empty API coverage and age without another search", () => {
   const observed = Date.parse(milk.observedAt);
   const result = {

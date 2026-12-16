@@ -506,6 +506,18 @@ function Compare() {
         !!switchTo ||
         (!!page && page.mode !== "checkout"),
       count: cartCount,
+      confirmed: (provider) =>
+        cart.reduce(
+          (total, item) =>
+            total + (item.provider === provider ? item.added : 0),
+          0,
+        ),
+      reset() {
+        setBasketOffers([]);
+        setHandoff(undefined);
+        setTestAdd(undefined);
+        return updateCart(() => []);
+      },
       query,
       offers: lastSearch.current.filter((item) => found.includes(item)),
       connected,
@@ -535,7 +547,6 @@ function Compare() {
         if (cart.some((entry) => entry.key === key))
           return reply("Item already in cart.", "blocked");
         adding.current = true;
-        lastSearch.current = [];
         setPage(undefined);
         void addItem(item, 1).then((saved) => {
           if (!saved) {

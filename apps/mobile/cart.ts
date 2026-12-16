@@ -46,7 +46,7 @@ export function openCartDrawer(provider: Provider, href: string) {
   if (href !== CHECKOUT_PAGES[provider].url) return;
   const selector =
     provider === "blinkit"
-      ? '[class*="CartButton__Button-"],[data-testid="cart-button"]'
+      ? '[class*="CartButton__Button-"],[data-testid="cart-button"],button,[role="button"],[aria-label="View cart" i],[aria-label="My cart" i]'
       : provider === "amazon-now"
         ? 'button[aria-label="Go to cart" i],[role="button"][aria-label="Go to cart" i]'
         : undefined;
@@ -54,9 +54,15 @@ export function openCartDrawer(provider: Provider, href: string) {
   return `(()=>{const page=document;let remaining=20;
     function open(){
       if(window!==top||document!==page||location.href!==${JSON.stringify(href)})return;
-      if(document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]'))return;
+      if(document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]')){
+        if(--remaining>0)setTimeout(open,250);
+        return;
+      }
       const buttons=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(el=>{
         if(el.closest('a,form,[hidden],[disabled],[inert],[aria-hidden="true"],[aria-disabled="true"]'))return false;
+        const label=(el.getAttribute("aria-label")||el.textContent||"").trim().replace(/\\s+/g," ");
+        if(/\\b(?:pay|payment|checkout|order|buy|add|remove)\\b/i.test(label+" "+el.textContent))return false;
+        if(!el.matches('[class*="CartButton__Button-"],[data-testid="cart-button"]')&&!/^(?:(?:my|view|open|go to) )?cart(?:[ ·,:-]+\\d{1,2} items?)?$/i.test(label))return false;
         const box=el.getBoundingClientRect();
         return box.width>0&&box.height>0&&getComputedStyle(el).visibility==="visible"&&
           el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));

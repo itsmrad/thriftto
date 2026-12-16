@@ -160,6 +160,19 @@ test("payment handoffs use cart routes or a single visible storefront control", 
         : '<button aria-label="Go to cart">Cart</button>';
     for (const [html, url, expected] of [
       [control, href, 1],
+      [
+        '<button aria-label="View cart">2 items</button>',
+        href,
+        provider === "blinkit" ? 1 : 0,
+      ],
+      ["<button>View cart</button>", href, provider === "blinkit" ? 1 : 0],
+      ["<button>Proceed to checkout</button>", href, 0],
+      ['<button aria-label="View cart">Pay now</button>', href, 0],
+      [
+        '<div aria-label="My cart"></div>',
+        href,
+        provider === "blinkit" ? 1 : 0,
+      ],
       [control + control, href, 0],
       [control, `${href}checkout`, 0],
       [`<div hidden>${control}</div>`, href, 0],

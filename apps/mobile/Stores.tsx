@@ -371,7 +371,9 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     return { channel, atDocumentEnd };
   });
   const started = useRef<string | undefined>(undefined);
+  const injectedCart = useRef(false);
   function reject(url?: string) {
+    diagnostic?.finish("uncertain", "navigation");
     channel.invalidate();
     const location =
       job.kind === "search" &&
@@ -436,12 +438,14 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     onOpenWindow: () => reject(),
     onLoad: ({ nativeEvent }) => {
       if (atDocumentEnd) return;
+      if (injectedCart.current && nativeEvent.url === job.url) return;
       if (!started.current || !channel.commit(nativeEvent.url))
         return reject(nativeEvent.url);
       const code =
         job.kind === "cart"
           ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic ? cartDebugScript : cartScript}`
           : searchScript;
+      injectedCart.current = job.kind === "cart";
       web.current?.injectJavaScript(channel.script(code));
     },
     onMessage: ({ nativeEvent }) => {
@@ -486,6 +490,7 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     onHttpError: ({ nativeEvent }) => {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
         return;
+      diagnostic?.finish("uncertain", "http_error");
       channel.invalidate();
       report(job.id, {
         type: "error",
@@ -497,6 +502,7 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
       });
     },
     onError: () => {
+      diagnostic?.finish("uncertain", "load_error");
       channel.invalidate();
       report(job.id, { type: "error", url: job.url });
     },

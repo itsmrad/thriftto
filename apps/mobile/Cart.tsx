@@ -325,7 +325,9 @@ export function CartSheet({
         setRunning(undefined);
         step?.reply(
           outcomeText(first, result),
-          result?.status ?? "uncertain",
+          result?.status === "added" && !result.readback
+            ? "uncertain"
+            : (result?.status ?? "uncertain"),
           result && "reason" in result ? result.reason : undefined,
         );
         setReview({

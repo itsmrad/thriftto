@@ -30,12 +30,26 @@ export function relevance(query: string) {
     )?.[0];
   const wanted = size && packSize(size);
   const terms = words(size ? query.replace(size, " ") : query);
+  const core = terms.filter(
+    (term) =>
+      !["fresh", "pouch", "pack", "packet", "bottle", "carton"].includes(term),
+  );
+  const required = core.length ? core : terms;
   return (item: Pick<ReviewItem, "label" | "variant" | "pack">) => {
     if (/^\s*(?:sponsored\b|ad\s*[·:|])/i.test(item.label)) return 0;
     const title = words(item.label);
     const tokens = new Set([...title, ...words(item.variant)]);
-    if (terms.some((term) => !tokens.has(term))) return 0;
-    const pack = wanted && packSize(item.pack);
+    const pack = packSize(item.pack);
+    if (
+      required.includes("milk") &&
+      tokens.has("amul") &&
+      pack?.basis === "100 ml" &&
+      ["gold", "taaza", "shakti", "toned", "cow", "buffalo"].some((term) =>
+        tokens.has(term),
+      )
+    )
+      tokens.add("milk");
+    if (required.some((term) => !tokens.has(term))) return 0;
     const exact =
       pack &&
       wanted &&

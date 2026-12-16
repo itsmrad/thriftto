@@ -7,6 +7,8 @@ export type TestAdd = { provider: Provider; key: string; reply: Reply };
 type Actions = {
   busy: boolean;
   count: number;
+  reset: () => Promise<boolean>;
+  confirmed: (provider: Provider) => number;
   query: string;
   offers: ReviewItem[];
   connected: readonly Provider[];
@@ -46,6 +48,8 @@ function request(raw: string) {
       return;
   const action = params.get("action");
   const provider = PROVIDERS.find((id) => id === params.get("provider"));
+  if (action === "reset" && (!params.has("provider") || provider))
+    return { action, provider } as const;
   const q = (params.get("q") ?? "milk").trim();
   const pick = params.get("pick") ?? "1";
   if (
@@ -61,7 +65,7 @@ function request(raw: string) {
     action === "add" ||
     action === "cart"
   )
-    return { action, provider, q, pick: Number(pick) };
+    return { action, provider, q, pick: Number(pick) } as const;
 }
 
 const productWords = new Set(
@@ -99,7 +103,7 @@ export function drive(raw: string, app: Actions) {
   if (typeof __DEV__ === "undefined" || !__DEV__) return;
   const cmd = request(raw);
   if (!cmd) return;
-  const { action, provider, q, pick } = cmd;
+  const { action, provider } = cmd;
   function log(status: string, detail: object = {}) {
     console.log(
       "[thriftto-e2e] " +
@@ -107,14 +111,25 @@ export function drive(raw: string, app: Actions) {
           action,
           provider,
           status,
-          cartCountBefore: app.count,
+          localCartCountBefore: app.count,
           ...detail,
         }),
     );
   }
   if (app.busy) return log("busy");
+  if (action === "reset")
+    return app
+      .reset()
+      .then((saved) =>
+        log(saved ? "reset" : "save_failed", { localCartCount: 0 }),
+      );
+  const { q, pick } = cmd;
   if (action === "cart")
-    return log("handoff", { path: new URL(app.cart(provider)).pathname });
+    return log("handoff", {
+      path: new URL(app.cart(provider)).pathname,
+      target:
+        provider === "blinkit" || provider === "amazon-now" ? "drawer" : "cart",
+    });
   if (action === "add") {
     const item = app.offers.filter((row) => row.provider === provider)[
       pick - 1
@@ -125,6 +140,8 @@ export function drive(raw: string, app: Actions) {
       log(status, {
         pick,
         diagnostic: reason,
+        confirmedStoreCount:
+          app.confirmed(provider) + (status === "added" ? 1 : 0),
         result: result.replace(/\d{6,}/g, "…"),
       }),
     );

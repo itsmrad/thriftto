@@ -57,7 +57,12 @@ export function cartDiagnostic(
     finish(result: "added" | "not_confirmed" | "uncertain", code?: unknown) {
       if (finished) return;
       finished = true;
-      const reason = code === "price_unreadable" ? code : undefined;
+      const reason = [
+        "price_unreadable",
+        "navigation",
+        "http_error",
+        "load_error",
+      ].find((value) => value === code);
       log(
         `[thriftto-cart] ${JSON.stringify({ provider, result, reason, elapsedMs: Date.now() - started, before: before ?? null, after: after ?? null })}`,
       );
