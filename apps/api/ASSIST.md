@@ -6,16 +6,20 @@ Set `ANTHROPIC_API_KEY` **only on the API**. The mobile client derives
 without generating tokens. Missing credentials return 503 `assistant unavailable`;
 local list parsing and comparisons still work.
 
-| Request | Response |
-| --- | --- |
-| `{"task":"basket","query":"doodh for two days"}` | `{"intents":[{"query":"milk","packHint":"500 ml","qty":2}]}` |
-| `{"task":"match","offers":[{"title":"Amul Taaza","pack":"500ml"},{"title":"Amul Taaza Milk","pack":"500 ml"}]}` | `{"same":true}` or `{"same":false}` |
-| `{"task":"savings","totalPaise":24900,"savingsPaise":3000,"orders":2}` | `{"sentence":"Save ₹30 with 2 orders for an estimated ₹249."}` |
+| Request                                                                                                                          | Response                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `{"task":"basket","query":"doodh for two days"}`                                                                                 | `{"intents":[{"query":"milk","packHint":"500 ml","qty":2}]}`   |
+| `{"task":"match","offers":[{"title":"Amul Taaza Milk","pack":"500ml"},{"title":"Amul Taaza Homogenised Milk","pack":"500 ml"}]}` | `{"same":true}` or `{"same":false}`                            |
+| `{"task":"savings","totalPaise":24900,"savingsPaise":3000,"orders":2}`                                                           | `{"sentence":"Save ₹30 with 2 orders for an estimated ₹249."}` |
 
 Inputs and outputs are strict. Spend and request counts are the only persisted
 assistant data. Never paste personal details. The matcher sends only product
 descriptions, not URLs or store sessions. The model chooses the emphasis of the
 savings sentence; all numbers are rendered from the optimizer's inputs.
+Only the status probe runs automatically. Each model action requires an
+explicit tap, with consent requested before first use in the session.
+The client and API reject incompatible descriptions before matching, and
+users review both titles and packs before combining prices.
 
 ## Limits
 

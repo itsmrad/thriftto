@@ -31,11 +31,12 @@ export function budget(env: NodeJS.ProcessEnv, model: string) {
     WHERE spent+? <= ? AND (day<>date('now') OR calls<?)`);
   const settle = db.prepare("UPDATE ledger SET spent=spent+?");
   const available = db.prepare(
-    "SELECT 1 FROM ledger WHERE spent < ? AND (day<>date('now') OR calls<?)",
+    "SELECT 1 FROM ledger WHERE spent <= ? AND (day<>date('now') OR calls<?)",
   );
   return {
     close: () => db.close(),
-    available: () => Boolean(available.get(cap, daily)),
+    available: () =>
+      Boolean(available.get(cap - rate * (8192 + 5 * 300), daily)),
     reserve(maxOutput: number, optional: boolean) {
       const ceiling = rate * (8192 + 5 * maxOutput);
       if (

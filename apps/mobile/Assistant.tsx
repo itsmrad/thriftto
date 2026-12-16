@@ -5,6 +5,7 @@ import { type CartItem, paise } from "./cart";
 import {
   compareList,
   type Line,
+  latestLines,
   parseList,
   resolveLine,
   selection,
@@ -221,7 +222,7 @@ export function Assistant({
               {busy || message}
             </Text>
           )}
-          {lines.map((line, index) => {
+          {latestLines(lines).map((line, index) => {
             const { intent, items, chosen, source } = line;
             const name = intent
               ? `${intent.qty} × ${intent.query} ${intent.packHint ?? ""}`.trim()
@@ -264,7 +265,7 @@ export function Assistant({
                 {items
                   ?.filter((i) => i.available)
                   .map((item) => {
-                    const label = `${item.label} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each`;
+                    const label = `${item.label}${item.variant && item.variant !== item.label ? ` · ${item.variant}` : ""} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each`;
                     return (
                       <Button
                         key={`${item.provider}:${item.id}`}
@@ -303,7 +304,8 @@ export function Assistant({
                   </Text>
                   {!!missing.length && (
                     <Text style={s.note}>
-                      Missing or not checked: {missing.join(", ")}
+                      Missing or not checked at the same branch:{" "}
+                      {missing.join(", ")}
                     </Text>
                   )}
                 </View>
@@ -323,8 +325,8 @@ export function Assistant({
               )}
               {ready && !valid && (
                 <Text style={s.note}>
-                  Check price freshness, delivery PIN and quantities (up to 10
-                  per item).
+                  Check price freshness, store branch, delivery PIN and
+                  quantities (up to 10 per item).
                 </Text>
               )}
               <Button

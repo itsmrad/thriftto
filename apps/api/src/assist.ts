@@ -1,6 +1,7 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import {
   basket,
+  compatible,
   explanation,
   match,
   request,
@@ -43,6 +44,8 @@ export function createAssistant(
       const input = request.safeParse(raw).data;
       if (!input)
         return { status: 400, body: { error: "invalid assistant request" } };
+      if (input.task === "match" && !compatible(...input.offers))
+        return { status: 200, body: { same: false } };
       const prompt = JSON.stringify(
         input.task === "match"
           ? input.offers.sort((a, b) =>

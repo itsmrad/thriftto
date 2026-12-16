@@ -426,7 +426,11 @@ export function Results({
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
-  const products = useProducts(items, connected, searching ? undefined : ask);
+  const { products, start, busy, canAsk, value } = useProducts(
+    items,
+    connected,
+    searching ? undefined : ask,
+  );
   const issues = connected.flatMap((provider) => {
     const result = results[provider];
     if (typeof result !== "object" || !("url" in result)) return [];
@@ -507,6 +511,22 @@ export function Results({
           {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>
       ))}
+      {canAsk && (
+        <Button
+          accessibilityLabel="Ask thriftto to check possible matches"
+          disabled={busy}
+          onPress={start}
+        >
+          <Text style={s.bestText}>
+            {busy
+              ? "Checking matches…"
+              : "Ask thriftto to check possible matches"}
+          </Text>
+        </Button>
+      )}
+      {canAsk && value && (
+        <Text style={s.note}>Only matches you confirm are combined.</Text>
+      )}
       {products.map((product) => (
         <ProductCard
           now={now}

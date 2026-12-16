@@ -29,6 +29,27 @@ const normalize = (s: string) => s.toLowerCase().trim().replace(/\s+/g, " ");
 const pack = (s: string) => normalize(s).replace(/(\d) (kg|g|ml|l)\b/g, "$1$2");
 const money = (n: number) => `₹${(n / 100).toFixed(n % 100 ? 2 : 0)}`;
 
+export const quoteKey = (offer: ReviewItem) =>
+  JSON.stringify([offer.pin, offer.provider, offer.storeId, offer.productId]);
+export function latestQuotes(offers: readonly ReviewItem[]) {
+  const latest = new Map<string, ReviewItem>();
+  for (const offer of offers) {
+    const key = quoteKey(offer);
+    const prior = latest.get(key);
+    if (!prior) {
+      latest.set(key, offer);
+      continue;
+    }
+    const order =
+      Date.parse(offer.observedAt) - Date.parse(prior.observedAt) ||
+      Number(prior.available) - Number(offer.available) ||
+      paise(offer.priceInr) - paise(prior.priceInr) ||
+      JSON.stringify(offer).localeCompare(JSON.stringify(prior));
+    if (order > 0) latest.set(key, offer);
+  }
+  return latest;
+}
+
 function plan(choices: readonly Choice[], rules: Rules): BasketPlan {
   const sums = new Map<Provider, number>();
   for (const { offer, cost } of choices)
@@ -159,16 +180,20 @@ export function optimizeBasket({
   const stores = PROVIDERS.filter((p) => connected.includes(p));
   const pin = cart[0]?.pin;
   const latest = new Map<string, ReviewItem>();
-  for (const o of offers) {
-    if (o.pin !== pin) continue;
-    const key = `${o.provider}:${o.productId}`;
-    const prior = latest.get(key);
-    if (
-      !prior ||
-      o.observedAt > prior.observedAt ||
-      (o.observedAt === prior.observedAt && !o.available)
-    )
-      latest.set(key, o);
+  const quotes = [
+    ...latestQuotes(offers.filter((o) => o.pin === pin)).values(),
+  ];
+  for (const provider of stores) {
+    const candidates = quotes.filter((o) => o.provider === provider);
+    const branches = new Set(
+      cart
+        .filter((i) => i.provider === provider && i.storeId)
+        .map((i) => i.storeId),
+    );
+    if (!branches.size) for (const o of candidates) branches.add(o.storeId);
+    if (branches.size !== 1) continue;
+    for (const o of candidates)
+      if (branches.has(o.storeId)) latest.set(`${provider}:${o.productId}`, o);
   }
   const stale: string[] = [];
   const byLabel = new Map<string, ReviewItem[]>();
@@ -193,7 +218,7 @@ export function optimizeBasket({
     )
       return [];
     const original = latest.get(item.key);
-    const variant = normalize(original?.variant ?? item.label);
+    const variant = normalize(item.variant ?? original?.variant ?? item.label);
     for (const offer of byLabel.get(normalize(item.label)) ?? []) {
       const store = stores.indexOf(offer.provider);
       if (

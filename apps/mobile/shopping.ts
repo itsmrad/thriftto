@@ -38,9 +38,25 @@ export function productsByName(
 
 export function availableQuantity(cart: readonly CartItem[], item: ReviewItem) {
   if (!item.available || cart.some((entry) => entry.pin !== item.pin)) return 0;
+  if (
+    cart.some(
+      (entry) =>
+        entry.provider === item.provider &&
+        entry.storeId &&
+        entry.storeId !== item.storeId,
+    )
+  )
+    return 0;
   const current = cart.find(
     (entry) => entry.key === `${item.provider}:${item.productId}`,
   );
+  if (
+    current &&
+    (current.label !== item.label ||
+      current.pack !== item.pack ||
+      (current.variant !== undefined && current.variant !== item.variant))
+  )
+    return 0;
   return MAX_QUANTITY - (current?.quantity ?? 0);
 }
 
@@ -83,13 +99,23 @@ export function repriceAtPin(
         offer.provider === item.provider &&
         offer.productId === item.productId &&
         offer.label === item.label &&
+        (item.variant === undefined || offer.variant === item.variant) &&
         offer.pack === item.pack &&
         offer.available &&
         currentPrice(offer, pin, now),
     );
-    if (!offer) return;
+    if (
+      !offer ||
+      next.some(
+        (entry) =>
+          entry.provider === offer.provider && entry.storeId !== offer.storeId,
+      )
+    )
+      return;
     next.push({
       ...item,
+      storeId: offer.storeId,
+      variant: offer.variant,
       pin,
       observedAt: offer.observedAt,
       priceInr: offer.priceInr,

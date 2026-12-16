@@ -44,3 +44,29 @@ export const explanation = z.strictObject({
 export const status = z.strictObject({ available: z.literal(true) });
 export type Intent = z.infer<typeof basket>["intents"][number];
 export type Request = z.infer<typeof request>;
+
+type Description = z.infer<typeof offer>;
+function identity({ title, pack }: Description) {
+  const words =
+    title
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/(\d)\s+(ml|kg|g|l|pcs?)\b/g, "$1$2")
+      .match(/[\p{L}\p{M}\p{N}]+(?:\.\d+)?/gu) ?? [];
+  const normalized = words.filter(
+    (word) => !["homogenised", "homogenized", "pouch"].includes(word),
+  );
+  const size = pack
+    .normalize("NFKC")
+    .toLowerCase()
+    .trim()
+    .replace(/(\d)\s+(ml|kg|g|l|pcs?)\b/g, "$1$2")
+    .replace(/\s*[x×]\s*/g, "x");
+  if (!normalized.length || !/\d/.test(size)) return;
+  return JSON.stringify([normalized[0], normalized.sort(), size]);
+}
+
+export function compatible(a: Description, b: Description) {
+  const first = identity(a);
+  return !!first && first === identity(b);
+}

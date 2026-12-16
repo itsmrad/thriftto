@@ -40,6 +40,38 @@ const plan = {
   orders: 2,
 };
 
+test("hard mismatches do not invoke a model even if it would confirm", async (t) => {
+  const { env, model } = setup(t, { same: true });
+  const api = createAssistant(env, model);
+  t.after(api.close);
+  for (const title of [
+    "Amul Taaza Full Cream Milk",
+    "Amul Taaza Skimmed Milk",
+    "Amul Taaza Toned Milk x 2",
+    "Mother Dairy Toned Milk",
+  ]) {
+    assert.deepEqual(
+      await api.run(
+        { task: "match", offers: [offers[0], { title, pack: "500ml" }] },
+        "local",
+      ),
+      { status: 200, body: { same: false } },
+    );
+  }
+  assert.equal(model.doGenerateCalls.length, 0);
+});
+
+test("readiness requires enough unreserved funds for a basket", async (t) => {
+  const { env, model } = setup(t);
+  const api = createAssistant(
+    { ...env, THRIFTTO_AI_BUDGET_USD: "0.0009" },
+    model,
+  );
+  t.after(api.close);
+  assert.equal((await api.run({ task: "status" }, "local")).status, 503);
+  assert.equal(model.doGenerateCalls.length, 0);
+});
+
 test("assistant HTTP boundary is unavailable without credentials", async (t) => {
   const server = createApiServer(createSearch(undefined));
   server.listen(0, "127.0.0.1");

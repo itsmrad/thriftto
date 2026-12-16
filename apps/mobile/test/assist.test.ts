@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assistantEndpoint, matchProducts } from "../assist.ts";
+import { assistantEndpoint, matchProducts, withConsent } from "../assist.ts";
 import type { ReviewItem } from "../capture.ts";
 import {
   compareList,
@@ -29,6 +29,134 @@ const milk: ReviewItem = {
   pin: "560001",
 };
 const connected = ["blinkit", "zepto"] as const;
+
+test("consent is required for every kind of payload and remembered only after acceptance", async () => {
+  const sent: string[] = [];
+  let prompts = 0;
+  const ask = withConsent(
+    async (input) => {
+      sent.push(input.task);
+    },
+    async () => ++prompts > 2,
+  );
+  const signal = new AbortController().signal;
+  await ask({ task: "status" }, signal);
+  const offer = { title: milk.label, pack: milk.pack };
+  await ask({ task: "match", offers: [offer, offer] }, signal);
+  await ask(
+    { task: "savings", totalPaise: 100, savingsPaise: 10, orders: 1 },
+    signal,
+  );
+  assert.deepEqual(sent, ["status"]);
+  await ask({ task: "basket", query: "milk" }, signal);
+  await ask({ task: "match", offers: [offer, offer] }, signal);
+  assert.deepEqual(sent, ["status", "basket", "match"]);
+  assert.equal(prompts, 3);
+});
+
+test("AI cannot override hard conflicts in brand, variant, size or multipack", async () => {
+  for (const change of [
+    { label: "Mother Dairy Milk" },
+    { variant: "Full Cream" },
+    { variant: "Double Toned" },
+    { variant: "Skimmed" },
+    { pack: "500 ml x 2" },
+    { label: "Amul Taaza Milk pack of 2" },
+    { pack: "1 L" },
+  ]) {
+    const candidate = {
+      ...milk,
+      provider: "zepto" as const,
+      id: "other",
+      label: "Amul Taaza Homogenised Milk",
+      ...change,
+    };
+    let calls = 0;
+    const groups = await matchProducts(
+      productsByName([milk, candidate], connected),
+      async () => {
+        calls++;
+        return { same: true };
+      },
+    );
+    assert.equal(groups.length, 2);
+    assert.equal(calls, 0);
+  }
+});
+
+test("branch and variant conflicts never produce a complete basket or merge into the cart", () => {
+  const bread = {
+    ...milk,
+    label: "Bread",
+    variant: "Brown",
+    productId: "102",
+    storeId: "south",
+    productUrl: "https://blinkit.com/prn/bread/prid/102",
+  };
+  const lines = parseList("milk,bread").map((line, i) => {
+    const chosen = i ? bread : milk;
+    return { ...line, chosen, items: [chosen] };
+  });
+  const result = compareList(lines, connected, now, milk.pin);
+  assert.equal(result.stores[0]?.total, null);
+  assert.equal(result.stores[0]?.missing.length, 1);
+  assert.equal(result.plan, undefined);
+  assert.equal(selection(lines, [], milk.pin, now), undefined);
+  const variants = parseList("milk,milk").map((line, i) => {
+    const chosen = i ? { ...milk, variant: "Full cream" } : milk;
+    return { ...line, chosen, items: [chosen] };
+  });
+  assert.equal(
+    compareList(variants, connected, now, milk.pin).stores[0]?.total,
+    null,
+  );
+  assert.equal(selection(variants, [], milk.pin, now), undefined);
+});
+
+test("newest quote wins regardless of list order, including later stock-outs", () => {
+  const old = {
+    ...milk,
+    observedAt: new Date(now.getTime() - 1000).toISOString(),
+  };
+  const fresh = { ...milk, priceInr: "40" };
+  for (const quotes of [
+    [old, fresh],
+    [fresh, old],
+  ]) {
+    const lines = parseList("milk,milk").map((line, index) => {
+      const chosen = quotes[index] ?? milk;
+      return { ...line, chosen, items: [chosen] };
+    });
+    const { stores, plan } = compareList(lines, connected, now, milk.pin);
+    assert.equal(stores[0]?.total, 14900);
+    assert.equal(plan?.best?.totalPaise, 14900);
+    const cart = selection(lines, [], milk.pin, now);
+    assert.equal(cart?.length, 1);
+    assert.equal(cart?.[0]?.quantity, 2);
+    assert.equal(cart?.[0]?.priceInr, "40");
+    const unavailable = lines.map((line) => ({
+      ...line,
+      items: [...line.items, { ...fresh, available: false }],
+    }));
+    assert.equal(
+      compareList(unavailable, connected, now, milk.pin).stores[0]?.total,
+      null,
+    );
+    assert.equal(selection(unavailable, [], milk.pin, now), undefined);
+    assert.equal(
+      selection(
+        lines.map((line) => ({
+          ...line,
+          intent: { query: "milk", qty: 6, packHint: null },
+        })),
+        [],
+        milk.pin,
+        now,
+      ),
+      undefined,
+    );
+  }
+});
 const other: ReviewItem = {
   ...milk,
   id: "other",

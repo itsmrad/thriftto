@@ -440,8 +440,22 @@ export function CartSheet({
                 fees
               </Text>
               <Text style={s.explanation}>{suggestion.description}</Text>
-              {!!explanation && (
-                <Text style={s.explanation}>{explanation}</Text>
+              {explanation.value ? (
+                <Text style={s.explanation}>{explanation.value}</Text>
+              ) : (
+                ask && (
+                  <Button
+                    accessibilityLabel="Ask thriftto to explain this plan"
+                    disabled={explanation.busy}
+                    onPress={explanation.start}
+                  >
+                    <Text style={s.action}>
+                      {explanation.busy
+                        ? "Explaining…"
+                        : "Ask thriftto to explain this plan"}
+                    </Text>
+                  </Button>
+                )
               )}
               <Button
                 accessibilityLabel={`Apply suggestion. ${suggestion.description}`}

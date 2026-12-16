@@ -1,8 +1,26 @@
-import { match, type Request, request } from "@thriftto/comparison/assist";
+import {
+  compatible,
+  match,
+  type Request,
+  request,
+} from "@thriftto/comparison/assist";
 import type { ReviewItem } from "./capture.ts";
 import { pricesEndpoint } from "./prices.ts";
 import { groupByPack } from "./search.ts";
 import type { ProductPacks } from "./shopping.ts";
+
+export type Ask = (input: Request, signal: AbortSignal) => Promise<unknown>;
+export function withConsent(send: Ask, confirm: () => Promise<boolean>): Ask {
+  let allowed = false;
+  return async (input, signal) => {
+    if (signal.aborted) return;
+    if (input.task !== "status" && !allowed) {
+      allowed = await confirm();
+      if (!allowed || signal.aborted) return;
+    }
+    return send(input, signal);
+  };
+}
 
 export function assistantEndpoint(prices = pricesEndpoint()) {
   if (!prices) return;
@@ -84,19 +102,13 @@ export async function matchProducts(
         size(a.pack) !== size(b.pack)
       )
         continue;
-      const words = a.label.toLowerCase().split(/\s+/);
-      if (
-        !b.label
-          .toLowerCase()
-          .split(/\s+/)
-          .some((w) => w.length >= 3 && words.includes(w))
-      )
-        continue;
+      if (a.pin !== b.pin || !compatible(describe(a), describe(b))) continue;
       if (++attempts > 3) return result;
       const answer = await ask({
         task: "match",
         offers: [describe(a), describe(b)],
       });
+      if (answer === undefined) return result;
       if (!match.safeParse(answer).data?.same) continue;
       const items = [...left.packs, ...right.packs].flatMap(
         (group) => group.items,
