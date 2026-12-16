@@ -530,10 +530,14 @@ test("duplicate WKWebView history finishes preserve the pending capture but a ne
   const { find, renderer } = renderScreen(
     "Stores",
     { jobs: [{ kind: "search", id: "z", provider: "zepto", url }], report },
-    { "./ui": { design: { ios: true }, palette: {} } },
+    {
+      "./ui": { design: { ios: true }, palette: {} },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
     "HiddenPages",
   );
   const web = find("web").props;
+  assert.match(web.injectedJavaScriptBeforeContentLoaded, /__thrifttoListing/);
   assert.match(web.injectedJavaScript, /__thrifttoSettle/);
   const event = { nativeEvent: { url } };
   web.onLoadStart(event);

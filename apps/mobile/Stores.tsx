@@ -28,6 +28,7 @@ import {
   canInspect,
   minutesLocationGate,
   openStoreControl,
+  searchDestinations,
   signInRedirect,
   visibleDecision,
 } from "./bridge";
@@ -36,6 +37,7 @@ import {
   captureScript,
   cartDebugScript,
   cartScript,
+  listingScript,
   locationDebugScript,
   locationScript,
 } from "./capture.bundle";
@@ -84,6 +86,7 @@ type WebProps = {
   originWhitelist?: string[];
   sharedCookiesEnabled?: boolean;
   injectedJavaScript?: string;
+  injectedJavaScriptBeforeContentLoaded?: string;
   setSupportMultipleWindows?: boolean;
   javaScriptCanOpenWindowsAutomatically?: boolean;
   webviewDebuggingEnabled?: boolean;
@@ -647,6 +650,10 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
   return createElement(Web, {
     ...shared,
     ref: web,
+    ...(job.kind === "search" &&
+      ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider) && {
+        injectedJavaScriptBeforeContentLoaded: `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();true;`,
+      }),
     ...(atDocumentEnd && {
       injectedJavaScript: atDocumentEnd,
       sharedCookiesEnabled: false,

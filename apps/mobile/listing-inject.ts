@@ -1,0 +1,129 @@
+import {
+  type ListingMap,
+  type ListingStore,
+  listingRows,
+  listings,
+} from "./listing";
+
+declare const store: ListingStore;
+const [method, path] = listings[store];
+const page = location.href;
+const origin = location.origin;
+let rows: ListingMap = new Map();
+let network = false;
+
+function matches(raw: unknown, verb: unknown) {
+  if (typeof verb !== "string" || verb.toUpperCase() !== method) return false;
+  if (typeof raw !== "string" && !(raw instanceof URL)) return false;
+  const url = URL.parse(raw, page);
+  return (
+    url &&
+    !url.username &&
+    !url.password &&
+    url.origin === origin &&
+    url.pathname === path
+  );
+}
+
+function record(data: unknown, embedded = false) {
+  if (location.href !== page || (embedded && network)) return;
+  const items = listingRows(store, data);
+  if (!items.size) return;
+  const next = new Map(rows);
+  for (const [id, item] of items) {
+    if (next.size < 100 || next.has(id)) next.set(id, item);
+  }
+  rows = next;
+  if (!embedded) network = true;
+}
+
+function json(text: string, embedded = false) {
+  if (text.length > 4_000_000) return;
+  try {
+    record(JSON.parse(text), embedded);
+  } catch {
+    return;
+  }
+}
+
+function install() {
+  if ("__thrifttoListing" in window) return;
+  Object.defineProperty(window, "__thrifttoListing", {
+    get: () => (location.href === page ? rows : undefined),
+  });
+  document.addEventListener(
+    "DOMContentLoaded",
+    () => {
+      for (const node of Array.from(
+        document.querySelectorAll(
+          'script#__NEXT_DATA__,script[type="application/json"]:not([src])',
+        ),
+      ).slice(0, 16)) {
+        if (network) break;
+        json(node.textContent ?? "", true);
+      }
+    },
+    { once: true },
+  );
+  if (typeof window.fetch === "function") {
+    window.fetch = new Proxy(window.fetch, {
+      apply(original, receiver, args) {
+        const promise: Promise<Response> = Reflect.apply(
+          original,
+          receiver,
+          args,
+        );
+        const [input, init] = args;
+        const request =
+          typeof Request !== "undefined" && input instanceof Request
+            ? input
+            : undefined;
+        if (
+          matches(
+            request?.url ?? input,
+            init?.method ?? request?.method ?? "GET",
+          )
+        ) {
+          promise
+            .then((response) => {
+              if (
+                !response.ok ||
+                response.redirected ||
+                !matches(response.url, method)
+              )
+                return;
+              return response
+                .clone()
+                .text()
+                .then((text) => json(text));
+            })
+            .catch(() => {});
+        }
+        return promise;
+      },
+    });
+  }
+  const prototype = window.XMLHttpRequest.prototype;
+  function loaded(this: XMLHttpRequest) {
+    if (
+      this.status < 200 ||
+      this.status >= 300 ||
+      !matches(this.responseURL, method)
+    )
+      return;
+    if (this.responseType === "json") record(this.response);
+    else if (!this.responseType || this.responseType === "text")
+      json(this.responseText);
+  }
+  prototype.open = new Proxy(prototype.open, {
+    apply(original, xhr: XMLHttpRequest, args) {
+      const result = Reflect.apply(original, xhr, args);
+      xhr.removeEventListener("load", loaded);
+      if (matches(args[1], args[0]))
+        xhr.addEventListener("load", loaded, { once: true });
+      return result;
+    },
+  });
+}
+
+install();

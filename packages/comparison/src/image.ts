@@ -34,7 +34,7 @@ export function mediaUrl(provider: Provider | undefined, value: unknown) {
     (provider === "jiomart" &&
       !(url.hostname === "www.jiomart.com"
         ? url.pathname.startsWith("/images/")
-        : /^\/v2\/catalog-cloud\/jiomar\/t\.resize\(w:\d+\)\/images\//.test(
+        : /^\/v2\/catalog-cloud\/jiomar\/(?:t\.resize\(w:\d+\)|original)\/images\//.test(
             url.pathname,
           ))) ||
     /\.svgz?$/i.test(url.pathname)
