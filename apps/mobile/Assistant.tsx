@@ -12,6 +12,7 @@ import {
 } from "./list";
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
+import { PinConfirmation } from "./SwitchPin";
 import { type Job, PRODUCTION_PARALLEL, startSearch } from "./search";
 import { Button, palette as c, design, Icon, Sheet, useQuoteTime } from "./ui";
 import type { Ask } from "./useAssistant";
@@ -43,6 +44,7 @@ export function Assistant({
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
+  const [confirming, setConfirming] = useState<string>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [jobs, setJobs] = useState<readonly Job[]>([]);
@@ -59,8 +61,10 @@ export function Assistant({
   const { stores, plan } = compareList(lines, connected, now, pin);
   const valid = selection(lines, cart, pin, now);
   const ready = lines.length > 0 && lines.every((line) => line.chosen);
+  const searchPin = !busy && !searching && connected.length ? pin : undefined;
   const title = ask ? "Ask thriftto" : "Paste a list";
   function edit(text: string) {
+    setConfirming(undefined);
     setValue(text);
     setLines([]);
     setMessage("");
@@ -76,6 +80,7 @@ export function Assistant({
     setLines(list);
   }
   function replace(index: number, ...next: Line[]) {
+    setConfirming(undefined);
     setLines((current) => [
       ...current.slice(0, index),
       ...next,
@@ -101,17 +106,14 @@ export function Assistant({
     }
     setBusy("");
   }
-  function search(index: number, line: Line) {
-    if (!line.intent || !connected.length || !pin) return;
-    Keyboard.dismiss();
-    const query = [line.intent.query, line.intent.packHint]
-      .filter(Boolean)
-      .join(" ");
+  function search(index: number, line: Line, query: string) {
+    setConfirming(undefined);
+    if (!line.intent || !searchPin) return;
     setBusy(`Searching for ${query}…`);
     setMessage("");
     run.current = startSearch({
       parallel: PRODUCTION_PARALLEL,
-      pin,
+      pin: searchPin,
       query,
       connected,
       mount: setJobs,
@@ -156,12 +158,7 @@ export function Assistant({
           closeLabel="Close shopping list"
           close={close}
           reduced={reduced}
-          background={
-            <HiddenPages
-              jobs={jobs}
-              report={(id, event) => run.current?.event(id, event)}
-            />
-          }
+          background={<HiddenPages jobs={jobs} report={run.current?.event} />}
         >
           <Text style={s.note}>
             Paste a list or type groceries separated by commas or new lines.
@@ -225,18 +222,37 @@ export function Assistant({
           )}
           {latestLines(lines).map((line, index) => {
             const { intent, items, chosen, source } = line;
-            const name = intent
-              ? `${intent.qty} × ${intent.query} ${intent.packHint ?? ""}`.trim()
+            const query = intent
+              ? `${intent.query} ${intent.packHint ?? ""}`.trim()
               : source;
+            const name = intent ? `${intent.qty} × ${query}` : source;
             return (
               <View style={s.card} key={line.id}>
                 <Text style={s.title}>{name}</Text>
-                {intent ? (
+                {intent && confirming === line.id && searchPin ? (
+                  <>
+                    <PinConfirmation
+                      pin={searchPin}
+                      connected={connected}
+                      action={`Search for ${query}`}
+                      onConfirm={() => search(index, line, query)}
+                    />
+                    <Button
+                      accessibilityLabel="Cancel list search"
+                      onPress={() => setConfirming(undefined)}
+                    >
+                      <Text style={s.link}>Cancel</Text>
+                    </Button>
+                  </>
+                ) : intent ? (
                   <Button
                     style={s.chip}
-                    disabled={!!busy || !connected.length || searching || !pin}
+                    disabled={!searchPin}
                     accessibilityLabel={`Search stores for ${name}`}
-                    onPress={() => search(index, line)}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setConfirming(line.id);
+                    }}
                   >
                     <Text style={s.link}>
                       {searching
