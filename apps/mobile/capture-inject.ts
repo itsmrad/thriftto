@@ -74,9 +74,9 @@ function poll() {
   }
   if (!current()) return;
   const rows = report?.candidates ?? [];
-  const page = state ?? pageState(rows.length);
-  if (!current()) return;
   const elapsed = Date.now() - started;
+  const page = state ?? pageState(rows.length, elapsed >= wait);
+  if (!current()) return;
   const blinkit =
     url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
   const pending =

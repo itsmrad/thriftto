@@ -44,6 +44,13 @@ export function searchDestinations(href: string) {
   const urls = [href];
   const source = URL.parse(href);
   if (
+    source?.origin === "https://www.jiomart.com" &&
+    source.pathname === "/products" &&
+    href.includes("%20") &&
+    canInspect(href)
+  )
+    urls.push(href.replaceAll("%20", "+"));
+  if (
     source?.origin === "https://www.swiggy.com" &&
     source.pathname === "/instamart/search" &&
     source.searchParams.size === 1 &&

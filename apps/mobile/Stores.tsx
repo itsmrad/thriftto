@@ -67,6 +67,7 @@ type WebProps = {
   style?: object;
   originWhitelist?: string[];
   sharedCookiesEnabled?: boolean;
+  injectedJavaScript?: string;
   setSupportMultipleWindows?: boolean;
   javaScriptCanOpenWindowsAutomatically?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
@@ -327,21 +328,27 @@ function jobIdentity(job: Job) {
 }
 
 type Report = (id: string, event: JobEvent) => void;
+const searchScript = `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
 function HiddenPage({ job, report }: { job: Job; report: Report }) {
   const web = useRef<WebView>(null);
   const [receipt] = useState(() =>
     job.kind === "cart" ? randomUUID() : undefined,
   );
-  const [channel] = useState(() =>
-    bridge(
+  const [{ channel, atDocumentEnd }] = useState(() => {
+    const channel = bridge(
       jobIdentity(job),
       job.url,
       job.kind === "cart" ? job.productId : undefined,
       job.kind === "search" && job.provider === "amazon-now"
         ? job.storefrontQuery
         : undefined,
-    ),
-  );
+    );
+    const atDocumentEnd =
+      design.ios && job.kind === "search" && channel.commit(job.url)
+        ? channel.script(searchScript)
+        : undefined;
+    return { channel, atDocumentEnd };
+  });
   const started = useRef<string | undefined>(undefined);
   function reject(url?: string) {
     channel.invalidate();
@@ -374,6 +381,10 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
   return createElement(Web, {
     ...shared,
     ref: web,
+    ...(atDocumentEnd && {
+      injectedJavaScript: atDocumentEnd,
+      sharedCookiesEnabled: false,
+    }),
     source: { uri: job.url },
     style: StyleSheet.absoluteFill,
     onLoadStart: ({ nativeEvent }) => {
@@ -403,15 +414,17 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     },
     onOpenWindow: () => reject(),
     onLoad: ({ nativeEvent }) => {
+      if (atDocumentEnd) return;
       if (!started.current || !channel.commit(nativeEvent.url))
         return reject(nativeEvent.url);
       const code =
         job.kind === "cart"
           ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${cartScript}`
-          : `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
+          : searchScript;
       web.current?.injectJavaScript(channel.script(code));
     },
     onMessage: ({ nativeEvent }) => {
+      if (!started.current) return;
       const data = channel.accept(nativeEvent.url, nativeEvent.data);
       if (job.kind === "cart" && receipt && data === receipt) {
         report(job.id, {

@@ -65,7 +65,27 @@ export function minutesListing(root: Element, url: URL) {
     )
       continue;
     seen.add(card);
-    doc.body.append(card.cloneNode(true));
+    const copy = card.cloneNode(true) as Element;
+    copy.querySelectorAll('img[alt="Image" i]').forEach((image) => {
+      image.removeAttribute("alt");
+    });
+    const leaves = copy.querySelectorAll("div,span");
+    card.querySelectorAll("div,span").forEach((el, i) => {
+      if (el.children.length || !visible(el)) return;
+      const text = el.textContent?.trim();
+      if (
+        /^add$/i.test(text ?? "") &&
+        !el.closest('[disabled],[aria-disabled="true"]')
+      )
+        leaves[i]?.setAttribute("role", "button");
+      if (
+        text?.startsWith("₹") &&
+        typeof getComputedStyle === "function" &&
+        getComputedStyle(el).textDecorationLine.includes("line-through")
+      )
+        leaves[i]?.setAttribute("style", "text-decoration:line-through");
+    });
+    doc.body.append(copy);
     if (seen.size >= 100) break;
   }
   return readStore("flipkart-minutes", doc, url, () => [], true);

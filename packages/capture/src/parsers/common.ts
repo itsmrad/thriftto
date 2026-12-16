@@ -734,7 +734,10 @@ export function domListing(
       card.querySelector('[aria-label="Sponsored" i], [aria-label="Ad" i]')
     )
       continue;
-    const hits = collectPrices(card);
+    const hits =
+      provider === "zepto" && a.matches('[data-testid="product-card"]')
+        ? zeptoPrices(a)
+        : collectPrices(card);
     stats.cardsSeen++;
     const price = pickPrice(hits);
     if (!price.priceInr && hits.every((hit) => !hit.mrp)) {
@@ -1495,6 +1498,21 @@ function marked(el: Element, words: string[], tags: string[]): boolean {
     current = current.parentElement;
   }
   return false;
+}
+
+function zeptoPrices(card: Element) {
+  const hits = [];
+  for (const span of card.querySelectorAll("span")) {
+    if (span.children.length || span.firstChild?.nodeValue !== "₹") continue;
+    const inr = parseInr(span.textContent);
+    if (!inr) continue;
+    const mrp =
+      marked(span, ["mrp", "line-through"], ["S", "DEL", "STRIKE"]) ||
+      (typeof getComputedStyle === "function" &&
+        getComputedStyle(span).textDecorationLine.includes("line-through"));
+    hits.push({ inr, mrp, labeled: false });
+  }
+  return hits.length ? hits : collectPrices(card);
 }
 
 function collectPrices(

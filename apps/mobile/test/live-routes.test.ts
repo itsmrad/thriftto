@@ -26,6 +26,16 @@ const html = readFileSync(
   "utf8",
 );
 
+test("JioMart may normalize search spaces without changing the query", () => {
+  const url = searchUrl("jiomart", "milk + tea");
+  const normalized = url.replaceAll("%20", "+");
+  assert.equal(bridge("job", url).commit(normalized), true);
+  assert.equal(
+    bridge("job", url).commit(normalized.replace("%2B", "+")),
+    false,
+  );
+});
+
 test("Instamart permits only the exact same search with custom_back=true", () => {
   assert.ok(canInspect(canonical));
   for (const bad of [
@@ -96,6 +106,32 @@ test("the signed-in fixture settles after a canonical commit or a same-document 
       ["80", "37"],
     );
   }
+});
+
+test("Instamart waits for hydration before reporting the login prompt instead of zero results", () => {
+  const document = parseHTML(
+    "<html><body>Log in to continue<button>Log in</button></body></html>",
+  ).document;
+  const replies: string[] = [];
+  const window = {
+    __thrifttoSettle: 8000,
+    ReactNativeWebView: { postMessage: (text: string) => replies.push(text) },
+  };
+  const timers: (() => void)[] = [];
+  let now = 0;
+  runInNewContext(captureScript, {
+    document,
+    location: new URL(canonical),
+    window,
+    URL,
+    URLSearchParams,
+    Date: { now: () => now },
+    setTimeout: (f: () => void) => timers.push(f),
+  });
+  assert.equal(replies.length, 0);
+  now = 8000;
+  timers.shift()?.();
+  assert.equal(JSON.parse(replies[0] ?? "{}").page, "login");
 });
 
 test("a canonical replacement rejects stale replies and cannot be committed twice", () => {
@@ -204,6 +240,19 @@ test("Minutes fallback is limited to an explicit primary-route 404", () => {
   }
 });
 
+test("Minutes recognizes visible Add labels and styled MRP on rendered cards", () => {
+  const href = searchUrl("flipkart-minutes", "milk");
+  const listing = fixture(
+    href,
+    `<article><a href="/sample/p/itmabcde1234abcd?marketplace=HYPERLOCAL&pid=SAMPLEABCD1234EF"><img alt="Image">Toned Milk</a><div>500 ml</div><div>₹42</div><div class="old">₹49</div><div>ADD</div></article>`,
+  );
+  const item = listing.result()?.candidates[0];
+  assert.equal(item?.label, "Toned Milk");
+  assert.equal(item?.priceInr, "42");
+  assert.equal(item?.mrpInr, "49");
+  assert.equal(item?.available, true);
+});
+
 function fixture(href: string, html: string) {
   const { document } = parseHTML(`<html><body>${html}</body></html>`);
   const replies: string[] = [];
@@ -226,6 +275,10 @@ function fixture(href: string, html: string) {
       URL,
       URLSearchParams,
       DOMParser,
+      getComputedStyle: (el: Element) => ({
+        visibility: "visible",
+        textDecorationLine: el.matches(".old") ? "line-through" : "none",
+      }),
       location: { href },
     },
   );
