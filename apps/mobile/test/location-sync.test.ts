@@ -118,6 +118,20 @@ function run(provider: Provider, mode = "match") {
       )
       ?.addEventListener("click", () => {
         actions.push("pick");
+        if (mode === "point-map") {
+          section.innerHTML = `<div class="gm-style"></div><button type="button">Current location</button><p>${area.pin}</p><button type="button">Confirm Location</button>`;
+          section
+            .querySelector("button")
+            ?.addEventListener("click", () => actions.push("detect"));
+          section
+            .querySelector("button:last-child")
+            ?.addEventListener("click", () => {
+              actions.push("confirm");
+              section.remove();
+              chip.textContent = area.pin;
+            });
+          return;
+        }
         if (mode === "map") {
           section.insertAdjacentHTML(
             "beforeend",
@@ -152,6 +166,7 @@ function run(provider: Provider, mode = "match") {
     location,
     target: {
       ...area,
+      hasPoint: mode === "point-map",
       ...(mode === "jiomart" && { locality: "Sample Area, Sample City" }),
       provider,
       url,
@@ -234,6 +249,14 @@ test("debug diagnostics preserve selectors and UI wording but not stored tokens"
 });
 
 test("BigBasket continues on web; JioMart recognizes its mobile result buttons", () => {
+  assert.deepEqual(run("jiomart", "point-map"), [
+    "open",
+    area.pin,
+    "pick",
+    "detect",
+    "confirm",
+    "thriftto-location:test:synced",
+  ]);
   assert.deepEqual(run("bigbasket", "delivery-pin"), [
     "thriftto-location:test:manual",
   ]);

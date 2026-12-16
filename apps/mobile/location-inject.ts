@@ -369,29 +369,37 @@ function sync() {
       target.hasPoint &&
       !target.check &&
       !detected &&
-      (target.provider === "bigbasket" || target.provider === "jiomart") &&
-      !closed
+      ((target.provider === "bigbasket" && opened) ||
+        (target.provider === "jiomart" && selected))
     ) {
       const detect = visible(
-        "button,[role=button],.AddressListModal__use-current-location-row",
+        "button,[role=button],[class*='current-location' i],[class*='currentLocation' i]",
       ).filter(
         (el) =>
-          /^(?:detect (?:my )?(?:current )?location|use (?:my )?current location)$/i.test(
+          /^(?:detect (?:my )?(?:current )?location|use (?:my )?current location|current location)$/i.test(
             label(el),
           ) && !el.closest("form,a"),
       );
-      if (detect.length === 1 && detect[0]) {
+      const leaf = detect.filter(
+        (node) =>
+          !detect.some((child) => child !== node && node.contains(child)),
+      );
+      if (leaf.length === 1 && leaf[0]) {
         detected = true;
         if (__DEV__) trace("detect");
-        detect[0].click();
+        leaf[0].click();
         setTimeout(step, 300);
         return;
       }
     }
     const map =
       visible('[data-testid*="map" i],.gm-style,.mapboxgl-map').length > 0;
-    if (map && !detected) return finish("manual");
-    if (detected && !confirmed && !closed) {
+    if (map && !detected) {
+      if (target.hasPoint && selected && target.provider === "jiomart")
+        return setTimeout(step, 300);
+      return finish("manual");
+    }
+    if (detected && !confirmed) {
       const confirm = visible("button,[role=button]").filter(
         (btn) =>
           /^(?:confirm location|confirm|use this location|deliver here)$/i.test(
@@ -399,14 +407,22 @@ function sync() {
           ) && !btn.closest("a,form"),
       );
       const button = confirm[0];
-      const panel =
-        button?.closest<HTMLElement>("[role=dialog],[aria-modal=true]") ??
-        button?.parentElement?.parentElement;
+      let panel = button?.parentElement;
+      for (
+        let i = 0;
+        i < 4 &&
+        panel &&
+        !matches(panel, true) &&
+        !panel.matches("body,main,html");
+        i++
+      )
+        panel = panel.parentElement;
       if (
         confirm.length === 1 &&
         button &&
         panel &&
         !panel.matches("body,main,html") &&
+        label(panel).length < 450 &&
         matches(panel, true)
       ) {
         confirmed = true;
@@ -414,7 +430,7 @@ function sync() {
         button.click();
       }
     }
-    if (detected && !closed) {
+    if (detected && (!closed || map)) {
       setTimeout(step, 300);
       return;
     }
