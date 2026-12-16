@@ -1,4 +1,5 @@
 import { searchIdentity } from "@thriftto/capture";
+import { NOW_HOME } from "./bridge.ts";
 import {
   confirmPin,
   navigationDecision,
@@ -17,21 +18,21 @@ export const ITEM_TIMEOUT_MS = 30_000;
 
 /**
  * Pages opened visibly for payment. None has been opened by thriftto yet, so all are unverified.
- * thriftto never injects scripts or reads these pages.
+ * Drawer stores open the visible storefront first. No script runs on a checkout page.
  */
 export const CHECKOUT_PAGES: Record<
   Provider,
   { url: string; verified: false }
 > = {
   blinkit: { url: "https://blinkit.com/", verified: false },
-  zepto: { url: "https://www.zepto.com/", verified: false },
+  zepto: { url: "https://www.zepto.com/cart", verified: false },
   instamart: {
-    url: "https://www.swiggy.com/instamart/checkout",
+    url: "https://www.swiggy.com/instamart/cart",
     verified: false,
   },
   bigbasket: { url: "https://www.bigbasket.com/basket/", verified: false },
   "amazon-now": {
-    url: "https://www.amazon.in/gp/cart/view.html",
+    url: NOW_HOME,
     verified: false,
   },
   "flipkart-minutes": {
@@ -40,6 +41,32 @@ export const CHECKOUT_PAGES: Record<
   },
   jiomart: { url: "https://www.jiomart.com/cart", verified: false },
 };
+
+export function openCartDrawer(provider: Provider, href: string) {
+  if (href !== CHECKOUT_PAGES[provider].url) return;
+  const selector =
+    provider === "blinkit"
+      ? '[class*="CartButton__Button-"],[data-testid="cart-button"]'
+      : provider === "amazon-now"
+        ? 'button[aria-label="Go to cart" i],[role="button"][aria-label="Go to cart" i]'
+        : undefined;
+  if (!selector) return;
+  return `(()=>{const page=document;let remaining=20;
+    function open(){
+      if(window!==top||document!==page||location.href!==${JSON.stringify(href)})return;
+      if(document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]'))return;
+      const buttons=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(el=>{
+        if(el.closest('a,form,[hidden],[disabled],[inert],[aria-hidden="true"],[aria-disabled="true"]'))return false;
+        const box=el.getBoundingClientRect();
+        return box.width>0&&box.height>0&&getComputedStyle(el).visibility==="visible"&&
+          el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
+      });
+      if(buttons.length===1)buttons[0].click();
+      else if(!buttons.length&&--remaining>0)setTimeout(open,250);
+    }
+    open();
+  })();true;`;
+}
 
 export type CartItem = {
   storeId?: string;

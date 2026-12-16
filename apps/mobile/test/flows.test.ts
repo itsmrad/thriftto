@@ -526,6 +526,65 @@ test("a store report cannot start another cart line or mark an item as added", a
   act(() => renderer.unmount());
 });
 
+test("a stale uncertain line never blocks a fresh sibling or gets replayed", async () => {
+  let current = lines.map((item, index) =>
+    index === 0
+      ? {
+          ...item,
+          uncertain: true as const,
+          observedAt: "2020-01-01T00:00:00.000Z",
+        }
+      : item,
+  );
+  const { renderer, find, press } = renderScreen("Cart", {
+    cart: current,
+    connected: stores,
+    offers: [],
+    update: async (change: (previous: typeof lines) => typeof lines) => {
+      current = change(current);
+      return true;
+    },
+    open: () => assert.fail("Must not skip straight to the store"),
+  });
+  assert.ok(
+    renderer.root.findByProps({
+      accessibilityLabel:
+        "Refresh prices for Milk, 500 ml, once per connected store",
+    }),
+  );
+  press("Checkout on Blinkit");
+  await act(async () => find("approval").props.onConfirm());
+  const { jobs } = find("sheet").props.background.props;
+  assert.deepEqual(
+    Array.from(jobs, (job: { id: string }) => job.id),
+    [lines[1]?.key],
+  );
+  assert.equal(current[0]?.uncertain, true);
+  act(() => renderer.unmount());
+});
+
+test("mark as added resolves just the selected line without replaying it", () => {
+  let current: typeof lines = lines.map((item) => ({
+    ...item,
+    uncertain: true,
+  }));
+  const { renderer, press } = renderScreen("Cart", {
+    cart: current,
+    connected: stores,
+    offers: [],
+    update: async (change: (previous: typeof lines) => typeof lines) => {
+      current = change(current);
+      return true;
+    },
+  });
+  press("Mark Milk, 500 ml, as added on Blinkit");
+  assert.equal(current[0]?.added, 1);
+  assert.equal(current[0]?.uncertain, undefined);
+  assert.equal(current[1]?.uncertain, true);
+  assert.ok(current[0] && cart.needsReview(current[0]));
+  act(() => renderer.unmount());
+});
+
 test("a scoped quantity readback confirms just the reserved item without another checkout", async () => {
   let current = lines;
   const { renderer, find, press } = renderScreen("Cart", {
