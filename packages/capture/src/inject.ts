@@ -3,6 +3,7 @@ import { readBigbasket } from "./parsers/bigbasket.js";
 import { readBlinkit } from "./parsers/blinkit.js";
 import type { Candidate, CaptureFlag } from "./parsers/common.js";
 import {
+  capturePath,
   hostProvider,
   noteSkuMapping,
   redactPageSample,
@@ -30,17 +31,25 @@ const readers = {
   jiomart: readJiomart,
 } as const;
 
+const initialDocument = document;
+const href = location.href;
+const url = URL.parse(href);
+const provider = url && capturePath(href) && hostProvider(url);
+
+function current() {
+  return document === initialDocument && location.href === href;
+}
+
 function capture(): Candidate[] {
   try {
-    const url = new URL(location.href);
-    const provider = hostProvider(url);
-    if (!provider) {
+    if (!url || !provider || !current()) {
       window.__thrifttoCaptureFlags = [
         { code: "hostMismatch", detail: "Open a supported store product page" },
       ];
       return [];
     }
-    const report = readers[provider](document, url);
+    const report = readers[provider](initialDocument, url);
+    if (!current()) return [];
     window.__thrifttoCaptureFlags = noteSkuMapping(
       report.flags,
       report.candidates.length,
@@ -55,4 +64,5 @@ function capture(): Candidate[] {
 }
 
 window.__thrifttoCapture = capture;
-window.__thrifttoRedactSample = () => redactPageSample(document);
+window.__thrifttoRedactSample = () =>
+  provider && current() ? redactPageSample(initialDocument) : "";

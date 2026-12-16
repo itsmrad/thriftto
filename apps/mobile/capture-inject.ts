@@ -1,6 +1,6 @@
 import type { PageRead } from "@thriftto/capture";
 import { pageState } from "./page-state";
-import { sensitivePath } from "./paths";
+import { capturePath } from "./paths";
 import { readerFor } from "./store-parser";
 
 type CaptureWindow = Window & {
@@ -12,19 +12,28 @@ const view = window as CaptureWindow;
 const settle = view.__thrifttoSettle;
 const wait = typeof settle === "number" && settle > 0 ? settle : 0;
 const started = Date.now();
+const href = location.href;
+const initialDocument = document;
+
+function current() {
+  return location.href === href && document === initialDocument;
+}
 
 function poll() {
-  if (sensitivePath(location.href)) return;
-  const url = new URL(location.href);
+  if (!current()) return;
+  const url = new URL(href);
   const read = readerFor(url);
+  if (!read) return;
   let report: PageRead | undefined;
   try {
-    report = read?.(document, url);
+    report = read(initialDocument, url);
   } catch {
     report = undefined;
   }
+  if (!current()) return;
   const rows = report?.candidates ?? [];
   const page = pageState(rows.length);
+  if (!current()) return;
   const elapsed = Date.now() - started;
   const blinkit =
     url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
@@ -34,12 +43,10 @@ function poll() {
     setTimeout(poll, 500);
     return;
   }
-  const reason = !read
-    ? "hostMismatch"
-    : !report
-      ? "parserError"
-      : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
-        "none");
+  const reason = !report
+    ? "parserError"
+    : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
+      "none");
   view.ReactNativeWebView?.postMessage(
     JSON.stringify({
       type: "thriftto-capture",
@@ -58,4 +65,4 @@ function poll() {
   );
 }
 
-poll();
+if (capturePath(href)) poll();

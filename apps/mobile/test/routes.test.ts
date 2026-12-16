@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { parseHTML } from "linkedom";
+import { captureScript } from "../capture.bundle.ts";
+import { sensitivePath } from "../paths.ts";
+import { SEARCH_PAGES, searchUrl } from "../search.ts";
+
+test("sensitive paths include extensions, address books, fragments and encoded routes", () => {
+  for (const path of [
+    "/cart.html",
+    "/myaccount/addressbook",
+    "/#/checkout",
+    "/s/?q=milk#%2Fpayment",
+    "/%63art",
+    "/foo%252Faddresses",
+    "/location",
+    "/%ZZ",
+  ])
+    assert.equal(sensitivePath(`https://blinkit.com${path}`), true, path);
+});
+
+function inject(href: string) {
+  const timers: (() => void)[] = [];
+  const messages: string[] = [];
+  const context = {
+    URL,
+    location: { href },
+    document: parseHTML("<html><body></body></html>").document,
+    setTimeout: (fn: () => void) => timers.push(fn),
+    window: {
+      __thrifttoSettle: 8000,
+      ReactNativeWebView: {
+        postMessage: (text: string) => messages.push(text),
+      },
+    },
+  };
+  let reads = 0;
+  Object.defineProperty(context.document, "body", {
+    get() {
+      reads++;
+      return null;
+    },
+  });
+  runInNewContext(captureScript, context);
+  return { context, timers, messages, reads: () => reads };
+}
+
+test("mobile capture reads only supported provider search and product routes", () => {
+  for (const href of [
+    "https://blinkit.com/myaccount/addressbook",
+    "https://www.swiggy.com/instamart/profile",
+    "https://blinkit.com/s/?q=milk#/checkout",
+    "https://www.zepto.com/s/?q=milk",
+    "https://other.example/search",
+    "http://blinkit.com/s/?q=milk",
+  ]) {
+    const run = inject(href);
+    assert.equal(run.reads(), 0, href);
+    assert.equal(run.timers.length + run.messages.length, 0, href);
+  }
+  for (const provider of Object.keys(
+    SEARCH_PAGES,
+  ) as (keyof typeof SEARCH_PAGES)[]) {
+    assert.ok(inject(searchUrl(provider, "milk")).reads(), provider);
+  }
+});
+
+test("settling capture stops before reads after URL or document replacement", () => {
+  for (const change of ["url", "document"]) {
+    const run = inject("https://blinkit.com/s/?q=milk");
+    const first = run.reads();
+    const poll = run.timers.shift();
+    assert.ok(poll);
+    if (change === "url")
+      run.context.location.href = "https://blinkit.com/s/?q=tea";
+    else
+      run.context.document = parseHTML("<html><body></body></html>").document;
+    poll();
+    assert.equal(run.reads(), first);
+    assert.equal(run.timers.length + run.messages.length, 0);
+  }
+});

@@ -1025,6 +1025,47 @@ function productName(value: unknown) {
     return name;
 }
 
+const SEARCH_ROUTES: Record<CaptureProvider, readonly [string, string]> = {
+  blinkit: ["/s", "q"],
+  zepto: ["/search", "query"],
+  instamart: ["/instamart/search", "query"],
+  bigbasket: ["/ps", "q"],
+  "amazon-now": ["/s", "k"],
+  "flipkart-minutes": ["/search", "q"],
+  jiomart: ["/products", "q"],
+};
+
+export function sensitivePath(href: string): boolean {
+  const url = URL.parse(href);
+  if (!url || url.pathname.includes("%") || /[%/!]/.test(url.hash)) return true;
+  return /(?:^|[/#])(?:(?:cart|viewcart|basket|pay|orders?|wallet|buy|location)(?:$|[^\w])|checkout|payment|address)/i.test(
+    url.pathname + url.hash,
+  );
+}
+
+export function capturePath(href: string): boolean {
+  if (sensitivePath(href)) return false;
+  const url = new URL(href);
+  const provider = hostProvider(url);
+  if (!provider || url.hash) return false;
+  const [path, query] = SEARCH_ROUTES[provider];
+  if (url.pathname.replace(/\/$/, "") !== path)
+    return !!productIdFromUrl(provider, href);
+  const terms = url.searchParams.getAll(query);
+  if (terms.length !== 1 || !terms[0]?.trim()) return false;
+  if (provider === "instamart" && url.hostname === "instamart.in") return false;
+  if (provider === "amazon-now")
+    return (
+      url.searchParams.size === 2 && url.searchParams.get("i") === "nowstore"
+    );
+  if (provider === "flipkart-minutes")
+    return (
+      url.searchParams.size === 2 &&
+      url.searchParams.get("marketplace") === "HYPERLOCAL"
+    );
+  return url.searchParams.size === 1;
+}
+
 function sampleUrl(value: unknown) {
   if (typeof value !== "string") return;
   const url = URL.parse(value);
@@ -1038,6 +1079,13 @@ function sampleUrl(value: unknown) {
 
 export function redactPageSample(doc: Document): string {
   try {
+    const href = doc.location?.href ?? doc.URL;
+    if (href !== undefined && !capturePath(href)) return "";
+    if (
+      typeof document !== "undefined" &&
+      (document !== doc || !capturePath(location.href))
+    )
+      return "";
     const body = doc.createElement("body");
     const block = (type: string, data: unknown) => {
       const script = doc.createElement("script");

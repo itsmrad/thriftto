@@ -1,6 +1,15 @@
+import { capturePath } from "./paths";
+
 export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
 
 export function pageState(found: number): Page {
+  if (
+    /^\/(?:login|signin|sign-in|ap\/signin|account\/login)\/?$/i.test(
+      location.pathname,
+    )
+  )
+    return "login";
+  if (!capturePath(location.href)) return "blocked";
   // biome-ignore lint/performance/useDomNodeTextContent: hidden templates and inline scripts contain location prompts.
   const text = (document.body?.innerText ?? "").slice(0, 50_000).toLowerCase();
   if (
@@ -20,13 +29,10 @@ export function pageState(found: number): Page {
   )
     return "captcha";
   if (
-    /\/(?:login|signin|sign-in|ap\/signin|account\/login)\b/i.test(
-      location.pathname,
-    ) ||
-    (!found &&
-      document.querySelector(
-        'input[type="password"], input[autocomplete="one-time-code"]',
-      ))
+    !found &&
+    document.querySelector(
+      'input[type="password"], input[autocomplete="one-time-code"]',
+    )
   )
     return "login";
   if (
