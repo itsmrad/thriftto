@@ -420,6 +420,15 @@ function Compare() {
 
     setOrders(undefined);
   }
+  function removeStore(provider: Provider) {
+    if (!connected.includes(provider)) return;
+    disconnect(provider);
+    setFound([]);
+    setStoreResults({});
+    setBasketOffers((previous) =>
+      previous.filter((offer) => offer.provider !== provider),
+    );
+  }
   function finishPage() {
     if (page?.mode === "connect" || page?.mode === "fix") {
       const uri = ADDRESS_PAGES[page.provider];
@@ -708,12 +717,7 @@ function Compare() {
           }}
           disconnect={(provider) => {
             cancel();
-            disconnect(provider);
-            setFound([]);
-            setStoreResults({});
-            setBasketOffers((previous) =>
-              previous.filter((offer) => offer.provider !== provider),
-            );
+            removeStore(provider);
           }}
           debug={debug}
           setDebug={setDebug}
@@ -787,6 +791,7 @@ function Compare() {
           key={`${page.provider}:${page.mode}:${page.uri}`}
           page={page}
           done={finishPage}
+          unverified={() => removeStore(page.provider)}
           close={() => {
             setPage(undefined);
             if (page.mode === "checkout") {

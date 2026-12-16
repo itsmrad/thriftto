@@ -135,12 +135,14 @@ export function StorePage({
   reconcile,
   page,
   done,
+  unverified,
   close,
   reduced,
 }: {
   page: Visible;
   reconcile: (() => void) | undefined;
   done: () => void;
+  unverified: () => void;
   close: () => void;
   reduced: boolean;
 }) {
@@ -153,20 +155,28 @@ export function StorePage({
   );
   useEffect(() => () => verification.current?.cancel(), []);
   const name = STORES[page.provider].name;
+  const signIn =
+    page.mode === "connect" || page.mode === "fix" ? page.provider : undefined;
+  const chooseAddress = signIn && ADDRESS_PAGES[signIn];
+  const retry = signIn && !chooseAddress && !!notice && !verification.current;
   function finish() {
-    if (page.mode !== "address") return done();
     if (verification.current || !loaded) return;
+    if (chooseAddress) return done();
     setNotice("Checking for prices…");
     verification.current = startSearch({
       query: "milk",
       connected: [page.provider],
       mount: setJobs,
       update: (provider, outcome) => {
-        if (outcome.status !== "found")
+        if (outcome.status !== "found") {
+          if (signIn) unverified();
           setNotice(
             addressHint(provider, outcome) ??
-              "Couldn’t verify prices. Check the store and try again.",
+              (signIn
+                ? `Not signed in - finish sign-in on ${name}.`
+                : "Couldn’t verify prices. Check the store and try again."),
           );
+        }
       },
       done: (items) => {
         verification.current = undefined;
@@ -197,12 +207,14 @@ export function StorePage({
             <View style={s.spacer} />
           ) : (
             <Button
-              accessibilityLabel={`Done with ${name}`}
-              disabled={page.mode === "address" && (!loaded || !!jobs.length)}
+              accessibilityLabel={
+                retry ? `Retry ${name} sign-in check` : `Done with ${name}`
+              }
+              disabled={!loaded || !!jobs.length}
               onPress={finish}
               style={s.done}
             >
-              <Text style={s.doneLabel}>Done</Text>
+              <Text style={s.doneLabel}>{retry ? "Retry" : "Done"}</Text>
             </Button>
           )}
         </Bar>
@@ -211,13 +223,13 @@ export function StorePage({
             <Text style={s.note}>
               {page.mode === "address"
                 ? `Choose your delivery address on ${name}. thriftto never reads or saves it. Tap Done to check prices with a milk search.`
-                : page.mode === "connect" && ADDRESS_PAGES[page.provider]
+                : chooseAddress
                   ? `Sign in on ${name}, then tap Done to choose your delivery address.`
                   : page.mode === "connect"
-                    ? `Sign in and set your delivery location on ${name}, then tap Done.`
+                    ? `Sign in and set your delivery location on ${name}. Tap Done to check prices with a milk search.`
                     : page.mode === "checkout"
                       ? `Check your ${name} cart, choose payment and pay on ${name}. thriftto doesn’t see this page.`
-                      : `Fix what ${name} is asking for, then tap Done and try again.`}
+                      : `Fix what ${name} is asking for. Tap Done to check prices with a milk search.`}
             </Text>
           )}
           {!!notice && (
@@ -236,14 +248,18 @@ export function StorePage({
             style: s.web,
             allowsBackForwardNavigationGestures: true,
             onShouldStartLoadWithRequest: (request) => {
-              const decision = visibleDecision(request.url, request.isTopFrame);
+              const decision = visibleDecision(
+                request.url,
+                request.isTopFrame,
+                signIn,
+              );
               if (decision === "load") return true;
               if (decision === "external") confirmExternal(request.url);
               return false;
             },
             onOpenWindow: (event) => {
               const target = event.nativeEvent.targetUrl;
-              const decision = visibleDecision(target, true);
+              const decision = visibleDecision(target, true, signIn);
               if (decision === "load") setUri(target);
               else if (decision === "external") confirmExternal(target);
             },

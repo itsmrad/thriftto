@@ -79,7 +79,7 @@ export const MAX_PARALLEL = 7;
 export const PRODUCTION_PARALLEL = 2;
 export const STORE_TIMEOUT_MS = 15_000;
 export const SETTLE_MS = 8_000;
-export const CONNECTED_KEY = "thriftto.connectedStores";
+export const CONNECTED_KEY = "thriftto.verifiedStores";
 export const KEPT_KEY = "thriftto.keptObservations";
 const MAX_KEPT = 500;
 

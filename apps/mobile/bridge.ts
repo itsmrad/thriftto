@@ -1,9 +1,24 @@
-import { navigationDecision } from "./capture.ts";
+import { navigationDecision, type Provider } from "./capture.ts";
 import { capturePath } from "./paths.ts";
 export const canInspect = capturePath;
 export const NOW_HOME = "https://www.amazon.in/tez/browse/home";
-export function visibleDecision(href: string, top?: boolean) {
+export function visibleDecision(
+  href: string,
+  top?: boolean,
+  signIn?: Provider,
+) {
   const decision = navigationDecision(href, true);
+  if (signIn === "instamart" && top !== false && decision === "external") {
+    const url = new URL(href);
+    if (
+      (url.origin === "https://www.swiggy.com" ||
+        url.origin === "https://swiggy.com") &&
+      /^\/(?:login|sign-?in|auth|account|my-account|profile)(?:\/|$)/i.test(
+        url.pathname,
+      )
+    )
+      return "load";
+  }
   return top === false && decision === "external" ? "block" : decision;
 }
 

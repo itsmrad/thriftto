@@ -24,6 +24,44 @@ const url = searchUrl("instamart", "milk");
 const source = (name: string) =>
   readFileSync(new URL(`../${name}.tsx`, import.meta.url), "utf8");
 
+test("Swiggy sign-in stays inside the Instamart connection WebView only", () => {
+  for (const path of [
+    "/login",
+    "/auth/login",
+    "/account",
+    "/my-account/profile",
+    "/profile",
+    "/sign-in?returnTo=%2Finstamart",
+  ]) {
+    for (const host of ["www.swiggy.com", "swiggy.com"]) {
+      const href = `https://${host}${path}`;
+      assert.equal(visibleDecision(href, true, "instamart"), "load", href);
+      assert.equal(visibleDecision(href, undefined, "instamart"), "load");
+      assert.equal(visibleDecision(href, false, "instamart"), "block");
+      assert.equal(visibleDecision(href, true, "bigbasket"), "external");
+      assert.equal(visibleDecision(href, true), "external");
+      assert.equal(canInspect(href), false);
+      assert.equal(bridge("auth", href).commit(href), false);
+    }
+  }
+  assert.equal(
+    visibleDecision("https://www.swiggy.com/instamart", true, "instamart"),
+    "load",
+  );
+  for (const href of [
+    "https://www.swiggy.com.evil.example/login",
+    "https://login.swiggy.com/login",
+    "http://swiggy.com/login",
+    "https://www.swiggy.com:444/auth",
+    "https://user@swiggy.com/login",
+    "https://swiggy.com/authentic",
+    "https://swiggy.com/restaurants",
+    "https://swiggy.com/cart",
+    "https://www.swiggy.com/auth/../restaurants",
+  ])
+    assert.notEqual(visibleDecision(href, true, "instamart"), "load", href);
+});
+
 test("H3: only a matching live operation and document can settle once", () => {
   const op = bridge("first", url, "item");
   const next = bridge("second", url, "item");

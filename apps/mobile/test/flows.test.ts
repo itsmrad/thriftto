@@ -203,6 +203,83 @@ test("an address-gated chip opens the store chooser directly", () => {
   act(() => renderer.unmount());
 });
 
+test("Done verifies only the selected store, rejects unpriced pages and offers an explicit retry", () => {
+  const { STORES } = require("../capture.ts");
+  for (const provider of ["instamart", "bigbasket"] as const) {
+    const { name, start } = STORES[provider];
+    const done = test.mock.fn();
+    const unverified = test.mock.fn();
+    const attempts: Parameters<typeof startSearch>[0][] = [];
+    const cancel = test.mock.fn();
+    const modal = renderScreen(
+      "Stores",
+      {
+        page: { provider, uri: start, mode: "connect" },
+        done,
+        unverified,
+      },
+      {
+        "./search": {
+          ...require("../search.ts"),
+          startSearch: (options: Parameters<typeof startSearch>[0]) => {
+            attempts.push(options);
+            return { cancel };
+          },
+        },
+      },
+    );
+    const web = modal.find("web");
+    assert.equal(web.props.onMessage, undefined);
+    if (provider === "instamart") {
+      assert.equal(
+        web.props.onShouldStartLoadWithRequest({
+          url: "https://www.swiggy.com/login",
+          isTopFrame: true,
+        }),
+        true,
+      );
+      act(() =>
+        web.props.onOpenWindow({
+          nativeEvent: { targetUrl: "https://swiggy.com/my-account" },
+        }),
+      );
+      assert.equal(
+        modal.find("web").props.source.uri,
+        "https://swiggy.com/my-account",
+      );
+    }
+    act(() => web.props.onLoad());
+    modal.press(`Done with ${name}`);
+    modal.press(`Done with ${name}`);
+    assert.equal(done.mock.callCount(), 0);
+    assert.equal(attempts.length, 1);
+    const first = attempts[0];
+    assert.ok(first);
+    assert.deepEqual([...first.connected], [provider]);
+    act(() => {
+      first.update(
+        provider,
+        provider === "instamart"
+          ? { status: "attention", reason: "login", url: start }
+          : { status: "no_results" },
+      );
+      first.done([]);
+    });
+    assert.equal(unverified.mock.callCount(), 1);
+    assert.equal(done.mock.callCount(), 0);
+    assert.ok(
+      modal.renderer.root.findByProps({
+        children: `Not signed in - finish sign-in on ${name}.`,
+      }),
+    );
+    modal.press(`Retry ${name} sign-in check`);
+    assert.equal(attempts.length, 2);
+    act(() => attempts[1]?.done([{ ...offer, provider }]));
+    assert.equal(done.mock.callCount(), 1);
+    act(() => modal.renderer.unmount());
+  }
+});
+
 test("address setup is visible and script-free, then verifies just that store before connecting", () => {
   for (const provider of ["amazon-now", "flipkart-minutes"] as const) {
     const { ADDRESS_PAGES } = require("../search.ts");
