@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Image, StyleSheet, View } from "react-native";
+import { radius, space } from "./tokens";
 import { palette as c, Icon } from "./ui";
 
 export function ProductImage({
@@ -51,12 +52,20 @@ const styles = StyleSheet.create({
   large: {
     width: "100%",
     aspectRatio: 1,
-    borderRadius: 12,
+    borderRadius: radius.m,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.tileBorder,
     overflow: "hidden",
     backgroundColor: c.tile,
     alignItems: "center",
     justifyContent: "center",
   },
-  inset: { position: "absolute", top: 8, right: 8, bottom: 28, left: 8 },
+  inset: {
+    position: "absolute",
+    top: space.s,
+    right: space.s,
+    bottom: space.m,
+    left: space.s,
+  },
   loading: { opacity: 0 },
 });

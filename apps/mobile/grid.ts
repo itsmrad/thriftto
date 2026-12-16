@@ -121,3 +121,82 @@ export function storeOptions(
         connected.indexOf(a.provider) - connected.indexOf(b.provider),
     );
 }
+
+// shortcut: brand = the label's first word (two for a few known names); upgrade when parsers capture brand.
+const TWO_WORD = [
+  "mother dairy",
+  "country delight",
+  "farm fresh",
+  "tata sampann",
+];
+export function brandOf(label: string) {
+  const words = label.trim().split(/\s+/);
+  const two = words.slice(0, 2).join(" ");
+  return TWO_WORD.includes(two.toLowerCase()) ? two : (words[0] ?? "");
+}
+
+export function brands(products: readonly ProductPacks[]) {
+  const counts = new Map<string, number>();
+  for (const product of products) {
+    const label = product.packs[0]?.items[0]?.label;
+    if (label)
+      counts.set(brandOf(label), (counts.get(brandOf(label)) ?? 0) + 1);
+  }
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ name, count }));
+}
+
+export function byBrand(products: readonly ProductPacks[], brand?: string) {
+  return brand
+    ? products.filter(
+        (product) => brandOf(product.packs[0]?.items[0]?.label ?? "") === brand,
+      )
+    : [...products];
+}
+
+export type Suggestion = {
+  text: string;
+  kind: "recent" | "product" | "grocery";
+  image?: string | number;
+};
+
+/** Up to six matches for the typed words from recent searches, local groceries and products already seen. */
+export function suggest(
+  draft: string,
+  recent: readonly string[],
+  groceries: readonly { name: string; image: number }[],
+  seen: readonly { label: string; imageUrl?: string }[],
+) {
+  const typed = text(draft).split(" ").filter(Boolean);
+  const hit = (value: string) => {
+    const words = text(value).split(" ");
+    return typed.every((part) => words.some((word) => word.startsWith(part)));
+  };
+  const out: Suggestion[] = [];
+  const add = (item: Suggestion) => {
+    if (
+      out.length < 6 &&
+      !out.some((entry) => text(entry.text) === text(item.text))
+    )
+      out.push(item);
+  };
+  for (const query of recent)
+    if (!typed.length || hit(query)) add({ text: query, kind: "recent" });
+  if (!typed.length) return out;
+  for (const item of groceries)
+    if (hit(item.name))
+      add({
+        text: item.name.toLowerCase(),
+        kind: "grocery",
+        image: item.image,
+      });
+  for (const item of seen)
+    if (hit(item.label))
+      add({
+        text: item.label,
+        kind: "product",
+        ...(item.imageUrl ? { image: item.imageUrl } : {}),
+      });
+  return out;
+}

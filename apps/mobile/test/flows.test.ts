@@ -102,6 +102,8 @@ function renderScreen(
     "./quotes": require("../quotes.ts"),
     "./products": {
       useFavorites: () => ({}),
+      useRecentSearches: () => ({ recent: [], remember() {} }),
+      groceries: [],
       Discovery: "Discovery",
       price: String,
     },
@@ -124,7 +126,12 @@ function renderScreen(
     "./useAssistant": {
       useAssistant: () => undefined,
       useExplanation: () => ({}),
-      useProducts: (items: ReviewItem[]) => ({ products: items }),
+      useProducts: (items: ReviewItem[]) => ({
+        products: items.map((item) => ({
+          key: item.id,
+          packs: require("../search.ts").groupByPack([item]),
+        })),
+      }),
     },
     "./Stores": {
       useConnected: () => ({ connected: stores, states: {}, record: () => {} }),
@@ -134,11 +141,16 @@ function renderScreen(
     "./SwitchPin": { PinConfirmation: "approval" },
     "./search": require("../search.ts"),
     "./grid": require("../grid.ts"),
+    "./tokens": require("../tokens.ts"),
+    "./ProductImage": { ProductImage: "image" },
     "./ProductGrid": {
+      gridColumns: () => ({ columns: 2, tile: 160 }),
+      FilterBar: "filters",
+      BrandSheet: "brands",
+      Suggestions: "suggestions",
       AddSheet: "add-sheet",
       GridSkeleton: "grid-skeleton",
       ProductTile: "tile",
-      SortChips: "sort",
     },
     ...overrides,
   };
@@ -623,7 +635,7 @@ test("a stale uncertain line never blocks a fresh sibling or gets replayed", asy
   assert.ok(
     renderer.root.findByProps({
       accessibilityLabel:
-        "Refresh prices for Milk, 500 ml, once per connected store",
+        "Refresh prices for all items, once per connected store",
     }),
   );
   press("Checkout on Blinkit");
@@ -1054,7 +1066,7 @@ test("refresh refuses an otherwise identical price from another branch or varian
         },
       },
     );
-    press("Refresh prices for Milk, 500 ml, once per connected store");
+    press("Refresh prices for all items, once per connected store");
     act(() => {
       find("approval").props.onConfirm();
     });
@@ -1114,19 +1126,40 @@ test("the cart shows what auto-adjust saves against one store, applies the split
       },
       { "./products": { price: (p: number) => `₹${p / 100}` } },
     );
-  const { renderer } = open();
-  const texts = renderer.root
-    .findAll((node) => String(node.type) === "Text")
-    .map((node) => [node.props.children].flat().join(""));
+  const { renderer, press } = open();
+  const texts = () =>
+    renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => [node.props.children].flat().join(""));
   for (const text of [
-    "Auto-adjust saves you ₹25",
-    "All from Flipkart Minutes",
-    "₹569",
-    "Auto-adjusted in 3 orders",
+    "Save ₹35 with auto-adjust",
+    "vs ₹569 all from Flipkart Minutes",
+    "3 orders",
     "₹544",
     "Add ₹3 more on Zepto to get free delivery.",
+    "See changes (2)",
+    "Apply · save ₹35",
+    "Prices seen just now",
   ])
-    assert.ok(texts.includes(text), text);
+    assert.ok(texts().includes(text), text);
+  assert.equal(
+    texts().filter((text) => /^Save|saves you/.test(text)).length,
+    1,
+    "one savings headline",
+  );
+  assert.ok(!texts().includes("Ghee 500 ml ×1: Blinkit → Zepto"));
+  press("See changes, 2");
+  for (const text of [
+    "Ghee 500 ml ×1: Blinkit → Zepto",
+    "Oil 500 ml ×1: Blinkit → Flipkart Minutes",
+  ])
+    assert.ok(texts().includes(text), text);
+  assert.ok(
+    renderer.root.findByProps({
+      accessibilityLabel:
+        "Refresh prices for all items, once per connected store",
+    }),
+  );
   act(() =>
     renderer.root
       .find(

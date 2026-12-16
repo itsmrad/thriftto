@@ -30,6 +30,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import type { Provider } from "./products";
+import { radius, space, themes, type } from "./tokens";
 
 const ios = Platform.OS === "ios";
 const android = Platform.OS === "android";
@@ -57,44 +58,6 @@ export const design = {
   ios,
 };
 
-const themes = {
-  dark: {
-    ink: "#101413",
-    surface: "#1A211F",
-    border: "#303B36",
-    muted: "#B5C1BA",
-    placeholder: "#CBD6CF",
-    mint: "#B7F2D1",
-    ivory: "#F5F5ED",
-    raised: "#212B28",
-    outline: "#74877D",
-    warning: "#FFBEAA",
-    tinted: "#1B3329",
-    tile: "#EEF2F0",
-    green: "#5BD88E",
-    greenSoft: "#13261B",
-    glass: "#10141399",
-    hint: "#FFFFFF17",
-  },
-  light: {
-    ink: "#F4F6F5",
-    surface: "#FFFFFF",
-    border: "#DCE3DF",
-    muted: "#55625D",
-    placeholder: "#65716C",
-    mint: "#0B7A1D",
-    ivory: "#16201C",
-    raised: "#FFFFFF",
-    outline: "#8C9A93",
-    warning: "#B3261E",
-    tinted: "#E6F4EA",
-    tile: "#F2F5F3",
-    green: "#0B7A1D",
-    greenSoft: "#F1FBF3",
-    glass: "#FFFFFFB3",
-    hint: "#0000000F",
-  },
-};
 // shortcut: resolved once at launch from the system setting; a theme change mid-session applies on the next launch.
 export const scheme =
   Appearance.getColorScheme() === "light" ? "light" : "dark";
@@ -205,7 +168,6 @@ export function Sheet({
           >
             <Material radius={design.card} />
             <View style={styles.heading}>
-              {ios && <View style={{ width: design.target }} />}
               <Text accessibilityRole="header" style={styles.title}>
                 {title}
               </Text>
@@ -280,8 +242,20 @@ export function StoreMark({
   );
 }
 
+/** A brand-coloured dot for dense rows where a full mark would crowd the text. */
+export function StoreDot({ provider }: { provider: Provider }) {
+  return (
+    <View
+      aria-hidden
+      style={[styles.dot, { backgroundColor: marks[provider][1] }]}
+    />
+  );
+}
+
 const paths = {
   plus: "M5 12h14M12 5v14",
+  minus: "M5 12h14",
+  clock: "M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
   heart:
     "M12 21S2 15 2 8.5a5.5 5.5 0 0 1 10-3.2 5.5 5.5 0 0 1 10 3.2C22 15 12 21 12 21Z",
   search: "M17 17l4 4 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0",
@@ -434,14 +408,14 @@ export function Reveal({
 
 const styles = StyleSheet.create({
   scrim: { flex: 1, backgroundColor: "#000000A3" },
-  inset: { flex: 1, justifyContent: "flex-end", padding: 16 },
+  inset: { flex: 1, justifyContent: "flex-end", padding: space.s },
   sheet: {
     alignSelf: "center",
     maxWidth: 640,
     width: "100%",
     maxHeight: "95%",
-    paddingBottom: 14,
-    borderRadius: design.card,
+    paddingBottom: space.m,
+    borderRadius: radius.xl,
     boxShadow: "0px 12px 28px #00000066",
     backgroundColor: ios ? palette.glass : palette.raised,
     elevation: 8,
@@ -450,21 +424,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
-    padding: 16,
-    paddingLeft: ios ? 16 : 20,
+    gap: space.s,
+    paddingVertical: space.m,
+    paddingHorizontal: space.l,
   },
-  title: {
-    color: palette.ivory,
-    fontSize: ios ? 19 : design.title,
-    textAlign: ios ? "center" : "left",
-    fontWeight: "700",
-    flexShrink: 1,
-    letterSpacing: -0.6,
-  },
-  close: { backgroundColor: ios ? palette.hint : palette.ink },
-  content: { paddingHorizontal: 16, paddingBottom: 6, gap: 8 },
+  title: { ...type.title, color: palette.ivory, flexShrink: 1 },
+  close: { backgroundColor: palette.hint, borderRadius: radius.pill },
+  content: { paddingHorizontal: space.l, paddingBottom: space.s, gap: space.s },
   small: { width: 26, height: 26, borderRadius: 9 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
   monogram: {
     width: 40,
     height: 40,

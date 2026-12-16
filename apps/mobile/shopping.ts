@@ -273,7 +273,21 @@ export function basketAdvice(
   const next = moveOffers(cart, best.assignments);
   const suggestion =
     next && cartSummary(next).total === best.totalPaise
-      ? { next, savingsPaise, description: [...actions, ...nudges].join(" ") }
+      ? {
+          next,
+          savingsPaise,
+          description: [...actions, ...nudges].join(" "),
+          moves: best.assignments
+            .filter(({ item, offer }) => item.provider !== offer.provider)
+            .map(({ item, offer }) => ({
+              key: item.key,
+              label: item.label,
+              pack: item.pack,
+              quantity: item.quantity,
+              from: item.provider,
+              to: offer.provider,
+            })),
+        }
       : undefined;
   return { stale, suggestion };
 }

@@ -167,6 +167,8 @@ function render(component: string, props: Record<string, unknown>) {
       View: "View",
       Text: "Text",
       ScrollView: "scroll",
+      Image: "Image",
+      useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
     },
     "expo-haptics": {
       NotificationFeedbackType: { Success: "success" },
@@ -175,6 +177,7 @@ function render(component: string, props: Record<string, unknown>) {
     "./capture": require("../capture.ts"),
     "./cart": cart,
     "./grid": grid,
+    "./tokens": require("../tokens.ts"),
     "./quotes": require("../quotes.ts"),
     "./shopping": require("../shopping.ts"),
     "./products": {
@@ -187,6 +190,7 @@ function render(component: string, props: Record<string, unknown>) {
       Button: "button",
       Icon: "icon",
       StoreMark: "store",
+      StoreDot: "dot",
       Sheet: ({
         children,
         footer,
@@ -219,7 +223,7 @@ function render(component: string, props: Record<string, unknown>) {
   const texts = () =>
     renderer.root
       .findAll((node) => String(node.type) === "Text")
-      .map((node) => [node.props.children].flat().join(""));
+      .map((node) => [node.props.children].flat().join("").trim());
   return { renderer, label, texts, haptics };
 }
 
@@ -250,20 +254,16 @@ test("a grid card leads with the photo, lowest price, store and an ADD that open
     "₹25",
     "₹28",
     "Amul Taaza Toned Milk",
-    "Lowest on Zepto · +2 stores",
+    "Lowest on Zepto",
     "₹5.00/100 ml",
     "ADD",
   ])
     assert.ok(shown.includes(text), text);
   assert.equal(
     label(/^Amul Taaza/).props.accessibilityLabel,
-    "Amul Taaza Toned Milk, 500 ml, lowest ₹25 on Zepto, 2 more stores, ₹5.00/100 ml",
+    "Amul Taaza Toned Milk, 500 ml, ₹25, lowest on Zepto, 2 more stores, MRP ₹28, ₹5.00/100 ml",
   );
-  act(() =>
-    label(
-      "Add Amul Taaza Toned Milk, 500 ml. Choose auto-adjust or a store",
-    ).props.onPress(),
-  );
+  act(() => label("Add Amul Taaza Toned Milk, 500 ml").props.onPress());
   assert.equal(open.mock.callCount(), 1);
   act(() => renderer.unmount());
 });
@@ -315,8 +315,8 @@ test("a card with only stale prices offers a re-check instead of a price", () =>
     refresh,
   });
   assert.ok(texts().includes("—"));
-  assert.ok(texts().includes("Prices older than 30 min"));
-  act(() => label("Re-check prices for Amul Taaza Toned Milk").props.onPress());
+  assert.ok(texts().includes("Price older than 30 min"));
+  act(() => label("Check prices for Amul Taaza Toned Milk").props.onPress());
   assert.equal(refresh.mock.callCount(), 1);
   act(() => renderer.unmount());
 });
@@ -363,8 +363,88 @@ test("the add sheet recommends auto-adjust, lists stores with deltas and pins a 
     true,
   ]);
   act(() => label("1 l").props.onPress());
-  assert.ok(texts().includes("Add to cart · ₹96"));
+  assert.ok(texts().includes("Add · ₹96"));
   assert.equal(close.mock.callCount(), 2);
   assert.deepEqual(haptics, ["success", "success"]);
   act(() => renderer.unmount());
+});
+
+test("a product sold by one store hides auto-adjust and names the store", () => {
+  const add = test.mock.fn();
+  const { renderer, label, texts } = render("AddSheet", {
+    product: product([
+      quote("zepto", "25"),
+      quote("blinkit", "24", { available: false }),
+    ]),
+    cart: [],
+    connected: ["blinkit", "zepto"],
+    now,
+    reduced: true,
+    close: () => {},
+    add,
+  });
+  assert.ok(texts().includes("Only on Zepto"));
+  assert.equal(
+    renderer.root.findAll(
+      (node) =>
+        String(node.type) === "button" &&
+        /^Auto-adjust/.test(node.props.accessibilityLabel ?? ""),
+    ).length,
+    0,
+  );
+  assert.equal(label(/^Zepto, ₹25/).props.accessibilityState.checked, true);
+  act(() =>
+    label("Add 1 Amul Taaza Toned Milk, 500 ml, Zepto, ₹25").props.onPress(),
+  );
+  assert.equal(add.mock.calls[0]?.arguments[0].provider, "zepto");
+  assert.equal(add.mock.calls[0]?.arguments[2], false);
+  act(() => renderer.unmount());
+});
+
+test("suggestions mix recent searches, local groceries and seen products; brands filter results", () => {
+  const seen = [
+    quote("zepto", "25"),
+    quote("zepto", "60", { label: "Amul Gold Milk" }),
+  ];
+  assert.deepEqual(
+    grid.suggest("", ["milk", "atta"], [], seen).map((s) => s.text),
+    ["milk", "atta"],
+  );
+  const hits = grid.suggest(
+    "mil",
+    ["milk"],
+    [{ name: "Milk", image: 1 }],
+    seen,
+  );
+  assert.deepEqual(
+    hits.map((s) => [s.kind, s.text]),
+    [
+      ["recent", "milk"],
+      ["product", "Amul Taaza Toned Milk"],
+      ["product", "Amul Gold Milk"],
+    ],
+  );
+  assert.equal(hits[1]?.image, "https://cdn.example/milk.jpg");
+  assert.deepEqual(
+    grid.suggest("am go", [], [], seen).map((s) => s.text),
+    ["Amul Gold Milk"],
+  );
+  const items = [
+    product([quote("zepto", "25")]),
+    {
+      key: "md",
+      packs: groupByPack([
+        quote("zepto", "30", { label: "Mother Dairy Toned Milk" }),
+      ]),
+    },
+  ];
+  assert.deepEqual(grid.brands(items), [
+    { name: "Amul", count: 1 },
+    { name: "Mother Dairy", count: 1 },
+  ]);
+  assert.deepEqual(
+    grid.byBrand(items, "Mother Dairy").map((p) => p.key),
+    ["md"],
+  );
+  assert.equal(grid.byBrand(items, undefined).length, 2);
 });
