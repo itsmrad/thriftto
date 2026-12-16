@@ -7,10 +7,12 @@ import {
   prices,
   rank,
   seen,
+  snapshotExpiry,
   statuses,
   stores,
 } from "./prices";
 import { Add, Shortcut } from "./shopping";
+import { Snapshot } from "./snapshot";
 import { money, unitPrice } from "./units";
 
 const categories = ["Milk", "Eggs", "Atta", "Rice", "Bread", "Oil", "Paneer"];
@@ -66,8 +68,16 @@ function Home() {
   );
 }
 
-function CompareSizes({ groups, pin }: { groups: Group[]; pin: string }) {
-  const sets = comparablePacks(groups);
+function CompareSizes({
+  groups,
+  pin,
+  now,
+}: {
+  groups: Group[];
+  pin: string;
+  now: number;
+}) {
+  const sets = comparablePacks(groups, now);
   if (!sets.length) return null;
   return (
     <details className="panel sizes">
@@ -117,7 +127,7 @@ function Product({
   now: number;
 }) {
   const { sku, label, variant, pack } = group;
-  const { offers, lowest, savings } = rank(group);
+  const { offers, lowest, savings } = rank(group, now);
   const image = categories.find((word) =>
     new RegExp(`\\b${word}\\b`, "i").test(label),
   );
@@ -267,8 +277,9 @@ async function Results({
     : result.groups;
   const empty = result.coverage.every((row) => row.status === "no_data");
   const now = Date.now();
+  const expires = snapshotExpiry(result.groups);
   return (
-    <>
+    <Snapshot expires={expires} key={expires}>
       {sku ? (
         <Link className="back" href={search}>
           ← All results for “{query}”
@@ -311,7 +322,7 @@ async function Results({
             PIN {pin} · Item prices only, before fees. Only in-stock prices seen
             within 15 minutes compete.
           </p>
-          {!sku && <CompareSizes groups={groups} pin={pin} />}
+          {!sku && <CompareSizes groups={groups} pin={pin} now={now} />}
           <div className={sku ? "detail" : "grid"}>
             {groups.map((group) => (
               <Product
@@ -349,7 +360,7 @@ async function Results({
           ))}
         </ul>
       </section>
-    </>
+    </Snapshot>
   );
 }
 

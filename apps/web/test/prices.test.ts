@@ -8,6 +8,7 @@ import {
   prices,
   rank,
   seen,
+  snapshotExpiry,
   stores,
 } from "../src/app/prices.ts";
 import { unitPrice } from "../src/app/units.ts";
@@ -87,6 +88,71 @@ test("list parsing keeps duplicates and pack sizes, rejects invalid quantities a
     "milk\n".repeat(13),
   ])
     assert.equal(typeof parseLines(input), "string");
+});
+
+test("oversized pastes are rejected before matching, not clipped or partially accepted", () => {
+  assert.match(String(parseLines(`milk${" ".repeat(20000)}bread`)), /1,200/);
+  assert.match(String(parseLines(`milk\n${" ".repeat(96)}bread`)), /96/);
+  assert.match(String(parseLines("milk\n".repeat(13))), /12 items/);
+  const lines = parseLines("Milk   x 2");
+  assert.ok(Array.isArray(lines));
+  assert.equal(lines[0]?.quantity, 2);
+  assert.equal(lines[0]?.query, "Milk");
+});
+
+test("snapshot expiry retires exact and cross-pack winners even if API fresh flags persist", () => {
+  const cutoff = Date.parse(observedAt) + 900_001;
+  const later = {
+    ...offer,
+    observedAt: new Date(now).toISOString(),
+    pricePaise: 3000,
+  };
+  const quoted = { ...group, offers: [offer, later] };
+  const large = { ...group, pack: "1 L", offers: [later] };
+  assert.equal(snapshotExpiry([quoted, large]), cutoff);
+  assert.equal(rank(quoted, cutoff - 1).savings, 300);
+  assert.equal(rank(quoted, cutoff).savings, 0);
+  assert.equal(rank(quoted, cutoff).lowest, 3000);
+  assert.equal(rank(group, cutoff).lowest, undefined);
+  assert.equal(comparablePacks([group, large], cutoff - 1).length, 1);
+  assert.deepEqual(comparablePacks([group, large], cutoff), []);
+  assert.equal(
+    snapshotExpiry([{ ...group, offers: [{ ...offer, fresh: false }] }]),
+    null,
+  );
+});
+
+test("different branches cannot fulfil a basket; a truncated branch is not a confirmed gap", () => {
+  const milk = { id: "milk", query: "milk", quantity: 1, pin, group };
+  const eggs = {
+    id: "eggs",
+    query: "eggs",
+    quantity: 1,
+    pin,
+    group: { ...group, sku: "eggs", offers: [{ ...offer, storeId: "b" }] },
+  };
+  const [split] = basket(pin, [milk, eggs], now);
+  assert.equal(split?.total, null);
+  assert.equal(split?.count, 1);
+  assert.equal(split?.partial, false);
+  const truncated = { ...eggs, group: { ...eggs.group, truncated: true } };
+  const [unknown] = basket(pin, [milk, truncated], now);
+  assert.equal(unknown?.total, null);
+  assert.equal(unknown?.partial, true);
+  assert.deepEqual(unknown?.amounts, [2700, null]);
+  const [reverse] = basket(pin, [truncated, milk], now);
+  assert.equal(reverse?.partial, true);
+  assert.equal(reverse?.total, null);
+  const confirmed = {
+    ...truncated,
+    group: { ...truncated.group, offers: [...eggs.group.offers, offer] },
+  };
+  assert.equal(basket(pin, [milk, confirmed], now)[0]?.total, 5400);
+  assert.equal(
+    basket(pin, [{ ...milk, group: undefined, unchecked: true }], now)[0]
+      ?.partial,
+    true,
+  );
 });
 
 test("basket totals require every line at one store, PIN and fresh timestamp", () => {

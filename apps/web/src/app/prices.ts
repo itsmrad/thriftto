@@ -39,7 +39,7 @@ const group = z.object({
       }),
     )
     .min(1)
-    .max(12),
+    .max(48),
 });
 export type Group = z.infer<typeof group>;
 const count = Object.keys(stores).length;
@@ -93,17 +93,29 @@ export async function prices(pin: string, query: string) {
   }
 }
 
-export function rank(group: Group) {
-  const eligible = group.offers
+export function snapshotExpiry(groups: Group[]) {
+  const dates = groups.flatMap((group) =>
+    group.offers
+      .filter((offer) => offer.fresh)
+      .map((offer) => Date.parse(offer.observedAt) + 900_001),
+  );
+  return dates.length ? Math.min(...dates) : null;
+}
+
+export function rank(group: Group, now = Date.now()) {
+  const offers = group.offers.map((offer) => {
+    const age = now - Date.parse(offer.observedAt);
+    return offer.fresh && !(age >= 0 && age <= 900_000)
+      ? { ...offer, fresh: false }
+      : offer;
+  });
+  const eligible = offers
     .filter((o) => o.available && o.fresh)
     .sort((a, b) => a.pricePaise - b.pricePaise);
   const lowest = eligible[0]?.pricePaise;
   const highest = eligible.at(-1)?.pricePaise;
   return {
-    offers: [
-      ...eligible,
-      ...group.offers.filter((o) => !o.available || !o.fresh),
-    ],
+    offers: [...eligible, ...offers.filter((o) => !o.available || !o.fresh)],
     lowest,
     savings: lowest && highest ? highest - lowest : 0,
   };
@@ -118,9 +130,9 @@ export function seen(time: string, now: number) {
   return `Seen ${Math.floor(minutes / 1440)} d ago`;
 }
 
-export function comparablePacks(groups: Group[]) {
+export function comparablePacks(groups: Group[], now = Date.now()) {
   const rows = groups.flatMap((group) => {
-    const { lowest, offers } = rank(group);
+    const { lowest, offers } = rank(group, now);
     if (!lowest || !offers[0]) return [];
     const rate = unitPrice(group.pack, lowest);
     if (!rate) return [];

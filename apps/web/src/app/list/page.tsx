@@ -7,7 +7,15 @@ import { useListPin } from "../shopping";
 import { stores } from "../stores";
 import { money, unitPrice } from "../units";
 import { checkItems } from "./actions";
-import { basket, type Match, parseLines, type Selection } from "./basket";
+import {
+  basket,
+  type Line,
+  lengthError,
+  listLimit,
+  type Match,
+  parseLines,
+  type Selection,
+} from "./basket";
 
 export default function ListPage() {
   const params = useSearchParams();
@@ -17,7 +25,7 @@ export default function ListPage() {
   const [matches, setMatches] = useState<Match[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const parsed = parseLines(text);
+  const [parsed, setParsed] = useState<Line[] | string>([]);
   const lines = typeof parsed === "string" ? [] : parsed;
   const [choices, setChoices] = useState<string[]>([]);
   const [now, setNow] = useState(0);
@@ -44,6 +52,8 @@ export default function ListPage() {
   const selected = lines.map((line, i) => ({
     ...line,
     pin: matches[i]?.pin ?? "",
+    unchecked:
+      !!matches[i]?.unchecked || (!!matches[i]?.groups.length && !choices[i]),
     group: matches[i]?.groups.find((group) => group.sku === choices[i]),
   }));
   return (
@@ -51,7 +61,7 @@ export default function ListPage() {
       <h1>Paste a list</h1>
       <p>
         One item per line. Include the brand and pack size. Use “2 × Milk 500
-        ml” for two packs.
+        ml” for two packs. Up to 12 items and 1,200 characters.
       </p>
       <form
         className="editor panel"
@@ -107,11 +117,25 @@ export default function ListPage() {
           <textarea
             required
             rows={5}
+            maxLength={listLimit}
+            onPaste={(event) => {
+              const input = event.currentTarget;
+              const size =
+                text.length -
+                (input.selectionEnd - input.selectionStart) +
+                event.clipboardData.getData("text/plain").length;
+              if (size > listLimit) {
+                event.preventDefault();
+                setMatches([]);
+                setParsed(lengthError);
+              }
+            }}
             value={text}
             readOnly={pending}
             placeholder={"Milk 500 ml\nEggs 6 pcs\nAtta 5 kg"}
             onChange={(event) => {
               setText(event.target.value);
+              setParsed(parseLines(event.target.value));
               setMatches([]);
               setError("");
             }}
@@ -168,6 +192,12 @@ export default function ListPage() {
                     </select>
                   )}
                   {match.note && <p>{match.note}</p>}
+                  {selected[i]?.group?.truncated && (
+                    <p>
+                      Some offers were truncated. Unverified branches are marked
+                      “Not checked”.
+                    </p>
+                  )}
                 </div>
               );
             })}
@@ -197,11 +227,11 @@ function Basket({
         other fees are unknown. Prices older than 15 minutes don’t count.
       </p>
       <p role="status">
-        {results.filter((r) => r.total !== null).length} of {results.length}{" "}
-        stores have the full list.
+        Full list confirmed at {results.filter((r) => r.total !== null).length}{" "}
+        of {results.length} stores.
       </p>
       <div className="baskets">
-        {results.map(({ provider, count, total, amounts }) => (
+        {results.map(({ provider, count, total, amounts, partial }) => (
           <article className="panel" key={provider}>
             <div className="line">
               <Store id={provider} />
@@ -212,7 +242,11 @@ function Basket({
             </div>
             <p>PIN {pin}</p>
             <strong className={total === null ? "amount incomplete" : "amount"}>
-              {total !== null ? money(total) : "Incomplete"}
+              {total !== null
+                ? money(total)
+                : partial
+                  ? "Not fully checked"
+                  : "Incomplete"}
             </strong>
             {lines.map(({ id, query, quantity, group }, i) => {
               const amount = amounts[i];
@@ -224,7 +258,9 @@ function Basket({
                       ? `${group.label} · ${group.variant} · ${group.pack}`
                       : query}
                   </span>
-                  {amount === undefined ? (
+                  {amount === null ? (
+                    <strong className="missing">Not checked</strong>
+                  ) : amount === undefined ? (
                     <strong className="missing">Missing</strong>
                   ) : (
                     <div>

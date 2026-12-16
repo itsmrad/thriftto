@@ -112,17 +112,25 @@ test("v2 surfaces a fresh in-stock group ahead of earlier out-of-stock groups; v
 
 test("coverage sees matches beyond both offer and group limits", () => {
   const result = prices(
-    ...Array.from({ length: 12 }, (_, i) => row({ storeId: `store-${i}` })),
+    ...Array.from({ length: 48 }, (_, i) => row({ storeId: `store-${i}` })),
     row({ provider: "zepto", pricePaise: 5000 }),
     ...Array.from({ length: 9 }, (_, i) => row({ sku: `milk-${i}` })),
     row({ sku: "last", provider: "instamart", available: false }),
   )(input);
   assert.equal(result.groups.length, 10);
   assert.equal(result.truncated, true);
-  assert.equal(result.groups[0]?.offers.length, 12);
+  assert.equal(result.groups[0]?.offers.length, 48);
   assert.equal(result.groups[0]?.truncated, true);
   assert.equal(result.coverage[1]?.status, "in_stock");
   assert.equal(result.coverage[2]?.status, "out_of_stock");
+});
+
+test("the prices route includes the thirteenth branch for basket matching", () => {
+  const result = prices(
+    ...Array.from({ length: 13 }, (_, i) => row({ storeId: `branch-${i}` })),
+  )(input);
+  assert.equal(result.groups[0]?.truncated, false);
+  assert.equal(result.groups[0]?.offers[12]?.storeId, "branch-12");
 });
 
 test("intersects exact variant and pack postings in catalog order", () => {

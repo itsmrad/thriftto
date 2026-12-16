@@ -23,7 +23,8 @@ export async function checkItems(
     checks.set(
       query,
       prices(pin, query).then((data) => {
-        if (typeof data === "string") return { pin, groups: [], note: data };
+        if (typeof data === "string")
+          return { pin, groups: [], note: data, unchecked: true };
         return {
           pin,
           groups: data.groups,

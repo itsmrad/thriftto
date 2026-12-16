@@ -256,7 +256,8 @@ price need not give the lowest checkout total.
 
 Only stores listed for the requested PIN are considered. An empty `groups`
 array means no match in the snapshot, not proof that a product is unavailable.
-Search returns up to 10 groups and 12 offers per group. Check `truncated`
+Search returns up to 10 groups with 12 offers per group on `/v1/search`
+and 48 per group on `/v2/prices`. Check `truncated`
 at both levels. Each offer includes up to five observations in `history`,
 including its current one.
 
