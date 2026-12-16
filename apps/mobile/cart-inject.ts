@@ -523,6 +523,63 @@ function target(id: string, readback = false) {
   }
 }
 
+function minutesFeedback(card: Element) {
+  const messages = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="alert"],[role="status"],[aria-live],[role="dialog"],[aria-modal="true"],dialog[open],[data-testid*="sheet" i],[class*="toast" i],[class*="snackbar" i]',
+    ),
+  ].filter(visible);
+  if (card.isConnected) messages.push(card as HTMLElement);
+  const text = messages
+    .flatMap((root) => [root, ...root.querySelectorAll("*")])
+    .filter((el) => !el.childElementCount && visible(el))
+    .map((el) => el.textContent)
+    .join(" ")
+    .replace(/\s+/g, " ");
+  if (
+    /\b(?:not deliverable|not serviceable|cannot be delivered|not available (?:at|in|for) (?:this|your|the selected) (?:address|location|area|pincode))\b/i.test(
+      text,
+    )
+  )
+    return "not_deliverable";
+  if (
+    /\b(?:maximum quantity|quantity limit|limit reached|maximum allowed|only \d+ (?:units?|items?) (?:allowed|per order))\b/i.test(
+      text,
+    )
+  )
+    return "quantity_limit";
+  if (
+    pageState(0) === "location" ||
+    /\b(?:select|set|choose|enter|add|confirm) (?:a |your )?(?:delivery )?(?:address|location|pin ?code)\b/i.test(
+      text,
+    )
+  )
+    return "location";
+  if (
+    /\b(?:unable to add|could not add|couldn’t add|try again|something went wrong|sold out|out of stock)\b/i.test(
+      text,
+    )
+  )
+    return "not_confirmed";
+}
+
+async function minutesReadback(id: string, card: Element) {
+  const start = Date.now();
+  let stable: number | undefined;
+  return until(() => {
+    const reason = minutesFeedback(card);
+    if (reason) return { reason };
+    const stepper = listingTarget(id, true);
+    if (!stepper || paise(stepper.priceInr) !== paise(params?.priceInr ?? "")) {
+      stable = undefined;
+      return;
+    }
+    stable ??= Date.now();
+    if (Date.now() - start >= 2500 && Date.now() - stable >= 1500)
+      return stepper;
+  }, 6000);
+}
+
 async function run(id: string, quantity: number, expected: string) {
   const ready = await until(() => {
     if (pageState(0) !== "ok") return "blocked";
@@ -558,11 +615,23 @@ async function run(id: string, quantity: number, expected: string) {
     if (!active()) return;
     const bar = cartBar();
     if (__DEV__ && added > 0) traceTarget(id, "before", current.element);
+    const minutes = params?.label && url.hostname === "www.flipkart.com";
     current.button.click();
-    let after = await until(() => {
-      const next = target(id, before + 1 === quantity);
-      return next && next.count !== before ? next : undefined;
-    }, CONFIRM_MS);
+    const result = minutes
+      ? await minutesReadback(id, current.element)
+      : await until(() => {
+          const next = target(id, before + 1 === quantity);
+          return next && next.count !== before ? next : undefined;
+        }, CONFIRM_MS);
+    if (result && "reason" in result) {
+      if (__DEV__) traceTarget(id, "after", current.element);
+      return post(
+        result.reason === "location"
+          ? { status: "attention", page: "location", added }
+          : { status: "failed", reason: result.reason, added },
+      );
+    }
+    let after = result;
     if (__DEV__) traceTarget(id, "after", after?.element ?? current.element);
     if (!active() || pageState(0) !== "ok")
       return post({ status: "failed", reason: "not_confirmed", added });
