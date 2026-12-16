@@ -329,6 +329,9 @@ function jobIdentity(job: Job) {
 type Report = (id: string, event: JobEvent) => void;
 function HiddenPage({ job, report }: { job: Job; report: Report }) {
   const web = useRef<WebView>(null);
+  const [receipt] = useState(() =>
+    job.kind === "cart" ? randomUUID() : undefined,
+  );
   const [channel] = useState(() =>
     bridge(
       jobIdentity(job),
@@ -404,12 +407,26 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
         return reject(nativeEvent.url);
       const code =
         job.kind === "cart"
-          ? `window.__thrifttoCart=${JSON.stringify(job)};${cartScript}`
+          ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${cartScript}`
           : `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
       web.current?.injectJavaScript(channel.script(code));
     },
     onMessage: ({ nativeEvent }) => {
       const data = channel.accept(nativeEvent.url, nativeEvent.data);
+      if (job.kind === "cart" && receipt && data === receipt) {
+        report(job.id, {
+          type: "message",
+          url: job.url,
+          readback: true,
+          data: JSON.stringify({
+            type: "thriftto-cart",
+            status: "added",
+            added: job.quantity,
+            priceInr: job.priceInr,
+          }),
+        });
+        return;
+      }
       if (data !== undefined)
         report(job.id, { type: "message", data, url: job.url });
     },

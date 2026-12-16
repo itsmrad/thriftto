@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
@@ -449,6 +450,106 @@ function runCart(
 }
 
 const target = { productId: pvid, pack: "500 ml", quantity: 1, priceInr: "27" };
+
+function blinkitPage() {
+  const fixture = readFileSync(
+    new URL(
+      "../../../packages/capture/test/fixtures/blinkit-product.html",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const { document } = parseHTML(fixture);
+  const href = document.querySelector("link")?.href;
+  assert.ok(href);
+  document.head.append(...document.querySelectorAll("script"));
+  document.body.innerHTML = `<div data-pf="reset">
+    <div data-pf="reset"><div>1 ltr</div><div><span>₹61</span></div><div><div data-pf="reset">(Inclusive of all taxes)</div></div></div>
+    <div role="button" data-pf="reset"><div>Add to cart</div></div></div>
+    <a href="/cart">View cart · 2 items · ₹90</a>`;
+  const add = document.querySelector<HTMLElement>("[role=button]");
+  const bar = document.querySelector("a");
+  assert.ok(add && bar);
+  for (const tag of ["span", "div", "a", "button"])
+    Object.getPrototypeOf(document.createElement(tag)).getBoundingClientRect =
+      () => ({ width: 40, height: 20 });
+  return {
+    document,
+    href,
+    add,
+    bar,
+    params: { productId: "561270", pack: "1 l", priceInr: "61", quantity: 1 },
+  };
+}
+
+test("Blinkit selected pack confirms a nested stepper or an exact cart delta, never a different total", async () => {
+  for (const mode of ["stepper", "cart", "conflict", "hidden", "overshoot"]) {
+    const { document, href, add, bar, params } = blinkitPage();
+    let corrections = 0;
+    add.onclick = () => {
+      if (mode === "cart" || mode === "conflict") {
+        add.remove();
+        bar.textContent = `View cart · 3 items · ₹${mode === "cart" ? 151 : 160}`;
+        return;
+      }
+      const double = mode === "overshoot";
+      if (double) bar.textContent = "View cart · 4 items · ₹212";
+      add.outerHTML = `<div ${mode === "hidden" ? "hidden" : ""}><button>−</button><div><span>${double ? 2 : 1}</span></div><div><button aria-label="Increase quantity">+</button></div></div>`;
+      const minus = document.querySelector("button");
+      assert.ok(minus);
+      minus.onclick = () => {
+        corrections++;
+        const qty = minus.parentElement?.querySelector("span");
+        if (qty) qty.textContent = "1";
+        bar.textContent = "View cart · 3 items · ₹151";
+      };
+    };
+    const result = await runCart(document, href, params);
+    assert.equal(
+      result.status,
+      mode === "conflict" || mode === "hidden" ? "failed" : "added",
+      `${mode}: ${result.reason}`,
+    );
+    assert.equal(corrections, mode === "overshoot" ? 1 : 0);
+  }
+});
+
+test("only a visible stepper readback releases the completion receipt", async () => {
+  const { document, href, add, params } = blinkitPage();
+  add.onclick = () => {
+    add.outerHTML =
+      "<div><button>−</button><span>1</span><button>+</button></div>";
+  };
+  const reports: string[] = [];
+  const window = {
+    ReactNativeWebView: {
+      postMessage: (message: string) => reports.push(message),
+    },
+  };
+  const channel = bridge("one", href, params.productId);
+  assert.ok(channel.commit(href));
+  runInNewContext(
+    channel.script(
+      `window.__thrifttoCart=${JSON.stringify(params)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage("receipt");${cartScript}`,
+    ),
+    {
+      window,
+      top: window,
+      document,
+      URL,
+      URLSearchParams,
+      location: { href, pathname: new URL(href).pathname },
+      getComputedStyle: () => ({ visibility: "visible", display: "block" }),
+      addEventListener: (_: string, start: () => void) => start(),
+      setTimeout,
+    },
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reports.length, 1);
+  assert.equal(channel.accept(href, reports[0] ?? ""), "receipt");
+  assert.equal(channel.accept(href, reports[0] ?? ""), undefined);
+});
+
 test("removing, re-adding and restoring cannot replay a pending or confirmed store mutation", () => {
   for (const prior of [{ uncertain: true as const }, { added: 1 }]) {
     const original = addToCart([], review(pvid)).map((item) => ({

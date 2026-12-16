@@ -495,6 +495,44 @@ test("a store report cannot start another cart line or mark an item as added", a
   act(() => renderer.unmount());
 });
 
+test("a scoped quantity readback confirms just the reserved item without another checkout", async () => {
+  let current = lines;
+  const { renderer, find, press } = renderScreen("Cart", {
+    cart: current,
+    connected: stores,
+    offers: [],
+    update: async (change: (previous: typeof lines) => typeof lines) => {
+      current = change(current);
+      return true;
+    },
+    open: () => assert.fail("Readback must not open checkout"),
+  });
+  press("Checkout on Blinkit");
+  await act(async () => find("approval").props.onConfirm());
+  const { jobs, report } = find("sheet").props.background.props;
+  assert.equal(jobs.length, 1);
+  const [job] = jobs;
+  assert.ok(current[0]?.uncertain);
+  await act(async () =>
+    report(job.id, {
+      type: "message",
+      url: job.url,
+      readback: true,
+      data: JSON.stringify({
+        type: "thriftto-cart",
+        status: "added",
+        added: job.quantity,
+        priceInr: job.priceInr,
+      }),
+    }),
+  );
+  assert.equal(current[0]?.added, 1);
+  assert.equal(current[0]?.uncertain, undefined);
+  assert.equal(current[1]?.added, 0);
+  assert.equal(find("sheet").props.background.props.jobs.length, 0);
+  act(() => renderer.unmount());
+});
+
 test("dismissing a new query and opening the cart never leave unrelated results or loading chips", () => {
   let search!: Parameters<typeof startSearch>[0];
   const { renderer, find, press } = renderScreen(

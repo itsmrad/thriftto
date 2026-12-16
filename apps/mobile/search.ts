@@ -174,7 +174,7 @@ export type Job =
     };
 
 export type JobEvent =
-  | { type: "message"; data: string; url: string }
+  | { type: "message"; data: string; url: string; readback?: true }
   | { type: "loading"; url: string }
   | {
       type: "error";
