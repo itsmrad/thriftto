@@ -1,3 +1,4 @@
+import { fetch } from "expo/fetch";
 import { randomUUID } from "expo-crypto";
 import * as Location from "expo-location";
 import * as SecureStore from "expo-secure-store";
@@ -306,6 +307,7 @@ export default function Shop({
         endpoint,
         token,
         body,
+        fetch,
       );
       setTokenDraft("");
       const unsent = unsentObservations(items, { accepted, rejected });

@@ -5,9 +5,9 @@ import {
   request,
 } from "@thriftto/comparison/assist";
 import type { ReviewItem } from "./capture.ts";
-import { pricesEndpoint } from "./prices.ts";
 import { groupByPack } from "./search.ts";
 import type { ProductPacks } from "./shopping.ts";
+import { allowedTransport, pricesEndpoint } from "./transport.ts";
 
 export type Ask = (input: Request, signal: AbortSignal) => Promise<unknown>;
 export function withConsent(send: Ask, confirm: () => Promise<boolean>): Ask {
@@ -25,11 +25,7 @@ export function withConsent(send: Ask, confirm: () => Promise<boolean>): Ask {
 export function assistantEndpoint(prices = pricesEndpoint()) {
   if (!prices) return;
   const url = new URL(prices);
-  if (
-    url.protocol !== "https:" &&
-    !["127.0.0.1", "localhost"].includes(url.hostname)
-  )
-    return;
+  if (!allowedTransport(prices, url, true)) return;
   url.pathname = url.pathname.replace(/\/prices$/, "/assist");
   url.search = "";
   url.hash = "";
@@ -40,6 +36,7 @@ export async function assist(
   input: Request,
   signal: AbortSignal,
   unavailable: () => void,
+  fetchImpl: typeof fetch,
 ) {
   const url = assistantEndpoint();
   const body = request.safeParse(input).data;
@@ -50,7 +47,7 @@ export async function assist(
   signal.addEventListener("abort", stop);
   const timer = setTimeout(stop, 11_000);
   try {
-    const response = await fetch(url, {
+    const response = await fetchImpl(url, {
       method: "POST",
       credentials: "omit",
       redirect: "error",

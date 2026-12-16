@@ -1,4 +1,5 @@
 import { explanation, match, status } from "@thriftto/comparison/assist";
+import { fetch } from "expo/fetch";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState } from "react-native";
 import { type Ask, assist, matchProducts, withConsent } from "./assist";
@@ -26,7 +27,8 @@ export function useAssistant() {
   const ask = useMemo(
     () =>
       withConsent(
-        (input, signal) => assist(input, signal, () => setEnabled(false)),
+        (input, signal) =>
+          assist(input, signal, () => setEnabled(false), fetch),
         () =>
           confirm(
             "Use AI for this session?",

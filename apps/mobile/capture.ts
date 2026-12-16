@@ -1,4 +1,5 @@
 import { searchIdentity } from "@thriftto/capture";
+import { allowedTransport } from "./transport.ts";
 export const PROVIDERS = [
   "blinkit",
   "zepto",
@@ -259,22 +260,12 @@ export function ingestEndpoint(env?: { EXPO_PUBLIC_INGEST_ENDPOINT?: string }) {
   } catch {
     return undefined;
   }
-  if (url.username || url.password) return undefined;
   const development =
     typeof __DEV__ !== "undefined"
       ? __DEV__
       : process.env.NODE_ENV !== "production" &&
         !!process.env.NODE_TEST_CONTEXT;
-  if (
-    url.protocol !== "https:" &&
-    !(
-      development &&
-      /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})(?::\d+)?(?:\/|$)/i.test(
-        raw,
-      )
-    )
-  )
-    return undefined;
+  if (!allowedTransport(raw, url, development)) return undefined;
   if (blockedIngestHost(url.hostname.replace(/\.$/, ""))) return undefined;
   return raw;
 }
@@ -651,7 +642,7 @@ export async function sendObservations(
   endpoint: string,
   token: string,
   body: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch,
 ): Promise<UploadResult> {
   if (ingestEndpoint({ EXPO_PUBLIC_INGEST_ENDPOINT: endpoint }) !== endpoint) {
     throw new Error("Couldn't send prices.");
