@@ -1,5 +1,4 @@
 import "@fontsource-variable/manrope";
-import "@fontsource-variable/newsreader";
 import "./styles.css";
 import type { Metadata } from "next";
 import { connection } from "next/server";

@@ -59,7 +59,7 @@ export default function ListPage() {
   return (
     <main className="wrap compare" id="content">
       <h1>Paste a list</h1>
-      <p>
+      <p className="lead">
         One item per line. Include the brand and pack size. Use “2 × Milk 500
         ml” for two packs. Up to 12 items and 1,200 characters.
       </p>
