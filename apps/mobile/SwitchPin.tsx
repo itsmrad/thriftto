@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { startRecheck } from "./basket";
 import { type Provider, type ReviewItem, STORES } from "./capture";
 import type { CartItem } from "./cart";
-import { canSwitchPin, pinCheck } from "./pin-state";
+import { canSwitchPin } from "./pin-state";
 import { HiddenPages } from "./Stores";
 import { type Job, PRODUCTION_PARALLEL } from "./search";
 import { repriceAtPin } from "./shopping";
@@ -16,44 +16,19 @@ type ConfirmationProps = {
   onConfirm: () => void;
 };
 
-export function PinConfirmation(props: ConfirmationProps) {
-  return (
-    <Checklist key={`${props.pin}:${props.connected.join(",")}`} {...props} />
-  );
-}
-
-function Checklist({ pin, connected, action, onConfirm }: ConfirmationProps) {
-  const [check] = useState(() => pinCheck(pin, connected));
-  const [checked, setChecked] = useState<Provider[]>([]);
+export function PinConfirmation({
+  pin,
+  connected,
+  action,
+  onConfirm,
+}: ConfirmationProps) {
   return (
     <>
-      <Text style={s.note}>
-        We can’t see your store delivery locations. Confirm that each store is
-        set to {pin} for this request.
-      </Text>
-      {connected.map((provider) => {
-        const selected = checked.includes(provider);
-        const label = `${STORES[provider].name} is set to ${pin}`;
-        return (
-          <Button
-            key={provider}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: selected }}
-            accessibilityLabel={label}
-            onPress={() => setChecked(check.toggle(provider))}
-          >
-            <Text style={s.title}>
-              {selected ? "☑" : "☐"} {label}
-            </Text>
-          </Button>
-        );
-      })}
+      <Text style={s.note}>Delivery PIN · {pin}</Text>
       <Button
         accessibilityLabel={action}
-        onPress={() => {
-          if (check.consume()) onConfirm();
-        }}
-        disabled={!check.ready()}
+        onPress={onConfirm}
+        disabled={!connected.length || !/^[1-9]\d{5}$/.test(pin)}
         style={s.primary}
       >
         <Text style={s.action}>{action}</Text>

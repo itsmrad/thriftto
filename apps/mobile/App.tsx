@@ -66,7 +66,7 @@ import {
   useConnected,
   type Visible,
 } from "./Stores";
-import { PinConfirmation, SwitchPin } from "./SwitchPin";
+import { SwitchPin } from "./SwitchPin";
 import {
   ADDRESS_PAGES,
   connectionState,
@@ -401,7 +401,7 @@ function Compare() {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
-  const [approval, setApproval] = useState<{ query: string; pin: string }>();
+  const devSession = useRef<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<PriceSearchResult | string>();
@@ -436,8 +436,16 @@ function Compare() {
   const recentItems = useRecentItems();
   const input = useRef<TextInputInstance>(null);
   const { cart, update: updateCart, ready, savedArea, savePin } = useCart();
-  const { connected, states, record, connect, disconnect, firstRun, reset } =
-    useConnected(ready, savedArea);
+  const {
+    connected,
+    states,
+    record,
+    connect,
+    disconnect,
+    firstRun,
+    reset,
+    unshown,
+  } = useConnected(ready, savedArea);
   useEffect(() => {
     if (firstRun && ready) setStoresOpen(true);
   }, [firstRun, ready]);
@@ -586,10 +594,6 @@ function Compare() {
       setPicker(true);
       return;
     }
-    if (connected.length) {
-      setApproval({ query: next, pin: location.pin });
-      return;
-    }
     beginSearch(next, location.pin);
   }
   function beginSearch(next: string, pin: string) {
@@ -616,7 +620,6 @@ function Compare() {
   }
 
   function changeArea(next: Area) {
-    cancel();
     savePin(next)?.then((saved) => {
       if (!saved)
         Alert.alert(
@@ -624,15 +627,15 @@ function Compare() {
           "Your change only applies until you close the app.",
         );
     });
+    setArea(next);
+    if (next.pin === area?.pin) return;
+    cancel();
     if (next.locality || area?.locality) {
-      if (area?.pin !== next.pin || area?.locality !== next.locality) {
-        reset();
-        setSynced([]);
-      }
+      reset();
+      setSynced([]);
       setLastStore(undefined);
       setStoresOpen(true);
     }
-    setArea(next);
     setBasketOffers([]);
     setFound([]);
     setStoreResults({});
@@ -644,11 +647,8 @@ function Compare() {
     const providers = PROVIDERS.filter(
       (provider) => provider !== first?.provider,
     );
-    const current = first?.provider ?? providers.shift();
-    if (!current) return;
+    if (first) providers.unshift(first.provider);
     setQueue(providers);
-    setLastStore(current);
-    setPage(first ?? setupPage(current));
   }
   function selectArea(next: Area) {
     setPicker(false);
@@ -659,8 +659,13 @@ function Compare() {
       return;
     }
     if (next.locality || next.pin !== area?.pin) changeArea(next);
-    if (next.locality) {
+    if (next.locality && next.pin !== area?.pin) {
       syncStores(pendingStore);
+      setPendingStore(undefined);
+      return;
+    }
+    if (pendingStore) {
+      setPage(pendingStore);
       setPendingStore(undefined);
       return;
     }
@@ -721,7 +726,6 @@ function Compare() {
         cartOpen ||
         adding.current ||
         !!orders ||
-        !!approval ||
         picker ||
         storesOpen ||
         !!switchTo ||
@@ -803,11 +807,11 @@ function Compare() {
   });
   useEffect(() => {
     if (typeof __DEV__ === "undefined" || !__DEV__ || !ready) return;
-    const session = randomUUID();
-    const metro: { log(level: "log", args: string[]): void } =
-      // biome-ignore lint/suspicious/noReactNativeDeepImports: Only Metro should receive the session, not the device console.
-      require("react-native/Libraries/Utilities/HMRClient").default;
-    metro.log("log", ["[thriftto-e2e] session:", session]);
+    if (!devSession.current) {
+      devSession.current = randomUUID();
+      console.log(`[thriftto-e2e] session: ${devSession.current}`);
+    }
+    const session = devSession.current;
     let active = true;
     const sub = Linking.addEventListener("url", ({ url }) => {
       active = false;
@@ -824,7 +828,7 @@ function Compare() {
     };
   }, [ready]);
 
-  function finishPage() {
+  function finishPage(pinNotShown = false) {
     if (page?.mode === "connect" || page?.mode === "fix") {
       const uri =
         ADDRESS_PAGES[page.provider] ??
@@ -835,20 +839,13 @@ function Compare() {
       }
     }
     if (page && page.mode !== "buy") {
-      if (!connected.includes(page.provider)) connect(page.provider);
+      connect(page.provider, pinNotShown);
       setStoreResults((all) => {
         const { [page.provider]: _, ...rest } = all;
         return rest;
       });
     }
-    advanceStore();
-  }
-  function advanceStore() {
-    if (queue[0]) {
-      setLastStore(queue[0]);
-      setPage(setupPage(queue[0]));
-      setQueue(queue.slice(1));
-    } else setPage(undefined);
+    setPage(undefined);
   }
 
   return (
@@ -1173,8 +1170,41 @@ function Compare() {
           }}
         />
       )}
+      {area?.locality &&
+        queue.slice(0, PRODUCTION_PARALLEL).map((provider) => {
+          const complete = () =>
+            setQueue((current) =>
+              current.filter((store) => store !== provider),
+            );
+          return (
+            <StorePage
+              key={`${area.pin}:${provider}`}
+              background
+              page={setupPage(provider, "address")}
+              pin={area.pin}
+              locality={area.locality}
+              reduced
+              reconcile={undefined}
+              close={complete}
+              done={(missing) => {
+                connect(provider, missing);
+                complete();
+              }}
+              unverified={(state) => {
+                record(provider, state);
+                complete();
+              }}
+            />
+          );
+        })}
       {storesOpen && !page && !picker && !switchTo && !cartOpen && (
         <ConnectStores
+          pending={queue}
+          syncAll={() => {
+            cancel();
+            syncStores();
+          }}
+          unshown={unshown}
           synced={synced}
           area={area}
           editLocation={() => setPicker(true)}
@@ -1237,7 +1267,6 @@ function Compare() {
       )}
       {page && (
         <StorePage
-          skip={queue.length ? advanceStore : undefined}
           synced={() =>
             setSynced((previous) =>
               previous.includes(page.provider)
@@ -1302,7 +1331,6 @@ function Compare() {
             );
           }}
           close={() => {
-            setQueue([]);
             setPage(undefined);
             if (page.mode === "checkout") {
               setHandoff(page.provider);
@@ -1318,24 +1346,6 @@ function Compare() {
           reduced={reduced}
           close={() => setShop(false)}
         />
-      )}
-      {approval && (
-        <Sheet
-          title="Confirm delivery"
-          closeLabel="Cancel search"
-          close={() => setApproval(undefined)}
-          reduced={reduced}
-        >
-          <PinConfirmation
-            pin={approval.pin}
-            connected={connected}
-            action={`Search for ${approval.query}`}
-            onConfirm={() => {
-              setApproval(undefined);
-              beginSearch(approval.query, approval.pin);
-            }}
-          />
-        </Sheet>
       )}
       {switchTo && (
         <SwitchPin

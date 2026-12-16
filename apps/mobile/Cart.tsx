@@ -412,7 +412,7 @@ export function CartSheet({
   if (approval && pin)
     return (
       <Sheet
-        title="Confirm delivery"
+        title={"refresh" in approval ? "Refresh cart prices" : "Review cart"}
         closeLabel="Back to cart"
         close={() => setApproval(undefined)}
         reduced={reduced}

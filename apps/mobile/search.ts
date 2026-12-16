@@ -166,7 +166,6 @@ export function restoreConnections(
 ): Connections {
   const states: Connections = {};
   if (raw === null) {
-    if (scope) return states;
     for (const provider of parseConnected(legacy)) states[provider] = "retry";
     for (const provider of parseConnected(verified))
       states[provider] = "connected";
@@ -174,21 +173,23 @@ export function restoreConnections(
   }
   try {
     const value: unknown = JSON.parse(raw);
-    if (
-      value &&
-      typeof value === "object" &&
-      (value as { scope?: unknown }).scope === scope
-    )
-      for (const provider of PROVIDERS) {
-        const state = (value as Record<string, unknown>)[provider];
-        if (
-          state === "connected" ||
-          state === "address" ||
-          state === "login" ||
-          state === "retry"
-        )
-          states[provider] = state;
-      }
+    if (!value || typeof value !== "object") return states;
+    const stored = (value as { scope?: unknown }).scope;
+    if (stored !== undefined && stored !== scope) {
+      if (typeof stored !== "string" || !scope) return states;
+      const old = JSON.parse(stored);
+      if (!Array.isArray(old) || old[0] !== scope) return states;
+    }
+    for (const provider of PROVIDERS) {
+      const state = (value as Record<string, unknown>)[provider];
+      if (
+        state === "connected" ||
+        state === "address" ||
+        state === "login" ||
+        state === "retry"
+      )
+        states[provider] = state;
+    }
   } catch {
     return {};
   }
