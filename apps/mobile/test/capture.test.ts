@@ -19,7 +19,7 @@ import {
   unconfirmedQuickReason,
 } from "../capture.ts";
 import { indianPin } from "../location.ts";
-import { settleSearch } from "../search.ts";
+import { settleMs, settleSearch, storeTimeout } from "../search.ts";
 
 const now = new Date("2025-03-01T12:00:00.000Z");
 const urls: Record<Provider, string> = {
@@ -367,12 +367,20 @@ test("the bundle guard catches cookie access but allows privacy key names", () =
   }
 });
 
-function runBundle(html: string, href: string, settle?: number) {
-  const { document } = parseHTML(`<html><body>${html}</body></html>`);
+function runBundle(
+  html: string,
+  href: string,
+  settle?: number,
+  observe = false,
+) {
+  const { document, MutationObserver } = parseHTML(
+    `<html><body>${html}</body></html>`,
+  );
   return {
     document,
     posted: new Promise<unknown>((resolve) => {
       runInNewContext(captureScript, {
+        ...(observe ? { MutationObserver } : {}),
         URL,
         URLSearchParams,
         Date,
@@ -436,6 +444,63 @@ test("in the background the bundled script waits for rendered listing cards", as
       },
     ],
   );
+});
+
+const zeptoCard = (n: number) =>
+  `<div><a href="/pn/milk-${n}/pvid/2a231315-2b07-4de0-af4a-3a4f9c48ad0${n}"><img src="https://cdn.example/${n}.jpg" alt="Sample Milk ${n}"><span>500 ml</span><span>₹2${n}</span></a><button>ADD</button></div>`;
+
+test("background capture waits until the card count holds steady", async () => {
+  for (const observe of [false, true]) {
+    const start = Date.now();
+    const run = runBundle(
+      zeptoCard(1),
+      "https://www.zepto.com/search?query=milk",
+      5000,
+      observe,
+    );
+    setTimeout(() => {
+      run.document.body.innerHTML = zeptoCard(1) + zeptoCard(2);
+    }, 600);
+    const message = JSON.parse(String(await run.posted));
+    const took = Date.now() - start;
+    assert.equal(message.candidates.length, 2, `observer ${observe}`);
+    assert.ok(took >= 1800 && took < 3500, `${took} ms`);
+  }
+});
+
+test("a listing that never settles is still read at the settle cap", async () => {
+  const start = Date.now();
+  const run = runBundle(
+    zeptoCard(1),
+    "https://www.zepto.com/search?query=milk",
+    1500,
+    true,
+  );
+  let n = 1;
+  const grow = setInterval(() => {
+    n = (n % 8) + 1;
+    run.document.body.innerHTML = Array.from({ length: n }, (_, i) =>
+      zeptoCard(i + 1),
+    ).join("");
+  }, 300);
+  const message = JSON.parse(String(await run.posted));
+  clearInterval(grow);
+  assert.ok(message.candidates.length > 0);
+  assert.ok(Date.now() - start < 2500);
+});
+
+test("only Instamart gets a longer search cap and settle", () => {
+  assert.equal(storeTimeout("instamart"), 20_000);
+  assert.equal(settleMs("instamart"), 13_000);
+  for (const provider of [
+    "blinkit",
+    "zepto",
+    "bigbasket",
+    "jiomart",
+  ] as const) {
+    assert.equal(storeTimeout(provider), 15_000);
+    assert.equal(settleMs(provider), 8_000);
+  }
 });
 
 test("Blinkit waits through a transient location prompt for a rendered listing", async () => {
