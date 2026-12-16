@@ -166,6 +166,12 @@ test("payment handoffs use cart routes or a single visible storefront control", 
         provider === "blinkit" ? 1 : 0,
       ],
       ["<button>View cart</button>", href, provider === "blinkit" ? 1 : 0],
+      [
+        '<div class="MobileCartButton-label">View Cart</div>',
+        href,
+        provider === "blinkit" ? 1 : 0,
+      ],
+      ['<div class="MobileCartButton-label">View Cart and Pay</div>', href, 0],
       ["<button>Proceed to checkout</button>", href, 0],
       ['<button aria-label="View cart">Pay now</button>', href, 0],
       [
@@ -528,6 +534,57 @@ function runCart(
 }
 
 const target = { productId: pvid, pack: "500 ml", quantity: 1, priceInr: "27" };
+
+test("listing adds require a unique product, visible label, pack, price and matching stepper", async () => {
+  for (const zepto of [true, false]) {
+    const productId = zepto ? pvid : "SAMPLE1234567890";
+    const href = zepto
+      ? "https://www.zepto.com/search?query=milk"
+      : "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+    const product = zepto
+      ? url(pvid)
+      : "/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890";
+    const tag = zepto ? "button" : "div";
+    const add = `<${tag} id="add">ADD</${tag}>`;
+    const card = `<a data-testid="product-card" href="${product}"><div><span>Toned Milk</span><span>500 ml</span><span>₹27</span>${add}</div></a>`;
+    const stepper = zepto
+      ? '<div><button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button></div>'
+      : "<div><svg></svg><div><div><div>1</div></div></div><svg></svg></div>";
+    for (const [html, taps, confirmed] of [
+      [card, 1, true],
+      [card + card, 0, false],
+      [card.replace("Toned Milk", "Other Milk"), 0, false],
+      [card.replace("500 ml", "1 l"), 0, false],
+      [card.replace("₹27", "₹28"), 0, false],
+      [card.replace(add, "") + add, 0, false],
+      [card.replace(add, add + add), 0, false],
+      [card.replace(add, stepper), 0, false],
+      [card.replace("Toned Milk", "Toned Milk Sponsored"), 0, false],
+    ] as const) {
+      const { document } = parseHTML(`<html><body>${html}</body></html>`);
+      Object.getPrototypeOf(
+        document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+      ).getBoundingClientRect = () => ({ width: 16, height: 16 });
+      for (const tag of ["a", "span", "div", "button", "svg"])
+        Object.getPrototypeOf(
+          document.createElement(tag),
+        ).getBoundingClientRect = () => ({ width: 40, height: 20 });
+      let clicks = 0;
+      for (const el of document.querySelectorAll<HTMLElement>("#add"))
+        el.onclick = () => {
+          clicks++;
+          el.outerHTML = stepper;
+        };
+      const result = await runCart(document, href, {
+        ...target,
+        productId,
+        label: "Toned Milk",
+      });
+      assert.equal(clicks, taps, html);
+      assert.equal(result.status === "added", confirmed, html);
+    }
+  }
+});
 
 function blinkitPage() {
   const fixture = readFileSync(

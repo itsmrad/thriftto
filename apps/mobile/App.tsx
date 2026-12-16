@@ -460,6 +460,17 @@ function Compare() {
 
     setOrders(undefined);
   }
+  function selectArea(next: Area) {
+    setPicker(false);
+    setPendingQuery(undefined);
+    if (cart.length && cartPin !== next.pin) {
+      cancel();
+      setSwitchTo(next.pin);
+      return;
+    }
+    if (next.pin !== area?.pin) changeArea(next);
+    if (pendingQuery) submit(pendingQuery, next);
+  }
   function removeStore(provider: Provider) {
     if (!connected.includes(provider)) return;
     disconnect(provider);
@@ -508,6 +519,13 @@ function Compare() {
         !!switchTo ||
         (!!page && page.mode !== "checkout"),
       count: cartCount,
+      pin(value) {
+        const next = pinArea(value);
+        if (typeof next === "string" || (cart.length && cartPin !== next.pin))
+          return false;
+        selectArea(next);
+        return true;
+      },
       confirmed: (provider) =>
         cart.reduce(
           (total, item) =>
@@ -1024,17 +1042,7 @@ function Compare() {
             setPicker(false);
           }}
           reduced={reduced}
-          select={(next) => {
-            setPicker(false);
-            setPendingQuery(undefined);
-            if (cart.length && cartPin !== next.pin) {
-              cancel();
-              setSwitchTo(next.pin);
-              return;
-            }
-            if (next.pin !== area?.pin) changeArea(next);
-            if (pendingQuery) submit(pendingQuery, next);
-          }}
+          select={selectArea}
         />
       )}
     </SafeAreaView>

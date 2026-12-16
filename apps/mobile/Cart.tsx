@@ -82,6 +82,8 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
     case "price_changed":
       return `Price changed from ${price(paise(item.priceInr))} to ${price(paise(result.priceInr))}.`;
     case "attention":
+      if (result.reason === "location")
+        return `Set your delivery location on ${STORES[item.provider].name}.`;
       return `Stopped: ${ATTENTION_TEXT[result.reason]}.`;
     case "failed":
       return {
@@ -272,6 +274,7 @@ export function CartSheet({
     let reservation: CartItem | undefined;
     run.current = startCheckout({
       provider,
+      offers,
       cart: [first],
       connected,
       mount: (active) => {

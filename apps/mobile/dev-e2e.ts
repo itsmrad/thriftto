@@ -7,6 +7,7 @@ export type TestAdd = { provider: Provider; key: string; reply: Reply };
 type Actions = {
   busy: boolean;
   count: number;
+  pin: (value: string) => boolean;
   reset: () => Promise<boolean>;
   confirmed: (provider: Provider) => number;
   query: string;
@@ -40,13 +41,18 @@ function request(raw: string) {
   } catch {
     return;
   }
+  const action = params.get("action");
+  if (action === "pin") {
+    const pin = params.get("pin");
+    if (params.size !== 2 || !pin || !/^[1-9]\d{5}$/.test(pin)) return;
+    return { action, provider: undefined, pin } as const;
+  }
   for (const key of params.keys())
     if (
       !["action", "provider", "q", "pick"].includes(key) ||
       params.getAll(key).length !== 1
     )
       return;
-  const action = params.get("action");
   const provider = PROVIDERS.find((id) => id === params.get("provider"));
   if (action === "reset" && (!params.has("provider") || provider))
     return { action, provider } as const;
@@ -117,6 +123,7 @@ export function drive(raw: string, app: Actions) {
     );
   }
   if (app.busy) return log("busy");
+  if (action === "pin") return log(app.pin(cmd.pin) ? "confirmed" : "blocked");
   if (action === "reset")
     return app
       .reset()

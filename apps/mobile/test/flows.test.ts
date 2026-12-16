@@ -642,6 +642,9 @@ test("test links are inert in release; development runs one search, selection an
   driver.drive("thriftto://dev/e2e?action=reset", {
     reset: () => assert.fail("Release must ignore resets"),
   });
+  driver.drive("thriftto://dev/e2e?action=pin&pin=560001", {
+    pin: () => assert.fail("Release must ignore PIN changes"),
+  });
   assert.equal(logs.length, 0);
   const release = renderScreen(
     "App",
@@ -670,6 +673,7 @@ test("test links are inert in release; development runs one search, selection an
         },
       },
       "./dev-e2e": driver,
+      "./location": require("../location.ts"),
       "./Cart.tsx": {
         CartSheet: "Cart",
         useCart: () => ({
@@ -742,6 +746,9 @@ test("test links are inert in release; development runs one search, selection an
     `${base}cart&url=other`,
     `${base}add&pick=0`,
     `${base}search&action=add`,
+    "thriftto://dev/e2e?action=pin&pin=000000",
+    "thriftto://dev/e2e?action=pin&pin=560001&pin=560002",
+    "thriftto://dev/e2e?action=pin&pin=560001&provider=blinkit",
     `${base.replace("127.0.0.1", "other")}search`,
   ])
     await fire(url);
@@ -780,6 +787,14 @@ test("test links are inert in release; development runs one search, selection an
   act(() => find("Cart").props.testAdd.reply("1 added on Blinkit.", "added"));
   assert.match(logs[5] ?? "", /"confirmedStoreCount":1/);
   assert.equal(searches.length, 2);
+  await fire("thriftto://dev/e2e?action=pin&pin=560001");
+  assert.match(logs[6] ?? "", /"status":"blocked"/);
+  await fire("thriftto://dev/e2e?action=reset");
+  await fire("thriftto://dev/e2e?action=pin&pin=560001");
+  assert.match(logs[8] ?? "", /"status":"confirmed"/);
+  await fire("thriftto://dev/e2e?action=reset");
+  await fire(`${base}search&q=milk`);
+  assert.equal(searches[2]?.pin, "560001");
   assert.doesNotMatch(
     logs.join(""),
     /Private|Person|marketplace|HYPERLOCAL|https:|\d{6}/,
@@ -837,6 +852,60 @@ test("only the development cart sheet can start the single selected add", async 
     } else assert.equal(reply.mock.callCount(), 0);
     act(() => renderer.unmount());
   }
+});
+
+test("a JioMart location gate opens the same product visibly only on request", async () => {
+  const productUrl =
+    "https://www.jiomart.com/product/amul-gold-milk-mffn9u-123";
+  let current = cart.addToCart([], {
+    ...offer,
+    provider: "jiomart",
+    productId: "123",
+    productUrl,
+  });
+  const open = test.mock.fn();
+  const { renderer, find, press } = renderScreen("Cart", {
+    cart: current,
+    connected: ["jiomart"],
+    offers: [],
+    open,
+    update: async (change: (previous: typeof current) => typeof current) => {
+      current = change(current);
+      return true;
+    },
+  });
+  press("Checkout on JioMart");
+  await act(async () => find("approval").props.onConfirm());
+  const { jobs, report } = find("sheet").props.background.props;
+  assert.equal(jobs.length, 1);
+  await act(async () =>
+    report(jobs[0].id, {
+      type: "message",
+      url: productUrl,
+      data: JSON.stringify({
+        type: "thriftto-cart",
+        status: "attention",
+        page: "location",
+        added: 0,
+      }),
+    }),
+  );
+  assert.equal(open.mock.callCount(), 0);
+  assert.ok(
+    renderer.root.findByProps({
+      children: "Set your delivery location on JioMart.",
+    }),
+  );
+  press("Open JioMart to fix");
+  assert.deepEqual(
+    { ...open.mock.calls[0]?.arguments[0] },
+    {
+      provider: "jiomart",
+      uri: productUrl,
+      mode: "fix",
+    },
+  );
+  act(() => renderer.unmount());
 });
 
 test("a scoped quantity readback confirms just the reserved item without another checkout", async () => {

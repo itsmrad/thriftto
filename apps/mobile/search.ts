@@ -174,6 +174,7 @@ export type Job =
       provider: Provider;
       url: string;
       productId: string;
+      label?: string;
       pack?: string;
       searchOnly?: true;
       quantity: number;
@@ -315,6 +316,11 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   error: "The store page didn’t load",
 };
 
+const listings = new WeakMap<ReviewItem, string>();
+export function listingFor(item: ReviewItem) {
+  return listings.get(item);
+}
+
 export function settleSearch(
   job: Job,
   event: JobEvent,
@@ -380,12 +386,15 @@ export function settleSearch(
     };
   if (!result.items.length && (count || reason === "parserError"))
     return { status: "attention", reason: "error", url: job.url, diagnostic };
-  return result.items.length
+  const items = pin
+    ? result.items.map((item) => ({ ...item, pin }))
+    : result.items;
+  if (job.provider === "zepto" || job.provider === "flipkart-minutes")
+    for (const item of items) listings.set(item, job.url);
+  return items.length
     ? {
         status: "found",
-        items: pin
-          ? result.items.map((item) => ({ ...item, pin }))
-          : result.items,
+        items,
         diagnostic: diagnostic + counts,
       }
     : { status: "no_results", diagnostic };

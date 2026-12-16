@@ -32,6 +32,7 @@ const view = window as CartWindow;
 const params = view.__thrifttoCart as
   | {
       productId: string;
+      label?: string;
       pack: string;
       quantity: number;
       priceInr: string;
@@ -306,8 +307,139 @@ function stepperCount(node: Element) {
   if (value && /^\d{1,2}$/.test(value)) return Number(value);
 }
 
+function listingTarget(id: string, readback: boolean) {
+  const provider = hostProvider(url);
+  if (
+    !params?.label ||
+    params.quantity !== 1 ||
+    (provider !== "zepto" && provider !== "flipkart-minutes") ||
+    (url.pathname !== "/search" &&
+      !(provider === "flipkart-minutes" && url.pathname === "/hyperlocal/pr"))
+  )
+    return;
+  const links = [
+    ...document.querySelectorAll<HTMLAnchorElement>("a[href]"),
+  ].filter((link) => {
+    const href = URL.parse(link.getAttribute("href") ?? "", url);
+    return (
+      href?.origin === url.origin &&
+      productIdFromUrl(provider, href.href) === id
+    );
+  });
+  const card = links[0];
+  if (
+    !card ||
+    links.length !== 1 ||
+    card.closest(
+      "form,dialog,[role=dialog],[aria-modal=true],[inert],[hidden],[aria-disabled=true]",
+    ) ||
+    card.querySelector("a[href],form,article") ||
+    (provider === "zepto" && !card.matches('[data-testid="product-card"]'))
+  )
+    return;
+  const text = card.textContent ?? "";
+  const normalize = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[\s\p{P}\p{S}]+/gu, " ")
+      .trim();
+  const title = normalize(params.label);
+  if (
+    !title ||
+    normalize(text).split(title).length !== 2 ||
+    /\b(ad|sponsored|advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now)\b/i.test(
+      text,
+    ) ||
+    card.querySelector('[aria-label="Sponsored" i],[aria-label="Ad" i]')
+  )
+    return;
+  const fields = [...card.querySelectorAll<HTMLElement>("*")].filter(
+    (el) => !el.childElementCount && visible(el),
+  );
+  const titles = fields.filter(
+    (el) => normalize(el.textContent ?? "") === title,
+  );
+  if (!titles.length && provider === "zepto")
+    titles.push(
+      ...fields.filter(
+        (el) =>
+          el.matches("img[alt]") &&
+          normalize(el.getAttribute("alt") ?? "") === title,
+      ),
+    );
+  const packs = fields.filter((el) => packText(el.textContent));
+  const prices = fields.filter(
+    (el) =>
+      el.textContent?.includes("₹") &&
+      !el.closest("del,s,strike") &&
+      !getComputedStyle(el).textDecorationLine?.includes("line-through"),
+  );
+  const price = prices[0];
+  const priceInr = price && parseInr(price.textContent);
+  const pack = packs[0];
+  if (
+    titles.length !== 1 ||
+    packs.length !== 1 ||
+    !pack ||
+    packText(pack.textContent) !== params.pack ||
+    prices.length !== 1 ||
+    !priceInr ||
+    !price
+  )
+    return;
+  const adds = fields.filter((el) => ADD.test(label(el)));
+  const counts = fields.filter((el) => stepperCount(el) !== undefined);
+  const button = adds.length ? adds[0] : counts[0];
+  if (!button || button.closest("[aria-disabled=true],[disabled]")) return;
+  let element: HTMLElement | null = titles[0] ?? null;
+  while (
+    element &&
+    card.contains(element) &&
+    !(
+      element.contains(price) &&
+      element.contains(pack) &&
+      element.contains(button)
+    )
+  )
+    element = element.parentElement;
+  if (!element || !card.contains(element)) return;
+  if (adds.length) {
+    if (
+      readback ||
+      adds.length !== 1 ||
+      counts.length ||
+      !button.matches(provider === "zepto" ? "button" : "div")
+    )
+      return;
+    return { element, button, count: 0, priceInr, minus: undefined };
+  }
+  if (counts.length !== 1 || stepperCount(button) !== 1) return;
+  let group = button.parentElement;
+  for (
+    let depth = 0;
+    group && depth < 3 && element.contains(group);
+    depth++, group = group.parentElement
+  ) {
+    if (group.textContent?.trim() !== "1") return;
+    const icons = group.querySelectorAll("svg");
+    const controls = [...group.querySelectorAll("button")];
+    if (
+      provider === "zepto"
+        ? controls.length === 2 &&
+          controls.every(visible) &&
+          controls.some((el) => MINUS.test(label(el))) &&
+          controls.some((el) => PLUS.test(label(el)))
+        : group.children.length === 3 &&
+          icons.length === 2 &&
+          [...icons].every(visible)
+    )
+      return { element, button, count: 1, priceInr, minus: undefined };
+  }
+}
+
 function target(id: string, readback = false) {
   if (!active()) return;
+  if (params?.label) return listingTarget(id, readback);
   const card = params?.searchOnly ? searchCard(id) : productCard(id);
   if (!card) return;
   const { element, priceInr } = card;
@@ -444,6 +576,7 @@ async function run(id: string, quantity: number, expected: string) {
         : undefined;
     if (
       !after &&
+      !params?.label &&
       delta === 1 &&
       before + 1 === quantity &&
       !current.button.isConnected
