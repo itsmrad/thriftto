@@ -1,6 +1,8 @@
 import type { CoverageStatus, PriceSearchResult } from "@thriftto/comparison";
 import { PROVIDERS } from "./capture.ts";
 import { indianPin } from "./location.ts";
+import { MAX_AGE } from "./quotes.ts";
+import { ATTENTION_TEXT, STATUS_TEXT, type StoreResult } from "./search.ts";
 
 export { pricesEndpoint } from "./transport.ts";
 
@@ -11,6 +13,35 @@ export const COVERAGE: Record<CoverageStatus, string> = {
   no_match: "No matching item",
   no_data: "No prices yet",
 };
+
+export function storeCoverage(
+  result: StoreResult | "loading" | undefined,
+  { provider, status }: PriceSearchResult["coverage"][number],
+  groups: PriceSearchResult["groups"],
+  now: Date,
+) {
+  if (result === "loading") return STATUS_TEXT.loading;
+  if (result?.status === "attention") return ATTENTION_TEXT[result.reason];
+  if (result?.status === "timed_out") return STATUS_TEXT.timed_out;
+  if (result?.status === "no_results") return "No matches";
+  const prices =
+    result?.items ??
+    groups.flatMap((group) =>
+      group.offers.filter((offer) => offer.provider === provider),
+    );
+  const latest = prices.reduce(
+    (time, price) => Math.max(time, Date.parse(price.observedAt)),
+    -Infinity,
+  );
+  const age = now.getTime() - latest;
+  if (
+    Number.isFinite(age) &&
+    age >= 0 &&
+    (age > MAX_AGE || (!result && status === "stale"))
+  )
+    return `Prices from ${Math.floor(age / 60000)} min ago`;
+  return result ? `${result.items.length} found` : COVERAGE[status];
+}
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

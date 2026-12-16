@@ -16,7 +16,7 @@ export function quoteAge(observedAt: string | undefined, now: Date) {
   };
 }
 
-export function unitPrice(pack: string, amount: number) {
+export function packSize(pack: string) {
   const text = pack.trim().toLowerCase().replace(/\s+/g, " ");
   const match =
     /^(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(kg|g|gm|gms|grams?|ml|l|litres?|ltr|pcs?|pieces?|units?|eggs?|nos?)(?:\s*[x×]\s*(\d+))?$/.exec(
@@ -36,6 +36,13 @@ export function unitPrice(pack: string, amount: number) {
     size *
     (unit === "kg" || unit.startsWith("l") ? 1000 : 1);
   if (!Number.isFinite(quantity) || quantity <= 0) return;
+  return { basis, quantity };
+}
+
+export function unitPrice(pack: string, amount: number) {
+  const size = packSize(pack);
+  if (!size) return;
+  const { basis, quantity } = size;
   const rate = (amount * (basis === "piece" ? 1 : 100)) / quantity;
   if (!Number.isFinite(rate) || rate < 0) return;
   return { basis, rate, label: `₹${(rate / 100).toFixed(2)}/${basis}` };

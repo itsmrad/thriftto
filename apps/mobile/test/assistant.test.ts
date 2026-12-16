@@ -44,7 +44,8 @@ function preview(t: TestContext) {
           Keyboard: { dismiss() {} },
           StyleSheet: { create: Object },
           Text: () => null,
-          TextInput: () => null,
+          TextInput: ({ value }: { value: string }) =>
+            createElement("textarea", { value, readOnly: true }),
           View: "div",
         };
       if (id === "./ui")
@@ -53,8 +54,21 @@ function preview(t: TestContext) {
           design: {},
           useQuoteTime: () => new Date(),
           Icon: () => null,
-          Sheet: (props: { children: ReactNode; background: ReactNode }) =>
-            createElement("section", null, props.children, props.background),
+          Sheet: (props: {
+            children: ReactNode;
+            background: ReactNode;
+            close: () => void;
+          }) =>
+            createElement(
+              "section",
+              null,
+              createElement("button", {
+                "aria-label": "Close",
+                onClick: props.close,
+              }),
+              props.children,
+              props.background,
+            ),
           Button(props: {
             accessibilityLabel: string;
             disabled?: boolean;
@@ -120,6 +134,7 @@ function preview(t: TestContext) {
   press("Try 500 ml doodh, 1 kg pyaaz");
   press("Preview list");
   return {
+    value: () => document.querySelector("textarea")?.value,
     render,
     press,
     disabled: (label: string) => button(label).disabled,
@@ -127,6 +142,14 @@ function preview(t: TestContext) {
     finish: () => flushSync(finish),
   };
 }
+
+test("reopening the list starts with an empty input", (t) => {
+  const ui = preview(t);
+  assert.ok(ui.value());
+  ui.press("Close");
+  ui.press("Paste a list");
+  assert.equal(ui.value(), "");
+});
 
 test("H5: Preview and each list line require all stores before mounting search pages", (t) => {
   const ui = preview(t);
