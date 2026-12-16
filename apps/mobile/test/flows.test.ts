@@ -501,6 +501,29 @@ test("visible store failures discard the failing URL and disable reconciliation"
   );
 });
 
+test("parallel lazy listings each have space to render offscreen product photos", () => {
+  const jobs = [
+    { provider: "blinkit", url: "https://blinkit.com/s/?q=milk" },
+    {
+      provider: "instamart",
+      url: "https://www.swiggy.com/instamart/search?query=milk",
+    },
+  ].map((job) => ({ ...job, id: job.provider, kind: "search" }));
+  const { renderer } = renderScreen(
+    "Stores",
+    { jobs, report: test.mock.fn() },
+    { "./ui": { design: { ios: true }, palette: {} } },
+    "HiddenPages",
+  );
+  const pages = renderer.root.findAll((node) => String(node.type) === "web");
+  assert.equal(pages.length, 2);
+  for (const page of pages) {
+    assert.equal(page.props.containerStyle.position, "absolute");
+    assert.ok(page.props.containerStyle.height > 720);
+  }
+  act(() => renderer.unmount());
+});
+
 test("duplicate WKWebView history finishes preserve the pending capture but a new navigation fails", () => {
   const url = "https://www.zepto.com/search?query=milk";
   const report = test.mock.fn();
