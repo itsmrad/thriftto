@@ -319,6 +319,59 @@ test("forged, oversized, wrong-host or checkout-page messages are ignored", () =
   });
 });
 
+test("timeout retains confirmed progress and blocks automatic retries after restore", () => {
+  const cart = threeItems().slice(0, 1);
+  const web = fakeCheckout(cart);
+  const key = `zepto:${pvid}`;
+  web.reply(key, { status: "progress", added: 1, priceInr: "27" });
+  web.reply(key, { status: "progress", added: 1, priceInr: "27" });
+  assert.equal(web.updates.length, 1);
+  assert.ok(cart[0]);
+  const partial = recordAdds(cart, [
+    { item: cart[0], result: web.updates[0]?.[1] },
+  ]);
+  assert.equal(partial[0]?.added, 2);
+  web.timers[0]?.fn();
+  assert.deepEqual(web.outcomes()?.[0]?.result, {
+    status: "failed",
+    reason: "timed_out",
+    added: 1,
+  });
+  const restored = parseCart(
+    JSON.stringify(recordAdds(partial, web.outcomes() ?? [])),
+  );
+  assert.equal(restored[0]?.added, 2);
+  assert.equal(fakeCheckout(restored).loads.length, 0);
+});
+
+test("stopping before confirmation quarantines only the active item", () => {
+  const cart = threeItems();
+  const web = fakeCheckout(cart);
+  web.run?.cancel();
+  assert.ok(cart[0]);
+  const saved = recordAdds(cart, [
+    { item: cart[0], result: web.updates[0]?.[1] },
+  ]);
+  assert.equal(fakeCheckout(saved).loads[0]?.id, `zepto:${pvid2}`);
+});
+
+test("ten increments have time to settle and a stopped partial line stays blocked", () => {
+  const key = `zepto:${pvid}`;
+  const cart = setQuantity(addToCart([], review(pvid)), key, 10);
+  const web = fakeCheckout(cart);
+  assert.ok((web.timers[0]?.ms ?? 0) >= 38_000);
+  for (const added of [1, 2, 3])
+    web.reply(key, { status: "progress", added, priceInr: "27" });
+  web.run?.cancel();
+  web.reply(key, { status: "added", added: 10, priceInr: "27" });
+  assert.ok(cart[0]);
+  const stopped = recordAdds(cart, [
+    { item: cart[0], result: web.updates.at(-1)?.[1] },
+  ]);
+  assert.equal(stopped[0]?.added, 3);
+  assert.equal(fakeCheckout(stopped).loads.length, 0);
+});
+
 function productPage(clicks: { count: number }, price = "27") {
   const { document, window } = parseHTML(`<html><body>
     <script type="application/ld+json">${JSON.stringify({
@@ -332,11 +385,13 @@ function productPage(clicks: { count: number }, price = "27") {
         availability: "https://schema.org/InStock",
       },
     })}</script>
-    <h1>Amul Taaza Toned Milk</h1><div id="slot"><button id="add">ADD</button></div>
+    <h1>Amul Taaza Toned Milk</h1><section id="product" data-product-id="${pvid}"><span>500 ml</span><span>₹${price}</span><div id="slot"><button id="add">ADD</button></div></section>
     <section><a href="/pn/other/pvid/${pvid2}"><button>ADD</button></a></section>
   </body></html>`);
   const proto = Object.getPrototypeOf(document.createElement("button"));
   proto.getBoundingClientRect = () => ({ width: 40, height: 20 });
+  Object.getPrototypeOf(document.createElement("span")).getBoundingClientRect =
+    () => ({ width: 40, height: 20 });
   const slot = document.getElementById("slot") as unknown as HTMLElement;
   const render = () => {
     slot.innerHTML = `<button aria-label="Decrease">−</button><span>${clicks.count}</span><button aria-label="Increase">+</button>`;
@@ -352,13 +407,26 @@ function productPage(clicks: { count: number }, price = "27") {
   return { document, window };
 }
 
-function runCart(document: unknown, href: string, params: object) {
+function runCart(
+  document: unknown,
+  href: string,
+  params: object,
+  reports: unknown[] = [],
+) {
+  let now = 0;
   return new Promise<Record<string, unknown>>((resolve) => {
     runInNewContext(cartScript, {
       URL,
       URLSearchParams,
-      Date,
-      setTimeout,
+      Date: class extends Date {
+        static override now() {
+          return now;
+        }
+      },
+      setTimeout: (fn: () => void, ms: number) => {
+        now += ms;
+        queueMicrotask(fn);
+      },
       document,
       location: { href, pathname: new URL(href).pathname },
       getComputedStyle: () => ({ visibility: "visible", display: "block" }),
@@ -366,12 +434,74 @@ function runCart(document: unknown, href: string, params: object) {
       window: {
         __thrifttoCart: params,
         ReactNativeWebView: {
-          postMessage: (message: string) => resolve(JSON.parse(message)),
+          postMessage: (message: string) => {
+            const report = JSON.parse(message);
+            if (report.status === "progress") reports.push(report);
+            else resolve(report);
+          },
         },
       },
     });
   });
 }
+
+const target = { productId: pvid, pack: "500 ml", quantity: 1, priceInr: "27" };
+const variant = (content: string) =>
+  `<section data-product-id="${pvid}"><span>500 ml</span><span>₹27</span>${content}</section>`;
+
+test("unlinked, substring, unavailable, conflicting and ambiguous controls never click", async () => {
+  const button = "<button>ADD</button>";
+  for (const markup of [
+    button,
+    `<a href="${url(`${pvid}1`)}">${button}</a>`,
+    variant(button).replace("500 ml", "1 l"),
+    variant(button).replace("₹27", "₹28"),
+    variant(`Sold out ${button}`),
+    variant(button + button),
+    variant(button) + variant(button),
+    variant(`<a href="${url(pvid2)}">${button}</a>`),
+    variant("<span>1</span><span>2</span><button>+</button>"),
+  ]) {
+    const { document } = productPage({ count: 0 });
+    const product = document.getElementById("product");
+    assert.ok(product);
+    product.outerHTML = markup;
+    let clicks = 0;
+    for (const button of document.querySelectorAll("button"))
+      button.addEventListener("click", () => clicks++);
+    await runCart(document, url(pvid), target);
+    assert.equal(clicks, 0, markup);
+  }
+});
+
+test("an unconfirmed increment is never replayed", async () => {
+  const { document } = productPage({ count: 0 });
+  const product = document.getElementById("product");
+  assert.ok(product);
+  product.outerHTML = variant("<button>ADD</button>");
+  let clicks = 0;
+  document.querySelector("button")?.addEventListener("click", () => clicks++);
+  const result = await runCart(document, url(pvid), target);
+  assert.equal(clicks, 1);
+  assert.equal(result.reason, "not_confirmed");
+});
+
+test("a quantity jump does not confirm a click or allow another", async () => {
+  const { document } = productPage({ count: 0 });
+  const product = document.getElementById("product");
+  assert.ok(product);
+  product.outerHTML = variant("<button>ADD</button>");
+  let clicks = 0;
+  document.addEventListener("click", () => {
+    clicks++;
+    const button = document.querySelector("button");
+    if (button) button.outerHTML = "<span>2</span><button>+</button>";
+  });
+  const result = await runCart(document, url(pvid), { ...target, quantity: 2 });
+  assert.equal(clicks, 1);
+  assert.equal(result.reason, "not_confirmed");
+  assert.equal(result.added, 0);
+});
 
 test("a Blinkit fallback survives the cart and taps only the exact search result", async () => {
   const identity = searchIdentity("blinkit", "Sample Milk", "500 ml");
@@ -392,6 +522,8 @@ test("a Blinkit fallback survives the cart and taps only the exact search result
     `<html><body>${card("1 ltr")}${card("500 ml")}</body></html>`,
   );
   const buttons = [...document.querySelectorAll("button")];
+  Object.getPrototypeOf(document.createElement("span")).getBoundingClientRect =
+    () => ({ width: 40, height: 20 });
   Object.getPrototypeOf(
     document.createElement("button"),
   ).getBoundingClientRect = () => ({ width: 40, height: 20 });
@@ -415,11 +547,27 @@ test("a Blinkit fallback survives the cart and taps only the exact search result
 test("the bundled cart script taps the visible Add control and confirms each add", async () => {
   const clicks = { count: 0 };
   const { document } = productPage(clicks);
-  const message = await runCart(document, url(pvid), {
-    productId: pvid,
-    quantity: 3,
-    priceInr: "27",
-  });
+  const progress: unknown[] = [];
+  const message = await runCart(
+    document,
+    url(pvid),
+    {
+      pack: "500 ml",
+      productId: pvid,
+      quantity: 3,
+      priceInr: "27",
+    },
+    progress,
+  );
+  assert.deepEqual(
+    progress,
+    [1, 2].map((added) => ({
+      type: "thriftto-cart",
+      status: "progress",
+      added,
+      priceInr: "27",
+    })),
+  );
   assert.deepEqual(message, {
     type: "thriftto-cart",
     status: "added",
@@ -433,6 +581,7 @@ test("the bundled cart script does not add when the price changed", async () => 
   const clicks = { count: 0 };
   const { document } = productPage(clicks, "31");
   const message = await runCart(document, url(pvid), {
+    pack: "500 ml",
     productId: pvid,
     quantity: 1,
     priceInr: "27",

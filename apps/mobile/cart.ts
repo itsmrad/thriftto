@@ -55,6 +55,7 @@ export type CartItem = {
   quantity: number;
   /** How many of this item thriftto already added to the store's cart. */
   added: number;
+  uncertain?: true;
   imageUrl?: string;
 };
 
@@ -93,6 +94,7 @@ function validItem(value: unknown): value is CartItem {
     PRICE.test(row.priceInr) &&
     count(row.quantity, 1) &&
     count(row.added, 0) &&
+    (row.uncertain === undefined || row.uncertain === true) &&
     (row.imageUrl === undefined ||
       (text(row.imageUrl) &&
         URL.parse(row.imageUrl as string)?.protocol === "https:"))
@@ -211,6 +213,7 @@ export function sections(cart: readonly CartItem[]) {
 }
 
 export type AddResult =
+  | { status: "progress"; added: number }
   | { status: "added"; added: number }
   | { status: "price_changed"; added: number; priceInr: string }
   | {
@@ -243,6 +246,11 @@ export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
     Object.keys(m).some((key) => !KEYS.has(key))
   )
     return undefined;
+  if (event.url !== job.url) {
+    if (m.status === "attention" && new URL(event.url).pathname === "/login")
+      return { status: "attention", reason: "login", url: job.url };
+    return;
+  }
   const added =
     Number.isInteger(m.added) &&
     (m.added as number) >= 0 &&
@@ -254,6 +262,14 @@ export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
     typeof m.priceInr === "string" && PRICE.test(m.priceInr)
       ? m.priceInr
       : undefined;
+  if (
+    m.status === "progress" &&
+    added > 0 &&
+    added < job.quantity &&
+    seen &&
+    paise(seen) === paise(job.priceInr)
+  )
+    return { status: "progress", added };
   if (m.status === "attention" && PAGES.has(String(m.page)))
     return { status: "attention", reason: m.page as Attention, url: event.url };
   if (m.status === "failed" && REASONS.has(String(m.reason)))
@@ -292,32 +308,64 @@ export function startCheckout(options: {
 }) {
   const items = options.cart.filter(
     (entry) =>
-      entry.provider === options.provider && entry.quantity > entry.added,
+      entry.provider === options.provider &&
+      !entry.uncertain &&
+      entry.quantity > entry.added,
   );
   if (!options.connected.includes(options.provider)) {
     options.done(items.map((item) => ({ item, result: undefined })));
     return undefined;
   }
-  const jobs = items.map(
-    (item): Job => ({
-      id: item.key,
-      kind: "cart",
-      provider: item.provider,
-      url: item.productUrl,
-      productId: item.productId,
-      ...(item.searchOnly ? { searchOnly: true as const } : {}),
-      quantity: item.quantity - item.added,
-      priceInr: item.priceInr,
-    }),
-  );
+  const jobs = items.map((item) => ({
+    id: item.key,
+    kind: "cart" as const,
+    provider: item.provider,
+    url: item.productUrl,
+    productId: item.productId,
+    pack: item.pack,
+    ...(item.searchOnly ? { searchOnly: true as const } : {}),
+    quantity: item.quantity - item.added,
+    priceInr: item.priceInr,
+  }));
   const byKey = new Map(items.map((item) => [item.key, item]));
-  return runJobs<AddResult>({
+  let active: Job | undefined;
+  let confirmed = 0;
+  const run = runJobs<AddResult>({
     jobs,
     parallel: 1,
-    timeoutMs: ITEM_TIMEOUT_MS,
-    mount: options.mount,
-    settle: settleAdd,
-    timeout: () => ({ status: "failed", added: 0, reason: "timed_out" }),
+    timeoutMs: jobs.reduce(
+      (ms, job) => Math.max(ms, 24_000 + 3000 * job.quantity),
+      ITEM_TIMEOUT_MS,
+    ),
+    mount: (jobs) => {
+      active = jobs[0];
+      confirmed = 0;
+      options.mount(jobs);
+    },
+    settle: (job, event) => {
+      const result = settleAdd(job, event);
+      if (result?.status === "progress") {
+        const item = byKey.get(job.id);
+        if (item && result.added === confirmed + 1) {
+          confirmed = result.added;
+          options.update(item, result);
+        }
+        return;
+      }
+      if (
+        result &&
+        confirmed &&
+        result.status !== "added" &&
+        result.status !== "attention"
+      )
+        return { status: "failed", reason: "not_confirmed", added: confirmed };
+      return result;
+    },
+    timeout: () => ({
+      status: "failed",
+      added: confirmed,
+      reason: "timed_out",
+    }),
     abort: (result) => result.status === "attention",
     update: (job, result) => {
       const item = byKey.get(job.id);
@@ -329,18 +377,38 @@ export function startCheckout(options: {
       ),
     ...(options.timers ? { timers: options.timers } : {}),
   });
+  return {
+    event: run.event,
+    cancel() {
+      const item = active && byKey.get(active.id);
+      if (item)
+        options.update(item, {
+          status: "failed",
+          reason: "not_confirmed",
+          added: confirmed,
+        });
+      run.cancel();
+    },
+  };
 }
 
 export function recordAdds(cart: readonly CartItem[], outcomes: Outcome[]) {
-  const added = new Map(
-    outcomes.map(({ item, result }) => [
-      item.key,
-      result && "added" in result ? result.added : 0,
-    ]),
-  );
-  return cart.map((entry) =>
-    added.has(entry.key)
-      ? { ...entry, added: entry.added + (added.get(entry.key) ?? 0) }
-      : entry,
-  );
+  const byKey = new Map(outcomes.map((outcome) => [outcome.item.key, outcome]));
+  return cart.map((entry) => {
+    const outcome = byKey.get(entry.key);
+    if (!outcome?.result) return entry;
+    const { item, result } = outcome;
+    const next = { ...entry };
+    if ("added" in result)
+      next.added = Math.max(entry.added, item.added + result.added);
+    if (
+      result.status === "progress" ||
+      result.status === "attention" ||
+      (result.status === "failed" &&
+        (result.reason === "not_confirmed" || result.reason === "timed_out"))
+    )
+      next.uncertain = true;
+    else delete next.uncertain;
+    return next;
+  });
 }

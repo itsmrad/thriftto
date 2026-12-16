@@ -1,4 +1,10 @@
-import { blinkitSearchCard, instamartSearchCard } from "@thriftto/capture";
+import {
+  blinkitSearchCard,
+  instamartSearchCard,
+  packText,
+  parseInr,
+  productIdFromUrl,
+} from "@thriftto/capture";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
 import { parserFor } from "./store-parser";
@@ -18,11 +24,25 @@ const CONFIRM_MS = 3000;
 
 const view = window as CartWindow;
 const params = view.__thrifttoCart as
-  | { productId: string; quantity: number; priceInr: string; searchOnly?: true }
+  | {
+      productId: string;
+      pack: string;
+      quantity: number;
+      priceInr: string;
+      searchOnly?: true;
+    }
   | undefined;
 const paise = (inr: string) => Math.round(Number(inr) * 100);
 let added = 0;
 const url = new URL(location.href);
+const originalDocument = document;
+function active() {
+  return (
+    document === originalDocument &&
+    location.href === url.href &&
+    !sensitivePath(location.href)
+  );
+}
 
 function post(message: Record<string, unknown>) {
   view.ReactNativeWebView?.postMessage(
@@ -35,6 +55,7 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 async function until<T>(check: () => T | undefined, ms: number) {
   const started = Date.now();
   for (;;) {
+    if (!active()) return;
     const value = check();
     if (value !== undefined || Date.now() - started >= ms) return value;
     await sleep(250);
@@ -59,11 +80,6 @@ function visible(el: Element) {
   );
 }
 
-function forThisProduct(el: Element, id: string) {
-  const link = el.closest("a[href]");
-  return !link || (link.getAttribute("href") ?? "").toLowerCase().includes(id);
-}
-
 function searchCard(id: string) {
   if (
     url.origin === "https://www.swiggy.com" &&
@@ -80,102 +96,144 @@ function searchCard(id: string) {
   return blinkitSearchCard(document, url, id);
 }
 
-function control(match: RegExp, id: string) {
-  if (sensitivePath(location.href)) return;
-  if (params?.searchOnly) {
-    const found = searchCard(id);
-    if (!found) return;
-    const buttons = [
-      ...found.element.querySelectorAll<HTMLElement>('button,[role="button"]'),
-    ].filter((el) => match.test(label(el)) && visible(el));
-    return buttons.length === 1 ? buttons[0] : undefined;
-  }
-  return [...document.querySelectorAll('button, [role="button"]')].find(
-    (el) => match.test(label(el)) && visible(el) && forThisProduct(el, id),
-  ) as HTMLElement | undefined;
-}
+const IDS = ["data-product-id", "data-variant-id", "data-pvid"];
+const PRODUCT = IDS.map((attr) => `[${attr}]`).join(",");
 
-function count(id: string) {
-  const plus = control(PLUS, id);
-  const box = plus?.parentElement;
-  if (!box) return control(ADD, id) ? 0 : undefined;
-  for (const el of box.querySelectorAll("*")) {
-    const text = (el.childElementCount ? "" : (el.textContent ?? "")).trim();
-    if (/^\d{1,2}$/.test(text)) return Number(text);
-  }
-  return undefined;
-}
-
-function price(id: string) {
-  try {
-    if (params?.searchOnly) return searchCard(id)?.priceInr;
-    return parserFor(url)?.(document, url).find(
-      (row) => row.productId.toLowerCase() === id,
-    )?.priceInr;
-  } catch {
-    return undefined;
-  }
-}
-
-async function clickOnce(id: string, before: number) {
-  const button = before === 0 ? control(ADD, id) : control(PLUS, id);
-  if (
-    !button ||
-    (params?.searchOnly && paise(price(id) ?? "0") !== paise(params.priceInr))
-  )
-    return false;
-  button.click();
-  return (
-    (await until(() => {
-      const now = count(id);
-      return now !== undefined && now > before ? true : undefined;
-    }, CONFIRM_MS)) ?? false
+function productCard(id: string) {
+  const rows = parserFor(url)?.(document, url).filter(
+    (row) => row.productId === id,
   );
+  const row = rows?.[0];
+  if (
+    !row ||
+    rows?.length !== 1 ||
+    !row.available ||
+    productIdFromUrl(row.provider, url.href) !== id
+  )
+    return;
+  const cards = [...document.querySelectorAll(PRODUCT)].filter((el) =>
+    IDS.some((attr) => el.getAttribute(attr) === id),
+  );
+  const element = cards[0];
+  if (
+    !element ||
+    cards.length !== 1 ||
+    element.querySelector(`${PRODUCT},a[href],article,section,form`) ||
+    element.parentElement?.closest(PRODUCT) ||
+    IDS.some(
+      (attr) => element.hasAttribute(attr) && element.getAttribute(attr) !== id,
+    )
+  )
+    return;
+  const fields = [...element.querySelectorAll("*")].filter(
+    (el) => !el.childElementCount,
+  );
+  const prices = fields.filter((el) => el.textContent?.includes("₹"));
+  const packs = fields.filter((el) => packText(el.textContent));
+  const price = prices[0];
+  const pack = packs[0];
+  if (
+    prices.length !== 1 ||
+    !price ||
+    !visible(price) ||
+    paise(parseInr(price.textContent) ?? "") !== paise(row.priceInr) ||
+    packs.length !== 1 ||
+    !pack ||
+    !visible(pack) ||
+    pack.textContent?.trim() !== row.pack ||
+    row.pack !== params?.pack
+  )
+    return;
+  return { element, priceInr: row.priceInr };
+}
+
+function target(id: string) {
+  if (!active()) return;
+  const card = params?.searchOnly ? searchCard(id) : productCard(id);
+  if (!card) return;
+  const { element, priceInr } = card;
+  if (
+    /out of stock|sold out|unavailable|not available|notify me|sponsored|\bmrp\b/i.test(
+      element.textContent ?? "",
+    )
+  )
+    return;
+  const buttons = [
+    ...element.querySelectorAll<HTMLElement>('button,[role="button"]'),
+  ].filter((el) => ADD.test(label(el)) || PLUS.test(label(el)));
+  const button = buttons[0];
+  if (
+    buttons.length !== 1 ||
+    !button ||
+    !visible(button) ||
+    button.closest(
+      "a[href], [hidden], [aria-hidden=true], [inert], [aria-disabled=true]",
+    )
+  )
+    return;
+  const box = button.parentElement;
+  if (
+    !box ||
+    (!params?.searchOnly && box !== element && box.parentElement !== element)
+  )
+    return;
+  const counts = [...box.querySelectorAll("*")].filter(
+    (el) => !el.childElementCount && /^\d+$/.test(el.textContent?.trim() ?? ""),
+  );
+  const quantity = counts[0];
+  const count = Number(quantity?.textContent);
+  if (ADD.test(label(button))) {
+    if (!counts.length) return { button, count: 0, priceInr };
+  } else if (
+    counts.length === 1 &&
+    quantity &&
+    visible(quantity) &&
+    quantity.parentElement === box &&
+    count > 0 &&
+    count < 100
+  )
+    return { button, count, priceInr };
 }
 
 async function run(id: string, quantity: number, expected: string) {
   const ready = await until(() => {
     if (pageState(0) !== "ok") return "blocked";
-    return control(ADD, id) || control(PLUS, id) ? "ready" : undefined;
+    return target(id);
   }, SETTLE_MS);
+  if (!active()) return;
   const page = pageState(0);
   if (page !== "ok") return post({ status: "attention", page, added: 0 });
-  const seen = price(id);
-  if (!seen)
+  if (!ready || ready === "blocked")
     return post({ status: "failed", reason: "price_unreadable", added: 0 });
+  const seen = ready.priceInr;
   if (paise(seen) !== paise(expected))
     return post({ status: "price_changed", added: 0, priceInr: seen });
-  if (!ready)
-    return post({
-      status: "failed",
-      reason: "no_button",
-      added: 0,
-      priceInr: seen,
-    });
-  let retried = false;
+  let before = ready.count;
   while (added < quantity) {
-    const before = count(id) ?? 0;
-    if (before > 0 && added === 0 && !control(PLUS, id))
-      return post({
-        status: "failed",
-        reason: "no_button",
-        added,
-        priceInr: seen,
-      });
-    if (!(await clickOnce(id, before))) {
-      if (params?.searchOnly || retried || (count(id) ?? 0) !== before)
-        return post({
-          status: "failed",
-          reason: "not_confirmed",
-          added,
-          priceInr: seen,
-        });
-      retried = true;
-      continue;
-    }
+    const current = target(id);
+    if (
+      !current ||
+      current.count !== before ||
+      paise(current.priceInr) !== paise(expected)
+    )
+      return post({ status: "failed", reason: "not_confirmed", added });
+    if (!active()) return;
+    current.button.click();
+    const after = await until(() => {
+      const next = target(id);
+      return next && next.count !== before ? next : undefined;
+    }, CONFIRM_MS);
+    if (
+      !after ||
+      after.count !== before + 1 ||
+      paise(after.priceInr) !== paise(expected)
+    )
+      return post({ status: "failed", reason: "not_confirmed", added });
+    before = after.count;
     added += 1;
+    if (added < quantity) post({ status: "progress", added, priceInr: seen });
   }
-  post({ status: "added", added, priceInr: price(id) ?? seen });
+  post({ status: "added", added, priceInr: seen });
 }
 
 if (
@@ -189,11 +247,9 @@ if (
   /^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/.test(params.priceInr)
 ) {
   const start = () =>
-    void run(
-      params.productId.toLowerCase(),
-      params.quantity,
-      params.priceInr,
-    ).catch(() => post({ status: "failed", reason: "not_confirmed", added }));
+    void run(params.productId, params.quantity, params.priceInr).catch(() =>
+      post({ status: "failed", reason: "not_confirmed", added }),
+    );
   if (document.readyState === "complete") start();
   else addEventListener("load", start, { once: true });
 }
