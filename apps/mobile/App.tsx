@@ -474,7 +474,9 @@ function Compare() {
     ? (data.groups.find((entry) => entry.sku === sku) ?? data.groups[0])
     : undefined;
   const showing = !browsing && draft === query;
-  const searched = Object.keys(storeResults).length > 0;
+  const searched =
+    Object.keys(storeResults).length > 0 ||
+    (!connected.length && !!query.trim());
 
   const now = useQuoteTime();
   const matches = useProducts(
@@ -585,10 +587,7 @@ function Compare() {
       setResult("Enter a grocery to compare.");
       return;
     }
-    if (!connected.length && !live) {
-      setResult("Connect your stores to search.");
-      return;
-    }
+    if (!connected.length && !live) return;
     if (!location || cart.some((item) => item.pin !== location.pin)) {
       setPendingQuery(next);
       setPicker(true);
@@ -644,6 +643,8 @@ function Compare() {
     setOrders(undefined);
   }
   function syncStores(first?: Visible) {
+    setStoreResults({});
+    setFound([]);
     const providers = PROVIDERS.filter(
       (provider) => provider !== first?.provider,
     );
@@ -953,11 +954,14 @@ function Compare() {
                 hasProducts={products.length > 0}
                 fix={(provider, uri, mode) => {
                   cancel();
-                  setPage(
+                  const next =
                     mode === "address"
                       ? setupPage(provider, "address")
-                      : { provider, uri, mode },
-                  );
+                      : { provider, uri, mode };
+                  if (!area?.locality && !cartPin) {
+                    setPendingStore(next);
+                    setPicker(true);
+                  } else setPage(next);
                 }}
               />
             )}
@@ -1180,6 +1184,7 @@ function Compare() {
             <StorePage
               key={`${area.pin}:${provider}`}
               background
+              displayArea={area}
               page={setupPage(provider, "address")}
               pin={area.pin}
               locality={area.locality}
@@ -1267,6 +1272,7 @@ function Compare() {
       )}
       {page && (
         <StorePage
+          displayArea={area}
           synced={() =>
             setSynced((previous) =>
               previous.includes(page.provider)

@@ -13,15 +13,17 @@ declare const target: Target;
 
 const headers: Record<Provider, string> = {
   blinkit: '[class*="LocationBar__Container"]',
-  zepto: '[class*="_location-eta"],[data-testid="user-address"]',
+  zepto:
+    '[class*="_location-eta"],[data-testid="user-address"],[data-testid="address-button"],[data-testid="delivery-time"]',
   instamart:
     '[data-testid="address-selector"],[data-testid="delivery-location"],[data-testid="address-bar"]',
-  bigbasket: '[class*="AddressDropdown"],[data-testid="addressDropdown"]',
+  bigbasket:
+    '[class*="AddressDropdown"],[data-testid="addressDropdown"],[data-testid="location-dropdown"],[aria-label="Select Location" i]',
   jiomart: ".DeliverySection__addressCntAndDropdown",
   "amazon-now":
-    '[data-testid="address-selection"],[data-testid="delivery-address"],#nav-global-location-popover-link',
+    '[data-testid="address-selection"],[data-testid="delivery-address"],#nav-global-location-popover-link,#glow-ingress-line2,#glow-ingress-block,#nav-global-location-data-modal-action,#nav-greeting-location',
   "flipkart-minutes":
-    '[data-testid="delivery-pincode"],[data-testid="address-selector"]',
+    '[data-testid="delivery-pincode"],[data-testid="address-selector"],[data-testid="pincode"],[aria-label^="Deliver to" i]',
 };
 
 function visible(selector: string, root: Element | Document = document) {
@@ -54,9 +56,28 @@ function words(value: string) {
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 }
-function matches(el: HTMLElement, saved = false) {
+function label(el: HTMLElement) {
   // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
-  const text = words(`${el.innerText} ${el.getAttribute("aria-label") ?? ""}`);
+  return `${el.innerText ?? ""} ${el.getAttribute("aria-label") ?? ""}`
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function matches(el: HTMLElement, saved = false) {
+  const text = words(
+    [
+      label(el),
+      ...Array.from(el.children)
+        .filter(
+          (node): node is HTMLElement =>
+            node.matches("div,span,p,strong") &&
+            !node.matches("[hidden],[aria-hidden=true]") &&
+            node.getBoundingClientRect().width > 0,
+        )
+        // biome-ignore lint/performance/useDomNodeTextContent: Inline ETA and address children can run together.
+        .map((node) => node.innerText),
+    ].join(" "),
+  );
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
   return (
@@ -66,13 +87,91 @@ function matches(el: HTMLElement, saved = false) {
   );
 }
 
+function deliveryChips(selector: string) {
+  let chips = visible(selector);
+  if (
+    !["amazon-now", "flipkart-minutes", "bigbasket", "zepto"].includes(
+      target.provider,
+    )
+  )
+    return chips;
+  if (!chips.length) {
+    const candidates = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        "header,[role=banner],button,[role=button],[aria-label],span,p,div",
+      ),
+    ).slice(0, 350);
+    chips = candidates.filter((el) => {
+      if (
+        el.closest(
+          "form,footer,article,[role=dialog],[hidden],[aria-hidden=true],[inert],[disabled]",
+        )
+      )
+        return false;
+      const box = el.getBoundingClientRect();
+      if (
+        !box.width ||
+        !box.height ||
+        box.top < 0 ||
+        box.top > 230 ||
+        box.height > 150
+      )
+        return false;
+      const text = label(el);
+      if (
+        text.length > 150 ||
+        !(
+          /^(?:deliver(?:y|ing)? to\b|delivery in\b|select (?:a |your )?(?:location|address)\b|change location\b)/i.test(
+            text,
+          ) ||
+          (target.provider === "flipkart-minutes" &&
+            /^(?:pin\s*code\s*:?\s*)?\d{6}$/i.test(text))
+        )
+      )
+        return false;
+      return el.contains(
+        document.elementFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        ),
+      );
+    });
+  }
+  const withPin = chips.filter((el) => /\b\d{6}\b/.test(label(el)));
+  if (withPin.length) chips = withPin;
+  const leaf = chips.filter(
+    (el) => !chips.some((other) => other !== el && el.contains(other)),
+  );
+  return [
+    ...new Set(
+      leaf.map((el) => {
+        const parent = el.parentElement;
+        if (
+          parent &&
+          !parent.matches("body,main,form,article") &&
+          !/\b\d{6}\b/.test(label(el)) &&
+          /^(delivery in|deliver(?:y|ing)? to)/i.test(label(el)) &&
+          label(parent).length < 150 &&
+          parent.getBoundingClientRect().height < 150
+        )
+          return parent;
+        return el;
+      }),
+    ),
+  ];
+}
+
 function sync() {
   const saved =
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
   const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
   let opened = false;
+  let dismissed = false;
   let retried = false;
   let typed = false;
+  let query = "";
+  let applied = false;
+  let pinShown = false;
   let selected = false;
   let confirmed = false;
   let stable: HTMLElement | undefined;
@@ -112,54 +211,71 @@ function sync() {
       )
     )
       return finish("manual");
-    if (
-      visible(
-        "input[type=password],input[autocomplete=one-time-code],input[type=tel]",
-      ).length
-    )
-      return finish("login");
-    const chips = visible(header);
-    const specific = chips.length > 0;
-    if (saved && !chips.length) {
-      const delivery = visible(
-        'header,[role=banner],#navbar,#nav-main,[aria-label^="Deliver to" i],#glow-ingress-block,#nav-global-location-data-modal-action,[data-testid*="header" i]',
-      ).filter((el) => {
-        // biome-ignore lint/performance/useDomNodeTextContent: Read rendered delivery labels only.
-        const text = `${el.innerText} ${el.getAttribute("aria-label") ?? ""}`;
-        return /\bdeliver\s+to\b.{0,110}\b\d{6}\b/is.test(text);
-      });
-      const leaf = delivery.filter(
-        (el) => !delivery.some((other) => other !== el && el.contains(other)),
-      );
-      if (leaf.length === 1 && leaf[0]) chips.push(leaf[0]);
-    }
+    const chips = deliveryChips(header);
+    pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
     const chip = chips.length === 1 ? chips[0] : undefined;
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
+    const hint = (el: HTMLElement) =>
+      ["placeholder", "aria-label", "data-testid", "autocomplete", "name"]
+        .map((attr) => el.getAttribute(attr))
+        .join(" ");
+    const pinHint =
+      /pin[\s_-]*code|postal[\s_-]*code|zip[\s_-]*code|\bdelivery pin\b/i;
+    if (target.provider === "bigbasket" && !dismissed && !target.check) {
+      const buttons = visible(".chakra-modal__content button").filter(
+        (el) =>
+          /^continue with web$/i.test(el.textContent?.trim() ?? "") &&
+          !el.closest("a,form"),
+      );
+      if (buttons.length === 1 && buttons[0]) {
+        dismissed = true;
+        buttons[0].click();
+        setTimeout(step, 300);
+        return;
+      }
+    }
     const fields = visible(
-      "input:not([type]),input[type=text],input[type=search]",
+      "input:not([type]),input[type=text],input[type=search],input[type=tel],input[type=number]",
     ).filter(
       (el) =>
-        /\b(?:location|locality|area|address|landmark|neighbou?rhood|society|apartment)\b/i.test(
-          ["placeholder", "aria-label", "data-testid"]
-            .map((attr) => el.getAttribute(attr))
-            .join(" "),
+        !/password|one-time-code|security|otp|sign.in|login|mobile.number/i.test(
+          hint(el),
         ) &&
+        (pinHint.test(hint(el)) ||
+          /\b(?:location|locality|area|address|landmark|neighbou?rhood|society|apartment)\b/i.test(
+            hint(el),
+          )) &&
         !el.closest(
           'form[action*="login"],[autocomplete="street-address"],[autocomplete="address-line1"]',
         ),
     );
+    if (
+      visible(
+        "input[type=password],input[autocomplete=one-time-code],input[type=tel]",
+      ).some((el) => !fields.includes(el))
+    )
+      return finish("login");
     const field = fields[0] as HTMLInputElement | undefined;
-    const savedRows = visible(
-      '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio]',
+    const savedChoices = saved
+      ? visible(
+          '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
+        )
+      : [];
+    const savedRows = savedChoices.filter(
+      (el) =>
+        !savedChoices.some(
+          (child) => child !== el && el.contains(child) && matches(child, true),
+        ),
     );
     const closed = !dialogs.length && !field && !savedRows.length;
-    const matched = !!chip && matches(chip);
+    const pinRequired = saved || target.provider === "jiomart";
+    const matched = !!chip && matches(chip, pinRequired);
     const rows = saved
       ? savedRows
       : visible(
-          '[role=listbox] [role=option],[role=dialog] [role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[class*="LocationSearchList__LocationListItem"],.pac-item,[aria-label*="location suggestion" i]',
+          '[role=listbox] [role=option],[role=dialog] [role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[class*="LocationSearchList__LocationListItem"],.pac-item,[aria-label*="location suggestion" i],[class*="AddressSearch"] li,[class*="LocationSearch"] li,[data-testid*="location-result" i],.AddressListModal__search-results .AddressListModal__search-result-item',
         );
     if (__DEV__) {
       trace = (step, chosen) => {
@@ -172,16 +288,52 @@ function sync() {
         ].join(":");
         if (previous === key) return;
         previous = key;
+        const clean = (value: unknown, structural = false) =>
+          redact(value, target.pin, target.locality, structural);
+        const uiText = (el: HTMLElement, text: string | null) => {
+          if (!text || rows.some((row) => row.contains(el) || el.contains(row)))
+            return "";
+          if (
+            chip?.contains(el) ||
+            el.closest('[data-testid="user-address"],[class*="_location-eta"]')
+          ) {
+            if (/^location\b/i.test(text))
+              return clean(
+                text.replace(
+                  /^(location)\b(.*)/i,
+                  (_, key, tail) => key + tail.replace(/[\p{L}\p{M}]+/gu, "…"),
+                ),
+              );
+            const prefix = text
+              .trim()
+              .match(
+                /^(?:(?:select|set|choose|change|enter|update|detect) (?:my |your )?(?:delivery )?(?:address|location|pin ?code)|deliver(?:y|ing)? to|delivery in \d+ min(?:ute)?s?|location selector|delivery location)\b/i,
+              );
+            return clean(
+              `${prefix?.[0] ?? "…"}${text.includes(target.pin) ? ` ${target.pin}` : ""}`,
+            );
+          }
+          return clean(text);
+        };
         const summary = (root?: HTMLElement) =>
           root
-            ? [root, ...visible("button,input,[role],[aria-label]", root)]
+            ? [
+                root,
+                ...visible(
+                  "button,input,[role],[aria-label],[data-testid],[class]",
+                  root,
+                ),
+              ]
                 .slice(0, 20)
                 .map((el) => ({
-                  tag: redact(el.tagName, target.pin),
-                  role: redact(el.getAttribute("role"), target.pin),
-                  aria: redact(el.getAttribute("aria-label"), target.pin),
+                  tag: clean(el.tagName, true),
+                  role: clean(el.getAttribute("role"), true),
+                  aria: uiText(el, el.getAttribute("aria-label")),
+                  className: clean(el.getAttribute("class"), true),
+                  testId: clean(el.getAttribute("data-testid"), true),
+                  placeholder: clean(el.getAttribute("placeholder")),
                   button: el.matches("button,[role=button]")
-                    ? redact(el.textContent, target.pin)
+                    ? uiText(el, el.textContent)
                     : "",
                 }))
             : [];
@@ -194,7 +346,11 @@ function sync() {
           headerMatch: matched,
           header: summary(
             chip ??
-              visible('header,[role=banner],nav,[data-testid*="header" i]')[0],
+              visible(
+                'header,[role=banner],nav,[data-testid*="header" i],[class*="header" i],[class*="location" i]',
+              )[0] ??
+              visible("button,[role=button],[aria-label]")[0]?.parentElement ??
+              undefined,
           ),
           pickerNodes: summary(
             dialogs[0] ??
@@ -211,23 +367,18 @@ function sync() {
       return finish("manual");
     if (closed && matched) return finish("synced");
     if (target.check || (closed && ticks > 32))
-      return finish(
-        closed &&
-          !chips.some((el) =>
-            /\b\d{6}\b/.test(
-              `${el.textContent} ${el.getAttribute("aria-label") ?? ""}`,
-            ),
-          )
-          ? "unknown"
-          : "manual",
-      );
+      return finish(closed && !pinShown ? "unknown" : "manual");
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
       opened = false;
       retried = true;
     }
     if (!opened && closed && !selected && !typed) {
       const controls =
-        chip && specific
+        chip &&
+        !chip.closest(
+          "form,article,a:not(#nav-global-location-popover-link)",
+        ) &&
+        !chip.matches("header,nav,[role=banner]")
           ? [chip]
           : visible(
               'button,[role="button"],header [aria-label],[aria-label*="location" i],[aria-label*="address" i]',
@@ -244,7 +395,13 @@ function sync() {
       if (controls.length === 1 && controls[0]) {
         if (__DEV__) trace("open");
         opened = true;
-        controls[0].click();
+        const control = controls[0];
+        const trigger =
+          control.closest<HTMLElement>(
+            "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
+          ) ?? control;
+        if (!trigger.closest("form,[disabled],[aria-disabled=true]"))
+          trigger.click();
       }
     } else if (
       !saved &&
@@ -254,24 +411,66 @@ function sync() {
       !field.readOnly
     ) {
       typed = true;
+      query =
+        target.provider === "jiomart" || pinHint.test(hint(field))
+          ? target.pin
+          : target.locality;
       if (__DEV__) trace("type");
       field.focus();
       Object.getOwnPropertyDescriptor(
         HTMLInputElement.prototype,
         "value",
-      )?.set?.call(field, target.locality);
+      )?.set?.call(field, query);
       field.dispatchEvent(new Event("input", { bubbles: true }));
-    } else if (
-      !selected &&
-      (saved || (typed && field?.value === target.locality))
-    ) {
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (!selected && (saved || (typed && field?.value === query))) {
       if (__DEV__ && !stable) trace("suggestions");
-      const choices = rows.filter((row) => matches(row, saved));
+      const matchingPin = rows.filter((row) => matches(row, true));
+      let choices = matchingPin.length
+        ? matchingPin
+        : rows.filter((row) => matches(row, saved || query === target.pin));
+      if (target.provider === "jiomart" && choices.length > 1) {
+        const parts = target.locality.split(",").map(words).filter(Boolean);
+        const city = parts.at(-1);
+        if (parts.length > 1 && city) {
+          choices = choices.filter((row) => {
+            const title = row.querySelector<HTMLElement>(
+              ".AddressListModal__search-result-title",
+            );
+            const detail = row.querySelector<HTMLElement>(
+              ".AddressListModal__search-result-description",
+            );
+            return (
+              title &&
+              detail &&
+              label(title) === target.pin &&
+              words(label(detail).split(",")[0] ?? "") === city
+            );
+          });
+        }
+      }
       if (choices.length > 1) return finish("manual");
       const choice = choices[0];
+      if (!rows.length && field && query === target.pin && !applied) {
+        const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
+        if (root && !root.matches("body,html,main")) {
+          const buttons = visible("button,[role=button]", root).filter(
+            (el) =>
+              /^(?:(?:apply|check|submit|confirm|search|go)(?: (?:pin ?code|location|address))?|(?:pin ?code|location|address|perform|submit|start) search)$/i.test(
+                (el.getAttribute("aria-label") || el.textContent || "").trim(),
+              ) && !el.closest("a"),
+          );
+          if (buttons.length === 1 && buttons[0]) {
+            applied = true;
+            if (__DEV__) trace("apply");
+            buttons[0].click();
+          }
+        }
+      }
       if (choice && choice === stable) {
         if (
           choice.closest("a,form") ||
+          choice.matches('[type="submit"],[type="reset"]') ||
           choice.querySelector("button,a,[role=button]") ||
           /\b(edit|delete|remove|add new)\b/i.test(choice.textContent ?? "")
         )
@@ -299,6 +498,31 @@ function sync() {
     }
     setTimeout(step, 300);
   }
-  step();
+  if (
+    target.provider !== "bigbasket" ||
+    typeof MutationObserver === "undefined" ||
+    target.check
+  )
+    return step();
+  let started = false;
+  const inspect = () => {
+    if (started) return;
+    started = true;
+    observer.disconnect();
+    step();
+  };
+  const observer = new MutationObserver(() => {
+    if (
+      deliveryChips(header).length ||
+      visible('[role=dialog],input[placeholder*="pin" i]').length
+    )
+      inspect();
+  });
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+  setTimeout(inspect, 3500);
 }
 sync();

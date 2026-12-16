@@ -118,8 +118,12 @@ function poll() {
   const pending =
     (page === "ok" && !bigbasketEmpty) ||
     (!gate && blinkit && page === "location" && elapsed < 1500);
-  if (!rows.length) steady = undefined;
-  if (!rows.length && pending && elapsed < wait) {
+  const waitingForCards =
+    !rows.length ||
+    (url.hostname === "www.bigbasket.com" &&
+      !rows.some((row) => row.quickService === true));
+  if (waitingForCards) steady = undefined;
+  if (waitingForCards && pending && elapsed < wait) {
     setTimeout(poll, 500);
     return;
   }

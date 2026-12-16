@@ -5,6 +5,7 @@ import { parseHTML } from "linkedom";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { restoreArea } from "../location.ts";
+import { redact } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
 
 const headers: Record<Provider, string> = {
@@ -26,6 +27,43 @@ function run(provider: Provider, mode = "match") {
   const chip = document.querySelector("div");
   assert.ok(chip);
   const actions: string[] = [];
+  if (mode === "disappear") chip.textContent = "Deliver to 560001";
+  if (mode === "mobile") {
+    chip.removeAttribute("data-testid");
+    chip.removeAttribute("class");
+    chip.innerHTML =
+      provider === "zepto"
+        ? `<span>Delivery in 8 mins</span><span>${area.locality}</span>`
+        : `<span>Deliver to</span><span>${area.pin}</span>`;
+  }
+  if (mode === "glow") {
+    chip.removeAttribute("data-testid");
+    chip.id = "glow-ingress-line2";
+    chip.textContent = "560001";
+  }
+  if (mode === "hydrate") {
+    chip.removeAttribute("data-testid");
+    chip.textContent = "";
+  }
+  if (mode === "delivery-pin") {
+    chip.outerHTML = `<div><div><i class="icon-map_pin_outline"></i>Deliver to Selected Location</div><p>Another Area 560001</p></div>`;
+  }
+  if (mode === "app-banner") {
+    chip.remove();
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div role="dialog" class="chakra-modal__content"><button>Download App now</button><button>Continue with web</button></div>',
+    );
+    document
+      .querySelector("button")
+      ?.addEventListener("click", () => assert.fail("opened app"));
+    document
+      .querySelector("button:last-child")
+      ?.addEventListener("click", () => {
+        actions.push("web");
+        document.querySelector("[role=dialog]")?.remove();
+      });
+  }
   if (mode === "deliver")
     chip.outerHTML = `<header>Deliver to … ${area.pin}</header>`;
   if (mode === "debug")
@@ -36,11 +74,20 @@ function run(provider: Provider, mode = "match") {
   if (mode === "unknown") chip.remove();
   const row = saved
     ? `<div data-testid="saved-address">${area.pin}</div>`
-    : `<div role="option">${area.locality}, ${area.pin}</div>`;
+    : mode === "jiomart"
+      ? `<div class="AddressListModal__search-results">
+          <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Sample City, Sample State</span></button>
+          <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
+        </div>`
+      : `<div role="option">${area.locality}, ${area.pin}</div>`;
   const url = setupPage(provider, "address").uri;
   const location = { href: url };
   chip.addEventListener("click", () => {
     actions.push("open");
+    if (mode === "disappear") {
+      chip.remove();
+      return;
+    }
     if (mode === "navigate") location.href = "https://example.org/";
     document.body.insertAdjacentHTML(
       "beforeend",
@@ -48,16 +95,27 @@ function run(provider: Provider, mode = "match") {
     );
     const section = document.querySelector("section");
     assert.ok(section);
+    if (mode === "apply") {
+      section.innerHTML =
+        '<input type="tel" placeholder="Enter pincode"><button>Clear search</button><button aria-label="Pincode search">Apply</button>';
+      section.querySelector("[aria-label]")?.addEventListener("click", () => {
+        actions.push("apply");
+        chip.textContent = area.pin;
+        section.remove();
+      });
+    }
     section
       .querySelector("input")
       ?.addEventListener("input", () =>
         actions.push(section.querySelector("input")?.value ?? ""),
       );
     section
-      .querySelector("button")
+      .querySelector("section > button")
       ?.addEventListener("click", () => assert.fail("unrelated control"));
     section
-      .querySelector("[role=option],[data-testid=saved-address]")
+      .querySelector(
+        "[role=option],[data-testid=saved-address],.AddressListModal__search-result-item",
+      )
       ?.addEventListener("click", () => {
         actions.push("pick");
         if (mode === "map") {
@@ -69,7 +127,11 @@ function run(provider: Provider, mode = "match") {
         }
         section.remove();
         chip.textContent =
-          mode === "mismatch" ? `${area.locality} 560001` : area.pin;
+          mode === "mismatch"
+            ? `${area.locality} 560001`
+            : mode === "hydrate"
+              ? `Deliver to ${area.pin}`
+              : area.pin;
       });
   });
   let front: Element;
@@ -90,17 +152,102 @@ function run(provider: Provider, mode = "match") {
     location,
     target: {
       ...area,
+      ...(mode === "jiomart" && { locality: "Sample Area, Sample City" }),
       provider,
       url,
       token: "test",
       check: mode === "unknown",
     },
     Event: dom.Event,
+    ...(mode === "hydrate" && {
+      MutationObserver: class {
+        callback: () => void;
+        constructor(callback: () => void) {
+          this.callback = callback;
+        }
+        observe() {
+          actions.push("hydrate");
+          chip.textContent = "Select Location";
+          this.callback();
+        }
+        disconnect() {}
+      },
+    }),
     HTMLInputElement: dom.HTMLInputElement,
     setTimeout: (fn: () => void) => fn(),
   });
   return actions;
 }
+
+test("mobile delivery text, late location controls, PIN submit and saved-address changes", () => {
+  assert.deepEqual(run("amazon-now", "disappear"), [
+    "open",
+    "thriftto-location:test:manual",
+  ]);
+  for (const provider of ["zepto", "flipkart-minutes"] as const)
+    assert.deepEqual(run(provider, "mobile"), [
+      "thriftto-location:test:synced",
+    ]);
+  assert.deepEqual(run("jiomart", "apply"), [
+    "open",
+    area.pin,
+    "apply",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("amazon-now", "glow"), [
+    "open",
+    "pick",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("bigbasket", "hydrate"), [
+    "hydrate",
+    "open",
+    area.locality,
+    "pick",
+    "thriftto-location:test:synced",
+  ]);
+});
+
+test("debug diagnostics preserve selectors and UI wording but not stored tokens", () => {
+  for (const text of [
+    "Enter pincode",
+    "Select location",
+    "Detect my location",
+    "Change",
+    "Apply",
+    "Deliver to",
+  ])
+    assert.equal(redact(text, area.pin, area.locality), text);
+  assert.equal(
+    redact("LocationBar__Container-sc-23", area.pin, area.locality, true),
+    "LocationBar__Container-sc-##",
+  );
+  assert.equal(redact("Sample Area 32", area.pin, area.locality), "… … ##");
+  assert.equal(
+    redact("Deliver to Private 400001", area.pin, area.locality),
+    "Deliver to … 400001",
+  );
+  assert.equal(
+    redact("Delivery in 16 minutes", area.pin, area.locality),
+    "Delivery in ## minutes",
+  );
+});
+
+test("BigBasket continues on web; JioMart recognizes its mobile result buttons", () => {
+  assert.deepEqual(run("bigbasket", "delivery-pin"), [
+    "thriftto-location:test:manual",
+  ]);
+  assert.deepEqual(run("bigbasket", "app-banner"), [
+    "web",
+    "thriftto-location:test:unknown",
+  ]);
+  assert.deepEqual(run("jiomart", "jiomart"), [
+    "open",
+    area.pin,
+    "pick",
+    "thriftto-location:test:synced",
+  ]);
+});
 
 test("saved-address stores recognize a visible delivery PIN without a selector", () => {
   for (const provider of ["amazon-now", "flipkart-minutes"] as const) {
@@ -119,7 +266,7 @@ test("step traces are debug-only and withhold non-UI words and non-PIN digits", 
     line.includes("trace:"),
   );
   assert.doesNotMatch(traces.join(""), /confidential|42|sample area/i);
-  assert.match(traces.join(""), /location … ## 400001/);
+  assert.match(traces.join(""), /location … ## 400001/i);
   const data = traces.map((line) => JSON.parse(line.split("trace:")[1] ?? ""));
   assert.deepEqual(
     data.map((row) => row.step),
@@ -133,7 +280,9 @@ for (const provider of PROVIDERS) {
   test(`${provider}: sync uses a unique visible choice and checks the header`, () => {
     const saved = provider === "amazon-now" || provider === "flipkart-minutes";
     assert.equal(setupPage(provider).mode, saved ? "connect" : "address");
-    const start = saved ? ["open"] : ["open", area.locality];
+    const start = saved
+      ? ["open"]
+      : ["open", provider === "jiomart" ? area.pin : area.locality];
     assert.deepEqual(run(provider), [
       ...start,
       "pick",

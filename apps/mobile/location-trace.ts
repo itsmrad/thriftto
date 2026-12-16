@@ -1,26 +1,55 @@
 import type { Provider } from "./capture";
 
-const vocabulary = new Set(
-  "add address area back button cancel change choose city close combobox confirm continue current deliver delivery detect dialog div edit enter find form gps h1 h2 header here home img input label landmark li list listbox listitem local locality location log login main map menu nav option p pin pincode radio region retry save saved search searchbox select set sign span svg textbox this to ul update use using your in near for code postal dropdown icon".split(
-    " ",
-  ),
-);
-
-export function redact(text: unknown, pin: string) {
+export function redact(
+  text: unknown,
+  pin: string,
+  privateText: string,
+  structural = false,
+) {
   if (typeof text !== "string") return "";
-  return (text.toLowerCase().match(/[\p{L}\p{M}]+|\d+|#+|…/gu) ?? [])
-    .map((word) =>
-      vocabulary.has(word) || word === pin
-        ? word
-        : /^[\d#]+$/.test(word)
-          ? word.replace(/\d/g, "#")
-          : "…",
+  const tokens = new Set(privateText.toLowerCase().match(/[\p{L}\p{M}]+/gu));
+  const safe = text.replace(/\s+/g, " ").trim();
+  if (/@|https?:|[\r\n].*\d{6}/i.test(text)) return "…";
+  if (structural && !/^[\w\s:.[\]#…-]+$/.test(safe)) return "";
+  if (
+    !structural &&
+    /\b(?:sector|block \d|street|road|avenue|apartment|tower|building|flat|lane|district|colony)\b/i.test(
+      safe,
     )
-    .join(" ")
+  ) {
+    return safe.includes(pin) ? `… ${pin}` : "…";
+  }
+  const source = structural
+    ? safe
+    : safe
+        .replace(
+          /\b(deliver(?:y|ing)? to|home|work|office|hi|hello|welcome)\b(.+)/i,
+          (_, prefix, tail) =>
+            `${prefix} …${tail.includes(pin) ? ` ${pin}` : ""}`,
+        )
+        .replace(
+          /\b(location|address) (?!search\b|picker\b|selector\b|icon\b|button\b|details\b|dropdown\b)([\p{L}\p{M}]+)/iu,
+          "$1 …",
+        );
+  return source
+    .replace(/[\p{L}\p{M}]+|\d+/gu, (word) =>
+      /^\d/.test(word)
+        ? word === pin
+          ? word
+          : "#".repeat(word.length)
+        : tokens.has(word.toLowerCase())
+          ? "…"
+          : word,
+    )
     .slice(0, 40);
 }
 
-export function logLocationTrace(provider: Provider, raw: string, pin: string) {
+export function logLocationTrace(
+  provider: Provider,
+  raw: string,
+  pin: string,
+  privateText: string,
+) {
   if (typeof __DEV__ === "undefined" || !__DEV__ || raw.length > 16000) return;
   try {
     const data = JSON.parse(raw);
@@ -36,16 +65,20 @@ export function logLocationTrace(provider: Provider, raw: string, pin: string) {
         "login",
         "synced",
         "unknown",
+        "apply",
       ].includes(data.step)
     )
       return;
     const region = (nodes: unknown) =>
       Array.isArray(nodes)
         ? nodes.slice(0, 20).map((node) => ({
-            tag: redact(node.tag, pin),
-            role: redact(node.role, pin),
-            aria: redact(node.aria, pin),
-            button: redact(node.button, pin),
+            tag: redact(node.tag, pin, privateText, true),
+            role: redact(node.role, pin, privateText, true),
+            aria: redact(node.aria, pin, privateText),
+            button: redact(node.button, pin, privateText),
+            testId: redact(node.testId, pin, privateText, true),
+            className: redact(node.className, pin, privateText, true),
+            placeholder: redact(node.placeholder, pin, privateText),
           }))
         : [];
     const count = (value: unknown) =>

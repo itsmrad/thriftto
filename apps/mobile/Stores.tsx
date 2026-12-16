@@ -13,7 +13,6 @@ import {
 import {
   ActivityIndicator,
   Modal,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Switch,
@@ -213,6 +212,7 @@ export function connectionLabel(provider: Provider, state: Connection) {
 }
 
 export function StorePage({
+  displayArea,
   background = false,
   synced,
   pin,
@@ -224,6 +224,7 @@ export function StorePage({
   close,
   reduced,
 }: {
+  displayArea?: Area | undefined;
   background?: boolean;
   synced?: () => void;
   pin?: string | undefined;
@@ -293,14 +294,17 @@ export function StorePage({
   }
   useEffect(() => {
     if (!syncing) return;
-    const timer = setTimeout(() => {
-      channel.current = "";
-      setSyncing(false);
-      setNotice(`Finish location on ${name}`);
-      onTimeout("address");
-    }, 12000);
+    const timer = setTimeout(
+      () => {
+        channel.current = "";
+        setSyncing(false);
+        setNotice(`Finish location on ${name}`);
+        onTimeout("address");
+      },
+      page.provider === "bigbasket" ? 22000 : 15000,
+    );
     return () => clearTimeout(timer);
-  }, [syncing, name]);
+  }, [syncing, name, page.provider]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [retry, setRetry] = useState(false);
   function finish(pinNotShown = false) {
@@ -370,7 +374,12 @@ export function StorePage({
               const state = nativeEvent.data.slice(prefix.length);
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
-                  logLocationTrace(page.provider, state.slice(6), pin);
+                  logLocationTrace(
+                    page.provider,
+                    state.slice(6),
+                    pin,
+                    [locality, displayArea?.label, displayArea?.unit].join(" "),
+                  );
                 return;
               }
               channel.current = "";
@@ -989,6 +998,9 @@ export function Results({
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
+  const skipped = providers.filter(
+    (provider) => !connected.includes(provider) && !results[provider],
+  ).length;
   const issues = providers.flatMap((provider) => {
     const result = results[provider];
     if (typeof result !== "object" || !("url" in result)) return [];
@@ -1014,11 +1026,13 @@ export function Results({
       <Text accessibilityRole="header" style={s.title}>
         Your stores
       </Text>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={s.chips}
-      >
+      {skipped > 0 && (
+        <Text style={s.note}>
+          {skipped} {skipped === 1 ? "store needs" : "stores need"} setup. Tap a
+          highlighted store to fix it.
+        </Text>
+      )}
+      <View style={s.chips}>
         {providers.map((provider) => {
           const name = STORES[provider].name;
           const on = connected.includes(provider);
@@ -1027,6 +1041,8 @@ export function Results({
           const access =
             states[provider] ??
             (on ? "connected" : initialConnection(provider));
+          const retrySetup = !on && !issue && access === "retry";
+          const address = issue?.address || access === "address" || retrySetup;
           const state =
             result === "loading"
               ? STATUS_TEXT.loading
@@ -1034,7 +1050,9 @@ export function Results({
                 ? `${result.items.length} found`
                 : on && result?.status === "no_results"
                   ? "No matches"
-                  : connectionLabel(provider, access);
+                  : retrySetup
+                    ? `${name}: Couldn’t verify prices. Retry`
+                    : connectionLabel(provider, access);
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -1044,33 +1062,38 @@ export function Results({
               <Text
                 style={[
                   s.chipText,
-                  issue && s.warn,
+                  (issue || !on) && s.warn,
                   typeof result === "object" &&
                     result.status === "found" &&
                     s.bestText,
                 ]}
               >
-                {state}
+                {retrySetup
+                  ? `${name} · Prices unverified`
+                  : !on && access === "address"
+                    ? `${name} · Set location`
+                    : state}
               </Text>
-              {issue && <Icon name="arrow" size={16} color={c.warning} />}
+              {(issue || !on) && (
+                <Icon name="arrow" size={16} color={c.warning} />
+              )}
             </>
           );
           return issue || !on ? (
             <Button
               key={provider}
               accessibilityLabel={
-                issue?.address ?? (access === "retry" ? `Retry ${name}` : state)
+                issue?.address ??
+                (access === "retry" && !retrySetup ? `Retry ${name}` : state)
               }
               style={[s.chip, s.issue]}
               onPress={() =>
                 fix(
                   provider,
                   issue?.url ??
-                    (access === "address"
-                      ? ADDRESS_PAGES[provider]
-                      : undefined) ??
+                    (address ? ADDRESS_PAGES[provider] : undefined) ??
                     STORES[provider].start,
-                  issue?.address || access === "address" ? "address" : "fix",
+                  address ? "address" : "fix",
                 )
               }
             >
@@ -1087,7 +1110,7 @@ export function Results({
             </View>
           );
         })}
-      </ScrollView>
+      </View>
       {issues.map(({ provider, hint, diagnostic }) => (
         <View key={provider} style={s.detail}>
           <Text style={[s.note, s.warn]}>
@@ -1200,7 +1223,7 @@ const s = StyleSheet.create({
   },
   name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
   results: { marginTop: 24, gap: 12 },
-  chips: { gap: 8 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chip: {
     minHeight: design.target,
     flexDirection: "row",
@@ -1212,7 +1235,7 @@ const s = StyleSheet.create({
     backgroundColor: c.surface,
   },
   issue: { backgroundColor: scheme === "light" ? "#FCE8E6" : "#382925" },
-  chipText: { fontSize: 14, fontWeight: "600", color: c.muted },
+  chipText: { fontSize: 14, fontWeight: "600", color: c.muted, flexShrink: 1 },
   comparison: {
     marginTop: 6,
     padding: 8,

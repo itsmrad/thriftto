@@ -570,6 +570,58 @@ test("JioMart cart history finishes keep a single committed job; a real navigati
   act(() => renderer.unmount());
 });
 
+test("search shows recovery even if no store finished setup", () => {
+  const { renderer, find } = renderScreen(
+    "App",
+    {},
+    {
+      "./Stores": {
+        useConnected: () => ({
+          connected: [],
+          states: { bigbasket: "address" },
+        }),
+        HiddenPages: "jobs",
+        Results: "results",
+      },
+    },
+  );
+  act(() => find("home").props.search("milk"));
+  assert.equal(find("results").props.states.bigbasket, "address");
+  assert.equal(find("jobs").props.jobs.length, 0);
+  act(() => renderer.unmount());
+});
+
+test("the results strip explains skipped stores and opens recovery in one tap", () => {
+  const fix = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      connected: ["blinkit"],
+      states: { bigbasket: "address", "amazon-now": "retry" },
+      results: { blinkit: { status: "no_results" } },
+      fix,
+      hasProducts: false,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  assert.equal(
+    renderer.root.findAll((node) => String(node.type) === "store").length,
+    7,
+  );
+  press("Set your delivery address on BigBasket");
+  press("Amazon Now: Couldn’t verify prices. Retry");
+  assert.deepEqual(
+    fix.mock.calls.map((call) => [...call.arguments]),
+    [
+      ["bigbasket", "https://www.bigbasket.com/", "address"],
+      ["amazon-now", "https://www.amazon.in/tez/browse/home", "address"],
+    ],
+  );
+  act(() => renderer.unmount());
+});
+
 test("an address-gated chip opens the store chooser directly", () => {
   const fix = test.mock.fn();
   const connected = ["amazon-now", "flipkart-minutes"];

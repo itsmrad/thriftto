@@ -725,6 +725,21 @@ test("BigBasket's location hint is not a gate while product cards are on the pag
   assert.deepEqual(empty.candidates, []);
 });
 
+test("BigBasket waits for delivery evidence before settling priced cards", async () => {
+  const card = bigbasketCard("40175764", "milk", "Amul Gold Milk", "₹83");
+  const run = runBundle(
+    bigbasketPage(card.replace("10 mins", "")),
+    "https://www.bigbasket.com/ps/?q=milk",
+    3500,
+  );
+  setTimeout(() => {
+    run.document.body.innerHTML = bigbasketPage(card);
+  }, 1600);
+  const review = acceptCapture(await run.posted, "bigbasket", now);
+  assert.ok(!("error" in review));
+  assert.equal(review.items[0]?.priceInr, "83");
+});
+
 test("BigBasket keeps reading past its location hint until cards render", async () => {
   const run = runBundle(
     bigbasketPage(""),
