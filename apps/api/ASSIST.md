@@ -21,13 +21,20 @@ explicit tap, with consent requested before first use in the session.
 The client and API reject incompatible descriptions before matching, and
 users review both titles and packs before combining prices.
 
+For auto-adjust, send `task: "savings"` with `single` (cheapest complete
+`{provider, totalPaise}` or `null`) and `split` (one to three orders with
+`provider`, up to three product names in `items`, `more` for remaining lines,
+`itemsPaise`, `feesPaise`, and `freeDelivery`). Product names stay out of
+the model prompt. The server renders the assignments and calculates the
+difference against the single-store estimate, not the current cart.
+
 ## Limits
 
 - 20 requests/IP/minute, 10 seconds per model call, no retries, at most
   300 output tokens for lists and 96 otherwise. Requests are limited to a
-  400-character query, two short product descriptions, or numeric plan fields.
+  400-character query, two short product descriptions, or a bounded plan.
 - `THRIFTTO_AI_DAILY_REQUESTS`: 200 model calls by default, resets at UTC midnight.
-- `THRIFTTO_AI_BUDGET_USD`: lifetime maximum $10; may be lowered. At 90%,
+- `THRIFTTO_AI_BUDGET_USD`: lifetime maximum $9.99; may be lowered. At 90%,
   only basket parsing can use the remaining budget. Unfunded requests return
   503 `assistant budget reached`.
 - Keep `THRIFTTO_DATA_DIR` (default `apps/api/data`) persistent and shared by

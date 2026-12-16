@@ -3,13 +3,43 @@ import {
   match,
   type Request,
   request,
+  type SplitRequest,
 } from "@thriftto/comparison/assist";
 import type { ReviewItem } from "./capture.ts";
 import { groupByPack } from "./search.ts";
-import type { ProductPacks } from "./shopping.ts";
+import type { autoAdjust, ProductPacks } from "./shopping.ts";
 import { allowedTransport, pricesEndpoint } from "./transport.ts";
 
 export type Ask = (input: Request, signal: AbortSignal) => Promise<unknown>;
+export function splitRequest(
+  plan: ReturnType<typeof autoAdjust> | undefined,
+): SplitRequest | undefined {
+  if (!plan?.split) return;
+  const { orders, assignments } = plan.split;
+  const split: SplitRequest["split"] = [];
+  for (const { provider, itemsPaise, feesPaise, freeAtPaise } of orders) {
+    if (feesPaise === null) return;
+    const labels = assignments
+      .filter(({ offer }) => offer.provider === provider)
+      .map(({ item }) =>
+        item.quantity > 1 ? `${item.quantity} × ${item.label}` : item.label,
+      );
+    split.push({
+      provider,
+      items: labels.slice(0, 3),
+      more: Math.max(0, labels.length - 3),
+      itemsPaise,
+      feesPaise,
+      freeDelivery: freeAtPaise !== null && itemsPaise >= freeAtPaise,
+    });
+  }
+  const input = {
+    task: "savings" as const,
+    single: plan.single ?? null,
+    split,
+  };
+  return request.safeParse(input).success ? input : undefined;
+}
 export function withConsent(send: Ask, confirm: () => Promise<boolean>): Ask {
   let allowed = false;
   return async (input, signal) => {

@@ -9,6 +9,7 @@ import {
   parseList,
   resolveLine,
   selection,
+  unresolvedQuery,
 } from "./list";
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
@@ -69,8 +70,14 @@ export function Assistant({
   );
   const now = useQuoteTime();
   const { stores, plan } = compareList(lines, connected, now, pin);
-  const valid = selection(lines, cart, pin, now);
-  const ready = lines.length > 0 && lines.every((line) => line.chosen);
+  const current = latestLines(lines);
+  const matched = current.filter((line) => line.chosen);
+  const valid = selection(matched, cart, pin, now);
+  const ready = matched.length > 0;
+  const addLabel =
+    matched.length === lines.length
+      ? "Add chosen items to cart"
+      : `Add ${matched.length} of ${lines.length} lines to cart`;
   const searchPin = !busy && !searching && connected.length ? pin : undefined;
   const title = ask ? "Ask thriftto" : "Paste a list";
   function edit(text: string) {
@@ -98,14 +105,12 @@ export function Assistant({
     ]);
   }
   async function clarify(index: number, line: Line) {
-    if (!ask) return;
+    const query = unresolvedQuery(line);
+    if (!ask || !query) return;
     setBusy("Reading your request…");
     const controller = new AbortController();
     pending.current = controller;
-    const answer = await ask(
-      { task: "basket", query: line.source },
-      controller.signal,
-    );
+    const answer = await ask({ task: "basket", query }, controller.signal);
     if (controller.signal.aborted) return;
     const resolved = resolveLine(line, answer);
     if (!resolved[0]?.intent || lines.length + resolved.length > 21)
@@ -125,7 +130,9 @@ export function Assistant({
       parallel: PRODUCTION_PARALLEL,
       pin: searchPin,
       query,
-      connected,
+      connected: line.store
+        ? connected.filter((p) => p === line.store)
+        : connected,
       mount: setJobs,
       update: () => {},
       done: (items) => {
@@ -133,6 +140,7 @@ export function Assistant({
         replace(index, {
           id: line.id,
           source: line.source,
+          ...(line.store ? { store: line.store } : {}),
           ...(line.intent ? { intent: line.intent } : {}),
           items: items.filter(score).sort((a, b) => score(b) - score(a)),
         });
@@ -174,6 +182,7 @@ export function Assistant({
         >
           <Text style={s.note}>
             Paste a list or type groceries separated by commas or new lines.
+            Items use auto-adjust unless you name a store, like “milk on Zepto”.
             Keep personal details out.
             {ask ? " Only lines you ask AI to read are sent for parsing." : ""}
           </Text>
@@ -234,8 +243,11 @@ export function Assistant({
               {busy || message}
             </Text>
           )}
-          {latestLines(lines).map((line, index) => {
-            const { intent, items, chosen, source } = line;
+          {current.map((line, index) => {
+            const { intent, items, chosen, source, store } = line;
+            const targets = store
+              ? connected.filter((p) => p === store)
+              : connected;
             const query = intent
               ? `${intent.query} ${intent.packHint ?? ""}`.trim()
               : source;
@@ -243,11 +255,18 @@ export function Assistant({
             return (
               <View style={s.card} key={line.id}>
                 <Text style={s.title}>{name}</Text>
+                {intent && (
+                  <Text style={s.note}>
+                    {store
+                      ? `${targets.length ? "Pinned to" : "Connect"} ${STORES[store].name}`
+                      : "Auto-adjust"}
+                  </Text>
+                )}
                 {intent && confirming === line.id && searchPin ? (
                   <>
                     <PinConfirmation
                       pin={searchPin}
-                      connected={connected}
+                      connected={targets}
                       action={`Search for ${query}`}
                       onConfirm={() => search(index, line, query)}
                     />
@@ -261,7 +280,7 @@ export function Assistant({
                 ) : intent ? (
                   <Button
                     style={s.chip}
-                    disabled={!searchPin}
+                    disabled={!searchPin || !targets.length}
                     accessibilityLabel={`Search stores for ${name}`}
                     onPress={() => {
                       Keyboard.dismiss();
@@ -271,10 +290,12 @@ export function Assistant({
                     <Text style={s.link}>
                       {searching
                         ? "Wait for current search"
-                        : `Search ${connected.length} stores`}
+                        : store
+                          ? `Search ${STORES[store].name}`
+                          : `Search ${connected.length} stores`}
                     </Text>
                   </Button>
-                ) : ask ? (
+                ) : ask && unresolvedQuery(line) ? (
                   <Button
                     disabled={!!busy}
                     accessibilityLabel={`Ask thriftto to read ${source}`}
@@ -294,7 +315,9 @@ export function Assistant({
                   </Text>
                 )}
                 {items
-                  ?.filter((i) => i.available)
+                  ?.filter(
+                    (i) => i.available && (!store || i.provider === store),
+                  )
                   .map((item) => {
                     const label = `${item.label}${item.variant && item.variant !== item.label ? ` · ${item.variant}` : ""} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each`;
                     return (
@@ -362,13 +385,13 @@ export function Assistant({
               )}
               <Button
                 disabled={!!busy || !ready || !valid}
-                accessibilityLabel="Add chosen items to cart"
+                accessibilityLabel={addLabel}
                 style={s.primary}
                 onPress={() => {
-                  if (add(lines)) close();
+                  if (add(matched)) close();
                 }}
               >
-                <Text style={s.dark}>Add chosen items to cart</Text>
+                <Text style={s.dark}>{addLabel}</Text>
               </Button>
             </>
           )}

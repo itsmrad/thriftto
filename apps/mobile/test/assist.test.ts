@@ -8,6 +8,7 @@ import {
   parseList,
   resolveLine,
   selection,
+  unresolvedQuery,
 } from "../list.ts";
 import { productsByName } from "../shopping.ts";
 
@@ -29,6 +30,50 @@ const milk: ReviewItem = {
   pin: "560001",
 };
 const connected = ["blinkit", "zepto"] as const;
+
+test("list defaults to auto; only an explicitly named store locks the selection", () => {
+  function pick(source: string) {
+    return selection(
+      parseList(source).map((line) => ({
+        ...line,
+        chosen: milk,
+        items: [milk],
+      })),
+      [],
+      milk.pin,
+      now,
+    );
+  }
+  assert.equal(pick("milk")?.[0]?.pinned, undefined);
+  assert.equal(pick("milk on Blinkit")?.[0]?.pinned, true);
+  assert.equal(pick("milk from Zepto"), undefined);
+  assert.equal(pick("milk not Blinkit"), undefined);
+  assert.equal(pick("milk, Blinkit: milk")?.[0]?.quantity, 2);
+  assert.equal(pick("milk, Blinkit: milk")?.[0]?.pinned, true);
+  assert.deepEqual(
+    parseList("Zepto se doodh, bread, eggs via Flipkart Minutes").map(
+      (line) => [line.intent?.query, line.store],
+    ),
+    [
+      ["milk", "zepto"],
+      ["bread", undefined],
+      ["eggs", "flipkart-minutes"],
+    ],
+  );
+  const line = parseList("milk for two days from Zepto")[0];
+  assert.ok(line && !line.intent);
+  assert.equal(unresolvedQuery(line), "milk for two days");
+  assert.equal(
+    resolveLine(line, { intents: [parseLine("milk")] })[0]?.store,
+    "zepto",
+  );
+  assert.equal(
+    resolveLine(line, {
+      intents: [{ ...parseLine("milk"), store: "blinkit" }],
+    })[0]?.intent,
+    undefined,
+  );
+});
 
 test("consent is required for every kind of payload and remembered only after acceptance", async () => {
   const sent: string[] = [];

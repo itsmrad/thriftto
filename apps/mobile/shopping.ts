@@ -319,7 +319,11 @@ export function autoAdjust(
       : undefined;
   const split =
     best?.totalPaise != null
-      ? { orders: best.orders, totalPaise: best.totalPaise }
+      ? {
+          orders: best.orders,
+          totalPaise: best.totalPaise,
+          assignments: best.assignments,
+        }
       : undefined;
   return {
     single: singleOrder,
