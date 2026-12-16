@@ -50,6 +50,10 @@ function mock(t: test.TestContext, status: number, json: unknown) {
 test("live mode only turns on for a credential-free /v2/prices URL", () => {
   assert.equal(pricesEndpoint({}), undefined);
   assert.equal(
+    pricesEndpoint({ EXPO_PUBLIC_PRICES_ENDPOINT: new URL(endpoint).origin }),
+    endpoint,
+  );
+  assert.equal(
     pricesEndpoint({ EXPO_PUBLIC_PRICES_ENDPOINT: endpoint }),
     endpoint,
   );

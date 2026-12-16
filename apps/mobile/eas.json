@@ -1,0 +1,15 @@
+{
+  "cli": { "appVersionSource": "local" },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "node": "24.24.0",
+      "corepack": true,
+      "android": { "buildType": "apk" },
+      "env": {
+        "EXPO_PUBLIC_PRICES_ENDPOINT": "http://100.69.234.6:8084",
+        "EXPO_PUBLIC_INGEST_ENDPOINT": "http://100.69.234.6:8084/v2/observations"
+      }
+    }
+  }
+}

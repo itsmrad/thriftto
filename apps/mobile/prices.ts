@@ -19,6 +19,7 @@ export function pricesEndpoint(env?: { EXPO_PUBLIC_PRICES_ENDPOINT?: string }) {
     const url = new URL(raw);
     if (url.username || url.password) return undefined;
     if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+    if (raw === url.origin) return `${raw}/v2/prices`;
     return url.pathname.endsWith("/v2/prices") ? raw : undefined;
   } catch {
     return undefined;

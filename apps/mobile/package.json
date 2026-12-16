@@ -6,6 +6,7 @@
   "main": "index.ts",
   "scripts": {
     "bundle:capture": "node scripts/bundle-capture.mjs",
+    "eas-build-post-install": "corepack pnpm run predev",
     "predev": "corepack pnpm --filter @thriftto/capture... --fail-if-no-match run build && node scripts/bundle-capture.mjs",
     "prebuild": "node scripts/bundle-capture.mjs",
     "pretest": "node scripts/bundle-capture.mjs",

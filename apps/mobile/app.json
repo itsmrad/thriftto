@@ -4,9 +4,11 @@
     "slug": "thriftto",
     "platforms": ["ios", "android"],
     "android": {
+      "package": "com.itsmrad.thriftto",
       "blockedPermissions": ["android.permission.ACCESS_FINE_LOCATION"]
     },
     "plugins": [
+      "./plugins/withPilotNetwork.ts",
       [
         "expo-location",
         {
@@ -20,6 +22,12 @@
       ]
     ],
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#101413"
+    "backgroundColor": "#101413",
+    "extra": {
+      "eas": {
+        "projectId": "5afffb9d-02bb-477e-841e-d062212cc66d"
+      }
+    },
+    "owner": "itsmrad"
   }
 }
