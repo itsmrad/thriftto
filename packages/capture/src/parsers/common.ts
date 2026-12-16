@@ -1048,6 +1048,10 @@ export function capturePath(href: string): boolean {
   const url = new URL(href);
   const provider = hostProvider(url);
   if (!provider || url.hash) return false;
+  if (provider === "amazon-now" && url.pathname === "/tez/browse")
+    return /^https:\/\/www\.amazon\.in\/tez\/browse\?qcbrand=[A-Za-z0-9_-]{1,48}$/.test(
+      href,
+    );
   const [path, query] = SEARCH_ROUTES[provider];
   if (url.pathname.replace(/\/$/, "") !== path)
     return !!productIdFromUrl(provider, href);

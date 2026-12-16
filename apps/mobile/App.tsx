@@ -18,12 +18,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { CartSheet, useCart } from "./Cart";
-import {
-  AUTOMATIC_STORES,
-  type Provider,
-  type ReviewItem,
-  STORES,
-} from "./capture";
+import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import { needsReview, reconcileStore } from "./cart";
 import { selection } from "./list";
 import { detectPin, indianPin, pinArea } from "./location";
@@ -552,7 +547,7 @@ function Compare() {
               }}
             />
             <Button
-              accessibilityLabel={`Connect your stores. ${connected.length} of ${AUTOMATIC_STORES.length} connected`}
+              accessibilityLabel={`Connect your stores. ${connected.length} of ${PROVIDERS.length} connected`}
               onPress={() => {
                 Keyboard.dismiss();
                 setStoresOpen(true);
@@ -561,7 +556,7 @@ function Compare() {
             >
               <Text style={s.pinLabel}>
                 {connected.length
-                  ? `${connected.length} of ${AUTOMATIC_STORES.length} stores connected`
+                  ? `${connected.length} of ${PROVIDERS.length} stores connected`
                   : "Connect your stores"}
               </Text>
               <Icon name="arrow" color={c.ink} size={20} />

@@ -1,10 +1,10 @@
 import {
-  AUTOMATIC_STORES,
   acceptCapture,
   PROVIDERS,
   type Provider,
   pageProvider,
   type ReviewItem,
+  STORES,
   toJsonl,
   type UploadResult,
   unsentObservations,
@@ -44,9 +44,9 @@ export const SEARCH_PAGES: Record<
     verified: false,
   },
   "amazon-now": {
-    url: (q) => `https://www.amazon.in/s?k=${q}&i=nowstore`,
+    url: () => STORES["amazon-now"].start,
     source:
-      "Legacy Amazon Fresh route, not used for connected search. Amazon Now has no verified query link.",
+      "Amazon Now storefront uses a visible in-page product search rather than a query URL.",
     verified: false,
   },
   "flipkart-minutes": {
@@ -75,11 +75,18 @@ export function searchUrl(provider: Provider, query: string) {
   return SEARCH_PAGES[provider].url(encodeURIComponent(query.trim()));
 }
 
+export function searchTarget(provider: Provider, query: string) {
+  const url = searchUrl(provider, query);
+  return provider === "amazon-now"
+    ? { url, storefrontQuery: query.trim() }
+    : { url };
+}
+
 export function parseConnected(raw: string | null): Provider[] {
   try {
     const value: unknown = JSON.parse(raw ?? "[]");
     return Array.isArray(value)
-      ? AUTOMATIC_STORES.filter((provider) => value.includes(provider))
+      ? PROVIDERS.filter((provider) => value.includes(provider))
       : [];
   } catch {
     return [];
@@ -88,7 +95,13 @@ export function parseConnected(raw: string | null): Provider[] {
 
 /** A page a hidden WebView loads once: a store search, or one item's add-to-cart. */
 export type Job =
-  | { id: string; kind: "search"; provider: Provider; url: string }
+  | {
+      id: string;
+      kind: "search";
+      provider: Provider;
+      url: string;
+      storefrontQuery?: string;
+    }
   | {
       id: string;
       kind: "cart";
@@ -127,7 +140,7 @@ function diagnosticPath(provider: Provider, href: string) {
   if (!url || !searchNavigation(provider, href)) return "route unavailable";
   const path = url.pathname;
   const safe =
-    /^\/(?:s|ps|products|search|instamart\/search|login|signin|sign-in|account\/login|ap\/signin|captcha|challenge)?\/?$/i.test(
+    /^\/(?:s|ps|products|search|tez\/browse|instamart\/search|login|signin|sign-in|account\/login|ap\/signin|captcha|challenge)?\/?$/i.test(
       path,
     );
   return (
@@ -311,7 +324,7 @@ export function startSearch(options: {
       id: provider,
       kind: "search",
       provider,
-      url: searchUrl(provider, options.query),
+      ...searchTarget(provider, options.query),
     }),
   );
   const now = options.now ?? (() => new Date());

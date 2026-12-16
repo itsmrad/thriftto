@@ -27,7 +27,7 @@ import {
   minutesLocationGate,
   visibleDecision,
 } from "./bridge";
-import { AUTOMATIC_STORES, PROVIDERS, type Provider, STORES } from "./capture";
+import { PROVIDERS, type Provider, STORES } from "./capture";
 import { captureScript, cartScript } from "./capture.bundle";
 
 import {
@@ -95,7 +95,7 @@ export function useConnected() {
       .catch(() => setConnected([]));
   }, []);
   function save(next: Provider[]) {
-    const list = AUTOMATIC_STORES.filter((provider) => next.includes(provider));
+    const list = PROVIDERS.filter((provider) => next.includes(provider));
     setConnected(list);
     void AsyncStorage.setItem(CONNECTED_KEY, JSON.stringify(list)).catch(
       () => undefined,
@@ -247,11 +247,7 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     });
   }
   useEffect(() => () => channel.invalidate(), [channel]);
-  if (
-    !canInspect(job.url) ||
-    (job.kind === "search" && !AUTOMATIC_STORES.includes(job.provider))
-  )
-    return null;
+  if (!canInspect(job.url)) return null;
   return createElement(Web, {
     ...shared,
     ref: web,
@@ -289,7 +285,7 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
       const code =
         job.kind === "cart"
           ? `window.__thrifttoCart=${JSON.stringify(job)};${cartScript}`
-          : `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
+          : `window.__thrifttoSettle=${SETTLE_MS};window.__thrifttoQuery=${JSON.stringify(job.storefrontQuery)};${captureScript}`;
       web.current?.injectJavaScript(channel.script(code));
     },
     onMessage: ({ nativeEvent }) => {
@@ -384,32 +380,24 @@ export function ConnectStores({
           typeof result === "object" && (attention || debug)
             ? result.diagnostic
             : undefined;
-        const state =
-          provider === "amazon-now"
-            ? "Search manually on Amazon Now. Automatic comparison is unavailable."
-            : attention
-              ? attention.status === "attention" &&
-                attention.reason === "location" &&
-                provider === "flipkart-minutes"
-                ? "Open Flipkart Minutes and choose your delivery location once"
-                : STATUS_TEXT.attention
-              : on
-                ? "Connected"
-                : "Not connected";
+        const state = attention
+          ? attention.status === "attention" &&
+            attention.reason === "location" &&
+            provider === "flipkart-minutes"
+            ? "Open Flipkart Minutes and choose your delivery location once"
+            : STATUS_TEXT.attention
+          : on
+            ? "Connected"
+            : "Not connected";
         return (
           <View key={provider} style={s.row}>
             <Button
-              accessibilityLabel={`${name}, ${state}. ${diagnostic ?? ""} ${on || provider === "amazon-now" ? "Open store" : "Connect"}`}
+              accessibilityLabel={`${name}, ${state}. ${diagnostic ?? ""} ${on ? "Open store" : "Connect"}`}
               onPress={() =>
                 open({
                   provider,
                   uri: attention ? attention.url : STORES[provider].start,
-                  mode:
-                    provider === "amazon-now"
-                      ? "buy"
-                      : attention
-                        ? "fix"
-                        : "connect",
+                  mode: attention ? "fix" : "connect",
                 })
               }
               style={s.rowMain}
@@ -513,10 +501,7 @@ export function Results({
           const on = connected.includes(provider);
           const result = on ? results[provider] : undefined;
           const issue = issues.find((entry) => entry.provider === provider);
-          const state =
-            provider === "amazon-now"
-              ? "Manual search only"
-              : chipState(on, result);
+          const state = chipState(on, result);
           const content = (
             <>
               <StoreMark small provider={provider} />

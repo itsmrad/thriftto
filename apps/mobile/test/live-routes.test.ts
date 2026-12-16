@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
 import { bridge, canInspect, minutesLocationGate } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
-import { AUTOMATIC_STORES, STORES } from "../capture.ts";
+import { amazonNowEntry, STORES } from "../capture.ts";
 import { parseConnected, searchUrl, settleSearch } from "../search.ts";
 
 const original = searchUrl("instamart", "milk");
@@ -136,12 +136,25 @@ test("Flipkart preview is a location gate, never an inspection target", () => {
   assert.equal(result.url, url);
 });
 
-test("Amazon Now is a manual storefront, not an automatic Fresh connection", () => {
+test("Amazon Now uses the verified storefront and restricts configurable entries", () => {
   assert.equal(
     STORES["amazon-now"].start,
     "https://www.amazon.in/tez/browse?qcbrand=qqfsWw9RkO",
   );
-  assert.equal(canInspect(STORES["amazon-now"].start), false);
-  assert.ok(!AUTOMATIC_STORES.includes("amazon-now"));
-  assert.deepEqual(parseConnected('["amazon-now","jiomart"]'), ["jiomart"]);
+  assert.equal(canInspect(STORES["amazon-now"].start), true);
+  assert.deepEqual(parseConnected('["amazon-now","jiomart"]'), [
+    "amazon-now",
+    "jiomart",
+  ]);
+  const allowed = "https://www.amazon.in/tez/browse?qcbrand=Example";
+  assert.equal(amazonNowEntry(allowed), allowed);
+  for (const bad of [
+    `${allowed}&other=x`,
+    allowed.replace("www.amazon.in", "example.com"),
+    allowed.replace("browse", "address"),
+    `${allowed}#payment`,
+  ]) {
+    assert.equal(canInspect(bad), false);
+    assert.equal(amazonNowEntry(bad), STORES["amazon-now"].start);
+  }
 });

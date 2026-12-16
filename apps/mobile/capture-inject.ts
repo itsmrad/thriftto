@@ -1,4 +1,5 @@
 import type { PageRead } from "@thriftto/capture";
+import { needsNowLocation, nowSearch } from "./amazon-search";
 import { searchDestinations } from "./bridge";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
@@ -7,6 +8,7 @@ import { readerFor } from "./store-parser";
 type CaptureWindow = Window & {
   ReactNativeWebView?: { postMessage: (message: string) => void };
   __thrifttoSettle?: unknown;
+  __thrifttoQuery?: unknown;
 };
 
 const view = window as CaptureWindow;
@@ -16,6 +18,11 @@ const started = Date.now();
 const href = location.href;
 const initialDocument = document;
 const destinations = searchDestinations(href);
+const nowStore = new URL(href).pathname === "/tez/browse";
+const submit =
+  nowStore && typeof view.__thrifttoQuery === "string" && wait
+    ? nowSearch(view.__thrifttoQuery)
+    : undefined;
 
 function current() {
   return destinations.includes(location.href) && document === initialDocument;
@@ -24,6 +31,29 @@ function current() {
 function poll() {
   if (!current()) return;
   const url = new URL(href);
+  if (nowStore) {
+    const elapsed = Date.now() - started;
+    const gate = needsNowLocation() ? "location" : pageState(0);
+    if (gate !== "ok" || !submit || elapsed >= wait) {
+      view.ReactNativeWebView?.postMessage(
+        JSON.stringify({
+          type: "thriftto-capture",
+          page: gate,
+          candidates: [],
+          diagnostic: {
+            cards: 0,
+            reason: gate === "ok" ? "notProduct" : "none",
+          },
+        }),
+      );
+      return;
+    }
+    if (elapsed < 1000 || !submit()) {
+      setTimeout(poll, 250);
+      return;
+    }
+    if (!current() || needsNowLocation()) return;
+  }
   const read = readerFor(url);
   if (!read) return;
   let report: PageRead | undefined;

@@ -11,9 +11,16 @@ export const PROVIDERS = [
 ] as const;
 
 export type Provider = (typeof PROVIDERS)[number];
-export const AUTOMATIC_STORES: readonly Provider[] = PROVIDERS.filter(
-  (provider) => provider !== "amazon-now",
-);
+export const AMAZON_NOW_ENTRY =
+  "https://www.amazon.in/tez/browse?qcbrand=qqfsWw9RkO";
+export function amazonNowEntry(override?: string) {
+  return override &&
+    /^https:\/\/www\.amazon\.in\/tez\/browse\?qcbrand=[a-zA-Z0-9_-]{1,48}$/.test(
+      override,
+    )
+    ? override
+    : AMAZON_NOW_ENTRY;
+}
 
 export const STORES: Record<
   Provider,
@@ -41,7 +48,11 @@ export const STORES: Record<
   },
   "amazon-now": {
     name: "Amazon Now",
-    start: "https://www.amazon.in/tez/browse?qcbrand=qqfsWw9RkO",
+    start: amazonNowEntry(
+      typeof process === "undefined"
+        ? undefined
+        : process.env.EXPO_PUBLIC_AMAZON_NOW_URL,
+    ),
     host: "www.amazon.in",
   },
   "flipkart-minutes": {
