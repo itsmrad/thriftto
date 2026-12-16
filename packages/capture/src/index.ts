@@ -31,6 +31,7 @@ export {
   paiseToInr,
   parseInr,
   productIdFromUrl,
+  productName,
   provisionalSku,
   QUICK_SERVICE_PROVIDERS,
   type QuickServiceProvider,

@@ -29,6 +29,7 @@ import {
   minutesAddressSwitch,
   minutesLocationGate,
   openStoreControl,
+  searchDestinations,
   signInRedirect,
   visibleDecision,
 } from "./bridge";
@@ -37,6 +38,7 @@ import {
   captureScript,
   cartDebugScript,
   cartScript,
+  listingScript,
   locationDebugScript,
   locationScript,
 } from "./capture.bundle";
@@ -748,6 +750,10 @@ function JobPage({
   return createElement(Web, {
     ...shared,
     ref: web,
+    ...(job.kind === "search" &&
+      ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider) && {
+        injectedJavaScriptBeforeContentLoaded: `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();true;`,
+      }),
     ...(atDocumentEnd && {
       injectedJavaScript: atDocumentEnd,
       sharedCookiesEnabled: false,

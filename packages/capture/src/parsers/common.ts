@@ -47,6 +47,8 @@ export type Candidate = {
   productId: string;
   confidence: Confidence;
   searchOnly?: true;
+  brand?: string;
+  etaMinutes?: number;
   /** Required for the four quick-service providers. Omit otherwise. */
   quickService?: boolean;
   /** Image as rendered on the page. UI only. */
@@ -997,6 +999,7 @@ export function readStore(
   const listing = pageId
     ? []
     : domListing(provider, doc, url, stats, undefined, inspectCard);
+  const rendered = new Map(listing.map((row) => [row.productId, row]));
   const embeddedRows = embedded(doc, url);
   const take = (offers: readonly ParsedOffer[], confidence: Confidence) => {
     for (const offer of offers) {
@@ -1006,6 +1009,21 @@ export function readStore(
         candidates.length >= MAX_ROWS
       )
         continue;
+      const card = rendered.get(offer.productId);
+      if (
+        confidence !== "dom" &&
+        card?.priceInr &&
+        offer.priceInr &&
+        Number(card.priceInr) !== Number(offer.priceInr)
+      ) {
+        seen.add(offer.productId);
+        flags.push({
+          code: "priceAmbiguous",
+          detail: "Embedded and rendered price differ",
+          productUrl: card.productUrl,
+        });
+        continue;
+      }
       const result = finishOffer(
         provider,
         offer,
@@ -1040,9 +1058,7 @@ export function readStore(
     }
   } else if (!pageId) {
     for (const item of candidates) {
-      const photo = listing.find(
-        (offer) => offer.productId === item.productId,
-      )?.imageUrl;
+      const photo = rendered.get(item.productId)?.imageUrl;
       if (photo && !item.imageUrl) item.imageUrl = photo;
     }
     take(listing, "dom");
@@ -1128,7 +1144,7 @@ function* blinkitItems(doc: Document) {
   }
 }
 
-function productName(value: unknown) {
+export function productName(value: unknown) {
   const name = textField(value);
   if (
     name &&
