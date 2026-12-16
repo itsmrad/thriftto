@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
-import { locationScript } from "../capture.bundle.ts";
+import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { restoreArea } from "../location.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
@@ -26,6 +26,14 @@ function run(provider: Provider, mode = "match") {
   const chip = document.querySelector("div");
   assert.ok(chip);
   const actions: string[] = [];
+  if (mode === "deliver")
+    chip.outerHTML = `<header>Deliver to … ${area.pin}</header>`;
+  if (mode === "debug")
+    chip.insertAdjacentHTML(
+      "beforeend",
+      `<span aria-label="Location Confidential 42 ${area.pin}"></span>`,
+    );
+  if (mode === "unknown") chip.remove();
   const row = saved
     ? `<div data-testid="saved-address">${area.pin}</div>`
     : `<div role="option">${area.locality}, ${area.pin}</div>`;
@@ -75,18 +83,51 @@ function run(provider: Provider, mode = "match") {
   const window = {
     ReactNativeWebView: { postMessage: (text: string) => actions.push(text) },
   };
-  runInNewContext(locationScript, {
+  runInNewContext(mode === "debug" ? locationDebugScript : locationScript, {
     window,
     top: window,
     document,
     location,
-    target: { ...area, provider, url, token: "test" },
+    target: {
+      ...area,
+      provider,
+      url,
+      token: "test",
+      check: mode === "unknown",
+    },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
     setTimeout: (fn: () => void) => fn(),
   });
   return actions;
 }
+
+test("saved-address stores recognize a visible delivery PIN without a selector", () => {
+  for (const provider of ["amazon-now", "flipkart-minutes"] as const) {
+    assert.deepEqual(run(provider, "deliver"), [
+      "thriftto-location:test:synced",
+    ]);
+    assert.deepEqual(run(provider, "unknown"), [
+      "thriftto-location:test:unknown",
+    ]);
+  }
+});
+
+test("step traces are debug-only and withhold non-UI words and non-PIN digits", () => {
+  assert.doesNotMatch(locationScript, /trace:|pickerNodes/);
+  const traces = run("blinkit", "debug").filter((line) =>
+    line.includes("trace:"),
+  );
+  assert.doesNotMatch(traces.join(""), /confidential|42|sample area/i);
+  assert.match(traces.join(""), /location … ## 400001/);
+  const data = traces.map((line) => JSON.parse(line.split("trace:")[1] ?? ""));
+  assert.deepEqual(
+    data.map((row) => row.step),
+    ["inspect", "open", "type", "suggestions", "choose", "synced"],
+  );
+  assert.equal(data.at(-1).headerMatch, true);
+  assert.equal(data.at(-2).chosen, 0);
+});
 
 for (const provider of PROVIDERS) {
   test(`${provider}: sync uses a unique visible choice and checks the header`, () => {
@@ -130,4 +171,16 @@ test("the single saved location accepts legacy PINs but not malformed defaults",
   });
   assert.deepEqual(restoreConnections(saved, null, null, "new"), {});
   assert.deepEqual(restoreConnections(saved, null, null), {});
+  const legacy = JSON.stringify({
+    blinkit: "connected",
+    scope: JSON.stringify([area.pin, area.locality]),
+  });
+  assert.deepEqual(restoreConnections(legacy, null, null, area.pin), {
+    blinkit: "connected",
+  });
+  assert.deepEqual(restoreConnections(legacy, null, null, "560001"), {});
+  assert.deepEqual(
+    restoreConnections('{"blinkit":"connected"}', null, null, area.pin),
+    { blinkit: "connected" },
+  );
 });

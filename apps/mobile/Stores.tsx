@@ -5,6 +5,7 @@ import {
   createElement,
   type Ref,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -35,10 +36,12 @@ import {
   captureScript,
   cartDebugScript,
   cartScript,
+  locationDebugScript,
   locationScript,
 } from "./capture.bundle";
 import { openCartDrawer } from "./cart";
 import type { Area } from "./location";
+import { logLocationTrace } from "./location-trace";
 
 import {
   ADDRESS_PAGES,
@@ -112,9 +115,8 @@ const shared = {
 export function useConnected(ready: boolean, area: Area | undefined) {
   const [states, setStates] = useState<Connections>();
   const [firstRun, setFirstRun] = useState(false);
-  const scope = area?.locality
-    ? JSON.stringify([area.pin, area.locality])
-    : undefined;
+  const scope = area?.pin;
+  const [unshown, setUnshown] = useState<Provider[]>([]);
   useEffect(() => {
     if (!ready || states) return;
     let active = true;
@@ -132,6 +134,16 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           legacy?.[1] ?? null,
           scope,
         );
+        const raw = current?.[1];
+        if (raw && Object.keys(saved).length) {
+          const missing = JSON.parse(raw)?.unshown;
+          if (Array.isArray(missing))
+            setUnshown(
+              PROVIDERS.filter(
+                (p) => saved[p] === "connected" && missing.includes(p),
+              ),
+            );
+        }
         setStates((previous) => ({ ...saved, ...previous }));
       })
       .catch(() => undefined);
@@ -143,9 +155,9 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     if (states)
       void AsyncStorage.setItem(
         CONNECTED_KEY,
-        JSON.stringify({ ...states, scope }),
+        JSON.stringify({ ...states, scope, unshown }),
       ).catch(() => undefined);
-  }, [states, scope]);
+  }, [states, scope, unshown]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
@@ -160,10 +172,20 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   return {
     connected,
     firstRun,
-    reset: () => setStates({}),
+    unshown,
+    reset: () => {
+      setUnshown([]);
+      setStates({});
+    },
     states: states ?? {},
     record,
-    connect: (provider: Provider) => record(provider, "connected"),
+    connect: (provider: Provider, missing = false) => {
+      setUnshown((previous) => [
+        ...previous.filter((p) => p !== provider),
+        ...(missing ? [provider] : []),
+      ]);
+      record(provider, "connected");
+    },
     disconnect: (provider: Provider) =>
       record(provider, initialConnection(provider)),
   };
@@ -191,7 +213,7 @@ export function connectionLabel(provider: Provider, state: Connection) {
 }
 
 export function StorePage({
-  skip,
+  background = false,
   synced,
   pin,
   locality,
@@ -202,17 +224,18 @@ export function StorePage({
   close,
   reduced,
 }: {
-  skip: (() => void) | undefined;
+  background?: boolean;
   synced?: () => void;
   pin?: string | undefined;
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
-  done: () => void;
+  done: (pinNotShown?: boolean) => void;
   unverified: (state: Connection, outcome: StoreResult) => void;
   close: () => void;
   reduced: boolean;
 }) {
+  const { width, height } = useWindowDimensions();
   const [uri, setUri] = useState(page.uri);
   const storefront = useRef<WebView>(null);
   const opened = useRef(false);
@@ -238,7 +261,19 @@ export function StorePage({
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
   const [syncing, setSyncing] = useState(false);
-  const [manual, setManual] = useState(false);
+  const settled = useRef(false);
+  function fallback(state: Connection) {
+    if (!background || settled.current || verification.current) return;
+    settled.current = true;
+    channel.current = "";
+    unverified(state, { status: "timed_out", url: page.uri });
+  }
+  const onTimeout = useEffectEvent(fallback);
+  useEffect(() => {
+    if (!background) return;
+    const timer = setTimeout(() => onTimeout("retry"), 30000);
+    return () => clearTimeout(timer);
+  }, [background]);
   function syncLocation(check: boolean) {
     if (!sync || !storefront.current) return;
     channel.current = randomUUID();
@@ -251,10 +286,9 @@ export function StorePage({
       check,
     };
     setSyncing(true);
-    setManual(false);
     setNotice(`Checking ${locality} on ${name}…`);
     storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||location.href!==${JSON.stringify(page.uri)})return;const target=${JSON.stringify(target)};${locationScript}\n})();true;`,
+      `(()=>{if(window!==top||location.href!==${JSON.stringify(page.uri)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
   useEffect(() => {
@@ -263,15 +297,16 @@ export function StorePage({
       channel.current = "";
       setSyncing(false);
       setNotice(`Finish location on ${name}`);
+      onTimeout("address");
     }, 12000);
     return () => clearTimeout(timer);
   }, [syncing, name]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [retry, setRetry] = useState(false);
-  function finish() {
-    if (verification.current || !loaded) return;
+  function finish(pinNotShown = false) {
+    if (verification.current || !loaded || settled.current) return;
     if (chooseAddress) return done();
-    if (sync) synced?.();
+    if (sync && !pinNotShown) synced?.();
     setRetry(false);
     setDiagnostic(undefined);
     setNotice("Checking for prices…");
@@ -283,6 +318,7 @@ export function StorePage({
       update: (provider, outcome) => {
         const state = connectionState(outcome);
         if (state !== "connected") {
+          if (background) settled.current = true;
           unverified(state, outcome);
           setDiagnostic(state === "retry" ? outcome.diagnostic : undefined);
           setRetry(state === "retry" || state === "login");
@@ -295,6 +331,7 @@ export function StorePage({
       },
       done: (items) => {
         verification.current = undefined;
+        if (settled.current) return;
         if (
           items.some(
             (item) =>
@@ -302,11 +339,148 @@ export function StorePage({
               (!pin || item.pin === pin) &&
               Number(item.priceInr) > 0,
           )
-        )
-          done();
+        ) {
+          settled.current = true;
+          done(pinNotShown);
+        } else if (background) fallback("retry");
       },
     });
   }
+  const browser = (
+    <>
+      <HiddenPages jobs={jobs} report={verification.current?.event} />
+      <View style={s.grow}>
+        {createElement(Web, {
+          ...shared,
+          ref: storefront,
+          setSupportMultipleWindows: background || signIn === "instamart",
+          source: { uri },
+          onLoadStart: () => {
+            setLoaded(false);
+            channel.current = "";
+            setSyncing(false);
+          },
+          ...(sync && {
+            onMessage: ({
+              nativeEvent,
+            }: NativeEvent<{ data: string; url: string }>) => {
+              if (!channel.current || nativeEvent.url !== page.uri) return;
+              const prefix = `thriftto-location:${channel.current}:`;
+              if (!nativeEvent.data.startsWith(prefix)) return;
+              const state = nativeEvent.data.slice(prefix.length);
+              if (state.startsWith("trace:")) {
+                if (typeof __DEV__ !== "undefined" && __DEV__)
+                  logLocationTrace(page.provider, state.slice(6), pin);
+                return;
+              }
+              channel.current = "";
+              setSyncing(false);
+              if (state === "synced" || state === "unknown")
+                finish(state === "unknown");
+              else if (background)
+                fallback(state === "login" ? "login" : "address");
+              else
+                setNotice(
+                  state === "login"
+                    ? "Sign in to set location"
+                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                );
+            },
+          }),
+          onError: () => {
+            if (background) {
+              fallback("retry");
+              return;
+            }
+            verification.current?.cancel();
+            verification.current = undefined;
+            setJobs([]);
+            setLoaded(false);
+            setDiagnostic(undefined);
+            setNotice("Couldn’t load the store. Close and retry.");
+          },
+          onLoad: (event) => {
+            if (background && event.nativeEvent.url !== page.uri) {
+              fallback(
+                signInRedirect(page.uri, event.nativeEvent.url)
+                  ? "login"
+                  : "address",
+              );
+              return;
+            }
+            setLoaded(true);
+            if (
+              sync &&
+              event.nativeEvent.url === page.uri &&
+              !channel.current &&
+              !verification.current
+            ) {
+              syncLocation(opened.current);
+              opened.current = true;
+            } else if (sync && event.nativeEvent.url !== page.uri)
+              setNotice(
+                `Finish location on ${name}, then return to the store home page.`,
+              );
+            else if (
+              guest &&
+              !opened.current &&
+              event.nativeEvent.url === STORES[page.provider].start
+            ) {
+              opened.current = true;
+              storefront.current?.injectJavaScript(
+                openStoreControl(page.provider, "location"),
+              );
+            }
+            if (page.mode === "checkout")
+              setCheckoutLogin(signInRedirect(page.uri, event.nativeEvent.url));
+            if (page.mode !== "checkout" || opened.current) return;
+            const script = openCartDrawer(page.provider, event.nativeEvent.url);
+            if (!script) return;
+            opened.current = true;
+            storefront.current?.injectJavaScript(script);
+          },
+          style: s.web,
+          allowsBackForwardNavigationGestures: true,
+          onShouldStartLoadWithRequest: (request) => {
+            if (background) {
+              if (request.isTopFrame === false) return false;
+              if (request.url === page.uri) return true;
+              fallback(
+                signInRedirect(page.uri, request.url) ? "login" : "address",
+              );
+              return false;
+            }
+            const decision = visibleDecision(
+              request.url,
+              request.isTopFrame,
+              signIn,
+            );
+            if (decision === "load") return true;
+            if (decision === "external") confirmExternal(request.url);
+            return false;
+          },
+          onOpenWindow: (event) => {
+            if (background) return;
+            const target = event.nativeEvent.targetUrl;
+            const decision = visibleDecision(target, true, signIn);
+            if (decision === "load") setUri(target);
+            else if (decision === "external") confirmExternal(target);
+          },
+        })}
+      </View>
+    </>
+  );
+  if (background)
+    return (
+      <View
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[s.hidden, { width, height }]}
+      >
+        {browser}
+      </View>
+    );
   return (
     <Modal
       animationType={reduced ? "none" : "slide"}
@@ -344,14 +518,6 @@ export function StorePage({
           )}
         </Bar>
         <View style={s.instructions}>
-          {skip && (
-            <Button
-              accessibilityLabel={`Skip ${name} and connect next`}
-              onPress={skip}
-            >
-              <Text style={s.action}>Skip this store</Text>
-            </Button>
-          )}
           {page.mode !== "buy" && (
             <Text style={s.note}>
               {page.mode === "checkout"
@@ -386,124 +552,9 @@ export function StorePage({
               {notice}
             </Text>
           )}
-          {manual && (
-            <Button
-              disabled={!loaded || !!jobs.length}
-              accessibilityLabel={`I checked that ${name} shows ${pin}`}
-              onPress={() => {
-                setManual(false);
-                finish();
-              }}
-            >
-              <Text style={s.action}>
-                I checked that {name} shows {pin}
-              </Text>
-            </Button>
-          )}
           {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>
-        <HiddenPages jobs={jobs} report={verification.current?.event} />
-        <View style={s.grow}>
-          {createElement(Web, {
-            ...shared,
-            ref: storefront,
-            setSupportMultipleWindows: signIn === "instamart",
-            source: { uri },
-            onLoadStart: () => {
-              setLoaded(false);
-              setManual(false);
-              channel.current = "";
-              setSyncing(false);
-            },
-            ...(sync && {
-              onMessage: ({
-                nativeEvent,
-              }: NativeEvent<{ data: string; url: string }>) => {
-                if (!channel.current || nativeEvent.url !== page.uri) return;
-                const prefix = `thriftto-location:${channel.current}:`;
-                if (!nativeEvent.data.startsWith(prefix)) return;
-                channel.current = "";
-                setSyncing(false);
-                const state = nativeEvent.data.slice(prefix.length);
-                setManual(state === "unknown");
-                if (state === "synced") finish();
-                else if (state === "unknown")
-                  setNotice(
-                    `Can’t read the location. Check the delivery PIN in ${name} before continuing.`,
-                  );
-                else
-                  setNotice(
-                    state === "login"
-                      ? "Sign in to set location"
-                      : `Finish location on ${name}. Choose ${locality} and tap Done.`,
-                  );
-              },
-            }),
-            onError: () => {
-              verification.current?.cancel();
-              verification.current = undefined;
-              setJobs([]);
-              setLoaded(false);
-              setDiagnostic(undefined);
-              setNotice("Couldn’t load the store. Close and retry.");
-            },
-            onLoad: (event) => {
-              setLoaded(true);
-              if (
-                sync &&
-                event.nativeEvent.url === page.uri &&
-                !channel.current &&
-                !verification.current
-              ) {
-                syncLocation(opened.current);
-                opened.current = true;
-              } else if (sync && event.nativeEvent.url !== page.uri)
-                setNotice(
-                  `Finish location on ${name}, then return to the store home page.`,
-                );
-              else if (
-                guest &&
-                !opened.current &&
-                event.nativeEvent.url === STORES[page.provider].start
-              ) {
-                opened.current = true;
-                storefront.current?.injectJavaScript(
-                  openStoreControl(page.provider, "location"),
-                );
-              }
-              if (page.mode === "checkout")
-                setCheckoutLogin(
-                  signInRedirect(page.uri, event.nativeEvent.url),
-                );
-              if (page.mode !== "checkout" || opened.current) return;
-              const script = openCartDrawer(
-                page.provider,
-                event.nativeEvent.url,
-              );
-              if (!script) return;
-              opened.current = true;
-              storefront.current?.injectJavaScript(script);
-            },
-            style: s.web,
-            allowsBackForwardNavigationGestures: true,
-            onShouldStartLoadWithRequest: (request) => {
-              const decision = visibleDecision(
-                request.url,
-                request.isTopFrame,
-                signIn,
-              );
-              if (decision === "load") return true;
-              if (decision === "external") confirmExternal(request.url);
-              return false;
-            },
-            onOpenWindow: (event) => {
-              const target = event.nativeEvent.targetUrl;
-              const decision = visibleDecision(target, true, signIn);
-              if (decision === "load") setUri(target);
-              else if (decision === "external") confirmExternal(target);
-            },
-          })}
-        </View>
+        {browser}
         {reconcile && (
           <Button
             accessibilityLabel={`I checked my cart on ${name}`}
@@ -724,6 +775,9 @@ export function HiddenPages({
 }
 
 export function ConnectStores({
+  syncAll,
+  pending = [],
+  unshown = [],
   synced = [],
   area,
   editLocation,
@@ -738,6 +792,9 @@ export function ConnectStores({
   close,
   reduced,
 }: {
+  syncAll: () => void;
+  pending?: readonly Provider[];
+  unshown?: readonly Provider[];
   synced?: readonly Provider[];
   area?: Area | undefined;
   editLocation: () => void;
@@ -778,8 +835,12 @@ export function ConnectStores({
         Prices are read from the store pages on your phone. We never see your
         password and never pay.
       </Text>
-      <Text style={s.note}>
-        {connected.length} of {PROVIDERS.length} connected
+      <Text style={s.note} accessibilityLiveRegion="polite">
+        {pending.length
+          ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
+          : area?.locality
+            ? `Location synced on ${connected.length} ${connected.length === 1 ? "store" : "stores"}`
+            : `${connected.length} of ${PROVIDERS.length} connected`}
       </Text>
       <Button
         style={s.row}
@@ -795,15 +856,27 @@ export function ConnectStores({
             : "Set default delivery location"}
         </Text>
       </Button>
+      {area?.locality && !pending.length && (
+        <Button
+          accessibilityLabel="Sync location to all stores"
+          onPress={syncAll}
+        >
+          <Text style={s.action}>Sync to stores</Text>
+        </Button>
+      )}
       <Button
         style={s.done}
         accessibilityLabel={
-          next ? `Connect next: ${STORES[next].name}` : "Start comparing"
+          !pending.length && next
+            ? `Connect next: ${STORES[next].name}`
+            : "Start comparing"
         }
-        onPress={() => (next ? setup(next) : close())}
+        onPress={() => (!pending.length && next ? setup(next) : close())}
       >
         <Text style={s.doneLabel}>
-          {next ? `Connect next · ${STORES[next].name}` : "Start comparing"}
+          {!pending.length && next
+            ? `Connect next · ${STORES[next].name}`
+            : "Start comparing"}
         </Text>
       </Button>
       {PROVIDERS.map((provider) => {
@@ -823,15 +896,18 @@ export function ConnectStores({
         const access = on
           ? "connected"
           : (states[provider] ?? initialConnection(provider));
-        const state = {
-          address: "Set location",
-          login: "Sign in",
-          retry: "Retry",
-          connected: "Connected",
-        }[access];
+        const state = pending.includes(provider)
+          ? "Syncing…"
+          : {
+              address: "Set location",
+              login: "Sign in",
+              retry: "Retry",
+              connected: "Connected",
+            }[access];
         return (
           <View key={provider} style={s.row}>
             <Button
+              disabled={pending.includes(provider)}
               accessibilityLabel={`${name}, ${state}${diagnostic ? `. ${diagnostic}` : ""}`}
               onPress={() => setup(provider)}
               style={s.rowMain}
@@ -848,13 +924,15 @@ export function ConnectStores({
                 >
                   {state}
                 </Text>
-                {area?.locality && (
+                {area?.locality && !pending.includes(provider) && (
                   <Text style={s.note}>
-                    {on || (synced.includes(provider) && access === "retry")
-                      ? `Location synced · ${area.locality}`
-                      : access === "login"
-                        ? "Sign in to set location"
-                        : `Finish location on ${name}`}
+                    {on && unshown.includes(provider)
+                      ? `PIN not shown by ${name}`
+                      : on || (synced.includes(provider) && access === "retry")
+                        ? `Location synced · ${area.locality}`
+                        : access === "login"
+                          ? "Sign in to set location"
+                          : `Finish location on ${name}`}
                   </Text>
                 )}
                 {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}

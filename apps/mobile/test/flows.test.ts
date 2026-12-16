@@ -280,6 +280,60 @@ test("a verified visible location starts one PIN-bound price check and never sen
   act(() => renderer.unmount());
 });
 
+test("background location jobs accept unshown PINs only after a priced search", () => {
+  for (const priced of [false, true]) {
+    let search!: Parameters<typeof startSearch>[0];
+    const done = test.mock.fn();
+    const unverified = test.mock.fn();
+    const page = {
+      provider: "blinkit",
+      uri: "https://blinkit.com/",
+      mode: "address",
+    };
+    const { renderer, find } = renderScreen(
+      "Stores",
+      {
+        background: true,
+        page,
+        done,
+        unverified,
+        pin: offer.pin,
+        locality: "Sample Area",
+      },
+      {
+        "./search": {
+          ...require("../search.ts"),
+          startSearch: (options: typeof search) => {
+            search = options;
+            return { cancel() {} };
+          },
+        },
+        "./capture.bundle": require("../capture.bundle.ts"),
+      },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    assert.equal(
+      renderer.root.findAll((node) => String(node.type) === "Modal").length,
+      0,
+    );
+    const web = find("web");
+    act(() => web.props.onLoad({ nativeEvent: { url: page.uri } }));
+    act(() =>
+      web.props.onMessage({
+        nativeEvent: { url: page.uri, data: "thriftto-location:job:unknown" },
+      }),
+    );
+    assert.equal(done.mock.callCount(), 0);
+    act(() => search.done(priced ? [offer] : []));
+    assert.equal(done.mock.callCount(), priced ? 1 : 0);
+    if (priced) assert.equal(done.mock.calls[0]?.arguments[0], true);
+    else assert.equal(unverified.mock.callCount(), 1);
+    act(() => renderer.unmount());
+  }
+});
+
 test("guest onboarding walks through unconnected stores and offers login only where needed", () => {
   const open = test.mock.fn();
   const { renderer, press } = renderScreen(
@@ -309,7 +363,7 @@ test("guest onboarding walks through unconnected stores and offers login only wh
   act(() => renderer.unmount());
 });
 
-test("changing the default clears connections and queues visible stores in order", () => {
+test("only a new PIN clears connections and queues all seven background stores in order", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const savePin = test.mock.fn(async () => true);
   const reset = test.mock.fn();
@@ -323,7 +377,13 @@ test("changing the default clears connections and queues visible stores in order
       },
       "./location": require("../location.ts"),
       "./Stores": {
-        useConnected: () => ({ states: {}, connected: [], reset, connect }),
+        useConnected: () => ({
+          states: {},
+          connected: [],
+          reset,
+          connect,
+          record: () => {},
+        }),
         HiddenPages: "jobs",
         StorePage: "page",
         ConnectStores: "chooser",
@@ -337,19 +397,39 @@ test("changing the default clears connections and queues visible stores in order
         .findByProps({ accessibilityLabel })
         .props.onChangeText(value),
     );
-  fill("Six-digit Indian PIN", "560001");
+  fill("Area or locality", "Another Area");
   press("Sync to stores");
   assert.equal(savePin.mock.callCount(), 1);
+  assert.equal(reset.mock.callCount(), 0);
+  const jobs = () =>
+    renderer.root.findAll((node) => String(node.type) === "page");
+  assert.equal(jobs().length, 0);
+  press("Delivery PIN 400001. Change PIN");
+  fill("Six-digit Indian PIN", "560001");
+  press("Sync to stores");
+  assert.equal(savePin.mock.callCount(), 2);
   assert.equal(reset.mock.callCount(), 1);
-  assert.equal(find("page").props.page.provider, "blinkit");
-  assert.equal(find("page").props.pin, "560001");
-  act(() => find("page").props.skip());
+  assert.equal(jobs().length, 2);
+  assert.equal(jobs()[0]?.props.page.provider, "blinkit");
+  assert.equal(jobs()[0]?.props.pin, "560001");
+  act(() => jobs()[0]?.props.unverified("address"));
   assert.equal(connect.mock.callCount(), 0);
-  assert.equal(find("page").props.page.provider, "zepto");
-  act(() => find("page").props.done());
-  assert.equal(connect.mock.callCount(), 1);
-  assert.equal(find("page").props.page.provider, "instamart");
-  act(() => find("page").props.close());
+  for (const provider of [
+    "zepto",
+    "instamart",
+    "bigbasket",
+    "amazon-now",
+    "flipkart-minutes",
+    "jiomart",
+  ]) {
+    const job = jobs()[0];
+    assert.equal(job?.props.page.provider, provider);
+    assert.equal(job?.props.page.mode, "address");
+    assert.equal(job?.props.background, true);
+    act(() => job?.props.done());
+  }
+  assert.equal(jobs().length, 0);
+  assert.equal(connect.mock.callCount(), 6);
   assert.equal(find("chooser").props.area.pin, "560001");
   act(() => renderer.unmount());
 });
@@ -909,8 +989,8 @@ test("test links are inert in release; development runs one search, selection an
     },
   );
   act(() => release.renderer.unmount());
+  assert.equal(logs.length, 0);
   globals.__DEV__ = true;
-  const metro = t.mock.fn();
   let emit!: (event: { url: string }) => void;
   const remove = test.mock.fn();
   const searches: Parameters<typeof startSearch>[0][] = [];
@@ -927,7 +1007,6 @@ test("test links are inert in release; development runs one search, selection an
         },
       },
       "./dev-e2e": driver,
-      "react-native/Libraries/Utilities/HMRClient": { default: { log: metro } },
       "./location": require("../location.ts"),
       "./Cart.tsx": {
         CartSheet: "Cart",
@@ -970,8 +1049,7 @@ test("test links are inert in release; development runs one search, selection an
   );
   await act(async () => {});
   assert.equal(searches.length, 0);
-  assert.equal(metro.mock.callCount(), 1);
-  assert.equal(metro.mock.calls[0]?.arguments[1][1], "job");
+  assert.deepEqual(logs.splice(0), ["[thriftto-e2e] session: job"]);
   for (const token of ["", "&token=wrong", "&token=job&token=job"]) {
     await act(async () =>
       emit({ url: `thriftto://dev/e2e?action=reset${token}` }),
@@ -1237,9 +1315,11 @@ test("dismissing a new query and opening the cart never leave unrelated results 
     find("TextInput").props.onChangeText("milk");
   });
   press("Compare prices");
-  act(() => {
-    find("approval").props.onConfirm();
-  });
+  assert.equal(
+    renderer.root.findAll((node) => String(node.type) === "approval").length,
+    0,
+  );
+  assert.equal(search.query, "milk");
   act(() => {
     search.update("blinkit", { status: "found", items: [offer] });
   });
@@ -1248,14 +1328,11 @@ test("dismissing a new query and opening the cart never leave unrelated results 
     find("TextInput").props.onChangeText("bread");
   });
   press("Compare prices");
-  act(() => {
-    find("sheet").props.close();
-  });
+  assert.equal(search.query, "bread");
+  act(() => find("TextInput").props.onChangeText("bread"));
   assert.equal(find("list").props.count, 0);
   press("Compare prices");
-  act(() => {
-    find("approval").props.onConfirm();
-  });
+  assert.equal(search.query, "bread");
   act(() => {
     search.update("blinkit", { status: "no_results" });
   });

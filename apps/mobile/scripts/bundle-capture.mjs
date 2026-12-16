@@ -6,6 +6,7 @@ import * as esbuild from "esbuild";
 const app = join(dirname(fileURLToPath(import.meta.url)), "..");
 const scripts = [
   ["locationScript", "location-inject.ts", "thriftto-location"],
+  ["locationDebugScript", "location-inject.ts", "thriftto-location"],
   ["captureScript", "capture-inject.ts", "thriftto-capture"],
   ["cartScript", "cart-inject.ts", "thriftto-cart"],
   ["cartDebugScript", "cart-inject.ts", "thriftto-cart"],
@@ -16,8 +17,8 @@ for (const [name, entry, marker] of scripts) {
     absWorkingDir: app,
     entryPoints: [entry],
     bundle: true,
-    define: { __DEV__: String(name === "cartDebugScript") },
-    minifySyntax: name === "cartScript",
+    define: { __DEV__: String(name.endsWith("DebugScript")) },
+    minifySyntax: name === "cartScript" || name === "locationScript",
     format: "iife",
     platform: "browser",
     target: "es2020",
@@ -36,10 +37,9 @@ for (const [name, entry, marker] of scripts) {
   if (!code.includes(marker) || !code.includes("ReactNativeWebView")) {
     throw new Error(`${entry} bundle is missing the postMessage contract`);
   }
-  const guard =
-    name === "cartDebugScript"
-      ? 'typeof __DEV__ !== "undefined" && !__DEV__ ? "" : '
-      : "";
+  const guard = name.endsWith("DebugScript")
+    ? 'typeof __DEV__ !== "undefined" && !__DEV__ ? "" : '
+    : "";
   output += `export const ${name} = ${guard}${JSON.stringify(`${code}\ntrue;`)};\n`;
 }
 writeFileSync(join(app, "capture.bundle.ts"), output);

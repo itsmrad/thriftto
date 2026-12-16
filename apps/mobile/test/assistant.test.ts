@@ -154,34 +154,35 @@ test("reopening the list starts with an empty input", (t) => {
 test("H5: Preview and each list line require all stores before mounting search pages", (t) => {
   const ui = preview(t);
   for (const query of ["milk 500 ml", "onion 1 kg"]) {
+    assert.equal(ui.jobs().length, 0);
     ui.press(`Search stores for 1 × ${query}`);
-    assert.equal(ui.jobs().length, 0);
-    ui.press("Blinkit is set to 560001");
-    assert.equal(ui.disabled(`Search for ${query}`), true);
-    assert.equal(ui.jobs().length, 0);
-    ui.press("Zepto is set to 560001");
-    assert.equal(ui.jobs().length, 0);
-    ui.press(`Search for ${query}`);
     assert.equal(ui.jobs().length, 2);
+    assert.deepEqual(
+      ui.jobs().map((job) => job.provider),
+      ["blinkit", "zepto"],
+    );
+    assert.equal(ui.disabled(`Search stores for 1 × ${query}`), true);
     ui.finish();
   }
 });
 
 test("H5: changing the PIN or connected stores invalidates list confirmation", (t) => {
   const ui = preview(t);
-  ui.press("Search stores for 1 × milk 500 ml");
-  assert.equal(ui.jobs().length, 0);
-  ui.press("Blinkit is set to 560001");
-  ui.press("Zepto is set to 560001");
+  const action = "Search stores for 1 × milk 500 ml";
+  ui.press(action);
+  assert.equal(ui.jobs().length, 2);
   ui.render("110001", ["blinkit", "zepto"]);
-  assert.equal(ui.disabled("Search for milk 500 ml"), true);
-  ui.press("Blinkit is set to 110001");
+  assert.equal(ui.jobs().length, 0);
+  ui.press(action);
+  assert.equal(ui.jobs().length, 2);
   ui.render("110001", ["blinkit"]);
-  assert.equal(ui.disabled("Search for milk 500 ml"), true);
-  ui.press("Blinkit is set to 110001");
-  assert.equal(ui.disabled("Search for milk 500 ml"), false);
-  ui.press("Cancel list search");
-  ui.press("Search stores for 1 × milk 500 ml");
-  assert.equal(ui.disabled("Search for milk 500 ml"), true);
+  assert.equal(ui.jobs().length, 0);
+  ui.press(action);
+  assert.deepEqual(
+    ui.jobs().map((job) => job.provider),
+    ["blinkit"],
+  );
+  ui.render("110001", []);
+  assert.equal(ui.disabled(action), true);
   assert.equal(ui.jobs().length, 0);
 });
