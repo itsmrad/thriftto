@@ -27,17 +27,17 @@ import { Button, palette as c, Icon, Sheet, StoreDot, StoreMark } from "./ui";
 
 /** Columns that keep the pack chip and ADD on one row without truncating "500 ml". */
 export function gridColumns(width: number, fontScale: number) {
-  const content = Math.min(width, 680) - 2 * space.l;
+  const content = Math.min(width, 680) - 2 * space.m;
   const scale = Math.min(fontScale, GRID_TEXT_SCALE);
-  const three = (content - 2 * space.s) / 3;
-  const columns = three / scale >= 114 ? 3 : 2;
+  const three = (content - 2 * space.m) / 3;
+  const columns = three / scale >= 112 ? 3 : 2;
   return {
     columns,
-    tile: Math.floor((content - space.s * (columns - 1)) / columns),
+    tile: Math.floor((content - space.m * (columns - 1)) / columns),
   };
 }
 
-const CONTROL_WIDTH = 64;
+const CONTROL_WIDTH = 58;
 
 export function FilterBar({
   sort,
@@ -280,14 +280,25 @@ export function ProductTile({
   });
   return (
     <View style={{ width }}>
-      <Button
-        accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${count ? `, ${count} in cart` : ""}`}
-        accessibilityHint="Shows prices at every store"
-        onPress={details}
-        style={s.tilePress}
-      >
-        <ProductImage large uri={pack.imageUrl ?? shown.imageUrl} />
-      </Button>
+      <View style={s.card}>
+        <Button
+          accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${count ? `, ${count} in cart` : ""}`}
+          accessibilityHint="Shows prices at every store"
+          onPress={details}
+          style={s.tilePress}
+        >
+          <ProductImage large bare uri={pack.imageUrl ?? shown.imageUrl} />
+        </Button>
+        <View style={s.bar}>
+          <Text
+            numberOfLines={1}
+            maxFontSizeMultiplier={GRID_TEXT_SCALE}
+            style={s.packText}
+          >
+            {pack.pack}
+          </Text>
+        </View>
+      </View>
       <View style={s.actions}>
         {count > 0 && last ? (
           <View style={[s.control, s.stepper]}>
@@ -332,7 +343,11 @@ export function ProductTile({
             <View style={s.addInner}>
               <Text
                 maxFontSizeMultiplier={GRID_TEXT_SCALE}
-                style={[s.addText, !low && !stale && s.addTextOff]}
+                style={[
+                  s.addText,
+                  stale && s.checkText,
+                  !low && !stale && s.addTextOff,
+                ]}
               >
                 {stale ? "CHECK" : "ADD"}
               </Text>
@@ -368,16 +383,9 @@ export function ProductTile({
         )}
       </Text>
       <Text
-        numberOfLines={1}
-        maxFontSizeMultiplier={GRID_TEXT_SCALE}
-        style={[s.unit, fixed(t.micro.lineHeight)]}
-      >
-        {unit}
-      </Text>
-      <Text
         numberOfLines={2}
         maxFontSizeMultiplier={GRID_TEXT_SCALE}
-        style={[s.name, fixed(t.label.lineHeight, 2)]}
+        style={[s.name, fixed(t.body.lineHeight, 2)]}
       >
         {shown.label}
       </Text>
@@ -386,14 +394,14 @@ export function ProductTile({
         maxFontSizeMultiplier={GRID_TEXT_SCALE}
         style={[s.meta, fixed(t.caption.lineHeight)]}
       >
-        {pack.pack}
+        {unit}
       </Text>
-      <View style={[s.metaRow, fixed(t.caption.lineHeight)]}>
+      <View style={[s.metaRow, fixed(t.label.lineHeight)]}>
         {low && <StoreDot provider={low.item.provider} />}
         <Text
           numberOfLines={1}
           maxFontSizeMultiplier={GRID_TEXT_SCALE}
-          style={s.meta}
+          style={s.storeName}
         >
           {store ?? ""}
         </Text>
@@ -674,31 +682,45 @@ const s = StyleSheet.create({
     borderRadius: radius.m,
     backgroundColor: c.surface,
   },
-  bonePrice: { width: "45%", height: t.price.lineHeight, marginTop: 20 },
+  bonePrice: { width: "45%", height: t.price.lineHeight, marginTop: 44 },
   boneName: { width: "90%", height: 2 * t.label.lineHeight, marginTop: 4 },
   boneMeta: { width: "70%", height: t.caption.lineHeight, marginTop: 4 },
   boneUnit: { width: "50%", height: t.caption.lineHeight },
-  tilePress: { borderRadius: radius.m, minWidth: 0, minHeight: 0 },
+  card: {
+    borderRadius: radius.m,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+    backgroundColor: c.tile,
+    overflow: "hidden",
+  },
+  tilePress: { borderRadius: 0, minWidth: 0, minHeight: 0 },
+  bar: {
+    height: 36,
+    justifyContent: "center",
+    paddingLeft: 6,
+    paddingRight: CONTROL_WIDTH + 2,
+    backgroundColor: c.raised,
+  },
+  packText: { ...t.label, color: c.ivory },
   actions: {
     flexDirection: "row",
     justifyContent: "flex-end",
-    marginTop: -20,
-    marginRight: space.xs,
-    height: 36,
+    marginTop: -38,
+    height: 40,
   },
-  control: { width: CONTROL_WIDTH, minWidth: CONTROL_WIDTH, height: 36 },
+  control: { width: CONTROL_WIDTH, minWidth: CONTROL_WIDTH, height: 40 },
   add: {
-    minHeight: 36,
+    minHeight: 40,
     borderRadius: radius.s,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: c.green,
     backgroundColor: c.greenSoft,
-    boxShadow: "0px 1px 3px #00000033",
   },
   addInner: { alignItems: "center" },
   addOff: { borderColor: c.border, backgroundColor: c.surface },
-  addText: { ...t.label, fontWeight: "700", color: c.green, lineHeight: 16 },
+  addText: { ...t.bodyStrong, fontWeight: "700", color: c.green },
   addTextOff: { color: c.muted },
+  checkText: { ...t.label, fontWeight: "700" },
   addOptions: { ...t.micro, color: c.muted, marginTop: -2 },
   stepper: {
     flexDirection: "row",
@@ -706,7 +728,7 @@ const s = StyleSheet.create({
     borderRadius: radius.s,
     backgroundColor: c.green,
   },
-  stepButton: { flex: 1, minWidth: 0, minHeight: 36, borderRadius: radius.s },
+  stepButton: { flex: 1, minWidth: 0, minHeight: 40, borderRadius: radius.s },
   stepCount: {
     ...t.label,
     fontWeight: "700",
@@ -715,7 +737,7 @@ const s = StyleSheet.create({
     textAlign: "center",
     ...numerals,
   },
-  priceRow: { marginTop: space.xs },
+  priceRow: { marginTop: space.s },
   price: { ...t.price, color: c.ivory, ...numerals },
   mrp: {
     ...t.micro,
@@ -724,8 +746,8 @@ const s = StyleSheet.create({
     ...numerals,
   },
   status: { ...t.meta, color: c.muted },
-  unit: { ...t.micro, color: c.muted, ...numerals },
-  name: { ...t.label, color: c.ivory, marginTop: space.xs },
+  name: { ...t.body, color: c.ivory, marginTop: 2 },
+  storeName: { ...t.label, color: c.ivory, flexShrink: 1 },
   metaRow: {
     flexDirection: "row",
     alignItems: "center",

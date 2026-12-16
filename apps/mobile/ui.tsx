@@ -204,14 +204,15 @@ export function Skeleton() {
   );
 }
 
+/** Wordmark initial, brand background, brand ink: one squircle per store, never a redrawn logo. */
 const marks: Record<Provider, [string, string, string]> = {
-  blinkit: ["b", "#FBE36D", "#183327"],
-  zepto: ["Z", "#7A45D0", "#FFFFFF"],
-  instamart: ["i", "#B5471B", "#FFFFFF"],
-  bigbasket: ["bb", "#AFD974", "#18250A"],
-  "amazon-now": ["a", "#344867", "#FFCF88"],
-  "flipkart-minutes": ["F", "#3357B1", "#FFE688"],
-  jiomart: ["J", "#0A2885", "#FFFFFF"],
+  blinkit: ["b", "#F8CB46", "#1C1C1C"],
+  zepto: ["z", "#4B1A8C", "#FFFFFF"],
+  instamart: ["i", "#FC8019", "#FFFFFF"],
+  bigbasket: ["bb", "#84C225", "#FFFFFF"],
+  "amazon-now": ["a", "#232F3E", "#FF9900"],
+  "flipkart-minutes": ["f", "#2874F0", "#FFE11B"],
+  jiomart: ["j", "#0078AD", "#FFFFFF"],
 };
 
 export function StoreMark({
@@ -281,6 +282,7 @@ const paths = {
   bag: "M4 8h16l1 13H3L4 8ZM8 10V7a4 4 0 0 1 8 0v3",
   pin: "M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   next: "m9 6 6 6-6 6",
+  back: "m15 18-6-6 6-6",
   store:
     "M3 9.5 4.5 4h15L21 9.5M3 9.5a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M5 12v8h14v-8M10 20v-5h4v5",
   repeat:
