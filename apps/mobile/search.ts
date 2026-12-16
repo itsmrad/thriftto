@@ -5,6 +5,8 @@ import {
   pageProvider,
   type ReviewItem,
   toJsonl,
+  type UploadResult,
+  unsentObservations,
 } from "./capture.ts";
 import { sensitivePath } from "./paths.ts";
 
@@ -61,6 +63,7 @@ export const SEARCH_PAGES: Record<
 };
 
 export const MAX_PARALLEL = 7;
+export const PRODUCTION_PARALLEL = 2;
 export const STORE_TIMEOUT_MS = 15_000;
 export const SETTLE_MS = 8_000;
 export const CONNECTED_KEY = "thriftto.connectedStores";
@@ -91,6 +94,7 @@ export type Job =
       provider: Provider;
       url: string;
       productId: string;
+      pack?: string;
       searchOnly?: true;
       quantity: number;
       priceInr: string;
@@ -282,6 +286,7 @@ export function settleSearch(
 }
 
 export function startSearch(options: {
+  parallel?: number;
   pin?: string;
   query: string;
   connected: readonly Provider[];
@@ -306,6 +311,7 @@ export function startSearch(options: {
   const paths = new Map<string, string>();
   return runJobs<StoreResult>({
     jobs,
+    ...(options.parallel ? { parallel: options.parallel } : {}),
     mount: options.mount,
     settle: (job, event) => {
       if (event.type === "loading") {
@@ -376,23 +382,31 @@ export function groupByPack(items: readonly ReviewItem[]): PackGroup[] {
 }
 
 export async function deliver(options: {
+  active?: () => boolean;
   items: readonly ReviewItem[];
   pin: string | undefined;
   token: string | undefined;
   endpoint: string | undefined;
-  send: (endpoint: string, token: string, body: string) => Promise<void>;
+  send: (
+    endpoint: string,
+    token: string,
+    body: string,
+  ) => Promise<void> | Promise<UploadResult>;
   read: () => Promise<string | null>;
   write: (value: string) => Promise<void>;
 }): Promise<"none" | "sent" | "kept"> {
-  if (!options.items.length) return "none";
+  if (!options.items.length || options.active?.() === false) return "none";
+  let unsent = options.items;
   const body =
     options.pin && options.token && options.endpoint
       ? toJsonl([...options.items], options.pin)
       : undefined;
   if (body && options.token && options.endpoint) {
     try {
-      await options.send(options.endpoint, options.token, body);
-      return "sent";
+      const result = await options.send(options.endpoint, options.token, body);
+      if (!result) return "sent";
+      unsent = unsentObservations(options.items, result);
+      if (!unsent.length) return "sent";
     } catch {}
   }
   let kept: unknown[] = [];
@@ -400,11 +414,12 @@ export async function deliver(options: {
     const value: unknown = JSON.parse((await options.read()) ?? "[]");
     if (Array.isArray(value)) kept = value;
   } catch {}
+  if (options.active?.() === false) return "none";
   await options.write(
     JSON.stringify(
       [
         ...kept,
-        ...options.items.map((item) => ({ ...item, pin: options.pin ?? null })),
+        ...unsent.map((item) => ({ ...item, pin: options.pin ?? null })),
       ].slice(-MAX_KEPT),
     ),
   );

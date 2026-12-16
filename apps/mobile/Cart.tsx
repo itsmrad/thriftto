@@ -20,7 +20,8 @@ import {
 import { price } from "./products";
 import { quoteAge, support, unitPrice } from "./quotes";
 import { HiddenPages, type Visible } from "./Stores";
-import { ATTENTION_TEXT, type Job } from "./search";
+import { PinConfirmation } from "./SwitchPin";
+import { ATTENTION_TEXT, type Job, PRODUCTION_PARALLEL } from "./search";
 import {
   basketAdvice,
   cartSummary,
@@ -42,20 +43,28 @@ import {
 export function useCart() {
   const [ready, setReady] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
+  const latest = useRef(cart);
+  const writes = useRef(Promise.resolve(true));
   useEffect(() => {
     void AsyncStorage.getItem(CART_KEY)
-      .then((raw) => setCart(parseCart(raw)))
+      .then((raw) => {
+        latest.current = parseCart(raw);
+        setCart(latest.current);
+      })
       .catch(() => setCart([]))
       .finally(() => setReady(true));
   }, []);
   function update(change: (current: CartItem[]) => CartItem[]) {
-    setCart((current) => {
-      const next = change(current);
-      void AsyncStorage.setItem(CART_KEY, JSON.stringify(next)).catch(
-        () => undefined,
-      );
-      return next;
-    });
+    const next = change(latest.current);
+    latest.current = next;
+    setCart(next);
+    writes.current = writes.current.then(() =>
+      AsyncStorage.setItem(CART_KEY, JSON.stringify(next)).then(
+        () => true,
+        () => false,
+      ),
+    );
+    return writes.current;
   }
   return { cart, update, ready };
 }
@@ -63,8 +72,9 @@ export function useCart() {
 function outcomeText(item: CartItem, result: AddResult | undefined) {
   if (!result) return "Not added: thriftto stopped before this item.";
   switch (result.status) {
+    case "progress":
     case "added":
-      return `Added ${result.added} to your cart.`;
+      return `Store reported ${result.added} added. Check the quantity.`;
     case "price_changed":
       return `Price is now ${price(Math.round(Number(result.priceInr) * 100))}, was ${price(Math.round(Number(item.priceInr) * 100))}.${result.added ? ` Added ${result.added}.` : " Not added."}`;
     case "attention":
@@ -74,7 +84,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
         no_button: "Not added: couldn’t find the Add button.",
         not_confirmed: `Couldn’t confirm the add${result.added ? ` after ${result.added}` : ""}. Check it on the store.`,
         price_unreadable: "Not added: couldn’t read the price.",
-        timed_out: "Not added: the page didn’t load in time.",
+        timed_out: `Timed out after ${result.added} confirmed. Check the store before adding more.`,
       }[result.reason];
   }
 }
@@ -100,7 +110,7 @@ export function CartSheet({
   setOffers: (next: ReviewItem[]) => void;
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
-  update: (change: (current: CartItem[]) => CartItem[]) => void;
+  update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
   open: (page: Visible) => void;
   close: () => void;
@@ -120,12 +130,15 @@ export function CartSheet({
   }>();
   const [message, setMessage] = useState("");
   const [refreshing, setRefreshing] = useState<string>();
+  const [approval, setApproval] = useState<
+    { item: CartItem } | { provider: Provider }
+  >();
   const busy = !!running || !!refreshing;
   const now = useQuoteTime();
   const expired = cart.some((item) => !currentPrice(item, pin, now));
   const { stores, items: itemsTotal, fees, from } = cartSummary(cart);
   const { suggestion, stale } =
-    busy || orders || review
+    busy || orders || review || cart.some((item) => item.uncertain)
       ? { suggestion: undefined, stale: [] as string[] }
       : basketAdvice(cart, offers, connected, now);
   const active = orders?.providers[orders.index];
@@ -141,6 +154,7 @@ export function CartSheet({
     setMessage("");
     setRefreshing(item.key);
     run.current = startRecheck({
+      parallel: PRODUCTION_PARALLEL,
       pin,
       cart: [item],
       connected,
@@ -200,25 +214,78 @@ export function CartSheet({
       setMessage(`Connect ${STORES[provider].name} first.`);
       return;
     }
+    const uncertain = cart.filter(
+      (item) => item.provider === provider && item.uncertain,
+    );
+    if (uncertain.length) {
+      setReview({
+        provider,
+        outcomes: uncertain.map((item) => ({
+          item,
+          result: {
+            status: "failed",
+            reason: "not_confirmed",
+            added: item.added,
+          },
+        })),
+      });
+      return;
+    }
     const pending = cart.filter(
       (entry) => entry.provider === provider && entry.quantity > entry.added,
     );
-    if (!pending.length) return proceed(provider);
+    if (!pending.length) {
+      setReview({
+        provider,
+        outcomes: cart
+          .filter((item) => item.provider === provider)
+          .map((item) => ({
+            item,
+            result: { status: "added", added: item.added },
+          })),
+      });
+      return;
+    }
     setRunning({ provider, done: 0, total: pending.length });
+    let mounting: Job | undefined;
     run.current = startCheckout({
       provider,
       cart,
       connected,
-      mount: setJobs,
+      mount: (active) => {
+        const job = active[0];
+        mounting = job;
+        setJobs([]);
+        if (!job) return;
+        const item = pending.find((item) => item.key === job.id);
+        let reserved = false;
+        void update((current) =>
+          current.map((entry) => {
+            if (entry !== item) return entry;
+            reserved = true;
+            return { ...entry, uncertain: true };
+          }),
+        ).then((saved) => {
+          if (mounting !== job) return;
+          if (reserved && saved) setJobs(active);
+          else {
+            run.current?.cancel();
+            run.current = undefined;
+            setRunning(undefined);
+            setMessage(
+              "Stopped before adding: couldn’t save cart progress. Check the store.",
+            );
+          }
+        });
+      },
       update: (item, result) => {
         update((current) => recordAdds(current, [{ item, result }]));
-        setRunning((state) => state && { ...state, done: state.done + 1 });
+        if (result.status !== "progress")
+          setRunning((state) => state && { ...state, done: state.done + 1 });
       },
       done: (outcomes) => {
         run.current = undefined;
         setRunning(undefined);
-        if (outcomes.every(({ result }) => result?.status === "added"))
-          return proceed(provider);
         setReview({ provider, outcomes });
       },
     });
@@ -238,6 +305,31 @@ export function CartSheet({
     ({ result }) => result?.status === "attention",
   )?.result;
 
+  if (approval && pin)
+    return (
+      <Sheet
+        title="Confirm delivery"
+        closeLabel="Back to cart"
+        close={() => setApproval(undefined)}
+        reduced={reduced}
+      >
+        <PinConfirmation
+          pin={pin}
+          connected={"item" in approval ? connected : [approval.provider]}
+          action={
+            "item" in approval
+              ? "Refresh prices"
+              : `Review on ${STORES[approval.provider].name}`
+          }
+          onConfirm={() => {
+            setApproval(undefined);
+            if ("item" in approval) refresh(approval.item);
+            else checkout(approval.provider);
+          }}
+        />
+      </Sheet>
+    );
+
   return (
     <Sheet
       title={
@@ -251,12 +343,7 @@ export function CartSheet({
         close();
       }}
       reduced={reduced}
-      background={
-        <HiddenPages
-          jobs={jobs}
-          report={(id, event) => run.current?.event(id, event)}
-        />
-      }
+      background={<HiddenPages jobs={jobs} report={run.current?.event} />}
     >
       {cart.length > 0 && (
         <View style={s.location}>
@@ -339,12 +426,15 @@ export function CartSheet({
       {review && (
         <View style={s.card}>
           <Text style={s.note}>
-            Some items need a look before you go to{" "}
-            {STORES[review.provider].name}.
+            Verify each pack, quantity and price on{" "}
+            {STORES[review.provider].name}. Finish any uncertain adds there
+            yourself.
           </Text>
           {review.outcomes.map(({ item, result }) => (
             <View key={item.key} style={s.outcome}>
-              <Text style={s.name}>{item.label}</Text>
+              <Text style={s.name}>
+                {item.label} · {item.pack} × {item.quantity}
+              </Text>
               <Text style={[s.note, result?.status !== "added" && s.warn]}>
                 {outcomeText(item, result)}
               </Text>
@@ -541,17 +631,24 @@ export function CartSheet({
                     >
                       {quoteAge(item.observedAt, now).label}
                     </Text>
-                    {item.added > 0 && (
-                      <Text style={s.note}>
-                        {item.added} already in your {name} cart
-                        {item.quantity < item.added
-                          ? ". Remove the extra on the store."
-                          : ""}
+                    {item.uncertain ? (
+                      <Text style={s.warn}>
+                        Check quantity on {name}. Automatic adds paused. Finish
+                        this item manually.
                       </Text>
+                    ) : (
+                      item.added > 0 && (
+                        <Text style={s.note}>
+                          {name} reported {item.added} added
+                          {item.quantity < item.added
+                            ? ". Remove the extra on the store."
+                            : ""}
+                        </Text>
+                      )
                     )}
                     <View style={s.stepper}>
                       <Button
-                        accessibilityLabel={`Remove one ${item.label}`}
+                        accessibilityLabel={`Remove one ${item.label}, ${item.pack}, ${name}`}
                         disabled={busy}
                         onPress={() => {
                           if (
@@ -569,13 +666,14 @@ export function CartSheet({
                         <Text style={s.stepLabel}>−</Text>
                       </Button>
                       <Text
-                        accessibilityLabel={`Quantity ${item.quantity}`}
+                        accessibilityLiveRegion="polite"
+                        accessibilityLabel={`${item.label}, ${item.pack}, ${name}, quantity ${item.quantity}`}
                         style={s.quantity}
                       >
                         {item.quantity}
                       </Text>
                       <Button
-                        accessibilityLabel={`Add one ${item.label}`}
+                        accessibilityLabel={`Add one ${item.label}, ${item.pack}, ${name}`}
                         disabled={busy || item.quantity >= 10}
                         onPress={() =>
                           update((current) =>
@@ -595,7 +693,7 @@ export function CartSheet({
                           accessibilityLabel={`Refresh prices for ${item.label}, ${item.pack}, once per connected store`}
                           disabled={busy}
                           style={s.left}
-                          onPress={() => refresh(item)}
+                          onPress={() => setApproval({ item })}
                         >
                           <Text style={s.action}>
                             {refreshing === item.key
@@ -663,7 +761,7 @@ export function CartSheet({
               <Button
                 accessibilityLabel={`Checkout on ${name}`}
                 disabled={busy || !pin || outdated}
-                onPress={() => checkout(provider)}
+                onPress={() => setApproval({ provider })}
                 style={s.primary}
               >
                 <Text style={s.primaryLabel}>Checkout on {name}</Text>

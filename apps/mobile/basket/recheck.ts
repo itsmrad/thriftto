@@ -33,6 +33,7 @@ export function planRecheck(
 }
 
 export function startRecheck(options: {
+  parallel?: number;
   pin?: string;
   cart: readonly CartItem[];
   connected: readonly Provider[];
@@ -42,6 +43,7 @@ export function startRecheck(options: {
   now?: () => Date;
 }) {
   return runJobs<StoreResult>({
+    ...(options.parallel ? { parallel: options.parallel } : {}),
     jobs: planRecheck(options.cart, options.connected),
     mount: options.mount,
     update: options.update,

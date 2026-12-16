@@ -1,14 +1,15 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { randomUUID } from "expo-crypto";
 import {
   type ComponentType,
   createElement,
+  type Ref,
   useEffect,
   useRef,
   useState,
 } from "react";
 import {
   ActivityIndicator,
-  Linking,
   Modal,
   ScrollView,
   StatusBar,
@@ -20,16 +21,10 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import {
-  navigationDecision,
-  PROVIDERS,
-  type Provider,
-  type ReviewItem,
-  STORES,
-} from "./capture";
+import { bridge, canInspect, visibleDecision } from "./bridge";
+import { PROVIDERS, type Provider, STORES } from "./capture";
 import { captureScript, cartScript } from "./capture.bundle";
-import { type CartItem, cartNavigation } from "./cart";
-import { ProductCard } from "./Picker";
+
 import {
   ATTENTION_TEXT,
   CONNECTED_KEY,
@@ -39,23 +34,23 @@ import {
   SETTLE_MS,
   STATUS_TEXT,
   type StoreResult,
-  searchNavigation,
 } from "./search";
-import { productsByName } from "./shopping";
+
 import {
   Bar,
   Button,
   palette as c,
+  confirmExternal,
   design,
   Icon,
   Sheet,
   Skeleton,
   StoreMark,
-  useQuoteTime,
 } from "./ui";
 
 type NativeEvent<T> = { nativeEvent: T };
 type WebProps = {
+  ref?: Ref<WebView>;
   source: { uri: string };
   style?: object;
   originWhitelist?: string[];
@@ -63,7 +58,8 @@ type WebProps = {
   setSupportMultipleWindows?: boolean;
   javaScriptCanOpenWindowsAutomatically?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
-  injectedJavaScript?: string;
+  onLoad?: (event: NativeEvent<{ url: string }>) => void;
+  onNavigationStateChange?: (nav: { url: string }) => void;
   onLoadStart?: (event: NativeEvent<{ url: string }>) => void;
   onShouldStartLoadWithRequest?: (request: {
     url: string;
@@ -80,7 +76,7 @@ type WebProps = {
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
 const Web = WebView as unknown as ComponentType<WebProps>;
 const shared = {
-  originWhitelist: ["https://*", "http://*"],
+  originWhitelist: ["*"],
   sharedCookiesEnabled: true,
   setSupportMultipleWindows: false,
   javaScriptCanOpenWindowsAutomatically: false,
@@ -127,7 +123,6 @@ export function StorePage({
   reduced: boolean;
 }) {
   const [uri, setUri] = useState(page.uri);
-  const [message, setMessage] = useState("");
   const name = STORES[page.provider].name;
   return (
     <Modal
@@ -170,11 +165,6 @@ export function StorePage({
                   : `Fix what ${name} is asking for, then tap Done and try again.`}
             </Text>
           )}
-          {message ? (
-            <Text accessibilityRole="alert" style={s.warn}>
-              {message}
-            </Text>
-          ) : null}
         </View>
         <View style={s.grow}>
           {createElement(Web, {
@@ -183,23 +173,16 @@ export function StorePage({
             style: s.web,
             allowsBackForwardNavigationGestures: true,
             onShouldStartLoadWithRequest: (request) => {
-              const decision = navigationDecision(
-                request.url,
-                request.isTopFrame,
-              );
+              const decision = visibleDecision(request.url, request.isTopFrame);
               if (decision === "load") return true;
-              if (decision === "external")
-                void Linking.openURL(request.url).catch(() =>
-                  setMessage("Couldn't open that link."),
-                );
+              if (decision === "external") confirmExternal(request.url);
               return false;
             },
             onOpenWindow: (event) => {
               const target = event.nativeEvent.targetUrl;
-              const decision = navigationDecision(target, true);
+              const decision = visibleDecision(target, true);
               if (decision === "load") setUri(target);
-              else if (decision === "external")
-                void Linking.openURL(target).catch(() => undefined);
+              else if (decision === "external") confirmExternal(target);
             },
           })}
         </View>
@@ -209,25 +192,93 @@ export function StorePage({
   );
 }
 
+const identities = new WeakMap<Job, string>();
+function jobIdentity(job: Job) {
+  let id = identities.get(job);
+  if (!id) {
+    id = randomUUID();
+    identities.set(job, id);
+  }
+  return id;
+}
+
+type Report = (id: string, event: JobEvent) => void;
+function HiddenPage({ job, report }: { job: Job; report: Report }) {
+  const web = useRef<WebView>(null);
+  const [channel] = useState(() =>
+    bridge(
+      jobIdentity(job),
+      job.url,
+      job.kind === "cart" ? job.productId : undefined,
+    ),
+  );
+  const started = useRef(false);
+  function reject() {
+    channel.invalidate();
+    report(job.id, { type: "error", reason: "navigation", url: job.url });
+  }
+  useEffect(() => () => channel.invalidate(), [channel]);
+  if (!canInspect(job.url)) return null;
+  return createElement(Web, {
+    ...shared,
+    ref: web,
+    source: { uri: job.url },
+    style: StyleSheet.absoluteFill,
+    onLoadStart: ({ nativeEvent }) => {
+      if (started.current || nativeEvent.url !== job.url) return reject();
+      started.current = true;
+      if (job.kind === "search")
+        report(job.id, { type: "loading", url: job.url });
+    },
+    onNavigationStateChange: (nav) => {
+      if (nav.url !== job.url) reject();
+    },
+    onShouldStartLoadWithRequest: (request) => {
+      if (request.isTopFrame === false) return false;
+      if (request.url === job.url && !started.current) return true;
+      reject();
+      return false;
+    },
+    onOpenWindow: reject,
+    onLoad: ({ nativeEvent }) => {
+      if (!started.current || !channel.commit(nativeEvent.url)) return reject();
+      const code =
+        job.kind === "cart"
+          ? `window.__thrifttoCart=${JSON.stringify(job)};${cartScript}`
+          : `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
+      web.current?.injectJavaScript(channel.script(code));
+    },
+    onMessage: ({ nativeEvent }) => {
+      const data = channel.accept(nativeEvent.url, nativeEvent.data);
+      if (data !== undefined)
+        report(job.id, { type: "message", data, url: job.url });
+    },
+    onHttpError: ({ nativeEvent }) => {
+      if (nativeEvent.url !== job.url || nativeEvent.statusCode < 400) return;
+      channel.invalidate();
+      report(job.id, {
+        type: "error",
+        url: job.url,
+        ...([403, 429].includes(nativeEvent.statusCode)
+          ? { reason: "blocked" as const }
+          : {}),
+      });
+    },
+    onError: () => {
+      channel.invalidate();
+      report(job.id, { type: "error", url: job.url });
+    },
+  });
+}
+
 export function HiddenPages({
   jobs,
   report,
 }: {
   jobs: readonly Job[];
-  report: (id: string, event: JobEvent) => void;
+  report: Report | undefined;
 }) {
   const { width, height } = useWindowDimensions();
-  const loaded = useRef(new WeakSet<Job>());
-  const search = `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
-  const script = (job: Job) =>
-    job.kind === "cart"
-      ? `window.__thrifttoCart=${JSON.stringify({
-          productId: job.productId,
-          searchOnly: job.searchOnly,
-          quantity: job.quantity,
-          priceInr: job.priceInr,
-        })};${cartScript}`
-      : search;
   return (
     <View
       pointerEvents="none"
@@ -235,52 +286,10 @@ export function HiddenPages({
       importantForAccessibility="no-hide-descendants"
       style={[s.hidden, { width, height }]}
     >
-      {jobs.map((job) =>
-        createElement(Web, {
-          ...shared,
-          key: job.id,
-          source: { uri: job.url },
-          style: StyleSheet.absoluteFill,
-          injectedJavaScript: script(job),
-          onLoadStart: ({ nativeEvent }) => {
-            loaded.current.add(job);
-            if (job.kind === "search")
-              report(job.id, { type: "loading", url: nativeEvent.url });
-          },
-          onShouldStartLoadWithRequest: (request) => {
-            if (request.isTopFrame === false) return true;
-            if (job.kind === "cart")
-              return job.searchOnly
-                ? !loaded.current.has(job) && request.url === job.url
-                : cartNavigation(request.url, loaded.current.has(job));
-            if (searchNavigation(job.provider, request.url)) return true;
-            report(job.id, {
-              type: "error",
-              url: request.url,
-              reason: "navigation",
-            });
-            return false;
-          },
-          onMessage: (event) =>
-            report(job.id, {
-              type: "message",
-              data: event.nativeEvent.data,
-              url: event.nativeEvent.url,
-            }),
-          onHttpError: (event) => {
-            if (event.nativeEvent.statusCode >= 400)
-              report(job.id, {
-                type: "error",
-                url: event.nativeEvent.url,
-                ...([403, 429].includes(event.nativeEvent.statusCode)
-                  ? { reason: "blocked" as const }
-                  : {}),
-              });
-          },
-          onError: (event) =>
-            report(job.id, { type: "error", url: event.nativeEvent.url }),
-        }),
-      )}
+      {report &&
+        jobs.map((job) => (
+          <HiddenPage key={jobIdentity(job)} job={job} report={report} />
+        ))}
     </View>
   );
 }
@@ -396,28 +405,18 @@ function chipState(
 }
 
 export function Results({
-  refresh,
-  cart,
-  reduced,
   connected,
   results,
-  items,
   fix,
-  buy,
-  add,
+  hasProducts,
+  reduced,
 }: {
+  reduced: boolean;
   connected: readonly Provider[];
   results: Partial<Record<Provider, StoreResult | "loading">>;
-  items: readonly ReviewItem[];
-  refresh: () => void;
   fix: (provider: Provider, url: string) => void;
-  buy: (item: ReviewItem) => void;
-  cart: readonly CartItem[];
-  add: (item: ReviewItem, quantity: number) => void;
-  reduced: boolean;
+  hasProducts: boolean;
 }) {
-  const now = useQuoteTime();
-  const products = productsByName(items, connected);
   const providers = [
     ...connected,
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
@@ -505,18 +504,6 @@ export function Results({
           {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>
       ))}
-      {products.map((product) => (
-        <ProductCard
-          now={now}
-          refresh={refresh}
-          key={product.key}
-          product={product}
-          cart={cart}
-          buy={buy}
-          add={add}
-          reduced={reduced}
-        />
-      ))}
       {searching ? (
         <View
           accessible
@@ -536,7 +523,7 @@ export function Results({
           </View>
         </View>
       ) : (
-        !products.length && (
+        !hasProducts && (
           <View style={s.empty}>
             <Icon name="search" size={30} color={c.mint} />
             <Text accessibilityRole="header" style={s.name}>

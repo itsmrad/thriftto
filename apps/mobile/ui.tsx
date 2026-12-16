@@ -8,10 +8,12 @@ import * as SystemUI from "expo-system-ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  Alert,
   Animated,
   AppState,
   Easing,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   PlatformColor,
@@ -76,6 +78,29 @@ if (android)
   void SystemUI.setBackgroundColorAsync(palette.ink).catch(() => undefined);
 
 export const serif = ios ? "Georgia" : "serif";
+
+export function confirmExternal(url: string) {
+  const target = URL.parse(url);
+  if (
+    !target ||
+    !["https:", "http:", "tel:", "mailto:"].includes(target.protocol)
+  )
+    return;
+  Alert.alert(
+    "Leave thriftto?",
+    `Open ${target.hostname || target.protocol} in another app?`,
+    [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Open",
+        onPress: () =>
+          void Linking.openURL(url).catch(() =>
+            Alert.alert("Couldn’t open the link."),
+          ),
+      },
+    ],
+  );
+}
 
 export function Material({ radius }: { radius: number }) {
   const [opaque, setOpaque] = useState(true);

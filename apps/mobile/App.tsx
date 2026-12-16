@@ -1,15 +1,12 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { PriceSearchResult } from "@thriftto/comparison";
 import * as Location from "expo-location";
-import * as SecureStore from "expo-secure-store";
 import { useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Alert,
   AppState,
+  FlatList,
   Keyboard,
-  ScrollView,
-  type ScrollViewInstance,
   StatusBar,
   StyleSheet,
   Text,
@@ -19,17 +16,11 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { CartSheet, useCart } from "./Cart";
-import {
-  ingestEndpoint,
-  type Provider,
-  parseToken,
-  type ReviewItem,
-  sendObservations,
-  TOKEN_KEY,
-} from "./capture";
+import type { Provider, ReviewItem } from "./capture";
 import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
+import { ProductCard } from "./Picker";
 import { COVERAGE, livePrices, pricesEndpoint } from "./prices";
 import { Discovery, Product, stores, useFavorites } from "./products";
 import Shop from "./Shop";
@@ -41,15 +32,20 @@ import {
   useConnected,
   type Visible,
 } from "./Stores";
-import { SwitchPin } from "./SwitchPin";
+import { PinConfirmation, SwitchPin } from "./SwitchPin";
 import {
-  deliver,
   type Job,
-  KEPT_KEY,
+  PRODUCTION_PARALLEL,
   type StoreResult,
   startSearch,
 } from "./search";
-import { addError, addSelection, type OrderSession } from "./shopping";
+import {
+  addError,
+  addSelection,
+  type OrderSession,
+  type ProductPacks,
+  productsByName,
+} from "./shopping";
 import {
   Button,
   palette as c,
@@ -58,6 +54,7 @@ import {
   Mark,
   Material,
   Sheet,
+  useQuoteTime,
   useReducedMotion,
 } from "./ui";
 
@@ -264,18 +261,11 @@ function Locations({
   );
 }
 
-async function savedToken() {
-  try {
-    return parseToken((await SecureStore.getItemAsync(TOKEN_KEY)) ?? "");
-  } catch {
-    return undefined;
-  }
-}
-
 function Compare() {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<string>();
   const [pendingQuery, setPendingQuery] = useState<string>();
+  const [approval, setApproval] = useState<{ query: string; pin: string }>();
   const [draft, setDraft] = useState("milk");
   const [query, setQuery] = useState("milk");
   const [result, setResult] = useState<PriceSearchResult | string>();
@@ -287,7 +277,7 @@ function Compare() {
   >({});
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
-  const [note, setNote] = useState("");
+
   const [page, setPage] = useState<Visible>();
   const [storesOpen, setStoresOpen] = useState(false);
   const [debug, setDebug] = useState(false);
@@ -307,7 +297,7 @@ function Compare() {
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const reduced = useReducedMotion();
   const favorites = useFavorites();
-  const scroll = useRef<ScrollViewInstance>(null);
+  const scroll = useRef<FlatList<ProductPacks>>(null);
   useEffect(
     () => () => {
       request.current?.abort();
@@ -322,6 +312,8 @@ function Compare() {
   const showing = !browsing && draft === query;
   const searched = Object.keys(storeResults).length > 0;
 
+  const now = useQuoteTime();
+  const products = showing && searched ? productsByName(found, connected) : [];
   function cancel() {
     request.current?.abort();
     request.current = null;
@@ -335,8 +327,9 @@ function Compare() {
       Object.fromEntries(connected.map((provider) => [provider, "loading"])),
     );
     setFound([]);
-    setNote("");
+
     const current = startSearch({
+      parallel: PRODUCTION_PARALLEL,
       pin,
       query: next,
       connected,
@@ -351,28 +344,6 @@ function Compare() {
         run.current = null;
         AccessibilityInfo.announceForAccessibility(
           `${items.length} prices from your stores`,
-        );
-        void savedToken().then((token) =>
-          deliver({
-            items,
-            pin,
-            token,
-            endpoint: ingestEndpoint(),
-            send: (endpoint, key, body) =>
-              sendObservations(endpoint, key, body),
-            read: () => AsyncStorage.getItem(KEPT_KEY),
-            write: (value) => AsyncStorage.setItem(KEPT_KEY, value),
-          }).then(
-            (outcome) =>
-              setNote(
-                outcome === "sent"
-                  ? "Prices sent to thriftto."
-                  : outcome === "kept"
-                    ? "Prices kept on this device."
-                    : "",
-              ),
-            () => setNote("Couldn't keep these prices."),
-          ),
         );
       },
     });
@@ -402,12 +373,19 @@ function Compare() {
       setPicker(true);
       return;
     }
-    searchStores(next, location.pin);
-    scroll.current?.scrollTo({ y: 0, animated: !reduced });
+    if (connected.length) {
+      setApproval({ query: next, pin: location.pin });
+      return;
+    }
+    beginSearch(next, location.pin);
+  }
+  function beginSearch(next: string, pin: string) {
+    searchStores(next, pin);
+    scroll.current?.scrollToOffset({ offset: 0, animated: !reduced });
     if (!live) return;
     const controller = new AbortController();
     request.current = controller;
-    livePrices(live, location.pin, next, controller.signal).then(
+    livePrices(live, pin, next, controller.signal).then(
       (prices) => {
         if (controller.signal.aborted) return;
         request.current = null;
@@ -424,7 +402,7 @@ function Compare() {
     setFound([]);
     setStoreResults({});
     setResult(undefined);
-    setNote("");
+
     setOrders(undefined);
   }
   function finishPage() {
@@ -441,176 +419,200 @@ function Compare() {
   return (
     <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
       <StatusBar barStyle="light-content" />
-      <ScrollView
+      <FlatList
+        data={products}
+        keyExtractor={(product) => product.key}
+        initialNumToRender={4}
+        maxToRenderPerBatch={4}
+        windowSize={5}
+        renderItem={({ item: product }) => (
+          <View style={s.productRow}>
+            <ProductCard
+              product={product}
+              refresh={() => submit(query)}
+              cart={cart}
+              now={now}
+              reduced={reduced}
+              buy={(item) =>
+                setPage({
+                  provider: item.provider,
+                  uri: item.productUrl,
+                  mode: "buy",
+                })
+              }
+              add={(item, quantity) => {
+                const error = addError(cart, item, area?.pin, new Date());
+                if (error) {
+                  Alert.alert("Couldn’t add item", error);
+                  return;
+                }
+                setBasketOffers((previous) => {
+                  const offers = new Map<string, ReviewItem>();
+                  for (const offer of [...previous, ...found]) {
+                    if (
+                      offer.label === item.label ||
+                      cart.some((entry) => entry.label === offer.label)
+                    )
+                      offers.set(`${offer.provider}:${offer.productId}`, offer);
+                  }
+                  return [...offers.values()];
+                });
+                updateCart((current) => addSelection(current, item, quantity));
+                AccessibilityInfo.announceForAccessibility(
+                  `Added ${quantity} ${item.label} to your cart`,
+                );
+              }}
+            />
+          </View>
+        )}
         ref={scroll}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={s.content}
-      >
-        <View style={s.header}>
-          <View accessible accessibilityLabel="thriftto" style={s.brand}>
-            <Mark />
-            <Text style={s.wordmark}>thriftto</Text>
-          </View>
-          <Button
-            disabled={!ready}
-            accessibilityLabel={
-              area ? `Delivery PIN ${area.pin}. Change PIN` : "Set delivery PIN"
-            }
-            onPress={() => {
-              Keyboard.dismiss();
-              setPicker(true);
-            }}
-            style={s.picker}
-          >
-            <Icon name="pin" color={c.mint} size={18} />
-            <View style={s.shrink}>
-              <Text style={s.city}>Deliver to</Text>
-              <Text style={s.pin}>{area?.pin ?? "Set PIN"}</Text>
-            </View>
-            <Icon name="down" size={16} />
-          </Button>
-        </View>
-        <SearchBar
-          value={draft}
-          browse={() => setBrowsing(true)}
-          change={(text) => {
-            cancel();
-            setDraft(text);
-          }}
-          submit={() => submit(draft)}
-        />
-        <Button
-          accessibilityLabel={`Connect your stores. ${connected.length} of 7 connected`}
-          onPress={() => {
-            Keyboard.dismiss();
-            setStoresOpen(true);
-          }}
-          style={s.shop}
-        >
-          <Text style={s.pinLabel}>
-            {connected.length
-              ? `${connected.length} of 7 stores connected`
-              : "Connect your stores"}
-          </Text>
-          <Icon name="arrow" color={c.ink} size={20} />
-        </Button>
-        {debug && (
-          <Button
-            accessibilityLabel="Manual capture (debug)"
-            onPress={() => setShop(true)}
-            style={s.ghost}
-          >
-            <Text style={s.action}>Manual capture (debug)</Text>
-          </Button>
-        )}
-        {showing && searched && (
-          <Results
-            refresh={() => submit(query)}
-            cart={cart}
-            reduced={reduced}
-            connected={connected}
-            results={storeResults}
-            items={found}
-            fix={(provider, uri) => setPage({ provider, uri, mode: "fix" })}
-            buy={(item) =>
-              setPage({
-                provider: item.provider,
-                uri: item.productUrl,
-                mode: "buy",
-              })
-            }
-            add={(item, quantity) => {
-              const error = addError(cart, item, area?.pin, new Date());
-              if (error) {
-                Alert.alert("Couldn’t add item", error);
-                return;
-              }
-              setBasketOffers((previous) => {
-                const offers = new Map<string, ReviewItem>();
-                for (const offer of [...previous, ...found]) {
-                  if (
-                    offer.label === item.label ||
-                    cart.some((entry) => entry.label === offer.label)
-                  )
-                    offers.set(`${offer.provider}:${offer.productId}`, offer);
+        ListHeaderComponent={
+          <>
+            <View style={s.header}>
+              <View accessible accessibilityLabel="thriftto" style={s.brand}>
+                <Mark />
+                <Text style={s.wordmark}>thriftto</Text>
+              </View>
+              <Button
+                disabled={!ready}
+                accessibilityLabel={
+                  area
+                    ? `Delivery PIN ${area.pin}. Change PIN`
+                    : "Set delivery PIN"
                 }
-                return [...offers.values()];
-              });
-              updateCart((current) => addSelection(current, item, quantity));
-              AccessibilityInfo.announceForAccessibility(
-                `Added ${quantity} ${item.label} to your cart`,
-              );
-            }}
-          />
-        )}
-        {showing && note ? <Text style={s.label}>{note}</Text> : null}
-        {showing && data && group ? (
-          <>
-            <Text accessibilityRole="header" style={[s.city, s.section]}>
-              Prices from thriftto
-            </Text>
-            {data.truncated && (
-              <Text style={s.secondary}>
-                First {data.groups.length} matches. Refine your search for more.
-              </Text>
-            )}
-            <Product
-              favorites={favorites}
-              group={group}
-              groups={data.groups}
-              choose={setSku}
-              reduced={reduced}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setPicker(true);
+                }}
+                style={s.picker}
+              >
+                <Icon name="pin" color={c.mint} size={18} />
+                <View style={s.shrink}>
+                  <Text style={s.city}>Deliver to</Text>
+                  <Text style={s.pin}>{area?.pin ?? "Set PIN"}</Text>
+                </View>
+                <Icon name="down" size={16} />
+              </Button>
+            </View>
+            <SearchBar
+              value={draft}
+              browse={() => setBrowsing(true)}
+              change={(text) => {
+                cancel();
+                setDraft(text);
+              }}
+              submit={() => submit(draft)}
             />
-            <Offers
-              refresh={() => submit(query)}
-              key={`${area?.pin}:${group.sku}`}
-              group={group}
-              reduced={reduced}
-            />
-          </>
-        ) : (
-          <>
-            {showing && typeof result === "string" && (
-              <Text accessibilityRole="alert" style={s.notice}>
-                {result}
+            <Button
+              accessibilityLabel={`Connect your stores. ${connected.length} of 7 connected`}
+              onPress={() => {
+                Keyboard.dismiss();
+                setStoresOpen(true);
+              }}
+              style={s.shop}
+            >
+              <Text style={s.pinLabel}>
+                {connected.length
+                  ? `${connected.length} of 7 stores connected`
+                  : "Connect your stores"}
               </Text>
+              <Icon name="arrow" color={c.ink} size={20} />
+            </Button>
+            {debug && (
+              <Button
+                accessibilityLabel="Manual capture (debug)"
+                onPress={() => setShop(true)}
+                style={s.ghost}
+              >
+                <Text style={s.action}>Manual capture (debug)</Text>
+              </Button>
             )}
-            {!searched && (
-              <Discovery
-                saved={favorites.saved}
-                choose={(name) => submit(name)}
+            {showing && searched && (
+              <Results
+                reduced={reduced}
+                connected={connected}
+                results={storeResults}
+                hasProducts={products.length > 0}
+                fix={(provider, uri) => setPage({ provider, uri, mode: "fix" })}
               />
             )}
           </>
-        )}
-        {showing && data && (
-          <View style={s.coverage}>
-            <Text accessibilityRole="header" style={s.city}>
-              Stores in thriftto
-            </Text>
-            {data.coverage.map(({ provider, status }) => (
-              <View
-                key={provider}
-                accessible
-                accessibilityLabel={`${stores[provider]}: ${COVERAGE[status]}`}
-                style={s.status}
-              >
-                <Text style={s.city}>{stores[provider]}</Text>
-                <Text style={s.secondary}>{COVERAGE[status]}</Text>
+        }
+        ListFooterComponent={
+          <>
+            {showing && data && group ? (
+              <>
+                <Text accessibilityRole="header" style={[s.city, s.section]}>
+                  Prices from thriftto
+                </Text>
+                {data.truncated && (
+                  <Text style={s.secondary}>
+                    First {data.groups.length} matches. Refine your search for
+                    more.
+                  </Text>
+                )}
+                <Product
+                  favorites={favorites}
+                  group={group}
+                  groups={data.groups}
+                  choose={setSku}
+                  reduced={reduced}
+                />
+                <Offers
+                  refresh={() => submit(query)}
+                  key={`${area?.pin}:${group.sku}`}
+                  group={group}
+                  reduced={reduced}
+                />
+              </>
+            ) : (
+              <>
+                {showing && typeof result === "string" && (
+                  <Text accessibilityRole="alert" style={s.notice}>
+                    {result}
+                  </Text>
+                )}
+                {!searched && (
+                  <Discovery
+                    saved={favorites.saved}
+                    choose={(name) => submit(name)}
+                  />
+                )}
+              </>
+            )}
+            {showing && data && (
+              <View style={s.coverage}>
+                <Text accessibilityRole="header" style={s.city}>
+                  Stores in thriftto
+                </Text>
+                {data.coverage.map(({ provider, status }) => (
+                  <View
+                    key={provider}
+                    accessible
+                    accessibilityLabel={`${stores[provider]}: ${COVERAGE[status]}`}
+                    style={s.status}
+                  >
+                    <Text style={s.city}>{stores[provider]}</Text>
+                    <Text style={s.secondary}>{COVERAGE[status]}</Text>
+                  </View>
+                ))}
               </View>
-            ))}
-          </View>
-        )}
-        {!cart.length && <SafeAreaView edges={["bottom"]} />}
-      </ScrollView>
+            )}
+            {!cart.length && <SafeAreaView edges={["bottom"]} />}
+          </>
+        }
+      />
       {cart.length > 0 && (
         <SafeAreaView edges={["bottom"]} style={s.cartBar}>
           <Button
             accessibilityLabel={`View cart, ${cartCount} items`}
             onPress={() => {
               Keyboard.dismiss();
+              cancel();
               setCartOpen(true);
             }}
             style={s.cart}
@@ -623,10 +625,7 @@ function Compare() {
           </Button>
         </SafeAreaView>
       )}
-      <HiddenPages
-        jobs={jobs}
-        report={(id, event) => run.current?.event(id, event)}
-      />
+      <HiddenPages jobs={jobs} report={run.current?.event} />
       {storesOpen && (
         <ConnectStores
           connected={connected}
@@ -635,7 +634,15 @@ function Compare() {
             setStoresOpen(false);
             setPage(next);
           }}
-          disconnect={disconnect}
+          disconnect={(provider) => {
+            cancel();
+            disconnect(provider);
+            setFound([]);
+            setStoreResults({});
+            setBasketOffers((previous) =>
+              previous.filter((offer) => offer.provider !== provider),
+            );
+          }}
           debug={debug}
           setDebug={setDebug}
           close={() => setStoresOpen(false)}
@@ -691,6 +698,24 @@ function Compare() {
           close={() => setShop(false)}
         />
       )}
+      {approval && (
+        <Sheet
+          title="Confirm delivery"
+          closeLabel="Cancel search"
+          close={() => setApproval(undefined)}
+          reduced={reduced}
+        >
+          <PinConfirmation
+            pin={approval.pin}
+            connected={connected}
+            action={`Search for ${approval.query}`}
+            onConfirm={() => {
+              setApproval(undefined);
+              beginSearch(approval.query, approval.pin);
+            }}
+          />
+        </Sheet>
+      )}
       {switchTo && (
         <SwitchPin
           pin={switchTo}
@@ -741,6 +766,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  productRow: { marginTop: 12 },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   shrink: { flexShrink: 1 },

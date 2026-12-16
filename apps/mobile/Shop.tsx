@@ -1,3 +1,4 @@
+import { randomUUID } from "expo-crypto";
 import * as Location from "expo-location";
 import * as SecureStore from "expo-secure-store";
 import {
@@ -12,7 +13,6 @@ import {
   AppState,
   Keyboard,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   ScrollView,
   Share,
@@ -24,13 +24,13 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
+import { bridge, canInspect, visibleDecision } from "./bridge";
 import {
   acceptCapture,
   applyEdit,
   confirmPin,
   type Dropped,
   ingestEndpoint,
-  navigationDecision,
   PROVIDERS,
   type Provider,
   pageProvider,
@@ -41,12 +41,14 @@ import {
   sendObservations,
   TOKEN_KEY,
   toJsonl,
+  unsentObservations,
 } from "./capture";
 import { captureScript } from "./capture.bundle";
 import { detectPin } from "./location";
 import { permit } from "./locationPermission";
-import { sensitivePath } from "./paths";
-import { Bar, Button, palette as c, design, Icon } from "./ui";
+import { PinConfirmation } from "./SwitchPin";
+
+import { Bar, Button, palette as c, confirmExternal, design, Icon } from "./ui";
 
 type BrowserProps = {
   ref?: Ref<WebView>;
@@ -63,7 +65,9 @@ type BrowserProps = {
   }) => boolean;
   onOpenWindow?: (event: { nativeEvent: { targetUrl: string } }) => void;
   onNavigationStateChange?: (nav: { url: string }) => void;
-  onMessage?: (event: { nativeEvent: { data: string } }) => void;
+  onLoadStart?: () => void;
+  onLoad?: (event: { nativeEvent: { url: string } }) => void;
+  onMessage?: (event: { nativeEvent: { data: string; url: string } }) => void;
 };
 
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
@@ -123,11 +127,11 @@ export default function Shop({
   close: () => void;
 }) {
   const web = useRef<WebView>(null);
-  const generation = useRef(0);
+  const committed = useRef<string | undefined>(undefined);
   const cancelLookup = useRef<(() => void) | null>(null);
   const pending = useRef<
     | {
-        gen: number;
+        channel: ReturnType<typeof bridge>;
         timer: ReturnType<typeof setTimeout>;
         provider: Provider;
       }
@@ -144,8 +148,9 @@ export default function Shop({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
+  const [confirmSend, setConfirmSend] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
-  const [tokenSaved, setTokenSaved] = useState(false);
+
   const [discard, setDiscard] = useState(false);
   const [locating, setLocating] = useState(false);
 
@@ -156,19 +161,19 @@ export default function Shop({
     },
     [],
   );
-  useEffect(() => {
-    void SecureStore.getItemAsync(TOKEN_KEY)
-      .then((value) => {
-        if (value && parseToken(value)) setTokenSaved(true);
-      })
-      .catch(() => setMessage("Couldn't read the saved token."));
-  }, []);
-
+  function invalidate() {
+    const flight = pending.current;
+    if (flight) {
+      flight.channel.invalidate();
+      clearTimeout(flight.timer);
+      pending.current = undefined;
+      setBusy(false);
+    }
+    committed.current = undefined;
+  }
   function choose(next: Provider) {
-    if (pending.current) clearTimeout(pending.current.timer);
-    pending.current = undefined;
-    generation.current += 1;
-    setBusy(false);
+    if (next === store) return;
+    invalidate();
     setStore(next);
     setUri(STORES[next].start);
     setPageUrl(STORES[next].start);
@@ -184,28 +189,33 @@ export default function Shop({
   }
 
   function savePrices() {
-    if (sensitivePath(pageUrl))
-      return setMessage("Capture is off on cart, checkout and payment pages.");
+    if (committed.current !== pageUrl || !canInspect(pageUrl))
+      return setMessage("Open a loaded product or search page to save prices.");
     const provider = pageProvider(pageUrl);
     if (!provider || busy) {
       if (!provider) setMessage("Open a store page first.");
       return;
     }
-    const gen = ++generation.current;
+    const channel = bridge(randomUUID(), pageUrl);
+    if (!channel.commit(pageUrl)) return;
     setBusy(true);
     setMessage("");
     const timer = setTimeout(() => {
-      if (generation.current !== gen) return;
+      if (pending.current?.channel !== channel) return;
+      channel.invalidate();
+      pending.current = undefined;
       setBusy(false);
       setMessage("Couldn't read this page. Try again.");
     }, 8000);
-    pending.current = { gen, timer, provider };
-    web.current?.injectJavaScript(captureScript);
+    pending.current = { channel, timer, provider };
+    web.current?.injectJavaScript(channel.script(captureScript));
   }
 
-  function onMessage(data: string) {
+  function onMessage(raw: string, sender: string) {
     const flight = pending.current;
-    if (!flight || flight.gen !== generation.current) return;
+    if (!flight) return;
+    const data = flight.channel.accept(sender, raw);
+    if (data === undefined) return;
     clearTimeout(flight.timer);
     pending.current = undefined;
     setBusy(false);
@@ -285,24 +295,29 @@ export default function Shop({
     if (!endpoint) return setMessage("The ingest address is not allowed.");
     const typed = tokenDraft ? parseToken(tokenDraft) : undefined;
     if (tokenDraft && !typed) return setMessage("That token can't be used.");
-    let token = typed;
-    try {
-      if (token) await SecureStore.setItemAsync(TOKEN_KEY, token);
-      else
-        token = parseToken((await SecureStore.getItemAsync(TOKEN_KEY)) ?? "");
-    } catch {
-      setMessage("Couldn't use the saved token.");
-      return;
-    }
+    if (sending) return;
+    const token = typed;
     if (!token) return setMessage("Paste an ingest token first.");
     const body = toJsonl(items, pin);
     if (!body) return setMessage("Couldn't prepare prices to send.");
     setSending(true);
     try {
-      await sendObservations(endpoint, token, body);
+      const { accepted, rejected } = await sendObservations(
+        endpoint,
+        token,
+        body,
+      );
       setTokenDraft("");
-      setTokenSaved(true);
-      setMessage("Sent to thriftto.");
+      const unsent = unsentObservations(items, { accepted, rejected });
+      const remaining = new Set(unsent.map((item) => item.id));
+      setItems((current) =>
+        current.filter(
+          (item) => !items.includes(item) || remaining.has(item.id),
+        ),
+      );
+      setMessage(
+        `${accepted} accepted. ${unsent.length} unsent, kept for review.`,
+      );
     } catch {
       setMessage("Couldn't send. You can still share the JSONL.");
     } finally {
@@ -370,36 +385,38 @@ export default function Shop({
             ref: web,
             source: { uri },
             style: s.web,
-            originWhitelist: ["https://*", "http://*"],
+            originWhitelist: ["*"],
             sharedCookiesEnabled: true,
             setSupportMultipleWindows: false,
             javaScriptCanOpenWindowsAutomatically: false,
             allowsBackForwardNavigationGestures: true,
             onShouldStartLoadWithRequest: (request) => {
-              const decision = navigationDecision(
-                request.url,
-                request.isTopFrame,
-              );
+              const decision = visibleDecision(request.url, request.isTopFrame);
               if (decision === "load") return true;
-              if (decision === "external") {
-                void Linking.openURL(request.url).catch(() =>
-                  setMessage("Couldn't open that link outside the shop."),
-                );
-              }
+              if (decision === "external") confirmExternal(request.url);
               return false;
             },
             onOpenWindow: (event) => {
               const target = event.nativeEvent.targetUrl;
-              const decision = navigationDecision(target, true);
+              const decision = visibleDecision(target, true);
               if (decision === "external") {
-                void Linking.openURL(target).catch(() => undefined);
+                confirmExternal(target);
               } else if (decision === "load") {
                 setUri(target);
                 setPageUrl(target);
               }
             },
-            onNavigationStateChange: (nav) => setPageUrl(nav.url),
-            onMessage: (event) => onMessage(event.nativeEvent.data),
+            onLoadStart: invalidate,
+            onLoad: ({ nativeEvent }) => {
+              committed.current = nativeEvent.url;
+              setPageUrl(nativeEvent.url);
+            },
+            onNavigationStateChange: (nav) => {
+              if (nav.url !== committed.current) invalidate();
+              setPageUrl(nav.url);
+            },
+            onMessage: (event) =>
+              onMessage(event.nativeEvent.data, event.nativeEvent.url),
           })}
         </View>
         {message ? (
@@ -550,11 +567,7 @@ export default function Shop({
                 autoComplete="off"
                 autoCorrect={false}
                 autoCapitalize="none"
-                placeholder={
-                  tokenSaved
-                    ? "Token saved on this device"
-                    : "Paste ingest token"
-                }
+                placeholder="Token for this send only"
                 placeholderTextColor={c.muted}
                 keyboardAppearance="dark"
                 selectionColor={c.mint}
@@ -565,15 +578,48 @@ export default function Shop({
                   {message}
                 </Text>
               ) : null}
+              <Text style={s.note}>
+                Send the reviewed product details, prices, timestamps and PIN to
+                thriftto once. Searches never upload automatically.
+              </Text>
               <Button
-                accessibilityLabel="Send to thriftto"
-                onPress={() => void send()}
-                style={s.save}
+                accessibilityLabel="Delete previously saved token"
+                onPress={() => {
+                  setTokenDraft("");
+                  void SecureStore.deleteItemAsync(TOKEN_KEY).then(
+                    () => setMessage("Saved token deleted."),
+                    () => setMessage("Couldn’t delete the saved token."),
+                  );
+                }}
               >
-                <Text style={s.saveLabel}>
-                  {sending ? "Sending…" : "Send to thriftto"}
-                </Text>
+                <Text style={s.action}>Delete saved token</Text>
               </Button>
+              {confirmSend && pin ? (
+                <PinConfirmation
+                  pin={pin}
+                  connected={[...new Set(items.map((item) => item.provider))]}
+                  action="Confirm and send once"
+                  onConfirm={() => {
+                    setConfirmSend(false);
+                    void send();
+                  }}
+                />
+              ) : (
+                <Button
+                  disabled={sending}
+                  accessibilityLabel="Send to thriftto"
+                  onPress={() =>
+                    pin
+                      ? setConfirmSend(true)
+                      : setMessage("Confirm a delivery PIN first.")
+                  }
+                  style={s.save}
+                >
+                  <Text style={s.saveLabel}>
+                    {sending ? "Sending…" : "Send to thriftto"}
+                  </Text>
+                </Button>
+              )}
               <Button
                 accessibilityLabel="Share as JSONL"
                 onPress={() => void share()}
