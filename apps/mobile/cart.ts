@@ -246,10 +246,11 @@ export function sections(cart: readonly CartItem[]) {
 
 export type AddResult =
   | { status: "progress"; added: number }
-  | { status: "added"; added: number }
+  | { status: "added"; added: number; readback?: true }
   | { status: "price_changed"; added: number; priceInr: string }
   | {
       status: "failed";
+      observed?: number;
       added: number;
       reason: "no_button" | "not_confirmed" | "price_unreadable" | "timed_out";
     }
@@ -257,7 +258,15 @@ export type AddResult =
 
 const REASONS = new Set(["no_button", "not_confirmed", "price_unreadable"]);
 const PAGES = new Set(["login", "location", "captcha", "blocked"]);
-const KEYS = new Set(["type", "status", "added", "priceInr", "reason", "page"]);
+const KEYS = new Set([
+  "type",
+  "status",
+  "added",
+  "priceInr",
+  "reason",
+  "page",
+  "observed",
+]);
 
 export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
   if (job.kind !== "cart" || event.type === "loading") return undefined;
@@ -309,12 +318,20 @@ export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
       status: "failed",
       added,
       reason: m.reason as "no_button" | "not_confirmed" | "price_unreadable",
+      ...(typeof m.observed === "number" &&
+      Number.isInteger(m.observed) &&
+      m.observed >= 0 &&
+      m.observed < 100
+        ? { observed: m.observed }
+        : {}),
     };
   if ((m.status === "price_changed" || m.status === "added") && seen) {
     if (paise(seen) !== paise(job.priceInr))
       return { status: "price_changed", added, priceInr: seen };
     if (m.status === "added" && added === job.quantity)
-      return { status: "added", added };
+      return event.readback
+        ? { status: "added", added, readback: true }
+        : { status: "added", added };
     return { status: "failed", added, reason: "not_confirmed" };
   }
   return undefined;
@@ -390,7 +407,14 @@ export function startCheckout(options: {
         result.status !== "added" &&
         result.status !== "attention"
       )
-        return { status: "failed", reason: "not_confirmed", added: confirmed };
+        return {
+          status: "failed",
+          reason: "not_confirmed",
+          added: confirmed,
+          ...(result.status === "failed" && result.observed !== undefined
+            ? { observed: result.observed }
+            : {}),
+        };
       return result;
     },
     timeout: () => ({

@@ -12,13 +12,16 @@ import { parserFor } from "./store-parser";
 type CartWindow = Window & {
   ReactNativeWebView?: { postMessage: (message: string) => void };
   __thrifttoCart?: unknown;
+  __thrifttoConfirmed?: () => void;
 };
 
 /** shortcut: ADD and + controls are found by visible label text; unverified on every store until a phone test. */
 const ADD =
   /^(?:add|add to cart|add to basket|add to bag|add item|add item to cart)$/i;
 const PLUS =
-  /^(?:\+|increase(?: quantity)?|increment|add one(?: more)?|plus)$/i;
+  /^(?:\+|increase(?: quantity)?|increment|add one(?: more)?|plus|add one item)$/i;
+const MINUS = /^(?:[-−–]|decrease(?: quantity)?|decrement|remove one|minus)$/i;
+const CONTROLS = 'button,[role="button"]';
 const SETTLE_MS = 8000;
 const CONFIRM_MS = 3000;
 
@@ -35,6 +38,8 @@ const params = view.__thrifttoCart as
 const paise = (inr: string) => Math.round(Number(inr) * 100);
 let added = 0;
 const url = new URL(location.href);
+const blinkit =
+  url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
 const originalDocument = document;
 function active() {
   return (
@@ -69,6 +74,7 @@ function label(el: Element) {
 }
 
 function visible(el: Element) {
+  if (el.closest("[hidden],[aria-hidden=true],[inert]")) return false;
   const box = el.getBoundingClientRect();
   if (!box.width || !box.height) return false;
   const style = getComputedStyle(el);
@@ -114,6 +120,29 @@ function productCard(id: string) {
   const cards = [...document.querySelectorAll(PRODUCT)].filter((el) =>
     IDS.some((attr) => el.getAttribute(attr) === id),
   );
+  if (
+    !cards.length &&
+    blinkit &&
+    productIdFromUrl(
+      "blinkit",
+      document.querySelector('link[rel="canonical"]')?.getAttribute("href") ??
+        "",
+    ) === id
+  ) {
+    for (const node of document.querySelectorAll("div[data-pf]")) {
+      if (
+        node.childElementCount ||
+        !/^\(inclusive of all taxes\)$/i.test(label(node))
+      )
+        continue;
+      const panel = node.parentElement?.parentElement?.parentElement;
+      if (
+        panel?.matches("div[data-pf]") &&
+        !panel.closest('a,[role="button"],article')
+      )
+        cards.push(panel);
+    }
+  }
   const element = cards[0];
   if (
     !element ||
@@ -140,11 +169,34 @@ function productCard(id: string) {
     packs.length !== 1 ||
     !pack ||
     !visible(pack) ||
-    pack.textContent?.trim() !== row.pack ||
+    packText(pack.textContent) !== row.pack ||
     row.pack !== params?.pack
   )
     return;
   return { element, priceInr: row.priceInr };
+}
+
+function cartBar() {
+  if (!blinkit) return;
+  const bars = [
+    ...document.querySelectorAll(
+      '[data-testid="cart-bar"],[data-testid="cart-button"],a[href="/cart"],[role="button"],button',
+    ),
+  ].filter(
+    (el) =>
+      /\b(?:view |my )?cart\b/i.test(label(el)) &&
+      /\b\d+\s+items?\b/i.test(label(el)) &&
+      visible(el),
+  );
+  if (bars.length !== 1 || !bars[0]) return;
+  const text = label(bars[0]);
+  const amounts = text.match(/₹\s*[\d,.]+/g);
+  const total = amounts?.length === 1 && parseInr(amounts[0]);
+  if (total)
+    return {
+      count: Number(/\b(\d+)\s+items?\b/i.exec(text)?.[1]),
+      total: paise(total),
+    };
 }
 
 function target(id: string) {
@@ -158,9 +210,9 @@ function target(id: string) {
     )
   )
     return;
-  const buttons = [
-    ...element.querySelectorAll<HTMLElement>('button,[role="button"]'),
-  ].filter((el) => ADD.test(label(el)) || PLUS.test(label(el)));
+  const buttons = [...element.querySelectorAll<HTMLElement>(CONTROLS)].filter(
+    (el) => ADD.test(label(el)) || PLUS.test(label(el)),
+  );
   const button = buttons[0];
   if (
     buttons.length !== 1 ||
@@ -171,28 +223,44 @@ function target(id: string) {
     )
   )
     return;
-  const box = button.parentElement;
-  if (
-    !box ||
-    (!params?.searchOnly && box !== element && box.parentElement !== element)
-  )
-    return;
-  const counts = [...box.querySelectorAll("*")].filter(
-    (el) => !el.childElementCount && /^\d+$/.test(el.textContent?.trim() ?? ""),
-  );
-  const quantity = counts[0];
-  const count = Number(quantity?.textContent);
-  if (ADD.test(label(button))) {
-    if (!counts.length) return { button, count: 0, priceInr };
-  } else if (
-    counts.length === 1 &&
-    quantity &&
-    visible(quantity) &&
-    quantity.parentElement === box &&
-    count > 0 &&
-    count < 100
-  )
-    return { button, count, priceInr };
+  let box = button.parentElement;
+  for (
+    let depth = 0;
+    box && depth < 4 && element.contains(box);
+    depth++, box = box.parentElement
+  ) {
+    const counts = [...box.querySelectorAll("*")].filter(
+      (el) =>
+        !el.childElementCount &&
+        /^\d+$/.test(el.textContent?.trim() ?? "") &&
+        visible(el),
+    );
+    if (ADD.test(label(button))) {
+      if (
+        !counts.length &&
+        (params?.searchOnly || box === element || box.parentElement === element)
+      )
+        return { button, count: 0, priceInr, minus: undefined };
+      return;
+    }
+    if (!counts.length) continue;
+    const count = Number(counts[0]?.textContent);
+    const minus = [...box.querySelectorAll<HTMLElement>(CONTROLS)].filter(
+      (el) =>
+        MINUS.test(label(el)) &&
+        visible(el) &&
+        !el.closest("a[href],[aria-disabled=true]"),
+    );
+    if (
+      counts.length !== 1 ||
+      count < 1 ||
+      count > 99 ||
+      minus.length > 1 ||
+      (depth > 0 && minus.length !== 1)
+    )
+      return;
+    return { button, count, priceInr, minus: minus[0] };
+  }
 }
 
 async function run(id: string, quantity: number, expected: string) {
@@ -207,7 +275,12 @@ async function run(id: string, quantity: number, expected: string) {
     return post({ status: "failed", reason: "price_unreadable", added: 0 });
   const seen = ready.priceInr;
   if (ready.count !== 0)
-    return post({ status: "failed", reason: "not_confirmed", added: 0 });
+    return post({
+      status: "failed",
+      reason: "not_confirmed",
+      added: 0,
+      observed: ready.count,
+    });
   if (paise(seen) !== paise(expected))
     return post({ status: "price_changed", added: 0, priceInr: seen });
   let before = ready.count;
@@ -220,22 +293,65 @@ async function run(id: string, quantity: number, expected: string) {
     )
       return post({ status: "failed", reason: "not_confirmed", added });
     if (!active()) return;
+    const bar = cartBar();
     current.button.click();
-    const after = await until(() => {
+    let after = await until(() => {
       const next = target(id);
       return next && next.count !== before ? next : undefined;
     }, CONFIRM_MS);
+    if (!active() || pageState(0) !== "ok")
+      return post({ status: "failed", reason: "not_confirmed", added });
+    const updated = bar && cartBar();
+    const delta =
+      updated &&
+      bar &&
+      updated.total - bar.total ===
+        (updated.count - bar.count) * paise(expected)
+        ? updated.count - bar.count
+        : undefined;
+    if (
+      !after &&
+      delta === 1 &&
+      before + 1 === quantity &&
+      !current.button.isConnected
+    ) {
+      added++;
+      break;
+    }
+    if (
+      after?.minus &&
+      after.count === quantity + 1 &&
+      before + 1 === quantity &&
+      delta === 2 &&
+      paise(after.priceInr) === paise(expected) &&
+      active()
+    ) {
+      after.minus.click();
+      after = await until(() => {
+        const next = target(id);
+        return next?.count === quantity && pageState(0) === "ok"
+          ? next
+          : undefined;
+      }, CONFIRM_MS);
+    }
     if (
       !after ||
       after.count !== before + 1 ||
       paise(after.priceInr) !== paise(expected)
     )
-      return post({ status: "failed", reason: "not_confirmed", added });
+      return post({
+        status: "failed",
+        reason: "not_confirmed",
+        added,
+        observed: after?.count,
+      });
     before = after.count;
     added += 1;
     if (added < quantity) post({ status: "progress", added, priceInr: seen });
   }
-  post({ status: "added", added, priceInr: seen });
+  if (!active()) return;
+  if (view.__thrifttoConfirmed) view.__thrifttoConfirmed();
+  else post({ status: "added", added, priceInr: seen });
 }
 
 if (

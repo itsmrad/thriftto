@@ -71,21 +71,28 @@ export function useCart() {
 }
 
 function outcomeText(item: CartItem, result: AddResult | undefined) {
-  if (!result) return "Not added: thriftto stopped before this item.";
+  if (!result) return `Add this item on ${STORES[item.provider].name}.`;
   switch (result.status) {
     case "progress":
     case "added":
-      return `Store reported ${result.added} added. Check the quantity.`;
+      return result.status === "added" && result.readback
+        ? `${result.added} added on ${STORES[item.provider].name}.`
+        : "Quantity not confirmed.";
     case "price_changed":
-      return `Store reported ${price(Math.round(Number(result.priceInr) * 100))}, was ${price(Math.round(Number(item.priceInr) * 100))}. Check the quantity before adding more.`;
+      return `Price changed from ${price(paise(item.priceInr))} to ${price(paise(result.priceInr))}.`;
     case "attention":
       return `Stopped: ${ATTENTION_TEXT[result.reason]}.`;
     case "failed":
       return {
         no_button: "Not added: couldn’t find the Add button.",
-        not_confirmed: `Couldn’t confirm the add${result.added ? ` after ${result.added}` : ""}. Check it on the store.`,
+        not_confirmed:
+          result.observed === undefined
+            ? "Quantity not confirmed."
+            : result.observed === item.quantity
+              ? `Already in your ${STORES[item.provider].name} cart.`
+              : `${STORES[item.provider].name} shows ${result.observed}. You chose ${item.quantity}.`,
         price_unreadable: "Not added: couldn’t read the price.",
-        timed_out: "Timed out. Check the store before adding more.",
+        timed_out: "Quantity not confirmed.",
       }[result.reason];
   }
 }
@@ -239,6 +246,7 @@ export function CartSheet({
     if (!first) return;
     setRunning({ provider, done: 0, total: 1 });
     let mounting: Job | undefined;
+    let reservation: CartItem | undefined;
     run.current = startCheckout({
       provider,
       cart: [first],
@@ -253,7 +261,8 @@ export function CartSheet({
           current.map((entry) => {
             if (entry !== first) return entry;
             reserved = true;
-            return { ...entry, uncertain: true };
+            reservation = { ...entry, uncertain: true };
+            return reservation;
           }),
         ).then((saved) => {
           if (mounting !== job) return;
@@ -273,6 +282,21 @@ export function CartSheet({
           setRunning((state) => state && { ...state, done: state.done + 1 });
       },
       done: (outcomes) => {
+        const result = outcomes[0]?.result;
+        if (
+          result?.status === "added" &&
+          result.readback &&
+          reservation &&
+          result.added === first.quantity - first.added
+        ) {
+          void update((current) =>
+            current.map((entry) => {
+              if (entry !== reservation) return entry;
+              const { uncertain: _, ...confirmed } = entry;
+              return { ...confirmed, added: entry.quantity };
+            }),
+          );
+        }
         run.current = undefined;
         setRunning(undefined);
         setReview({
@@ -401,9 +425,6 @@ export function CartSheet({
             Adding to your {STORES[running.provider].name} cart…{" "}
             {Math.min(running.done + 1, running.total)} of {running.total}
           </Text>
-          <Text style={s.note}>
-            Check the first item in the store before adding any others.
-          </Text>
           <Skeleton />
           <Button
             accessibilityLabel="Stop adding items"
@@ -420,11 +441,6 @@ export function CartSheet({
       )}
       {review && (
         <View style={s.card}>
-          <Text style={s.note}>
-            Store reports are unverified. Check the quantities on{" "}
-            {STORES[review.provider].name} and add any remaining items there
-            yourself.
-          </Text>
           {review.outcomes.map(({ item, result }) => (
             <View key={item.key} style={s.outcome}>
               <Text style={s.name}>
@@ -644,15 +660,29 @@ export function CartSheet({
                     >
                       {quoteAge(item.observedAt, now).label}
                     </Text>
-                    {item.uncertain ? (
-                      <Text style={s.warn}>
-                        Check quantity on {name}. Automatic adds paused. Finish
-                        this item manually.
-                      </Text>
+                    {item.uncertain && !busy ? (
+                      <>
+                        {!review && (
+                          <Text style={s.note}>Quantity not confirmed.</Text>
+                        )}
+                        <Button
+                          accessibilityLabel={`Fix ${item.label} on ${name}`}
+                          onPress={() =>
+                            open({
+                              provider: item.provider,
+                              uri: item.productUrl,
+                              mode: "buy",
+                            })
+                          }
+                          style={s.left}
+                        >
+                          <Text style={s.action}>Fix on {name}</Text>
+                        </Button>
+                      </>
                     ) : (
                       item.added > 0 && (
                         <Text style={s.note}>
-                          {name} reported {item.added} added
+                          {item.added} added on {name}
                           {item.quantity < item.added
                             ? ". Remove the extra on the store."
                             : ""}
