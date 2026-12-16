@@ -148,7 +148,7 @@ export type Visible = {
   mode: "connect" | "address" | "fix" | "buy" | "checkout";
 };
 
-function connectionLabel(provider: Provider, state: Connection) {
+export function connectionLabel(provider: Provider, state: Connection) {
   const name = STORES[provider].name;
   switch (state) {
     case "address":

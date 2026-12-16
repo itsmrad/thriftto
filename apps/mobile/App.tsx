@@ -1,13 +1,14 @@
 import type { PriceSearchResult } from "@thriftto/comparison";
 import { fetch } from "expo/fetch";
 import * as Location from "expo-location";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Alert,
   AppState,
   FlatList,
   Keyboard,
+  Linking,
   StatusBar,
   StyleSheet,
   Text,
@@ -17,9 +18,10 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
-import { CartSheet, useCart } from "./Cart.tsx";
+import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import { needsReview, reconcileStore } from "./cart";
+import type { TestAdd } from "./dev-e2e";
 import { selection } from "./list";
 import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
@@ -30,6 +32,7 @@ import { Discovery, Product, stores, useFavorites } from "./products";
 import Shop from "./Shop";
 import {
   ConnectStores,
+  connectionLabel,
   HiddenPages,
   Results,
   StorePage,
@@ -341,32 +344,44 @@ function Compare() {
     );
   }
 
-  function searchStores(next: string, pin: string) {
-    if (!connected.length) return;
+  function searchStores(
+    next: string,
+    pin: string | undefined,
+    providers = connected,
+    report?: (result: StoreResult) => void,
+    verify = false,
+  ) {
+    if (!providers.length) return;
     const score = relevance(next);
     setStoreResults(
-      Object.fromEntries(connected.map((provider) => [provider, "loading"])),
+      Object.fromEntries(providers.map((provider) => [provider, "loading"])),
     );
     setFound([]);
 
     const current = startSearch({
       parallel: PRODUCTION_PARALLEL,
-      pin,
+      ...(pin ? { pin } : {}),
       query: next,
-      connected,
+      connected: providers,
       mount: setJobs,
       update: (provider, outcome) => {
-        if (outcome.status !== "no_results")
+        if (verify || outcome.status !== "no_results")
           record(provider, connectionState(outcome));
         let result = outcome;
         if (outcome.status === "found") {
-          const items = outcome.items.filter(score);
+          const items = verify ? outcome.items : outcome.items.filter(score);
           result = items.length
             ? { ...outcome, items }
-            : { status: "no_results" };
+            : {
+                status: "no_results",
+                ...(outcome.diagnostic
+                  ? { diagnostic: outcome.diagnostic }
+                  : {}),
+              };
           setFound((previous) => [...previous, ...items]);
         }
         setStoreResults((all) => ({ ...all, [provider]: result }));
+        report?.(result);
       },
       done: (items) => {
         if (run.current !== current) return;
@@ -452,6 +467,119 @@ function Compare() {
       previous.filter((offer) => offer.provider !== provider),
     );
   }
+  function addItem(item: ReviewItem, quantity: number) {
+    setBasketOffers((previous) => {
+      const offers = new Map<string, ReviewItem>();
+      for (const offer of [...previous, ...found]) {
+        if (
+          offer.label === item.label ||
+          cart.some((entry) => entry.label === offer.label)
+        )
+          offers.set(`${offer.provider}:${offer.productId}`, offer);
+      }
+      return [...offers.values()];
+    });
+    const saved = updateCart((current) =>
+      addSelection(current, item, quantity),
+    );
+    AccessibilityInfo.announceForAccessibility(
+      `Added ${quantity} ${item.label} to your cart`,
+    );
+    return saved;
+  }
+  const [testAdd, setTestAdd] = useState<TestAdd>();
+  const adding = useRef(false);
+  const lastSearch = useRef<ReviewItem[]>([]);
+  const onTestLink = useEffectEvent((raw: string) => {
+    if (typeof __DEV__ === "undefined" || !__DEV__) return;
+    const { drive } = require("./dev-e2e") as typeof import("./dev-e2e");
+    drive(raw, {
+      busy:
+        !!run.current ||
+        !!request.current ||
+        cartOpen ||
+        adding.current ||
+        !!orders ||
+        !!approval ||
+        picker ||
+        storesOpen ||
+        !!switchTo ||
+        (!!page && page.mode !== "checkout"),
+      count: cartCount,
+      query,
+      offers: lastSearch.current.filter((item) => found.includes(item)),
+      connected,
+      label: connectionLabel,
+      search(provider, q, verify, done) {
+        setPage(undefined);
+        setQuery(q);
+        setDraft(q);
+        setBrowsing(false);
+        lastSearch.current = [];
+        searchStores(
+          q,
+          area?.pin ?? cartPin,
+          [provider],
+          (result) => {
+            if (!verify && result.status === "found")
+              lastSearch.current = result.items;
+            done(result);
+          },
+          verify,
+        );
+      },
+      add(item, reply) {
+        const error = addError(cart, item, area?.pin ?? cartPin, new Date());
+        if (error) return reply(error, "blocked");
+        const key = `${item.provider}:${item.productId}`;
+        if (cart.some((entry) => entry.key === key))
+          return reply("Item already in cart.", "blocked");
+        adding.current = true;
+        lastSearch.current = [];
+        setPage(undefined);
+        void addItem(item, 1).then((saved) => {
+          if (!saved) {
+            adding.current = false;
+            return reply("Couldn’t save cart.", "blocked");
+          }
+          setTestAdd({
+            provider: item.provider,
+            key,
+            reply(result, status, reason) {
+              adding.current = false;
+              setTestAdd(undefined);
+              setCartOpen(false);
+              reply(result, status, reason);
+            },
+          });
+          setCartOpen(true);
+        });
+      },
+      cart(provider) {
+        const next = checkoutPage(provider);
+        setPage(next);
+        return next.uri;
+      },
+    });
+  });
+  useEffect(() => {
+    if (typeof __DEV__ === "undefined" || !__DEV__ || !ready) return;
+    let active = true;
+    const sub = Linking.addEventListener("url", ({ url }) => {
+      active = false;
+      onTestLink(url);
+    });
+    void Linking.getInitialURL()
+      .then((url) => {
+        if (active && url) onTestLink(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [ready]);
+
   function finishPage() {
     if (page?.mode === "connect" || page?.mode === "fix") {
       const uri = ADDRESS_PAGES[page.provider];
@@ -496,25 +624,8 @@ function Compare() {
               }
               add={(item, quantity) => {
                 const error = addError(cart, item, area?.pin, new Date());
-                if (error) {
-                  Alert.alert("Couldn’t add item", error);
-                  return;
-                }
-                setBasketOffers((previous) => {
-                  const offers = new Map<string, ReviewItem>();
-                  for (const offer of [...previous, ...found]) {
-                    if (
-                      offer.label === item.label ||
-                      cart.some((entry) => entry.label === offer.label)
-                    )
-                      offers.set(`${offer.provider}:${offer.productId}`, offer);
-                  }
-                  return [...offers.values()];
-                });
-                updateCart((current) => addSelection(current, item, quantity));
-                AccessibilityInfo.announceForAccessibility(
-                  `Added ${quantity} ${item.label} to your cart`,
-                );
+                if (error) return Alert.alert("Couldn’t add item", error);
+                void addItem(item, quantity);
               }}
             />
           </View>
@@ -761,6 +872,7 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          testAdd={testAdd}
           ask={ask}
           handoff={handoff}
           choosePin={() => {
@@ -780,6 +892,7 @@ function Compare() {
             setPage(next);
           }}
           close={() => {
+            testAdd?.reply("Quantity not confirmed.", "cancelled");
             setCartOpen(false);
             setHandoff(undefined);
             setOrders(undefined);

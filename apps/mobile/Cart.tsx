@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Image, Linking, StyleSheet, Text, View } from "react-native";
 import { FEE_NOTICE, startRecheck } from "./basket";
 import { type Provider, type ReviewItem, STORES } from "./capture";
@@ -17,6 +17,7 @@ import {
   startCheckout,
   updatePrice,
 } from "./cart";
+import type { TestAdd } from "./dev-e2e";
 import { price } from "./products";
 import { quoteAge, support, unitPrice } from "./quotes";
 import { HiddenPages, type Visible } from "./Stores";
@@ -97,7 +98,12 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
   }
 }
 
+export function checkoutPage(provider: Provider): Visible {
+  return { provider, uri: CHECKOUT_PAGES[provider].url, mode: "checkout" };
+}
+
 export function CartSheet({
+  testAdd,
   ask,
   handoff,
   choosePin,
@@ -112,6 +118,7 @@ export function CartSheet({
   close,
   reduced,
 }: {
+  testAdd?: TestAdd | undefined;
   ask: Ask | undefined;
   choosePin: () => void;
   handoff: Provider | undefined;
@@ -219,23 +226,44 @@ export function CartSheet({
     });
   }
 
-  function checkout(provider: Provider) {
+  const runTest = useEffectEvent((step: TestAdd) => {
+    checkout(step.provider, step);
+  });
+  useEffect(() => {
+    if (typeof __DEV__ !== "undefined" && __DEV__ && testAdd) runTest(testAdd);
+  }, [testAdd]);
+
+  function checkout(provider: Provider, step?: TestAdd) {
     if (!pin || cart.some((item) => item.pin !== pin)) {
+      if (step)
+        return step.reply(
+          "Confirm one PIN for all items before checkout.",
+          "blocked",
+        );
       setMessage("Confirm one PIN for all items before checkout.");
       return;
     }
     if (run.current) return;
     setMessage("");
     if (!connected.includes(provider)) {
+      if (step)
+        return step.reply(`Connect ${STORES[provider].name} first.`, "blocked");
       setMessage(`Connect ${STORES[provider].name} first.`);
       return;
     }
     const pending = cart.filter(
-      (entry) => entry.provider === provider && !needsReview(entry),
+      (entry) =>
+        entry.provider === provider &&
+        !needsReview(entry) &&
+        (!step || (step.key === entry.key && entry.quantity === 1)),
     );
-    if (!pending.length) return proceed(provider);
+    if (!pending.length)
+      return step
+        ? step.reply("Quantity not confirmed.", "blocked")
+        : proceed(provider);
     const first = pending.find((item) => currentPrice(item, pin, new Date()));
     if (!first) {
+      step?.reply("Refresh a price before adding this item.", "blocked");
       setMessage("Refresh a price before adding this item.");
       return;
     }
@@ -266,9 +294,10 @@ export function CartSheet({
             run.current?.cancel();
             run.current = undefined;
             setRunning(undefined);
-            setMessage(
-              "Stopped before adding: couldn’t save cart progress. Check the store.",
-            );
+            const error =
+              "Stopped before adding: couldn’t save cart progress. Check the store.";
+            setMessage(error);
+            step?.reply(error, "blocked");
           }
         });
       },
@@ -294,6 +323,11 @@ export function CartSheet({
         }
         run.current = undefined;
         setRunning(undefined);
+        step?.reply(
+          outcomeText(first, result),
+          result?.status ?? "uncertain",
+          result && "reason" in result ? result.reason : undefined,
+        );
         setReview({
           provider,
           outcomes: [
@@ -310,9 +344,7 @@ export function CartSheet({
   function proceed(provider: Provider) {
     setReview(undefined);
     open({
-      provider,
-      uri: CHECKOUT_PAGES[provider].url,
-      mode: "checkout",
+      ...checkoutPage(provider),
       ...(orderTitle ? { orderTitle } : {}),
     });
   }

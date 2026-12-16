@@ -43,6 +43,7 @@ function renderScreen(
   props: Record<string, unknown>,
   overrides: Record<string, unknown> = {},
   component?: string,
+  dev = false,
 ) {
   const source = readFileSync(
     new URL(`../${name}.tsx`, import.meta.url),
@@ -56,6 +57,7 @@ function renderScreen(
   const module = { exports: {} as Record<string, ComponentType> };
   const deps: Record<string, unknown> = {
     "react-native": {
+      Linking: overrides.Linking,
       StyleSheet: { create: (styles: unknown) => styles },
       View: "View",
       Text: "Text",
@@ -133,6 +135,7 @@ function renderScreen(
     ...overrides,
   };
   runInNewContext(code, {
+    __DEV__: dev,
     URL,
     module,
     exports: module.exports,
@@ -583,6 +586,208 @@ test("mark as added resolves just the selected line without replaying it", () =>
   assert.equal(current[1]?.uncertain, true);
   assert.ok(current[0] && cart.needsReview(current[0]));
   act(() => renderer.unmount());
+});
+
+test("test links are inert in release; development runs one search, selection and handoff", async (t) => {
+  const globals = globalThis as { __DEV__?: boolean };
+  t.after(() => {
+    delete globals.__DEV__;
+  });
+  const logs: string[] = [];
+  t.mock.method(console, "log", (line: string) => logs.push(line));
+  const driver = require("../dev-e2e.ts");
+  const base = "exp://127.0.0.1:8081/--/dev/e2e?provider=blinkit&action=";
+  globals.__DEV__ = false;
+  driver.drive(`${base}cart`, {
+    cart: () => assert.fail("Production must ignore links"),
+  });
+  assert.equal(logs.length, 0);
+  const release = renderScreen(
+    "App",
+    {},
+    {
+      Linking: {
+        addEventListener: () => assert.fail("Production must not subscribe"),
+      },
+    },
+  );
+  act(() => release.renderer.unmount());
+  globals.__DEV__ = true;
+  let emit!: (event: { url: string }) => void;
+  const remove = test.mock.fn();
+  const searches: Parameters<typeof startSearch>[0][] = [];
+  let current = lines.slice(0, 1);
+  const { renderer, find } = renderScreen(
+    "App",
+    {},
+    {
+      Linking: {
+        getInitialURL: async () => `${base}status`,
+        addEventListener: (_: string, handler: typeof emit) => {
+          emit = handler;
+          return { remove };
+        },
+      },
+      "./dev-e2e": driver,
+      "./Cart.tsx": {
+        CartSheet: "Cart",
+        useCart: () => ({
+          cart: current,
+          ready: true,
+          update: async (change: (old: typeof lines) => typeof lines) => {
+            current = change(current);
+            return true;
+          },
+        }),
+        checkoutPage: (provider: ReviewItem["provider"]) => ({
+          mode: "checkout",
+          provider,
+          uri: cart.CHECKOUT_PAGES[provider].url,
+        }),
+      },
+      "./Stores": {
+        StorePage: "page",
+        HiddenPages: "jobs",
+        Results: "results",
+        useConnected: () => ({
+          connected: stores,
+          states: {},
+          record: () => {},
+        }),
+        connectionLabel: () => "Connected",
+      },
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: Parameters<typeof startSearch>[0]) => {
+          searches.push(options);
+          return { cancel() {} };
+        },
+      },
+    },
+    undefined,
+    true,
+  );
+  await act(async () => {});
+  const fire = async (url: string) => act(async () => emit({ url }));
+  const finish = (index: number) => {
+    const search = searches[index];
+    assert.ok(search);
+    assert.deepEqual([...search.connected], ["blinkit"]);
+    const items = [
+      { ...offer, label: "Amul Milk", mrpInr: "35" },
+      {
+        ...offer,
+        productId: "456",
+        productUrl: lines[1]?.productUrl ?? "",
+        label: "Milk Private Person",
+        pack: "1 l",
+      },
+      { ...offer, label: "Milk", available: false },
+      offer,
+    ];
+    act(() => {
+      search.update("blinkit", {
+        status: "found",
+        items,
+        diagnostic: "Private Place · ok · 35 ms · 4 cards · none",
+      });
+      search.done(items);
+    });
+  };
+  finish(0);
+  for (const url of [
+    `${base}pay`,
+    `${base}search&q=%ff`,
+    `${base}cart&url=other`,
+    `${base}add&pick=0`,
+    `${base}search&action=add`,
+    `${base.replace("127.0.0.1", "other")}search`,
+  ])
+    await fire(url);
+  assert.equal(logs.length, 1);
+  await fire(`${base}search&q=milk`);
+  finish(1);
+  assert.equal(logs.length, 2);
+  const parsed = JSON.parse((logs[1] ?? "").slice("[thriftto-e2e] ".length));
+  assert.equal(parsed.count, 4);
+  assert.equal(parsed.offers.length, 3);
+  assert.equal(parsed.diagnostic.cards, 4);
+  assert.deepEqual(parsed.offers[0], {
+    name: "Amul Milk",
+    pack: "500 ml",
+    price: "30",
+    mrp: "35",
+    inStock: true,
+  });
+  assert.equal(parsed.offers[2].inStock, false);
+  await fire(`${base}add&q=milk&pick=2`);
+  const target = find("Cart").props.testAdd;
+  assert.equal(target.key, lines[1]?.key);
+  assert.equal(current.length, 2);
+  act(() => target.reply("Quantity not confirmed.", "failed", "not_confirmed"));
+  assert.match(logs[2] ?? "", /Quantity not confirmed\./);
+  await fire("thriftto://dev/e2e?action=cart&provider=flipkart-minutes");
+  assert.equal(find("page").props.page.mode, "checkout");
+  assert.match(logs[3] ?? "", /\/viewcart/);
+  assert.equal(logs.length, 4);
+  assert.equal(searches.length, 2);
+  assert.doesNotMatch(
+    logs.join(""),
+    /Private|Person|marketplace|HYPERLOCAL|https:|\d{6}/,
+  );
+  act(() => renderer.unmount());
+  assert.equal(remove.mock.callCount(), 1);
+});
+
+test("only the development cart sheet can start the single selected add", async () => {
+  for (const dev of [false, true]) {
+    let current = lines;
+    const reply = test.mock.fn();
+    const { renderer, find } = renderScreen(
+      "Cart",
+      {
+        cart: current,
+        connected: stores,
+        offers: [],
+        testAdd: { provider: "blinkit", key: lines[1]?.key, reply },
+        update: async (change: (previous: typeof lines) => typeof lines) => {
+          current = change(current);
+          return true;
+        },
+        open: () => assert.fail("An add should not open checkout"),
+      },
+      {},
+      undefined,
+      dev,
+    );
+    await act(async () => {});
+    const { jobs, report } = find("sheet").props.background.props;
+    assert.equal(jobs.length, dev ? 1 : 0);
+    assert.equal(current[0]?.uncertain, undefined);
+    if (dev) {
+      assert.equal(current[1]?.uncertain, true);
+      const [job] = jobs;
+      assert.equal(job.url, lines[1]?.productUrl);
+      await act(async () =>
+        report(job.id, {
+          type: "message",
+          url: job.url,
+          data: JSON.stringify({
+            type: "thriftto-cart",
+            status: "failed",
+            reason: "not_confirmed",
+            added: 0,
+          }),
+        }),
+      );
+      assert.equal(reply.mock.callCount(), 1);
+      assert.equal(
+        reply.mock.calls[0]?.arguments[0],
+        "Quantity not confirmed.",
+      );
+    } else assert.equal(reply.mock.callCount(), 0);
+    act(() => renderer.unmount());
+  }
 });
 
 test("a scoped quantity readback confirms just the reserved item without another checkout", async () => {

@@ -2,6 +2,7 @@
   "expo": {
     "name": "thriftto",
     "slug": "thriftto",
+    "scheme": "thriftto",
     "platforms": ["ios", "android"],
     "android": {
       "package": "com.itsmrad.thriftto",
