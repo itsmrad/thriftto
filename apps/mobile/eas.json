@@ -4,7 +4,7 @@
     "preview": {
       "distribution": "internal",
       "node": "24.24.0",
-      "corepack": true,
+      "pnpm": "12.29.0",
       "android": { "buildType": "apk" },
       "env": {
         "EXPO_PUBLIC_PRICES_ENDPOINT": "http://100.69.234.6:8084",
