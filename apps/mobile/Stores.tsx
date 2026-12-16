@@ -112,17 +112,20 @@ export type Visible = {
 };
 
 export function StorePage({
+  reconcile,
   page,
   done,
   close,
   reduced,
 }: {
   page: Visible;
+  reconcile: (() => void) | undefined;
   done: () => void;
   close: () => void;
   reduced: boolean;
 }) {
   const [uri, setUri] = useState(page.uri);
+  const [loaded, setLoaded] = useState(false);
   const name = STORES[page.provider].name;
   return (
     <Modal
@@ -170,6 +173,8 @@ export function StorePage({
           {createElement(Web, {
             ...shared,
             source: { uri },
+            onLoadStart: () => setLoaded(false),
+            onLoad: () => setLoaded(true),
             style: s.web,
             allowsBackForwardNavigationGestures: true,
             onShouldStartLoadWithRequest: (request) => {
@@ -186,6 +191,16 @@ export function StorePage({
             },
           })}
         </View>
+        {reconcile && (
+          <Button
+            accessibilityLabel={`I checked my cart on ${name}`}
+            disabled={!loaded}
+            onPress={reconcile}
+            style={s.done}
+          >
+            <Text style={s.doneLabel}>I checked my cart on {name}</Text>
+          </Button>
+        )}
         <SafeAreaView edges={["bottom"]} />
       </SafeAreaView>
     </Modal>

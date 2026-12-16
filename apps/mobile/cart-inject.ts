@@ -206,6 +206,8 @@ async function run(id: string, quantity: number, expected: string) {
   if (!ready || ready === "blocked")
     return post({ status: "failed", reason: "price_unreadable", added: 0 });
   const seen = ready.priceInr;
+  if (ready.count !== 0)
+    return post({ status: "failed", reason: "not_confirmed", added: 0 });
   if (paise(seen) !== paise(expected))
     return post({ status: "price_changed", added: 0, priceInr: seen });
   let before = ready.count;

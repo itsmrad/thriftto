@@ -3,6 +3,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
+import { bridge } from "../bridge.ts";
 import { cartScript } from "../capture.bundle.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
 import {
@@ -14,9 +15,11 @@ import {
   clearStore,
   type Outcome,
   parseCart,
+  reconcileStore,
   recordAdds,
   sections,
   setQuantity,
+  settleAdd,
   startCheckout,
   updatePrice,
 } from "../cart.ts";
@@ -446,6 +449,87 @@ function runCart(
 }
 
 const target = { productId: pvid, pack: "500 ml", quantity: 1, priceInr: "27" };
+test("removing, re-adding and restoring cannot replay a pending or confirmed store mutation", () => {
+  for (const prior of [{ uncertain: true as const }, { added: 1 }]) {
+    const original = addToCart([], review(pvid)).map((item) => ({
+      ...item,
+      ...prior,
+    }));
+    const removed = setQuantity(original, `zepto:${pvid}`, 0);
+    const again = addToCart(removed, review(pvid));
+    const restored = parseCart(JSON.stringify(again));
+    assert.deepEqual(restored, original);
+    assert.deepEqual(clearStore(restored, "zepto"), original);
+    assert.equal(fakeCheckout(restored).loads.length, 0);
+    assert.deepEqual(reconcileStore(restored, "zepto", "finished"), []);
+    const reset = reconcileStore(restored, "zepto", "empty");
+    assert.equal(reset[0]?.added, 0);
+    assert.equal(reset[0]?.uncertain, undefined);
+    assert.equal(fakeCheckout(reset).loads.length, 1);
+  }
+});
+
+test("the first automatic Add never increments a pre-existing remote quantity", async () => {
+  const clicks = { count: 0 };
+  const { document } = productPage(clicks);
+  document.getElementById("add")?.click();
+  assert.equal(clicks.count, 1);
+  const result = await runCart(document, url(pvid), target);
+  assert.equal(clicks.count, 1);
+  assert.equal(result.status, "failed");
+});
+
+test("a substituted page transport cannot release a native reservation or mark the line added", () => {
+  const item = addToCart([], review(pvid))[0];
+  assert.ok(item);
+  const href = item.productUrl;
+  const job: Job = {
+    id: item.key,
+    kind: "cart",
+    provider: item.provider,
+    url: href,
+    ...target,
+  };
+  for (const override of ["price_changed", "added"]) {
+    const op = bridge("test", href, pvid);
+    assert.ok(op.commit(href));
+    let raw = "";
+    const window = {
+      ReactNativeWebView: {
+        postMessage: (transport: string) => {
+          const envelope = JSON.parse(transport);
+          if (override === "price_changed")
+            envelope.data = JSON.stringify({
+              type: "thriftto-cart",
+              status: "price_changed",
+              priceInr: "40",
+              added: 0,
+            });
+          raw = JSON.stringify(envelope);
+        },
+      },
+    };
+    runInNewContext(
+      op.script(
+        `window.ReactNativeWebView.postMessage(JSON.stringify({type:"thriftto-cart",status:"added",added:1,priceInr:"27"}));`,
+      ),
+      { window, top: window, document: {}, location: { href } },
+    );
+    const data = op.accept(href, raw);
+    assert.ok(data);
+    const result = settleAdd(job, { type: "message", url: href, data });
+    const saved = recordAdds(
+      [{ ...item, uncertain: true }],
+      [{ item, result }],
+    );
+    assert.equal(saved[0]?.uncertain, true);
+    assert.equal(saved[0]?.added, 0);
+    assert.equal(
+      fakeCheckout(parseCart(JSON.stringify(saved))).loads.length,
+      0,
+    );
+  }
+});
 const variant = (content: string) =>
   `<section data-product-id="${pvid}"><span>500 ml</span><span>₹27</span>${content}</section>`;
 

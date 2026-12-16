@@ -17,7 +17,8 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { CartSheet, useCart } from "./Cart";
-import type { Provider, ReviewItem } from "./capture";
+import { type Provider, type ReviewItem, STORES } from "./capture";
+import { needsReview, reconcileStore } from "./cart";
 import { selection } from "./list";
 import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
@@ -44,6 +45,7 @@ import {
 import {
   addError,
   addSelection,
+  nextOrder,
   type OrderSession,
   type ProductPacks,
 } from "./shopping";
@@ -323,6 +325,11 @@ function Compare() {
     request.current = null;
     run.current?.cancel();
     run.current = null;
+    setStoreResults((previous) =>
+      Object.fromEntries(
+        Object.entries(previous).filter(([, value]) => value !== "loading"),
+      ),
+    );
   }
 
   function searchStores(next: string, pin: string) {
@@ -363,6 +370,9 @@ function Compare() {
     setDraft(next);
     setQuery(next);
     cancel();
+    setFound([]);
+    setStoreResults({});
+    setResult(undefined);
     if (!next.trim()) {
       setResult("Enter a grocery to compare.");
       return;
@@ -371,7 +381,6 @@ function Compare() {
       setResult("Connect your stores to search.");
       return;
     }
-    setResult(undefined);
     if (!location || cart.some((item) => item.pin !== location.pin)) {
       setPendingQuery(next);
       setPicker(true);
@@ -729,6 +738,39 @@ function Compare() {
       )}
       {page && (
         <StorePage
+          reconcile={
+            page.mode === "checkout" &&
+            cart.some(
+              (entry) => entry.provider === page.provider && needsReview(entry),
+            )
+              ? () => {
+                  const resolve = (decision: "empty" | "finished") => {
+                    updateCart((current) =>
+                      reconcileStore(current, page.provider, decision),
+                    );
+                    if (orders && decision === "finished")
+                      setOrders(nextOrder(orders, cart));
+                    setPage(undefined);
+                    setCartOpen(true);
+                  };
+                  Alert.alert(
+                    `Checked ${STORES[page.provider].name}?`,
+                    "Only clear the lock if you verified that the store cart is empty or you finished the order. This does not change the store cart.",
+                    [
+                      { text: "Keep locked", style: "cancel" },
+                      {
+                        text: "Store cart is empty",
+                        onPress: () => resolve("empty"),
+                      },
+                      {
+                        text: "Order completed",
+                        onPress: () => resolve("finished"),
+                      },
+                    ],
+                  );
+                }
+              : undefined
+          }
           key={`${page.provider}:${page.uri}`}
           page={page}
           done={finishPage}

@@ -138,6 +138,8 @@ export function parseCart(raw: string | null): CartItem[] {
 export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
   if (cart.some((entry) => entry.pin !== item.pin)) return [...cart];
   const key = `${item.provider}:${item.productId}`;
+  if (cart.some((entry) => entry.key === key && needsReview(entry)))
+    return [...cart];
   if (cart.some((entry) => entry.key === key))
     return setQuantity(
       item.pin
@@ -180,6 +182,8 @@ export function setQuantity(
   key: string,
   quantity: number,
 ) {
+  if (cart.some((entry) => entry.key === key && needsReview(entry)))
+    return [...cart];
   if (quantity < 1) return cart.filter((entry) => entry.key !== key);
   return cart.map((entry) =>
     entry.key === key
@@ -198,7 +202,27 @@ export function updatePrice(
     : [...cart];
 }
 
+export function needsReview(item: CartItem) {
+  return !!item.uncertain || item.added > 0;
+}
+
 export function clearStore(cart: readonly CartItem[], provider: Provider) {
+  if (cart.some((entry) => entry.provider === provider && needsReview(entry)))
+    return [...cart];
+  return cart.filter((entry) => entry.provider !== provider);
+}
+
+export function reconcileStore(
+  cart: readonly CartItem[],
+  provider: Provider,
+  decision: "empty" | "finished",
+) {
+  if (decision === "empty")
+    return cart.map((entry) => {
+      if (entry.provider !== provider) return entry;
+      const { uncertain: _, ...rest } = entry;
+      return { ...rest, added: 0 };
+    });
   return cart.filter((entry) => entry.provider !== provider);
 }
 
@@ -404,7 +428,7 @@ export function recordAdds(cart: readonly CartItem[], outcomes: Outcome[]) {
   const byKey = new Map(outcomes.map((outcome) => [outcome.item.key, outcome]));
   return cart.map((entry) => {
     const outcome = byKey.get(entry.key);
-    if (!outcome?.result) return entry;
+    if (!outcome?.result || entry.uncertain) return entry;
     const { item, result } = outcome;
     const next = { ...entry };
     if ("added" in result)
