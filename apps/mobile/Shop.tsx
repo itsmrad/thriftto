@@ -49,7 +49,15 @@ import { detectPin } from "./location";
 import { permit } from "./locationPermission";
 import { PinConfirmation } from "./SwitchPin";
 
-import { Bar, Button, palette as c, confirmExternal, design, Icon } from "./ui";
+import {
+  Bar,
+  Button,
+  palette as c,
+  confirmExternal,
+  design,
+  Icon,
+  scheme,
+} from "./ui";
 
 type BrowserProps = {
   ref?: Ref<WebView>;
@@ -110,7 +118,7 @@ function Field({
       inputMode={numeric ? "decimal" : "text"}
       autoCorrect={false}
       autoCapitalize="none"
-      keyboardAppearance="dark"
+      keyboardAppearance={scheme}
       placeholderTextColor={c.muted}
       selectionColor={c.mint}
       style={s.field}
@@ -345,7 +353,9 @@ export default function Shop({
       statusBarTranslucent
     >
       <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
-        <StatusBar barStyle="light-content" />
+        <StatusBar
+          barStyle={scheme === "light" ? "dark-content" : "light-content"}
+        />
         <Bar>
           <Button accessibilityLabel="Close shop" onPress={requestClose}>
             <Icon name="close" />
@@ -483,7 +493,7 @@ export default function Shop({
                   value={pinDraft}
                   onChangeText={setPinDraft}
                   inputMode="numeric"
-                  keyboardAppearance="dark"
+                  keyboardAppearance={scheme}
                   autoComplete="off"
                   autoCorrect={false}
                   placeholder="Indian PIN"
@@ -571,7 +581,7 @@ export default function Shop({
                 autoCapitalize="none"
                 placeholder="Token for this send only"
                 placeholderTextColor={c.muted}
-                keyboardAppearance="dark"
+                keyboardAppearance={scheme}
                 selectionColor={c.mint}
                 style={s.field}
               />

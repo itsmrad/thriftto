@@ -10,6 +10,7 @@ import {
   AccessibilityInfo,
   Alert,
   Animated,
+  Appearance,
   AppState,
   Easing,
   KeyboardAvoidingView,
@@ -29,6 +30,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import type { Provider } from "./products";
+import { radius, space, themes, type } from "./tokens";
 
 const ios = Platform.OS === "ios";
 const android = Platform.OS === "android";
@@ -56,22 +58,15 @@ export const design = {
   ios,
 };
 
+// shortcut: resolved once at launch from the system setting; a theme change mid-session applies on the next launch.
+export const scheme =
+  Appearance.getColorScheme() === "light" ? "light" : "dark";
 export const palette = {
-  ink: "#101413",
-  surface: "#1A211F",
-  border: "#303B36",
-  muted: "#B5C1BA",
-  placeholder: "#CBD6CF",
-  mint: "#B7F2D1",
-  ivory: "#F5F5ED",
-  raised: "#212B28",
-  outline: "#74877D",
-  warning: "#FFBEAA",
-  tinted: "#1B3329",
+  ...themes[scheme],
   focus:
     android && Number(Platform.Version) >= 31
       ? PlatformColor("@android:color/system_accent1_200")
-      : "#B7F2D1",
+      : themes[scheme].mint,
 };
 
 if (android)
@@ -121,7 +116,7 @@ export function Material({ radius }: { radius: number }) {
   return opaque ? (
     <View pointerEvents="none" style={[style, styles.fallback]} />
   ) : (
-    <GlassView colorScheme="dark" style={style} pointerEvents="none" />
+    <GlassView colorScheme={scheme} style={style} pointerEvents="none" />
   );
 }
 
@@ -173,7 +168,6 @@ export function Sheet({
           >
             <Material radius={design.card} />
             <View style={styles.heading}>
-              {ios && <View style={{ width: design.target }} />}
               <Text accessibilityRole="header" style={styles.title}>
                 {title}
               </Text>
@@ -248,8 +242,20 @@ export function StoreMark({
   );
 }
 
+/** A brand-coloured dot for dense rows where a full mark would crowd the text. */
+export function StoreDot({ provider }: { provider: Provider }) {
+  return (
+    <View
+      aria-hidden
+      style={[styles.dot, { backgroundColor: marks[provider][1] }]}
+    />
+  );
+}
+
 const paths = {
   plus: "M5 12h14M12 5v14",
+  minus: "M5 12h14",
+  clock: "M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
   heart:
     "M12 21S2 15 2 8.5a5.5 5.5 0 0 1 10-3.2 5.5 5.5 0 0 1 10 3.2C22 15 12 21 12 21Z",
   search: "M17 17l4 4 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0",
@@ -402,37 +408,31 @@ export function Reveal({
 
 const styles = StyleSheet.create({
   scrim: { flex: 1, backgroundColor: "#000000A3" },
-  inset: { flex: 1, justifyContent: "flex-end", padding: 16 },
+  inset: { flex: 1, justifyContent: "flex-end", padding: space.s },
   sheet: {
     alignSelf: "center",
     maxWidth: 640,
     width: "100%",
     maxHeight: "95%",
-    paddingBottom: 14,
-    borderRadius: design.card,
+    paddingBottom: space.m,
+    borderRadius: radius.xl,
     boxShadow: "0px 12px 28px #00000066",
-    backgroundColor: ios ? "#10141399" : palette.raised,
+    backgroundColor: ios ? palette.glass : palette.raised,
     elevation: 8,
   },
   heading: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
-    padding: 16,
-    paddingLeft: ios ? 16 : 20,
+    gap: space.s,
+    paddingVertical: space.m,
+    paddingHorizontal: space.l,
   },
-  title: {
-    color: palette.ivory,
-    fontSize: ios ? 19 : design.title,
-    textAlign: ios ? "center" : "left",
-    fontWeight: "700",
-    flexShrink: 1,
-    letterSpacing: -0.6,
-  },
-  close: { backgroundColor: ios ? "#FFFFFF17" : palette.ink },
-  content: { paddingHorizontal: 16, paddingBottom: 6, gap: 8 },
+  title: { ...type.title, color: palette.ivory, flexShrink: 1 },
+  close: { backgroundColor: palette.hint, borderRadius: radius.pill },
+  content: { paddingHorizontal: space.l, paddingBottom: space.s, gap: space.s },
   small: { width: 26, height: 26, borderRadius: 9 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
   monogram: {
     width: 40,
     height: 40,
@@ -455,7 +455,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.raised,
     borderWidth: ios ? 1 : 0,
     borderColor: palette.border,
-    borderTopColor: "#53665D",
+    borderTopColor: scheme === "light" ? palette.border : "#53665D",
   },
   skeleton: { gap: 6, marginTop: 8 },
   bone: {

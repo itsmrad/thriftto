@@ -104,6 +104,8 @@ export type CartItem = {
   added: number;
   uncertain?: true;
   imageUrl?: string;
+  /** Fixed to this store. Unpinned lines (and carts saved before pinning existed) are auto-adjusted, only when the user applies a plan. */
+  pinned?: true;
 };
 
 const PRICE = /^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/;
@@ -144,6 +146,7 @@ function validItem(value: unknown): value is CartItem {
     count(row.quantity, 1) &&
     count(row.added, 0) &&
     (row.uncertain === undefined || row.uncertain === true) &&
+    (row.pinned === undefined || row.pinned === true) &&
     (row.imageUrl === undefined ||
       (text(row.imageUrl) &&
         URL.parse(row.imageUrl as string)?.protocol === "https:"))
@@ -235,6 +238,18 @@ export function setQuantity(
       ? { ...entry, quantity: Math.min(MAX_QUANTITY, Math.floor(quantity)) }
       : entry,
   );
+}
+
+export function setPinned(
+  cart: readonly CartItem[],
+  key: string,
+  pinned: boolean,
+): CartItem[] {
+  return cart.map((entry) => {
+    if (entry.key !== key) return entry;
+    const { pinned: _, ...rest } = entry;
+    return pinned ? { ...rest, pinned: true as const } : rest;
+  });
 }
 
 export function updatePrice(

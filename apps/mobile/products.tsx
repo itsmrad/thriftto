@@ -33,7 +33,7 @@ export const stores: Record<Provider, string> = {
   jiomart: "JioMart",
 };
 
-const groceries = [
+export const groceries = [
   { name: "Milk", image: require("./assets/products/milk.png") },
   { name: "Eggs", image: require("./assets/products/eggs.png") },
   { name: "Atta", image: require("./assets/products/atta.png") },
@@ -85,6 +85,46 @@ export function useFavorites() {
     );
   }
   return { saved, toggle, temporary };
+}
+
+const recentKey = "thriftto.recentSearches";
+
+/** The last six searches, kept on this device only. */
+export function useRecentSearches() {
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => {
+    void AsyncStorage.getItem(recentKey)
+      .then((raw) => {
+        const value: unknown = JSON.parse(raw ?? "[]");
+        if (Array.isArray(value))
+          setRecent(
+            value
+              .filter(
+                (item): item is string =>
+                  typeof item === "string" &&
+                  item.length > 0 &&
+                  item.length <= 64,
+              )
+              .slice(0, 6),
+          );
+      })
+      .catch(() => {});
+  }, []);
+  function remember(query: string) {
+    const clean = query.trim().replace(/\s+/g, " ");
+    if (!clean || clean.length > 64) return;
+    setRecent((current) => {
+      const next = [
+        clean,
+        ...current.filter((item) => item.toLowerCase() !== clean.toLowerCase()),
+      ].slice(0, 6);
+      void AsyncStorage.setItem(recentKey, JSON.stringify(next)).catch(
+        () => {},
+      );
+      return next;
+    });
+  }
+  return { recent, remember };
 }
 
 export function price(paise: number) {

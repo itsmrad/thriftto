@@ -273,9 +273,62 @@ export function basketAdvice(
   const next = moveOffers(cart, best.assignments);
   const suggestion =
     next && cartSummary(next).total === best.totalPaise
-      ? { next, savingsPaise, description: [...actions, ...nudges].join(" ") }
+      ? {
+          next,
+          savingsPaise,
+          description: [...actions, ...nudges].join(" "),
+          moves: best.assignments
+            .filter(({ item, offer }) => item.provider !== offer.provider)
+            .map(({ item, offer }) => ({
+              key: item.key,
+              label: item.label,
+              pack: item.pack,
+              quantity: item.quantity,
+              from: item.provider,
+              to: offer.provider,
+            })),
+        }
       : undefined;
   return { stale, suggestion };
+}
+
+/** Cheapest single store for the whole cart (pins ignored) vs the best split of up to three orders (pins kept). */
+export function autoAdjust(
+  cart: readonly CartItem[],
+  offers: readonly ReviewItem[],
+  connected: readonly Provider[],
+  now: Date,
+) {
+  const unpinned = cart.map(({ pinned: _, ...item }) => item);
+  const single = optimizeBasket({
+    cart: unpinned,
+    offers,
+    connected,
+    now,
+    maxOrders: 1,
+  }).best;
+  const { best, nudges, stale } = optimizeBasket({
+    cart,
+    offers,
+    connected,
+    now,
+  });
+  const singleOrder =
+    single?.totalPaise != null && single.orders[0]
+      ? { provider: single.orders[0].provider, totalPaise: single.totalPaise }
+      : undefined;
+  const split =
+    best?.totalPaise != null
+      ? { orders: best.orders, totalPaise: best.totalPaise }
+      : undefined;
+  return {
+    single: singleOrder,
+    split,
+    stale,
+    nudges,
+    savesPaise:
+      singleOrder && split ? singleOrder.totalPaise - split.totalPaise : null,
+  };
 }
 
 export function moveOffers(

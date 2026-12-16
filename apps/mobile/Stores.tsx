@@ -59,6 +59,7 @@ import {
   Sheet,
   Skeleton,
   StoreMark,
+  scheme,
 } from "./ui";
 
 type NativeEvent<T> = { nativeEvent: T };
@@ -228,7 +229,9 @@ export function StorePage({
       statusBarTranslucent
     >
       <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
-        <StatusBar barStyle="light-content" />
+        <StatusBar
+          barStyle={scheme === "light" ? "dark-content" : "light-content"}
+        />
         <Bar>
           <Button accessibilityLabel={`Close ${name}`} onPress={close}>
             <Icon name="close" />
@@ -871,7 +874,7 @@ const s = StyleSheet.create({
     borderRadius: design.chip,
     backgroundColor: c.surface,
   },
-  issue: { backgroundColor: "#382925" },
+  issue: { backgroundColor: scheme === "light" ? "#FCE8E6" : "#382925" },
   chipText: { fontSize: 14, fontWeight: "600", color: c.muted },
   comparison: {
     marginTop: 6,

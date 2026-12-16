@@ -14,21 +14,39 @@ import {
   Text,
   TextInput,
   type TextInputInstance,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
-import { needsReview, reconcileStore } from "./cart";
+import { needsReview, reconcileStore, setPinned, setQuantity } from "./cart";
 import type { TestAdd } from "./dev-e2e";
+import { brands, byBrand, type Sort, sortProducts, suggest } from "./grid";
 import { selection } from "./list";
 import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
-import { ProductCard } from "./Picker";
+import { ProductSheet } from "./Picker";
+import {
+  AddSheet,
+  BrandSheet,
+  FilterBar,
+  GridSkeleton,
+  gridColumns,
+  ProductTile,
+  Suggestions,
+} from "./ProductGrid";
 import { livePrices, pricesEndpoint, storeCoverage } from "./prices";
-import { Discovery, Product, stores, useFavorites } from "./products";
+import {
+  Discovery,
+  groceries,
+  Product,
+  stores,
+  useFavorites,
+  useRecentSearches,
+} from "./products";
 import Shop from "./Shop";
 import {
   ConnectStores,
@@ -56,14 +74,15 @@ import {
   type ProductPacks,
   relevance,
 } from "./shopping";
+import { numerals, radius, space, type } from "./tokens";
 import {
   Button,
   palette as c,
   design,
   Icon,
   Mark,
-  Material,
   Sheet,
+  scheme,
   useQuoteTime,
   useReducedMotion,
 } from "./ui";
@@ -87,8 +106,7 @@ function SearchBar({
   const [focused, setFocused] = useState(false);
   return (
     <View style={[s.search, focused && s.focus]}>
-      <Material radius={design.field} />
-      <Icon name="search" size={22} color={c.muted} />
+      <Icon name="search" size={20} color={c.muted} />
       <TextInput
         ref={input}
         value={value}
@@ -106,7 +124,7 @@ function SearchBar({
         selectTextOnFocus
         placeholder="Search groceries"
         placeholderTextColor={c.placeholder}
-        keyboardAppearance="dark"
+        keyboardAppearance={scheme}
         selectionColor={c.mint}
         style={s.input}
       />
@@ -126,7 +144,7 @@ function SearchBar({
         onPress={submit}
         style={s.submit}
       >
-        <Icon name="arrow" color={c.ink} size={22} />
+        <Icon name="arrow" color={c.onGreen} size={20} />
       </Button>
     </View>
   );
@@ -241,7 +259,7 @@ function Locations({
           }}
           onBlur={() => setFocused(false)}
           inputMode="numeric"
-          keyboardAppearance="dark"
+          keyboardAppearance={scheme}
           autoComplete="off"
           autoCorrect={false}
           returnKeyType="done"
@@ -296,6 +314,14 @@ function Compare() {
   const [picker, setPicker] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [shop, setShop] = useState(false);
+  const [sort, setSort] = useState<Sort>("Relevance");
+  const [addFor, setAddFor] = useState<ProductPacks>();
+  const [details, setDetails] = useState<ProductPacks>();
+  const { width, fontScale } = useWindowDimensions();
+  const { columns, tile: tileWidth } = gridColumns(width, fontScale);
+  const [brand, setBrand] = useState<string>();
+  const [brandsOpen, setBrandsOpen] = useState(false);
+  const { recent, remember } = useRecentSearches();
   const { connected, states, record, connect, disconnect } = useConnected();
   const { cart, update: updateCart, ready, savedPin, savePin } = useCart();
   const ask = useAssistant();
@@ -333,6 +359,23 @@ function Compare() {
     query,
   );
   const products = showing && searched ? matches.products : [];
+  const brandList = brands(products);
+  const sorted = sortProducts(
+    byBrand(
+      products,
+      brand && brandList.some((b) => b.name === brand) ? brand : undefined,
+    ),
+    sort,
+    now,
+  );
+  const hints = browsing
+    ? suggest(draft, recent, groceries, [
+        ...new Map(
+          [...cart, ...found].map((item) => [item.label.toLowerCase(), item]),
+        ).values(),
+      ])
+    : [];
+  const loading = Object.values(storeResults).includes("loading");
   function cancel() {
     request.current?.abort();
     request.current = null;
@@ -401,7 +444,11 @@ function Compare() {
     if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
-    if (next !== query) setSku(undefined);
+    if (next !== query) {
+      setSku(undefined);
+      setBrand(undefined);
+    }
+    remember(next);
 
     setDraft(next);
     setQuery(next);
@@ -482,7 +529,7 @@ function Compare() {
       previous.filter((offer) => offer.provider !== provider),
     );
   }
-  function addItem(item: ReviewItem, quantity: number) {
+  function addItem(item: ReviewItem, quantity: number, pinned = false) {
     setBasketOffers((previous) => {
       const offers = new Map<string, ReviewItem>();
       for (const offer of [...previous, ...found]) {
@@ -494,9 +541,15 @@ function Compare() {
       }
       return [...offers.values()];
     });
-    const saved = updateCart((current) =>
-      addSelection(current, item, quantity),
-    );
+    const key = `${item.provider}:${item.productId}`;
+    const count = (cart: readonly { key: string; quantity: number }[]) =>
+      cart.find((entry) => entry.key === key)?.quantity ?? 0;
+    const saved = updateCart((current) => {
+      const next = addSelection(current, item, quantity);
+      return pinned && count(next) > count(current)
+        ? setPinned(next, key, true)
+        : next;
+    });
     AccessibilityInfo.announceForAccessibility(
       `Added ${quantity} ${item.label} to your cart`,
     );
@@ -633,35 +686,36 @@ function Compare() {
 
   return (
     <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
-      <StatusBar barStyle="light-content" />
+      <StatusBar
+        barStyle={scheme === "light" ? "dark-content" : "light-content"}
+      />
       <FlatList
-        data={products}
+        key={columns}
+        data={sorted}
+        numColumns={columns}
+        columnWrapperStyle={s.gridRow}
         keyExtractor={(product) => product.key}
-        initialNumToRender={4}
-        maxToRenderPerBatch={4}
+        initialNumToRender={9}
+        maxToRenderPerBatch={9}
         windowSize={5}
         renderItem={({ item: product }) => (
-          <View style={s.productRow}>
-            <ProductCard
-              product={product}
-              refresh={() => submit(query)}
-              cart={cart}
-              now={now}
-              reduced={reduced}
-              buy={(item) =>
-                setPage({
-                  provider: item.provider,
-                  uri: item.productUrl,
-                  mode: "buy",
-                })
-              }
-              add={(item, quantity) => {
-                const error = addError(cart, item, area?.pin, new Date());
-                if (error) return Alert.alert("Couldn’t add item", error);
-                void addItem(item, quantity);
-              }}
-            />
-          </View>
+          <ProductTile
+            product={product}
+            cart={cart}
+            now={now}
+            width={tileWidth}
+            open={() => {
+              Keyboard.dismiss();
+              setAddFor(product);
+            }}
+            details={() => setDetails(product)}
+            refresh={() => submit(query)}
+            step={(line, quantity) =>
+              void updateCart((current) =>
+                setQuantity(current, line.key, quantity),
+              )
+            }
+          />
         )}
         ref={scroll}
         keyboardDismissMode="on-drag"
@@ -705,6 +759,9 @@ function Compare() {
               }}
               submit={() => submit(draft)}
             />
+            {browsing && (
+              <Suggestions items={hints} choose={(text) => submit(text)} />
+            )}
             <Assistant
               pin={ready ? area?.pin : undefined}
               ask={ask}
@@ -736,14 +793,18 @@ function Compare() {
                 Keyboard.dismiss();
                 setStoresOpen(true);
               }}
-              style={s.shop}
+              style={[s.shop, connected.length > 0 && s.shopQuiet]}
             >
-              <Text style={s.pinLabel}>
+              <Text style={connected.length ? s.shopText : s.pinLabel}>
                 {connected.length
                   ? `${connected.length} of ${PROVIDERS.length} stores connected`
                   : "Connect your stores"}
               </Text>
-              <Icon name="arrow" color={c.ink} size={20} />
+              <Icon
+                name="arrow"
+                color={connected.length ? c.muted : c.ink}
+                size={18}
+              />
             </Button>
             {debug && (
               <Button
@@ -766,6 +827,19 @@ function Compare() {
                   setPage({ provider, uri, mode });
                 }}
               />
+            )}
+            {showing && searched && products.length > 0 && (
+              <FilterBar
+                sort={sort}
+                setSort={setSort}
+                brand={brand}
+                openBrands={
+                  brandList.length > 1 ? () => setBrandsOpen(true) : undefined
+                }
+              />
+            )}
+            {showing && loading && !products.length && (
+              <GridSkeleton width={tileWidth} count={columns * 2} />
             )}
             {showing && searched && matches.canAsk && (
               <>
@@ -824,7 +898,7 @@ function Compare() {
                     {result}
                   </Text>
                 )}
-                {!searched && (
+                {!searched && !(browsing && hints.length) && (
                   <Discovery
                     saved={favorites.saved}
                     choose={(name) => submit(name)}
@@ -874,15 +948,62 @@ function Compare() {
             }}
             style={s.cart}
           >
-            <Icon name="bag" color={c.ink} />
-            <Text style={s.pinLabel}>
+            <Icon name="bag" color={c.onGreen} />
+            <Text style={s.cartText}>
               View cart · {cartCount} {cartCount === 1 ? "item" : "items"}
             </Text>
-            <Icon name="arrow" color={c.ink} />
+            <Icon name="arrow" color={c.onGreen} />
           </Button>
         </SafeAreaView>
       )}
       <HiddenPages jobs={jobs} report={run.current?.event} />
+      {addFor && (
+        <AddSheet
+          product={addFor}
+          cart={cart}
+          connected={connected}
+          now={now}
+          reduced={reduced}
+          close={() => setAddFor(undefined)}
+          add={(item, quantity, pinned) => {
+            const error = addError(cart, item, area?.pin, new Date());
+            if (error) return Alert.alert("Couldn’t add item", error);
+            void addItem(item, quantity, pinned);
+          }}
+        />
+      )}
+      {brandsOpen && (
+        <BrandSheet
+          brands={brandList}
+          brand={brand}
+          choose={setBrand}
+          close={() => setBrandsOpen(false)}
+          reduced={reduced}
+        />
+      )}
+      {details && (
+        <ProductSheet
+          product={details}
+          initial={0}
+          now={now}
+          cart={cart}
+          reduced={reduced}
+          refresh={() => submit(query)}
+          close={() => setDetails(undefined)}
+          buy={(item) =>
+            setPage({
+              provider: item.provider,
+              uri: item.productUrl,
+              mode: "buy",
+            })
+          }
+          add={(item, quantity) => {
+            const error = addError(cart, item, area?.pin, new Date());
+            if (error) return Alert.alert("Couldn’t add item", error);
+            void addItem(item, quantity, true);
+          }}
+        />
+      )}
       {storesOpen && (
         <ConnectStores
           states={states}
@@ -1060,14 +1181,14 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
-  productRow: { marginTop: 12 },
+  gridRow: { gap: space.s, marginBottom: space.l },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   shrink: { flexShrink: 1 },
   content: {
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 20,
+    paddingHorizontal: space.l,
+    paddingTop: space.s,
+    paddingBottom: space.xl,
     width: "100%",
     maxWidth: 680,
     alignSelf: "center",
@@ -1075,60 +1196,71 @@ const s = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    flexWrap: "wrap",
     justifyContent: "space-between",
-    gap: 8,
-    marginBottom: 18,
+    gap: space.s,
+    marginBottom: space.l,
   },
   brand: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
   wordmark: {
+    ...type.heading,
     color: c.ivory,
-    fontSize: 27,
-    fontWeight: "800",
-    letterSpacing: -1.3,
+    letterSpacing: -0.6,
     flexShrink: 1,
   },
   picker: {
-    gap: 7,
+    gap: space.s,
     flexShrink: 1,
-    paddingHorizontal: 10,
+    minHeight: 40,
+    paddingHorizontal: space.m,
+    borderRadius: radius.pill,
     backgroundColor: c.surface,
   },
-  city: { color: c.muted, fontWeight: "500", fontSize: 13 },
-  pin: { color: c.ivory, fontSize: 15, fontWeight: "600" },
+  city: { ...type.caption, color: c.muted },
+  pin: { ...type.label, color: c.ivory, ...numerals },
   search: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 8,
-    paddingLeft: 18,
-    borderRadius: design.field,
-    borderWidth: 1,
-    borderColor: c.outline,
+    gap: space.s,
+    minHeight: 48,
+    paddingLeft: space.m,
+    paddingRight: space.xs,
+    borderRadius: radius.m,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+    backgroundColor: c.surface,
   },
 
-  focus: { borderColor: c.mint, borderTopColor: c.mint },
+  focus: { borderColor: c.green },
   input: {
     flex: 1,
     minWidth: 0,
-    minHeight: design.target,
+    minHeight: 44,
+    fontSize: type.title.fontSize,
     color: c.ivory,
-    fontSize: 19,
-    fontWeight: "500",
     textAlignVertical: "center",
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingVertical: 0,
   },
-  submit: { borderRadius: design.action, backgroundColor: c.mint },
+  submit: {
+    minWidth: 40,
+    minHeight: 40,
+    borderRadius: radius.s,
+    backgroundColor: c.green,
+  },
   label: { fontSize: 13, marginTop: 10, color: c.muted, alignSelf: "center" },
   ghost: { alignSelf: "center", marginTop: 4 },
   cartBar: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+    paddingHorizontal: space.l,
+    paddingVertical: space.s,
     maxWidth: 680,
     width: "100%",
     alignSelf: "center",
   },
-  cart: { gap: 12, minHeight: 54, backgroundColor: c.mint },
+  cart: {
+    gap: space.m,
+    minHeight: 52,
+    borderRadius: radius.m,
+    backgroundColor: c.green,
+  },
   notice: {
     color: c.warning,
     fontSize: 16,
@@ -1153,15 +1285,21 @@ const s = StyleSheet.create({
     maxWidth: "50%",
   },
   pinLabel: { ...design.buttonText, color: c.ink },
+  shopQuiet: {
+    backgroundColor: c.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+  },
+  shopText: { ...type.bodyStrong, color: c.ivory, flexShrink: 1 },
+  cartText: { ...type.title, color: c.onGreen, ...numerals },
   shop: {
-    minHeight: 52,
-    paddingVertical: 6,
-    gap: 8,
-    marginTop: 14,
-    justifyContent: "center",
-    backgroundColor: c.mint,
-    borderRadius: design.action,
-    paddingHorizontal: 18,
+    minHeight: 48,
+    gap: space.s,
+    marginTop: space.m,
+    justifyContent: "space-between",
+    paddingHorizontal: space.l,
+    borderRadius: radius.m,
+    backgroundColor: c.green,
   },
   coverage: { marginTop: 24, gap: 4 },
   section: { marginTop: 24 },

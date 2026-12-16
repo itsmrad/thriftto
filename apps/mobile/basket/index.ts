@@ -228,7 +228,7 @@ export function optimizeBasket({
       )
         continue;
       if (
-        (item.added > 0 || offer.provider === item.provider) &&
+        (item.added > 0 || item.pinned || offer.provider === item.provider) &&
         original !== offer
       )
         continue;

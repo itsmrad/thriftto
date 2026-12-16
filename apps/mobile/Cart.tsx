@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Image, Linking, StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, Text, View } from "react-native";
 import { FEE_NOTICE, startRecheck } from "./basket";
 import { type Provider, type ReviewItem, STORES } from "./capture";
 import {
@@ -15,27 +15,30 @@ import {
   paise,
   parseCart,
   restoredPin,
+  setPinned,
   setQuantity,
   startCheckout,
   updatePrice,
 } from "./cart";
 import type { TestAdd } from "./dev-e2e";
+import { ProductImage } from "./ProductImage";
 import { price } from "./products";
-import { quoteAge, support, unitPrice } from "./quotes";
+import { quoteAge, support } from "./quotes";
 import { HiddenPages, type Visible } from "./Stores";
 import { PinConfirmation } from "./SwitchPin";
 import { ATTENTION_TEXT, type Job, PRODUCTION_PARALLEL } from "./search";
 import {
+  autoAdjust,
   basketAdvice,
   cartSummary,
   currentPrice,
   nextOrder,
   type OrderSession,
 } from "./shopping";
+import { numerals, radius, space, type } from "./tokens";
 import {
   Button,
   palette as c,
-  design,
   Icon,
   Sheet,
   Skeleton,
@@ -166,19 +169,27 @@ export function CartSheet({
     outcomes: Outcome[];
   }>();
   const [message, setMessage] = useState("");
-  const [refreshing, setRefreshing] = useState<string>();
+  const [changes, setChanges] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [approval, setApproval] = useState<
-    { item: CartItem } | { provider: Provider }
+    { refresh: true } | { provider: Provider }
   >();
-  const busy = !!running || !!refreshing;
+  const busy = !!running || refreshing;
   const now = useQuoteTime();
   const expired = cart.some((item) => !currentPrice(item, pin, now));
+  const oldest = cart
+    .map((item) => item.observedAt)
+    .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
   const { stores, items: itemsTotal, fees, from } = cartSummary(cart);
   const { suggestion, stale } =
     busy || orders || review || cart.some(needsReview)
       ? { suggestion: undefined, stale: [] as string[] }
       : basketAdvice(cart, offers, connected, now);
   const proposed = suggestion && cartSummary(suggestion.next);
+  const plan =
+    busy || orders || review || expired
+      ? undefined
+      : autoAdjust(cart, offers, connected, now);
   const explanation = useExplanation(
     ask,
     proposed?.total,
@@ -193,55 +204,64 @@ export function CartSheet({
       : undefined;
   useEffect(() => () => run.current?.cancel(), []);
 
-  function refresh(item: CartItem) {
+  function refresh() {
     if (run.current || !connected.length || !pin) return;
     setMessage("");
-    setRefreshing(item.key);
+    setRefreshing(true);
+    const same = (offer: ReviewItem, item: CartItem) =>
+      offer.label.toLowerCase() === item.label.toLowerCase() &&
+      offer.pack.toLowerCase().replace(/\s/g, "") ===
+        item.pack.toLowerCase().replace(/\s/g, "") &&
+      offer.pin === pin &&
+      offer.variant === item.variant &&
+      (offer.provider !== item.provider || offer.storeId === item.storeId);
     run.current = startRecheck({
       parallel: PRODUCTION_PARALLEL,
       pin,
-      cart: [item],
+      cart,
       connected,
       mount: setJobs,
       update: () => {},
       done: (items) => {
         run.current = undefined;
-        setRefreshing(undefined);
-        const matches = (offer: ReviewItem) =>
-          offer.label.toLowerCase() === item.label.toLowerCase() &&
-          offer.pack.toLowerCase().replace(/\s/g, "") ===
-            item.pack.toLowerCase().replace(/\s/g, "");
-        const fresh = items.filter(
-          (offer) =>
-            matches(offer) &&
-            offer.pin === pin &&
-            offer.variant === item.variant &&
-            (offer.provider !== item.provider ||
-              offer.storeId === item.storeId),
+        setRefreshing(false);
+        const fresh = items.filter((offer) =>
+          cart.some((item) => same(offer, item)),
         );
-        const current = fresh.find(
-          (offer) =>
-            offer.provider === item.provider &&
-            offer.productId === item.productId,
-        );
-        if (!current?.available || !currentPrice(current, pin, new Date()))
-          setMessage(
-            `Couldn’t confirm the same branch, pack and variant of ${item.label} on ${STORES[item.provider].name}. The saved price hasn’t changed.`,
+        const confirmed = new Map<string, ReviewItem>();
+        const missed: string[] = [];
+        for (const item of cart) {
+          const current = fresh.find(
+            (offer) =>
+              same(offer, item) &&
+              offer.provider === item.provider &&
+              offer.productId === item.productId,
           );
-        else {
-          setOffers([...offers.filter((offer) => !matches(offer)), ...fresh]);
-          update((cart) =>
-            cart.map((entry) =>
-              entry.key === item.key
-                ? {
-                    ...entry,
-                    priceInr: current.priceInr,
-                    observedAt: current.observedAt,
-                  }
-                : entry,
-            ),
-          );
+          if (current?.available && currentPrice(current, pin, new Date()))
+            confirmed.set(item.key, current);
+          else missed.push(`${item.label} on ${STORES[item.provider].name}`);
         }
+        if (missed.length)
+          setMessage(
+            `Couldn’t confirm the same branch, pack and variant of ${missed.join(", ")}. ${missed.length === 1 ? "That saved price hasn’t" : "Those saved prices haven’t"} changed.`,
+          );
+        if (!confirmed.size) return;
+        setOffers([
+          ...offers.filter((offer) => !cart.some((item) => same(offer, item))),
+          ...fresh,
+        ]);
+        update((current) =>
+          current.map((entry) => {
+            const offer = confirmed.get(entry.key);
+            return offer
+              ? {
+                  ...entry,
+                  priceInr: offer.priceInr,
+                  observedAt: offer.observedAt,
+                }
+              : entry;
+          }),
+        );
       },
     });
   }
@@ -386,15 +406,15 @@ export function CartSheet({
       >
         <PinConfirmation
           pin={pin}
-          connected={"item" in approval ? connected : [approval.provider]}
+          connected={"refresh" in approval ? connected : [approval.provider]}
           action={
-            "item" in approval
+            "refresh" in approval
               ? "Refresh prices"
               : `Review on ${STORES[approval.provider].name}`
           }
           onConfirm={() => {
             setApproval(undefined);
-            if ("item" in approval) refresh(approval.item);
+            if ("refresh" in approval) refresh();
             else checkout(approval.provider);
           }}
         />
@@ -418,14 +438,12 @@ export function CartSheet({
     >
       {cart.length > 0 && (
         <View style={s.location}>
-          <Icon name="pin" color={c.mint} />
+          <Icon name="pin" color={c.green} />
           <View style={s.grow}>
             <Text style={s.name}>
               {pin ? `Delivery PIN ${pin}` : "Confirm your delivery PIN"}
             </Text>
-            <Text style={s.note}>
-              Set the same delivery location on every store before checkout.
-            </Text>
+            <Text style={s.note}>Use this PIN on every store</Text>
           </View>
           {!busy && !review && (
             <Button
@@ -462,7 +480,7 @@ export function CartSheet({
               }
             >
               <Text style={s.action}>Open {STORES[handoff].name} help</Text>
-              <Icon name="arrow" color={c.mint} />
+              <Icon name="arrow" color={c.green} />
             </Button>
           </View>
         )}
@@ -549,9 +567,49 @@ export function CartSheet({
           </Button>
         </View>
       )}
+      {pin && cart.length > 0 && !running && (
+        <View style={s.fresh}>
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[
+              s.note,
+              s.grow,
+              (expired || stale.length > 0) && s.warnText,
+            ]}
+          >
+            {refreshing
+              ? "Checking stores…"
+              : expired
+                ? "Some prices are older than 30 min"
+                : stale.length
+                  ? "Some store prices expired"
+                  : oldest
+                    ? quoteAge(oldest, now).label.replace(
+                        /^Seen/,
+                        "Prices seen",
+                      )
+                    : ""}
+          </Text>
+          {connected.length > 0 &&
+            (!orders || expired) &&
+            (!review || expired) && (
+              <Button
+                accessibilityLabel="Refresh prices for all items, once per connected store"
+                disabled={busy}
+                onPress={() => {
+                  setReview(undefined);
+                  setApproval({ refresh: true });
+                }}
+                style={s.left}
+              >
+                <Text style={s.action}>Refresh</Text>
+              </Button>
+            )}
+        </View>
+      )}
       {!cart.length && (
         <View style={s.card}>
-          <Icon name="bag" size={32} color={c.mint} />
+          <Icon name="bag" size={32} color={c.green} />
           <Text accessibilityRole="header" style={s.store}>
             Your cart is empty
           </Text>
@@ -574,65 +632,145 @@ export function CartSheet({
               {fees === null ? "Fees —" : `${price(fees)} delivery & fees`}
             </Text>
           )}
-          <Text style={s.note}>Other fees: unknown, shown at store.</Text>
-          <Text style={s.note}>Nov 2026 fees · {FEE_NOTICE}</Text>
-          {suggestion && !busy && (
-            <View style={s.suggestion}>
-              <Text style={s.save}>
-                Suggested · Save {price(suggestion.savingsPaise)} before unknown
-                fees
+          <Text style={s.fine}>
+            Nov 2026 fee estimates; other fees unknown. {FEE_NOTICE}
+          </Text>
+        </View>
+      )}
+      {pin && !review && !running && !orders && cart.length > 0 && (
+        <>
+          {plan?.split && (
+            <View style={s.auto}>
+              <Text accessibilityRole="header" style={s.save}>
+                {suggestion && !busy
+                  ? `Save ${price(suggestion.savingsPaise)} with auto-adjust`
+                  : plan.savesPaise !== null && plan.savesPaise < 0
+                    ? `Pinned items cost ${price(-plan.savesPaise)} more`
+                    : "Your cart is at its best price"}
               </Text>
-              <Text style={s.explanation}>{suggestion.description}</Text>
-              {explanation.value ? (
-                <Text style={s.explanation}>{explanation.value}</Text>
-              ) : (
-                ask && (
+              <Text numberOfLines={1} style={s.note}>
+                {plan.single
+                  ? `vs ${price(plan.single.totalPaise)} all from ${STORES[plan.single.provider].name}`
+                  : "No single store has everything"}
+              </Text>
+              <View style={s.summary}>
+                <Text style={s.splitName}>
+                  {plan.split.orders.length}{" "}
+                  {plan.split.orders.length === 1 ? "order" : "orders"}
+                </Text>
+                <Text style={s.splitTotal}>{price(plan.split.totalPaise)}</Text>
+              </View>
+              <View style={s.split}>
+                {plan.split.orders.map((order) => (
+                  <View
+                    key={order.provider}
+                    accessible
+                    accessibilityLabel={`${STORES[order.provider].name}: items ${price(order.itemsPaise)}, ${order.feesPaise === null ? "fees unknown" : `estimated fees ${price(order.feesPaise)}`}`}
+                    style={s.splitRow}
+                  >
+                    <StoreMark small provider={order.provider} />
+                    <Text style={[s.splitName, s.grow]}>
+                      {STORES[order.provider].name}
+                    </Text>
+                    <Text style={[s.note, s.figures]}>
+                      {price(order.itemsPaise)} +{" "}
+                      {order.feesPaise === null
+                        ? "fees unknown"
+                        : `${price(order.feesPaise)} fees`}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+              {plan.nudges.map((nudge) => (
+                <Text key={nudge} style={s.nudge}>
+                  {nudge}
+                </Text>
+              ))}
+              {suggestion && !busy && (
+                <>
                   <Button
-                    accessibilityLabel="Ask thriftto to explain this plan"
-                    disabled={explanation.busy}
-                    onPress={explanation.start}
+                    accessibilityLabel={`See changes, ${suggestion.moves.length}`}
+                    accessibilityState={{ expanded: changes }}
+                    onPress={() => setChanges(!changes)}
+                    style={[s.left, s.toggle]}
                   >
                     <Text style={s.action}>
-                      {explanation.busy
-                        ? "Explaining…"
-                        : "Ask thriftto to explain this plan"}
+                      See changes ({suggestion.moves.length})
+                    </Text>
+                    <Icon
+                      name={changes ? "up" : "down"}
+                      size={16}
+                      color={c.green}
+                    />
+                  </Button>
+                  {changes && (
+                    <View style={s.split}>
+                      {suggestion.moves.map((move) => (
+                        <Text key={move.key} style={s.note}>
+                          {move.label} {move.pack} ×{move.quantity}:{" "}
+                          {STORES[move.from].name} → {STORES[move.to].name}
+                        </Text>
+                      ))}
+                      {explanation.value ? (
+                        <Text style={s.explanation}>{explanation.value}</Text>
+                      ) : (
+                        ask && (
+                          <Button
+                            accessibilityLabel="Ask thriftto to explain this plan"
+                            disabled={explanation.busy}
+                            onPress={explanation.start}
+                            style={s.left}
+                          >
+                            <Text style={s.action}>
+                              {explanation.busy
+                                ? "Explaining…"
+                                : "Ask thriftto to explain this plan"}
+                            </Text>
+                          </Button>
+                        )
+                      )}
+                    </View>
+                  )}
+                  <Button
+                    accessibilityLabel={`Apply suggestion. ${suggestion.description}`}
+                    style={s.primary}
+                    onPress={() => {
+                      const { suggestion: fresh } = basketAdvice(
+                        cart,
+                        offers,
+                        connected,
+                        new Date(),
+                      );
+                      if (
+                        !fresh ||
+                        fresh.description !== suggestion.description
+                      ) {
+                        setMessage(
+                          "Prices expired. Search again for current offers.",
+                        );
+                        return;
+                      }
+                      update((current) =>
+                        current === cart ? fresh.next : current,
+                      );
+                      setChanges(false);
+                      setMessage("");
+                    }}
+                  >
+                    <Text style={s.primaryLabel}>
+                      Apply · save {price(suggestion.savingsPaise)}
                     </Text>
                   </Button>
-                )
+                </>
               )}
-              <Button
-                accessibilityLabel={`Apply suggestion. ${suggestion.description}`}
-                style={s.apply}
-                onPress={() => {
-                  const { suggestion: fresh } = basketAdvice(
-                    cart,
-                    offers,
-                    connected,
-                    new Date(),
-                  );
-                  if (!fresh || fresh.description !== suggestion.description) {
-                    setMessage(
-                      "Prices expired. Search again for current offers.",
-                    );
-                    return;
-                  }
-                  update((current) =>
-                    current === cart ? fresh.next : current,
-                  );
-                  setMessage("");
-                }}
-              >
-                <Text style={s.action}>Apply swap</Text>
-                <Icon name="arrow" color={c.mint} size={18} />
-              </Button>
             </View>
           )}
-        </View>
+        </>
       )}
       {pin && !review && !busy && stores.length > 1 && !orders && (
         <Button
           accessibilityLabel={`Review ${stores.length} orders one at a time`}
-          style={s.primary}
+          style={[s.primary, !!suggestion && s.secondary]}
           onPress={() => {
             setMessage("");
             setOrders({
@@ -641,8 +779,10 @@ export function CartSheet({
             });
           }}
         >
-          <Text style={s.primaryLabel}>Review {stores.length} orders</Text>
-          <Icon name="arrow" color={c.ink} />
+          <Text style={[s.primaryLabel, !!suggestion && s.secondaryLabel]}>
+            Review {stores.length} orders
+          </Text>
+          <Icon name="arrow" color={suggestion ? c.green : c.onGreen} />
         </Button>
       )}
       {orders && active && !review && (
@@ -656,8 +796,7 @@ export function CartSheet({
             ))}
           </View>
           <Text style={s.note}>
-            Check each store’s cart and complete payment yourself. thriftto
-            never places an order or pays.
+            You pay on each store. thriftto never pays.
           </Text>
           <Button
             disabled={!!running}
@@ -680,6 +819,7 @@ export function CartSheet({
           const locked = !pending.length;
           const ready = pending.some((item) => currentPrice(item, pin, now));
           const outdated = items.some((item) => !currentPrice(item, pin, now));
+          const solo = (stores.length === 1 || !!orders) && !suggestion;
           const progress = threshold
             ? Math.min(100, Math.floor((subtotalPaise * 100) / threshold))
             : 0;
@@ -693,139 +833,128 @@ export function CartSheet({
               </View>
               {items.map((item) => (
                 <View key={item.key} style={s.item}>
-                  {item.imageUrl ? (
-                    <Image
-                      source={{ uri: item.imageUrl }}
-                      style={s.image}
-                      accessibilityIgnoresInvertColors
-                    />
-                  ) : null}
+                  <ProductImage uri={item.imageUrl} />
                   <View style={s.grow}>
-                    <Text style={s.name}>{item.label}</Text>
-                    <Text style={s.note}>
-                      {item.pack} ·{" "}
-                      {price(Math.round(Number(item.priceInr) * 100))}
-                    </Text>
-                    <Text style={s.note}>
-                      {unitPrice(item.pack, paise(item.priceInr))?.label}
+                    <Text numberOfLines={2} style={s.itemName}>
+                      {item.label}
                     </Text>
                     <Text
-                      style={currentPrice(item, pin, now) ? s.note : s.warn}
+                      style={[
+                        s.note,
+                        !currentPrice(item, pin, now) && s.warnText,
+                      ]}
                     >
-                      {quoteAge(item.observedAt, now).label}
+                      {item.pack} · {price(paise(item.priceInr))}
                     </Text>
-                    {item.uncertain && !busy ? (
-                      <>
-                        {!review && (
-                          <Text style={s.note}>Quantity not confirmed.</Text>
-                        )}
-                        <Button
-                          accessibilityLabel={`Fix ${item.label} on ${name}`}
-                          onPress={() =>
-                            open({
-                              provider: item.provider,
-                              uri: item.productUrl,
-                              mode: "buy",
-                            })
-                          }
-                          style={s.left}
-                        >
-                          <Text style={s.action}>Fix on {name}</Text>
-                        </Button>
-                        <Button
-                          accessibilityLabel={`Mark ${item.label}, ${item.pack}, as added on ${name}`}
-                          onPress={() => {
-                            void update((current) =>
-                              current.map((entry) => {
-                                if (entry !== item || !entry.uncertain)
-                                  return entry;
-                                const { uncertain: _, ...confirmed } = entry;
-                                return { ...confirmed, added: entry.quantity };
-                              }),
-                            );
-                            setReview(undefined);
-                          }}
-                          style={s.left}
-                        >
-                          <Text style={s.action}>Mark as added</Text>
-                        </Button>
-                      </>
-                    ) : (
-                      item.added > 0 && (
+                    <Button
+                      accessibilityLabel={
+                        item.pinned
+                          ? `${item.label}, ${item.pack}, pinned to ${name}. Switch to auto-adjust`
+                          : `${item.label}, ${item.pack}, auto-adjust. Pin to ${name}`
+                      }
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: !!item.pinned }}
+                      disabled={busy || needsReview(item)}
+                      onPress={() =>
+                        update((current) =>
+                          setPinned(current, item.key, !item.pinned),
+                        )
+                      }
+                      style={[s.chip, item.pinned && s.chipPinned]}
+                    >
+                      <Text style={s.chipLabel}>
+                        {item.pinned ? `Pinned · ${name}` : "Auto"}
+                      </Text>
+                    </Button>
+                  </View>
+                  <View style={s.stepper}>
+                    <Button
+                      accessibilityLabel={`Remove one ${item.label}, ${item.pack}, ${name}`}
+                      disabled={busy || needsReview(item)}
+                      onPress={() => {
+                        if (orders && item.quantity === 1 && items.length === 1)
+                          setOrders(following);
+                        update((current) =>
+                          setQuantity(current, item.key, item.quantity - 1),
+                        );
+                      }}
+                      style={s.step}
+                    >
+                      <Text style={s.stepLabel}>−</Text>
+                    </Button>
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      accessibilityLabel={`${item.label}, ${item.pack}, ${name}, quantity ${item.quantity}`}
+                      style={s.quantity}
+                    >
+                      {item.quantity}
+                    </Text>
+                    <Button
+                      accessibilityLabel={`Add one ${item.label}, ${item.pack}, ${name}`}
+                      disabled={
+                        busy || needsReview(item) || item.quantity >= 10
+                      }
+                      onPress={() =>
+                        update((current) =>
+                          setQuantity(current, item.key, item.quantity + 1),
+                        )
+                      }
+                      style={s.step}
+                    >
+                      <Text style={s.stepLabel}>+</Text>
+                    </Button>
+                  </View>
+                  {(item.uncertain && !busy) || item.added > 0 ? (
+                    <View style={s.itemNotes}>
+                      {item.uncertain && !busy ? (
+                        <>
+                          {!review && (
+                            <Text style={s.note}>Quantity not confirmed.</Text>
+                          )}
+                          <Button
+                            accessibilityLabel={`Fix ${item.label} on ${name}`}
+                            onPress={() =>
+                              open({
+                                provider: item.provider,
+                                uri: item.productUrl,
+                                mode: "buy",
+                              })
+                            }
+                            style={s.left}
+                          >
+                            <Text style={s.action}>Fix on {name}</Text>
+                          </Button>
+                          <Button
+                            accessibilityLabel={`Mark ${item.label}, ${item.pack}, as added on ${name}`}
+                            onPress={() => {
+                              void update((current) =>
+                                current.map((entry) => {
+                                  if (entry !== item || !entry.uncertain)
+                                    return entry;
+                                  const { uncertain: _, ...confirmed } = entry;
+                                  return {
+                                    ...confirmed,
+                                    added: entry.quantity,
+                                  };
+                                }),
+                              );
+                              setReview(undefined);
+                            }}
+                            style={s.left}
+                          >
+                            <Text style={s.action}>Mark as added</Text>
+                          </Button>
+                        </>
+                      ) : (
                         <Text style={s.note}>
                           {item.added} added on {name}
                           {item.quantity < item.added
                             ? ". Remove the extra on the store."
                             : ""}
                         </Text>
-                      )
-                    )}
-                    <View style={s.stepper}>
-                      <Button
-                        accessibilityLabel={`Remove one ${item.label}, ${item.pack}, ${name}`}
-                        disabled={busy || needsReview(item)}
-                        onPress={() => {
-                          if (
-                            orders &&
-                            item.quantity === 1 &&
-                            items.length === 1
-                          )
-                            setOrders(following);
-                          update((current) =>
-                            setQuantity(current, item.key, item.quantity - 1),
-                          );
-                        }}
-                        style={s.step}
-                      >
-                        <Text style={s.stepLabel}>−</Text>
-                      </Button>
-                      <Text
-                        accessibilityLiveRegion="polite"
-                        accessibilityLabel={`${item.label}, ${item.pack}, ${name}, quantity ${item.quantity}`}
-                        style={s.quantity}
-                      >
-                        {item.quantity}
-                      </Text>
-                      <Button
-                        accessibilityLabel={`Add one ${item.label}, ${item.pack}, ${name}`}
-                        disabled={
-                          busy || needsReview(item) || item.quantity >= 10
-                        }
-                        onPress={() =>
-                          update((current) =>
-                            setQuantity(current, item.key, item.quantity + 1),
-                          )
-                        }
-                        style={s.step}
-                      >
-                        <Text style={s.stepLabel}>+</Text>
-                      </Button>
-                    </View>
-                    {pin &&
-                      (!orders || outdated) &&
-                      (!review || !currentPrice(item, pin, now)) &&
-                      connected.length > 0 && (
-                        <Button
-                          accessibilityLabel={`Refresh prices for ${item.label}, ${item.pack}, once per connected store`}
-                          disabled={busy}
-                          style={s.left}
-                          onPress={() => {
-                            setReview(undefined);
-                            setApproval({ item });
-                          }}
-                        >
-                          <Text style={s.action}>
-                            {refreshing === item.key
-                              ? "Checking stores…"
-                              : !currentPrice(item, pin, now)
-                                ? "Refresh price"
-                                : stale.includes(item.key)
-                                  ? "Prices expired · Refresh"
-                                  : "Refresh prices"}
-                          </Text>
-                        </Button>
                       )}
-                  </View>
+                    </View>
+                  ) : null}
                 </View>
               ))}
               <View style={s.total}>
@@ -861,8 +990,8 @@ export function CartSheet({
                 <View style={s.delivery}>
                   <Text style={s.note}>
                     {subtotalPaise >= threshold
-                      ? `Free delivery threshold reached on ${name}`
-                      : `${price(threshold - subtotalPaise)} more for free delivery on ${name}`}
+                      ? "Free delivery"
+                      : `Add ${price(threshold - subtotalPaise)} for free delivery`}
                   </Text>
                   <View
                     accessibilityRole="progressbar"
@@ -876,8 +1005,8 @@ export function CartSheet({
                   </View>
                 </View>
               )}
-              {!outdated && (
-                <Text style={s.note}>Nov 2026 fees · {FEE_NOTICE}</Text>
+              {!outdated && orders && (
+                <Text style={s.fine}>Nov 2026 fee estimates. {FEE_NOTICE}</Text>
               )}
               <Button
                 accessibilityLabel={
@@ -887,9 +1016,9 @@ export function CartSheet({
                 onPress={() =>
                   locked ? proceed(provider) : setApproval({ provider })
                 }
-                style={s.primary}
+                style={[s.primary, !solo && s.secondary]}
               >
-                <Text style={s.primaryLabel}>
+                <Text style={[s.primaryLabel, !solo && s.secondaryLabel]}>
                   {locked ? "Check cart" : "Checkout"} on {name}
                 </Text>
               </Button>
@@ -936,123 +1065,143 @@ const s = StyleSheet.create({
   location: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 6,
-    marginBottom: 8,
+    gap: space.s,
+    marginBottom: space.s,
   },
   panel: {
     backgroundColor: c.surface,
-    padding: 16,
-    borderRadius: design.card,
-    gap: 5,
+    padding: space.l,
+    borderRadius: radius.l,
+    gap: space.xs,
   },
   summary: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "baseline",
     justifyContent: "space-between",
-    gap: 8,
-    flexWrap: "wrap",
+    gap: space.s,
   },
-  amount: {
-    fontSize: 28,
-    letterSpacing: -0.8,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-    color: c.ivory,
-  },
-  suggestion: {
-    marginTop: 10,
-    padding: 14,
-    backgroundColor: c.tinted,
-    borderRadius: design.offer,
-    gap: 8,
+  amount: { ...type.heading, color: c.ivory, ...numerals },
+  suggestion: { gap: space.s },
+  auto: {
+    marginTop: space.m,
+    padding: space.l,
+    borderRadius: radius.m,
+    gap: space.s,
+    backgroundColor: c.greenSoft,
     borderWidth: 1,
-    borderColor: "#558F71",
+    borderColor: c.green,
   },
-  save: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: c.mint,
-    fontVariant: ["tabular-nums"],
+  figures: { ...numerals },
+  struck: { textDecorationLine: "line-through", ...numerals },
+  best: { ...type.price, color: c.green, ...numerals },
+  split: { gap: space.s },
+  fresh: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.s,
+    marginBottom: space.s,
   },
-  explanation: { fontSize: 15, lineHeight: 21, color: c.ivory },
-  apply: { backgroundColor: c.ink, gap: 8 },
-  delivery: { gap: 8 },
+  splitName: { ...type.label, color: c.ivory },
+  splitTotal: { ...type.bodyStrong, color: c.ivory, ...numerals },
+  toggle: { gap: space.xs, minHeight: 36, minWidth: 0 },
+  fine: { ...type.caption, color: c.muted, marginTop: space.s },
+  splitRow: { flexDirection: "row", alignItems: "center", gap: space.s },
+  nudge: { ...type.label, color: c.green },
+  pin: { gap: space.xs, minHeight: 36 },
+  save: { ...type.price, color: c.green, ...numerals },
+  explanation: { ...type.body, color: c.ivory },
+  apply: { backgroundColor: c.ink, gap: space.s },
+  delivery: { gap: space.s },
   track: {
-    height: 6,
-    borderRadius: 4,
+    height: 4,
+    borderRadius: 2,
     backgroundColor: c.border,
     overflow: "hidden",
   },
-  progress: { flex: 1, height: 5, borderRadius: 5, backgroundColor: c.border },
-  filled: { backgroundColor: c.mint },
-  grow: { flex: 1 },
-  note: { color: c.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
-  warn: { color: c.warning, fontSize: 14, marginTop: 2 },
-  action: { color: c.mint, fontWeight: "600", fontSize: 15, flexShrink: 1 },
-  name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
+  progress: { flex: 1, height: 4, borderRadius: 2, backgroundColor: c.border },
+  filled: { backgroundColor: c.green },
+  grow: { flex: 1, minWidth: 0 },
+  note: { ...type.meta, color: c.muted },
+  warn: { ...type.meta, color: c.warning },
+  action: { ...type.label, color: c.green, flexShrink: 1 },
+  name: { ...type.bodyStrong, color: c.ivory },
   card: {
-    gap: 10,
-    padding: 16,
-    borderRadius: design.card,
+    gap: space.s,
+    padding: space.l,
+    borderRadius: radius.l,
     backgroundColor: c.surface,
-    borderWidth: 1,
-    borderColor: c.border,
   },
   outcome: {
-    paddingVertical: 8,
+    paddingVertical: space.s,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
   },
-  storeRow: { flexDirection: "row", gap: 12, alignItems: "center" },
-  store: { color: c.ivory, fontSize: 20, fontWeight: "700", flexShrink: 1 },
+  storeRow: { flexDirection: "row", gap: space.m, alignItems: "center" },
+  store: { ...type.title, color: c.ivory, flexShrink: 1 },
   item: {
     flexDirection: "row",
-    gap: 12,
-    paddingTop: 16,
-    borderTopWidth: 1,
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: space.m,
+    paddingVertical: space.m,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
   },
-  image: {
-    width: 64,
-    height: 64,
-    borderRadius: 12,
-    backgroundColor: c.surface,
+  itemName: { ...type.label, color: c.ivory },
+  itemNotes: { width: "100%", gap: space.xs },
+  warnText: { color: c.warning },
+  chip: {
+    alignSelf: "flex-start",
+    minHeight: 24,
+    minWidth: 0,
+    marginTop: space.xs,
+    paddingHorizontal: space.s,
+    borderRadius: space.xs,
+    backgroundColor: c.greenSoft,
   },
+  chipPinned: { backgroundColor: c.ink },
+  chipLabel: { ...type.caption, fontWeight: "600", color: c.green },
   stepper: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    marginTop: 10,
-    flexWrap: "wrap",
+    width: 88,
+    minHeight: 36,
+    borderRadius: radius.s,
+    backgroundColor: c.green,
   },
-  step: { backgroundColor: c.ink, borderRadius: design.action },
-  stepLabel: { color: c.mint, fontSize: 20, fontWeight: "600" },
-  quantity: { color: c.ivory, fontSize: 16, minWidth: 28, textAlign: "center" },
+  step: { flex: 1, minWidth: 0, minHeight: 36, borderRadius: radius.s },
+  stepLabel: { ...type.title, color: c.onGreen },
+  quantity: {
+    ...type.label,
+    fontWeight: "800",
+    color: c.onGreen,
+    minWidth: 20,
+    textAlign: "center",
+    ...numerals,
+  },
   total: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
-    flexWrap: "wrap",
-    borderTopWidth: 1,
+    alignItems: "baseline",
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
-    paddingTop: 14,
-    marginTop: 6,
+    paddingTop: space.m,
   },
-  subtotal: {
-    color: c.ivory,
-    fontSize: 24,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
+  subtotal: { ...type.title, color: c.ivory, ...numerals },
   primary: {
-    gap: 8,
-    minHeight: 52,
-    backgroundColor: c.mint,
-    borderRadius: design.action,
-    paddingHorizontal: 18,
-    marginTop: 6,
+    gap: space.s,
+    minHeight: 48,
+    backgroundColor: c.green,
+    borderRadius: radius.m,
+    paddingHorizontal: space.l,
+    marginTop: space.s,
   },
-  primaryLabel: { ...design.buttonText, color: c.ink },
-  left: { alignSelf: "flex-start" },
+  primaryLabel: { ...type.title, color: c.onGreen, ...numerals },
+  left: { alignSelf: "flex-start", minWidth: 0 },
+  secondary: {
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.green,
+  },
+  secondaryLabel: { color: c.green },
 });

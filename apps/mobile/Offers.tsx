@@ -213,7 +213,7 @@ const s = StyleSheet.create({
   },
   highlight: { color: c.mint },
   unavailable: { color: c.muted },
-  open: { backgroundColor: "#222E29" },
+  open: { backgroundColor: c.tinted },
   history: { paddingHorizontal: 16, paddingBottom: 18, gap: 12 },
   label: { color: c.ivory, fontWeight: "600", fontSize: 14 },
   point: {

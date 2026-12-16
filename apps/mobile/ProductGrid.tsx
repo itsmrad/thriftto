@@ -1,0 +1,799 @@
+import * as Haptics from "expo-haptics";
+import { useState } from "react";
+import {
+  Image,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { type Provider, type ReviewItem, STORES } from "./capture";
+import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
+import {
+  cartLines,
+  lowest,
+  SORTS,
+  type Sort,
+  type Suggestion,
+  storeOptions,
+} from "./grid";
+import { ProductImage } from "./ProductImage";
+import { price } from "./products";
+import { quoteAge } from "./quotes";
+import { availableQuantity, type ProductPacks } from "./shopping";
+import { GRID_TEXT_SCALE, numerals, radius, space, type as t } from "./tokens";
+import { Button, palette as c, Icon, Sheet, StoreDot, StoreMark } from "./ui";
+
+/** Columns that keep the pack chip and ADD on one row without truncating "500 ml". */
+export function gridColumns(width: number, fontScale: number) {
+  const content = Math.min(width, 680) - 2 * space.l;
+  const scale = Math.min(fontScale, GRID_TEXT_SCALE);
+  const three = (content - 2 * space.s) / 3;
+  const columns = three / scale >= 114 ? 3 : 2;
+  return {
+    columns,
+    tile: Math.floor((content - space.s * (columns - 1)) / columns),
+  };
+}
+
+const ADD_WIDTH = 56;
+
+export function FilterBar({
+  sort,
+  setSort,
+  brand,
+  openBrands,
+}: {
+  sort: Sort;
+  setSort: (next: Sort) => void;
+  brand: string | undefined;
+  openBrands: (() => void) | undefined;
+}) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={s.chips}
+    >
+      {openBrands && (
+        <Button
+          accessibilityLabel={
+            brand ? `Brand: ${brand}. Change brand` : "Filter by brand"
+          }
+          onPress={openBrands}
+          style={[s.chip, !!brand && s.chipOn]}
+        >
+          <Text numberOfLines={1} style={[s.chipText, !!brand && s.chipTextOn]}>
+            {brand ?? "Brand"}
+          </Text>
+          <Icon name="down" size={14} color={brand ? c.green : c.muted} />
+        </Button>
+      )}
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel="Sort"
+        style={s.sorts}
+      >
+        {SORTS.map((option) => (
+          <Button
+            key={option}
+            accessibilityRole="radio"
+            accessibilityLabel={`Sort by ${option.toLowerCase()}`}
+            accessibilityState={{ checked: option === sort }}
+            onPress={() => setSort(option)}
+            style={[s.chip, option === sort && s.chipOn]}
+          >
+            <Text style={[s.chipText, option === sort && s.chipTextOn]}>
+              {option}
+            </Text>
+          </Button>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
+export function BrandSheet({
+  brands,
+  brand,
+  choose,
+  close,
+  reduced,
+}: {
+  brands: { name: string; count: number }[];
+  brand: string | undefined;
+  choose: (next: string | undefined) => void;
+  close: () => void;
+  reduced: boolean;
+}) {
+  return (
+    <Sheet
+      title="Brand"
+      closeLabel="Close brands"
+      close={close}
+      reduced={reduced}
+    >
+      <View accessibilityRole="radiogroup" accessibilityLabel="Brand">
+        {[{ name: "All brands", count: 0 }, ...brands].map((entry) => {
+          const value = entry.count ? entry.name : undefined;
+          const on = value === brand;
+          return (
+            <Button
+              key={entry.name}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+              accessibilityLabel={
+                entry.count ? `${entry.name}, ${entry.count}` : entry.name
+              }
+              onPress={() => {
+                choose(value);
+                close();
+              }}
+              style={s.listRow}
+            >
+              <Text numberOfLines={1} style={[s.listText, s.grow]}>
+                {entry.name}
+              </Text>
+              {entry.count > 0 && <Text style={s.listMeta}>{entry.count}</Text>}
+              <View style={[s.radio, on && s.radioOn]}>
+                {on && <Icon name="check" size={14} color={c.onGreen} />}
+              </View>
+            </Button>
+          );
+        })}
+      </View>
+    </Sheet>
+  );
+}
+
+export function Suggestions({
+  items,
+  choose,
+}: {
+  items: Suggestion[];
+  choose: (text: string) => void;
+}) {
+  if (!items.length) return null;
+  return (
+    <View style={s.suggestions}>
+      {items.map((item) => (
+        <Button
+          key={`${item.kind}:${item.text}`}
+          accessibilityLabel={`Search for ${item.text}${item.kind === "recent" ? ", recent search" : ""}`}
+          onPress={() => choose(item.text)}
+          style={s.listRow}
+        >
+          <View style={s.thumb}>
+            {item.image ? (
+              <Image
+                source={
+                  typeof item.image === "number"
+                    ? item.image
+                    : { uri: item.image }
+                }
+                style={s.thumbImage}
+                resizeMode="contain"
+                accessibilityIgnoresInvertColors
+              />
+            ) : (
+              <Icon
+                name={item.kind === "recent" ? "clock" : "search"}
+                size={18}
+                color={c.muted}
+              />
+            )}
+          </View>
+          <Text numberOfLines={1} style={[s.listText, s.grow]}>
+            {item.text}
+          </Text>
+          <Icon name="arrow" size={16} color={c.muted} />
+        </Button>
+      ))}
+    </View>
+  );
+}
+
+export function GridSkeleton({
+  width,
+  count,
+}: {
+  width: number;
+  count: number;
+}) {
+  return (
+    <View
+      accessible
+      accessibilityLabel="Loading prices"
+      accessibilityRole="progressbar"
+      style={s.skeletons}
+    >
+      {Array.from({ length: count }, (_, index) => `tile-${index}`).map(
+        (id) => (
+          <View key={id} style={{ width }}>
+            <View style={s.boneTile} />
+            <View style={[s.bone, s.bonePrice]} />
+            <View style={[s.bone, s.boneName]} />
+            <View style={[s.bone, s.boneMeta]} />
+            <View style={[s.bone, s.boneUnit]} />
+          </View>
+        ),
+      )}
+    </View>
+  );
+}
+
+/** Lines for this product in cart order: + and − repeat the most recent choice. */
+function productLines(cart: readonly CartItem[], product: ProductPacks) {
+  const lines = new Set(
+    product.packs.flatMap((pack) =>
+      pack.items[0] ? cartLines(cart, pack.items[0], pack.pack) : [],
+    ),
+  );
+  return cart.filter((entry) => lines.has(entry));
+}
+
+export function ProductTile({
+  product,
+  cart,
+  now,
+  width,
+  open,
+  details,
+  step,
+  refresh,
+}: {
+  product: ProductPacks;
+  cart: readonly CartItem[];
+  now: Date;
+  width: number;
+  open: () => void;
+  details: () => void;
+  step: (line: CartItem, quantity: number) => void;
+  refresh: () => void;
+}) {
+  const { fontScale } = useWindowDimensions();
+  const k = Math.min(fontScale || 1, GRID_TEXT_SCALE);
+  const pack = product.packs[0];
+  const first = pack?.items[0];
+  if (!pack || !first) return null;
+  const low = lowest(pack, now);
+  const shown = low?.item ?? first;
+  const lines = productLines(cart, product);
+  const last = lines.at(-1);
+  const count = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const store = low && STORES[low.item.provider].name;
+  const stale = !low && pack.items.some((item) => item.available);
+  const unit = low?.unit?.label ?? "";
+  const others = low?.others
+    ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
+    : "";
+  const summary = low
+    ? `${price(low.pricePaise)}, lowest on ${store}${others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
+    : stale
+      ? "price older than 30 minutes"
+      : "out of stock";
+  const fixed = (lineHeight: number, lines = 1) => ({
+    height: Math.ceil(lineHeight * lines * k),
+  });
+  return (
+    <View style={{ width }}>
+      <Button
+        accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${count ? `, ${count} in cart` : ""}`}
+        accessibilityHint="Shows prices at every store"
+        onPress={details}
+        style={s.tilePress}
+      >
+        <ProductImage large uri={pack.imageUrl ?? shown.imageUrl} />
+      </Button>
+      <View style={s.actions}>
+        <View style={s.packChip}>
+          <Text
+            numberOfLines={1}
+            maxFontSizeMultiplier={GRID_TEXT_SCALE}
+            style={s.packText}
+          >
+            {pack.pack}
+          </Text>
+        </View>
+        {count > 0 && last ? (
+          <View style={s.stepper}>
+            <Button
+              accessibilityLabel={`Remove one ${last.label}, ${last.pack}`}
+              disabled={needsReview(last)}
+              hitSlop={{ top: space.s, bottom: space.s }}
+              onPress={() => step(last, last.quantity - 1)}
+              style={s.stepButton}
+            >
+              <Icon name="minus" size={14} color={c.onGreen} />
+            </Button>
+            <Text
+              accessibilityLiveRegion="polite"
+              accessibilityLabel={`${count} in cart`}
+              maxFontSizeMultiplier={GRID_TEXT_SCALE}
+              style={s.stepCount}
+            >
+              {count}
+            </Text>
+            <Button
+              accessibilityLabel={`Add one more ${last.label}, ${last.pack}, ${last.pinned ? STORES[last.provider].name : "auto-adjust"}`}
+              disabled={needsReview(last) || last.quantity >= MAX_QUANTITY}
+              hitSlop={{ top: space.s, bottom: space.s }}
+              onPress={() => step(last, last.quantity + 1)}
+              style={s.stepButton}
+            >
+              <Icon name="plus" size={14} color={c.onGreen} />
+            </Button>
+          </View>
+        ) : (
+          <Button
+            accessibilityLabel={
+              stale
+                ? `Check prices for ${shown.label}`
+                : `Add ${shown.label}, ${pack.pack}`
+            }
+            disabled={!low && !stale}
+            onPress={stale ? refresh : open}
+            style={[s.add, !low && !stale && s.addOff]}
+          >
+            <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.addText}>
+              {stale ? "CHECK" : "ADD"}
+            </Text>
+          </Button>
+        )}
+      </View>
+      <Text
+        maxFontSizeMultiplier={GRID_TEXT_SCALE}
+        style={[s.options, fixed(t.caption.lineHeight)]}
+      >
+        {product.packs.length > 1 ? `${product.packs.length} options` : ""}
+      </Text>
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={GRID_TEXT_SCALE}
+        style={[s.priceRow, fixed(t.price.lineHeight)]}
+      >
+        <Text style={s.price}>{low ? price(low.pricePaise) : "—"}</Text>
+        {low?.mrpPaise ? (
+          <Text style={s.mrp}> {price(low.mrpPaise)}</Text>
+        ) : null}
+      </Text>
+      <Text
+        numberOfLines={2}
+        maxFontSizeMultiplier={GRID_TEXT_SCALE}
+        style={[s.name, fixed(t.label.lineHeight, 2)]}
+      >
+        {shown.label}
+      </Text>
+      <View style={[s.metaRow, fixed(t.caption.lineHeight)]}>
+        {low && <StoreDot provider={low.item.provider} />}
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={GRID_TEXT_SCALE}
+          style={[s.meta, low && s.lowest]}
+        >
+          {low
+            ? `Lowest on ${store}`
+            : stale
+              ? "Price older than 30 min"
+              : "Out of stock"}
+        </Text>
+      </View>
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={GRID_TEXT_SCALE}
+        style={[s.meta, fixed(t.caption.lineHeight)]}
+      >
+        {unit}
+      </Text>
+    </View>
+  );
+}
+
+type Choice = "auto" | Provider;
+
+export function AddSheet({
+  product,
+  cart,
+  connected,
+  now,
+  reduced,
+  close,
+  add,
+}: {
+  product: ProductPacks;
+  cart: readonly CartItem[];
+  connected: readonly Provider[];
+  now: Date;
+  reduced: boolean;
+  close: () => void;
+  add: (item: ReviewItem, quantity: number, pinned: boolean) => void;
+}) {
+  const [packIndex, setPackIndex] = useState(0);
+  const [chosen, setChoice] = useState<Choice>("auto");
+  const [quantity, setQuantity] = useState(1);
+  const pack = product.packs[packIndex] ?? product.packs[0];
+  const low = pack && lowest(pack, now);
+  if (!pack) return null;
+  const options = storeOptions(pack, connected, cart, now);
+  const selectable = options.filter((o) => !o.reason);
+  const only = selectable.length === 1 ? selectable[0]?.provider : undefined;
+  const choice: Choice = only ?? chosen;
+  const photo =
+    pack.imageUrl ??
+    low?.item.imageUrl ??
+    product.packs.find((entry) => entry.imageUrl)?.imageUrl;
+  const picked =
+    choice === "auto"
+      ? low?.item
+      : options.find((o) => o.provider === choice && !o.reason)?.item;
+  const limit = picked ? availableQuantity(cart, picked) : 0;
+  const count = Math.max(0, Math.min(quantity, limit));
+  const name = (low?.item ?? pack.items[0])?.label ?? "";
+  const total = picked ? price(paise(picked.priceInr) * count) : "—";
+  const where = choice === "auto" ? "auto-adjust" : STORES[choice].name;
+  return (
+    <Sheet
+      title="Add to cart"
+      closeLabel="Close"
+      close={close}
+      reduced={reduced}
+      footer={
+        <View style={s.footer}>
+          <View style={s.stepperLarge}>
+            <Button
+              accessibilityLabel="Decrease quantity"
+              disabled={count <= 1}
+              onPress={() => setQuantity(count - 1)}
+              style={s.stepLarge}
+            >
+              <Icon name="minus" size={16} color={c.onGreen} />
+            </Button>
+            <Text
+              accessibilityLiveRegion="polite"
+              accessibilityLabel={`Quantity ${count}`}
+              style={s.stepLargeCount}
+            >
+              {count}
+            </Text>
+            <Button
+              accessibilityLabel="Increase quantity"
+              disabled={count >= limit}
+              onPress={() => setQuantity(count + 1)}
+              style={s.stepLarge}
+            >
+              <Icon name="plus" size={16} color={c.onGreen} />
+            </Button>
+          </View>
+          <Button
+            accessibilityLabel={`Add ${count} ${name}, ${pack.pack}, ${where}, ${total}`}
+            disabled={!picked || count < 1}
+            onPress={() => {
+              if (!picked) return;
+              void Haptics.notificationAsync(
+                Haptics.NotificationFeedbackType.Success,
+              ).catch(() => undefined);
+              add(picked, count, !only && choice !== "auto");
+              close();
+            }}
+            style={s.primary}
+          >
+            <Text style={s.primaryText}>Add · {total}</Text>
+          </Button>
+        </View>
+      }
+    >
+      <View style={s.hero}>
+        <View style={s.heroPhoto}>
+          <ProductImage large uri={photo} />
+        </View>
+        <View style={s.grow}>
+          <Text accessibilityRole="header" numberOfLines={3} style={s.title}>
+            {name}
+          </Text>
+          <Text style={s.metaBody}>{pack.pack}</Text>
+          {only ? (
+            <Text style={[s.metaBody, s.lowest]}>
+              Only on {STORES[only].name}
+            </Text>
+          ) : low ? (
+            <Text style={[s.metaBody, s.lowest]}>
+              From {price(low.pricePaise)}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+      {product.packs.length > 1 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Pack size"
+          contentContainerStyle={s.chips}
+        >
+          {product.packs.map((entry, index) => (
+            <Button
+              key={entry.pack}
+              accessibilityRole="radio"
+              accessibilityLabel={entry.pack}
+              accessibilityState={{ checked: entry === pack }}
+              onPress={() => {
+                setPackIndex(index);
+                setChoice("auto");
+              }}
+              style={[s.chip, entry === pack && s.chipOn]}
+            >
+              <Text style={[s.chipText, entry === pack && s.chipTextOn]}>
+                {entry.pack}
+              </Text>
+            </Button>
+          ))}
+        </ScrollView>
+      )}
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel="Buy from"
+        style={s.choices}
+      >
+        {!only && (
+          <Button
+            accessibilityRole="radio"
+            accessibilityState={{ checked: choice === "auto", disabled: !low }}
+            accessibilityLabel={`Auto-adjust, recommended${low ? `, from ${price(low.pricePaise)}` : ""}. Cheapest store for your whole cart, picked at checkout`}
+            disabled={!low}
+            onPress={() => setChoice("auto")}
+            style={[s.option, choice === "auto" && s.optionOn]}
+          >
+            <View style={[s.radio, choice === "auto" && s.radioOn]}>
+              {choice === "auto" && (
+                <Icon name="check" size={14} color={c.onGreen} />
+              )}
+            </View>
+            <View style={s.grow}>
+              <Text numberOfLines={1} style={s.optionTitle}>
+                Auto-adjust
+              </Text>
+              <Text numberOfLines={2} style={s.meta}>
+                Cheapest store for your whole cart
+              </Text>
+            </View>
+            <View style={s.end}>
+              <Text style={s.optionPrice}>
+                {low ? price(low.pricePaise) : "—"}
+              </Text>
+              <Text style={[s.meta, s.lowest]}>Recommended</Text>
+            </View>
+          </Button>
+        )}
+        {options.map(({ provider, item, deltaPaise, reason }) => {
+          const store = STORES[provider].name;
+          const on = choice === provider;
+          const age = item && quoteAge(item.observedAt, now);
+          const amount = item && price(paise(item.priceInr));
+          const delta =
+            deltaPaise === undefined
+              ? ""
+              : deltaPaise === 0
+                ? "Lowest"
+                : `+${price(deltaPaise)}`;
+          return (
+            <Button
+              key={provider}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on, disabled: !!reason }}
+              accessibilityLabel={`${store}, ${reason ?? `${amount}, ${delta === "Lowest" ? "lowest price" : `${delta} more than lowest`}, in stock, ${age?.label}`}`}
+              disabled={!!reason}
+              onPress={() => setChoice(provider)}
+              style={[s.option, on && s.optionOn]}
+            >
+              <View style={[s.radio, on && s.radioOn]}>
+                {on && <Icon name="check" size={14} color={c.onGreen} />}
+              </View>
+              <StoreMark small provider={provider} />
+              <View style={s.grow}>
+                <Text numberOfLines={1} style={s.optionTitle}>
+                  {store}
+                </Text>
+                <Text numberOfLines={1} style={s.meta}>
+                  {reason ??
+                    `In stock · ${age?.label.replace("Seen ", "") ?? ""}`}
+                </Text>
+              </View>
+              {!reason && (
+                <View style={s.end}>
+                  <Text style={s.optionPrice}>{amount}</Text>
+                  <Text style={[s.meta, deltaPaise === 0 && s.lowest]}>
+                    {delta}
+                  </Text>
+                </View>
+              )}
+            </Button>
+          );
+        })}
+      </View>
+    </Sheet>
+  );
+}
+
+const s = StyleSheet.create({
+  grow: { flex: 1, minWidth: 0 },
+  chips: { gap: space.s, paddingVertical: space.s },
+  sorts: { flexDirection: "row", gap: space.s },
+  chip: {
+    minHeight: 36,
+    minWidth: 0,
+    gap: space.xs,
+    paddingHorizontal: space.m,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+    backgroundColor: c.surface,
+  },
+  chipOn: { backgroundColor: c.greenSoft, borderColor: c.green },
+  chipText: { ...t.label, color: c.ivory },
+  chipTextOn: { color: c.green },
+  listRow: {
+    justifyContent: "flex-start",
+    gap: space.m,
+    minHeight: 56,
+    paddingVertical: space.s,
+    borderRadius: 0,
+  },
+  listText: { ...t.body, color: c.ivory },
+  listMeta: { ...t.meta, color: c.muted, ...numerals },
+  suggestions: { marginTop: space.s },
+  thumb: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.s,
+    backgroundColor: c.tile,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  thumbImage: { width: 32, height: 32 },
+  skeletons: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    columnGap: space.s,
+    rowGap: space.xl,
+    marginTop: space.s,
+  },
+  bone: { backgroundColor: c.surface, borderRadius: space.xs },
+  boneTile: {
+    width: "100%",
+    aspectRatio: 1,
+    borderRadius: radius.m,
+    backgroundColor: c.surface,
+  },
+  bonePrice: { width: "45%", height: t.price.lineHeight, marginTop: 44 },
+  boneName: { width: "90%", height: 2 * t.label.lineHeight, marginTop: 4 },
+  boneMeta: { width: "70%", height: t.caption.lineHeight, marginTop: 4 },
+  boneUnit: { width: "50%", height: t.caption.lineHeight },
+  tilePress: { borderRadius: radius.m, minWidth: 0, minHeight: 0 },
+  actions: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: space.xs,
+    marginTop: -space.s,
+  },
+  packChip: {
+    flexShrink: 1,
+    minWidth: 0,
+    height: 20,
+    justifyContent: "center",
+    paddingHorizontal: 6,
+    borderRadius: space.xs,
+    backgroundColor: c.surface,
+  },
+  packText: { ...t.caption, fontWeight: "600", color: c.ivory },
+  add: {
+    width: ADD_WIDTH,
+    minWidth: ADD_WIDTH,
+    minHeight: 32,
+    borderRadius: radius.s,
+    borderWidth: 1,
+    borderColor: c.green,
+    backgroundColor: c.greenSoft,
+  },
+  addOff: { borderColor: c.border, backgroundColor: c.surface },
+  addText: { ...t.label, fontWeight: "800", color: c.green },
+  stepper: {
+    width: ADD_WIDTH,
+    minHeight: 32,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: radius.s,
+    backgroundColor: c.green,
+  },
+  stepButton: { flex: 1, minWidth: 0, minHeight: 32, borderRadius: radius.s },
+  stepCount: {
+    ...t.label,
+    fontWeight: "800",
+    color: c.onGreen,
+    minWidth: 16,
+    textAlign: "center",
+    ...numerals,
+  },
+  options: { ...t.caption, color: c.muted, textAlign: "right" },
+  priceRow: { marginTop: space.xs },
+  price: { ...t.price, color: c.ivory, ...numerals },
+  mrp: {
+    ...t.caption,
+    color: c.muted,
+    textDecorationLine: "line-through",
+    ...numerals,
+  },
+  name: { ...t.label, color: c.ivory, marginTop: space.xs },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: space.xs,
+  },
+  meta: { ...t.caption, color: c.muted, flexShrink: 1 },
+  metaBody: { ...t.meta, color: c.muted },
+  lowest: { color: c.green, fontWeight: "600" },
+  footer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.m,
+    paddingHorizontal: space.l,
+    paddingTop: space.m,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: c.border,
+  },
+  stepperLarge: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 48,
+    borderRadius: radius.m,
+    backgroundColor: c.green,
+  },
+  stepLarge: { minWidth: 44, minHeight: 48, borderRadius: radius.m },
+  stepLargeCount: {
+    ...t.title,
+    color: c.onGreen,
+    minWidth: 20,
+    textAlign: "center",
+    ...numerals,
+  },
+  primary: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: radius.m,
+    backgroundColor: c.green,
+    paddingHorizontal: space.l,
+  },
+  primaryText: { ...t.title, color: c.onGreen, ...numerals },
+  hero: { flexDirection: "row", alignItems: "center", gap: space.l },
+  heroPhoto: { width: 96 },
+  title: { ...t.title, color: c.ivory },
+  choices: { gap: space.s, marginTop: space.s },
+  option: {
+    justifyContent: "flex-start",
+    gap: space.m,
+    minHeight: 64,
+    paddingHorizontal: space.m,
+    paddingVertical: space.s,
+    borderRadius: radius.m,
+    borderWidth: 1,
+    borderColor: c.border,
+    backgroundColor: c.surface,
+  },
+  optionOn: { borderColor: c.green, backgroundColor: c.greenSoft },
+  optionTitle: { ...t.bodyStrong, color: c.ivory },
+  optionPrice: { ...t.bodyStrong, color: c.ivory, ...numerals },
+  end: { alignItems: "flex-end", gap: 2 },
+  radio: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: c.outline,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radioOn: { backgroundColor: c.green, borderColor: c.green },
+});

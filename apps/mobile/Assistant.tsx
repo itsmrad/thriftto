@@ -15,7 +15,15 @@ import { HiddenPages } from "./Stores";
 import { PinConfirmation } from "./SwitchPin";
 import { type Job, PRODUCTION_PARALLEL, startSearch } from "./search";
 import { relevance } from "./shopping";
-import { Button, palette as c, design, Icon, Sheet, useQuoteTime } from "./ui";
+import {
+  Button,
+  palette as c,
+  design,
+  Icon,
+  Sheet,
+  scheme,
+  useQuoteTime,
+} from "./ui";
 import type { Ask } from "./useAssistant";
 
 type Props = {
@@ -179,7 +187,7 @@ export function Assistant({
             placeholder="Type or paste groceries"
             placeholderTextColor={c.placeholder}
             style={s.input}
-            keyboardAppearance="dark"
+            keyboardAppearance={scheme}
             selectionColor={c.mint}
           />
           {!lines.length &&
