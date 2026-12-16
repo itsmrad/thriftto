@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 import { type Provider, STORES } from "./capture";
 import { type CartItem, paise } from "./cart";
@@ -13,7 +13,6 @@ import {
 } from "./list";
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
-import { PinConfirmation } from "./SwitchPin";
 import { type Job, PRODUCTION_PARALLEL, startSearch } from "./search";
 import { relevance } from "./shopping";
 import { radius, space, type } from "./tokens";
@@ -55,12 +54,26 @@ export function Assistant({
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
-  const [confirming, setConfirming] = useState<string>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const run = useRef<ReturnType<typeof startSearch>>(undefined);
   const pending = useRef<AbortController>(undefined);
+  const scope = `${pin}:${connected.join(",")}`;
+  const activeScope = useRef(scope);
+  useLayoutEffect(() => {
+    if (activeScope.current === scope) return;
+    activeScope.current = scope;
+    if (run.current) {
+      run.current.cancel();
+      run.current = undefined;
+      setBusy("");
+      setJobs([]);
+    }
+    setLines((current) =>
+      current.map(({ items, chosen, ...line }) => ({ ...line, items: [] })),
+    );
+  }, [scope]);
   useEffect(
     () => () => {
       run.current?.cancel();
@@ -81,7 +94,6 @@ export function Assistant({
   const searchPin = !busy && !searching && connected.length ? pin : undefined;
   const title = ask ? "Ask thriftto" : "Paste a list";
   function edit(text: string) {
-    setConfirming(undefined);
     setValue(text);
     setLines([]);
     setMessage("");
@@ -97,7 +109,6 @@ export function Assistant({
     setLines(list);
   }
   function replace(index: number, ...next: Line[]) {
-    setConfirming(undefined);
     setLines((current) => [
       ...current.slice(0, index),
       ...next,
@@ -122,7 +133,6 @@ export function Assistant({
     setBusy("");
   }
   function search(index: number, line: Line, query: string) {
-    setConfirming(undefined);
     if (!line.intent || !searchPin) return;
     setBusy(`Searching for ${query}…`);
     setMessage("");
@@ -136,6 +146,7 @@ export function Assistant({
       mount: setJobs,
       update: () => {},
       done: (items) => {
+        run.current = undefined;
         const score = relevance(query);
         replace(index, {
           id: line.id,
@@ -262,29 +273,14 @@ export function Assistant({
                       : "Auto-adjust"}
                   </Text>
                 )}
-                {intent && confirming === line.id && searchPin ? (
-                  <>
-                    <PinConfirmation
-                      pin={searchPin}
-                      connected={targets}
-                      action={`Search for ${query}`}
-                      onConfirm={() => search(index, line, query)}
-                    />
-                    <Button
-                      accessibilityLabel="Cancel list search"
-                      onPress={() => setConfirming(undefined)}
-                    >
-                      <Text style={s.link}>Cancel</Text>
-                    </Button>
-                  </>
-                ) : intent ? (
+                {intent ? (
                   <Button
                     style={s.chip}
                     disabled={!searchPin || !targets.length}
                     accessibilityLabel={`Search stores for ${name}`}
                     onPress={() => {
                       Keyboard.dismiss();
-                      setConfirming(line.id);
+                      search(index, line, query);
                     }}
                   >
                     <Text style={s.link}>
