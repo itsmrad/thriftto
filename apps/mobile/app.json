@@ -22,7 +22,7 @@
         }
       ]
     ],
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "backgroundColor": "#101413",
     "extra": {
       "eas": {

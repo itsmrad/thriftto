@@ -10,6 +10,7 @@ import {
 import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import type { CartItem } from "../cart.ts";
 import type { Job } from "../search.ts";
+import { autoAdjust } from "../shopping.ts";
 
 const now = new Date("2026-12-15T10:00:00.000Z");
 const connected = PROVIDERS;
@@ -312,4 +313,106 @@ test("rechecks dedupe and cap products, search only connected stores, and cancel
   assert.equal(mounted.length, 7);
   cancelled.cancel();
   assert.equal(mounted.length, 0);
+});
+
+const pantry = (
+  zepto: number,
+  blinkit: number,
+  minutes: number,
+  label: string,
+) => [
+  offer("zepto", zepto, label),
+  offer("blinkit", blinkit, label),
+  offer("flipkart-minutes", minutes, label),
+];
+const split = [
+  ...pantry(196, 230, 230, "Ghee"),
+  ...pantry(280, 210, 240, "Atta"),
+  ...pantry(130, 130, 99, "Oil"),
+];
+const autoCart = () =>
+  ["Ghee", "Atta", "Oil"].map((label) =>
+    line(
+      split.find(
+        (o) => o.label === label && o.provider === "blinkit",
+      ) as ReviewItem,
+    ),
+  );
+
+test("a ₹500 cart split across Zepto, Blinkit and Flipkart Minutes beats the cheapest single store", () => {
+  const plan = autoAdjust(autoCart(), split, connected, now);
+  assert.deepEqual(plan.single, {
+    provider: "flipkart-minutes",
+    totalPaise: 56900,
+  });
+  assert.equal(plan.split?.totalPaise, 54400);
+  assert.equal(plan.savesPaise, 2500);
+  assert.deepEqual(
+    plan.split?.orders.map((o) => [o.provider, o.itemsPaise, o.feesPaise]),
+    [
+      ["zepto", 19600, 3000],
+      ["blinkit", 21000, 900],
+      ["flipkart-minutes", 9900, 0],
+    ],
+  );
+  assert.deepEqual(plan.nudges, ["Add ₹3 more on Zepto to get free delivery."]);
+});
+
+test("pinned lines stay put while auto lines move around them", () => {
+  const cart = autoCart().map((item) =>
+    item.label === "Oil" ? { ...item, pinned: true as const } : item,
+  );
+  const result = optimizeBasket({ cart, offers: split, connected, now });
+  const where = Object.fromEntries(
+    result.best?.assignments.map(({ item, offer }) => [
+      item.label,
+      offer.provider,
+    ]) ?? [],
+  );
+  assert.equal(where.Oil, "blinkit");
+  assert.notEqual(where.Ghee, undefined);
+  assert.ok((result.best?.totalPaise ?? 0) > 54400);
+  const allPinned = autoCart().map((item) => ({
+    ...item,
+    pinned: true as const,
+  }));
+  const fixed = optimizeBasket({
+    cart: allPinned,
+    offers: split,
+    connected,
+    now,
+  });
+  assert.equal(fixed.savingsPaise, 0);
+  assert.ok(
+    fixed.best?.assignments.every(({ offer }) => offer.provider === "blinkit"),
+  );
+  assert.equal(
+    autoAdjust(allPinned, split, connected, now).single?.provider,
+    "flipkart-minutes",
+  );
+});
+
+test("stores missing an item or holding stale prices never win the split", () => {
+  const old = new Date(now.getTime() - 31 * 60_000).toISOString();
+  const offers = split
+    .filter((o) => !(o.provider === "zepto" && o.label === "Atta"))
+    .map((o) =>
+      o.provider === "flipkart-minutes" ? { ...o, observedAt: old } : o,
+    );
+  const plan = autoAdjust(autoCart(), offers, connected, now);
+  assert.equal(plan.single?.provider, "blinkit");
+  assert.ok(plan.split);
+  assert.ok(plan.split.orders.every((o) => o.provider !== "flipkart-minutes"));
+  const only = autoAdjust(autoCart(), offers, ["zepto"], now);
+  assert.equal(only.single, undefined);
+  assert.equal(only.split, undefined);
+});
+
+test("a nudge names the store and the amount to reach free delivery", () => {
+  const curd = offer("zepto", 180, "Curd");
+  const plan = autoAdjust([line(curd)], [curd], ["zepto"], now);
+  assert.deepEqual(plan.nudges, [
+    "Add ₹19 more on Zepto to get free delivery.",
+  ]);
+  assert.equal(plan.split?.totalPaise, 21000);
 });

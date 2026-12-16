@@ -133,6 +133,13 @@ function renderScreen(
     },
     "./SwitchPin": { PinConfirmation: "approval" },
     "./search": require("../search.ts"),
+    "./grid": require("../grid.ts"),
+    "./ProductGrid": {
+      AddSheet: "add-sheet",
+      GridSkeleton: "grid-skeleton",
+      ProductTile: "tile",
+      SortChips: "sort",
+    },
     ...overrides,
   };
   runInNewContext(code, {
@@ -1055,4 +1062,88 @@ test("refresh refuses an otherwise identical price from another branch or varian
     assert.equal(updated, false);
     act(() => renderer.unmount());
   }
+});
+
+test("the cart shows what auto-adjust saves against one store, applies the split and pins items", () => {
+  const url: Record<string, (id: string) => string> = {
+    blinkit: (id) => `https://blinkit.com/prn/item/prid/${id}`,
+    zepto: (id) =>
+      `https://www.zepto.com/pn/item/pvid/0a1b2c3d-1111-2222-3333-${id.padStart(12, "0")}`,
+    "flipkart-minutes": (id) =>
+      `https://www.flipkart.com/item/p/itm${id.padStart(13, "0")}?pid=ITM${id.padStart(13, "0")}&marketplace=HYPERLOCAL`,
+  };
+  const prices: [string, number, number, number][] = [
+    ["Ghee", 196, 230, 230],
+    ["Atta", 280, 210, 240],
+    ["Oil", 130, 130, 99],
+  ];
+  const offers = prices.flatMap(([label, ...row], i) =>
+    (["zepto", "blinkit", "flipkart-minutes"] as const).map(
+      (provider, j): ReviewItem => {
+        const productId = `${i + 1}${j + 1}`;
+        return {
+          ...offer,
+          id: `${provider}:${productId}`,
+          provider,
+          productId,
+          productUrl: url[provider]?.(productId) ?? "",
+          label,
+          variant: label,
+          priceInr: String(row[j]),
+        };
+      },
+    ),
+  );
+  let current = offers
+    .filter((o) => o.provider === "blinkit")
+    .reduce<cart.CartItem[]>((list, o) => cart.addToCart(list, o), []);
+  assert.equal(current.length, 3);
+  const open = () =>
+    renderScreen(
+      "Cart",
+      {
+        cart: current,
+        connected: ["blinkit", "zepto", "flipkart-minutes"],
+        offers,
+        update: async (
+          change: (previous: typeof current) => typeof current,
+        ) => {
+          current = change(current);
+          return true;
+        },
+      },
+      { "./products": { price: (p: number) => `₹${p / 100}` } },
+    );
+  const { renderer } = open();
+  const texts = renderer.root
+    .findAll((node) => String(node.type) === "Text")
+    .map((node) => [node.props.children].flat().join(""));
+  for (const text of [
+    "Auto-adjust saves you ₹25",
+    "All from Flipkart Minutes",
+    "₹569",
+    "Auto-adjusted in 3 orders",
+    "₹544",
+    "Add ₹3 more on Zepto to get free delivery.",
+  ])
+    assert.ok(texts.includes(text), text);
+  act(() =>
+    renderer.root
+      .find(
+        (node) =>
+          String(node.type) === "button" &&
+          /^Apply suggestion/.test(node.props.accessibilityLabel ?? ""),
+      )
+      .props.onPress(),
+  );
+  assert.deepEqual(
+    Object.fromEntries(current.map((item) => [item.label, item.provider])),
+    { Ghee: "zepto", Atta: "blinkit", Oil: "flipkart-minutes" },
+  );
+  assert.ok(current.every((item) => !item.pinned));
+  act(() => renderer.unmount());
+  const after = open();
+  after.press("Oil, 500 ml, auto-adjust. Pin to Flipkart Minutes");
+  assert.equal(current.find((item) => item.label === "Oil")?.pinned, true);
+  act(() => after.renderer.unmount());
 });

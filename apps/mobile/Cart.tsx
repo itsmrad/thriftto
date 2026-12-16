@@ -15,6 +15,7 @@ import {
   paise,
   parseCart,
   restoredPin,
+  setPinned,
   setQuantity,
   startCheckout,
   updatePrice,
@@ -26,6 +27,7 @@ import { HiddenPages, type Visible } from "./Stores";
 import { PinConfirmation } from "./SwitchPin";
 import { ATTENTION_TEXT, type Job, PRODUCTION_PARALLEL } from "./search";
 import {
+  autoAdjust,
   basketAdvice,
   cartSummary,
   currentPrice,
@@ -179,6 +181,10 @@ export function CartSheet({
       ? { suggestion: undefined, stale: [] as string[] }
       : basketAdvice(cart, offers, connected, now);
   const proposed = suggestion && cartSummary(suggestion.next);
+  const plan =
+    busy || orders || review || expired
+      ? undefined
+      : autoAdjust(cart, offers, connected, now);
   const explanation = useExplanation(
     ask,
     proposed?.total,
@@ -576,11 +582,71 @@ export function CartSheet({
           )}
           <Text style={s.note}>Other fees: unknown, shown at store.</Text>
           <Text style={s.note}>Nov 2026 fees · {FEE_NOTICE}</Text>
+          {plan?.split && (
+            <View
+              accessible
+              accessibilityLabel={`${
+                plan.savesPaise !== null && plan.savesPaise > 0
+                  ? `Auto-adjust saves you ${price(plan.savesPaise)}. `
+                  : ""
+              }${plan.single ? `All from ${STORES[plan.single.provider].name}: ${price(plan.single.totalPaise)}. ` : ""}Auto-adjusted in ${plan.split.orders.length} orders: ${price(plan.split.totalPaise)}, estimated.`}
+              style={s.auto}
+            >
+              <Text style={s.save}>
+                {plan.savesPaise !== null && plan.savesPaise > 0
+                  ? `Auto-adjust saves you ${price(plan.savesPaise)}`
+                  : plan.savesPaise !== null && plan.savesPaise < 0
+                    ? `Pinned items cost ${price(-plan.savesPaise)} more`
+                    : "Best price for your whole cart"}
+              </Text>
+              <View style={s.summary}>
+                <Text style={s.note}>
+                  {plan.single
+                    ? `All from ${STORES[plan.single.provider].name}`
+                    : "No single store has everything"}
+                </Text>
+                <Text
+                  style={[
+                    s.note,
+                    plan.savesPaise !== null && plan.savesPaise > 0 && s.struck,
+                  ]}
+                >
+                  {plan.single ? price(plan.single.totalPaise) : "—"}
+                </Text>
+              </View>
+              <View style={s.summary}>
+                <Text style={s.name}>
+                  Auto-adjusted in {plan.split.orders.length}{" "}
+                  {plan.split.orders.length === 1 ? "order" : "orders"}
+                </Text>
+                <Text style={s.best}>{price(plan.split.totalPaise)}</Text>
+              </View>
+              <View style={s.split}>
+                {plan.split.orders.map((order) => (
+                  <View key={order.provider} style={s.splitRow}>
+                    <StoreMark small provider={order.provider} />
+                    <Text style={[s.note, s.grow]}>
+                      {STORES[order.provider].name} · {price(order.itemsPaise)}{" "}
+                      +{" "}
+                      {order.feesPaise === null
+                        ? "fees unknown"
+                        : `${price(order.feesPaise)} est. fees`}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+              {plan.nudges.map((nudge) => (
+                <Text key={nudge} style={s.nudge}>
+                  {nudge}
+                </Text>
+              ))}
+            </View>
+          )}
           {suggestion && !busy && (
             <View style={s.suggestion}>
               <Text style={s.save}>
-                Suggested · Save {price(suggestion.savingsPaise)} before unknown
-                fees
+                Apply auto-adjust · {price(suggestion.savingsPaise)} less than
+                your cart now, before unknown fees
               </Text>
               <Text style={s.explanation}>{suggestion.description}</Text>
               {explanation.value ? (
@@ -622,7 +688,7 @@ export function CartSheet({
                   setMessage("");
                 }}
               >
-                <Text style={s.action}>Apply swap</Text>
+                <Text style={s.action}>Apply</Text>
                 <Icon name="arrow" color={c.mint} size={18} />
               </Button>
             </View>
@@ -714,6 +780,31 @@ export function CartSheet({
                     >
                       {quoteAge(item.observedAt, now).label}
                     </Text>
+                    <Button
+                      accessibilityLabel={
+                        item.pinned
+                          ? `${item.label}, ${item.pack}, pinned to ${name}. Switch to auto-adjust`
+                          : `${item.label}, ${item.pack}, auto-adjust. Pin to ${name}`
+                      }
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: !!item.pinned }}
+                      disabled={busy || needsReview(item)}
+                      onPress={() =>
+                        update((current) =>
+                          setPinned(current, item.key, !item.pinned),
+                        )
+                      }
+                      style={[s.left, s.pin]}
+                    >
+                      <Icon
+                        name={item.pinned ? "pin" : "check"}
+                        size={14}
+                        color={c.mint}
+                      />
+                      <Text style={s.action}>
+                        {item.pinned ? `Pinned to ${name}` : "Auto-adjust"}
+                      </Text>
+                    </Button>
                     {item.uncertain && !busy ? (
                       <>
                         {!review && (
@@ -969,6 +1060,26 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#558F71",
   },
+  auto: {
+    marginTop: 10,
+    padding: 16,
+    borderRadius: 16,
+    gap: 8,
+    backgroundColor: c.greenSoft,
+    borderWidth: 1,
+    borderColor: c.green,
+  },
+  struck: { textDecorationLine: "line-through", fontVariant: ["tabular-nums"] },
+  best: {
+    color: c.green,
+    fontSize: 20,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  split: { gap: 6 },
+  splitRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  nudge: { color: c.green, fontSize: 14, fontWeight: "600" },
+  pin: { gap: 6, minHeight: 36 },
   save: {
     fontSize: 20,
     fontWeight: "700",

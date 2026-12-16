@@ -10,6 +10,7 @@ import {
   AccessibilityInfo,
   Alert,
   Animated,
+  Appearance,
   AppState,
   Easing,
   KeyboardAvoidingView,
@@ -56,22 +57,53 @@ export const design = {
   ios,
 };
 
+const themes = {
+  dark: {
+    ink: "#101413",
+    surface: "#1A211F",
+    border: "#303B36",
+    muted: "#B5C1BA",
+    placeholder: "#CBD6CF",
+    mint: "#B7F2D1",
+    ivory: "#F5F5ED",
+    raised: "#212B28",
+    outline: "#74877D",
+    warning: "#FFBEAA",
+    tinted: "#1B3329",
+    tile: "#EEF2F0",
+    green: "#5BD88E",
+    greenSoft: "#13261B",
+    glass: "#10141399",
+    hint: "#FFFFFF17",
+  },
+  light: {
+    ink: "#F4F6F5",
+    surface: "#FFFFFF",
+    border: "#DCE3DF",
+    muted: "#55625D",
+    placeholder: "#65716C",
+    mint: "#0B7A1D",
+    ivory: "#16201C",
+    raised: "#FFFFFF",
+    outline: "#8C9A93",
+    warning: "#B3261E",
+    tinted: "#E6F4EA",
+    tile: "#F2F5F3",
+    green: "#0B7A1D",
+    greenSoft: "#F1FBF3",
+    glass: "#FFFFFFB3",
+    hint: "#0000000F",
+  },
+};
+// shortcut: resolved once at launch from the system setting; a theme change mid-session applies on the next launch.
+export const scheme =
+  Appearance.getColorScheme() === "light" ? "light" : "dark";
 export const palette = {
-  ink: "#101413",
-  surface: "#1A211F",
-  border: "#303B36",
-  muted: "#B5C1BA",
-  placeholder: "#CBD6CF",
-  mint: "#B7F2D1",
-  ivory: "#F5F5ED",
-  raised: "#212B28",
-  outline: "#74877D",
-  warning: "#FFBEAA",
-  tinted: "#1B3329",
+  ...themes[scheme],
   focus:
     android && Number(Platform.Version) >= 31
       ? PlatformColor("@android:color/system_accent1_200")
-      : "#B7F2D1",
+      : themes[scheme].mint,
 };
 
 if (android)
@@ -121,7 +153,7 @@ export function Material({ radius }: { radius: number }) {
   return opaque ? (
     <View pointerEvents="none" style={[style, styles.fallback]} />
   ) : (
-    <GlassView colorScheme="dark" style={style} pointerEvents="none" />
+    <GlassView colorScheme={scheme} style={style} pointerEvents="none" />
   );
 }
 
@@ -411,7 +443,7 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     borderRadius: design.card,
     boxShadow: "0px 12px 28px #00000066",
-    backgroundColor: ios ? "#10141399" : palette.raised,
+    backgroundColor: ios ? palette.glass : palette.raised,
     elevation: 8,
   },
   heading: {
@@ -430,7 +462,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     letterSpacing: -0.6,
   },
-  close: { backgroundColor: ios ? "#FFFFFF17" : palette.ink },
+  close: { backgroundColor: ios ? palette.hint : palette.ink },
   content: { paddingHorizontal: 16, paddingBottom: 6, gap: 8 },
   small: { width: 26, height: 26, borderRadius: 9 },
   monogram: {
@@ -455,7 +487,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.raised,
     borderWidth: ios ? 1 : 0,
     borderColor: palette.border,
-    borderTopColor: "#53665D",
+    borderTopColor: scheme === "light" ? palette.border : "#53665D",
   },
   skeleton: { gap: 6, marginTop: 8 },
   bone: {

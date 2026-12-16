@@ -14,19 +14,22 @@ import {
   Text,
   TextInput,
   type TextInputInstance,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
-import { needsReview, reconcileStore } from "./cart";
+import { needsReview, reconcileStore, setPinned, setQuantity } from "./cart";
 import type { TestAdd } from "./dev-e2e";
+import { type Sort, sortProducts } from "./grid";
 import { selection } from "./list";
 import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
-import { ProductCard } from "./Picker";
+import { ProductSheet } from "./Picker";
+import { AddSheet, GridSkeleton, ProductTile, SortChips } from "./ProductGrid";
 import { livePrices, pricesEndpoint, storeCoverage } from "./prices";
 import { Discovery, Product, stores, useFavorites } from "./products";
 import Shop from "./Shop";
@@ -64,6 +67,7 @@ import {
   Mark,
   Material,
   Sheet,
+  scheme,
   useQuoteTime,
   useReducedMotion,
 } from "./ui";
@@ -106,7 +110,7 @@ function SearchBar({
         selectTextOnFocus
         placeholder="Search groceries"
         placeholderTextColor={c.placeholder}
-        keyboardAppearance="dark"
+        keyboardAppearance={scheme}
         selectionColor={c.mint}
         style={s.input}
       />
@@ -241,7 +245,7 @@ function Locations({
           }}
           onBlur={() => setFocused(false)}
           inputMode="numeric"
-          keyboardAppearance="dark"
+          keyboardAppearance={scheme}
           autoComplete="off"
           autoCorrect={false}
           returnKeyType="done"
@@ -296,6 +300,14 @@ function Compare() {
   const [picker, setPicker] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [shop, setShop] = useState(false);
+  const [sort, setSort] = useState<Sort>("Relevance");
+  const [addFor, setAddFor] = useState<ProductPacks>();
+  const [details, setDetails] = useState<ProductPacks>();
+  const { width, fontScale } = useWindowDimensions();
+  const columns = width / fontScale >= 380 ? 3 : 2;
+  const tileWidth = Math.floor(
+    (Math.min(width, 680) - 40 - 8 * (columns - 1)) / columns,
+  );
   const { connected, states, record, connect, disconnect } = useConnected();
   const { cart, update: updateCart, ready, savedPin, savePin } = useCart();
   const ask = useAssistant();
@@ -333,6 +345,8 @@ function Compare() {
     query,
   );
   const products = showing && searched ? matches.products : [];
+  const sorted = sortProducts(products, sort, now);
+  const loading = Object.values(storeResults).includes("loading");
   function cancel() {
     request.current?.abort();
     request.current = null;
@@ -482,7 +496,7 @@ function Compare() {
       previous.filter((offer) => offer.provider !== provider),
     );
   }
-  function addItem(item: ReviewItem, quantity: number) {
+  function addItem(item: ReviewItem, quantity: number, pinned = false) {
     setBasketOffers((previous) => {
       const offers = new Map<string, ReviewItem>();
       for (const offer of [...previous, ...found]) {
@@ -494,9 +508,15 @@ function Compare() {
       }
       return [...offers.values()];
     });
-    const saved = updateCart((current) =>
-      addSelection(current, item, quantity),
-    );
+    const key = `${item.provider}:${item.productId}`;
+    const count = (cart: readonly { key: string; quantity: number }[]) =>
+      cart.find((entry) => entry.key === key)?.quantity ?? 0;
+    const saved = updateCart((current) => {
+      const next = addSelection(current, item, quantity);
+      return pinned && count(next) > count(current)
+        ? setPinned(next, key, true)
+        : next;
+    });
     AccessibilityInfo.announceForAccessibility(
       `Added ${quantity} ${item.label} to your cart`,
     );
@@ -633,35 +653,36 @@ function Compare() {
 
   return (
     <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
-      <StatusBar barStyle="light-content" />
+      <StatusBar
+        barStyle={scheme === "light" ? "dark-content" : "light-content"}
+      />
       <FlatList
-        data={products}
+        key={columns}
+        data={sorted}
+        numColumns={columns}
+        columnWrapperStyle={s.gridRow}
         keyExtractor={(product) => product.key}
-        initialNumToRender={4}
-        maxToRenderPerBatch={4}
+        initialNumToRender={9}
+        maxToRenderPerBatch={9}
         windowSize={5}
         renderItem={({ item: product }) => (
-          <View style={s.productRow}>
-            <ProductCard
-              product={product}
-              refresh={() => submit(query)}
-              cart={cart}
-              now={now}
-              reduced={reduced}
-              buy={(item) =>
-                setPage({
-                  provider: item.provider,
-                  uri: item.productUrl,
-                  mode: "buy",
-                })
-              }
-              add={(item, quantity) => {
-                const error = addError(cart, item, area?.pin, new Date());
-                if (error) return Alert.alert("Couldn’t add item", error);
-                void addItem(item, quantity);
-              }}
-            />
-          </View>
+          <ProductTile
+            product={product}
+            cart={cart}
+            now={now}
+            width={tileWidth}
+            open={() => {
+              Keyboard.dismiss();
+              setAddFor(product);
+            }}
+            details={() => setDetails(product)}
+            refresh={() => submit(query)}
+            step={(line, quantity) =>
+              void updateCart((current) =>
+                setQuantity(current, line.key, quantity),
+              )
+            }
+          />
         )}
         ref={scroll}
         keyboardDismissMode="on-drag"
@@ -766,6 +787,12 @@ function Compare() {
                   setPage({ provider, uri, mode });
                 }}
               />
+            )}
+            {showing && searched && products.length > 0 && (
+              <SortChips value={sort} change={setSort} />
+            )}
+            {showing && loading && !products.length && (
+              <GridSkeleton width={tileWidth} count={columns * 2} />
             )}
             {showing && searched && matches.canAsk && (
               <>
@@ -883,6 +910,44 @@ function Compare() {
         </SafeAreaView>
       )}
       <HiddenPages jobs={jobs} report={run.current?.event} />
+      {addFor && (
+        <AddSheet
+          product={addFor}
+          cart={cart}
+          connected={connected}
+          now={now}
+          reduced={reduced}
+          close={() => setAddFor(undefined)}
+          add={(item, quantity, pinned) => {
+            const error = addError(cart, item, area?.pin, new Date());
+            if (error) return Alert.alert("Couldn’t add item", error);
+            void addItem(item, quantity, pinned);
+          }}
+        />
+      )}
+      {details && (
+        <ProductSheet
+          product={details}
+          initial={0}
+          now={now}
+          cart={cart}
+          reduced={reduced}
+          refresh={() => submit(query)}
+          close={() => setDetails(undefined)}
+          buy={(item) =>
+            setPage({
+              provider: item.provider,
+              uri: item.productUrl,
+              mode: "buy",
+            })
+          }
+          add={(item, quantity) => {
+            const error = addError(cart, item, area?.pin, new Date());
+            if (error) return Alert.alert("Couldn’t add item", error);
+            void addItem(item, quantity, true);
+          }}
+        />
+      )}
       {storesOpen && (
         <ConnectStores
           states={states}
@@ -1060,7 +1125,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
-  productRow: { marginTop: 12 },
+  gridRow: { gap: 8 },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   shrink: { flexShrink: 1 },

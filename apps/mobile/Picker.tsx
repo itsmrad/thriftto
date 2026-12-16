@@ -7,15 +7,7 @@ import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
 import type { PackGroup } from "./search";
 import { availableQuantity, type ProductPacks } from "./shopping";
-import {
-  Button,
-  palette as c,
-  design,
-  Icon,
-  Reveal,
-  Sheet,
-  StoreMark,
-} from "./ui";
+import { Button, palette as c, design, Icon, Sheet, StoreMark } from "./ui";
 
 type Props = {
   now: Date;
@@ -48,69 +40,7 @@ function Amount({ item, now }: { item: ReviewItem; now: Date }) {
   );
 }
 
-export function ProductCard(props: Props) {
-  const { product, reduced } = props;
-  const [initial, setInitial] = useState<number>();
-  const pack = product.packs[0];
-  const item = pack?.items[0];
-  if (!item || !pack) return null;
-  const count = new Set(pack.items.map((entry) => entry.provider)).size;
-  const stale = quoteAge(item.observedAt, props.now).stale;
-  const details = `${count} store${count === 1 ? "" : "s"}${product.packs.length > 1 ? ` · ${product.packs.length} packs` : ""}`;
-  return (
-    <Reveal reduced={reduced}>
-      <View style={s.card}>
-        <Button
-          accessibilityLabel={`Compare ${item.label}, ${pack.pack}, ${item.available ? price(paise(item.priceInr)) : "Out of stock"}, ${quoteAge(item.observedAt, props.now).label}, ${details}`}
-          onPress={() => setInitial(0)}
-          style={s.summary}
-        >
-          <ProductImage uri={pack.imageUrl ?? item.imageUrl} />
-          <View style={s.grow}>
-            <Text style={s.note}>{pack.pack}</Text>
-            <Text style={s.name}>{item.label}</Text>
-            {item.available ? (
-              <Amount item={item} now={props.now} />
-            ) : (
-              <Text style={s.note}>Out of stock</Text>
-            )}
-            <Text style={s.mint}>{details} ›</Text>
-          </View>
-        </Button>
-        <View style={s.row}>
-          <StoreMark small provider={item.provider} />
-          <Text style={[s.note, s.grow]}>
-            {item.available && !stale
-              ? `Lowest at ${STORES[item.provider].name}`
-              : STORES[item.provider].name}
-          </Text>
-          <Button
-            accessibilityLabel={
-              stale
-                ? `Refresh prices for ${item.label}`
-                : `Add ${item.label}, choose store and quantity`
-            }
-            disabled={!stale && !item.available}
-            style={s.add}
-            onPress={() => (stale ? props.refresh() : setInitial(1))}
-          >
-            <Text style={s.addText}>{stale ? "Re-check" : "ADD"}</Text>
-            {!stale && <Icon name="plus" color={c.ink} size={16} />}
-          </Button>
-        </View>
-      </View>
-      {initial !== undefined && (
-        <ProductSheet
-          {...props}
-          initial={initial}
-          close={() => setInitial(undefined)}
-        />
-      )}
-    </Reveal>
-  );
-}
-
-function ProductSheet({
+export function ProductSheet({
   now,
   refresh,
   product,
