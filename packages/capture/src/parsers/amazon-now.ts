@@ -3,6 +3,7 @@ import {
   availabilityFromSchema,
   availabilityFromText,
   type Candidate,
+  capturePath,
   embeddedPrice,
   explicitStock,
   finishOffer,
@@ -325,7 +326,97 @@ function fromBlock(
   return { candidates: [], flags: noteSkuMapping([result.flag], 0) };
 }
 
+function nowResults(doc: Document, url: URL): PageRead {
+  const report: PageRead = { candidates: [], flags: [], cardsSeen: 0 };
+  if (
+    url.href !== "https://www.amazon.in/tez/browse/home" &&
+    !capturePath(url.href)
+  )
+    return report;
+  // Result selectors are provisional until a location-confirmed storefront fixture is available.
+  const cards = doc.querySelectorAll(
+    '[data-testid="search-results"] [data-asin], [data-testid="search-result-card"][data-asin]',
+  );
+  report.cardsSeen = cards.length;
+  const seen = new Set<string>();
+  for (const card of cards) {
+    if (report.candidates.length >= 40) break;
+    if (
+      card.closest(
+        "[hidden],[aria-hidden=true],[role=dialog],[aria-modal=true],header,nav,footer,[data-testid*='address' i]",
+      ) ||
+      card.querySelector("[data-testid*='address' i],form,[role=dialog]") ||
+      /\bsponsored\b/i.test(card.textContent ?? "")
+    )
+      continue;
+    const id = asin(card.getAttribute("data-asin"));
+    const name =
+      textField(
+        card
+          .querySelector('[data-testid="product-name"],h2,h3,img[alt]')
+          ?.getAttribute("alt"),
+      ) ??
+      textField(
+        card.querySelector('[data-testid="product-name"],h2,h3')?.textContent,
+      );
+    if (!id || !name || seen.has(id)) continue;
+    const pack =
+      packText(card.querySelector('[data-testid="pack-size"]')?.textContent) ??
+      packText(name);
+    const selling = card.querySelector(
+      '[data-testid="selling-price"],.a-price:not(.a-text-price) .a-offscreen',
+    );
+    const priceInr = selling?.closest("del,s,strike,.a-text-price")
+      ? undefined
+      : parseInr(selling?.textContent);
+    const mrpInr = parseInr(
+      card.querySelector('[data-testid="mrp"],del,s,.a-text-price .a-offscreen')
+        ?.textContent,
+    );
+    const offer: ParsedOffer = {
+      productId: id,
+      productUrl: `https://www.amazon.in/dp/${id}`,
+      label: name,
+      variant: name,
+      storeId: "web",
+      quickService: true,
+      ambiguous: !priceInr || !!(mrpInr && Number(mrpInr) < Number(priceInr)),
+    };
+    if (pack) offer.pack = pack;
+    if (priceInr) offer.priceInr = priceInr;
+    if (mrpInr) offer.mrpInr = mrpInr;
+    const add = [...card.querySelectorAll('button,[role="button"]')].some(
+      (button) =>
+        !button.matches("[disabled],[aria-disabled=true],[hidden]") &&
+        /^add(?: to cart)?$/i.test(
+          (
+            button.getAttribute("aria-label") ??
+            button.textContent ??
+            ""
+          ).trim(),
+        ),
+    );
+    const stock =
+      availabilityFromText(card.textContent ?? "") ?? (add ? true : undefined);
+    if (stock !== undefined) offer.available = stock;
+    const result = finishOffer("amazon-now", offer, "dom");
+    if ("candidate" in result) {
+      report.candidates.push(result.candidate);
+      seen.add(id);
+    } else report.flags.push(result.flag);
+  }
+  if (!report.candidates.length && !report.flags.length)
+    report.flags.push({
+      code: "notProduct",
+      detail: "No verified Now results",
+    });
+  report.flags = noteSkuMapping(report.flags, report.candidates.length);
+  return report;
+}
+
 export function readAmazonNow(doc: Document, url: URL): PageRead {
+  if (url.pathname === "/tez/browse" || url.pathname === "/tez/browse/home")
+    return nowResults(doc, url);
   const quick = pageShows(doc);
   const report = readStore("amazon-now", doc, url, embeddedAmazon, quick);
   if (report.candidates.length || hostProvider(url) !== "amazon-now") {

@@ -18,12 +18,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { CartSheet, useCart } from "./Cart";
-import {
-  AUTOMATIC_STORES,
-  type Provider,
-  type ReviewItem,
-  STORES,
-} from "./capture";
+import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import { needsReview, reconcileStore } from "./cart";
 import { selection } from "./list";
 import { detectPin, indianPin, pinArea } from "./location";
@@ -43,6 +38,7 @@ import {
 } from "./Stores";
 import { PinConfirmation, SwitchPin } from "./SwitchPin";
 import {
+  ADDRESS_PAGES,
   type Job,
   PRODUCTION_PARALLEL,
   type StoreResult,
@@ -425,6 +421,13 @@ function Compare() {
     setOrders(undefined);
   }
   function finishPage() {
+    if (page?.mode === "connect" || page?.mode === "fix") {
+      const uri = ADDRESS_PAGES[page.provider];
+      if (uri) {
+        setPage({ provider: page.provider, uri, mode: "address" });
+        return;
+      }
+    }
     if (page && page.mode !== "buy") {
       if (!connected.includes(page.provider)) connect(page.provider);
       setStoreResults((all) => {
@@ -552,7 +555,7 @@ function Compare() {
               }}
             />
             <Button
-              accessibilityLabel={`Connect your stores. ${connected.length} of ${AUTOMATIC_STORES.length} connected`}
+              accessibilityLabel={`Connect your stores. ${connected.length} of ${PROVIDERS.length} connected`}
               onPress={() => {
                 Keyboard.dismiss();
                 setStoresOpen(true);
@@ -561,7 +564,7 @@ function Compare() {
             >
               <Text style={s.pinLabel}>
                 {connected.length
-                  ? `${connected.length} of ${AUTOMATIC_STORES.length} stores connected`
+                  ? `${connected.length} of ${PROVIDERS.length} stores connected`
                   : "Connect your stores"}
               </Text>
               <Icon name="arrow" color={c.ink} size={20} />
@@ -581,7 +584,10 @@ function Compare() {
                 connected={connected}
                 results={storeResults}
                 hasProducts={products.length > 0}
-                fix={(provider, uri) => setPage({ provider, uri, mode: "fix" })}
+                fix={(provider, uri, mode) => {
+                  cancel();
+                  setPage({ provider, uri, mode });
+                }}
               />
             )}
             {showing && searched && matches.canAsk && (
@@ -696,6 +702,7 @@ function Compare() {
           connected={connected}
           results={storeResults}
           open={(next) => {
+            cancel();
             setStoresOpen(false);
             setPage(next);
           }}
@@ -777,7 +784,7 @@ function Compare() {
                 }
               : undefined
           }
-          key={`${page.provider}:${page.uri}`}
+          key={`${page.provider}:${page.mode}:${page.uri}`}
           page={page}
           done={finishPage}
           close={() => {

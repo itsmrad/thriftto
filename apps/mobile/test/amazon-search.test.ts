@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { parseHTML } from "linkedom";
+import { bridge } from "../bridge.ts";
+import { captureScript } from "../capture.bundle.ts";
+import { searchTarget, settleSearch } from "../search.ts";
+
+const results = readFileSync(
+  new URL(
+    "../../../packages/capture/test/fixtures/amazon-now-results.html",
+    import.meta.url,
+  ),
+  "utf8",
+);
+const target = searchTarget("amazon-now", "milk");
+const provider = "amazon-now";
+
+function storefront(
+  options: {
+    gate?: boolean;
+    covered?: boolean;
+    reroute?: boolean;
+    noSubmit?: boolean;
+    sheet?: "before" | "after";
+  } = {},
+) {
+  const { document, window: dom } = parseHTML(`<html><body>
+  <div role="search">
+    <input type="search" data-testid="search-input" role="searchbox">
+    <button type="button" data-testid="search-submit" aria-label="Search">Search</button>
+  </div>
+  <button type="button" id="other">Add</button>
+  </body></html>`);
+  const field = document.querySelector("input") as unknown as HTMLInputElement;
+  field.readOnly = true;
+  const button = document.querySelector("button") as unknown as HTMLElement;
+  const clicks: string[] = [];
+  field.addEventListener("click", () => {
+    clicks.push("open");
+    field.readOnly = false;
+  });
+  field.addEventListener("input", () => clicks.push("input"));
+  document.querySelector("#other")?.addEventListener("click", () => {
+    throw Error("wrong control");
+  });
+  const location = { href: target.url, pathname: "/tez/browse/home" };
+  const sheet = `<div role="dialog" data-testid="address-bottom-sheet"><button>REDACTED</button></div>`;
+  if (options.sheet === "before")
+    document.body.insertAdjacentHTML("beforeend", sheet);
+  Object.defineProperty(document.body, "innerText", {
+    get() {
+      throw new Error("must not read the whole page");
+    },
+  });
+  button.addEventListener("click", () => {
+    clicks.push("submit");
+    assert.equal(field.value, "milk");
+    if (options.reroute) location.href = "https://www.amazon.in/cart";
+    document.body.innerHTML = parseHTML(results).document.body.innerHTML;
+    if (options.sheet === "after")
+      document.body.insertAdjacentHTML("beforeend", sheet);
+  });
+  if (options.noSubmit) button.remove();
+  const front: Element[] = [];
+  if (options.gate) {
+    const address = document.createElement("input");
+    address.setAttribute("data-testid", "address-selection-search-input");
+    address.addEventListener("click", () => {
+      throw Error("address control touched");
+    });
+    address.addEventListener("input", () => {
+      throw Error("address control touched");
+    });
+    document.body.append(address);
+  }
+  for (const e of document.querySelectorAll("input,button")) {
+    front.push(e as unknown as Element);
+    const left = front.length * 100;
+    Object.defineProperty(e, "getBoundingClientRect", {
+      value: () => ({ width: 40, height: 20, left, top: 20 }),
+    });
+  }
+  Object.defineProperty(document, "elementFromPoint", {
+    value: (x: number) =>
+      options.covered ? null : front[Math.floor(x / 100) - 1],
+  });
+  const channel = bridge("test", target.url, undefined, target.storefrontQuery);
+  assert.ok(channel.commit(target.url));
+  let ms = 0;
+  const replies: string[] = [];
+  const timers: (() => void)[] = [];
+  const window = {
+    ReactNativeWebView: { postMessage: (data: string) => replies.push(data) },
+  };
+  const context = {
+    window,
+    top: window,
+    document,
+    location,
+    URL,
+    Date: { now: () => ms },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    getComputedStyle: () => ({ visibility: "visible", display: "block" }),
+    setTimeout: (fn: () => void, delay: number) =>
+      timers.push(() => {
+        ms += delay;
+        fn();
+      }),
+  };
+  runInNewContext(
+    channel.script(`window.__thrifttoSettle=8000;${captureScript}`),
+    context,
+  );
+  while (timers.length && ms <= 8000) timers.shift()?.();
+  const raw = channel.accept(target.url, replies[0] ?? "");
+  const result =
+    raw &&
+    settleSearch(
+      { kind: "search", provider, id: provider, ...target },
+      { type: "message", data: raw, url: target.url },
+      new Date(),
+    );
+  return { clicks, result, replies };
+}
+
+test("Now opens and submits a visible product search once; no adjacent controls or MRP-only rows", () => {
+  const { clicks, result } = storefront();
+  assert.deepEqual(clicks, ["open", "input", "submit"]);
+  assert.ok(result && result.status === "found");
+  assert.deepEqual(
+    result.items.map((x) => [
+      x.label,
+      x.pack,
+      x.priceInr,
+      x.mrpInr,
+      x.available,
+    ]),
+    [["Sample Toned Milk", "500 ml", "32", "38", true]],
+  );
+});
+test("Now stops at a location gate, a covered control or navigation away", () => {
+  const { clicks, result } = storefront({ gate: true });
+  assert.deepEqual(clicks, []);
+  assert.ok(
+    result && result.status === "attention" && result.reason === "location",
+  );
+  assert.deepEqual(storefront({ covered: true }).clicks, []);
+  assert.deepEqual(storefront({ noSubmit: true }).clicks, ["open", "input"]);
+  assert.equal(storefront({ reroute: true }).replies.length, 0);
+});
+
+test("Now never interacts with an address sheet before or after submission", () => {
+  for (const sheet of ["before", "after"] as const) {
+    const { clicks, result, replies } = storefront({ sheet });
+    assert.deepEqual(
+      clicks,
+      sheet === "before" ? [] : ["open", "input", "submit"],
+    );
+    assert.ok(
+      result && result.status === "attention" && result.reason === "location",
+    );
+    assert.ok(!replies.join("").includes("REDACTED"));
+  }
+});

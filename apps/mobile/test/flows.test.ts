@@ -39,9 +39,10 @@ const lines = cart.addToCart(cart.addToCart([], offer), {
 const stores = ["blinkit", "zepto"];
 
 function renderScreen(
-  name: "App" | "Cart",
+  name: "App" | "Cart" | "Stores",
   props: Record<string, unknown>,
   overrides: Record<string, unknown> = {},
+  component?: string,
 ) {
   const source = readFileSync(
     new URL(`../${name}.tsx`, import.meta.url),
@@ -60,6 +61,9 @@ function renderScreen(
       Text: "Text",
       TextInput: "TextInput",
       StatusBar: "StatusBar",
+      Modal: "Modal",
+      ScrollView: "scroll",
+      useWindowDimensions: () => ({ width: 360, height: 720 }),
       Keyboard: { dismiss() {} },
       AccessibilityInfo: { announceForAccessibility() {} },
       FlatList: ({
@@ -87,6 +91,9 @@ function renderScreen(
       CartSheet: "Cart",
     },
     "./cart": cart,
+    "./bridge": require("../bridge.ts"),
+    "expo-crypto": { randomUUID: () => "job" },
+    "react-native-webview": { WebView: "web" },
     "./capture": require("../capture.ts"),
     "./shopping": shopping,
     "./quotes": require("../quotes.ts"),
@@ -99,6 +106,7 @@ function renderScreen(
       palette: {},
       design: {},
       Button: "button",
+      Bar: "bar",
       Icon: "icon",
       Mark: "mark",
       Material: "material",
@@ -132,7 +140,15 @@ function renderScreen(
         ? require(id)
         : (deps[id] ?? {}),
   });
-  const Component = module.exports[name === "App" ? "default" : "CartSheet"];
+  const Component =
+    module.exports[
+      component ??
+        (name === "App"
+          ? "default"
+          : name === "Stores"
+            ? "StorePage"
+            : "CartSheet")
+    ];
   assert.ok(Component);
   let renderer!: ReactTestRenderer;
   act(() => {
@@ -146,6 +162,111 @@ function renderScreen(
     });
   return { renderer, find, press };
 }
+
+test("an address-gated chip opens the store chooser directly", () => {
+  const fix = test.mock.fn();
+  const connected = ["amazon-now", "flipkart-minutes"];
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      connected,
+      results: Object.fromEntries(
+        connected.map((provider) => [
+          provider,
+          {
+            status: "attention",
+            reason: "location",
+            url: "https://example.org/",
+          },
+        ]),
+      ),
+      fix,
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  press("Set your delivery address on Amazon Now");
+  press("Set your delivery address on Flipkart Minutes");
+  assert.deepEqual(
+    fix.mock.calls.map((c) => [...c.arguments]),
+    [
+      ["amazon-now", "https://www.amazon.in/tez/browse/home", "address"],
+      [
+        "flipkart-minutes",
+        "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
+        "address",
+      ],
+    ],
+  );
+  act(() => renderer.unmount());
+});
+
+test("address setup is visible and script-free, then verifies just that store before connecting", () => {
+  for (const provider of ["amazon-now", "flipkart-minutes"] as const) {
+    const { ADDRESS_PAGES } = require("../search.ts");
+    const { STORES } = require("../capture.ts");
+    const connect = test.mock.fn();
+    const app = renderScreen(
+      "App",
+      {},
+      {
+        "./Stores": {
+          useConnected: () => ({ connected: stores, connect }),
+          HiddenPages: "jobs",
+          ConnectStores: "stores",
+          StorePage: "page",
+        },
+      },
+    );
+    app.press("Connect your stores. 2 of 7 connected");
+    act(() =>
+      app
+        .find("stores")
+        .props.open({ provider, mode: "connect", uri: STORES[provider].start }),
+    );
+    act(() => app.find("page").props.done());
+    assert.equal(connect.mock.callCount(), 0);
+    const page = app.find("page").props.page;
+    assert.equal(page.mode, "address");
+    assert.equal(page.uri, ADDRESS_PAGES[provider]);
+    let search!: Parameters<typeof startSearch>[0];
+    const modal = renderScreen("Stores", app.find("page").props, {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: typeof search) => {
+          search = options;
+          return { cancel() {} };
+        },
+      },
+    });
+    const web = modal.find("web");
+    assert.equal(web.props.onMessage, undefined);
+    assert.equal(web.props.injectedJavaScript, undefined);
+    act(() => web.props.onLoad());
+    modal.press(`Done with ${STORES[provider].name}`);
+    assert.equal(search.query, "milk");
+    assert.deepEqual([...search.connected], [provider]);
+    act(() => {
+      search.update(provider, {
+        status: "attention",
+        reason: "location",
+        url: page.uri,
+      });
+      search.done([]);
+    });
+    assert.equal(connect.mock.callCount(), 0);
+    modal.press(`Done with ${STORES[provider].name}`);
+    act(() => search.done([{ ...offer, provider }]));
+    assert.equal(connect.mock.callCount(), 1);
+    assert.equal(connect.mock.calls[0]?.arguments[0], provider);
+    act(() => {
+      modal.renderer.unmount();
+      app.renderer.unmount();
+    });
+  }
+});
 
 test("L16: two rendered packs announce separate store, pack and live quantity labels", () => {
   const { renderer } = renderScreen("Cart", {

@@ -1,5 +1,5 @@
+import { NOW_HOME } from "./bridge.ts";
 import {
-  AUTOMATIC_STORES,
   acceptCapture,
   PROVIDERS,
   type Provider,
@@ -10,6 +10,19 @@ import {
   unsentObservations,
 } from "./capture.ts";
 import { sensitivePath } from "./paths.ts";
+
+export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
+  "amazon-now": NOW_HOME,
+  "flipkart-minutes":
+    "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
+};
+
+export function minutesFallback(href: string, status: number) {
+  if (status !== 404) return;
+  const query = URL.parse(href)?.searchParams.get("q");
+  if (!query || href !== searchUrl("flipkart-minutes", query)) return;
+  return `https://www.flipkart.com/hyperlocal/pr?q=${encodeURIComponent(query)}&marketplace=HYPERLOCAL&sid=search.flipkart.com`;
+}
 
 /**
  * Public route patterns. Only automatic providers are offered for connected search.
@@ -44,9 +57,8 @@ export const SEARCH_PAGES: Record<
     verified: false,
   },
   "amazon-now": {
-    url: (q) => `https://www.amazon.in/s?k=${q}&i=nowstore`,
-    source:
-      "Legacy Amazon Fresh route, not used for connected search. Amazon Now has no verified query link.",
+    url: () => NOW_HOME,
+    source: "Amazon Now storefront search control; no query URL.",
     verified: false,
   },
   "flipkart-minutes": {
@@ -75,11 +87,18 @@ export function searchUrl(provider: Provider, query: string) {
   return SEARCH_PAGES[provider].url(encodeURIComponent(query.trim()));
 }
 
+export function searchTarget(provider: Provider, query: string) {
+  const url = searchUrl(provider, query);
+  return provider === "amazon-now"
+    ? { url, storefrontQuery: query.trim() }
+    : { url };
+}
+
 export function parseConnected(raw: string | null): Provider[] {
   try {
     const value: unknown = JSON.parse(raw ?? "[]");
     return Array.isArray(value)
-      ? AUTOMATIC_STORES.filter((provider) => value.includes(provider))
+      ? PROVIDERS.filter((provider) => value.includes(provider))
       : [];
   } catch {
     return [];
@@ -88,7 +107,13 @@ export function parseConnected(raw: string | null): Provider[] {
 
 /** A page a hidden WebView loads once: a store search, or one item's add-to-cart. */
 export type Job =
-  | { id: string; kind: "search"; provider: Provider; url: string }
+  | {
+      id: string;
+      kind: "search";
+      provider: Provider;
+      url: string;
+      storefrontQuery?: string;
+    }
   | {
       id: string;
       kind: "cart";
@@ -107,6 +132,7 @@ export type JobEvent =
   | {
       type: "error";
       url: string;
+      statusCode?: number;
       reason?: "blocked" | "navigation" | "location";
     };
 
@@ -127,7 +153,7 @@ function diagnosticPath(provider: Provider, href: string) {
   if (!url || !searchNavigation(provider, href)) return "route unavailable";
   const path = url.pathname;
   const safe =
-    /^\/(?:s|ps|products|search|instamart\/search|login|signin|sign-in|account\/login|ap\/signin|captcha|challenge)?\/?$/i.test(
+    /^\/(?:s|ps|products|search|tez\/browse|instamart\/search|login|signin|sign-in|account\/login|ap\/signin|captcha|challenge)?\/?$/i.test(
       path,
     );
   return (
@@ -252,10 +278,26 @@ export function settleSearch(
         event.reason === "blocked" || event.reason === "location"
           ? event.reason
           : "error",
-      url: job.url,
+      url:
+        job.kind === "search" &&
+        job.provider === "flipkart-minutes" &&
+        event.url === job.url &&
+        event.statusCode === 404
+          ? (minutesFallback(job.url, event.statusCode) ?? job.url)
+          : job.url,
       diagnostic: describe(event.reason ?? "error", 0, "not parsed"),
     };
-  if (!searchNavigation(job.provider, event.url)) return undefined;
+  if (
+    !(
+      job.kind === "search" &&
+      job.provider === "amazon-now" &&
+      job.storefrontQuery &&
+      event.url === NOW_HOME &&
+      job.url === NOW_HOME
+    ) &&
+    !searchNavigation(job.provider, event.url)
+  )
+    return undefined;
   const result = acceptCapture(event.data, job.provider, now);
   if ("error" in result) return undefined;
   const count = result.diagnostic?.cards ?? result.items.length;
@@ -311,7 +353,7 @@ export function startSearch(options: {
       id: provider,
       kind: "search",
       provider,
-      url: searchUrl(provider, options.query),
+      ...searchTarget(provider, options.query),
     }),
   );
   const now = options.now ?? (() => new Date());

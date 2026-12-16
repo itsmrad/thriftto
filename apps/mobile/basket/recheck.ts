@@ -4,7 +4,7 @@ import {
   type Job,
   runJobs,
   type StoreResult,
-  searchUrl,
+  searchTarget,
   settleSearch,
 } from "../search.ts";
 
@@ -26,7 +26,7 @@ export function planRecheck(
         id: `recheck:${i}:${provider}`,
         kind: "search",
         provider,
-        url: searchUrl(provider, query),
+        ...searchTarget(provider, query),
       }),
     ),
   );

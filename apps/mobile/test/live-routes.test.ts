@@ -2,11 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { parseHTML } from "linkedom";
+import { DOMParser, parseHTML } from "linkedom";
 import { bridge, canInspect, minutesLocationGate } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
-import { AUTOMATIC_STORES, STORES } from "../capture.ts";
-import { parseConnected, searchUrl, settleSearch } from "../search.ts";
+import { amazonNowEntry, STORES } from "../capture.ts";
+import { sensitivePath } from "../paths.ts";
+import {
+  ADDRESS_PAGES,
+  minutesFallback,
+  parseConnected,
+  searchUrl,
+  settleSearch,
+} from "../search.ts";
 
 const original = searchUrl("instamart", "milk");
 const canonical =
@@ -136,12 +143,97 @@ test("Flipkart preview is a location gate, never an inspection target", () => {
   assert.equal(result.url, url);
 });
 
-test("Amazon Now is a manual storefront, not an automatic Fresh connection", () => {
+test("Amazon Now uses the verified storefront and restricts configurable entries", () => {
   assert.equal(
     STORES["amazon-now"].start,
     "https://www.amazon.in/tez/browse?qcbrand=qqfsWw9RkO",
   );
-  assert.equal(canInspect(STORES["amazon-now"].start), false);
-  assert.ok(!AUTOMATIC_STORES.includes("amazon-now"));
-  assert.deepEqual(parseConnected('["amazon-now","jiomart"]'), ["jiomart"]);
+  assert.equal(canInspect(STORES["amazon-now"].start), true);
+  assert.deepEqual(parseConnected('["amazon-now","jiomart"]'), [
+    "amazon-now",
+    "jiomart",
+  ]);
+  const allowed = "https://www.amazon.in/tez/browse?qcbrand=Example";
+  assert.equal(amazonNowEntry(allowed), allowed);
+  for (const bad of [
+    `${allowed}&other=x`,
+    allowed.replace("www.amazon.in", "example.com"),
+    allowed.replace("browse", "address"),
+    `${allowed}#payment`,
+  ]) {
+    assert.equal(canInspect(bad), false);
+    assert.equal(amazonNowEntry(bad), STORES["amazon-now"].start);
+  }
+  for (const url of Object.values(ADDRESS_PAGES)) {
+    assert.ok(sensitivePath(url));
+    assert.equal(canInspect(url), false);
+    assert.equal(bridge("manual", url).commit(url), false);
+    assert.equal(bridge("cart", url, "item").commit(url), false);
+  }
 });
+
+test("Minutes fallback is limited to an explicit primary-route 404", () => {
+  const url = searchUrl("flipkart-minutes", "milk & tea");
+  const fallback =
+    "https://www.flipkart.com/hyperlocal/pr?q=milk%20%26%20tea&marketplace=HYPERLOCAL&sid=search.flipkart.com";
+  assert.equal(minutesFallback(url, 404), fallback);
+  const result = settleSearch(
+    { id: "job", kind: "search", provider: "flipkart-minutes", url },
+    { type: "error", url, statusCode: 404 },
+    new Date(),
+  );
+  assert.ok(result?.status === "attention");
+  assert.equal(result.url, fallback);
+  for (const status of [200, 403, 429, 500])
+    assert.equal(minutesFallback(url, status), undefined);
+  assert.equal(minutesFallback(fallback, 404), undefined);
+  assert.ok(canInspect(fallback));
+  assert.equal(canInspect(`${fallback}&next=address`), false);
+  assert.equal(canInspect(fallback.replace("sid=search", "sid=other")), false);
+  for (const href of [url, fallback]) {
+    const page = fixture(
+      href,
+      `<div data-testid="address-gate">REDACTED</div>`,
+    );
+    assert.equal(page.result()?.page, "location");
+    const listing = fixture(
+      href,
+      `<header>REDACTED</header><article data-id="SAMPLE1234567890"><a href="/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890" aria-label="Toned Milk">Milk</a><span>500 ml</span><span>₹42</span><button>Add</button></article>`,
+    );
+    assert.equal(listing.result()?.candidates[0]?.priceInr, "42");
+  }
+});
+
+function fixture(href: string, html: string) {
+  const { document } = parseHTML(`<html><body>${html}</body></html>`);
+  const replies: string[] = [];
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => replies.push(text) },
+  };
+  const channel = bridge("job", href);
+  assert.ok(channel.commit(href));
+  Object.defineProperty(document.body, "innerText", {
+    get() {
+      throw new Error("must not read the whole page");
+    },
+  });
+  runInNewContext(
+    channel.script(`window.__thrifttoSettle=8000;${captureScript}`),
+    {
+      document,
+      window,
+      top: window,
+      URL,
+      URLSearchParams,
+      DOMParser,
+      location: { href },
+    },
+  );
+  return {
+    result: () => {
+      assert.ok(!replies.join("").includes("REDACTED"));
+      const text = channel.accept(href, replies[0] ?? "");
+      return text ? JSON.parse(text) : undefined;
+    },
+  };
+}

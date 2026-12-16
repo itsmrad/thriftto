@@ -81,13 +81,26 @@ function fakeWebViews(connected: readonly Provider[]) {
   };
 }
 
-test("every store has an unverified public search URL with the query encoded", () => {
+test("each store encodes its search query in a link or exclusively in the Now search job", () => {
   for (const provider of PROVIDERS) {
     const url = new URL(searchUrl(provider, " milk & eggs "));
     assert.equal(url.protocol, "https:");
     assert.equal(SEARCH_PAGES[provider].verified, false);
     assert.ok(SEARCH_PAGES[provider].source.length > 10);
-    assert.ok(url.href.includes("milk%20%26%20eggs"));
+    if (provider === "amazon-now") {
+      assert.equal(url.href, "https://www.amazon.in/tez/browse/home");
+      const web = fakeWebViews([provider]);
+      assert.deepEqual(web.loads, [
+        {
+          kind: "search",
+          id: provider,
+          provider,
+          url: url.href,
+          storefrontQuery: "toned milk",
+        },
+      ]);
+      web.run.cancel();
+    } else assert.ok(url.href.includes("milk%20%26%20eggs"));
   }
 });
 

@@ -1,0 +1,72 @@
+import { readStore } from "@thriftto/capture";
+import type { Page } from "./page-state";
+
+const dialogs =
+  '[role="dialog"],[aria-modal="true"],dialog[open],[data-testid*="bottom-sheet" i]';
+const gate =
+  '[data-testid*="address" i],[data-testid*="location" i],[data-testid*="pincode" i],[aria-label*="address" i],[aria-label*="location" i]';
+function visible(element: Element) {
+  return (
+    !element.closest('[hidden],[aria-hidden="true"],[inert]') &&
+    (!element.getClientRects || element.getClientRects().length > 0) &&
+    (typeof getComputedStyle !== "function" ||
+      getComputedStyle(element).visibility === "visible")
+  );
+}
+
+export function interruption(): Page | undefined {
+  if (
+    document.querySelector(
+      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],[class*="captcha" i]',
+    )
+  )
+    return "captcha";
+  if (
+    document.querySelector(
+      'input[type="password"],input[autocomplete="one-time-code"]',
+    )
+  )
+    return "login";
+  const dialog = [...document.querySelectorAll(dialogs)].find(visible);
+  if (dialog)
+    return dialog.matches(gate) ||
+      dialog.querySelector(gate) ||
+      dialog.matches('[data-testid*="bottom-sheet" i]')
+      ? "location"
+      : "blocked";
+  if (
+    [
+      ...document.querySelectorAll(
+        '[data-testid="address-gate"],[data-testid="location-gate"],[data-testid="select-address"],[data-testid="address-picker"],[data-testid="location-picker"]',
+      ),
+    ].some(visible)
+  )
+    return "location";
+}
+
+export function minutesListing(root: Element, url: URL) {
+  const doc = new DOMParser().parseFromString(
+    "<html><body></body></html>",
+    "text/html",
+  );
+  const seen = new Set<Element>();
+  for (const link of root.querySelectorAll('a[href*="/p/itm"]')) {
+    const card =
+      link.closest(
+        'article,[data-asin],[data-id],[data-testid*="product-card" i],[role="listitem"]',
+      ) ?? link.parentElement;
+    if (
+      !card ||
+      card === root ||
+      seen.has(card) ||
+      !visible(card) ||
+      card.closest(`header,nav,footer,${dialogs},${gate}`) ||
+      card.querySelector(`${gate},${dialogs},script,form,header,nav,footer`)
+    )
+      continue;
+    seen.add(card);
+    doc.body.append(card.cloneNode(true));
+    if (seen.size >= 100) break;
+  }
+  return readStore("flipkart-minutes", doc, url, () => [], true);
+}

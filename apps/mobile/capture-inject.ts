@@ -1,5 +1,7 @@
 import type { PageRead } from "@thriftto/capture";
-import { searchDestinations } from "./bridge";
+import { interruption, minutesListing } from "./address-search";
+import { needsNowLocation, nowSearch } from "./amazon-search";
+import { NOW_HOME, searchDestinations } from "./bridge";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
 import { readerFor } from "./store-parser";
@@ -7,6 +9,7 @@ import { readerFor } from "./store-parser";
 type CaptureWindow = Window & {
   ReactNativeWebView?: { postMessage: (message: string) => void };
   __thrifttoSettle?: unknown;
+  __thrifttoQuery?: unknown;
 };
 
 const view = window as CaptureWindow;
@@ -16,6 +19,13 @@ const started = Date.now();
 const href = location.href;
 const initialDocument = document;
 const destinations = searchDestinations(href);
+const nowStore = href === NOW_HOME;
+const minutes =
+  /^https:\/\/www\.flipkart\.com\/(?:search|hyperlocal\/pr)\/?\?/.test(href);
+const submit =
+  nowStore && typeof view.__thrifttoQuery === "string" && wait
+    ? nowSearch(view.__thrifttoQuery)
+    : undefined;
 
 function current() {
   return destinations.includes(location.href) && document === initialDocument;
@@ -24,17 +34,47 @@ function current() {
 function poll() {
   if (!current()) return;
   const url = new URL(href);
+  if (nowStore) {
+    const elapsed = Date.now() - started;
+    const gate = interruption() ?? (needsNowLocation() ? "location" : "ok");
+    if (gate !== "ok" || !submit || elapsed >= wait) {
+      view.ReactNativeWebView?.postMessage(
+        JSON.stringify({
+          type: "thriftto-capture",
+          page: gate,
+          candidates: [],
+          diagnostic: {
+            cards: 0,
+            reason: gate === "ok" ? "notProduct" : "none",
+          },
+        }),
+      );
+      return;
+    }
+    if (elapsed < 1000 || !submit()) {
+      setTimeout(poll, 250);
+      return;
+    }
+    if (!current() || needsNowLocation()) return;
+  }
   const read = readerFor(url);
   if (!read) return;
   let report: PageRead | undefined;
+  const state =
+    minutes || nowStore || url.pathname === "/tez/browse"
+      ? (interruption() ?? "ok")
+      : undefined;
   try {
-    report = read(initialDocument, url);
+    if (!state || state === "ok")
+      report = minutes
+        ? minutesListing(initialDocument.body, url)
+        : read(initialDocument, url);
   } catch {
     report = undefined;
   }
   if (!current()) return;
   const rows = report?.candidates ?? [];
-  const page = pageState(rows.length);
+  const page = state ?? pageState(rows.length);
   if (!current()) return;
   const elapsed = Date.now() - started;
   const blinkit =
@@ -67,4 +107,4 @@ function poll() {
   );
 }
 
-if (capturePath(href)) poll();
+if (submit || capturePath(href)) poll();
