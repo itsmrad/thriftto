@@ -249,7 +249,6 @@ function blockedIngestHost(hostname: string) {
 }
 
 export function ingestEndpoint(env?: { EXPO_PUBLIC_INGEST_ENDPOINT?: string }) {
-  // shortcut: default ingest URL is this device's loopback, set EXPO_PUBLIC_INGEST_ENDPOINT when the phone must reach another machine.
   const raw =
     env?.EXPO_PUBLIC_INGEST_ENDPOINT ??
     process.env.EXPO_PUBLIC_INGEST_ENDPOINT ??
@@ -261,8 +260,22 @@ export function ingestEndpoint(env?: { EXPO_PUBLIC_INGEST_ENDPOINT?: string }) {
     return undefined;
   }
   if (url.username || url.password) return undefined;
-  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
-  if (blockedIngestHost(url.hostname)) return undefined;
+  const development =
+    typeof __DEV__ !== "undefined"
+      ? __DEV__
+      : process.env.NODE_ENV !== "production" &&
+        !!process.env.NODE_TEST_CONTEXT;
+  if (
+    url.protocol !== "https:" &&
+    !(
+      development &&
+      /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})(?::\d+)?(?:\/|$)/i.test(
+        raw,
+      )
+    )
+  )
+    return undefined;
+  if (blockedIngestHost(url.hostname.replace(/\.$/, ""))) return undefined;
   return raw;
 }
 
@@ -582,28 +595,95 @@ export function toJsonl(items: ReviewItem[], pin: string) {
     .join("\n");
 }
 
+export type UploadResult = { accepted: number; rejected: number[] };
+
+export function unsentObservations(
+  items: readonly ReviewItem[],
+  result: UploadResult,
+) {
+  const rejected = new Set(result.rejected);
+  let line = 0;
+  return items.filter((item) => item.searchOnly || rejected.has(++line));
+}
+
+async function uploadResult(
+  response: Response,
+  count: number,
+): Promise<UploadResult> {
+  const invalid = new Error("thriftto did not accept the prices.");
+  if (!response.ok) throw invalid;
+  if (response.status === 204) {
+    return {
+      accepted: 0,
+      rejected: Array.from({ length: count }, (_, index) => index + 1),
+    };
+  }
+  const result: unknown = await response.json();
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("accepted" in result) ||
+    !("rejected" in result) ||
+    !Array.isArray(result.rejected) ||
+    result.accepted !== count - result.rejected.length ||
+    result.accepted < 0
+  )
+    throw invalid;
+  const rejected = new Set<number>();
+  for (const entry of result.rejected as unknown[]) {
+    if (!entry || typeof entry !== "object" || !("line" in entry))
+      throw invalid;
+    const { line } = entry;
+    if (
+      typeof line !== "number" ||
+      !Number.isInteger(line) ||
+      line < 1 ||
+      line > count ||
+      rejected.has(line)
+    )
+      throw invalid;
+    rejected.add(line);
+  }
+  return { accepted: result.accepted, rejected: [...rejected] };
+}
+
 export async function sendObservations(
   endpoint: string,
   token: string,
   body: string,
   fetchImpl: typeof fetch = fetch,
-) {
+): Promise<UploadResult> {
   if (ingestEndpoint({ EXPO_PUBLIC_INGEST_ENDPOINT: endpoint }) !== endpoint) {
     throw new Error("Couldn't send prices.");
   }
   if (!parseToken(token) || parseToken(token) !== token || !body) {
     throw new Error("Couldn't send prices.");
   }
-  const response = await fetchImpl(endpoint, {
-    method: "POST",
-    redirect: "error",
-    credentials: "omit",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/x-ndjson; charset=utf-8",
-      Accept: "application/json",
-    },
-    body,
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("Sending prices timed out."));
+    }, 15_000);
   });
-  if (!response.ok) throw new Error("thriftto did not accept the prices.");
+  try {
+    const upload = fetchImpl(endpoint, {
+      signal: controller.signal,
+      method: "POST",
+      redirect: "error",
+      credentials: "omit",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        Accept: "application/json",
+      },
+      body,
+    }).then((response) =>
+      uploadResult(response, body.replace(/\n$/, "").split("\n").length),
+    );
+    return await Promise.race([upload, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

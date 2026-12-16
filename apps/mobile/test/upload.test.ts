@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ingestEndpoint, sendObservations } from "../capture.ts";
+
+const endpoint = "https://upload.example/v2/observations";
+const body = '{"id":1}\n{"id":2}\n{"id":3}';
+const configured = (url: string) =>
+  ingestEndpoint({ EXPO_PUBLIC_INGEST_ENDPOINT: url });
+
+test("ingest refuses remote HTTP even in development before fetch", async () => {
+  let calls = 0;
+  for (const host of ["upload.example", "192.168.0.1", "localhost.example"]) {
+    const url = `http://${host}/v2/observations`;
+    assert.equal(configured(url), undefined);
+    await assert.rejects(
+      sendObservations(url, "sample", body, async () => {
+        calls++;
+        return Response.json({ accepted: 3, rejected: [] });
+      }),
+    );
+  }
+  assert.equal(calls, 0);
+  assert.equal(configured(endpoint), endpoint);
+});
+
+test("ingest refuses loopback HTTP in production", (t) => {
+  const globals = globalThis as { __DEV__?: boolean };
+  globals.__DEV__ = false;
+  t.after(() => {
+    delete globals.__DEV__;
+  });
+  for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
+    assert.equal(configured(`http://${host}:3000`), undefined);
+  }
+});
+
+test("explicit development tailnet endpoints stay within the accepted address range", () => {
+  for (const host of ["100.64.0.1", "100.127.255.255"]) {
+    const url = `http://${host}:3000/v2/observations`;
+    assert.equal(configured(url), url);
+  }
+  for (const host of [
+    "100.63.255.255",
+    "100.128.0.1",
+    "100.69.234.6.example.org",
+  ])
+    assert.equal(configured(`http://${host}:3000`), undefined);
+});
+
+test("upload reports accepted count and exact one-based unsent lines", async () => {
+  for (const rejected of [[], [3, 1], [1, 2, 3]]) {
+    const accepted = 3 - rejected.length;
+    const result = await sendObservations(endpoint, "sample", body, async () =>
+      Response.json({
+        accepted,
+        rejected: rejected.map((line) => ({
+          line,
+          reason: "invalid observation",
+        })),
+      }),
+    );
+    assert.deepEqual(result, { accepted, rejected });
+  }
+});
+
+test("a bodyless 204 confirms no upload lines", async () => {
+  const result = await sendObservations(
+    endpoint,
+    "sample",
+    body,
+    async () => new Response(null, { status: 204 }),
+  );
+  assert.deepEqual(result, { accepted: 0, rejected: [1, 2, 3] });
+});
+
+test("upload refuses mismatched counts and invalid rejection indices", async () => {
+  for (const response of [
+    null,
+    { accepted: 3 },
+    { accepted: "3", rejected: [] },
+    { accepted: 2, rejected: [] },
+    { accepted: 1, rejected: [{ line: 2 }, { line: 2 }] },
+    ...[null, 0, 4, 1.5, "1"].map((line) => ({
+      accepted: 2,
+      rejected: [{ line }],
+    })),
+  ]) {
+    await assert.rejects(
+      sendObservations(endpoint, "sample", body, async () =>
+        Response.json(response),
+      ),
+    );
+  }
+});
+
+test("upload aborts a stalled request even when fetch ignores abort", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal: AbortSignal | null | undefined;
+  const pending = sendObservations(endpoint, "sample", body, (_, init) => {
+    signal = init?.signal;
+    return new Promise<Response>(() => {});
+  });
+  t.mock.timers.tick(15_000);
+  assert.equal(signal?.aborted, true);
+  await assert.rejects(pending);
+});
