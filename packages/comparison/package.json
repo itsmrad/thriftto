@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./assist": {
+      "types": "./dist/assist.d.ts",
+      "default": "./dist/assist.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"

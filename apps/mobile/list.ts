@@ -1,0 +1,239 @@
+import { basket, type Intent, request } from "@thriftto/comparison/assist";
+import {
+  FEE_CONFIG,
+  feesFor,
+  latestQuotes,
+  optimizeBasket,
+  quoteKey,
+} from "./basket/index.ts";
+import type { Provider, ReviewItem } from "./capture.ts";
+import { type CartItem, MAX_QUANTITY, paise } from "./cart.ts";
+import {
+  addError,
+  addSelection,
+  availableQuantity,
+  currentPrice,
+} from "./shopping.ts";
+
+const names = new Map(
+  Object.entries({
+    doodh: "milk",
+    dudh: "milk",
+    दूध: "milk",
+    anda: "eggs",
+    ande: "eggs",
+    अंडे: "eggs",
+    अंडा: "eggs",
+    aata: "atta",
+    आटा: "atta",
+    pyaaz: "onion",
+    pyaz: "onion",
+    प्याज: "onion",
+    प्याज़: "onion",
+    aloo: "potato",
+    aaloo: "potato",
+    आलू: "potato",
+    chawal: "rice",
+    चीनी: "sugar",
+    cheeni: "sugar",
+  }),
+);
+const amount =
+  /\b(\d+(?:\.\d+)?)\s*(kg|g|l|ml|pcs?|pieces?|dozen|litres?|liters?|ltr|grams?|gm)?\b/i;
+export function parseLine(raw: string): Intent | undefined {
+  if (!request.safeParse({ task: "basket", query: raw }).success) return;
+  const line = raw.toLowerCase().replace(/\s+/g, " ").trim();
+  const match = amount.exec(line);
+  const rest = line.replace(amount, " ").trim().replace(/\s+/g, " ");
+  if (
+    !/^[\p{L}\p{M}][\p{L}\p{M} '-]*$/u.test(rest) ||
+    rest.length > 60 ||
+    rest.split(" ").length > 5 ||
+    /\b(for|under|people|budget|days?|week|chahiye|please|with|make|breakfast|dinner|dozen|rs)\b/.test(
+      rest,
+    )
+  )
+    return;
+  const query = rest
+    .split(" ")
+    .map((word) => names.get(word) ?? word)
+    .join(" ");
+  const n = Number(match?.[1] ?? 1);
+  if (!(n > 0 && n <= 10000)) return;
+  const unit = match?.[2];
+  if (!unit)
+    return Number.isInteger(n) && n <= 10
+      ? { query, qty: n, packHint: null }
+      : undefined;
+  const pcs = /^(p|dozen)/.test(unit);
+  const count = unit === "dozen" ? n * 12 : n;
+  if (pcs && !Number.isInteger(count)) return;
+  const suffix = pcs
+    ? "pcs"
+    : unit.startsWith("l")
+      ? "l"
+      : unit.startsWith("g")
+        ? "g"
+        : unit;
+  return { query, qty: 1, packHint: `${count} ${suffix}` };
+}
+
+export type Line = {
+  id: string;
+  source: string;
+  intent?: Intent;
+  items?: ReviewItem[];
+  chosen?: ReviewItem;
+};
+export function parseList(value: string): Line[] {
+  return value
+    .split(
+      /[\n;]|\s*,\s*(?![^,\n]*\b(?:for|under|budget)\b)|\s+(?:and|aur|और)\s+(?!.*\b(?:for|under|budget)\b)/iu,
+    )
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((source, index) => {
+      const intent = parseLine(source);
+      const id = String(index);
+      return intent ? { id, source, intent } : { id, source };
+    });
+}
+export function resolveLine({ source, id }: Line, answer: unknown): Line[] {
+  const intents = basket.safeParse(answer).data?.intents;
+  return intents?.length
+    ? intents.map((intent, index) => ({
+        id: `${id}.${index}`,
+        source: intent.query,
+        intent,
+      }))
+    : [{ id, source }];
+}
+
+const normalized = (s: string) => s.toLowerCase().trim().replace(/\s+/g, " ");
+const pack = (s: string) =>
+  normalized(s).replace(/(\d) (kg|g|ml|l)\b/g, "$1$2");
+function identical(item: ReviewItem, chosen: ReviewItem) {
+  return (
+    normalized(item.label) === normalized(chosen.label) &&
+    normalized(item.variant) === normalized(chosen.variant) &&
+    pack(item.pack) === pack(chosen.pack)
+  );
+}
+
+export function latestLines(lines: Line[]) {
+  const quotes = latestQuotes(lines.flatMap((line) => line.items ?? []));
+  return lines.map(({ id, source, intent, chosen, items }): Line => {
+    if (!items || !intent) return { id, source, ...(intent ? { intent } : {}) };
+    const latest = chosen && quotes.get(quoteKey(chosen));
+    const current = [
+      ...new Set(items.map((item) => quotes.get(quoteKey(item)) ?? item)),
+    ];
+    return {
+      id,
+      source,
+      intent,
+      items: current,
+      ...(latest?.available && chosen && identical(latest, chosen)
+        ? { chosen: latest }
+        : {}),
+    };
+  });
+}
+
+export function selection(
+  lines: Line[],
+  initial: readonly CartItem[],
+  pin: string | undefined,
+  now: Date,
+) {
+  let cart = [...initial];
+  const grouped = new Map<string, { chosen: ReviewItem; count: number }>();
+  for (const { chosen, intent } of latestLines(lines)) {
+    if (!chosen || !intent) return;
+    const key = quoteKey(chosen);
+    grouped.set(key, {
+      chosen,
+      count: (grouped.get(key)?.count ?? 0) + intent.qty,
+    });
+  }
+  for (const { chosen, count } of grouped.values()) {
+    if (
+      addError(cart, chosen, pin, now) ||
+      availableQuantity(cart, chosen) < count
+    )
+      return;
+    cart = addSelection(cart, chosen, count);
+    if (!cart.some((i) => i.key === `${chosen.provider}:${chosen.productId}`))
+      return;
+  }
+  return cart;
+}
+
+export function compareList(
+  lines: Line[],
+  connected: readonly Provider[],
+  now: Date,
+  pin: string | undefined,
+) {
+  const current = latestLines(lines);
+  const rows = current.map(
+    ({ chosen, items }) =>
+      items?.filter(
+        (item) =>
+          chosen &&
+          item.available &&
+          identical(item, chosen) &&
+          currentPrice(item, pin, now),
+      ) ?? [],
+  );
+  const eligible: ReviewItem[] = [];
+  const stores = connected.map((provider) => {
+    const branches = new Set(
+      rows
+        .flat()
+        .filter((o) => o.provider === provider)
+        .map((o) => o.storeId),
+    );
+    const branch = [...branches]
+      .sort()
+      .sort((a, b) => coverage(b) - coverage(a))[0];
+    function coverage(id: string) {
+      return rows.filter((row) =>
+        row.some((item) => item.provider === provider && item.storeId === id),
+      ).length;
+    }
+    const missing: string[] = [];
+    const quantities = new Map<string, number>();
+    let subtotal = 0;
+    lines.forEach(({ source, intent }, index) => {
+      const matches = rows[index]?.filter(
+        (item) => item.provider === provider && item.storeId === branch,
+      );
+      const cheapest = matches?.sort(
+        (a, b) =>
+          paise(a.priceInr) - paise(b.priceInr) ||
+          a.productId.localeCompare(b.productId),
+      )[0];
+      if (!cheapest || !matches || !intent) missing.push(source);
+      else {
+        eligible.push(...matches);
+        const count = (quantities.get(cheapest.productId) ?? 0) + intent.qty;
+        quantities.set(cheapest.productId, count);
+        if (count > MAX_QUANTITY) missing.push(source);
+        else subtotal += paise(cheapest.priceInr) * intent.qty;
+      }
+    });
+    const fees = feesFor(FEE_CONFIG.stores[provider], subtotal);
+    return {
+      provider,
+      missing,
+      total: missing.length || fees === null ? null : subtotal + fees,
+    };
+  });
+  const cart = selection(lines, [], pin, now);
+  const plan =
+    cart?.length && rows.every((row) => row.length)
+      ? optimizeBasket({ cart, offers: eligible, connected, now })
+      : undefined;
+  return { stores, plan };
+}

@@ -39,6 +39,7 @@ import {
   StoreMark,
   useQuoteTime,
 } from "./ui";
+import { type Ask, useExplanation } from "./useAssistant";
 
 export function useCart() {
   const [ready, setReady] = useState(false);
@@ -90,6 +91,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
 }
 
 export function CartSheet({
+  ask,
   handoff,
   choosePin,
   offers,
@@ -103,6 +105,7 @@ export function CartSheet({
   close,
   reduced,
 }: {
+  ask: Ask | undefined;
   choosePin: () => void;
   handoff: Provider | undefined;
   orders: OrderSession | undefined;
@@ -141,6 +144,13 @@ export function CartSheet({
     busy || orders || review || cart.some((item) => item.uncertain)
       ? { suggestion: undefined, stale: [] as string[] }
       : basketAdvice(cart, offers, connected, now);
+  const proposed = suggestion && cartSummary(suggestion.next);
+  const explanation = useExplanation(
+    ask,
+    proposed?.total,
+    suggestion?.savingsPaise,
+    proposed?.stores.length ?? 0,
+  );
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
   const orderTitle =
@@ -520,6 +530,23 @@ export function CartSheet({
                 fees
               </Text>
               <Text style={s.explanation}>{suggestion.description}</Text>
+              {explanation.value ? (
+                <Text style={s.explanation}>{explanation.value}</Text>
+              ) : (
+                ask && (
+                  <Button
+                    accessibilityLabel="Ask thriftto to explain this plan"
+                    disabled={explanation.busy}
+                    onPress={explanation.start}
+                  >
+                    <Text style={s.action}>
+                      {explanation.busy
+                        ? "Explaining…"
+                        : "Ask thriftto to explain this plan"}
+                    </Text>
+                  </Button>
+                )
+              )}
               <Button
                 accessibilityLabel={`Apply suggestion. ${suggestion.description}`}
                 style={s.apply}

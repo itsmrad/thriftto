@@ -9,6 +9,7 @@ import {
   DataUnavailableError,
   InvalidSearchError,
 } from "@thriftto/comparison";
+import { createAssistant } from "./assist.js";
 import { handleObservations, type IngestConfig } from "./ingest.js";
 
 const MAX_BODY_BYTES = 8 * 1024;
@@ -29,6 +30,7 @@ function handleRequest(
   search: ReturnType<typeof createSearch>,
   prices: ReturnType<typeof createPriceSearch>,
   ingest: IngestConfig | undefined,
+  assistant: ReturnType<typeof createAssistant>,
 ): void {
   const hosts = req.headersDistinct.host;
   const origins = req.headersDistinct.origin;
@@ -51,7 +53,11 @@ function handleRequest(
     handleObservations(req, res, ingest);
     return;
   }
-  if (req.url !== "/v1/search" && req.url !== "/v2/prices") {
+  if (
+    req.url !== "/v1/search" &&
+    req.url !== "/v2/prices" &&
+    req.url !== "/v2/assist"
+  ) {
     respond(res, 404, { error: "Not found" });
     req.resume();
     return;
@@ -107,6 +113,14 @@ function handleRequest(
       respond(res, 400, { error: "Invalid JSON" });
       return;
     }
+    if (req.url === "/v2/assist") {
+      res.setTimeout(TIMEOUT_MS + 1000);
+      void assistant.run(input, req.socket.remoteAddress ?? "").then(
+        ({ status, body }) => respond(res, status, body),
+        () => respond(res, 503, { error: "assistant unavailable" }),
+      );
+      return;
+    }
     try {
       respond(
         res,
@@ -129,11 +143,13 @@ export function createApiServer(
   search: ReturnType<typeof createSearch>,
   prices = createPriceSearch(undefined),
   ingest?: IngestConfig,
+  assistant = createAssistant({}),
 ) {
   const server = createServer(
     { connectionsCheckingInterval: 1000 },
-    (req, res) => handleRequest(req, res, search, prices, ingest),
+    (req, res) => handleRequest(req, res, search, prices, ingest, assistant),
   );
+  server.once("close", assistant.close);
   server.headersTimeout = TIMEOUT_MS;
   server.requestTimeout = TIMEOUT_MS;
   server.timeout = TIMEOUT_MS;

@@ -349,10 +349,13 @@ export type PackGroup = {
   best: ReadonlySet<string>;
 };
 
-export function groupByPack(items: readonly ReviewItem[]): PackGroup[] {
+export function groupByPack(
+  items: readonly ReviewItem[],
+  normalize = (pack: string) => pack.toLowerCase().replace(/\s+/g, " ").trim(),
+): PackGroup[] {
   const groups = new Map<string, ReviewItem[]>();
   for (const item of items) {
-    const key = item.pack.toLowerCase().replace(/\s+/g, " ").trim();
+    const key = normalize(item.pack);
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   const paise = (item: ReviewItem) => Math.round(Number(item.priceInr) * 100);

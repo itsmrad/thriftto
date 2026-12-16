@@ -15,8 +15,10 @@ import {
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { Assistant } from "./Assistant";
 import { CartSheet, useCart } from "./Cart";
 import type { Provider, ReviewItem } from "./capture";
+import { selection } from "./list";
 import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
@@ -44,7 +46,6 @@ import {
   addSelection,
   type OrderSession,
   type ProductPacks,
-  productsByName,
 } from "./shopping";
 import {
   Button,
@@ -57,6 +58,7 @@ import {
   useQuoteTime,
   useReducedMotion,
 } from "./ui";
+import { useAssistant, useProducts } from "./useAssistant";
 
 type Area = { pin: string };
 const live = pricesEndpoint();
@@ -287,6 +289,7 @@ function Compare() {
   const [shop, setShop] = useState(false);
   const { connected, connect, disconnect } = useConnected();
   const { cart, update: updateCart, ready } = useCart();
+  const ask = useAssistant();
   const cartPin = cart[0]?.pin;
   useEffect(() => {
     if (cartPin) setArea({ pin: cartPin });
@@ -313,7 +316,8 @@ function Compare() {
   const searched = Object.keys(storeResults).length > 0;
 
   const now = useQuoteTime();
-  const products = showing && searched ? productsByName(found, connected) : [];
+  const matches = useProducts(found, connected, jobs.length ? undefined : ask);
+  const products = showing && searched ? matches.products : [];
   function cancel() {
     request.current?.abort();
     request.current = null;
@@ -507,6 +511,31 @@ function Compare() {
               }}
               submit={() => submit(draft)}
             />
+            <Assistant
+              pin={ready ? area?.pin : undefined}
+              ask={ask}
+              cart={cart}
+              connected={connected}
+              reduced={reduced}
+              searching={jobs.length > 0}
+              add={(lines) => {
+                const next = selection(lines, cart, area?.pin, new Date());
+                if (!next) {
+                  Alert.alert(
+                    "Couldn’t add list",
+                    "Check your delivery PIN, quantities and price freshness.",
+                  );
+                  return false;
+                }
+                setBasketOffers((previous) => [
+                  ...previous,
+                  ...lines.flatMap((line) => line.items ?? []),
+                ]);
+                updateCart(() => next);
+                setCartOpen(true);
+                return true;
+              }}
+            />
             <Button
               accessibilityLabel={`Connect your stores. ${connected.length} of 7 connected`}
               onPress={() => {
@@ -539,6 +568,27 @@ function Compare() {
                 hasProducts={products.length > 0}
                 fix={(provider, uri) => setPage({ provider, uri, mode: "fix" })}
               />
+            )}
+            {showing && searched && matches.canAsk && (
+              <>
+                <Button
+                  accessibilityLabel="Ask thriftto to check possible matches"
+                  disabled={matches.busy}
+                  onPress={matches.start}
+                  style={s.ghost}
+                >
+                  <Text style={s.action}>
+                    {matches.busy
+                      ? "Checking matches…"
+                      : "Ask thriftto to check possible matches"}
+                  </Text>
+                </Button>
+                {matches.value && (
+                  <Text style={s.city}>
+                    Only matches you confirm are combined.
+                  </Text>
+                )}
+              </>
             )}
           </>
         }
@@ -651,6 +701,7 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          ask={ask}
           handoff={handoff}
           choosePin={() => {
             setCartOpen(false);

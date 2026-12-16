@@ -42,6 +42,8 @@ export const CHECKOUT_PAGES: Record<
 };
 
 export type CartItem = {
+  storeId?: string;
+  variant?: string;
   pin?: string;
   observedAt?: string;
   key: string;
@@ -89,6 +91,8 @@ function validItem(value: unknown): value is CartItem {
         !String(row.productId).startsWith("search-")) &&
     text(row.productId) &&
     text(row.label) &&
+    (row.storeId === undefined || text(row.storeId)) &&
+    (row.variant === undefined || typeof row.variant === "string") &&
     text(row.pack) &&
     typeof row.priceInr === "string" &&
     PRICE.test(row.priceInr) &&
@@ -141,6 +145,8 @@ export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
             entry.key === key
               ? {
                   ...entry,
+                  storeId: item.storeId,
+                  variant: item.variant,
                   priceInr: item.priceInr,
                   observedAt: item.observedAt,
                 }
@@ -158,6 +164,8 @@ export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
     productId: item.productId,
     ...(item.searchOnly ? { searchOnly: true as const } : {}),
     label: item.label,
+    storeId: item.storeId,
+    variant: item.variant,
     pack: item.pack,
     priceInr: item.priceInr,
     quantity: 1,
