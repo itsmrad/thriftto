@@ -1,10 +1,12 @@
 import {
   blinkitSearchCard,
+  hostProvider,
   instamartSearchCard,
   packText,
   parseInr,
   productIdFromUrl,
 } from "@thriftto/capture";
+import { safeNodes } from "./cart-diagnostic";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
 import { parserFor } from "./store-parser";
@@ -19,8 +21,9 @@ type CartWindow = Window & {
 const ADD =
   /^(?:add|add to cart|add to basket|add to bag|add item|add item to cart)$/i;
 const PLUS =
-  /^(?:\+|increase(?: quantity)?|increment|add one(?: more)?|plus|add one item)$/i;
-const MINUS = /^(?:[-−–]|decrease(?: quantity)?|decrement|remove one|minus)$/i;
+  /^(?:\+|increase(?: item)?(?: quantity)?|increment(?: quantity)?|add one(?: more)?|plus|add one item)$/i;
+const MINUS =
+  /^(?:[-−–]|decrease(?: quantity)?|decrement|remove(?: one| item| from cart)?|minus)$/i;
 const CONTROLS = 'button,[role="button"]';
 const SETTLE_MS = 8000;
 const CONFIRM_MS = 3000;
@@ -29,6 +32,7 @@ const view = window as CartWindow;
 const params = view.__thrifttoCart as
   | {
       productId: string;
+      label?: string;
       pack: string;
       quantity: number;
       priceInr: string;
@@ -105,6 +109,12 @@ function searchCard(id: string) {
 const IDS = ["data-product-id", "data-variant-id", "data-pvid"];
 const PRODUCT = IDS.map((attr) => `[${attr}]`).join(",");
 
+function matchingCards(id: string) {
+  return [...document.querySelectorAll(PRODUCT)].filter((el) =>
+    IDS.some((attr) => el.getAttribute(attr) === id),
+  );
+}
+
 function productCard(id: string) {
   const rows = parserFor(url)?.(document, url).filter(
     (row) => row.productId === id,
@@ -117,9 +127,7 @@ function productCard(id: string) {
     productIdFromUrl(row.provider, url.href) !== id
   )
     return;
-  const cards = [...document.querySelectorAll(PRODUCT)].filter((el) =>
-    IDS.some((attr) => el.getAttribute(attr) === id),
-  );
+  const cards = matchingCards(id);
   if (
     !cards.length &&
     blinkit &&
@@ -132,7 +140,7 @@ function productCard(id: string) {
     for (const node of document.querySelectorAll("div[data-pf]")) {
       if (
         node.childElementCount ||
-        !/^\(inclusive of all taxes\)$/i.test(label(node))
+        !/\binclusive of all taxes\b/i.test(label(node))
       )
         continue;
       const panel = node.parentElement?.parentElement?.parentElement;
@@ -176,20 +184,29 @@ function productCard(id: string) {
   return { element, priceInr: row.priceInr };
 }
 
-function cartBar() {
-  if (!blinkit) return;
+function cartControl() {
   const bars = [
     ...document.querySelectorAll(
-      '[data-testid="cart-bar"],[data-testid="cart-button"],a[href="/cart"],[role="button"],button',
+      '[data-testid="cart-bar"],[data-testid="cart-button"],a[href="/cart"],a[href^="/viewcart?"],a[href="/instamart/cart"],[role="button"],button',
     ),
   ].filter(
     (el) =>
       /\b(?:view |my )?cart\b/i.test(label(el)) &&
-      /\b\d+\s+items?\b/i.test(label(el)) &&
+      !ADD.test(label(el)) &&
+      !MINUS.test(label(el)) &&
+      !el.closest("form,article,[data-product-id],[data-pvid]") &&
       visible(el),
   );
-  if (bars.length !== 1 || !bars[0]) return;
-  const text = label(bars[0]);
+  return bars.length === 1 ? bars[0] : undefined;
+}
+
+function cartBar() {
+  const bar = cartControl();
+  if (!bar) return;
+  const text = /\b\d+\s+items?\b/i.test(label(bar))
+    ? label(bar)
+    : (bar.textContent ?? "");
+  if (!/\b\d+\s+items?\b/i.test(text)) return;
   const amounts = text.match(/₹\s*[\d,.]+/g);
   const total = amounts?.length === 1 && parseInr(amounts[0]);
   if (total)
@@ -199,8 +216,230 @@ function cartBar() {
     };
 }
 
-function target(id: string) {
+function trace(phase: "before" | "after", card: Element | undefined) {
   if (!active()) return;
+  try {
+    const nodes = (root: Element | undefined) => {
+      if (!root?.isConnected) return [];
+      const controls = [
+        ...root.querySelectorAll(
+          "button,[role=button],[role=spinbutton],[aria-valuenow],output,[aria-label]",
+        ),
+      ];
+      const numbers = [...root.querySelectorAll("span,div")].filter(
+        (el) =>
+          !el.childElementCount &&
+          /^\d{1,2}$/.test(el.textContent?.trim() ?? ""),
+      );
+      return safeNodes(
+        [root, ...controls, ...numbers]
+          .filter(visible)
+          .slice(0, 8)
+          .map((el) => [
+            el.localName,
+            el.getAttribute("role"),
+            el.getAttribute("aria-label"),
+            el.getAttribute("aria-valuenow") ??
+              (el === root && root === card
+                ? ""
+                : (el.textContent ?? "").replace(/₹\s*[\d,.]+/g, "").trim()),
+          ]),
+      );
+    };
+    view.ReactNativeWebView?.postMessage(
+      JSON.stringify({
+        type: "thriftto-cart-trace",
+        phase,
+        card: nodes(card),
+        bar: nodes(cartControl()),
+      }),
+    );
+  } catch {}
+}
+
+function traceTarget(id: string, phase: "before" | "after", element?: Element) {
+  if (!active()) return;
+  try {
+    const cards = matchingCards(id);
+    const current = element?.isConnected
+      ? element
+      : cards.length === 1
+        ? cards[0]
+        : undefined;
+    if (current || cards.length || params?.searchOnly)
+      return trace(phase, current);
+    const provider = hostProvider(url);
+    const canonical = document
+      .querySelector('link[rel="canonical"]')
+      ?.getAttribute("href");
+    if (
+      !provider ||
+      !canonical ||
+      productIdFromUrl(provider, canonical) !== id ||
+      productIdFromUrl(provider, url.href) !== id
+    )
+      return trace(phase, undefined);
+    const controls = [...document.querySelectorAll(CONTROLS)].filter(
+      (el) =>
+        !el.closest("a,form,article,[hidden]") &&
+        visible(el) &&
+        ADD.test(label(el)),
+    );
+    trace(
+      phase,
+      controls.length === 1
+        ? (controls[0]?.parentElement ?? undefined)
+        : undefined,
+    );
+  } catch {}
+}
+
+function stepperCount(node: Element) {
+  if (!visible(node)) return;
+  const value =
+    (node.matches('[role="spinbutton"]')
+      ? node.getAttribute("aria-valuenow")
+      : undefined) ??
+    /^(?:qty|quantity|items? in cart)\s*:?\s*(\d{1,2})$/i.exec(
+      node.getAttribute("aria-label") ?? "",
+    )?.[1] ??
+    (!node.childElementCount ? node.textContent?.trim() : undefined);
+  if (value && /^\d{1,2}$/.test(value)) return Number(value);
+}
+
+function listingTarget(id: string, readback: boolean) {
+  const provider = hostProvider(url);
+  if (
+    !params?.label ||
+    params.quantity !== 1 ||
+    (provider !== "zepto" && provider !== "flipkart-minutes") ||
+    (url.pathname !== "/search" &&
+      !(provider === "flipkart-minutes" && url.pathname === "/hyperlocal/pr"))
+  )
+    return;
+  const links = [
+    ...document.querySelectorAll<HTMLAnchorElement>("a[href]"),
+  ].filter((link) => {
+    const href = URL.parse(link.getAttribute("href") ?? "", url);
+    return (
+      href?.origin === url.origin &&
+      productIdFromUrl(provider, href.href) === id
+    );
+  });
+  const card = links[0];
+  if (
+    !card ||
+    links.length !== 1 ||
+    card.closest(
+      "form,dialog,[role=dialog],[aria-modal=true],[inert],[hidden],[aria-disabled=true]",
+    ) ||
+    card.querySelector("a[href],form,article") ||
+    (provider === "zepto" && !card.matches('[data-testid="product-card"]'))
+  )
+    return;
+  const text = card.textContent ?? "";
+  const normalize = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[\s\p{P}\p{S}]+/gu, " ")
+      .trim();
+  const title = normalize(params.label);
+  if (
+    !title ||
+    normalize(text).split(title).length !== 2 ||
+    /\b(ad|sponsored|advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now)\b/i.test(
+      text,
+    ) ||
+    card.querySelector('[aria-label="Sponsored" i],[aria-label="Ad" i]')
+  )
+    return;
+  const fields = [...card.querySelectorAll<HTMLElement>("*")].filter(
+    (el) => !el.childElementCount && visible(el),
+  );
+  const titles = fields.filter(
+    (el) => normalize(el.textContent ?? "") === title,
+  );
+  if (!titles.length && provider === "zepto")
+    titles.push(
+      ...fields.filter(
+        (el) =>
+          el.matches("img[alt]") &&
+          normalize(el.getAttribute("alt") ?? "") === title,
+      ),
+    );
+  const packs = fields.filter((el) => packText(el.textContent));
+  const prices = fields.filter(
+    (el) =>
+      el.textContent?.includes("₹") &&
+      !el.closest("del,s,strike") &&
+      !getComputedStyle(el).textDecorationLine?.includes("line-through"),
+  );
+  const price = prices[0];
+  const priceInr = price && parseInr(price.textContent);
+  const pack = packs[0];
+  if (
+    titles.length !== 1 ||
+    packs.length !== 1 ||
+    !pack ||
+    packText(pack.textContent) !== params.pack ||
+    prices.length !== 1 ||
+    !priceInr ||
+    !price
+  )
+    return;
+  const adds = fields.filter((el) => ADD.test(label(el)));
+  const counts = fields.filter((el) => stepperCount(el) !== undefined);
+  const button = adds.length ? adds[0] : counts[0];
+  if (!button || button.closest("[aria-disabled=true],[disabled]")) return;
+  let element: HTMLElement | null = titles[0] ?? null;
+  while (
+    element &&
+    card.contains(element) &&
+    !(
+      element.contains(price) &&
+      element.contains(pack) &&
+      element.contains(button)
+    )
+  )
+    element = element.parentElement;
+  if (!element || !card.contains(element)) return;
+  if (adds.length) {
+    if (
+      readback ||
+      adds.length !== 1 ||
+      counts.length ||
+      !button.matches(provider === "zepto" ? "button" : "div")
+    )
+      return;
+    return { element, button, count: 0, priceInr, minus: undefined };
+  }
+  if (counts.length !== 1 || stepperCount(button) !== 1) return;
+  let group = button.parentElement;
+  for (
+    let depth = 0;
+    group && depth < 3 && element.contains(group);
+    depth++, group = group.parentElement
+  ) {
+    if (group.textContent?.trim() !== "1") return;
+    const icons = group.querySelectorAll("svg");
+    const controls = [...group.querySelectorAll("button")];
+    if (
+      provider === "zepto"
+        ? controls.length === 2 &&
+          controls.every(visible) &&
+          controls.some((el) => MINUS.test(label(el))) &&
+          controls.some((el) => PLUS.test(label(el)))
+        : group.children.length === 3 &&
+          icons.length === 2 &&
+          [...icons].every(visible)
+    )
+      return { element, button, count: 1, priceInr, minus: undefined };
+  }
+}
+
+function target(id: string, readback = false) {
+  if (!active()) return;
+  if (params?.label) return listingTarget(id, readback);
   const card = params?.searchOnly ? searchCard(id) : productCard(id);
   if (!card) return;
   const { element, priceInr } = card;
@@ -213,6 +452,30 @@ function target(id: string) {
   const buttons = [...element.querySelectorAll<HTMLElement>(CONTROLS)].filter(
     (el) => ADD.test(label(el)) || PLUS.test(label(el)),
   );
+  const minusOnly = readback && !buttons.length;
+  if (minusOnly)
+    buttons.push(
+      ...[...element.querySelectorAll<HTMLElement>(CONTROLS)].filter((el) =>
+        MINUS.test(label(el)),
+      ),
+    );
+  if (blinkit && readback && !buttons.length) {
+    const steppers =
+      element.querySelectorAll<HTMLElement>('div[role="button"]');
+    const box = steppers[0];
+    if (!box || steppers.length !== 1 || !visible(box)) return;
+    const icons = box.querySelectorAll("button");
+    const count = Number(label(box));
+    if (
+      icons.length === 2 &&
+      [...icons].every((icon) => visible(icon) && !label(icon)) &&
+      /^[1-9]\d?$/.test(label(box)) &&
+      [...box.querySelectorAll("*")].filter((el) => stepperCount(el) === count)
+        .length === 1
+    )
+      return { element, button: box, count, priceInr, minus: undefined };
+    return;
+  }
   const button = buttons[0];
   if (
     buttons.length !== 1 ||
@@ -229,22 +492,19 @@ function target(id: string) {
     box && depth < 4 && element.contains(box);
     depth++, box = box.parentElement
   ) {
-    const counts = [...box.querySelectorAll("*")].filter(
-      (el) =>
-        !el.childElementCount &&
-        /^\d+$/.test(el.textContent?.trim() ?? "") &&
-        visible(el),
-    );
+    const counts = [...box.querySelectorAll("*")]
+      .map(stepperCount)
+      .filter((count) => count !== undefined);
     if (ADD.test(label(button))) {
       if (
         !counts.length &&
         (params?.searchOnly || box === element || box.parentElement === element)
       )
-        return { button, count: 0, priceInr, minus: undefined };
+        return { element, button, count: 0, priceInr, minus: undefined };
       return;
     }
     if (!counts.length) continue;
-    const count = Number(counts[0]?.textContent);
+    const count = counts[0] ?? 0;
     const minus = [...box.querySelectorAll<HTMLElement>(CONTROLS)].filter(
       (el) =>
         MINUS.test(label(el)) &&
@@ -259,7 +519,7 @@ function target(id: string) {
       (depth > 0 && minus.length !== 1)
     )
       return;
-    return { button, count, priceInr, minus: minus[0] };
+    return { element, button, count, priceInr, minus: minus[0] };
   }
 }
 
@@ -271,8 +531,11 @@ async function run(id: string, quantity: number, expected: string) {
   if (!active()) return;
   const page = pageState(0);
   if (page !== "ok") return post({ status: "attention", page, added: 0 });
-  if (!ready || ready === "blocked")
+  if (!ready || ready === "blocked") {
+    if (__DEV__) traceTarget(id, "before");
     return post({ status: "failed", reason: "price_unreadable", added: 0 });
+  }
+  if (__DEV__) traceTarget(id, "before", ready.element);
   const seen = ready.priceInr;
   if (ready.count !== 0)
     return post({
@@ -294,11 +557,13 @@ async function run(id: string, quantity: number, expected: string) {
       return post({ status: "failed", reason: "not_confirmed", added });
     if (!active()) return;
     const bar = cartBar();
+    if (__DEV__ && added > 0) traceTarget(id, "before", current.element);
     current.button.click();
     let after = await until(() => {
-      const next = target(id);
+      const next = target(id, before + 1 === quantity);
       return next && next.count !== before ? next : undefined;
     }, CONFIRM_MS);
+    if (__DEV__) traceTarget(id, "after", after?.element ?? current.element);
     if (!active() || pageState(0) !== "ok")
       return post({ status: "failed", reason: "not_confirmed", added });
     const updated = bar && cartBar();
@@ -311,6 +576,7 @@ async function run(id: string, quantity: number, expected: string) {
         : undefined;
     if (
       !after &&
+      !params?.label &&
       delta === 1 &&
       before + 1 === quantity &&
       !current.button.isConnected
@@ -319,7 +585,9 @@ async function run(id: string, quantity: number, expected: string) {
       break;
     }
     if (
+      blinkit &&
       after?.minus &&
+      after.button !== after.minus &&
       after.count === quantity + 1 &&
       before + 1 === quantity &&
       delta === 2 &&

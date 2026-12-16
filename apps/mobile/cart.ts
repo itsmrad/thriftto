@@ -10,9 +10,20 @@ import {
   type ReviewItem,
 } from "./capture.ts";
 import { sensitivePath } from "./paths.ts";
-import { type Attention, type Job, type JobEvent, runJobs } from "./search.ts";
+import {
+  type Attention,
+  type Job,
+  type JobEvent,
+  listingFor,
+  runJobs,
+} from "./search.ts";
 
 export const CART_KEY = "thriftto.cart";
+export const PIN_KEY = "thriftto.confirmedPin";
+
+export function restoredPin(cart: readonly CartItem[], saved: string | null) {
+  return cart.length ? cart[0]?.pin : saved ? confirmPin(saved) : undefined;
+}
 export const MAX_QUANTITY = 10;
 export const ITEM_TIMEOUT_MS = 30_000;
 
@@ -46,7 +57,7 @@ export function openCartDrawer(provider: Provider, href: string) {
   if (href !== CHECKOUT_PAGES[provider].url) return;
   const selector =
     provider === "blinkit"
-      ? '[class*="CartButton__Button-"],[data-testid="cart-button"]'
+      ? '[class*="CartButton"],[data-testid="cart-button"],button,[role="button"],[aria-label="View cart" i],[aria-label="My cart" i]'
       : provider === "amazon-now"
         ? 'button[aria-label="Go to cart" i],[role="button"][aria-label="Go to cart" i]'
         : undefined;
@@ -54,9 +65,16 @@ export function openCartDrawer(provider: Provider, href: string) {
   return `(()=>{const page=document;let remaining=20;
     function open(){
       if(window!==top||document!==page||location.href!==${JSON.stringify(href)})return;
-      if(document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]'))return;
+      if(document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]')){
+        if(--remaining>0)setTimeout(open,250);
+        return;
+      }
       const buttons=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(el=>{
         if(el.closest('a,form,[hidden],[disabled],[inert],[aria-hidden="true"],[aria-disabled="true"]'))return false;
+        const label=(el.getAttribute("aria-label")||el.textContent||"").trim().replace(/\\s+/g," ");
+        if(/\\b(?:pay|payment|checkout|order|buy|add|remove)\\b/i.test(label+" "+el.textContent))return false;
+        if(el.matches('[class*="CartButton"]') && el.children.length && !el.matches('[class*="CartButton__Button-"]'))return false;
+        if(!el.matches('[class*="CartButton__Button-"],[data-testid="cart-button"]')&&!/^(?:(?:my|view|open|go to) )?cart(?:[ ·,:-]+\\d{1,2} items?)?$/i.test(label))return false;
         const box=el.getBoundingClientRect();
         return box.width>0&&box.height>0&&getComputedStyle(el).visibility==="visible"&&
           el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
@@ -375,6 +393,7 @@ export type Outcome = { item: CartItem; result: AddResult | undefined };
 
 export function startCheckout(options: {
   provider: Provider;
+  offers?: readonly ReviewItem[];
   cart: readonly CartItem[];
   connected: readonly Provider[];
   mount: (active: readonly Job[]) => void;
@@ -392,17 +411,29 @@ export function startCheckout(options: {
     options.done(items.map((item) => ({ item, result: undefined })));
     return undefined;
   }
-  const jobs = items.map((item) => ({
-    id: item.key,
-    kind: "cart" as const,
-    provider: item.provider,
-    url: item.productUrl,
-    productId: item.productId,
-    pack: item.pack,
-    ...(item.searchOnly ? { searchOnly: true as const } : {}),
-    quantity: item.quantity - item.added,
-    priceInr: item.priceInr,
-  }));
+  const jobs = items.map((item) => {
+    const offer = options.offers?.find(
+      (row) =>
+        row.provider === item.provider &&
+        row.productId === item.productId &&
+        row.pack === item.pack &&
+        row.pin === item.pin,
+    );
+    const listing =
+      item.quantity === 1 && offer ? listingFor(offer) : undefined;
+    return {
+      id: item.key,
+      kind: "cart" as const,
+      provider: item.provider,
+      url: listing ?? item.productUrl,
+      productId: item.productId,
+      pack: item.pack,
+      ...(listing ? { label: item.label } : {}),
+      ...(item.searchOnly ? { searchOnly: true as const } : {}),
+      quantity: item.quantity - item.added,
+      priceInr: item.priceInr,
+    };
+  });
   const byKey = new Map(items.map((item) => [item.key, item]));
   let active: Job | undefined;
   let confirmed = 0;

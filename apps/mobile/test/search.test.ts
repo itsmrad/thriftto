@@ -134,6 +134,21 @@ function fakeWebViews(connected: readonly Provider[]) {
   };
 }
 
+test("Zepto searches product terms without a pack, but preserves size-only queries", () => {
+  assert.equal(
+    searchUrl("zepto", "amul milk 500 ml"),
+    searchUrl("zepto", "amul milk"),
+  );
+  assert.equal(
+    searchUrl("zepto", "500 ml"),
+    "https://www.zepto.com/search?query=500%20ml",
+  );
+  assert.equal(
+    searchUrl("blinkit", "milk 500 ml"),
+    "https://blinkit.com/s/?q=milk%20500%20ml",
+  );
+});
+
 test("each store encodes its search query in a link or exclusively in the Now search job", () => {
   for (const provider of PROVIDERS) {
     const url = new URL(searchUrl(provider, " milk & eggs "));

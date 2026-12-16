@@ -30,7 +30,7 @@ import {
   visibleDecision,
 } from "./bridge";
 import { PROVIDERS, type Provider, STORES } from "./capture";
-import { captureScript, cartScript } from "./capture.bundle";
+import { captureScript, cartDebugScript, cartScript } from "./capture.bundle";
 import { openCartDrawer } from "./cart";
 
 import {
@@ -147,7 +147,7 @@ export type Visible = {
   mode: "connect" | "address" | "fix" | "buy" | "checkout";
 };
 
-function connectionLabel(provider: Provider, state: Connection) {
+export function connectionLabel(provider: Provider, state: Connection) {
   const name = STORES[provider].name;
   switch (state) {
     case "address":
@@ -345,6 +345,14 @@ type Report = (id: string, event: JobEvent) => void;
 const searchScript = `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
 function HiddenPage({ job, report }: { job: Job; report: Report }) {
   const web = useRef<WebView>(null);
+  const [diagnostic] = useState(() =>
+    typeof __DEV__ !== "undefined" && __DEV__ && job.kind === "cart"
+      ? (
+          require("./cart-diagnostic") as typeof import("./cart-diagnostic")
+        ).cartDiagnostic(job.provider, (line) => console.log(line))
+      : undefined,
+  );
+  useEffect(() => () => diagnostic?.finish("uncertain"), [diagnostic]);
   const [receipt] = useState(() =>
     job.kind === "cart" ? randomUUID() : undefined,
   );
@@ -364,7 +372,9 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     return { channel, atDocumentEnd };
   });
   const started = useRef<string | undefined>(undefined);
+  const injectedCart = useRef(false);
   function reject(url?: string) {
+    diagnostic?.finish("uncertain", "navigation");
     channel.invalidate();
     const location =
       job.kind === "search" &&
@@ -429,18 +439,25 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     onOpenWindow: () => reject(),
     onLoad: ({ nativeEvent }) => {
       if (atDocumentEnd) return;
+      if (injectedCart.current && nativeEvent.url === job.url) return;
       if (!started.current || !channel.commit(nativeEvent.url))
         return reject(nativeEvent.url);
       const code =
         job.kind === "cart"
-          ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${cartScript}`
+          ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
           : searchScript;
+      injectedCart.current = job.kind === "cart";
       web.current?.injectJavaScript(channel.script(code));
     },
     onMessage: ({ nativeEvent }) => {
       if (!started.current) return;
-      const data = channel.accept(nativeEvent.url, nativeEvent.data);
+      const data = channel.accept(
+        nativeEvent.url,
+        nativeEvent.data,
+        diagnostic?.trace,
+      );
       if (job.kind === "cart" && receipt && data === receipt) {
+        diagnostic?.finish("added");
         report(job.id, {
           type: "message",
           url: job.url,
@@ -454,12 +471,27 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
         });
         return;
       }
+      if (diagnostic && data !== undefined) {
+        try {
+          const result = JSON.parse(data);
+          if (
+            result?.type === "thriftto-cart" &&
+            result.status !== "progress"
+          ) {
+            diagnostic.finish(
+              result.reason === "not_confirmed" ? "not_confirmed" : "uncertain",
+              result.reason,
+            );
+          }
+        } catch {}
+      }
       if (data !== undefined)
         report(job.id, { type: "message", data, url: job.url });
     },
     onHttpError: ({ nativeEvent }) => {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
         return;
+      diagnostic?.finish("uncertain", "http_error");
       channel.invalidate();
       report(job.id, {
         type: "error",
@@ -471,6 +503,7 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
       });
     },
     onError: () => {
+      diagnostic?.finish("uncertain", "load_error");
       channel.invalidate();
       report(job.id, { type: "error", url: job.url });
     },
