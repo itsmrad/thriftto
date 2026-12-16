@@ -2,6 +2,8 @@ import type { CoverageStatus, PriceSearchResult } from "@thriftto/comparison";
 import { PROVIDERS } from "./capture.ts";
 import { indianPin } from "./location.ts";
 
+export { pricesEndpoint } from "./transport.ts";
+
 export const COVERAGE: Record<CoverageStatus, string> = {
   in_stock: "In stock",
   out_of_stock: "Out of stock",
@@ -9,22 +11,6 @@ export const COVERAGE: Record<CoverageStatus, string> = {
   no_match: "No matching item",
   no_data: "No prices yet",
 };
-
-export function pricesEndpoint(env?: { EXPO_PUBLIC_PRICES_ENDPOINT?: string }) {
-  const raw = env
-    ? env.EXPO_PUBLIC_PRICES_ENDPOINT
-    : process.env.EXPO_PUBLIC_PRICES_ENDPOINT;
-  if (!raw) return undefined;
-  try {
-    const url = new URL(raw);
-    if (url.username || url.password) return undefined;
-    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
-    if (raw === url.origin) return `${raw}/v2/prices`;
-    return url.pathname.endsWith("/v2/prices") ? raw : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -102,7 +88,7 @@ export async function livePrices(
   pin: string,
   input: string,
   signal: AbortSignal,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch,
 ): Promise<PriceSearchResult | string> {
   const query = input.trim();
   if (!query) return "Enter a grocery to compare.";

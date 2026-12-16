@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { assist, assistantEndpoint } from "../assist.ts";
 import { ingestEndpoint, sendObservations } from "../capture.ts";
+import { pricesEndpoint } from "../prices.ts";
 
 const endpoint = "https://upload.example/v2/observations";
 const body = '{"id":1}\n{"id":2}\n{"id":3}';
@@ -34,17 +36,81 @@ test("ingest refuses loopback HTTP in production", (t) => {
   }
 });
 
-test("explicit development tailnet endpoints stay within the accepted address range", () => {
+function pilotConfig(t: test.TestContext) {
+  const previous = process.env.EXPO_PUBLIC_PRICES_ENDPOINT;
+  delete process.env.EXPO_PUBLIC_PRICES_ENDPOINT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_PRICES_ENDPOINT;
+    else process.env.EXPO_PUBLIC_PRICES_ENDPOINT = previous;
+  });
+}
+
+test("explicit development tailnet endpoints stay within the accepted address range", (t) => {
+  pilotConfig(t);
   for (const host of ["100.64.0.1", "100.127.255.255"]) {
     const url = `http://${host}:3000/v2/observations`;
+    assert.equal(configured(url), undefined);
+    process.env.EXPO_PUBLIC_PRICES_ENDPOINT = `http://${host}:3000`;
     assert.equal(configured(url), url);
   }
   for (const host of [
     "100.63.255.255",
     "100.128.0.1",
     "100.69.234.6.example.org",
-  ])
+    "192.168.1.5",
+    "10.0.0.1",
+    "pilot.example",
+    "100.69.234.006",
+    "100.69.234.6.",
+  ]) {
+    process.env.EXPO_PUBLIC_PRICES_ENDPOINT = `http://${host}:3000/v2/prices`;
+    assert.equal(pricesEndpoint(), undefined);
+    assert.equal(assistantEndpoint(), undefined);
     assert.equal(configured(`http://${host}:3000`), undefined);
+  }
+});
+
+test("production pilot requests require the exact configured origin and refuse redirects", async (t) => {
+  pilotConfig(t);
+  const globals = globalThis as { __DEV__?: boolean };
+  globals.__DEV__ = false;
+  t.after(() => {
+    delete globals.__DEV__;
+  });
+  const origin = "http://100.69.234.6:8084";
+  process.env.EXPO_PUBLIC_PRICES_ENDPOINT = origin;
+  const upload = `${origin}/v2/observations`;
+  assert.equal(assistantEndpoint(), `${origin}/v2/assist`);
+  assert.equal(configured(upload), upload);
+  const calls: [string, RequestRedirect | undefined][] = [];
+  const redirect: typeof fetch = async (url, init) => {
+    calls.push([String(url), init?.redirect]);
+    return Response.redirect("http://192.168.1.5/", 307);
+  };
+  for (const other of [
+    "http://100.69.234.7:8084",
+    "http://100.69.234.6:8085",
+  ]) {
+    assert.equal(assistantEndpoint(`${other}/v2/prices`), undefined);
+    await assert.rejects(
+      sendObservations(`${other}/v2/observations`, "sample", body, redirect),
+    );
+  }
+  assert.deepEqual(calls, []);
+  await assert.rejects(sendObservations(upload, "sample", body, redirect));
+  assert.equal(
+    await assist(
+      { task: "status" },
+      new AbortController().signal,
+      () => {},
+      redirect,
+    ),
+    undefined,
+  );
+  assert.deepEqual(calls, [
+    [upload, "error"],
+    [`${origin}/v2/assist`, "error"],
+  ]);
 });
 
 test("upload reports accepted count and exact one-based unsent lines", async () => {

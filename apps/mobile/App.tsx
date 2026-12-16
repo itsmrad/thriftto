@@ -1,4 +1,5 @@
 import type { PriceSearchResult } from "@thriftto/comparison";
+import { fetch } from "expo/fetch";
 import * as Location from "expo-location";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -398,7 +399,7 @@ function Compare() {
     if (!live) return;
     const controller = new AbortController();
     request.current = controller;
-    livePrices(live, pin, next, controller.signal).then(
+    livePrices(live, pin, next, controller.signal, fetch).then(
       (prices) => {
         if (controller.signal.aborted) return;
         request.current = null;
