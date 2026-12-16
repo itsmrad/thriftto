@@ -11,6 +11,9 @@ export const PROVIDERS = [
 ] as const;
 
 export type Provider = (typeof PROVIDERS)[number];
+export const AUTOMATIC_STORES: readonly Provider[] = PROVIDERS.filter(
+  (provider) => provider !== "amazon-now",
+);
 
 export const STORES: Record<
   Provider,
@@ -38,7 +41,7 @@ export const STORES: Record<
   },
   "amazon-now": {
     name: "Amazon Now",
-    start: "https://www.amazon.in/",
+    start: "https://www.amazon.in/tez/browse?qcbrand=qqfsWw9RkO",
     host: "www.amazon.in",
   },
   "flipkart-minutes": {

@@ -1053,7 +1053,14 @@ export function capturePath(href: string): boolean {
     return !!productIdFromUrl(provider, href);
   const terms = url.searchParams.getAll(query);
   if (terms.length !== 1 || !terms[0]?.trim()) return false;
-  if (provider === "instamart" && url.hostname === "instamart.in") return false;
+  if (provider === "instamart") {
+    if (url.hostname === "instamart.in") return false;
+    return (
+      url.searchParams.size === 1 ||
+      (url.searchParams.size === 2 &&
+        url.searchParams.get("custom_back") === "true")
+    );
+  }
   if (provider === "amazon-now")
     return (
       url.searchParams.size === 2 && url.searchParams.get("i") === "nowstore"

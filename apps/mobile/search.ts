@@ -1,4 +1,5 @@
 import {
+  AUTOMATIC_STORES,
   acceptCapture,
   PROVIDERS,
   type Provider,
@@ -11,7 +12,7 @@ import {
 import { sensitivePath } from "./paths.ts";
 
 /**
- * Public search-results links. None has been loaded by thriftto yet, so all are unverified.
+ * Public route patterns. Only automatic providers are offered for connected search.
  * Sources are public pages that link to the pattern.
  */
 export const SEARCH_PAGES: Record<
@@ -45,7 +46,7 @@ export const SEARCH_PAGES: Record<
   "amazon-now": {
     url: (q) => `https://www.amazon.in/s?k=${q}&i=nowstore`,
     source:
-      "Public Amazon Now store search link https://www.amazon.in/s?k=*&i=nowstore (desidime.com)",
+      "Legacy Amazon Fresh route, not used for connected search. Amazon Now has no verified query link.",
     verified: false,
   },
   "flipkart-minutes": {
@@ -78,7 +79,7 @@ export function parseConnected(raw: string | null): Provider[] {
   try {
     const value: unknown = JSON.parse(raw ?? "[]");
     return Array.isArray(value)
-      ? PROVIDERS.filter((provider) => value.includes(provider))
+      ? AUTOMATIC_STORES.filter((provider) => value.includes(provider))
       : [];
   } catch {
     return [];
@@ -103,7 +104,11 @@ export type Job =
 export type JobEvent =
   | { type: "message"; data: string; url: string }
   | { type: "loading"; url: string }
-  | { type: "error"; url: string; reason?: "blocked" | "navigation" };
+  | {
+      type: "error";
+      url: string;
+      reason?: "blocked" | "navigation" | "location";
+    };
 
 export function searchNavigation(provider: Provider, href: string) {
   if (sensitivePath(href)) return false;
@@ -243,7 +248,10 @@ export function settleSearch(
   if (event.type === "error")
     return {
       status: "attention",
-      reason: event.reason === "blocked" ? "blocked" : "error",
+      reason:
+        event.reason === "blocked" || event.reason === "location"
+          ? event.reason
+          : "error",
       url: job.url,
       diagnostic: describe(event.reason ?? "error", 0, "not parsed"),
     };
