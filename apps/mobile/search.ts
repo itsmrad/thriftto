@@ -220,7 +220,7 @@ export type Job =
 
 export type JobEvent =
   | { type: "message"; data: string; url: string; readback?: true }
-  | { type: "loading"; url: string }
+  | { type: "loading"; url: string; switched?: true }
   | {
       type: "error";
       url: string;
@@ -278,7 +278,10 @@ export function runJobs<T>(options: {
 }) {
   const timers = options.timers ?? realTimers;
   const queue = [...options.jobs];
-  const active = new Map<string, { job: Job; timer: unknown }>();
+  const active = new Map<
+    string,
+    { job: Job; timer: unknown; switched?: true }
+  >();
   const results = new Map<string, T>();
   let stopped = false;
 
@@ -314,6 +317,21 @@ export function runJobs<T>(options: {
     event(id: string, event: JobEvent) {
       const run = active.get(id);
       if (!run) return;
+      if (
+        event.type === "loading" &&
+        event.switched &&
+        !run.switched &&
+        run.job.kind === "search" &&
+        run.job.provider === "flipkart-minutes" &&
+        event.url === run.job.url
+      ) {
+        run.switched = true;
+        timers.clear(run.timer);
+        run.timer = timers.set(
+          () => finish(id, options.timeout(run.job)),
+          options.timeoutMs ?? storeTimeout(run.job.provider),
+        );
+      }
       const result = options.settle(run.job, event);
       if (result !== undefined) finish(id, result);
     },

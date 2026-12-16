@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
-import { bridge } from "../bridge.ts";
+import { bridge, NOW_SEARCH } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
 import { searchTarget, settleSearch } from "../search.ts";
 
@@ -125,6 +125,22 @@ function storefront(
     );
   return { clicks, result, replies };
 }
+
+test("Now navigation stays bound to the exact query and service", () => {
+  const channel = bridge("job", target.url, undefined, "milk");
+  assert.ok(channel.commit(target.url));
+  const results = `${NOW_SEARCH}&searchKeyword=milk`;
+  assert.ok(channel.allows(NOW_SEARCH));
+  assert.ok(channel.allows(results));
+  for (const bad of [
+    results.replace("milk", "bread"),
+    `${results}&next=cart`,
+    results.replace("amazon.in", "example.org"),
+    `${results}#cart`,
+  ])
+    assert.equal(channel.allows(bad), false);
+  assert.equal(bridge("other", target.url).allows(results), false);
+});
 
 test("Now opens and submits a visible product search once; no adjacent controls or MRP-only rows", () => {
   const { clicks, result } = storefront();

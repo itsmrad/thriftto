@@ -1,7 +1,20 @@
-import { navigationDecision, type Provider, STORES } from "./capture.ts";
+import {
+  AMAZON_NOW_ENTRY,
+  navigationDecision,
+  type Provider,
+  STORES,
+} from "./capture.ts";
 import { capturePath } from "./paths.ts";
 export const canInspect = capturePath;
 export const NOW_HOME = "https://www.amazon.in/tez/browse/home";
+export const NOW_SEARCH = AMAZON_NOW_ENTRY.replace(
+  "/browse?",
+  "/browse/search?",
+);
+export function nowDestinations(query: string) {
+  const result = `${NOW_SEARCH}&searchKeyword=${encodeURIComponent(query)}`;
+  return [NOW_HOME, NOW_SEARCH, result, result.replaceAll("%20", "+")];
+}
 export function openStoreControl(
   provider: Provider,
   control: "location" | "login",
@@ -110,6 +123,43 @@ export function minutesLocationGate(href: string) {
   );
 }
 
+export function minutesAddressSwitch(href: string, search: string) {
+  const url = URL.parse(href);
+  if (
+    url?.origin !== "https://www.flipkart.com" ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    url.pathname !== "/flipkart-minutes-store" ||
+    url.searchParams.size !== 3 ||
+    url.searchParams.get("marketplace") !== "HYPERLOCAL" ||
+    url.searchParams.get("autoSwitchAddress") !== "true"
+  )
+    return false;
+  const original = url.searchParams.get("originalUrl");
+  const back = original && URL.parse(original, url.origin);
+  if (
+    !back ||
+    back.origin !== url.origin ||
+    back.username ||
+    back.password ||
+    back.hash ||
+    back.pathname !== "/search"
+  )
+    return false;
+  const requested = URL.parse(search);
+  return (
+    requested?.origin === url.origin &&
+    requested.pathname === "/search" &&
+    requested.searchParams.get("marketplace") === "HYPERLOCAL" &&
+    back.searchParams.getAll("q").length === 1 &&
+    back.searchParams.get("q") === requested.searchParams.get("q") &&
+    (back.searchParams.size === 1 ||
+      (back.searchParams.size === 2 &&
+        back.searchParams.get("marketplace") === "HYPERLOCAL"))
+  );
+}
+
 export function bridge(
   operation: string,
   href: string,
@@ -121,7 +171,11 @@ export function bridge(
     href === NOW_HOME &&
     !!nowQuery?.trim() &&
     nowQuery.length <= 80;
-  const destinations = product ? [href] : searchDestinations(href);
+  const destinations = nowSearch
+    ? nowDestinations(nowQuery as string)
+    : product
+      ? [href]
+      : searchDestinations(href);
   let committed: string | undefined;
   let closed = false;
   const origin = URL.parse(href)?.origin;

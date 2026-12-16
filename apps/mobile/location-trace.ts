@@ -66,6 +66,7 @@ export function logLocationTrace(
         "synced",
         "unknown",
         "apply",
+        "detect",
       ].includes(data.step)
     )
       return;

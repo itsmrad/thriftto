@@ -329,14 +329,25 @@ function fromBlock(
 
 function nowResults(doc: Document, url: URL): PageRead {
   const report: PageRead = { candidates: [], flags: [], cardsSeen: 0 };
+  const mobile =
+    url.origin === "https://www.amazon.in" &&
+    !url.username &&
+    !url.password &&
+    !url.hash &&
+    url.pathname === "/tez/browse/search" &&
+    url.searchParams.size === 2 &&
+    url.searchParams.get("qcbrand") === "qqfsWw9RkO" &&
+    !!url.searchParams.get("searchKeyword")?.trim();
   if (
+    !mobile &&
     url.href !== "https://www.amazon.in/tez/browse/home" &&
     !capturePath(url.href)
   )
     return report;
-  // Result selectors are provisional until a location-confirmed storefront fixture is available.
   const cards = doc.querySelectorAll(
-    '[data-testid="search-results"] [data-asin], [data-testid="search-result-card"][data-asin]',
+    mobile
+      ? '[data-csa-c-search-result-count] div[role="button"]'
+      : '[data-testid="search-results"] [data-asin], [data-testid="search-result-card"][data-asin]',
   );
   report.cardsSeen = cards.length;
   const seen = new Set<string>();
@@ -350,7 +361,20 @@ function nowResults(doc: Document, url: URL): PageRead {
       /\bsponsored\b/i.test(card.textContent ?? "")
     )
       continue;
-    const id = asin(card.getAttribute("data-asin"));
+    const action = mobile
+      ? card.querySelector(
+          'button[data-csa-c-content-id^="AsinFaceout-AddToCart-"]',
+        )
+      : null;
+    if (mobile && (!action || card.querySelectorAll("button").length !== 1))
+      continue;
+    const id = asin(
+      mobile
+        ? action
+            ?.getAttribute("data-csa-c-content-id")
+            ?.slice("AsinFaceout-AddToCart-".length)
+        : card.getAttribute("data-asin"),
+    );
     const name =
       textField(
         card
@@ -361,12 +385,31 @@ function nowResults(doc: Document, url: URL): PageRead {
         card.querySelector('[data-testid="product-name"],h2,h3')?.textContent,
       );
     if (!id || !name || seen.has(id)) continue;
+    const paragraphs = mobile
+      ? Array.from(card.querySelectorAll("p")).filter(
+          (p) =>
+            !p.closest("[hidden],[aria-hidden=true],del,strike,s") &&
+            (!p.getClientRects || p.getClientRects().length > 0),
+        )
+      : [];
+    const prices = paragraphs.filter(
+      (p) =>
+        p.querySelector("span") &&
+        parseInr(p.textContent) &&
+        /^₹/.test(p.textContent?.trim() ?? "") &&
+        (typeof getComputedStyle !== "function" ||
+          !getComputedStyle(p).textDecorationLine.includes("line-through")),
+    );
+    if (mobile && prices.length !== 1) continue;
     const pack =
       packText(card.querySelector('[data-testid="pack-size"]')?.textContent) ??
+      paragraphs.map((p) => packText(p.textContent)).find(Boolean) ??
       packText(name);
-    const selling = card.querySelector(
-      '[data-testid="selling-price"],.a-price:not(.a-text-price) .a-offscreen',
-    );
+    const selling =
+      prices[0] ??
+      card.querySelector(
+        '[data-testid="selling-price"],.a-price:not(.a-text-price) .a-offscreen',
+      );
     const priceInr = selling?.closest("del,s,strike,.a-text-price")
       ? undefined
       : parseInr(selling?.textContent);
@@ -418,7 +461,11 @@ function nowResults(doc: Document, url: URL): PageRead {
 }
 
 export function readAmazonNow(doc: Document, url: URL): PageRead {
-  if (url.pathname === "/tez/browse" || url.pathname === "/tez/browse/home")
+  if (
+    url.pathname === "/tez/browse" ||
+    url.pathname === "/tez/browse/home" ||
+    url.pathname === "/tez/browse/search"
+  )
     return nowResults(doc, url);
   const quick = pageShows(doc);
   const report = readStore("amazon-now", doc, url, embeddedAmazon, quick);

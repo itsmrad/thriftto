@@ -285,6 +285,18 @@ test("no connected store means no page loads", () => {
   assert.deepEqual(web.finished(), []);
 });
 
+test("only one Minutes address switch can renew a search deadline", () => {
+  const web = fakeWebViews(["flipkart-minutes"]);
+  const url = web.loads[0]?.url;
+  assert.ok(url);
+  for (let i = 0; i < 2; i++)
+    web.fire("flipkart-minutes", { type: "loading", switched: true, url });
+  assert.equal(web.timers.length, 2);
+  assert.equal(web.timers[0]?.cleared, true);
+  web.timers[1]?.fn();
+  assert.equal(web.updates[0]?.[1].status, "timed_out");
+});
+
 test("all seven run in parallel with a 15 second timeout except Instamart at 20", () => {
   const web = fakeWebViews(PROVIDERS);
   assert.equal(MAX_PARALLEL, 7);

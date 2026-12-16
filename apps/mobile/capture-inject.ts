@@ -1,7 +1,12 @@
 import type { PageRead } from "@thriftto/capture";
 import { interruption, minutesListing } from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
-import { NOW_HOME, searchDestinations } from "./bridge";
+import {
+  NOW_HOME,
+  NOW_SEARCH,
+  nowDestinations,
+  searchDestinations,
+} from "./bridge";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
 import { readerFor } from "./store-parser";
@@ -18,11 +23,15 @@ const wait = typeof settle === "number" && settle > 0 ? settle : 0;
 const started = Date.now();
 const href = location.href;
 const initialDocument = document;
-const destinations = searchDestinations(href);
-const nowStore = href === NOW_HOME;
+const nowUrls =
+  typeof view.__thrifttoQuery === "string"
+    ? nowDestinations(view.__thrifttoQuery)
+    : [];
+const nowStore = nowUrls.includes(href);
+const destinations = nowStore ? nowUrls : searchDestinations(href);
 const minutes =
   /^https:\/\/www\.flipkart\.com\/(?:search|hyperlocal\/pr)\/?\?/.test(href);
-const submit =
+let submit =
   nowStore && typeof view.__thrifttoQuery === "string" && wait
     ? nowSearch(view.__thrifttoQuery)
     : undefined;
@@ -61,8 +70,17 @@ function hold(cards: typeof steady & object) {
 
 function poll() {
   if (!current()) return observer?.disconnect();
-  const url = new URL(href);
+  const url = new URL(location.href);
   if (nowStore) {
+    if (
+      href === NOW_HOME &&
+      location.href === NOW_SEARCH &&
+      typeof view.__thrifttoQuery === "string" &&
+      !enteredSearch
+    ) {
+      enteredSearch = true;
+      submit = nowSearch(view.__thrifttoQuery);
+    }
     const elapsed = Date.now() - started;
     const gate = interruption() ?? (needsNowLocation() ? "location" : "ok");
     if (gate !== "ok" || !submit || (!steady && elapsed >= wait)) {
@@ -79,7 +97,10 @@ function poll() {
       );
       return;
     }
-    if (elapsed < 1000 || !submit()) {
+    if (
+      elapsed < 1000 ||
+      (!url.searchParams.has("searchKeyword") && !submit())
+    ) {
       setTimeout(poll, 250);
       return;
     }
@@ -152,4 +173,5 @@ function poll() {
   hold(steady);
 }
 
+let enteredSearch = false;
 if (submit || capturePath(href)) poll();

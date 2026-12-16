@@ -306,7 +306,8 @@ export function Locations({
     >
       <Text style={s.secondary}>
         Saved on this phone. Stores search for your area, never your flat
-        number. Area lookup and current location use your device’s geocoder.
+        number. Sync uses your device or Photon to look up your locality and PIN
+        and shares the resulting point with stores.
       </Text>
       {(
         [

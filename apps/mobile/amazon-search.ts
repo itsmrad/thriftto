@@ -54,7 +54,14 @@ export function nowSearch(query: string) {
       /\p{Cc}/u.test(query)
     )
       return false;
-    if (field.readOnly) {
+    if (
+      field.readOnly ||
+      (!opened &&
+        location.pathname === "/tez/browse/home" &&
+        field.matches('[data-testid="search-input"]') &&
+        !field.closest("form") &&
+        !field.parentElement?.querySelector("button"))
+    ) {
       if (!opened) {
         opened = true;
         field.click();
@@ -78,7 +85,15 @@ export function nowSearch(query: string) {
       )
         return false;
       setter.call(field, query);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(
+        typeof InputEvent === "function"
+          ? new InputEvent("input", {
+              bubbles: true,
+              data: query,
+              inputType: "insertText",
+            })
+          : new Event("input", { bubbles: true }),
+      );
       return false;
     }
     if (field.value !== query) return false;
@@ -91,6 +106,39 @@ export function nowSearch(query: string) {
         'button[aria-label="Search" i],[role="button"][aria-label="Search" i],button[data-testid="search-submit"], [role="button"][data-testid="search-submit"]',
       ),
     ].filter(visible);
+    if (
+      !buttons.length &&
+      location.pathname === "/tez/browse/search" &&
+      field.matches('[data-testid="search-input"][role=searchbox]') &&
+      field.form &&
+      field.form.querySelectorAll("input").length === 1 &&
+      !field.form.hasAttribute("action")
+    ) {
+      submitted = true;
+      field.form.requestSubmit();
+      return false;
+    }
+    if (
+      !buttons.length &&
+      field.closest("[role=search]") &&
+      field.matches('[data-testid="search-input"][role=searchbox]') &&
+      !field.closest("form") &&
+      typeof KeyboardEvent === "function"
+    ) {
+      submitted = true;
+      for (const type of ["keydown", "keypress", "keyup"])
+        field.dispatchEvent(
+          new KeyboardEvent(type, {
+            key: "Enter",
+            code: "Enter",
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      return false;
+    }
     if (buttons.length !== 1 || !buttons[0]) return false;
     submitted = true;
     buttons[0].click();

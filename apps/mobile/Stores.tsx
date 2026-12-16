@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
+import * as Location from "expo-location";
 import {
   type ComponentType,
   createElement,
@@ -25,6 +26,7 @@ import { WebView } from "react-native-webview";
 import {
   bridge,
   canInspect,
+  minutesAddressSwitch,
   minutesLocationGate,
   openStoreControl,
   signInRedirect,
@@ -39,9 +41,8 @@ import {
   locationScript,
 } from "./capture.bundle";
 import { openCartDrawer } from "./cart";
-import type { Area } from "./location";
+import type { Area, Coordinates } from "./location";
 import { logLocationTrace } from "./location-trace";
-
 import {
   ADDRESS_PAGES,
   ATTENTION_TEXT,
@@ -59,6 +60,7 @@ import {
   setupPage,
   startSearch,
 } from "./search";
+import { storePoint, storePositionScript } from "./store-point";
 import { radius, space, type } from "./tokens";
 
 import {
@@ -82,6 +84,9 @@ type WebProps = {
   originWhitelist?: string[];
   sharedCookiesEnabled?: boolean;
   injectedJavaScript?: string;
+  injectedJavaScriptBeforeContentLoaded?: string;
+  injectedJavaScriptBeforeContentLoadedForMainFrameOnly?: boolean;
+  geolocationEnabled?: boolean;
   setSupportMultipleWindows?: boolean;
   javaScriptCanOpenWindowsAutomatically?: boolean;
   webviewDebuggingEnabled?: boolean;
@@ -261,6 +266,18 @@ export function StorePage({
     pin &&
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
+  const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
+  const lookup = sync && displayArea;
+  useEffect(() => {
+    if (!lookup) return;
+    let active = true;
+    void storePoint(lookup, Location).then((position) => {
+      if (active) setPoint(position ?? null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [lookup]);
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
   function fallback(state: Connection) {
@@ -272,7 +289,7 @@ export function StorePage({
   const onTimeout = useEffectEvent(fallback);
   useEffect(() => {
     if (!background) return;
-    const timer = setTimeout(() => onTimeout("retry"), 30000);
+    const timer = setTimeout(() => onTimeout("retry"), 42000);
     return () => clearTimeout(timer);
   }, [background]);
   function syncLocation(check: boolean) {
@@ -284,6 +301,7 @@ export function StorePage({
       pin,
       url: page.uri,
       token: channel.current,
+      ...(point && { hasPoint: true }),
       check,
     };
     setSyncing(true);
@@ -307,19 +325,31 @@ export function StorePage({
   }, [syncing, name, page.provider]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [retry, setRetry] = useState(false);
-  function finish(pinNotShown = false) {
+  function finish(pinNotShown = false, retrying = false) {
     if (verification.current || !loaded || settled.current) return;
     if (chooseAddress) return done();
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
     setDiagnostic(undefined);
     setNotice("Checking for prices…");
+    let retrySearch = false;
     verification.current = startSearch({
       query: "milk",
       ...(pin && { pin }),
       connected: [page.provider],
       mount: setJobs,
       update: (provider, outcome) => {
+        if (
+          background &&
+          !retrying &&
+          provider === "blinkit" &&
+          (outcome.status === "no_results" ||
+            outcome.status === "timed_out" ||
+            (outcome.status === "attention" && outcome.reason === "error"))
+        ) {
+          retrySearch = true;
+          return;
+        }
         const state = connectionState(outcome);
         if (state !== "connected") {
           if (background) settled.current = true;
@@ -336,6 +366,7 @@ export function StorePage({
       done: (items) => {
         verification.current = undefined;
         if (settled.current) return;
+        if (retrySearch) return finish(pinNotShown, true);
         if (
           items.some(
             (item) =>
@@ -359,6 +390,15 @@ export function StorePage({
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
+          ...(sync &&
+            point && {
+              injectedJavaScriptBeforeContentLoaded: storePositionScript(
+                page.uri,
+                point,
+              ),
+              injectedJavaScriptBeforeContentLoadedForMainFrameOnly: false,
+              geolocationEnabled: false,
+            }),
           onLoadStart: () => {
             setLoaded(false);
             channel.current = "";
@@ -479,6 +519,7 @@ export function StorePage({
       </View>
     </>
   );
+  if (lookup && point === undefined) return null;
   if (background)
     return (
       <View
@@ -594,6 +635,43 @@ type Report = (id: string, event: JobEvent) => void;
 const searchScript = (provider: Provider) =>
   `window.__thrifttoSettle=${settleMs(provider)};${captureScript}`;
 function HiddenPage({ job, report }: { job: Job; report: Report }) {
+  const [switching, setSwitching] = useState<string>();
+  const [returned, setReturned] = useState(false);
+  if (switching)
+    return createElement(Web, {
+      ...shared,
+      source: { uri: switching },
+      style: StyleSheet.absoluteFill,
+      onShouldStartLoadWithRequest: (request) =>
+        request.isTopFrame !== false &&
+        (request.url === switching ||
+          request.url === job.url ||
+          request.url === ADDRESS_PAGES["flipkart-minutes"]),
+      onLoad: () => {
+        report(job.id, { type: "loading", url: job.url, switched: true });
+        setReturned(true);
+        setSwitching(undefined);
+      },
+      onError: () =>
+        report(job.id, { type: "error", url: job.url, reason: "location" }),
+    });
+  return (
+    <JobPage
+      job={job}
+      report={report}
+      switchAddress={returned ? undefined : setSwitching}
+    />
+  );
+}
+function JobPage({
+  job,
+  report,
+  switchAddress,
+}: {
+  job: Job;
+  report: Report;
+  switchAddress: ((url: string) => void) | undefined;
+}) {
   const web = useRef<WebView>(null);
   const [diagnostic] = useState(() =>
     typeof __DEV__ !== "undefined" && __DEV__ && job.kind === "cart"
@@ -624,6 +702,20 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
   const started = useRef<string | undefined>(undefined);
   const injectedCart = useRef(false);
   function reject(url?: string) {
+    if (
+      job.kind === "search" &&
+      job.provider === "flipkart-minutes" &&
+      url &&
+      minutesAddressSwitch(url, job.url)
+    ) {
+      channel.invalidate();
+      if (switchAddress) return switchAddress(url);
+      return report(job.id, {
+        type: "error",
+        reason: "location",
+        url: job.url,
+      });
+    }
     diagnostic?.finish("uncertain", "navigation");
     channel.invalidate();
     const location =
@@ -665,7 +757,13 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
       if (
         !channel.allows(nativeEvent.url) ||
         (started.current &&
-          (started.current !== job.url || nativeEvent.url === job.url))
+          (started.current !== job.url || nativeEvent.url === job.url) &&
+          !(
+            job.kind === "search" &&
+            job.provider === "amazon-now" &&
+            nativeEvent.url !== started.current &&
+            nativeEvent.url !== job.url
+          ))
       )
         return reject(nativeEvent.url);
       started.current = nativeEvent.url;
@@ -680,7 +778,11 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
       if (
         channel.allows(request.url) &&
         (!started.current ||
-          (started.current === job.url && request.url !== job.url))
+          (started.current === job.url && request.url !== job.url) ||
+          (job.kind === "search" &&
+            job.provider === "amazon-now" &&
+            request.url !== started.current &&
+            request.url !== job.url))
       )
         return true;
       reject(request.url);
