@@ -8,11 +8,16 @@ export function visibleDecision(
   signIn?: Provider,
 ) {
   const decision = navigationDecision(href, true);
-  if (signIn === "instamart" && top !== false && decision === "external") {
+  if (signIn === "instamart") {
+    if (top === false || decision === "block") return "block";
     const url = new URL(href);
     if (
-      (url.origin === "https://www.swiggy.com" ||
-        url.origin === "https://swiggy.com") &&
+      url.protocol !== "https:" ||
+      url.port ||
+      !/^(?:www\.)?swiggy\.(?:com|in)$/.test(url.hostname)
+    )
+      return "external";
+    if (
       /^\/(?:login|sign-?in|auth|account|my-account|profile)(?:\/|$)/i.test(
         url.pathname,
       )
@@ -20,6 +25,19 @@ export function visibleDecision(
       return "load";
   }
   return top === false && decision === "external" ? "block" : decision;
+}
+
+export function signInRedirect(start: string, target: string) {
+  const url = URL.parse(target);
+  return (
+    !!url &&
+    url.origin === URL.parse(start)?.origin &&
+    !url.username &&
+    !url.password &&
+    /^\/(?:login|signin|sign-in|ap\/signin|account\/login)\/?$/i.test(
+      url.pathname,
+    )
+  );
 }
 
 export function searchDestinations(href: string) {

@@ -5,6 +5,7 @@ import {
   createElement,
   type Ref,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -25,6 +26,7 @@ import {
   bridge,
   canInspect,
   minutesLocationGate,
+  signInRedirect,
   visibleDecision,
 } from "./bridge";
 import { PROVIDERS, type Provider, STORES } from "./capture";
@@ -34,9 +36,12 @@ import {
   ADDRESS_PAGES,
   ATTENTION_TEXT,
   CONNECTED_KEY,
+  type Connection,
+  type Connections,
+  connectionState,
   type Job,
   type JobEvent,
-  parseConnected,
+  restoreConnections,
   SETTLE_MS,
   STATUS_TEXT,
   type StoreResult,
@@ -90,24 +95,46 @@ const shared = {
 };
 
 export function useConnected() {
-  const [connected, setConnected] = useState<Provider[]>([]);
+  const [states, setStates] = useState<Connections>();
   useEffect(() => {
-    void AsyncStorage.getItem(CONNECTED_KEY)
-      .then((raw) => setConnected(parseConnected(raw)))
-      .catch(() => setConnected([]));
+    void AsyncStorage.multiGet([
+      CONNECTED_KEY,
+      "thriftto.verifiedStores",
+      "thriftto.connectedStores",
+    ])
+      .then(([current, verified, legacy]) => {
+        const saved = restoreConnections(
+          current?.[1] ?? null,
+          verified?.[1] ?? null,
+          legacy?.[1] ?? null,
+        );
+        setStates((previous) => ({ ...saved, ...previous }));
+      })
+      .catch(() => undefined);
   }, []);
-  function save(next: Provider[]) {
-    const list = PROVIDERS.filter((provider) => next.includes(provider));
-    setConnected(list);
-    void AsyncStorage.setItem(CONNECTED_KEY, JSON.stringify(list)).catch(
-      () => undefined,
+  useEffect(() => {
+    if (states)
+      void AsyncStorage.setItem(CONNECTED_KEY, JSON.stringify(states)).catch(
+        () => undefined,
+      );
+  }, [states]);
+  const connected = useMemo(
+    () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
+    [states],
+  );
+  function record(provider: Provider, state: Connection) {
+    setStates((previous) =>
+      previous?.[provider] === state
+        ? previous
+        : { ...previous, [provider]: state },
     );
   }
   return {
     connected,
-    connect: (provider: Provider) => save([...connected, provider]),
-    disconnect: (provider: Provider) =>
-      save(connected.filter((entry) => entry !== provider)),
+    states: states ?? {},
+    record,
+    connect: (provider: Provider) => record(provider, "connected"),
+    disconnect: (provider: Provider) => record(provider, "login"),
   };
 }
 
@@ -118,17 +145,18 @@ export type Visible = {
   mode: "connect" | "address" | "fix" | "buy" | "checkout";
 };
 
-function addressHint(
-  provider: Provider,
-  result: StoreResult | "loading" | undefined,
-) {
-  if (
-    ADDRESS_PAGES[provider] &&
-    typeof result === "object" &&
-    result.status === "attention" &&
-    result.reason === "location"
-  )
-    return `Set your delivery address on ${STORES[provider].name}`;
+function connectionLabel(provider: Provider, state: Connection) {
+  const name = STORES[provider].name;
+  switch (state) {
+    case "address":
+      return `Set your delivery address on ${name}`;
+    case "login":
+      return `Sign in to ${name}`;
+    case "retry":
+      return "Retry";
+    case "connected":
+      return "Connected";
+  }
 }
 
 export function StorePage({
@@ -142,11 +170,12 @@ export function StorePage({
   page: Visible;
   reconcile: (() => void) | undefined;
   done: () => void;
-  unverified: () => void;
+  unverified: (state: Connection, outcome: StoreResult) => void;
   close: () => void;
   reduced: boolean;
 }) {
   const [uri, setUri] = useState(page.uri);
+  const [diagnostic, setDiagnostic] = useState<string>();
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [notice, setNotice] = useState("");
@@ -158,29 +187,33 @@ export function StorePage({
   const signIn =
     page.mode === "connect" || page.mode === "fix" ? page.provider : undefined;
   const chooseAddress = signIn && ADDRESS_PAGES[signIn];
-  const retry = signIn && !chooseAddress && !!notice && !verification.current;
+  const [retry, setRetry] = useState(false);
   function finish() {
     if (verification.current || !loaded) return;
     if (chooseAddress) return done();
+    setRetry(false);
+    setDiagnostic(undefined);
     setNotice("Checking for prices…");
     verification.current = startSearch({
       query: "milk",
       connected: [page.provider],
       mount: setJobs,
       update: (provider, outcome) => {
-        if (outcome.status !== "found") {
-          if (signIn) unverified();
+        const state = connectionState(outcome);
+        if (state !== "connected") {
+          unverified(state, outcome);
+          setDiagnostic(state === "retry" ? outcome.diagnostic : undefined);
+          setRetry(state === "retry" || state === "login");
           setNotice(
-            addressHint(provider, outcome) ??
-              (signIn
-                ? `Not signed in - finish sign-in on ${name}.`
-                : "Couldn’t verify prices. Check the store and try again."),
+            state === "retry"
+              ? "Couldn’t verify prices. Check the store and retry."
+              : connectionLabel(provider, state),
           );
         }
       },
       done: (items) => {
         verification.current = undefined;
-        if (items.length) done();
+        if (items.some((item) => Number(item.priceInr) > 0)) done();
       },
     });
   }
@@ -237,11 +270,13 @@ export function StorePage({
               {notice}
             </Text>
           )}
+          {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>
         <HiddenPages jobs={jobs} report={verification.current?.event} />
         <View style={s.grow}>
           {createElement(Web, {
             ...shared,
+            setSupportMultipleWindows: signIn === "instamart",
             source: { uri },
             onLoadStart: () => setLoaded(false),
             onLoad: () => setLoaded(true),
@@ -314,7 +349,11 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
         (url !== job.url && url === ADDRESS_PAGES[job.provider]));
     report(job.id, {
       type: "error",
-      reason: location ? "location" : "navigation",
+      reason: location
+        ? "location"
+        : job.kind === "search" && url && signInRedirect(job.url, url)
+          ? "login"
+          : "navigation",
       url: job.url,
     });
   }
@@ -419,6 +458,7 @@ export function HiddenPages({
 
 export function ConnectStores({
   connected,
+  states,
   results,
   open,
   disconnect,
@@ -428,6 +468,7 @@ export function ConnectStores({
   reduced,
 }: {
   connected: readonly Provider[];
+  states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   open: (page: Visible) => void;
   disconnect: (provider: Provider) => void;
@@ -459,17 +500,13 @@ export function ConnectStores({
             : undefined;
         const name = STORES[provider].name;
         const diagnostic =
-          typeof result === "object" && (attention || debug)
+          typeof result === "object" &&
+          (attention || debug || states[provider] === "retry")
             ? result.diagnostic
             : undefined;
-        const address = addressHint(provider, result);
-        const state =
-          address ??
-          (attention
-            ? STATUS_TEXT.attention
-            : on
-              ? "Connected"
-              : "Not connected");
+        const access = states[provider] ?? "login";
+        const address = access === "address";
+        const state = connectionLabel(provider, access);
         return (
           <View key={provider} style={s.row}>
             <Button
@@ -479,10 +516,14 @@ export function ConnectStores({
                   provider,
                   uri: address
                     ? (ADDRESS_PAGES[provider] ?? STORES[provider].start)
-                    : attention
+                    : attention && access === "retry"
                       ? attention.url
                       : STORES[provider].start,
-                  mode: address ? "address" : attention ? "fix" : "connect",
+                  mode: address
+                    ? "address"
+                    : access === "retry"
+                      ? "fix"
+                      : "connect",
                 })
               }
               style={s.rowMain}
@@ -523,19 +564,9 @@ export function ConnectStores({
   );
 }
 
-function chipState(
-  connected: boolean,
-  result: StoreResult | "loading" | undefined,
-) {
-  if (!connected) return "Not connected";
-  if (!result) return "Search again";
-  if (result === "loading") return STATUS_TEXT.loading;
-  if (result.status === "found") return `${result.items.length} found`;
-  return result.status === "no_results" ? "No matches" : STATUS_TEXT.attention;
-}
-
 export function Results({
   connected,
+  states,
   results,
   fix,
   hasProducts,
@@ -543,6 +574,7 @@ export function Results({
 }: {
   reduced: boolean;
   connected: readonly Provider[];
+  states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
   hasProducts: boolean;
@@ -554,10 +586,13 @@ export function Results({
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
-  const issues = connected.flatMap((provider) => {
+  const issues = providers.flatMap((provider) => {
     const result = results[provider];
     if (typeof result !== "object" || !("url" in result)) return [];
-    const address = addressHint(provider, result);
+    const address =
+      connectionState(result) === "address"
+        ? connectionLabel(provider, "address")
+        : undefined;
     return [
       {
         provider,
@@ -584,9 +619,17 @@ export function Results({
         {providers.map((provider) => {
           const name = STORES[provider].name;
           const on = connected.includes(provider);
-          const result = on ? results[provider] : undefined;
+          const result = results[provider];
           const issue = issues.find((entry) => entry.provider === provider);
-          const state = issue?.address ?? chipState(on, result);
+          const access = states[provider] ?? (on ? "connected" : "login");
+          const state =
+            result === "loading"
+              ? STATUS_TEXT.loading
+              : on && result?.status === "found"
+                ? `${result.items.length} found`
+                : on && result?.status === "no_results"
+                  ? "No matches"
+                  : connectionLabel(provider, access);
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -607,16 +650,23 @@ export function Results({
               {issue && <Icon name="arrow" size={16} color={c.warning} />}
             </>
           );
-          return issue ? (
+          return issue || !on ? (
             <Button
               key={provider}
               accessibilityLabel={
-                issue.address ??
-                `${name}: ${state}. ${issue.hint}. Open ${name} to fix`
+                issue?.address ?? (access === "retry" ? `Retry ${name}` : state)
               }
               style={[s.chip, s.issue]}
               onPress={() =>
-                fix(provider, issue.url, issue.address ? "address" : "fix")
+                fix(
+                  provider,
+                  issue?.url ??
+                    (access === "address"
+                      ? ADDRESS_PAGES[provider]
+                      : undefined) ??
+                    STORES[provider].start,
+                  issue?.address || access === "address" ? "address" : "fix",
+                )
               }
             >
               {content}

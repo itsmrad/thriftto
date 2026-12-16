@@ -124,7 +124,7 @@ function renderScreen(
       useProducts: (items: ReviewItem[]) => ({ products: items }),
     },
     "./Stores": {
-      useConnected: () => ({ connected: stores }),
+      useConnected: () => ({ connected: stores, states: {}, record: () => {} }),
       HiddenPages: "jobs",
       Results: "results",
     },
@@ -133,6 +133,7 @@ function renderScreen(
     ...overrides,
   };
   runInNewContext(code, {
+    URL,
     module,
     exports: module.exports,
     require: (id: string) =>
@@ -170,6 +171,9 @@ test("an address-gated chip opens the store chooser directly", () => {
     "Stores",
     {
       connected,
+      states: Object.fromEntries(
+        connected.map((provider) => [provider, "address"]),
+      ),
       results: Object.fromEntries(
         connected.map((provider) => [
           provider,
@@ -203,9 +207,58 @@ test("an address-gated chip opens the store chooser directly", () => {
   act(() => renderer.unmount());
 });
 
+test("Instamart opens first-party sign-in popups in the visible sheet only", () => {
+  const start = "https://www.swiggy.com/instamart";
+  const confirmExternal = test.mock.fn();
+  const modal = renderScreen(
+    "Stores",
+    { page: { provider: "instamart", uri: start, mode: "connect" } },
+    {
+      "./ui": {
+        palette: {},
+        design: {},
+        Button: "button",
+        Icon: "icon",
+        Bar: "bar",
+        confirmExternal,
+      },
+    },
+  );
+  const web = () => modal.find("web").props;
+  assert.equal(web().setSupportMultipleWindows, true);
+  for (const host of [
+    "swiggy.in",
+    "www.swiggy.in",
+    "swiggy.com",
+    "www.swiggy.com",
+  ]) {
+    const url = `https://${host}/auth/login`;
+    assert.equal(
+      web().onShouldStartLoadWithRequest({ url, isTopFrame: false }),
+      false,
+    );
+    act(() => web().onOpenWindow({ nativeEvent: { targetUrl: url } }));
+    assert.equal(web().source.uri, url);
+  }
+  assert.equal(confirmExternal.mock.callCount(), 0);
+  const last = web().source.uri;
+  act(() =>
+    web().onOpenWindow({ nativeEvent: { targetUrl: "https://example.org/" } }),
+  );
+  assert.equal(confirmExternal.mock.callCount(), 1);
+  assert.equal(web().source.uri, last);
+  act(() => modal.renderer.unmount());
+});
+
 test("Done verifies only the selected store, rejects unpriced pages and offers an explicit retry", () => {
   const { STORES } = require("../capture.ts");
-  for (const provider of ["instamart", "bigbasket"] as const) {
+  for (const provider of [
+    "instamart",
+    "bigbasket",
+    "zepto",
+    "blinkit",
+    "jiomart",
+  ] as const) {
     const { name, start } = STORES[provider];
     const done = test.mock.fn();
     const unverified = test.mock.fn();
@@ -261,7 +314,14 @@ test("Done verifies only the selected store, rejects unpriced pages and offers a
         provider,
         provider === "instamart"
           ? { status: "attention", reason: "login", url: start }
-          : { status: "no_results" },
+          : provider === "zepto"
+            ? {
+                status: "timed_out",
+                url: start,
+                diagnostic:
+                  "www.zepto.com/search · timeout · 15000 ms · 0 cards · no response",
+              }
+            : { status: "no_results" },
       );
       first.done([]);
     });
@@ -269,9 +329,19 @@ test("Done verifies only the selected store, rejects unpriced pages and offers a
     assert.equal(done.mock.callCount(), 0);
     assert.ok(
       modal.renderer.root.findByProps({
-        children: `Not signed in - finish sign-in on ${name}.`,
+        children:
+          provider === "instamart"
+            ? `Sign in to ${name}`
+            : "Couldn’t verify prices. Check the store and retry.",
       }),
     );
+    if (provider === "zepto")
+      assert.ok(
+        modal.renderer.root.findByProps({
+          children:
+            "www.zepto.com/search · timeout · 15000 ms · 0 cards · no response",
+        }),
+      );
     modal.press(`Retry ${name} sign-in check`);
     assert.equal(attempts.length, 2);
     act(() => attempts[1]?.done([{ ...offer, provider }]));
@@ -285,14 +355,16 @@ test("address setup is visible and script-free, then verifies just that store be
     const { ADDRESS_PAGES } = require("../search.ts");
     const { STORES } = require("../capture.ts");
     const connect = test.mock.fn();
+    const record = test.mock.fn();
     const app = renderScreen(
       "App",
       {},
       {
         "./Stores": {
-          useConnected: () => ({ connected: stores, connect }),
+          useConnected: () => ({ connected: stores, connect, record }),
           HiddenPages: "jobs",
           ConnectStores: "stores",
+          Results: "results",
           StorePage: "page",
         },
       },
@@ -333,6 +405,7 @@ test("address setup is visible and script-free, then verifies just that store be
       });
       search.done([]);
     });
+    assert.equal(record.mock.calls[0]?.arguments[1], "address");
     assert.equal(connect.mock.callCount(), 0);
     modal.press(`Done with ${STORES[provider].name}`);
     act(() => search.done([{ ...offer, provider }]));
@@ -429,6 +502,7 @@ test("dismissing a new query and opening the cart never leave unrelated results 
     {},
     {
       "./search": {
+        ...require("../search.ts"),
         startSearch: (options: typeof search) => {
           search = options;
           return {

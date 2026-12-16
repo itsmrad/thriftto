@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import {
+  connectionState,
   deliver,
   groupByPack,
   type Job,
   type JobEvent,
   MAX_PARALLEL,
   parseConnected,
+  restoreConnections,
   SEARCH_PAGES,
   type StoreResult,
   searchNavigation,
@@ -16,6 +18,57 @@ import {
 } from "../search.ts";
 
 const now = new Date("2026-12-15T10:00:00.000Z");
+
+test("verification distinguishes delivery gates from login, prices and retry on every store", () => {
+  for (const provider of PROVIDERS) {
+    const url = searchUrl(provider, "milk");
+    const attention = (
+      reason: "login" | "location" | "error" | "captcha" | "blocked",
+    ) => ({ status: "attention", reason, url }) as const;
+    assert.equal(
+      connectionState({
+        status: "found",
+        items: [{ provider, priceInr: "42" } as ReviewItem],
+      }),
+      "connected",
+    );
+    assert.equal(connectionState(attention("location")), "address");
+    assert.equal(connectionState(attention("login")), "login");
+    const failures: StoreResult[] = [
+      attention("error"),
+      attention("captcha"),
+      attention("blocked"),
+      { status: "timed_out", url } as const,
+      { status: "no_results" } as const,
+      { status: "found", items: [] },
+    ];
+    for (const failure of failures)
+      assert.equal(connectionState(failure), "retry");
+    const stored = JSON.stringify({
+      [provider]: "address",
+      other: "connected",
+    });
+    assert.deepEqual(restoreConnections(stored, null, null), {
+      [provider]: "address",
+    });
+    assert.deepEqual(
+      restoreConnections(null, JSON.stringify([provider]), null),
+      { [provider]: "connected" },
+    );
+    assert.deepEqual(
+      restoreConnections(null, null, JSON.stringify([provider])),
+      { [provider]: "retry" },
+    );
+    assert.deepEqual(
+      restoreConnections(
+        "{}",
+        JSON.stringify([provider]),
+        JSON.stringify([provider]),
+      ),
+      {},
+    );
+  }
+});
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 
 function candidate(overrides: Record<string, unknown> = {}) {

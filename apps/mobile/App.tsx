@@ -39,6 +39,7 @@ import {
 import { PinConfirmation, SwitchPin } from "./SwitchPin";
 import {
   ADDRESS_PAGES,
+  connectionState,
   type Job,
   PRODUCTION_PARALLEL,
   type StoreResult,
@@ -291,7 +292,7 @@ function Compare() {
   const [picker, setPicker] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [shop, setShop] = useState(false);
-  const { connected, connect, disconnect } = useConnected();
+  const { connected, states, record, connect, disconnect } = useConnected();
   const { cart, update: updateCart, ready } = useCart();
   const ask = useAssistant();
   const cartPin = cart[0]?.pin;
@@ -348,6 +349,8 @@ function Compare() {
       connected,
       mount: setJobs,
       update: (provider, outcome) => {
+        if (outcome.status !== "no_results")
+          record(provider, connectionState(outcome));
         setStoreResults((all) => ({ ...all, [provider]: outcome }));
         if (outcome.status === "found")
           setFound((items) => [...items, ...outcome.items]);
@@ -589,6 +592,7 @@ function Compare() {
             )}
             {showing && searched && (
               <Results
+                states={states}
                 reduced={reduced}
                 connected={connected}
                 results={storeResults}
@@ -708,6 +712,7 @@ function Compare() {
       <HiddenPages jobs={jobs} report={run.current?.event} />
       {storesOpen && (
         <ConnectStores
+          states={states}
           connected={connected}
           results={storeResults}
           open={(next) => {
@@ -791,7 +796,20 @@ function Compare() {
           key={`${page.provider}:${page.mode}:${page.uri}`}
           page={page}
           done={finishPage}
-          unverified={() => removeStore(page.provider)}
+          unverified={(state, outcome) => {
+            record(page.provider, state);
+            setStoreResults((all) =>
+              Object.keys(all).length
+                ? { ...all, [page.provider]: outcome }
+                : all,
+            );
+            setFound((items) =>
+              items.filter((item) => item.provider !== page.provider),
+            );
+            setBasketOffers((items) =>
+              items.filter((item) => item.provider !== page.provider),
+            );
+          }}
           close={() => {
             setPage(undefined);
             if (page.mode === "checkout") {
