@@ -15,6 +15,7 @@ import { HiddenPages } from "./Stores";
 import { PinConfirmation } from "./SwitchPin";
 import { type Job, PRODUCTION_PARALLEL, startSearch } from "./search";
 import { relevance } from "./shopping";
+import { radius, space, type } from "./tokens";
 import {
   Button,
   palette as c,
@@ -157,11 +158,11 @@ export function Assistant({
           setOpen(true);
         }}
       >
-        <Icon name="bag" size={19} color={c.mint} />
-        <Text style={s.link}>
-          {ask ? "Ask thriftto · Paste a list" : title}
+        <Icon name="bag" size={18} color={c.ivory} />
+        <Text style={s.entryText}>
+          {ask ? "Ask thriftto or paste a list" : "Paste a shopping list"}
         </Text>
-        <Icon name="arrow" size={18} color={c.mint} />
+        <Icon name="next" size={16} color={c.muted} />
       </Button>
       {open && (
         <Sheet
@@ -381,10 +382,15 @@ const s = StyleSheet.create({
     flexDirection: "row",
     gap: 10,
     alignItems: "center",
-    paddingHorizontal: 14,
-    backgroundColor: c.tinted,
-    borderRadius: design.chip,
+    minHeight: 44,
+    marginTop: space.m,
+    paddingHorizontal: space.m,
+    backgroundColor: c.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+    borderRadius: radius.m,
   },
+  entryText: { ...type.label, color: c.ivory, flex: 1 },
   card: {
     backgroundColor: c.surface,
     padding: 14,

@@ -90,7 +90,7 @@ test("store options show deltas and grey out missing, sold-out, stale and blocke
     [
       ["zepto", 0, undefined],
       ["blinkit", 400, undefined],
-      ["flipkart-minutes", undefined, "Price older than 30 min"],
+      ["flipkart-minutes", undefined, "Price outdated"],
       ["instamart", undefined, "Out of stock"],
       ["jiomart", undefined, "Not found for this pack"],
     ],
@@ -254,7 +254,7 @@ test("a grid card leads with the photo, lowest price, store and an ADD that open
     "₹25",
     "₹28",
     "Amul Taaza Toned Milk",
-    "Lowest on Zepto",
+    "Zepto",
     "₹5.00/100 ml",
     "ADD",
   ])
@@ -263,7 +263,9 @@ test("a grid card leads with the photo, lowest price, store and an ADD that open
     label(/^Amul Taaza/).props.accessibilityLabel,
     "Amul Taaza Toned Milk, 500 ml, ₹25, lowest on Zepto, 2 more stores, MRP ₹28, ₹5.00/100 ml",
   );
-  act(() => label("Add Amul Taaza Toned Milk, 500 ml").props.onPress());
+  act(() =>
+    label("Add Amul Taaza Toned Milk, 500 ml, 2 options").props.onPress(),
+  );
   assert.equal(open.mock.callCount(), 1);
   act(() => renderer.unmount());
 });
@@ -314,8 +316,8 @@ test("a card with only stale prices offers a re-check instead of a price", () =>
     step: () => {},
     refresh,
   });
-  assert.ok(texts().includes("—"));
-  assert.ok(texts().includes("Price older than 30 min"));
+  assert.ok(texts().includes("Price outdated"));
+  assert.ok(!texts().includes("—"));
   act(() => label("Check prices for Amul Taaza Toned Milk").props.onPress());
   assert.equal(refresh.mock.callCount(), 1);
   act(() => renderer.unmount());
