@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDERS } from "../capture.ts";
-import { livePrices, pricesEndpoint } from "../prices.ts";
+import { livePrices, pricesEndpoint, storeCoverage } from "../prices.ts";
 
 const endpoint = "http://100.117.152.35:8084/v2/prices";
 const observedAt = "2026-12-15T10:00:00.000Z";
@@ -68,6 +68,17 @@ test("live mode only turns on for a credential-free /v2/prices URL", () => {
       pricesEndpoint({ EXPO_PUBLIC_PRICES_ENDPOINT: raw }),
       undefined,
     );
+});
+
+test("connected store search progress overrides catalog gaps", () => {
+  const gap = { provider: "blinkit", status: "no_data" } as const;
+  const now = new Date(observedAt);
+  assert.equal(storeCoverage("loading", gap, [], now), "Searching…");
+  assert.equal(
+    storeCoverage({ status: "no_results" }, gap, [], now),
+    "No matches",
+  );
+  assert.equal(storeCoverage(undefined, gap, [], now), "No prices yet");
 });
 
 test("live search posts pin and query and returns groups with coverage", async (t) => {

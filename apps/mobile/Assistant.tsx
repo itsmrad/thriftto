@@ -14,6 +14,7 @@ import { price } from "./products";
 import { HiddenPages } from "./Stores";
 import { PinConfirmation } from "./SwitchPin";
 import { type Job, PRODUCTION_PARALLEL, startSearch } from "./search";
+import { relevance } from "./shopping";
 import { Button, palette as c, design, Icon, Sheet, useQuoteTime } from "./ui";
 import type { Ask } from "./useAssistant";
 
@@ -119,11 +120,12 @@ export function Assistant({
       mount: setJobs,
       update: () => {},
       done: (items) => {
+        const score = relevance(query);
         replace(index, {
           id: line.id,
           source: line.source,
           ...(line.intent ? { intent: line.intent } : {}),
-          items,
+          items: items.filter(score).sort((a, b) => score(b) - score(a)),
         });
         setBusy("");
       },
@@ -143,6 +145,7 @@ export function Assistant({
         accessibilityLabel={ask ? "Ask thriftto or paste a list" : title}
         onPress={() => {
           Keyboard.dismiss();
+          edit("");
           setOpen(true);
         }}
       >
@@ -171,7 +174,9 @@ export function Assistant({
             value={value}
             onChangeText={edit}
             accessibilityLabel="Shopping list"
-            placeholder={examples[0]}
+            autoComplete="off"
+            textContentType="none"
+            placeholder="Type or paste groceries"
             placeholderTextColor={c.placeholder}
             style={s.input}
             keyboardAppearance="dark"

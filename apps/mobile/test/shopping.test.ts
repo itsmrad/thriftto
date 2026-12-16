@@ -3,6 +3,7 @@ import test from "node:test";
 import { optimizeBasket } from "../basket/index.ts";
 import type { ReviewItem } from "../capture.ts";
 import { addToCart, MAX_QUANTITY, parseCart } from "../cart.ts";
+import { storeCoverage } from "../prices.ts";
 import {
   addError,
   addSelection,
@@ -31,6 +32,52 @@ const milk: ReviewItem = {
   needsSkuMapping: true,
   observedAt: "2026-12-15T10:00:00Z",
 };
+
+test("search prioritizes matching packs over cheaper sizes and excludes unrelated cards", () => {
+  const toned = { ...milk, label: "Amul Taaza Toned Milk" };
+  const products = productsByName(
+    [
+      {
+        ...milk,
+        label: "Let's Try Ragi Chocofill Cookies",
+        variant: "Cookies",
+        pack: "90 g",
+      },
+      { ...milk, label: "Amul Butter", variant: "Butter" },
+      { ...milk, label: "Sponsored · Amul Milk" },
+      { ...toned, pack: "200 ml", priceInr: "10" },
+      { ...milk, label: "Amul Gold Milk", pack: "1 l" },
+      { ...toned, pack: "0.5 l" },
+    ],
+    ["blinkit"],
+    "AMUL milk 500ml",
+  );
+  assert.equal(products.length, 2);
+  assert.deepEqual(
+    products[0]?.packs.map((group) => group.pack),
+    ["0.5 l", "200 ml"],
+  );
+  assert.equal(products[0]?.packs[0]?.items[0]?.label, toned.label);
+  assert.deepEqual(productsByName([milk], ["blinkit"], "milkshake 500 ml"), []);
+});
+
+test("live store counts override empty API coverage and age without another search", () => {
+  const observed = Date.parse(milk.observedAt);
+  const result = {
+    status: "found",
+    items: [milk, { ...milk, id: "second" }],
+  } as const;
+  const gap = { provider: milk.provider, status: "no_data" } as const;
+  const coverage = (age: number) =>
+    storeCoverage(
+      { ...result, items: [...result.items] },
+      gap,
+      [],
+      new Date(observed + age * 60000),
+    );
+  assert.equal(coverage(2), "2 found");
+  assert.equal(coverage(31), "Prices from 31 min ago");
+});
 
 test("picker compares matching variants and packs, keeps ties and excludes disconnected stores", () => {
   const products = productsByName(
