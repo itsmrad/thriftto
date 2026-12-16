@@ -16,6 +16,7 @@ import {
   FlatList,
   Keyboard,
   Linking,
+  Platform,
   StatusBar,
   StyleSheet,
   Text,
@@ -33,7 +34,7 @@ import type { TestAdd } from "./dev-e2e";
 import { brands, byBrand, type Sort, sortProducts, suggest } from "./grid";
 import { Home } from "./Home";
 import { selection } from "./list";
-import { detectPin, indianPin, pinArea } from "./location";
+import { type Area, detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
 import { ProductSheet } from "./Picker";
@@ -72,6 +73,7 @@ import {
   type Job,
   PRODUCTION_PARALLEL,
   type StoreResult,
+  setupPage,
   startSearch,
 } from "./search";
 import {
@@ -95,7 +97,6 @@ import {
 } from "./ui";
 import { useAssistant, useProducts } from "./useAssistant";
 
-type Area = { pin: string };
 const live = pricesEndpoint();
 
 const placeholders = ["milk", "atta", "eggs", "paneer", "rice", "bread", "oil"];
@@ -187,7 +188,7 @@ const device = {
   geocode: Location.reverseGeocodeAsync,
 };
 
-function Locations({
+export function Locations({
   area,
   select,
   close,
@@ -199,6 +200,9 @@ function Locations({
   reduced: boolean;
 }) {
   const [pin, setPin] = useState(area?.pin ?? "");
+  const [locality, setLocality] = useState(area?.locality ?? "");
+  const [label, setLabel] = useState(area?.label ?? "");
+  const [unit, setUnit] = useState(area?.unit ?? "");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -226,16 +230,62 @@ function Locations({
       stop();
       if ("error" in result) return setMessage(result.error);
       setPin(result.pin);
-      setMessage(
-        `Suggested PIN: ${result.pin}. Check it, then tap Use PIN to confirm.`,
-      );
+      setMessage(`Suggested PIN: ${result.pin}. Check it before syncing.`);
     });
+  }
+
+  async function searchArea() {
+    stop();
+    Keyboard.dismiss();
+    let active = true;
+    cancel.current = () => {
+      active = false;
+    };
+    setBusy(true);
+    setMessage("Looking up your area…");
+    try {
+      if (Platform.OS === "android" && !(await permit())) throw Error();
+      if (!active) return;
+      const points = await Location.geocodeAsync(`${locality.trim()}, India`);
+      if (!active) return;
+      if (points.length !== 1 || !points[0]) throw Error();
+      const addresses = await Location.reverseGeocodeAsync(points[0]);
+      if (!active) return;
+      const first = addresses[0];
+      if (
+        !first?.postalCode ||
+        !indianPin.test(first.postalCode) ||
+        !addresses.every(
+          (a) => a.isoCountryCode === "IN" && a.postalCode === first.postalCode,
+        )
+      )
+        throw Error();
+      stop();
+      setPin(first.postalCode);
+      setMessage(
+        `Suggested PIN: ${first.postalCode}. Check it before syncing.`,
+      );
+    } catch {
+      if (!active) return;
+      stop();
+      setMessage(
+        "Couldn’t find a single area. Include the city or enter a PIN manually.",
+      );
+    }
   }
 
   function confirmPin() {
     stop();
     const match = pinArea(pin);
-    if (typeof match !== "string") return select(match);
+    if (!/\p{L}/u.test(locality))
+      return setMessage("Enter an area or locality.");
+    if (typeof match !== "string")
+      return select({
+        ...match,
+        locality: locality.trim(),
+        ...(label.trim() && { label: label.trim() }),
+        ...(unit.trim() && { unit: unit.trim() }),
+      });
     setMessage(match);
     if (!indianPin.test(pin.trim())) input.current?.focus();
     else Keyboard.dismiss();
@@ -249,16 +299,48 @@ function Locations({
 
   return (
     <Sheet
-      title="Choose your PIN"
+      title="Default delivery location"
       closeLabel="Close PIN picker"
       close={dismiss}
       reduced={reduced}
     >
       <Text style={s.secondary}>
-        Your device’s geocoder may send your location to its provider. thriftto
-        doesn’t save your location. Set the same delivery location on each
-        store.
+        Saved on this phone. Stores search for your area, never your flat
+        number. Area lookup and current location use your device’s geocoder.
       </Text>
+      {(
+        [
+          ["Area or locality", locality, setLocality],
+          ["Label (optional, e.g. Home)", label, setLabel],
+          ["House or flat (display only)", unit, setUnit],
+        ] as const
+      ).map(([title, value, update]) => (
+        <View key={title} style={s.search}>
+          <TextInput
+            accessibilityLabel={title}
+            placeholder={title}
+            placeholderTextColor={c.placeholder}
+            autoComplete="off"
+            autoCorrect={false}
+            maxLength={80}
+            value={value}
+            onChangeText={(text) => {
+              stop();
+              update(text);
+            }}
+            style={s.input}
+          />
+          {update === setLocality && (
+            <Button
+              accessibilityLabel="Search area for PIN"
+              disabled={busy || locality.trim().length < 2}
+              onPress={searchArea}
+            >
+              <Text style={s.action}>Search</Text>
+            </Button>
+          )}
+        </View>
+      ))}
       <Button
         accessibilityLabel={busy ? "Cancel lookup" : "Use current location"}
         onPress={locate}
@@ -294,14 +376,14 @@ function Locations({
           selectionColor={c.mint}
           style={s.input}
         />
-        <Button
-          accessibilityLabel="Use PIN"
-          onPress={confirmPin}
-          style={s.usePin}
-        >
-          <Text style={s.pinLabel}>Use PIN</Text>
-        </Button>
       </View>
+      <Button
+        accessibilityLabel="Sync to stores"
+        onPress={confirmPin}
+        style={s.usePin}
+      >
+        <Text style={s.pinLabel}>Sync to stores</Text>
+      </Button>
       {message && (
         <Text
           accessibilityRole="alert"
@@ -317,7 +399,7 @@ function Locations({
 
 function Compare() {
   const [area, setArea] = useState<Area>();
-  const [switchTo, setSwitchTo] = useState<string>();
+  const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
   const [approval, setApproval] = useState<{ query: string; pin: string }>();
   const [draft, setDraft] = useState("");
@@ -334,6 +416,10 @@ function Compare() {
 
   const [page, setPage] = useState<Visible>();
   const [storesOpen, setStoresOpen] = useState(false);
+  const [lastStore, setLastStore] = useState<Provider>();
+  const [pendingStore, setPendingStore] = useState<Visible>();
+  const [queue, setQueue] = useState<Provider[]>([]);
+  const [synced, setSynced] = useState<Provider[]>([]);
   const [debug, setDebug] = useState(false);
   const [sku, setSku] = useState<string>();
   const [picker, setPicker] = useState(false);
@@ -349,14 +435,18 @@ function Compare() {
   const { recent, remember } = useRecentSearches();
   const recentItems = useRecentItems();
   const input = useRef<TextInputInstance>(null);
-  const { connected, states, record, connect, disconnect } = useConnected();
-  const { cart, update: updateCart, ready, savedPin, savePin } = useCart();
+  const { cart, update: updateCart, ready, savedArea, savePin } = useCart();
+  const { connected, states, record, connect, disconnect, firstRun, reset } =
+    useConnected(ready, savedArea);
+  useEffect(() => {
+    if (firstRun && ready) setStoresOpen(true);
+  }, [firstRun, ready]);
   const ask = useAssistant();
   const cartPin = cart[0]?.pin;
   useEffect(() => {
-    const pin = cartPin ?? savedPin;
-    if (pin) setArea({ pin });
-  }, [cartPin, savedPin]);
+    if (savedArea) setArea(savedArea);
+    else if (cartPin) setArea({ pin: cartPin });
+  }, [cartPin, savedArea]);
   const [cartOpen, setCartOpen] = useState(false);
   const [orders, setOrders] = useState<OrderSession>();
   const [handoff, setHandoff] = useState<Provider>();
@@ -527,7 +617,21 @@ function Compare() {
 
   function changeArea(next: Area) {
     cancel();
-    savePin(next.pin);
+    savePin(next)?.then((saved) => {
+      if (!saved)
+        Alert.alert(
+          "Couldn’t save location",
+          "Your change only applies until you close the app.",
+        );
+    });
+    if (next.locality || area?.locality) {
+      if (area?.pin !== next.pin || area?.locality !== next.locality) {
+        reset();
+        setSynced([]);
+      }
+      setLastStore(undefined);
+      setStoresOpen(true);
+    }
     setArea(next);
     setBasketOffers([]);
     setFound([]);
@@ -536,20 +640,36 @@ function Compare() {
 
     setOrders(undefined);
   }
+  function syncStores(first?: Visible) {
+    const providers = PROVIDERS.filter(
+      (provider) => provider !== first?.provider,
+    );
+    const current = first?.provider ?? providers.shift();
+    if (!current) return;
+    setQueue(providers);
+    setLastStore(current);
+    setPage(first ?? setupPage(current));
+  }
   function selectArea(next: Area) {
     setPicker(false);
     setPendingQuery(undefined);
     if (cart.length && cartPin !== next.pin) {
       cancel();
-      setSwitchTo(next.pin);
+      setSwitchTo(next);
       return;
     }
-    if (next.pin !== area?.pin) changeArea(next);
+    if (next.locality || next.pin !== area?.pin) changeArea(next);
+    if (next.locality) {
+      syncStores(pendingStore);
+      setPendingStore(undefined);
+      return;
+    }
     if (pendingQuery) submit(pendingQuery, next);
   }
   function removeStore(provider: Provider) {
     if (!connected.includes(provider)) return;
     disconnect(provider);
+    setSynced((previous) => previous.filter((store) => store !== provider));
     setFound([]);
     setStoreResults({});
     setBasketOffers((previous) =>
@@ -706,7 +826,9 @@ function Compare() {
 
   function finishPage() {
     if (page?.mode === "connect" || page?.mode === "fix") {
-      const uri = ADDRESS_PAGES[page.provider];
+      const uri =
+        ADDRESS_PAGES[page.provider] ??
+        (area?.locality ? STORES[page.provider].start : undefined);
       if (uri) {
         setPage({ provider: page.provider, uri, mode: "address" });
         return;
@@ -719,7 +841,14 @@ function Compare() {
         return rest;
       });
     }
-    setPage(undefined);
+    advanceStore();
+  }
+  function advanceStore() {
+    if (queue[0]) {
+      setLastStore(queue[0]);
+      setPage(setupPage(queue[0]));
+      setQueue(queue.slice(1));
+    } else setPage(undefined);
   }
 
   return (
@@ -743,7 +872,7 @@ function Compare() {
             <Text style={s.city}>Deliver to</Text>
             <View style={s.pinRow}>
               <Text numberOfLines={1} style={s.pin}>
-                {area?.pin ?? "Set PIN"}
+                {area?.label || area?.locality || area?.pin || "Set PIN"}
               </Text>
               <Icon name="down" size={16} />
             </View>
@@ -827,7 +956,11 @@ function Compare() {
                 hasProducts={products.length > 0}
                 fix={(provider, uri, mode) => {
                   cancel();
-                  setPage({ provider, uri, mode });
+                  setPage(
+                    mode === "address"
+                      ? setupPage(provider, "address")
+                      : { provider, uri, mode },
+                  );
                 }}
               />
             )}
@@ -1040,14 +1173,23 @@ function Compare() {
           }}
         />
       )}
-      {storesOpen && (
+      {storesOpen && !page && !picker && !switchTo && !cartOpen && (
         <ConnectStores
+          synced={synced}
+          area={area}
+          editLocation={() => setPicker(true)}
+          after={lastStore}
           states={states}
           connected={connected}
           results={storeResults}
           open={(next) => {
             cancel();
-            setStoresOpen(false);
+            if (!area?.locality && !cartPin) {
+              setPendingStore(next);
+              setPicker(true);
+              return;
+            }
+            setLastStore(next.provider);
             setPage(next);
           }}
           disconnect={(provider) => {
@@ -1056,7 +1198,10 @@ function Compare() {
           }}
           debug={debug}
           setDebug={setDebug}
-          close={() => setStoresOpen(false)}
+          close={() => {
+            setLastStore(undefined);
+            setStoresOpen(false);
+          }}
           reduced={reduced}
         />
       )}
@@ -1092,6 +1237,16 @@ function Compare() {
       )}
       {page && (
         <StorePage
+          skip={queue.length ? advanceStore : undefined}
+          synced={() =>
+            setSynced((previous) =>
+              previous.includes(page.provider)
+                ? previous
+                : [...previous, page.provider],
+            )
+          }
+          pin={area?.pin}
+          locality={area?.locality}
           reconcile={
             page.mode === "checkout" &&
             cart.some(
@@ -1129,6 +1284,10 @@ function Compare() {
           page={page}
           done={finishPage}
           unverified={(state, outcome) => {
+            if (state === "address" || state === "login")
+              setSynced((previous) =>
+                previous.filter((store) => store !== page.provider),
+              );
             record(page.provider, state);
             setStoreResults((all) =>
               Object.keys(all).length
@@ -1143,6 +1302,7 @@ function Compare() {
             );
           }}
           close={() => {
+            setQueue([]);
             setPage(undefined);
             if (page.mode === "checkout") {
               setHandoff(page.provider);
@@ -1179,17 +1339,22 @@ function Compare() {
       )}
       {switchTo && (
         <SwitchPin
-          pin={switchTo}
+          pin={switchTo.pin}
           cart={cart}
           connected={connected}
-          close={() => setSwitchTo(undefined)}
+          close={() => {
+            setPendingStore(undefined);
+            setSwitchTo(undefined);
+          }}
           reduced={reduced}
           complete={(updated, offers) => {
-            changeArea({ pin: switchTo });
+            changeArea(switchTo);
+            if (switchTo.locality) syncStores(pendingStore);
+            setPendingStore(undefined);
             updateCart(() => updated);
             setBasketOffers(offers);
             setSwitchTo(undefined);
-            setCartOpen(true);
+            setCartOpen(!switchTo.locality);
           }}
         />
       )}
@@ -1198,6 +1363,7 @@ function Compare() {
           area={area}
           close={() => {
             setPendingQuery(undefined);
+            setPendingStore(undefined);
             setPicker(false);
           }}
           reduced={reduced}
@@ -1332,7 +1498,7 @@ const s = StyleSheet.create({
     backgroundColor: c.mint,
     borderRadius: design.action,
     paddingHorizontal: 14,
-    maxWidth: "50%",
+    minHeight: 52,
   },
   pinLabel: { ...design.buttonText, color: c.ink },
   cartText: { ...type.title, color: c.onGreen, ...numerals },

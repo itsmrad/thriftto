@@ -26,12 +26,19 @@ import {
   bridge,
   canInspect,
   minutesLocationGate,
+  openStoreControl,
   signInRedirect,
   visibleDecision,
 } from "./bridge";
 import { PROVIDERS, type Provider, STORES } from "./capture";
-import { captureScript, cartDebugScript, cartScript } from "./capture.bundle";
+import {
+  captureScript,
+  cartDebugScript,
+  cartScript,
+  locationScript,
+} from "./capture.bundle";
 import { openCartDrawer } from "./cart";
+import type { Area } from "./location";
 
 import {
   ADDRESS_PAGES,
@@ -40,14 +47,17 @@ import {
   type Connection,
   type Connections,
   connectionState,
+  initialConnection,
   type Job,
   type JobEvent,
   restoreConnections,
   STATUS_TEXT,
   type StoreResult,
   settleMs,
+  setupPage,
   startSearch,
 } from "./search";
+import { radius, space, type } from "./tokens";
 
 import {
   Bar,
@@ -99,30 +109,43 @@ const shared = {
   webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
 };
 
-export function useConnected() {
+export function useConnected(ready: boolean, area: Area | undefined) {
   const [states, setStates] = useState<Connections>();
+  const [firstRun, setFirstRun] = useState(false);
+  const scope = area?.locality
+    ? JSON.stringify([area.pin, area.locality])
+    : undefined;
   useEffect(() => {
+    if (!ready || states) return;
+    let active = true;
     void AsyncStorage.multiGet([
       CONNECTED_KEY,
       "thriftto.verifiedStores",
       "thriftto.connectedStores",
     ])
       .then(([current, verified, legacy]) => {
+        if (!active) return;
+        setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
         const saved = restoreConnections(
           current?.[1] ?? null,
           verified?.[1] ?? null,
           legacy?.[1] ?? null,
+          scope,
         );
         setStates((previous) => ({ ...saved, ...previous }));
       })
       .catch(() => undefined);
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [ready, scope, states]);
   useEffect(() => {
     if (states)
-      void AsyncStorage.setItem(CONNECTED_KEY, JSON.stringify(states)).catch(
-        () => undefined,
-      );
-  }, [states]);
+      void AsyncStorage.setItem(
+        CONNECTED_KEY,
+        JSON.stringify({ ...states, scope }),
+      ).catch(() => undefined);
+  }, [states, scope]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
@@ -136,10 +159,13 @@ export function useConnected() {
   }
   return {
     connected,
+    firstRun,
+    reset: () => setStates({}),
     states: states ?? {},
     record,
     connect: (provider: Provider) => record(provider, "connected"),
-    disconnect: (provider: Provider) => record(provider, "login"),
+    disconnect: (provider: Provider) =>
+      record(provider, initialConnection(provider)),
   };
 }
 
@@ -165,6 +191,10 @@ export function connectionLabel(provider: Provider, state: Connection) {
 }
 
 export function StorePage({
+  skip,
+  synced,
+  pin,
+  locality,
   reconcile,
   page,
   done,
@@ -172,6 +202,10 @@ export function StorePage({
   close,
   reduced,
 }: {
+  skip: (() => void) | undefined;
+  synced?: () => void;
+  pin?: string | undefined;
+  locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
   done: () => void;
@@ -192,17 +226,58 @@ export function StorePage({
   useEffect(() => () => verification.current?.cancel(), []);
   const name = STORES[page.provider].name;
   const signIn =
-    page.mode === "connect" || page.mode === "fix" ? page.provider : undefined;
-  const chooseAddress = signIn && ADDRESS_PAGES[signIn];
+    page.mode === "buy" || page.mode === "checkout" ? undefined : page.provider;
+  const chooseAddress =
+    signIn && page.mode !== "address" && (ADDRESS_PAGES[signIn] || locality);
+  const guest =
+    initialConnection(page.provider) === "address" && page.mode === "address";
+  const sync =
+    page.mode === "address" &&
+    locality &&
+    pin &&
+    page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
+  const channel = useRef("");
+  const [syncing, setSyncing] = useState(false);
+  const [manual, setManual] = useState(false);
+  function syncLocation(check: boolean) {
+    if (!sync || !storefront.current) return;
+    channel.current = randomUUID();
+    const target = {
+      provider: page.provider,
+      locality,
+      pin,
+      url: page.uri,
+      token: channel.current,
+      check,
+    };
+    setSyncing(true);
+    setManual(false);
+    setNotice(`Checking ${locality} on ${name}…`);
+    storefront.current.injectJavaScript(
+      `(()=>{if(window!==top||location.href!==${JSON.stringify(page.uri)})return;const target=${JSON.stringify(target)};${locationScript}\n})();true;`,
+    );
+  }
+  useEffect(() => {
+    if (!syncing) return;
+    const timer = setTimeout(() => {
+      channel.current = "";
+      setSyncing(false);
+      setNotice(`Finish location on ${name}`);
+    }, 12000);
+    return () => clearTimeout(timer);
+  }, [syncing, name]);
+  const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [retry, setRetry] = useState(false);
   function finish() {
     if (verification.current || !loaded) return;
     if (chooseAddress) return done();
+    if (sync) synced?.();
     setRetry(false);
     setDiagnostic(undefined);
     setNotice("Checking for prices…");
     verification.current = startSearch({
       query: "milk",
+      ...(pin && { pin }),
       connected: [page.provider],
       mount: setJobs,
       update: (provider, outcome) => {
@@ -220,7 +295,15 @@ export function StorePage({
       },
       done: (items) => {
         verification.current = undefined;
-        if (items.some((item) => Number(item.priceInr) > 0)) done();
+        if (
+          items.some(
+            (item) =>
+              item.provider === page.provider &&
+              (!pin || item.pin === pin) &&
+              Number(item.priceInr) > 0,
+          )
+        )
+          done();
       },
     });
   }
@@ -252,8 +335,8 @@ export function StorePage({
               accessibilityLabel={
                 retry ? `Retry ${name} sign-in check` : `Done with ${name}`
               }
-              disabled={!loaded || !!jobs.length}
-              onPress={finish}
+              disabled={!loaded || !!jobs.length || syncing}
+              onPress={() => (sync ? syncLocation(true) : finish())}
               style={s.done}
             >
               <Text style={s.doneLabel}>{retry ? "Retry" : "Done"}</Text>
@@ -261,23 +344,61 @@ export function StorePage({
           )}
         </Bar>
         <View style={s.instructions}>
+          {skip && (
+            <Button
+              accessibilityLabel={`Skip ${name} and connect next`}
+              onPress={skip}
+            >
+              <Text style={s.action}>Skip this store</Text>
+            </Button>
+          )}
           {page.mode !== "buy" && (
             <Text style={s.note}>
-              {page.mode === "address"
-                ? `Choose your delivery address on ${name}. thriftto never reads or saves it. Tap Done to check prices with a milk search.`
+              {page.mode === "checkout"
+                ? checkoutLogin
+                  ? `You'll sign in on ${name} to check out.`
+                  : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
                 : chooseAddress
-                  ? `Sign in on ${name}, then tap Done to choose your delivery address.`
-                  : page.mode === "connect"
-                    ? `Sign in and set your delivery location on ${name}. Tap Done to check prices with a milk search.`
-                    : page.mode === "checkout"
-                      ? `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
-                      : `Fix what ${name} is asking for. Tap Done to check prices with a milk search.`}
+                  ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
+                  : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
             </Text>
+          )}
+          {guest && (
+            <Button
+              disabled={!loaded || !!jobs.length || syncing}
+              accessibilityLabel={`Sign in on ${name} for saved addresses and faster checkout`}
+              onPress={() => {
+                setNotice(
+                  `Use ${name}’s sign-in option, then set your delivery location.`,
+                );
+                storefront.current?.injectJavaScript(
+                  openStoreControl(page.provider, "login"),
+                );
+              }}
+            >
+              <Text style={s.action}>
+                Sign in for saved addresses and faster checkout
+              </Text>
+            </Button>
           )}
           {!!notice && (
             <Text accessibilityLiveRegion="polite" style={s.note}>
               {notice}
             </Text>
+          )}
+          {manual && (
+            <Button
+              disabled={!loaded || !!jobs.length}
+              accessibilityLabel={`I checked that ${name} shows ${pin}`}
+              onPress={() => {
+                setManual(false);
+                finish();
+              }}
+            >
+              <Text style={s.action}>
+                I checked that {name} shows {pin}
+              </Text>
+            </Button>
           )}
           {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>
@@ -288,7 +409,36 @@ export function StorePage({
             ref: storefront,
             setSupportMultipleWindows: signIn === "instamart",
             source: { uri },
-            onLoadStart: () => setLoaded(false),
+            onLoadStart: () => {
+              setLoaded(false);
+              setManual(false);
+              channel.current = "";
+              setSyncing(false);
+            },
+            ...(sync && {
+              onMessage: ({
+                nativeEvent,
+              }: NativeEvent<{ data: string; url: string }>) => {
+                if (!channel.current || nativeEvent.url !== page.uri) return;
+                const prefix = `thriftto-location:${channel.current}:`;
+                if (!nativeEvent.data.startsWith(prefix)) return;
+                channel.current = "";
+                setSyncing(false);
+                const state = nativeEvent.data.slice(prefix.length);
+                setManual(state === "unknown");
+                if (state === "synced") finish();
+                else if (state === "unknown")
+                  setNotice(
+                    `Can’t read the location. Check the delivery PIN in ${name} before continuing.`,
+                  );
+                else
+                  setNotice(
+                    state === "login"
+                      ? "Sign in to set location"
+                      : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                  );
+              },
+            }),
             onError: () => {
               verification.current?.cancel();
               verification.current = undefined;
@@ -299,6 +449,32 @@ export function StorePage({
             },
             onLoad: (event) => {
               setLoaded(true);
+              if (
+                sync &&
+                event.nativeEvent.url === page.uri &&
+                !channel.current &&
+                !verification.current
+              ) {
+                syncLocation(opened.current);
+                opened.current = true;
+              } else if (sync && event.nativeEvent.url !== page.uri)
+                setNotice(
+                  `Finish location on ${name}, then return to the store home page.`,
+                );
+              else if (
+                guest &&
+                !opened.current &&
+                event.nativeEvent.url === STORES[page.provider].start
+              ) {
+                opened.current = true;
+                storefront.current?.injectJavaScript(
+                  openStoreControl(page.provider, "location"),
+                );
+              }
+              if (page.mode === "checkout")
+                setCheckoutLogin(
+                  signInRedirect(page.uri, event.nativeEvent.url),
+                );
               if (page.mode !== "checkout" || opened.current) return;
               const script = openCartDrawer(
                 page.provider,
@@ -548,6 +724,10 @@ export function HiddenPages({
 }
 
 export function ConnectStores({
+  synced = [],
+  area,
+  editLocation,
+  after,
   connected,
   states,
   results,
@@ -558,6 +738,10 @@ export function ConnectStores({
   close,
   reduced,
 }: {
+  synced?: readonly Provider[];
+  area?: Area | undefined;
+  editLocation: () => void;
+  after?: Provider | undefined;
   connected: readonly Provider[];
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
@@ -568,6 +752,21 @@ export function ConnectStores({
   close: () => void;
   reduced: boolean;
 }) {
+  const remaining = PROVIDERS.filter(
+    (provider) => !connected.includes(provider),
+  );
+  const next =
+    remaining.find(
+      (provider) =>
+        !after || PROVIDERS.indexOf(provider) > PROVIDERS.indexOf(after),
+    ) ?? remaining[0];
+  function setup(provider: Provider) {
+    const access = states[provider] ?? initialConnection(provider);
+    const result = results[provider];
+    if (access === "retry" && typeof result === "object" && "url" in result)
+      return open({ provider, uri: result.url, mode: "fix" });
+    open(setupPage(provider, access));
+  }
   return (
     <Sheet
       title="Connect your stores"
@@ -576,11 +775,37 @@ export function ConnectStores({
       reduced={reduced}
     >
       <Text style={s.intro}>
-        Sign in once on each store. When you search, thriftto opens each
-        connected store’s search page on this device, in the background, and
-        reads the prices shown. Your store sign-ins stay in this app’s browser
-        on this device; thriftto never reads them.
+        Prices are read from the store pages on your phone. We never see your
+        password and never pay.
       </Text>
+      <Text style={s.note}>
+        {connected.length} of {PROVIDERS.length} connected
+      </Text>
+      <Button
+        style={s.row}
+        accessibilityLabel="Edit default delivery location"
+        onPress={editLocation}
+      >
+        <Icon name="pin" color={c.mint} />
+        <Text style={s.action}>
+          {area?.locality
+            ? [area.label, area.unit, area.locality, area.pin]
+                .filter(Boolean)
+                .join(" · ")
+            : "Set default delivery location"}
+        </Text>
+      </Button>
+      <Button
+        style={s.done}
+        accessibilityLabel={
+          next ? `Connect next: ${STORES[next].name}` : "Start comparing"
+        }
+        onPress={() => (next ? setup(next) : close())}
+      >
+        <Text style={s.doneLabel}>
+          {next ? `Connect next · ${STORES[next].name}` : "Start comparing"}
+        </Text>
+      </Button>
       {PROVIDERS.map((provider) => {
         const on = connected.includes(provider);
         const result = results[provider];
@@ -595,36 +820,43 @@ export function ConnectStores({
           (attention || debug || states[provider] === "retry")
             ? result.diagnostic
             : undefined;
-        const access = states[provider] ?? "login";
-        const address = access === "address";
-        const state = connectionLabel(provider, access);
+        const access = on
+          ? "connected"
+          : (states[provider] ?? initialConnection(provider));
+        const state = {
+          address: "Set location",
+          login: "Sign in",
+          retry: "Retry",
+          connected: "Connected",
+        }[access];
         return (
           <View key={provider} style={s.row}>
             <Button
-              accessibilityLabel={`${name}, ${state}. ${diagnostic ?? ""} ${on ? "Open store" : "Connect"}`}
-              onPress={() =>
-                open({
-                  provider,
-                  uri: address
-                    ? (ADDRESS_PAGES[provider] ?? STORES[provider].start)
-                    : attention && access === "retry"
-                      ? attention.url
-                      : STORES[provider].start,
-                  mode: address
-                    ? "address"
-                    : access === "retry"
-                      ? "fix"
-                      : "connect",
-                })
-              }
+              accessibilityLabel={`${name}, ${state}${diagnostic ? `. ${diagnostic}` : ""}`}
+              onPress={() => setup(provider)}
               style={s.rowMain}
             >
               <StoreMark provider={provider} />
               <View style={s.grow}>
                 <Text style={s.name}>{name}</Text>
-                <Text style={[s.note, on && s.bestText, attention && s.warn]}>
+                <Text
+                  style={[
+                    s.badge,
+                    on && s.bestText,
+                    access === "retry" && s.warn,
+                  ]}
+                >
                   {state}
                 </Text>
+                {area?.locality && (
+                  <Text style={s.note}>
+                    {on || (synced.includes(provider) && access === "retry")
+                      ? `Location synced · ${area.locality}`
+                      : access === "login"
+                        ? "Sign in to set location"
+                        : `Finish location on ${name}`}
+                  </Text>
+                )}
                 {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
@@ -640,17 +872,19 @@ export function ConnectStores({
           </View>
         );
       })}
-      <View style={s.row}>
-        <Text style={[s.note, s.grow]}>Manual capture (debug)</Text>
-        <Switch
-          accessibilityRole="switch"
-          hitSlop={10}
-          accessibilityLabel="Manual capture (debug)"
-          value={debug}
-          onValueChange={setDebug}
-          trackColor={{ true: c.mint, false: c.border }}
-        />
-      </View>
+      {typeof __DEV__ !== "undefined" && __DEV__ && (
+        <View style={s.row}>
+          <Text style={[s.note, s.grow]}>Manual capture (debug)</Text>
+          <Switch
+            accessibilityRole="switch"
+            hitSlop={10}
+            accessibilityLabel="Manual capture (debug)"
+            value={debug}
+            onValueChange={setDebug}
+            trackColor={{ true: c.mint, false: c.border }}
+          />
+        </View>
+      )}
     </Sheet>
   );
 }
@@ -712,7 +946,9 @@ export function Results({
           const on = connected.includes(provider);
           const result = results[provider];
           const issue = issues.find((entry) => entry.provider === provider);
-          const access = states[provider] ?? (on ? "connected" : "login");
+          const access =
+            states[provider] ??
+            (on ? "connected" : initialConnection(provider));
           const state =
             result === "loading"
               ? STATUS_TEXT.loading
@@ -858,6 +1094,8 @@ const s = StyleSheet.create({
   warn: { color: c.warning },
   action: { color: c.mint, fontWeight: "600", fontSize: 15, flexShrink: 1 },
   row: {
+    borderWidth: 1,
+    borderColor: c.border,
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
@@ -865,6 +1103,16 @@ const s = StyleSheet.create({
     padding: 12,
     borderRadius: design.card,
     backgroundColor: c.surface,
+  },
+  badge: {
+    ...type.label,
+    color: c.ivory,
+    alignSelf: "flex-start",
+    marginTop: space.xs,
+    paddingVertical: space.xs,
+    paddingHorizontal: space.s,
+    borderRadius: radius.pill,
+    backgroundColor: c.raised,
   },
   rowMain: {
     flexGrow: 1,

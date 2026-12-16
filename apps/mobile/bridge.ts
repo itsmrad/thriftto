@@ -1,7 +1,29 @@
-import { navigationDecision, type Provider } from "./capture.ts";
+import { navigationDecision, type Provider, STORES } from "./capture.ts";
 import { capturePath } from "./paths.ts";
 export const canInspect = capturePath;
 export const NOW_HOME = "https://www.amazon.in/tez/browse/home";
+export function openStoreControl(
+  provider: Provider,
+  control: "location" | "login",
+) {
+  const start = STORES[provider].start;
+  const label =
+    control === "location"
+      ? /^(?:(?:select|choose|set|change|enter|add|update) (?:your )?(?:delivery )?(?:location|address|pin ?code)|deliver to|delivery location)$/i
+      : /^(?:log ?in|sign ?in)(?: ?\/ ?(?:sign ?up|register))?$/i;
+  return `(()=>{
+    if(window!==top||location.href!==${JSON.stringify(start)}||
+      document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]'))return;
+    const matches=[...document.querySelectorAll('button,[role="button"],header [aria-label],[data-testid="location-selector"],[class*="LocationBar__Container"]')].filter(el=>{
+      if(el.closest('form,[disabled],[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]'))return false;
+      const text=(el.getAttribute("aria-label")||el.innerText||"").trim().replace(/\\s+/g," ");
+      if(!${label}.test(text)&&!(${control === "location"}&&el.matches('[data-testid="location-selector"],[class*="LocationBar__Container"]')))return false;
+      const box=el.getBoundingClientRect();
+      return box.width>0&&box.height>0&&el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
+    });
+    if(matches.length===1)matches[0].click();
+  })();true;`;
+}
 export function visibleDecision(
   href: string,
   top?: boolean,

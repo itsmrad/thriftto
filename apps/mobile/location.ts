@@ -1,4 +1,28 @@
 export const indianPin = /^[1-9][0-9]{5}$/;
+export type Area = {
+  pin: string;
+  locality?: string;
+  label?: string;
+  unit?: string;
+};
+
+export function restoreArea(raw: string | null): Area | undefined {
+  if (!raw) return;
+  if (indianPin.test(raw)) return { pin: raw };
+  try {
+    const area = JSON.parse(raw);
+    if (typeof area?.pin !== "string" || !indianPin.test(area.pin)) return;
+    const result: Area = { pin: area.pin };
+    for (const key of ["locality", "label", "unit"] as const) {
+      const text = area[key];
+      if (typeof text === "string" && text.trim() && text.length <= 80)
+        result[key] = text.trim();
+    }
+    return result;
+  } catch {
+    return;
+  }
+}
 
 export function pinArea(input: string): { pin: string } | string {
   const pin = input.trim();
