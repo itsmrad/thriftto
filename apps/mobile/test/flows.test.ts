@@ -86,7 +86,7 @@ function renderScreen(
       SafeAreaProvider: "Provider",
       SafeAreaView: "SafeArea",
     },
-    "./Cart": {
+    "./Cart.tsx": {
       useCart: () => ({ cart: lines, ready: true }),
       CartSheet: "Cart",
     },
@@ -163,6 +163,37 @@ function renderScreen(
     });
   return { renderer, find, press };
 }
+
+test("duplicate WKWebView history finishes preserve the pending capture but a new navigation fails", () => {
+  const url = "https://www.zepto.com/search?query=milk";
+  const report = test.mock.fn();
+  const { find, renderer } = renderScreen(
+    "Stores",
+    { jobs: [{ kind: "search", id: "z", provider: "zepto", url }], report },
+    { "./ui": { design: { ios: true }, palette: {} } },
+    "HiddenPages",
+  );
+  const web = find("web").props;
+  assert.match(web.injectedJavaScript, /__thrifttoSettle/);
+  const event = { nativeEvent: { url } };
+  web.onLoadStart(event);
+  web.onLoad(event);
+  web.onLoad(event);
+  assert.equal(report.mock.callCount(), 1);
+  web.onMessage({
+    nativeEvent: {
+      url,
+      data: JSON.stringify({ operation: "job", href: url, data: "result" }),
+    },
+  });
+  assert.equal(report.mock.calls[1]?.arguments[1].data, "result");
+  assert.equal(
+    web.onShouldStartLoadWithRequest({ url, isTopFrame: true }),
+    false,
+  );
+  assert.equal(report.mock.calls[2]?.arguments[1].reason, "navigation");
+  act(() => renderer.unmount());
+});
 
 test("an address-gated chip opens the store chooser directly", () => {
   const fix = test.mock.fn();

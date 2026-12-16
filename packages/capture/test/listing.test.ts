@@ -282,6 +282,19 @@ test("Blinkit prefers delivered product ids, otherwise keys a search by normaliz
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 const pvid2 = "3b231315-2b07-4de0-af4a-3a4f9c48ad0d";
 
+test("Zepto split price nodes exclude the separate savings badge", () => {
+  const { document, url } = page(
+    `<a data-testid="product-card" href="/pn/sample/pvid/${pvid}">
+      <img alt="Sample milk"><button>ADD</button>
+      <div><span>₹<!-- -->38</span><span style="text-decoration:line-through">₹<!-- -->42</span></div>
+      <div><span>₹4</span></div><span>500 ml</span></a>`,
+    "https://www.zepto.com/search?query=milk",
+  );
+  const [milk] = parseZepto(document, url);
+  assert.equal(milk?.priceInr, "38");
+  assert.equal(milk?.mrpInr, "42");
+});
+
 test("a rendered listing yields one row per product card with image and MRP", () => {
   const { document, url } = page(
     `<main>

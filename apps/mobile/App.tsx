@@ -17,7 +17,7 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
-import { CartSheet, useCart } from "./Cart";
+import { CartSheet, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import { needsReview, reconcileStore } from "./cart";
 import { selection } from "./list";

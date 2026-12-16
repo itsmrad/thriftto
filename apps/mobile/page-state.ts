@@ -2,7 +2,7 @@ import { capturePath } from "./paths";
 
 export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
 
-export function pageState(found: number): Page {
+export function pageState(found: number, settled = false): Page {
   if (
     /^\/(?:login|signin|sign-in|ap\/signin|account\/login)\/?$/i.test(
       location.pathname,
@@ -30,9 +30,12 @@ export function pageState(found: number): Page {
     return "captcha";
   if (
     !found &&
-    document.querySelector(
+    (document.querySelector(
       'input[type="password"], input[autocomplete="one-time-code"]',
-    )
+    ) ||
+      (settled &&
+        location.pathname === "/instamart/search" &&
+        /\blog in\b[\s\S]*\blog in\b/.test(text)))
   )
     return "login";
   if (
