@@ -50,7 +50,7 @@ function review(id: string, overrides: Partial<ReviewItem> = {}): ReviewItem {
     priceInr: "27",
     available: true,
     observedAt: "2026-12-15T10:00:00.000Z",
-    imageUrl: "https://cdn.example/a.jpg",
+    imageUrl: "https://cdn.zeptonow.com/a.jpg",
     ...overrides,
   };
 }

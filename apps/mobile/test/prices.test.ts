@@ -3,7 +3,7 @@ import test from "node:test";
 import { PROVIDERS } from "../capture.ts";
 import { livePrices, pricesEndpoint, storeCoverage } from "../prices.ts";
 
-const endpoint = "http://100.117.152.35:8084/v2/prices";
+const endpoint = "http://100.69.234.6:8084/v2/prices";
 const observedAt = "2026-12-15T10:00:00.000Z";
 const body = {
   mode: "pilot",
@@ -79,6 +79,25 @@ test("connected store search progress overrides catalog gaps", () => {
     "No matches",
   );
   assert.equal(storeCoverage(undefined, gap, [], now), "No prices yet");
+});
+
+test("comparison thumbnails must match a store in the group", async (t) => {
+  const read = (imageUrl: string) =>
+    livePrices(
+      endpoint,
+      body.pin,
+      body.query,
+      new AbortController().signal,
+      mock(t, 200, { ...body, groups: [{ ...body.groups[0], imageUrl }] }),
+    );
+  const image = "https://www.jiomart.com/images/milk.webp";
+  const result = await read(`${image}?size=100#fragment`);
+  assert.ok(typeof result !== "string");
+  assert.equal(result.groups[0]?.imageUrl, image);
+  assert.equal(
+    typeof (await read("https://cdn.grofers.com/milk.webp")),
+    "string",
+  );
 });
 
 test("live search posts pin and query and returns groups with coverage", async (t) => {

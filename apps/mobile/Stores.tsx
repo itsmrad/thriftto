@@ -289,6 +289,14 @@ export function StorePage({
             setSupportMultipleWindows: signIn === "instamart",
             source: { uri },
             onLoadStart: () => setLoaded(false),
+            onError: () => {
+              verification.current?.cancel();
+              verification.current = undefined;
+              setJobs([]);
+              setLoaded(false);
+              setDiagnostic(undefined);
+              setNotice("Couldn’t load the store. Close and retry.");
+            },
             onLoad: (event) => {
               setLoaded(true);
               if (page.mode !== "checkout" || opened.current) return;

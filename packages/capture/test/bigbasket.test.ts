@@ -204,7 +204,7 @@ test("BigBasket cards behind the app-install sheet are still read", () => {
         mrpInr: "86",
         quickService: true,
         imageUrl:
-          "https://www.bbassets.com/media/uploads/p/s/40175764_8-amul-amul-gold-1-l.jpg?tr=w-132,h-132,q-80",
+          "https://www.bbassets.com/media/uploads/p/s/40175764_8-amul-amul-gold-1-l.jpg",
       },
       {
         productId: "40114416",
@@ -212,7 +212,7 @@ test("BigBasket cards behind the app-install sheet are still read", () => {
         mrpInr: "86",
         quickService: true,
         imageUrl:
-          "https://www.bbassets.com/media/uploads/p/s/40114416_8-amul-taaza-milk-1-l-pouch.jpg?tr=w-132,h-132,q-80",
+          "https://www.bbassets.com/media/uploads/p/s/40114416_8-amul-taaza-milk-1-l-pouch.jpg",
       },
     ],
   );

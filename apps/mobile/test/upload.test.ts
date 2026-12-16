@@ -51,8 +51,14 @@ test("explicit development tailnet endpoints stay within the accepted address ra
     const url = `http://${host}:3000/v2/observations`;
     assert.equal(configured(url), undefined);
     process.env.EXPO_PUBLIC_PRICES_ENDPOINT = `http://${host}:3000`;
-    assert.equal(configured(url), url);
+    assert.equal(configured(url), undefined);
+    assert.equal(assistantEndpoint(), undefined);
   }
+  process.env.EXPO_PUBLIC_PRICES_ENDPOINT = "http://100.69.234.6:8084";
+  assert.equal(
+    configured("http://100.69.234.6:8084/v2/observations"),
+    "http://100.69.234.6:8084/v2/observations",
+  );
   for (const host of [
     "100.63.255.255",
     "100.128.0.1",
@@ -80,6 +86,20 @@ test("production pilot requests require the exact configured origin and refuse r
   const origin = "http://100.69.234.6:8084";
   process.env.EXPO_PUBLIC_PRICES_ENDPOINT = origin;
   const upload = `${origin}/v2/observations`;
+  const previous = process.env.EXPO_PUBLIC_BUILD_PROFILE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_BUILD_PROFILE;
+    else process.env.EXPO_PUBLIC_BUILD_PROFILE = previous;
+  });
+  for (const profile of ["", "production"]) {
+    process.env.EXPO_PUBLIC_BUILD_PROFILE = profile;
+    assert.equal(pricesEndpoint(), undefined);
+    assert.equal(configured(upload), undefined);
+    assert.equal(assistantEndpoint(`${origin}/v2/prices`), undefined);
+    assert.equal(assistantEndpoint("http://localhost/v2/prices"), undefined);
+    assert.equal(configured(endpoint), endpoint);
+  }
+  process.env.EXPO_PUBLIC_BUILD_PROFILE = "preview";
   assert.equal(assistantEndpoint(), `${origin}/v2/assist`);
   assert.equal(configured(upload), upload);
   const calls: [string, RequestRedirect | undefined][] = [];

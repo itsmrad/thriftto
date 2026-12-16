@@ -4,7 +4,7 @@ import {
   type ReviewItem,
   STORES,
 } from "../capture.ts";
-import { type CartItem, MAX_QUANTITY, paise } from "../cart.ts";
+import { type CartItem, MAX_QUANTITY, needsReview, paise } from "../cart.ts";
 import { quoteAge } from "../quotes.ts";
 import { FEE_CONFIG, feesFor, type StoreFees } from "./fees.ts";
 
@@ -228,7 +228,9 @@ export function optimizeBasket({
       )
         continue;
       if (
-        (item.added > 0 || item.pinned || offer.provider === item.provider) &&
+        (needsReview(item) ||
+          item.pinned ||
+          offer.provider === item.provider) &&
         original !== offer
       )
         continue;

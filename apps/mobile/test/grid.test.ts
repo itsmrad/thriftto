@@ -44,7 +44,7 @@ function quote(
     observedAt: now.toISOString(),
     pin: "110001",
     needsSkuMapping: true,
-    imageUrl: "https://cdn.example/milk.jpg",
+    imageUrl: "https://cdn.zeptonow.com/milk.jpg",
     ...extra,
   };
 }
@@ -426,7 +426,7 @@ test("suggestions mix recent searches, local groceries and seen products; brands
       ["product", "Amul Gold Milk"],
     ],
   );
-  assert.equal(hits[1]?.image, "https://cdn.example/milk.jpg");
+  assert.equal(hits[1]?.image, "https://cdn.zeptonow.com/milk.jpg");
   assert.deepEqual(
     grid.suggest("am go", [], [], seen).map((s) => s.text),
     ["Amul Gold Milk"],

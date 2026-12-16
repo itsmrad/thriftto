@@ -39,13 +39,18 @@ test("catalog photos accept only credential-free HTTPS images", (t) => {
   const { read } = fixture(t);
   const withImage = (imageUrl: string) =>
     read({ ...file, observations: [{ ...row, imageUrl }] });
-  const image = "https://cdn.example/milk.webp";
-  assert.equal(withImage(image)?.observations[0]?.imageUrl, image);
+  const image = "https://cdn.grofers.com/milk.webp";
+  assert.equal(
+    withImage(`${image}?w=200#fragment`)?.observations[0]?.imageUrl,
+    image,
+  );
   for (const bad of [
-    "https://cdn.example/icon.svg",
-    "http://cdn.example/a.jpg",
+    "https://cdn.zeptonow.com/a.jpg",
+    "https://cdn.grofers.com.example/a.jpg",
+    "https://cdn.grofers.com/icon.svg",
+    "http://cdn.grofers.com/a.jpg",
     "data:image/png,none",
-    "https://user:pass@cdn.example/a.jpg",
+    "https://user:pass@cdn.grofers.com/a.jpg",
   ])
     assert.throws(() => withImage(bad), invalid);
 });

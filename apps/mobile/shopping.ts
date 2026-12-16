@@ -1,5 +1,18 @@
 import { feeLines } from "./basket/fees.ts";
-import { FEE_CONFIG, feesFor, optimizeBasket } from "./basket/index.ts";
+import {
+  FEE_CONFIG,
+  feesFor,
+  latestQuotes,
+  optimizeBasket,
+  quoteKey,
+} from "./basket/index.ts";
+
+export {
+  RECHECK_LIMIT,
+  type RecheckJob,
+  recheckQueue,
+} from "./basket/recheck.ts";
+
 import { confirmPin, type Provider, type ReviewItem } from "./capture.ts";
 import {
   addToCart,
@@ -155,9 +168,10 @@ export function repriceAtPin(
   pin: string,
   now: Date,
 ) {
+  const latest = [...latestQuotes(offers).values()];
   const next: CartItem[] = [];
   for (const item of cart) {
-    const offer = offers.find(
+    const offer = latest.find(
       (offer) =>
         offer.provider === item.provider &&
         offer.productId === item.productId &&
@@ -185,6 +199,49 @@ export function repriceAtPin(
     });
   }
   return next;
+}
+
+export function refreshPrices(
+  cart: readonly CartItem[],
+  offers: readonly ReviewItem[],
+  results: readonly ReviewItem[],
+  now: Date,
+) {
+  const same = (offer: ReviewItem, item: CartItem) =>
+    offer.pin === item.pin &&
+    offer.label.toLowerCase() === item.label.toLowerCase() &&
+    offer.pack.toLowerCase().replace(/\s/g, "") ===
+      item.pack.toLowerCase().replace(/\s/g, "") &&
+    offer.variant === item.variant &&
+    (offer.provider !== item.provider || offer.storeId === item.storeId);
+  const fresh = [...latestQuotes(results).values()].filter((offer) =>
+    cart.some((item) => same(offer, item)),
+  );
+  const latest = latestQuotes([...offers, ...fresh]);
+  const unavailable: string[] = [];
+  const next = cart.map((item) => {
+    const quote = fresh.find(
+      (o) =>
+        o.provider === item.provider &&
+        o.productId === item.productId &&
+        same(o, item),
+    );
+    if (
+      !quote ||
+      latest.get(quoteKey(quote)) !== quote ||
+      Date.parse(quote.observedAt) < Date.parse(item.observedAt ?? "")
+    )
+      return item;
+    if (!quote.available) {
+      unavailable.push(item.label);
+      const { observedAt: _, ...invalid } = item;
+      return invalid;
+    }
+    return currentPrice(quote, item.pin, now)
+      ? { ...item, priceInr: quote.priceInr, observedAt: quote.observedAt }
+      : item;
+  });
+  return { next, offers: [...latest.values()], unavailable };
 }
 
 export function addSelection(
@@ -251,25 +308,37 @@ export function basketAdvice(
   const expired = cart.filter(
     (item) => item.pin !== undefined && !currentPrice(item, cart[0]?.pin, now),
   );
-  if (expired.length)
-    return { stale: expired.map((item) => item.key), suggestion: undefined };
-  const { best, current, savingsPaise, actions, stale, nudges } =
-    optimizeBasket({
-      cart,
-      offers,
-      connected,
-      now,
-    });
+  if (expired.length || cart.some(needsReview))
+    return {
+      stale: expired.map((item) => item.key),
+      suggestion: undefined,
+      plan: undefined,
+    };
+  const result = optimizeBasket({
+    cart,
+    offers,
+    connected,
+    now,
+  });
+  const { best, current, savingsPaise, actions, stale, nudges, exact } = result;
   if (
+    !exact ||
     !best ||
     !current ||
-    !savingsPaise ||
-    savingsPaise <= 0 ||
+    savingsPaise === null ||
+    savingsPaise < 0 ||
+    (savingsPaise === 0 && best !== current) ||
     current.assignments.some(
       ({ item, offer }) => paise(item.priceInr) !== paise(offer.priceInr),
     )
   )
-    return { stale, suggestion: undefined };
+    return { stale, suggestion: undefined, plan: undefined };
+  if (savingsPaise === 0)
+    return {
+      stale,
+      suggestion: undefined,
+      plan: autoAdjust(cart, offers, connected, now, result),
+    };
   const next = moveOffers(cart, best.assignments);
   const suggestion =
     next && cartSummary(next).total === best.totalPaise
@@ -289,7 +358,13 @@ export function basketAdvice(
             })),
         }
       : undefined;
-  return { stale, suggestion };
+  return {
+    stale,
+    suggestion,
+    plan: suggestion
+      ? autoAdjust(cart, offers, connected, now, result)
+      : undefined,
+  };
 }
 
 /** Cheapest single store for the whole cart (pins ignored) vs the best split of up to three orders (pins kept). */
@@ -298,6 +373,7 @@ export function autoAdjust(
   offers: readonly ReviewItem[],
   connected: readonly Provider[],
   now: Date,
+  result = optimizeBasket({ cart, offers, connected, now }),
 ) {
   const unpinned = cart.map(({ pinned: _, ...item }) => item);
   const single = optimizeBasket({
@@ -307,18 +383,13 @@ export function autoAdjust(
     now,
     maxOrders: 1,
   }).best;
-  const { best, nudges, stale } = optimizeBasket({
-    cart,
-    offers,
-    connected,
-    now,
-  });
+  const { best, nudges, stale, exact } = result;
   const singleOrder =
     single?.totalPaise != null && single.orders[0]
       ? { provider: single.orders[0].provider, totalPaise: single.totalPaise }
       : undefined;
   const split =
-    best?.totalPaise != null
+    exact && !cart.some(needsReview) && best?.totalPaise != null
       ? {
           orders: best.orders,
           totalPaise: best.totalPaise,
@@ -339,7 +410,8 @@ export function moveOffers(
   cart: readonly CartItem[],
   assignments: readonly { item: CartItem; offer: ReviewItem }[],
 ) {
-  if (assignments.length !== cart.length) return undefined;
+  if (assignments.length !== cart.length || cart.some(needsReview))
+    return undefined;
   const moves = assignments.filter(
     ({ item, offer }) => item.provider !== offer.provider,
   );
@@ -353,7 +425,7 @@ export function moveOffers(
     return undefined;
   for (const { item, offer } of moves) {
     if (
-      needsReview(item) ||
+      item.pinned ||
       !cart.includes(item) ||
       availableQuantity(next, offer) < item.quantity
     )

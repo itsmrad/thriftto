@@ -22,18 +22,46 @@ export function interruption(): Page | undefined {
   )
     return "captcha";
   if (
-    document.querySelector(
-      'input[type="password"],input[autocomplete="one-time-code"]',
-    )
+    [
+      ...document.querySelectorAll(
+        'input[type="password"],input[autocomplete="one-time-code"]',
+      ),
+    ].some(visible)
   )
     return "login";
-  const dialog = [...document.querySelectorAll(dialogs)].find(visible);
-  if (dialog)
-    return dialog.matches(gate) ||
-      dialog.querySelector(gate) ||
-      dialog.matches('[data-testid*="bottom-sheet" i]')
-      ? "location"
-      : "blocked";
+  for (const dialog of document.querySelectorAll<HTMLElement>(dialogs)) {
+    if (!visible(dialog)) continue;
+    const labels = [
+      dialog,
+      ...dialog.querySelectorAll("input,button,[role=button],label"),
+    ]
+      .filter(visible)
+      .flatMap((node) =>
+        [
+          "aria-label",
+          "placeholder",
+          "autocomplete",
+          "type",
+          "name",
+          "data-testid",
+        ].map((attr) => node.getAttribute(attr)),
+      )
+      .join(" ");
+    // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden controls in rendered dialogs.
+    const text = `${dialog.innerText ?? dialog.textContent ?? ""} ${labels}`;
+    if (
+      /\b(?:log[- ]?in|sign[- ]?in|otp|one.time.code|phone(?: number)?|mobile number|tel|password)\b/i.test(
+        text,
+      )
+    )
+      return "login";
+    if (
+      dialog.matches(gate) ||
+      [...dialog.querySelectorAll(gate)].some(visible) ||
+      /\b(?:location|pin\s*code|address|postal.code)\b/i.test(text)
+    )
+      return "location";
+  }
   if (
     [
       ...document.querySelectorAll(

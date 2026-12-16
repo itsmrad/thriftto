@@ -1,3 +1,4 @@
+import { interruption } from "./address-search";
 import { capturePath } from "./paths";
 
 export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
@@ -10,6 +11,8 @@ export function pageState(found: number, settled = false): Page {
   )
     return "login";
   if (!capturePath(location.href)) return "blocked";
+  const gate = interruption();
+  if (gate) return gate;
   // biome-ignore lint/performance/useDomNodeTextContent: hidden templates and inline scripts contain location prompts.
   const text = (document.body?.innerText ?? "")
     .slice(0, 50_000)
@@ -27,9 +30,6 @@ export function pageState(found: number, settled = false): Page {
   )
     return "blocked";
   if (
-    document.querySelector(
-      'iframe[src*="captcha"], iframe[src*="challenge"], [id*="captcha" i], [class*="captcha" i]',
-    ) ||
     /verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|unusual traffic/.test(
       text,
     )
@@ -37,12 +37,9 @@ export function pageState(found: number, settled = false): Page {
     return "captcha";
   if (
     !found &&
-    (document.querySelector(
-      'input[type="password"], input[autocomplete="one-time-code"]',
-    ) ||
-      (settled &&
-        location.pathname === "/instamart/search" &&
-        /\blog in\b[\s\S]*\blog in\b/.test(text)))
+    settled &&
+    location.pathname === "/instamart/search" &&
+    /\blog in\b[\s\S]*\blog in\b/.test(text)
   )
     return "login";
   if (

@@ -8,6 +8,7 @@ import {
   CART_KEY,
   type CartItem,
   CHECKOUT_PAGES,
+  cleanCartImage,
   clearStore,
   needsReview,
   type Outcome,
@@ -28,12 +29,15 @@ import { HiddenPages, type Visible } from "./Stores";
 import { PinConfirmation } from "./SwitchPin";
 import { ATTENTION_TEXT, type Job, PRODUCTION_PARALLEL } from "./search";
 import {
-  autoAdjust,
   basketAdvice,
   cartSummary,
   currentPrice,
   nextOrder,
   type OrderSession,
+  RECHECK_LIMIT,
+  type RecheckJob,
+  recheckQueue,
+  refreshPrices,
 } from "./shopping";
 import { numerals, radius, space, type } from "./tokens";
 import {
@@ -47,6 +51,13 @@ import {
 } from "./ui";
 import { type Ask, useExplanation } from "./useAssistant";
 
+function persistCart(items: CartItem[]) {
+  return AsyncStorage.setItem(CART_KEY, JSON.stringify(items)).then(
+    () => true,
+    () => false,
+  );
+}
+
 export function useCart() {
   const [ready, setReady] = useState(false);
   const [savedPin, setSavedPin] = useState<string>();
@@ -59,7 +70,9 @@ export function useCart() {
       AsyncStorage.getItem(PIN_KEY).catch(() => null),
     ])
       .then(([raw, saved]) => {
-        latest.current = parseCart(raw);
+        latest.current = parseCart(raw, (clean) => {
+          writes.current = writes.current.then(() => persistCart(clean));
+        });
         setSavedPin(restoredPin(latest.current, saved));
         setCart(latest.current);
       })
@@ -67,15 +80,10 @@ export function useCart() {
       .finally(() => setReady(true));
   }, []);
   function update(change: (current: CartItem[]) => CartItem[]) {
-    const next = change(latest.current);
+    const next = change(latest.current).map(cleanCartImage);
     latest.current = next;
     setCart(next);
-    writes.current = writes.current.then(() =>
-      AsyncStorage.setItem(CART_KEY, JSON.stringify(next)).then(
-        () => true,
-        () => false,
-      ),
-    );
+    writes.current = writes.current.then(() => persistCart(next));
     return writes.current;
   }
   function savePin(pin: string) {
@@ -170,9 +178,18 @@ export function CartSheet({
   }>();
   const [message, setMessage] = useState("");
   const [changes, setChanges] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number }>();
+  const refreshing = !!progress;
+  const stopRefresh = useRef<() => void>(undefined);
+  const [continuation, setContinuation] = useState<{
+    scope: string;
+    jobs: RecheckJob[];
+  }>();
+  const scope = JSON.stringify([pin, connected, cart.map((item) => item.key)]);
+  const remaining =
+    continuation?.scope === scope ? continuation.jobs : undefined;
   const [approval, setApproval] = useState<
-    { refresh: true } | { provider: Provider }
+    { refresh: RecheckJob[] } | { provider: Provider }
   >();
   const busy = !!running || refreshing;
   const now = useQuoteTime();
@@ -181,14 +198,10 @@ export function CartSheet({
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
   const { stores, items: itemsTotal, fees, from } = cartSummary(cart);
-  const { suggestion, stale } =
-    busy || orders || review || cart.some(needsReview)
-      ? { suggestion: undefined, stale: [] as string[] }
-      : basketAdvice(cart, offers, connected, now);
-  const plan =
+  const { suggestion, stale, plan } =
     busy || orders || review || expired
-      ? undefined
-      : autoAdjust(cart, offers, connected, now);
+      ? { suggestion: undefined, stale: [] as string[], plan: undefined }
+      : basketAdvice(cart, offers, connected, now);
   const explanation = useExplanation(ask, plan);
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
@@ -198,65 +211,65 @@ export function CartSheet({
       : undefined;
   useEffect(() => () => run.current?.cancel(), []);
 
-  function refresh() {
-    if (run.current || !connected.length || !pin) return;
+  function refresh(queue: RecheckJob[]) {
+    if (run.current || !queue.length || !pin) return;
     setMessage("");
-    setRefreshing(true);
-    const same = (offer: ReviewItem, item: CartItem) =>
-      offer.label.toLowerCase() === item.label.toLowerCase() &&
-      offer.pack.toLowerCase().replace(/\s/g, "") ===
-        item.pack.toLowerCase().replace(/\s/g, "") &&
-      offer.pin === pin &&
-      offer.variant === item.variant &&
-      (offer.provider !== item.provider || offer.storeId === item.storeId);
+    const batch = queue.slice(0, RECHECK_LIMIT);
+    const completed = new Set<string>();
+    const partial: ReviewItem[] = [];
+    setProgress({ done: 0, total: batch.length });
+    function finish(items: ReviewItem[], pending: RecheckJob[]) {
+      run.current = undefined;
+      stopRefresh.current = undefined;
+      setProgress(undefined);
+      setContinuation(pending.length ? { scope, jobs: pending } : undefined);
+      const result = refreshPrices(cart, offers, items, new Date());
+      const checked = new Set(
+        batch
+          .filter((job) => !pending.includes(job))
+          .flatMap((job) =>
+            job.keys.filter((key) => key.startsWith(`${job.provider}:`)),
+          ),
+      );
+      const missed = cart.filter(
+        (item, i) => checked.has(item.key) && result.next[i] === item,
+      );
+      setMessage(
+        [
+          result.unavailable.length
+            ? `Out of stock: ${result.unavailable.join(", ")}.`
+            : "",
+          missed.length
+            ? `Couldn’t confirm ${missed.length} saved price(s).`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+      if (items.length) setOffers(result.offers);
+      if (result.next.some((item, i) => item !== cart[i]))
+        update((current) => (current === cart ? result.next : current));
+    }
+    stopRefresh.current = () => {
+      run.current?.cancel();
+      finish(
+        partial,
+        queue.filter((job) => !completed.has(job.id)),
+      );
+    };
     run.current = startRecheck({
       parallel: PRODUCTION_PARALLEL,
       pin,
       cart,
       connected,
+      jobs: batch,
       mount: setJobs,
-      update: () => {},
-      done: (items) => {
-        run.current = undefined;
-        setRefreshing(false);
-        const fresh = items.filter((offer) =>
-          cart.some((item) => same(offer, item)),
-        );
-        const confirmed = new Map<string, ReviewItem>();
-        const missed: string[] = [];
-        for (const item of cart) {
-          const current = fresh.find(
-            (offer) =>
-              same(offer, item) &&
-              offer.provider === item.provider &&
-              offer.productId === item.productId,
-          );
-          if (current?.available && currentPrice(current, pin, new Date()))
-            confirmed.set(item.key, current);
-          else missed.push(`${item.label} on ${STORES[item.provider].name}`);
-        }
-        if (missed.length)
-          setMessage(
-            `Couldn’t confirm the same branch, pack and variant of ${missed.join(", ")}. ${missed.length === 1 ? "That saved price hasn’t" : "Those saved prices haven’t"} changed.`,
-          );
-        if (!confirmed.size) return;
-        setOffers([
-          ...offers.filter((offer) => !cart.some((item) => same(offer, item))),
-          ...fresh,
-        ]);
-        update((current) =>
-          current.map((entry) => {
-            const offer = confirmed.get(entry.key);
-            return offer
-              ? {
-                  ...entry,
-                  priceInr: offer.priceInr,
-                  observedAt: offer.observedAt,
-                }
-              : entry;
-          }),
-        );
+      update: (job, result) => {
+        completed.add(job.id);
+        if (result.status === "found") partial.push(...result.items);
+        setProgress({ done: completed.size, total: batch.length });
       },
+      done: (items) => finish(items, queue.slice(batch.length)),
     });
   }
 
@@ -403,12 +416,12 @@ export function CartSheet({
           connected={"refresh" in approval ? connected : [approval.provider]}
           action={
             "refresh" in approval
-              ? "Refresh prices"
+              ? `Refresh prices (${Math.min(approval.refresh.length, RECHECK_LIMIT)} of ${approval.refresh.length} searches)`
               : `Review on ${STORES[approval.provider].name}`
           }
           onConfirm={() => {
             setApproval(undefined);
-            if ("refresh" in approval) refresh();
+            if ("refresh" in approval) refresh(approval.refresh);
             else checkout(approval.provider);
           }}
         />
@@ -424,7 +437,8 @@ export function CartSheet({
       }
       closeLabel="Close cart"
       close={() => {
-        run.current?.cancel();
+        if (stopRefresh.current) stopRefresh.current();
+        else run.current?.cancel();
         close();
       }}
       reduced={reduced}
@@ -571,34 +585,55 @@ export function CartSheet({
               (expired || stale.length > 0) && s.warnText,
             ]}
           >
-            {refreshing
-              ? "Checking stores…"
-              : expired
-                ? "Some prices are older than 30 min"
-                : stale.length
-                  ? "Some store prices expired"
-                  : oldest
-                    ? quoteAge(oldest, now).label.replace(
-                        /^Seen/,
-                        "Prices seen",
-                      )
-                    : ""}
+            {progress
+              ? `Checked ${progress.done} of ${progress.total} searches`
+              : remaining
+                ? `${new Set(remaining.flatMap((job) => job.keys)).size} more not refreshed`
+                : expired
+                  ? "Some prices need refreshing"
+                  : stale.length
+                    ? "Some store prices expired"
+                    : oldest
+                      ? quoteAge(oldest, now).label.replace(
+                          /^Seen/,
+                          "Prices seen",
+                        )
+                      : ""}
           </Text>
-          {connected.length > 0 &&
-            (!orders || expired) &&
-            (!review || expired) && (
+          {refreshing ? (
+            <Button
+              accessibilityLabel="Stop refreshing prices"
+              onPress={() => stopRefresh.current?.()}
+              style={s.left}
+            >
+              <Text style={s.action}>Stop</Text>
+            </Button>
+          ) : (
+            connected.length > 0 &&
+            (!orders || expired || remaining) &&
+            (!review || expired || remaining) && (
               <Button
-                accessibilityLabel="Refresh prices for all items, once per connected store"
+                accessibilityLabel={
+                  remaining
+                    ? "Continue refreshing cart prices"
+                    : "Refresh cart prices"
+                }
                 disabled={busy}
                 onPress={() => {
                   setReview(undefined);
-                  setApproval({ refresh: true });
+                  setApproval({
+                    refresh:
+                      remaining ?? recheckQueue(cart, connected, new Date()),
+                  });
                 }}
                 style={s.left}
               >
-                <Text style={s.action}>Refresh</Text>
+                <Text style={s.action}>
+                  {remaining ? "Continue" : "Refresh"}
+                </Text>
               </Button>
-            )}
+            )
+          )}
         </View>
       )}
       {!cart.length && (
@@ -631,135 +666,128 @@ export function CartSheet({
           </Text>
         </View>
       )}
-      {pin && !review && !running && !orders && cart.length > 0 && (
-        <>
-          {plan?.split && (
-            <View style={s.auto}>
-              <Text accessibilityRole="header" style={s.save}>
-                {suggestion && !busy
-                  ? `Save ${price(suggestion.savingsPaise)} with auto-adjust`
-                  : plan.savesPaise !== null && plan.savesPaise < 0
-                    ? `Pinned items cost ${price(-plan.savesPaise)} more`
-                    : "Your cart is at its best price"}
-              </Text>
-              <Text numberOfLines={1} style={s.note}>
-                {plan.single
-                  ? `vs ${price(plan.single.totalPaise)} all from ${STORES[plan.single.provider].name}`
-                  : "No single store has everything"}
-              </Text>
-              <View style={s.summary}>
-                <Text style={s.splitName}>
-                  {plan.split.orders.length}{" "}
-                  {plan.split.orders.length === 1 ? "order" : "orders"}
+      {pin && plan?.split && (
+        <View style={s.auto}>
+          <Text accessibilityRole="header" style={s.save}>
+            {suggestion && !busy
+              ? `Save ${price(suggestion.savingsPaise)} with auto-adjust`
+              : plan.savesPaise !== null && plan.savesPaise < 0
+                ? `Pinned items cost ${price(-plan.savesPaise)} more`
+                : "Your cart is at its best price"}
+          </Text>
+          <Text numberOfLines={1} style={s.note}>
+            {plan.single
+              ? `vs ${price(plan.single.totalPaise)} all from ${STORES[plan.single.provider].name}`
+              : "No single store has everything"}
+          </Text>
+          <View style={s.summary}>
+            <Text style={s.splitName}>
+              {plan.split.orders.length}{" "}
+              {plan.split.orders.length === 1 ? "order" : "orders"}
+            </Text>
+            <Text style={s.splitTotal}>{price(plan.split.totalPaise)}</Text>
+          </View>
+          <View style={s.split}>
+            {plan.split.orders.map((order) => (
+              <View
+                key={order.provider}
+                accessible
+                accessibilityLabel={`${STORES[order.provider].name}: items ${price(order.itemsPaise)}, ${order.feesPaise === null ? "fees unknown" : `estimated fees ${price(order.feesPaise)}`}`}
+                style={s.splitRow}
+              >
+                <StoreMark small provider={order.provider} />
+                <Text style={[s.splitName, s.grow]}>
+                  {STORES[order.provider].name}
                 </Text>
-                <Text style={s.splitTotal}>{price(plan.split.totalPaise)}</Text>
-              </View>
-              <View style={s.split}>
-                {plan.split.orders.map((order) => (
-                  <View
-                    key={order.provider}
-                    accessible
-                    accessibilityLabel={`${STORES[order.provider].name}: items ${price(order.itemsPaise)}, ${order.feesPaise === null ? "fees unknown" : `estimated fees ${price(order.feesPaise)}`}`}
-                    style={s.splitRow}
-                  >
-                    <StoreMark small provider={order.provider} />
-                    <Text style={[s.splitName, s.grow]}>
-                      {STORES[order.provider].name}
-                    </Text>
-                    <Text style={[s.note, s.figures]}>
-                      {price(order.itemsPaise)} +{" "}
-                      {order.feesPaise === null
-                        ? "fees unknown"
-                        : `${price(order.feesPaise)} fees`}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-              {explanation.value ? (
-                <Text style={s.explanation}>{explanation.value}</Text>
-              ) : (
-                explanation.enabled && (
-                  <Button
-                    accessibilityLabel="Ask thriftto to explain this plan"
-                    disabled={explanation.busy}
-                    onPress={explanation.start}
-                    style={s.left}
-                  >
-                    <Text style={s.action}>
-                      {explanation.busy
-                        ? "Explaining…"
-                        : "Ask thriftto to explain this plan"}
-                    </Text>
-                  </Button>
-                )
-              )}
-              {plan.nudges.map((nudge) => (
-                <Text key={nudge} style={s.nudge}>
-                  {nudge}
+                <Text style={[s.note, s.figures]}>
+                  {price(order.itemsPaise)} +{" "}
+                  {order.feesPaise === null
+                    ? "fees unknown"
+                    : `${price(order.feesPaise)} fees`}
                 </Text>
-              ))}
-              {suggestion && !busy && (
-                <>
-                  <Button
-                    accessibilityLabel={`See changes, ${suggestion.moves.length}`}
-                    accessibilityState={{ expanded: changes }}
-                    onPress={() => setChanges(!changes)}
-                    style={[s.left, s.toggle]}
-                  >
-                    <Text style={s.action}>
-                      See changes ({suggestion.moves.length})
-                    </Text>
-                    <Icon
-                      name={changes ? "up" : "down"}
-                      size={16}
-                      color={c.green}
-                    />
-                  </Button>
-                  {changes && (
-                    <View style={s.split}>
-                      {suggestion.moves.map((move) => (
-                        <Text key={move.key} style={s.note}>
-                          {move.label} {move.pack} ×{move.quantity}:{" "}
-                          {STORES[move.from].name} → {STORES[move.to].name}
-                        </Text>
-                      ))}
-                    </View>
-                  )}
-                  <Button
-                    accessibilityLabel={`Apply suggestion. ${suggestion.description}`}
-                    style={s.primary}
-                    onPress={() => {
-                      const { suggestion: fresh } = basketAdvice(
-                        cart,
-                        offers,
-                        connected,
-                        new Date(),
-                      );
-                      if (
-                        !fresh ||
-                        fresh.description !== suggestion.description
-                      ) {
-                        setMessage(
-                          "Prices expired. Search again for current offers.",
-                        );
-                        return;
-                      }
-                      update((current) =>
-                        current === cart ? fresh.next : current,
-                      );
-                      setChanges(false);
-                      setMessage("");
-                    }}
-                  >
-                    <Text style={s.primaryLabel}>
-                      Apply · save {price(suggestion.savingsPaise)}
-                    </Text>
-                  </Button>
-                </>
-              )}
-            </View>
+              </View>
+            ))}
+          </View>
+          {explanation.value ? (
+            <Text style={s.explanation}>{explanation.value}</Text>
+          ) : (
+            explanation.enabled && (
+              <Button
+                accessibilityLabel="Ask thriftto to explain this plan"
+                disabled={explanation.busy}
+                onPress={explanation.start}
+                style={s.left}
+              >
+                <Text style={s.action}>
+                  {explanation.busy
+                    ? "Explaining…"
+                    : "Ask thriftto to explain this plan"}
+                </Text>
+              </Button>
+            )
           )}
-        </>
+          {plan.nudges.map((nudge) => (
+            <Text key={nudge} style={s.nudge}>
+              {nudge}
+            </Text>
+          ))}
+          {suggestion && !busy && (
+            <>
+              <Button
+                accessibilityLabel={`See changes, ${suggestion.moves.length}`}
+                accessibilityState={{ expanded: changes }}
+                onPress={() => setChanges(!changes)}
+                style={[s.left, s.toggle]}
+              >
+                <Text style={s.action}>
+                  See changes ({suggestion.moves.length})
+                </Text>
+                <Icon
+                  name={changes ? "up" : "down"}
+                  size={16}
+                  color={c.green}
+                />
+              </Button>
+              {changes && (
+                <View style={s.split}>
+                  {suggestion.moves.map((move) => (
+                    <Text key={move.key} style={s.note}>
+                      {move.label} {move.pack} ×{move.quantity}:{" "}
+                      {STORES[move.from].name} → {STORES[move.to].name}
+                    </Text>
+                  ))}
+                </View>
+              )}
+              <Button
+                accessibilityLabel={`Apply suggestion. ${suggestion.description}`}
+                style={s.primary}
+                onPress={() => {
+                  const { suggestion: fresh } = basketAdvice(
+                    cart,
+                    offers,
+                    connected,
+                    new Date(),
+                  );
+                  if (!fresh || fresh.description !== suggestion.description) {
+                    setMessage(
+                      "Prices expired. Search again for current offers.",
+                    );
+                    return;
+                  }
+                  update((current) =>
+                    current === cart ? fresh.next : current,
+                  );
+                  setChanges(false);
+                  setMessage("");
+                }}
+              >
+                <Text style={s.primaryLabel}>
+                  Apply · save {price(suggestion.savingsPaise)}
+                </Text>
+              </Button>
+            </>
+          )}
+        </View>
       )}
       {pin && !review && !busy && stores.length > 1 && !orders && (
         <Button
@@ -827,7 +855,7 @@ export function CartSheet({
               </View>
               {items.map((item) => (
                 <View key={item.key} style={s.item}>
-                  <ProductImage uri={item.imageUrl} />
+                  <ProductImage provider={item.provider} uri={item.imageUrl} />
                   <View style={s.grow}>
                     <Text numberOfLines={2} style={s.itemName}>
                       {item.label}
@@ -838,7 +866,10 @@ export function CartSheet({
                         !currentPrice(item, pin, now) && s.warnText,
                       ]}
                     >
-                      {item.pack} · {price(paise(item.priceInr))}
+                      {item.pack} ·{" "}
+                      {item.observedAt
+                        ? price(paise(item.priceInr))
+                        : "Not confirmed"}
                     </Text>
                     <Button
                       accessibilityLabel={

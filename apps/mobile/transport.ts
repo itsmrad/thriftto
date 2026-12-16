@@ -9,16 +9,17 @@ function canonicalHttp(raw: string, url: URL) {
   );
 }
 
-function tailnet(url: URL) {
-  const parts = url.hostname.split(".");
+function development() {
+  return typeof __DEV__ !== "undefined"
+    ? __DEV__
+    : process.env.NODE_ENV !== "production" && !!process.env.NODE_TEST_CONTEXT;
+}
+
+function cleartext(url: URL) {
+  if (loopback(url)) return development();
   return (
-    parts.length === 4 &&
-    parts[0] === "100" &&
-    Number(parts[1]) >= 64 &&
-    Number(parts[1]) <= 127 &&
-    parts.every(
-      (part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255,
-    )
+    (development() || process.env.EXPO_PUBLIC_BUILD_PROFILE === "preview") &&
+    url.origin === "http://100.69.234.6:8084"
   );
 }
 
@@ -32,7 +33,7 @@ export function pricesEndpoint(env?: { EXPO_PUBLIC_PRICES_ENDPOINT?: string }) {
     if (url.username || url.password) return undefined;
     if (
       url.protocol !== "https:" &&
-      !(canonicalHttp(raw, url) && (loopback(url) || tailnet(url)))
+      !(canonicalHttp(raw, url) && cleartext(url))
     )
       return undefined;
     if (raw === url.origin) return `${raw}/v2/prices`;
@@ -42,15 +43,11 @@ export function pricesEndpoint(env?: { EXPO_PUBLIC_PRICES_ENDPOINT?: string }) {
   }
 }
 
-export function allowedTransport(
-  raw: string,
-  url: URL,
-  allowLoopback: boolean,
-) {
+export function allowedTransport(raw: string, url: URL) {
   if (url.username || url.password) return false;
   if (url.protocol === "https:") return true;
-  if (!canonicalHttp(raw, url)) return false;
-  if (loopback(url)) return allowLoopback;
+  if (!canonicalHttp(raw, url) || !cleartext(url)) return false;
+  if (loopback(url)) return true;
   const prices = pricesEndpoint();
   return !!prices && url.origin === new URL(prices).origin;
 }

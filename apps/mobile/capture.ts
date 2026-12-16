@@ -1,5 +1,7 @@
-import { searchIdentity } from "@thriftto/capture";
+import { mediaUrl, searchIdentity } from "@thriftto/capture";
 import { allowedTransport } from "./transport.ts";
+
+export { mediaUrl };
 export const PROVIDERS = [
   "blinkit",
   "zepto",
@@ -274,12 +276,7 @@ export function ingestEndpoint(env?: { EXPO_PUBLIC_INGEST_ENDPOINT?: string }) {
   } catch {
     return undefined;
   }
-  const development =
-    typeof __DEV__ !== "undefined"
-      ? __DEV__
-      : process.env.NODE_ENV !== "production" &&
-        !!process.env.NODE_TEST_CONTEXT;
-  if (!allowedTransport(raw, url, development)) return undefined;
+  if (!allowedTransport(raw, url)) return undefined;
   if (blockedIngestHost(url.hostname.replace(/\.$/, ""))) return undefined;
   return raw;
 }
@@ -430,13 +427,9 @@ function parseCandidate(value: unknown, expected: Provider) {
   if ("quickService" in row && typeof row.quickService !== "boolean") return;
   const display: { imageUrl?: string; mrpInr?: string } = {};
   if ("imageUrl" in row) {
-    const image =
-      typeof row.imageUrl === "string" && row.imageUrl.length <= 2048
-        ? URL.parse(row.imageUrl)
-        : null;
-    if (image?.protocol !== "https:" || image.username || image.password)
-      return;
-    display.imageUrl = image.href;
+    const image = mediaUrl(expected, row.imageUrl);
+    if (!image) return;
+    display.imageUrl = image;
   }
   if ("mrpInr" in row) {
     if (

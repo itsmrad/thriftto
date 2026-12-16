@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { mediaUrl } from "./capture";
 import { ProductImage } from "./ProductImage";
 import { type Group, price, stores } from "./products";
 import { quoteAge, unitPrice } from "./quotes";
@@ -66,7 +67,14 @@ export default function Offers({
   return (
     <View style={s.section}>
       <View style={s.summary}>
-        <ProductImage uri={group.imageUrl} />
+        <ProductImage
+          provider={
+            group.offers.find(({ provider }) =>
+              mediaUrl(provider, group.imageUrl),
+            )?.provider
+          }
+          uri={group.imageUrl}
+        />
         <View style={s.nameBlock}>
           <Text accessibilityRole="header" style={s.heading}>
             Available nearby

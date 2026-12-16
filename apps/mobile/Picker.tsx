@@ -99,7 +99,12 @@ export function ProductSheet({
         <ScrollView contentContainerStyle={s.scroll}>
           <View style={s.photo}>
             <View style={s.photoInner}>
-              <ProductImage large bare uri={item.imageUrl ?? group.imageUrl} />
+              <ProductImage
+                large
+                bare
+                provider={item.imageUrl ? item.provider : group.imageProvider}
+                uri={item.imageUrl ?? group.imageUrl}
+              />
             </View>
           </View>
           <View style={s.body}>
