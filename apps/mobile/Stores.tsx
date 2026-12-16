@@ -31,6 +31,7 @@ import {
 } from "./bridge";
 import { PROVIDERS, type Provider, STORES } from "./capture";
 import { captureScript, cartScript } from "./capture.bundle";
+import { openCartDrawer } from "./cart";
 
 import {
   ADDRESS_PAGES,
@@ -176,6 +177,8 @@ export function StorePage({
   reduced: boolean;
 }) {
   const [uri, setUri] = useState(page.uri);
+  const storefront = useRef<WebView>(null);
+  const opened = useRef(false);
   const [diagnostic, setDiagnostic] = useState<string>();
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
@@ -262,7 +265,7 @@ export function StorePage({
                   : page.mode === "connect"
                     ? `Sign in and set your delivery location on ${name}. Tap Done to check prices with a milk search.`
                     : page.mode === "checkout"
-                      ? `Check your ${name} cart, choose payment and pay on ${name}. thriftto doesn’t see this page.`
+                      ? `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
                       : `Fix what ${name} is asking for. Tap Done to check prices with a milk search.`}
             </Text>
           )}
@@ -277,10 +280,21 @@ export function StorePage({
         <View style={s.grow}>
           {createElement(Web, {
             ...shared,
+            ref: storefront,
             setSupportMultipleWindows: signIn === "instamart",
             source: { uri },
             onLoadStart: () => setLoaded(false),
-            onLoad: () => setLoaded(true),
+            onLoad: (event) => {
+              setLoaded(true);
+              if (page.mode !== "checkout" || opened.current) return;
+              const script = openCartDrawer(
+                page.provider,
+                event.nativeEvent.url,
+              );
+              if (!script) return;
+              opened.current = true;
+              storefront.current?.injectJavaScript(script);
+            },
             style: s.web,
             allowsBackForwardNavigationGestures: true,
             onShouldStartLoadWithRequest: (request) => {

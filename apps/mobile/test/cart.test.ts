@@ -15,6 +15,7 @@ import {
   cartNavigation,
   clearStore,
   type Outcome,
+  openCartDrawer,
   parseCart,
   reconcileStore,
   recordAdds,
@@ -138,6 +139,64 @@ test("capture is off on cart, checkout, payment, order and address paths", () =>
   for (const page of Object.values(CHECKOUT_PAGES)) {
     assert.equal(page.verified, false);
     assert.equal(new URL(page.url).protocol, "https:");
+  }
+});
+
+test("payment handoffs use cart routes or a single visible storefront control", () => {
+  assert.equal(new URL(CHECKOUT_PAGES.zepto.url).pathname, "/cart");
+  assert.equal(
+    new URL(CHECKOUT_PAGES.instamart.url).pathname,
+    "/instamart/cart",
+  );
+  for (const provider of ["blinkit", "amazon-now"] as const) {
+    const href = CHECKOUT_PAGES[provider].url;
+    const code = openCartDrawer(provider, href);
+    assert.ok(code);
+    assert.equal(openCartDrawer(provider, `${href}checkout`), undefined);
+    const control =
+      provider === "blinkit"
+        ? '<div class="CartButton__Button-sc-1fuy2nj-5">My Cart</div>'
+        : '<button aria-label="Go to cart">Cart</button>';
+    for (const [html, url, expected] of [
+      [control, href, 1],
+      [control + control, href, 0],
+      [control, `${href}checkout`, 0],
+      [`<div hidden>${control}</div>`, href, 0],
+    ] as const) {
+      const { document } = parseHTML(
+        `<html><body>${html}<button>Pay</button></body></html>`,
+      );
+      let clicks = 0;
+      const first = document.body.firstElementChild;
+      assert.ok(first);
+      const children = [...document.body.children];
+      for (const [index, node] of children.entries()) {
+        Object.assign(node, {
+          getBoundingClientRect: () => ({
+            left: index * 30,
+            top: 0,
+            width: 30,
+            height: 20,
+          }),
+        });
+        node.addEventListener("click", () => {
+          assert.equal(node, first);
+          clicks++;
+        });
+      }
+      const window = {};
+      runInNewContext(code, {
+        document: Object.assign(document, {
+          elementFromPoint: (x: number) => children[Math.floor(x / 30)],
+        }),
+        window,
+        top: window,
+        location: { href: url },
+        getComputedStyle: () => ({ visibility: "visible" }),
+        setTimeout: () => {},
+      });
+      assert.equal(clicks, expected);
+    }
   }
 });
 

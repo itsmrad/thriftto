@@ -224,26 +224,21 @@ export function CartSheet({
       setMessage("Confirm one PIN for all items before checkout.");
       return;
     }
-    if (
-      cart.some(
-        (item) =>
-          item.provider === provider && !currentPrice(item, pin, new Date()),
-      )
-    ) {
-      setMessage("Refresh stale prices before checkout.");
-      return;
-    }
     if (run.current) return;
     setMessage("");
     if (!connected.includes(provider)) {
       setMessage(`Connect ${STORES[provider].name} first.`);
       return;
     }
-    if (cart.some((item) => item.provider === provider && needsReview(item)))
-      return proceed(provider);
-    const pending = cart.filter((entry) => entry.provider === provider);
-    const first = pending[0];
-    if (!first) return;
+    const pending = cart.filter(
+      (entry) => entry.provider === provider && !needsReview(entry),
+    );
+    if (!pending.length) return proceed(provider);
+    const first = pending.find((item) => currentPrice(item, pin, new Date()));
+    if (!first) {
+      setMessage("Refresh a price before adding this item.");
+      return;
+    }
     setRunning({ provider, done: 0, total: 1 });
     let mounting: Job | undefined;
     let reservation: CartItem | undefined;
@@ -303,7 +298,9 @@ export function CartSheet({
           provider,
           outcomes: [
             ...outcomes,
-            ...pending.slice(1).map((item) => ({ item, result: undefined })),
+            ...pending
+              .filter((item) => item !== first)
+              .map((item) => ({ item, result: undefined })),
           ],
         });
       },
@@ -624,7 +621,9 @@ export function CartSheet({
         .filter((store) => !active || active === store.provider)
         .map(({ provider, items, subtotalPaise, lines, from, threshold }) => {
           const name = STORES[provider].name;
-          const locked = items.some(needsReview);
+          const pending = items.filter((item) => !needsReview(item));
+          const locked = !pending.length;
+          const ready = pending.some((item) => currentPrice(item, pin, now));
           const outdated = items.some((item) => !currentPrice(item, pin, now));
           const progress = threshold
             ? Math.min(100, Math.floor((subtotalPaise * 100) / threshold))
@@ -677,6 +676,23 @@ export function CartSheet({
                           style={s.left}
                         >
                           <Text style={s.action}>Fix on {name}</Text>
+                        </Button>
+                        <Button
+                          accessibilityLabel={`Mark ${item.label}, ${item.pack}, as added on ${name}`}
+                          onPress={() => {
+                            void update((current) =>
+                              current.map((entry) => {
+                                if (entry !== item || !entry.uncertain)
+                                  return entry;
+                                const { uncertain: _, ...confirmed } = entry;
+                                return { ...confirmed, added: entry.quantity };
+                              }),
+                            );
+                            setReview(undefined);
+                          }}
+                          style={s.left}
+                        >
+                          <Text style={s.action}>Mark as added</Text>
                         </Button>
                       </>
                     ) : (
@@ -732,20 +748,25 @@ export function CartSheet({
                     </View>
                     {pin &&
                       (!orders || outdated) &&
-                      !review &&
+                      (!review || !currentPrice(item, pin, now)) &&
                       connected.length > 0 && (
                         <Button
                           accessibilityLabel={`Refresh prices for ${item.label}, ${item.pack}, once per connected store`}
                           disabled={busy}
                           style={s.left}
-                          onPress={() => setApproval({ item })}
+                          onPress={() => {
+                            setReview(undefined);
+                            setApproval({ item });
+                          }}
                         >
                           <Text style={s.action}>
                             {refreshing === item.key
                               ? "Checking stores…"
-                              : stale.includes(item.key)
-                                ? "Prices expired · Refresh"
-                                : "Refresh prices"}
+                              : !currentPrice(item, pin, now)
+                                ? "Refresh price"
+                                : stale.includes(item.key)
+                                  ? "Prices expired · Refresh"
+                                  : "Refresh prices"}
                           </Text>
                         </Button>
                       )}
@@ -807,7 +828,7 @@ export function CartSheet({
                 accessibilityLabel={
                   locked ? `Check cart on ${name}` : `Checkout on ${name}`
                 }
-                disabled={busy || !pin || (!locked && outdated)}
+                disabled={busy || !pin || (!locked && !ready)}
                 onPress={() =>
                   locked ? proceed(provider) : setApproval({ provider })
                 }
@@ -817,7 +838,17 @@ export function CartSheet({
                   {locked ? "Check cart" : "Checkout"} on {name}
                 </Text>
               </Button>
-              {!locked && (
+              {!locked && items.some(needsReview) && (
+                <Button
+                  accessibilityLabel={`Check cart on ${name}`}
+                  disabled={busy}
+                  onPress={() => proceed(provider)}
+                  style={s.left}
+                >
+                  <Text style={s.action}>Check cart on {name}</Text>
+                </Button>
+              )}
+              {!items.some(needsReview) && (
                 <Button
                   accessibilityLabel={`Mark ${name} order done and clear it`}
                   disabled={busy}
