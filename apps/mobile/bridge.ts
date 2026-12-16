@@ -137,7 +137,7 @@ export function bridge(
         }}});
       })();true;`;
     },
-    accept(sender: string, data: string) {
+    accept(sender: string, data: string, diagnostic?: (data: unknown) => void) {
       if (!committed || closed || !origin || data.length > 2_000_000) return;
       if (!allows(sender) && sender !== origin && sender !== `${origin}/`)
         return;
@@ -155,6 +155,15 @@ export function bridge(
           typeof envelope.data !== "string"
         )
           return;
+        if (
+          product &&
+          diagnostic &&
+          envelope.data.length <= 4096 &&
+          envelope.data.startsWith('{"type":"thriftto-cart-trace",')
+        ) {
+          diagnostic(JSON.parse(envelope.data));
+          return;
+        }
         if (
           product &&
           envelope.data.length <= 2048 &&

@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
 import { bridge } from "../bridge.ts";
-import { cartScript } from "../capture.bundle.ts";
+import { cartDebugScript, cartScript } from "../capture.bundle.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
 import {
   type AddResult,
@@ -25,6 +25,7 @@ import {
   startCheckout,
   updatePrice,
 } from "../cart.ts";
+import { cartDiagnostic, safeNodes } from "../cart-diagnostic.ts";
 import { sensitivePath } from "../paths.ts";
 import type { Job, JobEvent } from "../search.ts";
 
@@ -475,10 +476,11 @@ function runCart(
   href: string,
   params: object,
   reports: unknown[] = [],
+  diagnostic?: ReturnType<typeof cartDiagnostic>,
 ) {
   let now = 0;
   return new Promise<Record<string, unknown>>((resolve) => {
-    runInNewContext(cartScript, {
+    runInNewContext(diagnostic ? cartDebugScript : cartScript, {
       URL,
       URLSearchParams,
       Date: class extends Date {
@@ -499,6 +501,10 @@ function runCart(
         ReactNativeWebView: {
           postMessage: (message: string) => {
             const report = JSON.parse(message);
+            if (report.type === "thriftto-cart-trace") {
+              diagnostic?.trace(report);
+              return;
+            }
             if (report.status === "progress") reports.push(report);
             else resolve(report);
           },
@@ -571,6 +577,147 @@ test("Blinkit selected pack confirms a nested stepper or an exact cart delta, ne
     );
     assert.equal(corrections, mode === "overshoot" ? 1 : 0);
   }
+});
+
+test("scoped post-add steppers require an exact visible quantity, never a lone Remove", async () => {
+  for (const [markup, expected] of [
+    [
+      '<button aria-label="Remove">−</button><span role="spinbutton" aria-valuenow="1"></span><button aria-label="Increase item quantity">+</button>',
+      "added",
+    ],
+    [
+      '<button aria-label="Decrease quantity">−</button><span aria-label="Quantity: 1"></span>',
+      "added",
+    ],
+    ['<button aria-label="Remove">−</button>', "failed"],
+    [
+      '<button aria-label="Remove">−</button><span aria-label="Quantity: 2"></span>',
+      "failed",
+    ],
+    ['<button aria-label="Remove">−</button><span hidden>1</span>', "failed"],
+  ]) {
+    const { document } = productPage({ count: 0 });
+    const slot = document.getElementById("slot");
+    assert.ok(slot);
+    slot.innerHTML = '<button id="add">ADD</button>';
+    const add = document.getElementById("add");
+    assert.ok(add);
+    add.onclick = () => {
+      add.outerHTML = markup ?? "";
+    };
+    const result = await runCart(document, url(pvid), target);
+    assert.equal(result.status, expected);
+  }
+});
+
+test("a disappearing Zepto Add needs both cart count and total deltas", async () => {
+  for (const [total, count, expected] of [
+    ["77", 3, "added"],
+    ["78", 3, "failed"],
+    ["77", 4, "failed"],
+  ] as const) {
+    const { document } = productPage({ count: 0 });
+    const slot = document.getElementById("slot");
+    assert.ok(slot);
+    slot.innerHTML = '<button id="add">ADD</button>';
+    const add = document.getElementById("add");
+    assert.ok(add);
+    const bar = document.createElement("button");
+    bar.textContent = "View cart · 2 items · ₹50";
+    document.body.append(bar);
+    add.onclick = () => {
+      add.remove();
+      bar.textContent = `View cart · ${count} items · ₹${total}`;
+    };
+    const result = await runCart(document, url(pvid), target);
+    assert.equal(result.status, expected);
+  }
+});
+
+test("only the development script traces controls and native logging revalidates every field", async () => {
+  assert.doesNotMatch(cartScript, /thriftto-cart-trace/);
+  assert.match(cartDebugScript, /thriftto-cart-trace/);
+  for (const success of [false, true]) {
+    const { document } = productPage({ count: 0 });
+    const add = document.getElementById("add");
+    assert.ok(add);
+    const slot = document.getElementById("slot");
+    assert.ok(slot);
+    slot.innerHTML =
+      '<button aria-label="Add">ADD</button><button aria-label="Private Person">Private Place</button>';
+    const button = slot.querySelector("button");
+    assert.ok(button);
+    if (success)
+      button.onclick = () => {
+        button.outerHTML =
+          '<button aria-label="Remove">−</button><span>1</span><button aria-label="Increase">+</button>';
+      };
+    const bar = document.createElement("button");
+    bar.textContent = "View cart · 2 items · ₹50";
+    document.body.append(bar);
+    const lines: string[] = [];
+    const diag = cartDiagnostic("zepto", (line) => lines.push(line));
+    const result = await runCart(document, url(pvid), target, [], diag);
+    diag.finish(result.status === "added" ? "added" : "not_confirmed");
+    diag.finish("uncertain");
+    assert.equal(lines.length, 1);
+    const line = lines[0] ?? "";
+    assert.match(line, /^\[thriftto-cart\] /);
+    assert.doesNotMatch(line, /Private|₹|Milk|https|productId/);
+    const parsed = JSON.parse(line.slice("[thriftto-cart] ".length));
+    assert.equal(parsed.result, success ? "added" : "not_confirmed");
+    assert.equal(parsed.before.card[1][2], "Add");
+    assert.equal(parsed.before.bar[0][3], "View cart · 2 items ·");
+    assert.equal(parsed.after.card[1][2], success ? "Remove" : "Add");
+  }
+  const forged = safeNodes([
+    ["CustomName", "secret", "Remove Private Person", "9".repeat(10)],
+  ]);
+  assert.deepEqual(forged, [["other", "", "", ""]]);
+});
+
+test("a canonical page without a matching card is diagnostic only", async () => {
+  const clicks = { count: 0 };
+  const { document } = productPage(clicks);
+  document.getElementById("product")?.removeAttribute("data-product-id");
+  const canonical = document.createElement("link");
+  canonical.setAttribute("rel", "canonical");
+  canonical.setAttribute("href", url(pvid));
+  document.head.append(canonical);
+  const lines: string[] = [];
+  const diag = cartDiagnostic("zepto", (line) => lines.push(line));
+  const result = await runCart(document, url(pvid), target, [], diag);
+  assert.equal(clicks.count, 0);
+  assert.equal(result.reason, "price_unreadable");
+  diag.finish("uncertain", result.reason);
+  diag.finish("uncertain");
+  assert.equal(lines.length, 1);
+  const parsed = JSON.parse((lines[0] ?? "").slice("[thriftto-cart] ".length));
+  assert.equal(parsed.result, "uncertain");
+  assert.equal(parsed.reason, "price_unreadable");
+  assert.equal(parsed.before.card[1][3], "ADD");
+  assert.equal(parsed.after, null);
+});
+
+test("diagnostic frames cannot consume a cart receipt", () => {
+  const href = url(pvid);
+  const op = bridge("job", href, pvid);
+  assert.ok(op.commit(href));
+  const envelope = (data: string) =>
+    JSON.stringify({ operation: "job", href, product: pvid, data });
+  const trace = test.mock.fn();
+  assert.equal(
+    op.accept(
+      href,
+      envelope(
+        JSON.stringify({ type: "thriftto-cart-trace", phase: "before" }),
+      ),
+      trace,
+    ),
+    undefined,
+  );
+  assert.equal(trace.mock.callCount(), 1);
+  assert.equal(op.accept(href, envelope("final"), trace), "final");
 });
 
 test("only a visible stepper readback releases the completion receipt", async () => {
