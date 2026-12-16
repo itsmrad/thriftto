@@ -81,6 +81,7 @@ type WebProps = {
   ref?: Ref<WebView>;
   source: { uri: string };
   style?: object;
+  containerStyle?: object;
   originWhitelist?: string[];
   sharedCookiesEnabled?: boolean;
   injectedJavaScript?: string;
@@ -752,6 +753,11 @@ function JobPage({
       sharedCookiesEnabled: false,
     }),
     source: { uri: job.url },
+    containerStyle:
+      job.kind === "search" &&
+      (job.provider === "blinkit" || job.provider === "instamart")
+        ? s.lazyListing
+        : StyleSheet.absoluteFill,
     style: StyleSheet.absoluteFill,
     onLoadStart: ({ nativeEvent }) => {
       if (
@@ -1293,6 +1299,13 @@ const s = StyleSheet.create({
   doneLabel: { color: c.ink, fontWeight: "700" },
   web: { flex: 1, backgroundColor: "#fff" },
   hidden: { position: "absolute", left: 0, top: 0, opacity: 0 },
+  lazyListing: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 4600,
+  },
   note: { color: c.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
   warn: { color: c.warning },
   action: { color: c.mint, fontWeight: "600", fontSize: 15, flexShrink: 1 },
