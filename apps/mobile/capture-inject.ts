@@ -27,18 +27,46 @@ const submit =
     ? nowSearch(view.__thrifttoQuery)
     : undefined;
 
+const STABLE_MS = 1_200;
+let steady: { cards: string; since: number; message: string } | undefined;
+let observer: MutationObserver | undefined;
+let dirty = true;
+
 function current() {
   return destinations.includes(location.href) && document === initialDocument;
 }
 
+function post(message: string) {
+  observer?.disconnect();
+  view.ReactNativeWebView?.postMessage(message);
+}
+
+function hold(cards: typeof steady & object) {
+  const now = Date.now();
+  if (now - cards.since >= STABLE_MS || now - started >= wait)
+    return post(cards.message);
+  if (!observer && typeof MutationObserver === "function") {
+    observer = new MutationObserver(() => {
+      dirty = true;
+    });
+    observer.observe(initialDocument.documentElement, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
+  }
+  setTimeout(poll, 250);
+}
+
 function poll() {
-  if (!current()) return;
+  if (!current()) return observer?.disconnect();
   const url = new URL(href);
   if (nowStore) {
     const elapsed = Date.now() - started;
     const gate = interruption() ?? (needsNowLocation() ? "location" : "ok");
-    if (gate !== "ok" || !submit || elapsed >= wait) {
-      view.ReactNativeWebView?.postMessage(
+    if (gate !== "ok" || !submit || (!steady && elapsed >= wait)) {
+      post(
         JSON.stringify({
           type: "thriftto-capture",
           page: gate,
@@ -61,6 +89,8 @@ function poll() {
   if (!read) return;
   let report: PageRead | undefined;
   const gate = interruption();
+  if (steady && !dirty && !gate) return hold(steady);
+  dirty = !observer;
   const state =
     gate ??
     (minutes || nowStore || url.pathname === "/tez/browse" ? "ok" : undefined);
@@ -88,6 +118,7 @@ function poll() {
   const pending =
     (page === "ok" && !bigbasketEmpty) ||
     (!gate && blinkit && page === "location" && elapsed < 1500);
+  if (!rows.length) steady = undefined;
   if (!rows.length && pending && elapsed < wait) {
     setTimeout(poll, 500);
     return;
@@ -96,22 +127,25 @@ function poll() {
     ? "parserError"
     : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
       "none");
-  view.ReactNativeWebView?.postMessage(
-    JSON.stringify({
-      type: "thriftto-capture",
-      candidates:
-        page === "ok"
-          ? rows.map(
-              ({ provider: _, sku: __, confidence: ___, ...candidate }) =>
-                candidate,
-            )
-          : [],
-      page,
-      ...(wait
-        ? { diagnostic: { cards: report?.cardsSeen ?? rows.length, reason } }
-        : {}),
-    }),
-  );
+  const message = JSON.stringify({
+    type: "thriftto-capture",
+    candidates:
+      page === "ok"
+        ? rows.map(
+            ({ provider: _, sku: __, confidence: ___, ...candidate }) =>
+              candidate,
+          )
+        : [],
+    page,
+    ...(wait
+      ? { diagnostic: { cards: report?.cardsSeen ?? rows.length, reason } }
+      : {}),
+  });
+  if (!rows.length || !wait) return post(message);
+  const cards = `${rows.length}/${report?.cardsSeen ?? 0}`;
+  if (steady?.cards === cards) steady.message = message;
+  else steady = { cards, since: Date.now(), message };
+  hold(steady);
 }
 
 if (submit || capturePath(href)) poll();

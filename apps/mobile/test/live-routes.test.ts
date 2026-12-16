@@ -75,8 +75,9 @@ test("the signed-in fixture settles after a canonical commit or a same-document 
       },
     };
     const timers: (() => void)[] = [];
+    let now = 0;
     runInNewContext(
-      channel.script(`window.__thrifttoSettle=8000;${captureScript}`),
+      channel.script(`window.__thrifttoSettle=13000;${captureScript}`),
       {
         document,
         location,
@@ -84,7 +85,12 @@ test("the signed-in fixture settles after a canonical commit or a same-document 
         top: window,
         URL,
         URLSearchParams,
-        setTimeout: (f: () => void) => timers.push(f),
+        Date: { now: () => now },
+        setTimeout: (f: () => void, delay: number) =>
+          timers.push(() => {
+            now += delay;
+            f();
+          }),
       },
     );
     if (first === original) {
@@ -92,6 +98,8 @@ test("the signed-in fixture settles after a canonical commit or a same-document 
       document.body.innerHTML = parseHTML(html).document.body.innerHTML;
       timers.shift()?.();
     }
+    assert.equal(replies.length, 0);
+    while (timers.length && now < 2000) timers.shift()?.();
     assert.equal(replies.length, 1);
     const payload = channel.accept(canonical, replies[0] ?? "");
     assert.ok(payload);
@@ -261,6 +269,7 @@ function fixture(href: string, html: string) {
   };
   const channel = bridge("job", href);
   assert.ok(channel.commit(href));
+  let now = 0;
   Object.defineProperty(document.body, "innerText", {
     get() {
       throw new Error("must not read the whole page");
@@ -275,6 +284,11 @@ function fixture(href: string, html: string) {
       URL,
       URLSearchParams,
       DOMParser,
+      Date: { now: () => now },
+      setTimeout: (f: () => void, delay: number) => {
+        now += delay;
+        f();
+      },
       getComputedStyle: (el: Element) => ({
         visibility: "visible",
         textDecorationLine: el.matches(".old") ? "line-through" : "none",

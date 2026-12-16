@@ -285,12 +285,17 @@ test("no connected store means no page loads", () => {
   assert.deepEqual(web.finished(), []);
 });
 
-test("all seven run in parallel with a 15 second timeout each", () => {
+test("all seven run in parallel with a 15 second timeout except Instamart at 20", () => {
   const web = fakeWebViews(PROVIDERS);
   assert.equal(MAX_PARALLEL, 7);
   assert.equal(web.mounted().length, 7);
   assert.equal(web.timers.length, 7);
-  assert.ok(web.timers.every((timer) => timer.ms === 15_000));
+  assert.deepEqual(
+    web.timers.map((timer) => timer.ms),
+    web
+      .mounted()
+      .map((job) => (job.provider === "instamart" ? 20_000 : 15_000)),
+  );
   for (const timer of web.timers) timer.fn();
   assert.ok(web.updates.every(([, result]) => result.status === "timed_out"));
   assert.deepEqual(web.finished(), []);

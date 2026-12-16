@@ -43,9 +43,9 @@ import {
   type Job,
   type JobEvent,
   restoreConnections,
-  SETTLE_MS,
   STATUS_TEXT,
   type StoreResult,
+  settleMs,
   startSearch,
 } from "./search";
 
@@ -355,7 +355,8 @@ function jobIdentity(job: Job) {
 }
 
 type Report = (id: string, event: JobEvent) => void;
-const searchScript = `window.__thrifttoSettle=${SETTLE_MS};${captureScript}`;
+const searchScript = (provider: Provider) =>
+  `window.__thrifttoSettle=${settleMs(provider)};${captureScript}`;
 function HiddenPage({ job, report }: { job: Job; report: Report }) {
   const web = useRef<WebView>(null);
   const [diagnostic] = useState(() =>
@@ -380,7 +381,7 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     );
     const atDocumentEnd =
       design.ios && job.kind === "search" && channel.commit(job.url)
-        ? channel.script(searchScript)
+        ? channel.script(searchScript(job.provider))
         : undefined;
     return { channel, atDocumentEnd };
   });
@@ -458,7 +459,7 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
       const code =
         job.kind === "cart"
           ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
-          : searchScript;
+          : searchScript(job.provider);
       injectedCart.current = job.kind === "cart";
       web.current?.injectJavaScript(channel.script(code));
     },

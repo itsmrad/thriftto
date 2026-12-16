@@ -80,6 +80,13 @@ export const MAX_PARALLEL = 7;
 export const PRODUCTION_PARALLEL = 2;
 export const STORE_TIMEOUT_MS = 15_000;
 export const SETTLE_MS = 8_000;
+// Instamart renders its search cards 9-14 s after the request on a simulator.
+const SLOW_STORES: Partial<Record<Provider, number>> = { instamart: 20_000 };
+export const storeTimeout = (provider: Provider) =>
+  SLOW_STORES[provider] ?? STORE_TIMEOUT_MS;
+/** How long a background search page waits for cards after document end. */
+export const settleMs = (provider: Provider) =>
+  SETTLE_MS + storeTimeout(provider) - STORE_TIMEOUT_MS;
 export const CONNECTED_KEY = "thriftto.storeAccess";
 export const KEPT_KEY = "thriftto.keptObservations";
 const MAX_KEPT = 500;
@@ -262,7 +269,7 @@ export function runJobs<T>(options: {
       const job = queue.shift() as Job;
       const timer = timers.set(
         () => finish(job.id, options.timeout(job)),
-        options.timeoutMs ?? STORE_TIMEOUT_MS,
+        options.timeoutMs ?? storeTimeout(job.provider),
       );
       active.set(job.id, { job, timer });
     }
@@ -446,7 +453,7 @@ export function startSearch(options: {
     timeout: (job) => ({
       status: "timed_out",
       url: job.url,
-      diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(STORE_TIMEOUT_MS, now().getTime() - start)} ms · 0 cards · no response`,
+      diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(storeTimeout(job.provider), now().getTime() - start)} ms · 0 cards · no response`,
     }),
     update: (job, result) => options.update(job.provider, result),
     done: (results) =>
