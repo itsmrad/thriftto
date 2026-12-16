@@ -3,6 +3,7 @@ import {
   availabilityFromSchema,
   availabilityFromText,
   type Candidate,
+  concealed,
   embeddedPrice,
   explicitStock,
   type PageRead,
@@ -32,6 +33,8 @@ const SERVICE_VALUES = new Set([
   "quick delivery",
 ]);
 const TEXT = /\bbbnow\b|\bbb now\b|\bbigbasket now\b|\bquick delivery\b/i;
+// The bbnow card badge and location bar read "10 mins" / "Delivers in 8 mins".
+const MINUTES = /^(?:delivers in )?\d{1,2} mins?$/i;
 
 function digitId(value: unknown): string | undefined {
   const raw =
@@ -154,11 +157,11 @@ function jsonBlocks(doc: Document): unknown[] {
 function pageShows(doc: Document): boolean {
   const root = doc.body ?? doc.documentElement;
   if (!root) return false;
+  const hidden = concealed(doc);
   for (const el of root.querySelectorAll("*")) {
     if (
-      el.closest(
-        "script, style, noscript, nav, footer, header, [hidden], [aria-hidden=true]",
-      )
+      el.closest("script, style, noscript, nav, footer, header") ||
+      hidden(el)
     )
       continue;
     const marked = (el.getAttribute("data-service") ?? "")
@@ -173,7 +176,11 @@ function pageShows(doc: Document): boolean {
       el.getAttribute("title") ?? "",
     ]) {
       const value = bit.replace(/\s+/g, " ").trim();
-      if (value.length > 0 && value.length <= 48 && TEXT.test(value))
+      if (
+        value.length > 0 &&
+        value.length <= 48 &&
+        (TEXT.test(value) || MINUTES.test(value))
+      )
         return true;
     }
   }

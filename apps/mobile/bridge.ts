@@ -24,7 +24,9 @@ export function visibleDecision(
     )
       return "load";
   }
-  return top === false && decision === "external" ? "block" : decision;
+  // Visible store pages need third-party frames such as reCAPTCHA; hidden capture pages keep their own stricter rule.
+  if (top === false) return decision === "block" ? "block" : "load";
+  return decision;
 }
 
 export function signInRedirect(start: string, target: string) {

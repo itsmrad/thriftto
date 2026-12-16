@@ -163,3 +163,70 @@ test("visible DOM uses the labeled selling price when the page says quick delive
     /document\.cookie|localStorage|sessionStorage|indexedDB|XMLHttpRequest|\bfetch\s*\(|chrome\./,
   );
 });
+
+// Redacted from a hydrated www.bigbasket.com/ps/ card (Chakra class names dropped).
+const card = (id: string, slug: string, name: string, price: string) =>
+  `<li><div><a href="/pd/${id}/${slug}/"><div><div><img alt="${name} 1 L " src="https://www.bbassets.com/media/uploads/p/s/${id}_8-${slug}.jpg?tr=w-132,h-132,q-80"></div><span>₹1 OFF</span></div></a></div><div><h3><a href="/pd/${id}/${slug}/"><div><div>Amul</div><div>10 mins</div></div><div>${name}</div></a><div><p>1 L </p><button></button></div></h3></div><div><span>₹${price}</span><s>₹86</s></div><div><span>Har Din Sasta!</span><div role="group"><button><p>Add</p></button></div></div></li>`;
+const hydrated = (cards: string, hidden = ' aria-hidden="true"') =>
+  `<div${hidden}><header><p>Select location to view product availability in your area</p></header><main>${cards}</main></div><div role="dialog" aria-modal="true"><p>Get the bigbasket app for Better experience</p><button>Download App now</button><button>Continue with web</button></div>`;
+
+test("BigBasket cards behind the app-install sheet are still read", () => {
+  const { document, url } = page(
+    hydrated(
+      card(
+        "40175764",
+        "amul-amul-gold-1-l",
+        "Amul Gold Homogenised Milk",
+        "83",
+      ) +
+        card(
+          "40114416",
+          "amul-taaza-milk-1-l-pouch",
+          "Amul Taaza Toned Milk",
+          "72",
+        ),
+    ),
+    new URL("https://www.bigbasket.com/ps/?q=amul%20milk"),
+  );
+  const rows = readBigbasket(document, url).candidates;
+  assert.deepEqual(
+    rows.map(({ productId, priceInr, mrpInr, imageUrl, quickService }) => ({
+      productId,
+      priceInr,
+      mrpInr,
+      imageUrl,
+      quickService,
+    })),
+    [
+      {
+        productId: "40175764",
+        priceInr: "83",
+        mrpInr: "86",
+        quickService: true,
+        imageUrl:
+          "https://www.bbassets.com/media/uploads/p/s/40175764_8-amul-amul-gold-1-l.jpg?tr=w-132,h-132,q-80",
+      },
+      {
+        productId: "40114416",
+        priceInr: "72",
+        mrpInr: "86",
+        quickService: true,
+        imageUrl:
+          "https://www.bbassets.com/media/uploads/p/s/40114416_8-amul-taaza-milk-1-l-pouch.jpg?tr=w-132,h-132,q-80",
+      },
+    ],
+  );
+});
+
+test("BigBasket aria-hidden cards stay skipped without an open dialog", () => {
+  const { document, url } = page(
+    `<div><main><div aria-hidden="true">${card("40175764", "amul-amul-gold-1-l", "Amul Gold Homogenised Milk", "83")}</div></main></div>`,
+    new URL("https://www.bigbasket.com/ps/?q=amul%20milk"),
+  );
+  assert.deepEqual(readBigbasket(document, url).candidates, []);
+  const closed = page(
+    `${hydrated(card("40175764", "amul-amul-gold-1-l", "Amul Gold Homogenised Milk", "83")).replace('role="dialog" aria-modal="true"', 'role="dialog" aria-modal="true" hidden')}`,
+    new URL("https://www.bigbasket.com/ps/?q=amul%20milk"),
+  );
+  assert.deepEqual(readBigbasket(closed.document, closed.url).candidates, []);
+});
