@@ -11,11 +11,13 @@ import {
 } from "./catalog.js";
 import { productId } from "./product-id.js";
 
-const offerSchema = observationSchema.omit({ pricePaise: true }).extend({
-  quickDeliveryConfirmed: z.literal(true).optional(),
-  productUrl: z.string(),
-  priceInr: z.string().regex(/^(0|[1-9]\d{0,13})(\.\d{1,2})?$/),
-});
+const offerSchema = observationSchema
+  .omit({ pricePaise: true, imageUrl: true })
+  .extend({
+    quickDeliveryConfirmed: z.literal(true).optional(),
+    productUrl: z.string(),
+    priceInr: z.string().regex(/^(0|[1-9]\d{0,13})(\.\d{1,2})?$/),
+  });
 
 export function importOffers(
   input: string,

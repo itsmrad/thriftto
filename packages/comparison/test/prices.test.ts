@@ -33,6 +33,16 @@ function prices(...observations: Observation[]) {
   return createPriceSearch({ mode: "catalog", observations }, () => now);
 }
 
+test("comparison group uses a priced store photo without leaking it into history", () => {
+  const imageUrl = "https://cdn.example/milk.webp";
+  const group = prices(
+    row({ imageUrl: "https://cdn.example/stale.webp", available: false }),
+    row({ storeId: "b", imageUrl }),
+  )(input).groups[0];
+  assert.equal(group?.imageUrl, imageUrl);
+  assert.equal(JSON.stringify(group?.offers).includes("imageUrl"), false);
+});
+
 test("validates v2 before reporting a missing catalog", () => {
   const search = createPriceSearch(undefined);
   assert.throws(() => search({ ...input, extra: true }), InvalidSearchError);

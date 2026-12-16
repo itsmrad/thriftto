@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ProductImage } from "./ProductImage";
 import { type Group, price, stores } from "./products";
 import { quoteAge, unitPrice } from "./quotes";
 import {
@@ -64,12 +65,17 @@ export default function Offers({
   const latest = group.offers[0]?.observedAt;
   return (
     <View style={s.section}>
-      <Text accessibilityRole="header" style={s.heading}>
-        Available nearby
-      </Text>
-      <Text style={s.caption}>
-        Lowest in-stock item price first · Fees unknown
-      </Text>
+      <View style={s.summary}>
+        <ProductImage uri={group.imageUrl} />
+        <View style={s.nameBlock}>
+          <Text accessibilityRole="header" style={s.heading}>
+            Available nearby
+          </Text>
+          <Text style={s.caption}>
+            Lowest in-stock item price first · Fees unknown
+          </Text>
+        </View>
+      </View>
       {group.offers.length === 0 && (
         <Text style={s.caption}>No store observations for this pack.</Text>
       )}
@@ -171,6 +177,7 @@ export default function Offers({
 
 const s = StyleSheet.create({
   section: { marginTop: 26, gap: 5 },
+  summary: { flexDirection: "row", alignItems: "center", gap: 14 },
   heading: {
     color: c.ivory,
     fontSize: design.title,

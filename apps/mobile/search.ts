@@ -459,6 +459,7 @@ export function startSearch(options: {
 }
 
 export type PackGroup = {
+  imageUrl?: string;
   pack: string;
   items: ReviewItem[];
   best: ReadonlySet<string>;
@@ -490,7 +491,8 @@ export function groupByPack(
               .map((item) => item.id)
           : [],
       );
-      return { pack, items: sorted, best };
+      const imageUrl = sorted.find((item) => item.imageUrl)?.imageUrl;
+      return { pack, items: sorted, best, ...(imageUrl ? { imageUrl } : {}) };
     })
     .sort((a, b) => {
       const low = (group: PackGroup) =>

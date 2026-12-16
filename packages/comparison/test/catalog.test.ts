@@ -35,6 +35,21 @@ function fixture(t: TestContext, base = tmpdir()) {
   };
 }
 
+test("catalog photos accept only credential-free HTTPS images", (t) => {
+  const { read } = fixture(t);
+  const withImage = (imageUrl: string) =>
+    read({ ...file, observations: [{ ...row, imageUrl }] });
+  const image = "https://cdn.example/milk.webp";
+  assert.equal(withImage(image)?.observations[0]?.imageUrl, image);
+  for (const bad of [
+    "https://cdn.example/icon.svg",
+    "http://cdn.example/a.jpg",
+    "data:image/png,none",
+    "https://user:pass@cdn.example/a.jpg",
+  ])
+    assert.throws(() => withImage(bad), invalid);
+});
+
 test("no implicit sample data or fallback from invalid configuration", () => {
   assert.equal(loadCatalog({}), undefined);
   for (const env of [

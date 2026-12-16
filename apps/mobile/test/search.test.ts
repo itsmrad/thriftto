@@ -393,6 +393,20 @@ function item(overrides: Partial<ReviewItem>): ReviewItem {
   };
 }
 
+test("pack thumbnails prefer the best offer and fall back within the same pack", () => {
+  const best = "https://cdn.example/best.jpg";
+  const other = "https://cdn.example/other.jpg";
+  const offers = [
+    item({ priceInr: "32", imageUrl: other }),
+    item({ priceInr: "30", imageUrl: best }),
+  ];
+  assert.equal(groupByPack(offers)[0]?.imageUrl, best);
+  assert.equal(
+    groupByPack([item({ priceInr: "25" }), ...offers])[0]?.imageUrl,
+    best,
+  );
+});
+
 test("results group by exact pack and highlight the cheapest in-stock offer", () => {
   const groups = groupByPack([
     item({ id: "a", provider: "zepto", priceInr: "27" }),

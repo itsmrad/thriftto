@@ -17,6 +17,7 @@ export type Observation = {
   label: string;
   variant: string;
   pack: string;
+  imageUrl?: string | undefined;
   available: boolean;
   pricePaise: number;
   observedAt: string;

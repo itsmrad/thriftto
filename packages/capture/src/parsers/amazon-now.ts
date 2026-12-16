@@ -15,6 +15,7 @@ import {
   packText,
   parseInr,
   productIdFromUrl,
+  productImage,
   readNextData,
   readStore,
   storeId,
@@ -399,6 +400,8 @@ function nowResults(doc: Document, url: URL): PageRead {
     const stock =
       availabilityFromText(card.textContent ?? "") ?? (add ? true : undefined);
     if (stock !== undefined) offer.available = stock;
+    const photo = productImage(card, url);
+    if (photo) offer.imageUrl = photo;
     const result = finishOffer("amazon-now", offer, "dom");
     if ("candidate" in result) {
       report.candidates.push(result.candidate);

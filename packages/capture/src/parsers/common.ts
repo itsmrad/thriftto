@@ -616,6 +616,65 @@ function imageHref(value: unknown): string | undefined {
   return url.href;
 }
 
+const decorative =
+  /(?:^|[^a-z])(?:icon|badge|logo|sprite|placeholder|spacer|blank|pixel|loader|shimmer|rating|wishlist|discount)(?:[^a-z]|$)/i;
+
+export function productImage(card: Element, page: URL) {
+  function source(raw: string | null) {
+    if (!raw?.trim() || raw.length > 2048 || /[\s\\]/.test(raw)) return;
+    const url = URL.parse(raw, page);
+    if (!url || /\.svgz?$/i.test(url.pathname) || decorative.test(url.pathname))
+      return;
+    return imageHref(url.href);
+  }
+  function largest(raw: string | null) {
+    let best: string | undefined;
+    let size = 0;
+    for (const token of raw
+      ?.replace(/(\d[wx]),/g, "$1, ")
+      .split(/,\s+|,(?=(?:https?:)?\/)/i) ?? []) {
+      const match = /^(\S+?)(?:\s+(\d+(?:\.\d+)?)([wx]))?$/.exec(token.trim());
+      if (!match || match[1]?.startsWith("data:")) continue;
+      const width = Number(match[2] ?? 1);
+      if (width <= size || (match[3] === "w" && width < 40)) continue;
+      const url = source(match[1] ?? null);
+      if (url) {
+        best = url;
+        size = width;
+      }
+    }
+    return best;
+  }
+  for (const img of card.querySelectorAll("img")) {
+    if (
+      img.closest("[hidden]") ||
+      ["width", "height"].some((attr) => {
+        const value = img.getAttribute(attr) ?? "";
+        return /^\d+(?:px)?$/.test(value) && Number.parseInt(value, 10) < 40;
+      }) ||
+      ["alt", "class", "data-testid"].some((attr) =>
+        decorative.test(img.getAttribute(attr) ?? ""),
+      )
+    )
+      continue;
+    const url =
+      largest(img.getAttribute("srcset")) ??
+      source(img.getAttribute("src")) ??
+      source(img.getAttribute("data-src")) ??
+      largest(img.getAttribute("data-srcset"));
+    if (url) return url;
+    for (const src of img.closest("picture")?.querySelectorAll("source") ??
+      []) {
+      const photo =
+        largest(src.getAttribute("srcset")) ??
+        largest(src.getAttribute("data-srcset")) ??
+        source(src.getAttribute("src")) ??
+        source(src.getAttribute("data-src"));
+      if (photo) return photo;
+    }
+  }
+}
+
 function blinkitDomId(card: Element) {
   for (const node of [
     card,
@@ -795,8 +854,7 @@ export function domListing(
     if (price.minMrp) offer.mrpInr = price.minMrp;
     const available = availabilityFromText(text) ?? (add ? true : undefined);
     if (available !== undefined) offer.available = available;
-    const src = img?.getAttribute("src");
-    const image = src && imageHref(URL.parse(src, url)?.href);
+    const image = productImage(card, url);
     if (image) offer.imageUrl = image;
     matchCard?.(card, offer);
     offers.push(offer);
@@ -933,7 +991,14 @@ export function readStore(
       take([offer], "dom");
     }
   } else if (!pageId) {
-    take(domListing(provider, doc, url, stats), "dom");
+    const listing = domListing(provider, doc, url, stats);
+    for (const item of candidates) {
+      const photo = listing.find(
+        (offer) => offer.productId === item.productId,
+      )?.imageUrl;
+      if (photo && !item.imageUrl) item.imageUrl = photo;
+    }
+    take(listing, "dom");
     if (stats.missingId)
       flags.push({
         code: "missingProductId",

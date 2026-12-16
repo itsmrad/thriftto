@@ -40,6 +40,19 @@ export const observationSchema = z.strictObject({
   available: z.boolean(),
   pricePaise: z.int().positive(),
   observedAt: z.iso.datetime({ precision: 3 }),
+  imageUrl: z
+    .string()
+    .max(2048)
+    .refine((value) => {
+      const url = URL.parse(value);
+      return (
+        url?.protocol === "https:" &&
+        !url.username &&
+        !url.password &&
+        !/\.svgz?$/i.test(url.pathname)
+      );
+    })
+    .optional(),
 });
 
 function readFile(path: string): unknown {

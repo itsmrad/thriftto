@@ -146,7 +146,10 @@ function compare(stores: Product["stores"], now: number, limit: number) {
   offers.sort((a, b) => comparable(a) - comparable(b));
   const lowestPricePaise =
     offers.find((offer) => offer.fresh && offer.available)?.pricePaise ?? null;
+  const imageUrl = offers.find((offer) => offer.history[0]?.imageUrl)
+    ?.history[0]?.imageUrl;
   return {
+    ...(imageUrl ? { imageUrl } : {}),
     lowestPricePaise,
     offers: offers.slice(0, limit).map((offer) => ({
       ...offer,

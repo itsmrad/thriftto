@@ -77,6 +77,19 @@ function offer(value: unknown) {
 }
 
 function group(value: unknown) {
+  if (record(value) && value.imageUrl !== undefined) {
+    const image =
+      typeof value.imageUrl === "string" && value.imageUrl.length <= 2048
+        ? URL.parse(value.imageUrl)
+        : null;
+    if (
+      image?.protocol !== "https:" ||
+      image.username ||
+      image.password ||
+      /\.svgz?$/i.test(image.pathname)
+    )
+      return false;
+  }
   return (
     record(value) &&
     text(value.sku) &&

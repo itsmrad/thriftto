@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Image, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { type ReviewItem, STORES } from "./capture";
 import { type CartItem, paise } from "./cart";
+import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
 import type { PackGroup } from "./search";
@@ -47,29 +48,6 @@ function Amount({ item, now }: { item: ReviewItem; now: Date }) {
   );
 }
 
-function Picture({
-  item,
-  large = false,
-}: {
-  item: ReviewItem;
-  large?: boolean;
-}) {
-  return (
-    <View style={large ? s.hero : s.picture}>
-      {item.imageUrl ? (
-        <Image
-          source={{ uri: item.imageUrl }}
-          style={StyleSheet.absoluteFill}
-          resizeMode="contain"
-          accessibilityIgnoresInvertColors
-        />
-      ) : (
-        <Icon name="bag" size={large ? 60 : 36} color={c.muted} />
-      )}
-    </View>
-  );
-}
-
 export function ProductCard(props: Props) {
   const { product, reduced } = props;
   const [initial, setInitial] = useState<number>();
@@ -87,7 +65,7 @@ export function ProductCard(props: Props) {
           onPress={() => setInitial(0)}
           style={s.summary}
         >
-          <Picture item={item} />
+          <ProductImage uri={pack.imageUrl ?? item.imageUrl} />
           <View style={s.grow}>
             <Text style={s.note}>{pack.pack}</Text>
             <Text style={s.name}>{item.label}</Text>
@@ -259,7 +237,9 @@ function ProductSheet({
         </View>
       }
     >
-      <Picture item={item} large />
+      <View style={s.hero}>
+        <ProductImage uri={item.imageUrl ?? group.imageUrl} />
+      </View>
       <Text accessibilityRole="header" style={s.title}>
         {item.label}
       </Text>
@@ -410,16 +390,7 @@ const s = StyleSheet.create({
     boxShadow: design.shadow,
   },
   summary: { gap: 16, borderRadius: design.offer },
-  picture: {
-    width: "30%",
-    aspectRatio: 0.9,
-    backgroundColor: c.raised,
-    borderRadius: design.offer,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  hero: { height: 155, alignItems: "center", justifyContent: "center" },
+  hero: { alignItems: "center", paddingVertical: 10 },
   row: { flexDirection: "row", alignItems: "center", gap: 10 },
   grow: { flex: 1, gap: 4 },
   line: {

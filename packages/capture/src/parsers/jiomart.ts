@@ -12,6 +12,7 @@ import {
   packText,
   parseInr,
   productIdFromUrl,
+  productImage,
   readNextData,
   readStore,
   storeId,
@@ -240,7 +241,7 @@ function embeddedJiomart(doc: Document, url: URL): ParsedOffer[] {
   return [...found.values()];
 }
 
-function listing(doc: Document): PageRead | undefined {
+function listing(doc: Document, url: URL): PageRead | undefined {
   const cards = doc.querySelectorAll(
     ".product-listing__searchResultGrid [data-product-slug]",
   );
@@ -296,6 +297,8 @@ function listing(doc: Document): PageRead | undefined {
     if (priceInr) offer.priceInr = priceInr;
     if (mrpInr) offer.mrpInr = mrpInr;
     if (available !== undefined) offer.available = available;
+    const photo = productImage(card, url);
+    if (photo) offer.imageUrl = photo;
     const row = finishOffer("jiomart", offer, "dom");
     if ("flag" in row) result.flags.push(row.flag);
     else {
@@ -314,7 +317,7 @@ export function readJiomart(doc: Document, url: URL): PageRead {
     !url.password &&
     /^\/products\/?$/.test(url.pathname)
   ) {
-    const result = listing(doc);
+    const result = listing(doc, url);
     if (result) return result;
   }
   const report = readStore(

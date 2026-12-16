@@ -10,6 +10,7 @@ import {
   type ParsedOffer,
   packText,
   productIdFromUrl,
+  productImage,
   readJsonLd,
   readNextData,
   readStore,
@@ -217,6 +218,8 @@ function embeddedFlipkart(
       ambiguous: cost.ambiguous,
     };
     if (pack) row.pack = pack;
+    const photo = card && productImage(card, url);
+    if (photo) row.imageUrl = photo;
     if (
       cost.priceInr &&
       card &&

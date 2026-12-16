@@ -12,6 +12,7 @@ import {
   packText,
   parseInr,
   productIdFromUrl,
+  productImage,
   readNextData,
   readStore,
   searchIdentity,
@@ -252,7 +253,7 @@ export function instamartSearchCard(doc: Document, id: string) {
   return { element: row.element, priceInr: row.offer.priceInr };
 }
 
-function listing(doc: Document): PageRead {
+function listing(doc: Document, url: URL): PageRead {
   const rows = instamartCards(doc);
   const result: PageRead = {
     candidates: [],
@@ -260,8 +261,10 @@ function listing(doc: Document): PageRead {
     cardsSeen: rows.length,
   };
   const seen = new Set<string>();
-  for (const { offer, sponsored } of rows) {
+  for (const { element, offer, sponsored } of rows) {
     if (sponsored || seen.has(offer.productId)) continue;
+    const photo = productImage(element, url);
+    if (photo) offer.imageUrl = photo;
     const row = finishOffer("instamart", offer, "dom");
     if ("flag" in row) result.flags.push(row.flag);
     else {
@@ -294,7 +297,7 @@ export function readInstamart(doc: Document, url: URL): PageRead {
     /^\/instamart\/search\/?$/.test(url.pathname) &&
     doc.querySelector('[data-testid="item-collection-card-full"]')
   )
-    return listing(doc);
+    return listing(doc, url);
   const roots = [readNextData(doc)];
   const stores = new Set<string>();
   for (const script of doc.querySelectorAll("script:not([src])")) {

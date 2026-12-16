@@ -39,7 +39,7 @@ const lines = cart.addToCart(cart.addToCart([], offer), {
 const stores = ["blinkit", "zepto"];
 
 function renderScreen(
-  name: "App" | "Cart" | "Stores",
+  name: "App" | "Cart" | "Stores" | "ProductImage",
   props: Record<string, unknown>,
   overrides: Record<string, unknown> = {},
   component?: string,
@@ -60,6 +60,7 @@ function renderScreen(
       Linking: overrides.Linking,
       StyleSheet: { create: (styles: unknown) => styles },
       View: "View",
+      Image: "Image",
       Text: "Text",
       TextInput: "TextInput",
       StatusBar: "StatusBar",
@@ -166,6 +167,31 @@ function renderScreen(
     });
   return { renderer, find, press };
 }
+
+test("product thumbnails keep their footprint and a silent placeholder on load failure", () => {
+  const { renderer, find } = renderScreen(
+    "ProductImage",
+    { uri: "https://cdn.example/milk.jpg" },
+    {},
+    "ProductImage",
+  );
+  const tile = find("View");
+  assert.equal(tile.props.style.width, 68);
+  assert.equal(tile.props.style.height, 68);
+  assert.equal(tile.props.accessibilityElementsHidden, true);
+  assert.equal(find("Image").props.accessibilityIgnoresInvertColors, true);
+  assert.equal(find("Image").props.resizeMode, "contain");
+  assert.ok(find("icon"));
+  act(() => find("Image").props.onLoad());
+  assert.equal(
+    renderer.root.findAll((node) => String(node.type) === "icon").length,
+    0,
+  );
+  act(() => find("Image").props.onError());
+  assert.ok(find("icon"));
+  assert.equal(find("View"), tile);
+  act(() => renderer.unmount());
+});
 
 test("duplicate WKWebView history finishes preserve the pending capture but a new navigation fails", () => {
   const url = "https://www.zepto.com/search?query=milk";
