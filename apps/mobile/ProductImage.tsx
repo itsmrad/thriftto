@@ -6,15 +6,19 @@ import { palette as c, Icon } from "./ui";
 export function ProductImage({
   uri,
   large = false,
+  bare = false,
 }: {
   uri: string | undefined;
   large?: boolean;
+  bare?: boolean;
 }) {
   const [loaded, setLoaded] = useState<string>();
   const ready = !!uri && loaded === uri;
   return (
     <View
-      style={large ? styles.large : styles.tile}
+      style={
+        bare ? [styles.large, styles.bare] : large ? styles.large : styles.tile
+      }
       accessible={false}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
@@ -60,6 +64,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  bare: { borderRadius: 0, borderWidth: 0 },
   inset: {
     position: "absolute",
     top: space.s,

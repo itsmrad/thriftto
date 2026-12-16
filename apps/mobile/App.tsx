@@ -802,31 +802,6 @@ function Compare() {
             {browsing && (
               <Suggestions items={hints} choose={(text) => submit(text)} />
             )}
-            <Assistant
-              pin={ready ? area?.pin : undefined}
-              ask={ask}
-              cart={cart}
-              connected={connected}
-              reduced={reduced}
-              searching={jobs.length > 0}
-              add={(lines) => {
-                const next = selection(lines, cart, area?.pin, new Date());
-                if (!next) {
-                  Alert.alert(
-                    "Couldn’t add list",
-                    "Check your delivery PIN, quantities and price freshness.",
-                  );
-                  return false;
-                }
-                setBasketOffers((previous) => [
-                  ...previous,
-                  ...lines.flatMap((line) => line.items ?? []),
-                ]);
-                updateCart(() => next);
-                setCartOpen(true);
-                return true;
-              }}
-            />
             {debug && (
               <Button
                 accessibilityLabel="Manual capture (debug)"
@@ -921,7 +896,7 @@ function Compare() {
                 )}
                 {!searched && !(browsing && hints.length) && (
                   <Home
-                    width={Math.min(width, 680) - 2 * space.l}
+                    width={Math.min(width, 680) - 2 * space.m}
                     states={states}
                     connected={connected}
                     recent={recentItems.items}
@@ -935,6 +910,31 @@ function Compare() {
                 )}
               </>
             )}
+            <Assistant
+              pin={ready ? area?.pin : undefined}
+              ask={ask}
+              cart={cart}
+              connected={connected}
+              reduced={reduced}
+              searching={jobs.length > 0}
+              add={(lines) => {
+                const next = selection(lines, cart, area?.pin, new Date());
+                if (!next) {
+                  Alert.alert(
+                    "Couldn’t add list",
+                    "Check your delivery PIN, quantities and price freshness.",
+                  );
+                  return false;
+                }
+                setBasketOffers((previous) => [
+                  ...previous,
+                  ...lines.flatMap((line) => line.items ?? []),
+                ]);
+                updateCart(() => next);
+                setCartOpen(true);
+                return true;
+              }}
+            />
             {showing && data && (
               <View style={s.coverage}>
                 <Text accessibilityRole="header" style={s.city}>
@@ -1210,12 +1210,12 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
-  gridRow: { gap: space.s, marginBottom: space.l },
+  gridRow: { gap: space.m, marginBottom: space.xl },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   shrink: { flexShrink: 1 },
   content: {
-    paddingHorizontal: space.l,
+    paddingHorizontal: space.m,
     paddingTop: space.s,
     paddingBottom: space.xl,
     width: "100%",
@@ -1223,7 +1223,7 @@ const s = StyleSheet.create({
     alignSelf: "center",
   },
   top: {
-    paddingHorizontal: space.l,
+    paddingHorizontal: space.m,
     paddingTop: space.xs,
     paddingBottom: space.m,
     gap: space.m,
@@ -1269,7 +1269,7 @@ const s = StyleSheet.create({
     paddingRight: space.xs,
     borderRadius: radius.m,
     borderWidth: 1,
-    borderColor: c.surface,
+    borderColor: c.border,
     backgroundColor: c.surface,
   },
   focus: { borderColor: c.outline },

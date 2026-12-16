@@ -10,6 +10,11 @@ const short: Partial<Record<Provider, string>> = {
   "flipkart-minutes": "Flipkart",
 };
 const COLUMNS = 4;
+const GAP = space.l;
+
+function Divider() {
+  return <View style={s.divider} />;
+}
 
 function Section({
   title,
@@ -151,7 +156,7 @@ export function Home({
   focus: () => void;
   manage: () => void;
 }) {
-  const tile = Math.floor((width - space.m * (COLUMNS - 1)) / COLUMNS);
+  const tile = Math.floor((width - GAP * (COLUMNS - 1)) / COLUMNS);
   return (
     <View style={s.home}>
       {connected.length ? (
@@ -161,6 +166,7 @@ export function Home({
       )}
       {recent.length > 0 && (
         <>
+          <Divider />
           <Section title="Buy again" detail="From your cart" />
           <ScrollView
             horizontal
@@ -189,14 +195,13 @@ export function Home({
                 <Text numberOfLines={2} style={s.againName}>
                   {item.label}
                 </Text>
-                <Text numberOfLines={1} style={s.againPack}>
-                  {item.pack}
-                </Text>
+                <Text style={s.againPack}>{item.pack}</Text>
               </Button>
             ))}
           </ScrollView>
         </>
       )}
+      <Divider />
       <Section title="Shop by category" />
       <View style={s.grid}>
         {groceries.map(({ name, short: label, image }) => (
@@ -232,6 +237,7 @@ export function Home({
           </Text>
         </Button>
       </View>
+      <Divider />
     </View>
   );
 }
@@ -243,8 +249,14 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-end",
     gap: space.s,
-    marginTop: space.xl,
+    marginTop: space.l,
     marginBottom: space.m,
+  },
+  divider: {
+    height: space.s,
+    marginHorizontal: -space.m,
+    marginTop: space.xl,
+    backgroundColor: c.band,
   },
   title: { ...t.title, color: c.ivory },
   detail: { ...t.caption, color: c.muted },
@@ -252,6 +264,7 @@ const s = StyleSheet.create({
   linkText: { ...t.label, color: c.ivory },
   stores: { gap: space.m, paddingRight: space.l },
   store: {
+    borderRadius: 0,
     width: 60,
     minWidth: 60,
     gap: 6,
@@ -292,6 +305,7 @@ const s = StyleSheet.create({
   primaryText: { ...t.bodyStrong, color: c.onGreen },
   rail: { gap: space.m, paddingRight: space.l },
   again: {
+    borderRadius: 0,
     width: 96,
     minWidth: 96,
     flexDirection: "column",
@@ -304,7 +318,9 @@ const s = StyleSheet.create({
     height: 96,
     marginBottom: space.xs,
     borderRadius: radius.m,
-    backgroundColor: c.tile,
+    backgroundColor: c.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
@@ -315,13 +331,14 @@ const s = StyleSheet.create({
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    columnGap: space.m,
-    rowGap: space.l,
+    columnGap: GAP,
+    rowGap: space.xl,
   },
   category: {
+    borderRadius: 0,
     flexDirection: "column",
     justifyContent: "flex-start",
-    gap: 6,
+    gap: space.s,
     minWidth: 0,
   },
   categoryPhoto: {
@@ -329,10 +346,12 @@ const s = StyleSheet.create({
     aspectRatio: 1,
     borderRadius: radius.m,
     backgroundColor: c.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
   },
-  categoryImage: { width: "78%", height: "78%" },
-  categoryName: { ...t.caption, fontWeight: "600", color: c.ivory },
+  categoryImage: { width: "68%", height: "68%" },
+  categoryName: { ...t.label, color: c.ivory, textAlign: "center" },
 });
