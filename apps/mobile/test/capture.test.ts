@@ -537,3 +537,101 @@ test("captured image and MRP must be https and not below the price", () => {
   assert.ok(!("error" in ok));
   assert.equal(ok.items[0]?.mrpInr, "29");
 });
+
+// Redacted from a hydrated www.bigbasket.com/ps/ card (Chakra class names dropped).
+const bigbasketCard = (id: string, slug: string, name: string, price: string) =>
+  `<li><div><a href="/pd/${id}/${slug}/"><div><div><img alt="${name} 1 L " src="https://www.bbassets.com/media/uploads/p/s/${id}_8-${slug}.jpg"></div><span>₹1 OFF</span></div></a></div><div><h3><a href="/pd/${id}/${slug}/"><div><div>Amul</div><div>10 mins</div></div><div>${name}</div></a><div><p>1 L </p><button></button></div></h3></div><div><span>${price}</span><s>₹86</s></div><div><div role="group"><button><p>Add</p></button></div></div></li>`;
+const bigbasketPage = (cards: string) =>
+  `<div aria-hidden="true"><p>Select location to view product availability in your area</p><main>${cards}</main></div><div role="dialog" aria-modal="true"><p>Get the bigbasket app</p><button>Continue with web</button></div>`;
+
+test("BigBasket's location hint is not a gate while product cards are on the page", async () => {
+  const href = "https://www.bigbasket.com/ps/?q=amul%20milk";
+  const priced = JSON.parse(
+    String(
+      await runBundle(
+        bigbasketPage(
+          bigbasketCard(
+            "40175764",
+            "amul-amul-gold-1-l",
+            "Amul Gold Homogenised Milk",
+            "₹83",
+          ),
+        ),
+        href,
+      ).posted,
+    ),
+  );
+  assert.equal(priced.page, "ok");
+  const review = acceptCapture(JSON.stringify(priced), "bigbasket", now);
+  assert.ok(!("error" in review));
+  assert.deepEqual(
+    review.items.map(({ productId, priceInr, mrpInr }) => ({
+      productId,
+      priceInr,
+      mrpInr,
+    })),
+    [{ productId: "40175764", priceInr: "83", mrpInr: "86" }],
+  );
+  assert.deepEqual(
+    priced.candidates.map(
+      ({ productId, priceInr, imageUrl }: Record<string, string>) => ({
+        productId,
+        priceInr,
+        imageUrl,
+      }),
+    ),
+    [
+      {
+        productId: "40175764",
+        priceInr: "83",
+        imageUrl:
+          "https://www.bbassets.com/media/uploads/p/s/40175764_8-amul-amul-gold-1-l.jpg",
+      },
+    ],
+  );
+  const unpriced = JSON.parse(
+    String(
+      await runBundle(
+        bigbasketPage(
+          bigbasketCard(
+            "40175764",
+            "amul-amul-gold-1-l",
+            "Amul Gold Homogenised Milk",
+            "",
+          ),
+        ),
+        href,
+      ).posted,
+    ),
+  );
+  assert.equal(unpriced.page, "ok");
+  const empty = JSON.parse(
+    String(await runBundle(bigbasketPage("<p>0 Item</p>"), href, 8000).posted),
+  );
+  assert.equal(empty.page, "ok");
+  assert.deepEqual(empty.candidates, []);
+});
+
+test("BigBasket keeps reading past its location hint until cards render", async () => {
+  const run = runBundle(
+    bigbasketPage(""),
+    "https://www.bigbasket.com/ps/?q=amul%20milk",
+    3000,
+  );
+  setTimeout(() => {
+    run.document.body.innerHTML = bigbasketPage(
+      bigbasketCard(
+        "40175764",
+        "amul-amul-gold-1-l",
+        "Amul Gold Homogenised Milk",
+        "₹83",
+      ),
+    );
+  }, 100);
+  const message = JSON.parse(String(await run.posted));
+  assert.equal(message.page, "ok");
+  assert.deepEqual(
+    message.candidates.map(({ productId }: { productId: string }) => productId),
+    ["40175764"],
+  );
+});

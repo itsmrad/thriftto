@@ -75,12 +75,19 @@ function poll() {
   if (!current()) return;
   const rows = report?.candidates ?? [];
   const elapsed = Date.now() - started;
-  const page = state ?? pageState(rows.length, elapsed >= wait);
+  const page =
+    state ??
+    pageState(Math.max(rows.length, report?.cardsSeen ?? 0), elapsed >= wait);
   if (!current()) return;
   const blinkit =
     url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
+  const bigbasketEmpty =
+    url.hostname === "www.bigbasket.com" &&
+    // biome-ignore lint/performance/useDomNodeTextContent: the rendered "0 Item" line, not inline script payloads.
+    /(?:^|\n)0 items?(?:\n|$)/i.test(initialDocument.body?.innerText ?? "");
   const pending =
-    page === "ok" || (blinkit && page === "location" && elapsed < 1500);
+    (page === "ok" && !bigbasketEmpty) ||
+    (blinkit && page === "location" && elapsed < 1500);
   if (!rows.length && pending && elapsed < wait) {
     setTimeout(poll, 500);
     return;

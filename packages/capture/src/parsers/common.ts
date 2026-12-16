@@ -728,6 +728,25 @@ export function blinkitSearchCard(doc: Document, url: URL, id: string) {
   });
   return matches.length === 1 ? matches[0] : undefined;
 }
+// Modal libraries aria-hide the page behind an open dialog (e.g. an app-install sheet); that content is still on the page.
+export function concealed(doc: Document) {
+  const overlays = [
+    ...doc.querySelectorAll('[aria-modal="true"], [role="dialog"]'),
+  ].filter((el) => !el.closest('[hidden], [aria-hidden="true"]'));
+  return (el: Element) => {
+    if (el.closest("[hidden]")) return true;
+    const ariaHidden = el.closest('[aria-hidden="true"]');
+    return (
+      !!ariaHidden &&
+      !overlays.some(
+        (overlay) =>
+          !ariaHidden.contains(overlay) &&
+          !!ariaHidden.parentElement?.contains(overlay),
+      )
+    );
+  };
+}
+
 export function domListing(
   provider: CaptureProvider,
   doc: Document,
@@ -757,9 +776,10 @@ export function domListing(
     ? 'body a[href], [data-product-id], [data-productid], [data-pid], [data-prid], [role="button"][data-pf], [data-testid*="product-card"], [data-test-id*="product-card"], [id^="product-card"]'
     : "body a[href]";
   const embedded = blinkit ? [...blinkitItems(doc)] : [];
+  const hidden = concealed(doc);
   for (const a of [...doc.querySelectorAll(selector)].slice(0, 400)) {
     if (offers.length >= MAX_ROWS) break;
-    if (a.closest('[hidden], [aria-hidden="true"]')) continue;
+    if (hidden(a)) continue;
     const anchor = a.matches("a[href]");
     let link = anchor ? idOf(a) : undefined;
     if (anchor && !link) continue;
@@ -1598,6 +1618,8 @@ function collectPrices(
       !mrp &&
       marked(el, ["selling", "sale-price", "offer-price", "final-price"], []);
     for (const match of text.matchAll(MARKED_PRICE)) {
+      if (/^\s*off\b/i.test(text.slice(match.index + match[0].length)))
+        continue;
       const inr = parseInr(match[0]);
       if (inr)
         hits.push({

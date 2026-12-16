@@ -11,7 +11,14 @@ export function pageState(found: number, settled = false): Page {
     return "login";
   if (!capturePath(location.href)) return "blocked";
   // biome-ignore lint/performance/useDomNodeTextContent: hidden templates and inline scripts contain location prompts.
-  const text = (document.body?.innerText ?? "").slice(0, 50_000).toLowerCase();
+  const text = (document.body?.innerText ?? "")
+    .slice(0, 50_000)
+    .toLowerCase()
+    // BigBasket shows this hint above its results even with a location set; it does not block the page.
+    .replaceAll(
+      "select location to view product availability in your area",
+      "",
+    );
   if (
     !found &&
     /access denied|request blocked|403 forbidden|you have been blocked/.test(

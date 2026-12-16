@@ -172,3 +172,24 @@ test("M9: all schemes reach navigation policy; hidden and manual inspection is a
     assert.equal(canInspect(`https://www.swiggy.com${path}`), false);
   }
 });
+
+test("visible store sheets load third-party frames such as reCAPTCHA but not new top pages", () => {
+  for (const href of [
+    "https://www.google.com/recaptcha/enterprise/anchor?k=site",
+    "https://www.recaptcha.net/recaptcha/api2/anchor",
+    "https://www.gstatic.com/recaptcha/releases/x/recaptcha__en.js",
+  ]) {
+    assert.equal(visibleDecision(href, false), "load", href);
+    assert.equal(visibleDecision(href, false, "bigbasket"), "load", href);
+    assert.equal(visibleDecision(href, true, "bigbasket"), "external", href);
+    assert.equal(canInspect(href), false);
+  }
+  assert.equal(
+    visibleDecision("javascript:alert(1)", false, "bigbasket"),
+    "block",
+  );
+  assert.match(
+    source("Stores"),
+    /if \(request\.isTopFrame === false\) return false;/,
+  );
+});

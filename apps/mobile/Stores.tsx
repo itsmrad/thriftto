@@ -72,6 +72,7 @@ type WebProps = {
   injectedJavaScript?: string;
   setSupportMultipleWindows?: boolean;
   javaScriptCanOpenWindowsAutomatically?: boolean;
+  webviewDebuggingEnabled?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
   onLoad?: (event: NativeEvent<{ url: string }>) => void;
   onNavigationStateChange?: (nav: { url: string }) => void;
@@ -95,6 +96,7 @@ const shared = {
   sharedCookiesEnabled: true,
   setSupportMultipleWindows: false,
   javaScriptCanOpenWindowsAutomatically: false,
+  webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
 };
 
 export function useConnected() {
