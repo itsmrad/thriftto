@@ -22,6 +22,7 @@ import {
   updatePrice,
 } from "./cart";
 import type { TestAdd } from "./dev-e2e";
+import { type Area, restoreArea } from "./location";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { quoteAge, support } from "./quotes";
@@ -60,7 +61,7 @@ function persistCart(items: CartItem[]) {
 
 export function useCart() {
   const [ready, setReady] = useState(false);
-  const [savedPin, setSavedPin] = useState<string>();
+  const [savedArea, setSavedArea] = useState<Area>();
   const [cart, setCart] = useState<CartItem[]>([]);
   const latest = useRef(cart);
   const writes = useRef(Promise.resolve(true));
@@ -73,7 +74,9 @@ export function useCart() {
         latest.current = parseCart(raw, (clean) => {
           writes.current = writes.current.then(() => persistCart(clean));
         });
-        setSavedPin(restoredPin(latest.current, saved));
+        const area = restoreArea(saved);
+        const pin = restoredPin(latest.current, area?.pin ?? null);
+        if (pin) setSavedArea(area?.pin === pin ? area : { pin });
         setCart(latest.current);
       })
       .catch(() => setCart([]))
@@ -86,16 +89,17 @@ export function useCart() {
     writes.current = writes.current.then(() => persistCart(next));
     return writes.current;
   }
-  function savePin(pin: string) {
-    setSavedPin(pin);
+  function savePin(area: Area) {
+    setSavedArea(area);
     writes.current = writes.current.then(() =>
-      AsyncStorage.setItem(PIN_KEY, pin).then(
+      AsyncStorage.setItem(PIN_KEY, JSON.stringify(area)).then(
         () => true,
         () => false,
       ),
     );
+    return writes.current;
   }
-  return { cart, update, ready, savedPin, savePin };
+  return { cart, update, ready, savedArea, savePin };
 }
 
 function outcomeText(item: CartItem, result: AddResult | undefined) {
@@ -109,6 +113,8 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
     case "price_changed":
       return `Price changed from ${price(paise(item.priceInr))} to ${price(paise(result.priceInr))}.`;
     case "attention":
+      if (result.reason === "login")
+        return `You'll sign in on ${STORES[item.provider].name} to check out.`;
       if (result.reason === "location")
         return `Set your delivery location on ${STORES[item.provider].name}.`;
       return `Stopped: ${ATTENTION_TEXT[result.reason]}.`;

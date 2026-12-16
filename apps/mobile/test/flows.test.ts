@@ -44,6 +44,7 @@ function renderScreen(
   overrides: Record<string, unknown> = {},
   component?: string,
   dev = false,
+  web?: object,
 ) {
   const source = readFileSync(
     new URL(`../${name}.tsx`, import.meta.url),
@@ -157,6 +158,8 @@ function renderScreen(
   };
   runInNewContext(code, {
     __DEV__: dev,
+    setTimeout,
+    clearTimeout,
     URL,
     console,
     module,
@@ -178,7 +181,9 @@ function renderScreen(
   assert.ok(Component);
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(createElement(Component, props));
+    renderer = create(createElement(Component, props), {
+      createNodeMock: (node) => (node.type === "web" ? web : null),
+    });
   });
   const find = (type: string) =>
     renderer.root.find((node) => String(node.type) === type);
@@ -188,6 +193,166 @@ function renderScreen(
     });
   return { renderer, find, press };
 }
+
+test("default location saves area, display fields and PIN before store sync", () => {
+  const select = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "App",
+    { select, reduced: true },
+    { "./location": require("../location.ts") },
+    "Locations",
+  );
+  press("Sync to stores");
+  assert.equal(select.mock.callCount(), 0);
+  const fill = (accessibilityLabel: string, value: string) =>
+    act(() =>
+      renderer.root
+        .findByProps({ accessibilityLabel })
+        .props.onChangeText(value),
+    );
+  fill("Area or locality", " Sample Area ");
+  fill("Six-digit Indian PIN", "400001");
+  fill("Label (optional, e.g. Home)", "Home");
+  fill("House or flat (display only)", "Test");
+  press("Sync to stores");
+  assert.deepEqual(
+    { ...select.mock.calls[0]?.arguments[0] },
+    { locality: "Sample Area", pin: "400001", label: "Home", unit: "Test" },
+  );
+  act(() => renderer.unmount());
+});
+
+test("a verified visible location starts one PIN-bound price check and never sends display fields", () => {
+  const startSearch = test.mock.fn(
+    (_options: Parameters<typeof import("../search.ts").startSearch>[0]) => ({
+      cancel() {},
+    }),
+  );
+  const injectJavaScript = test.mock.fn();
+  const done = test.mock.fn();
+  const page = {
+    provider: "blinkit",
+    uri: "https://blinkit.com/",
+    mode: "address",
+  };
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page,
+      done,
+      pin: "400001",
+      locality: "Sample Area",
+      label: "PrivateLabel",
+      unit: "PrivateUnit",
+    },
+    {
+      "./search": { ...require("../search.ts"), startSearch },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  const web = find("web");
+  act(() => web.props.onLoad({ nativeEvent: { url: page.uri } }));
+  const script = injectJavaScript.mock.calls[0]?.arguments[0];
+  assert.match(script, /Sample Area/);
+  assert.doesNotMatch(script, /PrivateLabel|PrivateUnit/);
+  const send = (url: string, token: string) =>
+    act(() =>
+      web.props.onMessage({
+        nativeEvent: { url, data: `thriftto-location:${token}:synced` },
+      }),
+    );
+  send("https://example.org/", "job");
+  send(page.uri, "stale");
+  assert.equal(startSearch.mock.callCount(), 0);
+  send(page.uri, "job");
+  send(page.uri, "job");
+  assert.equal(startSearch.mock.callCount(), 1);
+  assert.equal(done.mock.callCount(), 0);
+  const options = startSearch.mock.calls[0]?.arguments[0];
+  assert.ok(options);
+  assert.equal(options.pin, "400001");
+  assert.deepEqual([...options.connected], ["blinkit"]);
+  act(() => options.done([{ ...offer, pin: "400001" }]));
+  assert.equal(done.mock.callCount(), 1);
+  act(() => renderer.unmount());
+});
+
+test("guest onboarding walks through unconnected stores and offers login only where needed", () => {
+  const open = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      open,
+      states: {},
+      results: {},
+      connected: ["blinkit"],
+      after: "zepto",
+      reduced: true,
+    },
+    {},
+    "ConnectStores",
+  );
+  assert.equal(
+    renderer.root.findAll((node) => String(node.type) === "store").length,
+    7,
+  );
+  press("Connect next: Instamart");
+  press("BigBasket, Set location");
+  press("Amazon Now, Sign in");
+  assert.deepEqual(
+    open.mock.calls.map((call) => call.arguments[0].mode),
+    ["address", "address", "connect"],
+  );
+  act(() => renderer.unmount());
+});
+
+test("changing the default clears connections and queues visible stores in order", () => {
+  const savedArea = { pin: "400001", locality: "Sample Area" };
+  const savePin = test.mock.fn(async () => true);
+  const reset = test.mock.fn();
+  const connect = test.mock.fn();
+  const { renderer, press, find } = renderScreen(
+    "App",
+    {},
+    {
+      "./Cart.tsx": {
+        useCart: () => ({ cart: [], ready: true, savedArea, savePin }),
+      },
+      "./location": require("../location.ts"),
+      "./Stores": {
+        useConnected: () => ({ states: {}, connected: [], reset, connect }),
+        HiddenPages: "jobs",
+        StorePage: "page",
+        ConnectStores: "chooser",
+      },
+    },
+  );
+  press("Delivery PIN 400001. Change PIN");
+  const fill = (accessibilityLabel: string, value: string) =>
+    act(() =>
+      renderer.root
+        .findByProps({ accessibilityLabel })
+        .props.onChangeText(value),
+    );
+  fill("Six-digit Indian PIN", "560001");
+  press("Sync to stores");
+  assert.equal(savePin.mock.callCount(), 1);
+  assert.equal(reset.mock.callCount(), 1);
+  assert.equal(find("page").props.page.provider, "blinkit");
+  assert.equal(find("page").props.pin, "560001");
+  act(() => find("page").props.skip());
+  assert.equal(connect.mock.callCount(), 0);
+  assert.equal(find("page").props.page.provider, "zepto");
+  act(() => find("page").props.done());
+  assert.equal(connect.mock.callCount(), 1);
+  assert.equal(find("page").props.page.provider, "instamart");
+  act(() => find("page").props.close());
+  assert.equal(find("chooser").props.area.pin, "560001");
+  act(() => renderer.unmount());
+});
 
 test("product thumbnails keep their footprint and a silent placeholder on load failure", () => {
   const { renderer, find } = renderScreen(

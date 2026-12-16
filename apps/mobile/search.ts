@@ -6,6 +6,7 @@ import {
   type Provider,
   pageProvider,
   type ReviewItem,
+  STORES,
   toJsonl,
   type UploadResult,
   unsentObservations,
@@ -123,6 +124,27 @@ export function parseConnected(raw: string | null): Provider[] {
 export type Connection = "connected" | "address" | "login" | "retry";
 export type Connections = Partial<Record<Provider, Connection>>;
 
+export function initialConnection(provider: Provider): Connection {
+  return provider === "amazon-now" || provider === "flipkart-minutes"
+    ? "login"
+    : "address";
+}
+
+export function setupPage(
+  provider: Provider,
+  access: Connection = initialConnection(provider),
+) {
+  const address =
+    access === "address" ||
+    access === "connected" ||
+    (access === "retry" && initialConnection(provider) === "address");
+  return {
+    provider,
+    uri: (address && ADDRESS_PAGES[provider]) || STORES[provider].start,
+    mode: address ? ("address" as const) : ("connect" as const),
+  };
+}
+
 export function connectionState(result: StoreResult): Connection {
   if (
     result.status === "found" &&
@@ -140,9 +162,11 @@ export function restoreConnections(
   raw: string | null,
   verified: string | null,
   legacy: string | null,
+  scope?: string,
 ): Connections {
   const states: Connections = {};
   if (raw === null) {
+    if (scope) return states;
     for (const provider of parseConnected(legacy)) states[provider] = "retry";
     for (const provider of parseConnected(verified))
       states[provider] = "connected";
@@ -150,7 +174,11 @@ export function restoreConnections(
   }
   try {
     const value: unknown = JSON.parse(raw);
-    if (value && typeof value === "object")
+    if (
+      value &&
+      typeof value === "object" &&
+      (value as { scope?: unknown }).scope === scope
+    )
       for (const provider of PROVIDERS) {
         const state = (value as Record<string, unknown>)[provider];
         if (
@@ -317,7 +345,7 @@ export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
 };
 
 export const ATTENTION_TEXT: Record<Attention, string> = {
-  login: "Sign in again on the store",
+  login: "Sign in on the store",
   location: "Set your delivery location on the store",
   captcha: "The store wants you to complete a check",
   blocked: "The store blocked this search",

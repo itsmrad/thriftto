@@ -5,6 +5,7 @@ import * as esbuild from "esbuild";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..");
 const scripts = [
+  ["locationScript", "location-inject.ts", "thriftto-location"],
   ["captureScript", "capture-inject.ts", "thriftto-capture"],
   ["cartScript", "cart-inject.ts", "thriftto-cart"],
   ["cartDebugScript", "cart-inject.ts", "thriftto-cart"],
