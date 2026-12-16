@@ -20,8 +20,11 @@ function matches(raw: unknown, verb: unknown) {
     url &&
     !url.username &&
     !url.password &&
-    url.origin === origin &&
-    url.pathname === path
+    ((url.origin === origin && url.pathname === path) ||
+      (store === "zepto" &&
+        origin === "https://www.zepto.com" &&
+        url.origin === "https://bff-gateway.zepto.com" &&
+        url.pathname === "/search-federator-service/api/v1/search"))
   );
 }
 
