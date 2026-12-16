@@ -21,8 +21,13 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { bridge, canInspect, visibleDecision } from "./bridge";
-import { PROVIDERS, type Provider, STORES } from "./capture";
+import {
+  bridge,
+  canInspect,
+  minutesLocationGate,
+  visibleDecision,
+} from "./bridge";
+import { AUTOMATIC_STORES, PROVIDERS, type Provider, STORES } from "./capture";
 import { captureScript, cartScript } from "./capture.bundle";
 
 import {
@@ -90,7 +95,7 @@ export function useConnected() {
       .catch(() => setConnected([]));
   }, []);
   function save(next: Provider[]) {
-    const list = PROVIDERS.filter((provider) => next.includes(provider));
+    const list = AUTOMATIC_STORES.filter((provider) => next.includes(provider));
     setConnected(list);
     void AsyncStorage.setItem(CONNECTED_KEY, JSON.stringify(list)).catch(
       () => undefined,
@@ -227,36 +232,60 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
       job.kind === "cart" ? job.productId : undefined,
     ),
   );
-  const started = useRef(false);
-  function reject() {
+  const started = useRef<string | undefined>(undefined);
+  function reject(url?: string) {
     channel.invalidate();
-    report(job.id, { type: "error", reason: "navigation", url: job.url });
+    const location =
+      job.kind === "search" &&
+      job.provider === "flipkart-minutes" &&
+      !!url &&
+      minutesLocationGate(url);
+    report(job.id, {
+      type: "error",
+      reason: location ? "location" : "navigation",
+      url: job.url,
+    });
   }
   useEffect(() => () => channel.invalidate(), [channel]);
-  if (!canInspect(job.url)) return null;
+  if (
+    !canInspect(job.url) ||
+    (job.kind === "search" && !AUTOMATIC_STORES.includes(job.provider))
+  )
+    return null;
   return createElement(Web, {
     ...shared,
     ref: web,
     source: { uri: job.url },
     style: StyleSheet.absoluteFill,
     onLoadStart: ({ nativeEvent }) => {
-      if (started.current || nativeEvent.url !== job.url) return reject();
-      started.current = true;
+      if (
+        !channel.allows(nativeEvent.url) ||
+        (started.current &&
+          (started.current !== job.url || nativeEvent.url === job.url))
+      )
+        return reject(nativeEvent.url);
+      started.current = nativeEvent.url;
       if (job.kind === "search")
         report(job.id, { type: "loading", url: job.url });
     },
     onNavigationStateChange: (nav) => {
-      if (nav.url !== job.url) reject();
+      if (!channel.allows(nav.url)) reject(nav.url);
     },
     onShouldStartLoadWithRequest: (request) => {
       if (request.isTopFrame === false) return false;
-      if (request.url === job.url && !started.current) return true;
-      reject();
+      if (
+        channel.allows(request.url) &&
+        (!started.current ||
+          (started.current === job.url && request.url !== job.url))
+      )
+        return true;
+      reject(request.url);
       return false;
     },
-    onOpenWindow: reject,
+    onOpenWindow: () => reject(),
     onLoad: ({ nativeEvent }) => {
-      if (!started.current || !channel.commit(nativeEvent.url)) return reject();
+      if (!started.current || !channel.commit(nativeEvent.url))
+        return reject(nativeEvent.url);
       const code =
         job.kind === "cart"
           ? `window.__thrifttoCart=${JSON.stringify(job)};${cartScript}`
@@ -269,7 +298,8 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
         report(job.id, { type: "message", data, url: job.url });
     },
     onHttpError: ({ nativeEvent }) => {
-      if (nativeEvent.url !== job.url || nativeEvent.statusCode < 400) return;
+      if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
+        return;
       channel.invalidate();
       report(job.id, {
         type: "error",
@@ -354,20 +384,32 @@ export function ConnectStores({
           typeof result === "object" && (attention || debug)
             ? result.diagnostic
             : undefined;
-        const state = attention
-          ? STATUS_TEXT.attention
-          : on
-            ? "Connected"
-            : "Not connected";
+        const state =
+          provider === "amazon-now"
+            ? "Search manually on Amazon Now. Automatic comparison is unavailable."
+            : attention
+              ? attention.status === "attention" &&
+                attention.reason === "location" &&
+                provider === "flipkart-minutes"
+                ? "Open Flipkart Minutes and choose your delivery location once"
+                : STATUS_TEXT.attention
+              : on
+                ? "Connected"
+                : "Not connected";
         return (
           <View key={provider} style={s.row}>
             <Button
-              accessibilityLabel={`${name}, ${state}. ${diagnostic ?? ""} ${on ? "Open store" : "Connect"}`}
+              accessibilityLabel={`${name}, ${state}. ${diagnostic ?? ""} ${on || provider === "amazon-now" ? "Open store" : "Connect"}`}
               onPress={() =>
                 open({
                   provider,
                   uri: attention ? attention.url : STORES[provider].start,
-                  mode: attention ? "fix" : "connect",
+                  mode:
+                    provider === "amazon-now"
+                      ? "buy"
+                      : attention
+                        ? "fix"
+                        : "connect",
                 })
               }
               style={s.rowMain}
@@ -449,7 +491,9 @@ export function Results({
         diagnostic: result.diagnostic,
         hint:
           result.status === "attention"
-            ? ATTENTION_TEXT[result.reason]
+            ? provider === "flipkart-minutes" && result.reason === "location"
+              ? "Open Flipkart Minutes and choose your delivery location once"
+              : ATTENTION_TEXT[result.reason]
             : STATUS_TEXT.timed_out,
       },
     ];
@@ -469,7 +513,10 @@ export function Results({
           const on = connected.includes(provider);
           const result = on ? results[provider] : undefined;
           const issue = issues.find((entry) => entry.provider === provider);
-          const state = chipState(on, result);
+          const state =
+            provider === "amazon-now"
+              ? "Manual search only"
+              : chipState(on, result);
           const content = (
             <>
               <StoreMark small provider={provider} />

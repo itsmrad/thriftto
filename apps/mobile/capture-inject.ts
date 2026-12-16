@@ -1,4 +1,5 @@
 import type { PageRead } from "@thriftto/capture";
+import { searchDestinations } from "./bridge";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
 import { readerFor } from "./store-parser";
@@ -14,9 +15,10 @@ const wait = typeof settle === "number" && settle > 0 ? settle : 0;
 const started = Date.now();
 const href = location.href;
 const initialDocument = document;
+const destinations = searchDestinations(href);
 
 function current() {
-  return location.href === href && document === initialDocument;
+  return destinations.includes(location.href) && document === initialDocument;
 }
 
 function poll() {

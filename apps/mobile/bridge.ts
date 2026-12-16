@@ -6,17 +6,67 @@ export function visibleDecision(href: string, top?: boolean) {
   return top === false && decision === "external" ? "block" : decision;
 }
 
+export function searchDestinations(href: string) {
+  const urls = [href];
+  const source = URL.parse(href);
+  if (
+    source?.origin === "https://www.swiggy.com" &&
+    source.pathname === "/instamart/search" &&
+    source.searchParams.size === 1 &&
+    canInspect(href)
+  ) {
+    const query = source.searchParams.get("query");
+    if (query)
+      for (const value of new Set([
+        encodeURIComponent(query),
+        source.searchParams.toString().slice("query=".length),
+      ])) {
+        const base = source.origin + source.pathname;
+        urls.push(
+          `${base}?custom_back=true&query=${value}`,
+          `${base}?query=${value}&custom_back=true`,
+        );
+      }
+  }
+  return urls;
+}
+
+export function minutesLocationGate(href: string) {
+  const url = URL.parse(href);
+  return (
+    url?.origin === "https://www.flipkart.com" &&
+    !url.username &&
+    !url.password &&
+    !url.hash &&
+    url.pathname === "/hyperlocal-preview-page" &&
+    url.searchParams.getAll("marketplace").length === 1 &&
+    url.searchParams.get("marketplace") === "HYPERLOCAL" &&
+    !!url.searchParams.get("originalUrl")
+  );
+}
+
 export function bridge(operation: string, href: string, product?: string) {
-  let committed = false;
+  const destinations = product ? [href] : searchDestinations(href);
+  let committed: string | undefined;
   let closed = false;
   const origin = URL.parse(href)?.origin;
+  const allows = (url: string) =>
+    destinations.includes(url) &&
+    (!committed || committed === href || url === committed);
   return {
+    allows,
     commit(url: string) {
-      if (closed || committed || url !== href || !canInspect(href)) {
+      const canonicalCommit = committed === href && url !== href;
+      if (
+        closed ||
+        (committed && !canonicalCommit) ||
+        !destinations.includes(url) ||
+        !canInspect(url)
+      ) {
         closed = true;
         return false;
       }
-      committed = true;
+      committed = url;
       return true;
     },
     invalidate() {
@@ -24,20 +74,21 @@ export function bridge(operation: string, href: string, product?: string) {
     },
     script(code: string) {
       if (!committed || closed) return "";
-      const payload = JSON.stringify({ operation, href, product });
-      return `(()=>{if(window!==top||location.href!==${JSON.stringify(href)})return;
+      const payload = JSON.stringify({ operation, href: committed, product });
+      const allowed = committed === href ? destinations : [committed];
+      return `(()=>{const allowed=${JSON.stringify(allowed)};if(window!==top||!allowed.includes(location.href))return;
         const documentAtStart=document;
         const send=window.ReactNativeWebView.postMessage.bind(window.ReactNativeWebView);
         const context=${payload};
         ((window)=>{${code}
         })({ReactNativeWebView:{postMessage(data){
-          if(location.href===context.href&&document===documentAtStart)send(JSON.stringify({...context,data}));
+          if(allowed.includes(location.href)&&document===documentAtStart)send(JSON.stringify({...context,data}));
         }}});
       })();true;`;
     },
     accept(sender: string, data: string) {
       if (!committed || closed || !origin || data.length > 2_000_000) return;
-      if (sender !== href && sender !== origin && sender !== `${origin}/`)
+      if (!allows(sender) && sender !== origin && sender !== `${origin}/`)
         return;
       try {
         const envelope: unknown = JSON.parse(data);
@@ -47,7 +98,7 @@ export function bridge(operation: string, href: string, product?: string) {
           !("operation" in envelope) ||
           envelope.operation !== operation ||
           !("href" in envelope) ||
-          envelope.href !== href ||
+          envelope.href !== committed ||
           ("product" in envelope ? envelope.product : undefined) !== product ||
           !("data" in envelope) ||
           typeof envelope.data !== "string"
