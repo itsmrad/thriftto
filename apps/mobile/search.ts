@@ -83,8 +83,15 @@ export const CONNECTED_KEY = "thriftto.storeAccess";
 export const KEPT_KEY = "thriftto.keptObservations";
 const MAX_KEPT = 500;
 
+export const QUERY_SIZE =
+  /\b\d+(?:\.\d+)?\s*(?:kg|g|gm|gms|grams?|l|ltr|litres?|ml|pcs?|pieces?)\b/i;
+
 export function searchUrl(provider: Provider, query: string) {
-  return SEARCH_PAGES[provider].url(encodeURIComponent(query.trim()));
+  const terms =
+    provider === "zepto" ? query.replace(QUERY_SIZE, " ").trim() : query.trim();
+  return SEARCH_PAGES[provider].url(
+    encodeURIComponent(/\p{L}/u.test(terms) ? terms : query.trim()),
+  );
 }
 
 export function searchTarget(provider: Provider, query: string) {

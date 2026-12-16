@@ -139,7 +139,7 @@ function productCard(id: string) {
     for (const node of document.querySelectorAll("div[data-pf]")) {
       if (
         node.childElementCount ||
-        !/^\(inclusive of all taxes\)$/i.test(label(node))
+        !/\binclusive of all taxes\b/i.test(label(node))
       )
         continue;
       const panel = node.parentElement?.parentElement?.parentElement;
@@ -327,6 +327,23 @@ function target(id: string, readback = false) {
         MINUS.test(label(el)),
       ),
     );
+  if (blinkit && readback && !buttons.length) {
+    const steppers =
+      element.querySelectorAll<HTMLElement>('div[role="button"]');
+    const box = steppers[0];
+    if (!box || steppers.length !== 1 || !visible(box)) return;
+    const icons = box.querySelectorAll("button");
+    const count = Number(label(box));
+    if (
+      icons.length === 2 &&
+      [...icons].every((icon) => visible(icon) && !label(icon)) &&
+      /^[1-9]\d?$/.test(label(box)) &&
+      [...box.querySelectorAll("*")].filter((el) => stepperCount(el) === count)
+        .length === 1
+    )
+      return { element, button: box, count, priceInr, minus: undefined };
+    return;
+  }
   const button = buttons[0];
   if (
     buttons.length !== 1 ||

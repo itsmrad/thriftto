@@ -11,7 +11,7 @@ import {
   setQuantity,
 } from "./cart.ts";
 import { packSize, quoteAge } from "./quotes.ts";
-import { groupByPack, type PackGroup } from "./search.ts";
+import { groupByPack, type PackGroup, QUERY_SIZE } from "./search.ts";
 
 export type ProductPacks = { key: string; packs: PackGroup[] };
 
@@ -24,10 +24,7 @@ const words = (text: string): string[] =>
   ).map((word) => word.replace(/^([a-z]{2,}[^s])s$/, "$1"));
 
 export function relevance(query: string) {
-  const size =
-    /\b\d+(?:\.\d+)?\s*(?:kg|g|gm|gms|grams?|l|ltr|litres?|ml|pcs?|pieces?)\b/i.exec(
-      query,
-    )?.[0];
+  const size = QUERY_SIZE.exec(query)?.[0];
   const wanted = size && packSize(size);
   const terms = words(size ? query.replace(size, " ") : query);
   const core = terms.filter(

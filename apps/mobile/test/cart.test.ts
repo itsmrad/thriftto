@@ -560,6 +560,42 @@ function blinkitPage() {
   };
 }
 
+test("Blinkit accepts the unparenthesized tax caption only on the matching pack", async () => {
+  for (const pack of ["1 l", "500 ml"]) {
+    const { document, href, add, params } = blinkitPage();
+    const tax = document.querySelector("div[data-pf] div div div[data-pf]");
+    assert.ok(tax);
+    tax.textContent = "Inclusive of all taxes";
+    let taps = 0;
+    add.onclick = () => {
+      taps++;
+      add.outerHTML =
+        "<div><button>−</button><span>1</span><button>+</button></div>";
+    };
+    const result = await runCart(document, href, { ...params, pack });
+    assert.equal(taps, pack === "1 l" ? 1 : 0);
+    assert.equal(result.status, pack === "1 l" ? "added" : "failed");
+  }
+});
+
+test("Blinkit icon-only stepper is readback only and requires one visible exact quantity", async () => {
+  for (const value of ["1", "2", "<span hidden>1</span>", ""]) {
+    const { document, href, add, params } = blinkitPage();
+    let taps = 0;
+    add.onclick = () => {
+      taps++;
+      add.outerHTML = `<div role="button"><button role="button"></button><div>${value}</div><button role="button"></button></div>`;
+      for (const icon of document.querySelectorAll("button"))
+        icon.onclick = () => {
+          taps++;
+        };
+    };
+    const result = await runCart(document, href, params);
+    assert.equal(taps, 1);
+    assert.equal(result.status, value === "1" ? "added" : "failed");
+  }
+});
+
 test("Blinkit selected pack confirms a nested stepper or an exact cart delta, never a different total", async () => {
   for (const mode of ["stepper", "cart", "conflict", "hidden", "overshoot"]) {
     const { document, href, add, bar, params } = blinkitPage();

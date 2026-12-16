@@ -443,7 +443,7 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
         return reject(nativeEvent.url);
       const code =
         job.kind === "cart"
-          ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic ? cartDebugScript : cartScript}`
+          ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
           : searchScript;
       injectedCart.current = job.kind === "cart";
       web.current?.injectJavaScript(channel.script(code));

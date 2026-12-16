@@ -370,6 +370,8 @@ function Compare() {
         let result = outcome;
         if (outcome.status === "found") {
           const items = verify ? outcome.items : outcome.items.filter(score);
+          if (!verify && provider === "zepto")
+            items.sort((a, b) => score(b) - score(a));
           result = items.length
             ? { ...outcome, items }
             : {
