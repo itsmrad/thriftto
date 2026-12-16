@@ -5,6 +5,7 @@ import {
   addToCart,
   type CartItem,
   MAX_QUANTITY,
+  needsReview,
   paise,
   sections,
   setQuantity,
@@ -52,7 +53,8 @@ export function availableQuantity(cart: readonly CartItem[], item: ReviewItem) {
   );
   if (
     current &&
-    (current.label !== item.label ||
+    (needsReview(current) ||
+      current.label !== item.label ||
       current.pack !== item.pack ||
       (current.variant !== undefined && current.variant !== item.variant))
   )
@@ -76,6 +78,14 @@ export function addError(
   pin: string | undefined,
   now: Date,
 ) {
+  if (
+    cart.some(
+      (entry) =>
+        entry.key === `${item.provider}:${item.productId}` &&
+        needsReview(entry),
+    )
+  )
+    return "Check this product in the store cart before adding it again.";
   if (!pin || !item.pin || cart.some((entry) => !entry.pin))
     return "Choose a delivery PIN and re-check prices before adding items.";
   if (item.pin !== pin || cart.some((entry) => entry.pin !== pin))
@@ -233,14 +243,17 @@ export function moveOffers(
     return undefined;
   for (const { item, offer } of moves) {
     if (
-      item.added ||
+      needsReview(item) ||
       !cart.includes(item) ||
       availableQuantity(next, offer) < item.quantity
     )
       return undefined;
     const target = `${offer.provider}:${offer.productId}`;
     const existing = next.find((entry) => entry.key === target);
-    if (existing && (existing.added || existing.priceInr !== offer.priceInr))
+    if (
+      existing &&
+      (needsReview(existing) || existing.priceInr !== offer.priceInr)
+    )
       return undefined;
     next = addSelection(next, offer, item.quantity);
     if (!next.some((entry) => entry.key === target)) return undefined;
