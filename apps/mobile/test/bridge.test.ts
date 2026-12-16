@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { bridge, canInspect, visibleDecision } from "../bridge.ts";
+import {
+  bridge,
+  canInspect,
+  signInRedirect,
+  visibleDecision,
+} from "../bridge.ts";
 import { searchUrl } from "../search.ts";
 
 test("H2/H3: authenticated operation progress does not consume the final result", () => {
@@ -33,7 +38,12 @@ test("Swiggy sign-in stays inside the Instamart connection WebView only", () => 
     "/profile",
     "/sign-in?returnTo=%2Finstamart",
   ]) {
-    for (const host of ["www.swiggy.com", "swiggy.com"]) {
+    for (const host of [
+      "www.swiggy.com",
+      "swiggy.com",
+      "swiggy.in",
+      "www.swiggy.in",
+    ]) {
       const href = `https://${host}${path}`;
       assert.equal(visibleDecision(href, true, "instamart"), "load", href);
       assert.equal(visibleDecision(href, undefined, "instamart"), "load");
@@ -58,8 +68,27 @@ test("Swiggy sign-in stays inside the Instamart connection WebView only", () => 
     "https://swiggy.com/restaurants",
     "https://swiggy.com/cart",
     "https://www.swiggy.com/auth/../restaurants",
+    "https://swiggy.in.evil.example/",
+    "https://auth.swiggy.in/",
+    "https://blinkit.com/",
+    "http://swiggy.in/",
   ])
     assert.notEqual(visibleDecision(href, true, "instamart"), "load", href);
+  assert.equal(
+    visibleDecision("https://swiggy.com/instamart", false, "instamart"),
+    "block",
+  );
+});
+
+test("a same-store login redirect is positive sign-in evidence, not a generic failed search", () => {
+  const start = "https://www.zepto.com/search?query=milk";
+  assert.ok(signInRedirect(start, "https://www.zepto.com/login"));
+  for (const other of [
+    "https://www.zepto.com/search",
+    "https://www.zepto.com/checkout",
+    "https://other.example/login",
+  ])
+    assert.equal(signInRedirect(start, other), false);
 });
 
 test("H3: only a matching live operation and document can settle once", () => {

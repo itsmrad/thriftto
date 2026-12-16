@@ -79,7 +79,7 @@ export const MAX_PARALLEL = 7;
 export const PRODUCTION_PARALLEL = 2;
 export const STORE_TIMEOUT_MS = 15_000;
 export const SETTLE_MS = 8_000;
-export const CONNECTED_KEY = "thriftto.verifiedStores";
+export const CONNECTED_KEY = "thriftto.storeAccess";
 export const KEPT_KEY = "thriftto.keptObservations";
 const MAX_KEPT = 500;
 
@@ -103,6 +103,53 @@ export function parseConnected(raw: string | null): Provider[] {
   } catch {
     return [];
   }
+}
+
+export type Connection = "connected" | "address" | "login" | "retry";
+export type Connections = Partial<Record<Provider, Connection>>;
+
+export function connectionState(result: StoreResult): Connection {
+  if (
+    result.status === "found" &&
+    result.items.some((item) => Number(item.priceInr) > 0)
+  )
+    return "connected";
+  if (result.status === "attention") {
+    if (result.reason === "location") return "address";
+    if (result.reason === "login") return "login";
+  }
+  return "retry";
+}
+
+export function restoreConnections(
+  raw: string | null,
+  verified: string | null,
+  legacy: string | null,
+): Connections {
+  const states: Connections = {};
+  if (raw === null) {
+    for (const provider of parseConnected(legacy)) states[provider] = "retry";
+    for (const provider of parseConnected(verified))
+      states[provider] = "connected";
+    return states;
+  }
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (value && typeof value === "object")
+      for (const provider of PROVIDERS) {
+        const state = (value as Record<string, unknown>)[provider];
+        if (
+          state === "connected" ||
+          state === "address" ||
+          state === "login" ||
+          state === "retry"
+        )
+          states[provider] = state;
+      }
+  } catch {
+    return {};
+  }
+  return states;
 }
 
 /** A page a hidden WebView loads once: a store search, or one item's add-to-cart. */
@@ -133,7 +180,7 @@ export type JobEvent =
       type: "error";
       url: string;
       statusCode?: number;
-      reason?: "blocked" | "navigation" | "location";
+      reason?: "blocked" | "navigation" | "location" | "login";
     };
 
 export function searchNavigation(provider: Provider, href: string) {
@@ -275,7 +322,9 @@ export function settleSearch(
     return {
       status: "attention",
       reason:
-        event.reason === "blocked" || event.reason === "location"
+        event.reason === "blocked" ||
+        event.reason === "location" ||
+        event.reason === "login"
           ? event.reason
           : "error",
       url:
