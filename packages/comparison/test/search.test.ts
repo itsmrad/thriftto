@@ -9,6 +9,7 @@ import {
   InvalidSearchError,
 } from "../dist/index.js";
 import type { Observation } from "../dist/types.js";
+import { milkCatalog } from "./fixture.ts";
 
 const input = { pin: "560001", query: "milk" };
 const now = Date.now();
@@ -74,10 +75,10 @@ test("validates the entire request before checking configuration", () => {
   assert.throws(() => search(input), DataUnavailableError);
 });
 
-test("demo is explicit, PIN-scoped, and uses all query tokens, not substrings", () => {
-  const search = createSearch({ THRIFTTO_DEMO: "1" });
+test("search is PIN-scoped, and uses all query tokens, not substrings", () => {
+  const search = load(...milkCatalog().observations);
   const result = search({ ...input, query: "  MiLk 500ml toned " });
-  assert.equal(result.mode, "demo");
+  assert.equal(result.mode, "catalog");
   assert.equal(result.query, "MiLk 500ml toned");
   assert.equal(result.groups.length, 1);
   assert.ok(result.groups[0]);

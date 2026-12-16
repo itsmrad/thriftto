@@ -1,31 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  createDemoSearch,
-  DEMO_AREAS,
-  InvalidSearchError,
-  PROVIDERS,
-  type Provider,
-  type SearchResult,
-} from "@thriftto/comparison/demo";
-import { loadCatalog } from "../dist/catalog.js";
-import { createSearch } from "../dist/index.js";
+import { createCatalogSearch, InvalidSearchError } from "../dist/engine.js";
+import type { Provider } from "../dist/types.js";
+import { AREAS, milkCatalog, PROVIDERS, sampleCatalog } from "./fixture.ts";
 
-const search: (input: unknown) => SearchResult = createDemoSearch();
+const search = createCatalogSearch(sampleCatalog(Date.now()));
 
-test("client demo is PIN-scoped and separates all ten sample packs", () => {
+test("search is PIN-scoped and separates all ten fixture packs", () => {
   assert.deepEqual(
-    DEMO_AREAS.map(({ pin, city }) => [pin, city]),
+    AREAS.map(({ pin, city }) => [pin, city]),
     [
       ["560001", "Bengaluru"],
       ["400001", "Mumbai"],
       ["500001", "Hyderabad"],
     ],
   );
-  for (const { pin, area } of DEMO_AREAS) {
+  for (const { pin, area } of AREAS) {
     assert.ok(area);
     const result = search({ pin, query: "sample" });
-    assert.equal(result.mode, "demo");
+    assert.equal(result.mode, "catalog");
     assert.equal(result.pin, pin);
     assert.equal(result.currency, "INR");
     assert.equal(result.fees, "unknown");
@@ -84,11 +77,14 @@ test("only available offers win and histories include the newest point", () => {
   assert.deepEqual(winners, ["blinkit", "zepto"]);
 });
 
-test("client and Node milk samples agree at the same snapshot time", (t) => {
+test("result and source rows agree at the same snapshot time", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  const catalog = loadCatalog({ THRIFTTO_DEMO: "1" });
+  const catalog = milkCatalog();
   assert.ok(catalog);
-  const result = createDemoSearch()({ pin: "560001", query: "milk 500ml" });
+  const result = createCatalogSearch(catalog)({
+    pin: "560001",
+    query: "milk 500ml",
+  });
   const [group] = result.groups;
   assert.ok(group);
   for (const offer of group.offers) {
@@ -104,27 +100,27 @@ test("client and Node milk samples agree at the same snapshot time", (t) => {
   }
 });
 
-test("only client demo comparisons stay frozen after the freshness window", (t) => {
+test("comparisons expire after the freshness window", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  const client = createDemoSearch();
-  const server = createSearch({ THRIFTTO_DEMO: "1" });
+  const server = createCatalogSearch(milkCatalog());
   const input = { pin: "560001", query: "milk" };
-  const initial = client(input);
+  const initial = server(input);
   assert.deepEqual(
     initial.groups.map((group) => group.lowestPricePaise),
     [2900, 5500],
   );
   t.mock.timers.tick(16 * 60_000);
-  assert.deepEqual(client(input), initial);
   assert.deepEqual(
     server(input).groups.map((group) => group.lowestPricePaise),
     [null, null],
   );
 });
 
-test("a server-provided demo time survives hydration and product changes", () => {
+test("observation timestamps are preserved across PINs and products", () => {
   const timestamp = "2025-03-01T12:00:00.000Z";
-  const client = createDemoSearch(Date.parse(timestamp));
+  const client = createCatalogSearch(sampleCatalog(Date.parse(timestamp)), () =>
+    Date.parse(timestamp),
+  );
   for (const [pin, query] of [
     ["560001", "milk"],
     ["400001", "eggs"],

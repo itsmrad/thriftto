@@ -9,7 +9,6 @@ import {
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
 import { isProductId } from "./product-id.js";
-import { milkCatalog } from "./samples.js";
 import { CATALOG_PROVIDERS, type Catalog, type Observation } from "./types.js";
 
 export const MAX_BYTES = 4 * 1024 * 1024;
@@ -137,16 +136,12 @@ export function parseCatalogFile(input: unknown, index = catalogIndex()) {
 }
 
 export function loadCatalog(env: NodeJS.ProcessEnv): Catalog | undefined {
-  const { THRIFTTO_DEMO: demo, THRIFTTO_CATALOG_PATH: path } = env;
-  if (demo === undefined && path === undefined) return undefined;
-  if (demo === "1" && path === undefined) return milkCatalog();
-  if (demo === undefined && path) {
-    try {
-      const { observations } = parseCatalogFile(readFile(path));
-      return { mode: "catalog", observations };
-    } catch {
-      throw new Error("Invalid catalog configuration");
-    }
+  const path = env.THRIFTTO_CATALOG_PATH;
+  if (path === undefined) return undefined;
+  try {
+    const { observations } = parseCatalogFile(readFile(path));
+    return { mode: "catalog", observations };
+  } catch {
+    throw new Error("Invalid catalog configuration");
   }
-  throw new Error("Invalid catalog configuration");
 }

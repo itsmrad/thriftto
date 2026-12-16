@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadCatalog } from "../dist/catalog.js";
-import { PROVIDERS } from "../dist/types.js";
+import { catalogEnv, PROVIDERS } from "./fixture.ts";
 
 const row = {
   pin: "560001",
@@ -38,8 +38,7 @@ function fixture(t: TestContext, base = tmpdir()) {
 test("no implicit sample data or fallback from invalid configuration", () => {
   assert.equal(loadCatalog({}), undefined);
   for (const env of [
-    { THRIFTTO_DEMO: "true" },
-    { THRIFTTO_DEMO: "1", THRIFTTO_CATALOG_PATH: "/missing.json" },
+    { THRIFTTO_CATALOG_PATH: "/missing.json" },
     { THRIFTTO_CATALOG_PATH: "" },
     { THRIFTTO_CATALOG_PATH: "catalog.json" },
   ]) {
@@ -47,9 +46,9 @@ test("no implicit sample data or fallback from invalid configuration", () => {
   }
 });
 
-test("demo has two isolated packs with six providers and sample history", () => {
-  const catalog = loadCatalog({ THRIFTTO_DEMO: "1" });
-  assert.equal(catalog?.mode, "demo");
+test("catalog has two isolated packs with six providers and sample history", (t) => {
+  const catalog = loadCatalog(catalogEnv(t));
+  assert.equal(catalog?.mode, "catalog");
   const rows = catalog.observations;
   assert.equal(rows.length, 36);
   assert.ok(
@@ -90,7 +89,7 @@ test("rejects malformed files or missing provenance without leaking data", (t) =
     { observations: [row] },
     { ...file, authorizationRef: " " },
     { ...file, authorizationRef: "ref\u200f1" },
-    { ...file, mode: "demo" },
+    { ...file, mode: "catalog" },
     { ...file, observations: [] },
   ]) {
     assert.throws(() => read(input), invalid);
