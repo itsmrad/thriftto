@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
+import * as Location from "expo-location";
 import {
   type ComponentType,
   createElement,
@@ -13,7 +14,6 @@ import {
 import {
   ActivityIndicator,
   Modal,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Switch,
@@ -26,8 +26,10 @@ import { WebView } from "react-native-webview";
 import {
   bridge,
   canInspect,
+  minutesAddressSwitch,
   minutesLocationGate,
   openStoreControl,
+  searchDestinations,
   signInRedirect,
   visibleDecision,
 } from "./bridge";
@@ -36,13 +38,13 @@ import {
   captureScript,
   cartDebugScript,
   cartScript,
+  listingScript,
   locationDebugScript,
   locationScript,
 } from "./capture.bundle";
 import { openCartDrawer } from "./cart";
-import type { Area } from "./location";
+import type { Area, Coordinates } from "./location";
 import { logLocationTrace } from "./location-trace";
-
 import {
   ADDRESS_PAGES,
   ATTENTION_TEXT,
@@ -60,6 +62,7 @@ import {
   setupPage,
   startSearch,
 } from "./search";
+import { storePoint, storePositionScript } from "./store-point";
 import { radius, space, type } from "./tokens";
 
 import {
@@ -80,9 +83,13 @@ type WebProps = {
   ref?: Ref<WebView>;
   source: { uri: string };
   style?: object;
+  containerStyle?: object;
   originWhitelist?: string[];
   sharedCookiesEnabled?: boolean;
   injectedJavaScript?: string;
+  injectedJavaScriptBeforeContentLoaded?: string;
+  injectedJavaScriptBeforeContentLoadedForMainFrameOnly?: boolean;
+  geolocationEnabled?: boolean;
   setSupportMultipleWindows?: boolean;
   javaScriptCanOpenWindowsAutomatically?: boolean;
   webviewDebuggingEnabled?: boolean;
@@ -213,6 +220,7 @@ export function connectionLabel(provider: Provider, state: Connection) {
 }
 
 export function StorePage({
+  displayArea,
   background = false,
   synced,
   pin,
@@ -224,6 +232,7 @@ export function StorePage({
   close,
   reduced,
 }: {
+  displayArea?: Area | undefined;
   background?: boolean;
   synced?: () => void;
   pin?: string | undefined;
@@ -260,6 +269,18 @@ export function StorePage({
     pin &&
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
+  const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
+  const lookup = sync && displayArea;
+  useEffect(() => {
+    if (!lookup) return;
+    let active = true;
+    void storePoint(lookup, Location).then((position) => {
+      if (active) setPoint(position ?? null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [lookup]);
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
   function fallback(state: Connection) {
@@ -271,7 +292,7 @@ export function StorePage({
   const onTimeout = useEffectEvent(fallback);
   useEffect(() => {
     if (!background) return;
-    const timer = setTimeout(() => onTimeout("retry"), 30000);
+    const timer = setTimeout(() => onTimeout("retry"), 42000);
     return () => clearTimeout(timer);
   }, [background]);
   function syncLocation(check: boolean) {
@@ -283,6 +304,7 @@ export function StorePage({
       pin,
       url: page.uri,
       token: channel.current,
+      ...(point && { hasPoint: true }),
       check,
     };
     setSyncing(true);
@@ -293,29 +315,44 @@ export function StorePage({
   }
   useEffect(() => {
     if (!syncing) return;
-    const timer = setTimeout(() => {
-      channel.current = "";
-      setSyncing(false);
-      setNotice(`Finish location on ${name}`);
-      onTimeout("address");
-    }, 12000);
+    const timer = setTimeout(
+      () => {
+        channel.current = "";
+        setSyncing(false);
+        setNotice(`Finish location on ${name}`);
+        onTimeout("address");
+      },
+      page.provider === "bigbasket" ? 22000 : 15000,
+    );
     return () => clearTimeout(timer);
-  }, [syncing, name]);
+  }, [syncing, name, page.provider]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [retry, setRetry] = useState(false);
-  function finish(pinNotShown = false) {
+  function finish(pinNotShown = false, retrying = false) {
     if (verification.current || !loaded || settled.current) return;
     if (chooseAddress) return done();
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
     setDiagnostic(undefined);
     setNotice("Checking for prices…");
+    let retrySearch = false;
     verification.current = startSearch({
       query: "milk",
       ...(pin && { pin }),
       connected: [page.provider],
       mount: setJobs,
       update: (provider, outcome) => {
+        if (
+          background &&
+          !retrying &&
+          provider === "blinkit" &&
+          (outcome.status === "no_results" ||
+            outcome.status === "timed_out" ||
+            (outcome.status === "attention" && outcome.reason === "error"))
+        ) {
+          retrySearch = true;
+          return;
+        }
         const state = connectionState(outcome);
         if (state !== "connected") {
           if (background) settled.current = true;
@@ -332,6 +369,7 @@ export function StorePage({
       done: (items) => {
         verification.current = undefined;
         if (settled.current) return;
+        if (retrySearch) return finish(pinNotShown, true);
         if (
           items.some(
             (item) =>
@@ -355,6 +393,15 @@ export function StorePage({
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
+          ...(sync &&
+            point && {
+              injectedJavaScriptBeforeContentLoaded: storePositionScript(
+                page.uri,
+                point,
+              ),
+              injectedJavaScriptBeforeContentLoadedForMainFrameOnly: false,
+              geolocationEnabled: false,
+            }),
           onLoadStart: () => {
             setLoaded(false);
             channel.current = "";
@@ -370,7 +417,12 @@ export function StorePage({
               const state = nativeEvent.data.slice(prefix.length);
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
-                  logLocationTrace(page.provider, state.slice(6), pin);
+                  logLocationTrace(
+                    page.provider,
+                    state.slice(6),
+                    pin,
+                    [locality, displayArea?.label, displayArea?.unit].join(" "),
+                  );
                 return;
               }
               channel.current = "";
@@ -470,6 +522,7 @@ export function StorePage({
       </View>
     </>
   );
+  if (lookup && point === undefined) return null;
   if (background)
     return (
       <View
@@ -585,6 +638,43 @@ type Report = (id: string, event: JobEvent) => void;
 const searchScript = (provider: Provider) =>
   `window.__thrifttoSettle=${settleMs(provider)};${captureScript}`;
 function HiddenPage({ job, report }: { job: Job; report: Report }) {
+  const [switching, setSwitching] = useState<string>();
+  const [returned, setReturned] = useState(false);
+  if (switching)
+    return createElement(Web, {
+      ...shared,
+      source: { uri: switching },
+      style: StyleSheet.absoluteFill,
+      onShouldStartLoadWithRequest: (request) =>
+        request.isTopFrame !== false &&
+        (request.url === switching ||
+          request.url === job.url ||
+          request.url === ADDRESS_PAGES["flipkart-minutes"]),
+      onLoad: () => {
+        report(job.id, { type: "loading", url: job.url, switched: true });
+        setReturned(true);
+        setSwitching(undefined);
+      },
+      onError: () =>
+        report(job.id, { type: "error", url: job.url, reason: "location" }),
+    });
+  return (
+    <JobPage
+      job={job}
+      report={report}
+      switchAddress={returned ? undefined : setSwitching}
+    />
+  );
+}
+function JobPage({
+  job,
+  report,
+  switchAddress,
+}: {
+  job: Job;
+  report: Report;
+  switchAddress: ((url: string) => void) | undefined;
+}) {
   const web = useRef<WebView>(null);
   const [diagnostic] = useState(() =>
     typeof __DEV__ !== "undefined" && __DEV__ && job.kind === "cart"
@@ -615,6 +705,20 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
   const started = useRef<string | undefined>(undefined);
   const injectedCart = useRef(false);
   function reject(url?: string) {
+    if (
+      job.kind === "search" &&
+      job.provider === "flipkart-minutes" &&
+      url &&
+      minutesAddressSwitch(url, job.url)
+    ) {
+      channel.invalidate();
+      if (switchAddress) return switchAddress(url);
+      return report(job.id, {
+        type: "error",
+        reason: "location",
+        url: job.url,
+      });
+    }
     diagnostic?.finish("uncertain", "navigation");
     channel.invalidate();
     const location =
@@ -646,17 +750,32 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
   return createElement(Web, {
     ...shared,
     ref: web,
+    ...(job.kind === "search" &&
+      ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider) && {
+        injectedJavaScriptBeforeContentLoaded: `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();true;`,
+      }),
     ...(atDocumentEnd && {
       injectedJavaScript: atDocumentEnd,
       sharedCookiesEnabled: false,
     }),
     source: { uri: job.url },
+    containerStyle:
+      job.kind === "search" &&
+      (job.provider === "blinkit" || job.provider === "instamart")
+        ? s.lazyListing
+        : StyleSheet.absoluteFill,
     style: StyleSheet.absoluteFill,
     onLoadStart: ({ nativeEvent }) => {
       if (
         !channel.allows(nativeEvent.url) ||
         (started.current &&
-          (started.current !== job.url || nativeEvent.url === job.url))
+          (started.current !== job.url || nativeEvent.url === job.url) &&
+          !(
+            job.kind === "search" &&
+            job.provider === "amazon-now" &&
+            nativeEvent.url !== started.current &&
+            nativeEvent.url !== job.url
+          ))
       )
         return reject(nativeEvent.url);
       started.current = nativeEvent.url;
@@ -671,7 +790,11 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
       if (
         channel.allows(request.url) &&
         (!started.current ||
-          (started.current === job.url && request.url !== job.url))
+          (started.current === job.url && request.url !== job.url) ||
+          (job.kind === "search" &&
+            job.provider === "amazon-now" &&
+            request.url !== started.current &&
+            request.url !== job.url))
       )
         return true;
       reject(request.url);
@@ -989,6 +1112,9 @@ export function Results({
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
+  const skipped = providers.filter(
+    (provider) => !connected.includes(provider) && !results[provider],
+  ).length;
   const issues = providers.flatMap((provider) => {
     const result = results[provider];
     if (typeof result !== "object" || !("url" in result)) return [];
@@ -1014,11 +1140,13 @@ export function Results({
       <Text accessibilityRole="header" style={s.title}>
         Your stores
       </Text>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={s.chips}
-      >
+      {skipped > 0 && (
+        <Text style={s.note}>
+          {skipped} {skipped === 1 ? "store needs" : "stores need"} setup. Tap a
+          highlighted store to fix it.
+        </Text>
+      )}
+      <View style={s.chips}>
         {providers.map((provider) => {
           const name = STORES[provider].name;
           const on = connected.includes(provider);
@@ -1027,6 +1155,8 @@ export function Results({
           const access =
             states[provider] ??
             (on ? "connected" : initialConnection(provider));
+          const retrySetup = !on && !issue && access === "retry";
+          const address = issue?.address || access === "address" || retrySetup;
           const state =
             result === "loading"
               ? STATUS_TEXT.loading
@@ -1034,7 +1164,9 @@ export function Results({
                 ? `${result.items.length} found`
                 : on && result?.status === "no_results"
                   ? "No matches"
-                  : connectionLabel(provider, access);
+                  : retrySetup
+                    ? `${name}: Couldn’t verify prices. Retry`
+                    : connectionLabel(provider, access);
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -1044,33 +1176,38 @@ export function Results({
               <Text
                 style={[
                   s.chipText,
-                  issue && s.warn,
+                  (issue || !on) && s.warn,
                   typeof result === "object" &&
                     result.status === "found" &&
                     s.bestText,
                 ]}
               >
-                {state}
+                {retrySetup
+                  ? `${name} · Prices unverified`
+                  : !on && access === "address"
+                    ? `${name} · Set location`
+                    : state}
               </Text>
-              {issue && <Icon name="arrow" size={16} color={c.warning} />}
+              {(issue || !on) && (
+                <Icon name="arrow" size={16} color={c.warning} />
+              )}
             </>
           );
           return issue || !on ? (
             <Button
               key={provider}
               accessibilityLabel={
-                issue?.address ?? (access === "retry" ? `Retry ${name}` : state)
+                issue?.address ??
+                (access === "retry" && !retrySetup ? `Retry ${name}` : state)
               }
               style={[s.chip, s.issue]}
               onPress={() =>
                 fix(
                   provider,
                   issue?.url ??
-                    (access === "address"
-                      ? ADDRESS_PAGES[provider]
-                      : undefined) ??
+                    (address ? ADDRESS_PAGES[provider] : undefined) ??
                     STORES[provider].start,
-                  issue?.address || access === "address" ? "address" : "fix",
+                  address ? "address" : "fix",
                 )
               }
             >
@@ -1087,7 +1224,7 @@ export function Results({
             </View>
           );
         })}
-      </ScrollView>
+      </View>
       {issues.map(({ provider, hint, diagnostic }) => (
         <View key={provider} style={s.detail}>
           <Text style={[s.note, s.warn]}>
@@ -1168,6 +1305,13 @@ const s = StyleSheet.create({
   doneLabel: { color: c.ink, fontWeight: "700" },
   web: { flex: 1, backgroundColor: "#fff" },
   hidden: { position: "absolute", left: 0, top: 0, opacity: 0 },
+  lazyListing: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 4600,
+  },
   note: { color: c.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
   warn: { color: c.warning },
   action: { color: c.mint, fontWeight: "600", fontSize: 15, flexShrink: 1 },
@@ -1200,7 +1344,7 @@ const s = StyleSheet.create({
   },
   name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
   results: { marginTop: 24, gap: 12 },
-  chips: { gap: 8 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chip: {
     minHeight: design.target,
     flexDirection: "row",
@@ -1212,7 +1356,7 @@ const s = StyleSheet.create({
     backgroundColor: c.surface,
   },
   issue: { backgroundColor: scheme === "light" ? "#FCE8E6" : "#382925" },
-  chipText: { fontSize: 14, fontWeight: "600", color: c.muted },
+  chipText: { fontSize: 14, fontWeight: "600", color: c.muted, flexShrink: 1 },
   comparison: {
     marginTop: 6,
     padding: 8,

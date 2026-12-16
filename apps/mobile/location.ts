@@ -1,6 +1,7 @@
 export const indianPin = /^[1-9][0-9]{5}$/;
 export type Area = {
   pin: string;
+  point?: Coordinates;
   locality?: string;
   label?: string;
   unit?: string;
@@ -13,6 +14,8 @@ export function restoreArea(raw: string | null): Area | undefined {
     const area = JSON.parse(raw);
     if (typeof area?.pin !== "string" || !indianPin.test(area.pin)) return;
     const result: Area = { pin: area.pin };
+    const point = indiaPoint(area.point);
+    if (point) result.point = point;
     for (const key of ["locality", "label", "unit"] as const) {
       const text = area[key];
       if (typeof text === "string" && text.trim() && text.length <= 80)
@@ -29,7 +32,20 @@ export function pinArea(input: string): { pin: string } | string {
   return indianPin.test(pin) ? { pin } : "Enter six digits, starting with 1–9.";
 }
 
-type Coordinates = { latitude: number; longitude: number };
+export type Coordinates = { latitude: number; longitude: number };
+export function indiaPoint(value: unknown): Coordinates | undefined {
+  if (!value || typeof value !== "object") return;
+  const { latitude, longitude } = value as Coordinates;
+  if (
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    latitude >= 6 &&
+    latitude <= 38 &&
+    longitude >= 68 &&
+    longitude <= 98
+  )
+    return { latitude, longitude };
+}
 type Address = { isoCountryCode: string | null; postalCode: string | null };
 type Device = {
   foreground: () => boolean;

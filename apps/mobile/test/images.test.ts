@@ -8,6 +8,19 @@ const image = "https://cdn.grofers.com/milk.webp";
 const product = { label: "Milk", pack: "500 ml" };
 const photo = { ...product, provider: "blinkit", imageUrl: `${image}?w=300#x` };
 
+test("JioMart accepts resized catalog photos only on its catalog CDN", () => {
+  const cdn = "https://cdn1.jiomartjcp.com";
+  const path = "/v2/catalog-cloud/jiomar/t.resize(w:250)/images/othe/milk.jpg";
+  assert.equal(mediaUrl("jiomart", `${cdn}${path}?x=1`), cdn + path);
+  for (const url of [
+    `${cdn}/images/milk.jpg`,
+    `${cdn}/v2/catalog-cloud/jiomar/cart`,
+    `https://www.jiomart.com${path}`,
+    `${cdn}.example${path}`,
+  ])
+    assert.equal(mediaUrl("jiomart", url), undefined);
+});
+
 test("media requires an exact provider HTTPS origin and discards query and fragment", () => {
   assert.equal(mediaUrl("blinkit", photo.imageUrl), image);
   assert.equal(mediaUrl("zepto", image), undefined);

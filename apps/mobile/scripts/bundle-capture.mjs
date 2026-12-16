@@ -8,6 +8,7 @@ const scripts = [
   ["locationScript", "location-inject.ts", "thriftto-location"],
   ["locationDebugScript", "location-inject.ts", "thriftto-location"],
   ["captureScript", "capture-inject.ts", "thriftto-capture"],
+  ["listingScript", "listing-inject.ts", "__thrifttoListing"],
   ["cartScript", "cart-inject.ts", "thriftto-cart"],
   ["cartDebugScript", "cart-inject.ts", "thriftto-cart"],
 ];
@@ -27,14 +28,23 @@ for (const [name, entry, marker] of scripts) {
   });
   const code = result.outputFiles[0]?.text.trim();
   if (!code) throw new Error(`${entry} bundle was empty`);
+  const listing = name === "listingScript";
   if (
-    /(?:\.\s*|\[\s*["'`])cookie\b|localStorage|sessionStorage|indexedDB|XMLHttpRequest|\bfetch\s*\(|\beval\s*\(/i.test(
+    /(?:\.\s*|\[\s*["'`])cookie\b|localStorage|sessionStorage|indexedDB|\bfetch\s*\(|\beval\s*\(/i.test(
       code,
-    )
+    ) ||
+    (listing
+      ? /new\s+XMLHttpRequest|\.send\s*\(|headers|getResponseHeader|postMessage/i.test(
+          code,
+        )
+      : /XMLHttpRequest/i.test(code))
   ) {
     throw new Error(`${entry} bundle uses a forbidden API`);
   }
-  if (!code.includes(marker) || !code.includes("ReactNativeWebView")) {
+  if (
+    !code.includes(marker) ||
+    (!listing && !code.includes("ReactNativeWebView"))
+  ) {
     throw new Error(`${entry} bundle is missing the postMessage contract`);
   }
   const guard = name.endsWith("DebugScript")

@@ -174,6 +174,34 @@ test("JSON-LD price wins over a different price-block amount", () => {
   assert.equal(row?.confidence, "jsonld");
 });
 
+test("Now mobile results bind a visible price and pack to the card's own add ASIN", () => {
+  const url = new URL(
+    "https://www.amazon.in/tez/browse/search?qcbrand=qqfsWw9RkO&searchKeyword=milk",
+  );
+  const html = `<div data-csa-c-search-result-count="1"><div role="button"><img alt="Sample Milk"><p>Sample Milk</p><p>250 ml</p><p><span>₹</span><span>40</span></p><p>₹45</p><button data-csa-c-content-id="AsinFaceout-AddToCart-${asin}">Add</button></div></div>`;
+  const parse = (source: string, target = url) =>
+    parseAmazonNow(page(source).document, target);
+  assert.deepEqual(
+    parse(html).map((item) => [
+      item.productId,
+      item.priceInr,
+      item.pack,
+      item.available,
+    ]),
+    [[asin, "40", "250 ml", true]],
+  );
+  assert.equal(
+    parse(html.replace("<span>₹</span><span>40</span>", "")).length,
+    0,
+  );
+  assert.equal(parse(html.replace("AddToCart", "Other")).length, 0);
+  assert.equal(parse(html, new URL(`${url}&other=1`)).length, 0);
+  assert.equal(
+    parse(html, new URL("https://www.amazon.in/tez/browse/home")).length,
+    0,
+  );
+});
+
 test("another host is rejected and the parser does not touch the network", () => {
   const other = new URL("https://www.bigbasket.com/pd/400123/sample-milk");
   const report = readAmazonNow(page(jsonLd(offer), other).document, other);

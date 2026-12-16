@@ -135,12 +135,16 @@ export function brandOf(label: string) {
   return TWO_WORD.includes(two.toLowerCase()) ? two : (words[0] ?? "");
 }
 
+function productBrand(product: ProductPacks) {
+  const first = product.packs[0]?.items[0];
+  return first?.brand ?? brandOf(first?.label ?? "");
+}
+
 export function brands(products: readonly ProductPacks[]) {
   const counts = new Map<string, number>();
   for (const product of products) {
-    const label = product.packs[0]?.items[0]?.label;
-    if (label)
-      counts.set(brandOf(label), (counts.get(brandOf(label)) ?? 0) + 1);
+    const name = productBrand(product);
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
   }
   return [...counts]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -149,9 +153,7 @@ export function brands(products: readonly ProductPacks[]) {
 
 export function byBrand(products: readonly ProductPacks[], brand?: string) {
   return brand
-    ? products.filter(
-        (product) => brandOf(product.packs[0]?.items[0]?.label ?? "") === brand,
-      )
+    ? products.filter((product) => productBrand(product) === brand)
     : [...products];
 }
 

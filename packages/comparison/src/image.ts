@@ -7,7 +7,7 @@ const mediaHosts: Record<Provider, readonly string[]> = {
   bigbasket: ["www.bbassets.com"],
   "amazon-now": ["m.media-amazon.com", "images-eu.ssl-images-amazon.com"],
   "flipkart-minutes": ["rukminim2.flixcart.com", "rukminim1.flixcart.com"],
-  jiomart: ["www.jiomart.com"],
+  jiomart: ["www.jiomart.com", "cdn1.jiomartjcp.com"],
 };
 
 export function mediaUrl(provider: Provider | undefined, value: unknown) {
@@ -31,7 +31,12 @@ export function mediaUrl(provider: Provider | undefined, value: unknown) {
     url.password ||
     url.port ||
     !mediaHosts[provider].includes(url.hostname) ||
-    (provider === "jiomart" && !url.pathname.startsWith("/images/")) ||
+    (provider === "jiomart" &&
+      !(url.hostname === "www.jiomart.com"
+        ? url.pathname.startsWith("/images/")
+        : /^\/v2\/catalog-cloud\/jiomar\/(?:t\.resize\(w:\d+\)|original)\/images\//.test(
+            url.pathname,
+          ))) ||
     /\.svgz?$/i.test(url.pathname)
   )
     return;

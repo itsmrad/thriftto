@@ -89,6 +89,8 @@ const CANDIDATE_KEYS = new Set([
   "quickService",
   "imageUrl",
   "mrpInr",
+  "brand",
+  "etaMinutes",
 ]);
 const PAGES = new Set(["ok", "login", "location", "captcha", "blocked"]);
 const REASONS = [
@@ -147,6 +149,8 @@ export type ReviewItem = {
   observedAt: string;
   imageUrl?: string;
   mrpInr?: string;
+  brand?: string;
+  etaMinutes?: number;
 };
 
 export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
@@ -425,7 +429,25 @@ function parseCandidate(value: unknown, expected: Provider) {
     storeId = row.storeId;
   }
   if ("quickService" in row && typeof row.quickService !== "boolean") return;
-  const display: { imageUrl?: string; mrpInr?: string } = {};
+  const display: Pick<
+    ReviewItem,
+    "imageUrl" | "mrpInr" | "brand" | "etaMinutes"
+  > = {};
+  if ("brand" in row) {
+    if (!validText(row.brand)) return;
+    display.brand = row.brand;
+  }
+  if ("etaMinutes" in row) {
+    const eta = row.etaMinutes;
+    if (
+      typeof eta !== "number" ||
+      !Number.isInteger(eta) ||
+      eta < 1 ||
+      eta > 999
+    )
+      return;
+    display.etaMinutes = eta;
+  }
   if ("imageUrl" in row) {
     const image = mediaUrl(expected, row.imageUrl);
     if (!image) return;
