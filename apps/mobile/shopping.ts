@@ -10,18 +10,56 @@ import {
   sections,
   setQuantity,
 } from "./cart.ts";
-import { quoteAge } from "./quotes.ts";
+import { packSize, quoteAge } from "./quotes.ts";
 import { groupByPack, type PackGroup } from "./search.ts";
 
 export type ProductPacks = { key: string; packs: PackGroup[] };
 
+const words = (text: string): string[] =>
+  (
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      .match(/[\p{L}\p{M}\d]+/gu) ?? []
+  ).map((word) => word.replace(/^([a-z]{2,}[^s])s$/, "$1"));
+
+export function relevance(query: string) {
+  const size =
+    /\b\d+(?:\.\d+)?\s*(?:kg|g|gm|gms|grams?|l|ltr|litres?|ml|pcs?|pieces?)\b/i.exec(
+      query,
+    )?.[0];
+  const wanted = size && packSize(size);
+  const terms = words(size ? query.replace(size, " ") : query);
+  return (item: Pick<ReviewItem, "label" | "variant" | "pack">) => {
+    if (/^\s*(?:sponsored\b|ad\s*[·:|])/i.test(item.label)) return 0;
+    const title = words(item.label);
+    const tokens = new Set([...title, ...words(item.variant)]);
+    if (terms.some((term) => !tokens.has(term))) return 0;
+    const pack = wanted && packSize(item.pack);
+    const exact =
+      pack &&
+      wanted &&
+      pack.basis === wanted.basis &&
+      pack.quantity === wanted.quantity;
+    if (!terms.length && wanted && !exact) return 0;
+    return (
+      1 +
+      (exact ? 4 : 0) +
+      Number(terms.every((term) => title.includes(term))) +
+      1 / (1 + title.length)
+    );
+  };
+}
+
 export function productsByName(
   items: readonly ReviewItem[],
   connected: readonly Provider[],
+  query = "",
 ) {
+  const score = relevance(query);
   const byName = new Map<string, ReviewItem[]>();
   for (const item of items) {
-    if (!connected.includes(item.provider)) continue;
+    if (!connected.includes(item.provider) || !score(item)) continue;
     const key = JSON.stringify(
       [item.label, item.variant].map((text) =>
         text.trim().toLowerCase().replace(/\s+/g, " "),
@@ -31,10 +69,14 @@ export function productsByName(
     matches.push(item);
     byName.set(key, matches);
   }
-  return [...byName].map(([key, items]) => ({
-    key,
-    packs: groupByPack(items),
-  }));
+  const rank = (pack?: PackGroup) =>
+    query && pack?.items[0] ? score(pack.items[0]) : 0;
+  return [...byName]
+    .map(([key, items]) => ({
+      key,
+      packs: groupByPack(items).sort((a, b) => rank(b) - rank(a)),
+    }))
+    .sort((a, b) => rank(b.packs[0]) - rank(a.packs[0]));
 }
 
 export function availableQuantity(cart: readonly CartItem[], item: ReviewItem) {

@@ -25,7 +25,7 @@ import { detectPin, indianPin, pinArea } from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
 import { ProductCard } from "./Picker";
-import { COVERAGE, livePrices, pricesEndpoint } from "./prices";
+import { livePrices, pricesEndpoint, storeCoverage } from "./prices";
 import { Discovery, Product, stores, useFavorites } from "./products";
 import Shop from "./Shop";
 import {
@@ -51,6 +51,7 @@ import {
   nextOrder,
   type OrderSession,
   type ProductPacks,
+  relevance,
 } from "./shopping";
 import {
   Button,
@@ -321,7 +322,12 @@ function Compare() {
   const searched = Object.keys(storeResults).length > 0;
 
   const now = useQuoteTime();
-  const matches = useProducts(found, connected, jobs.length ? undefined : ask);
+  const matches = useProducts(
+    found,
+    connected,
+    jobs.length ? undefined : ask,
+    query,
+  );
   const products = showing && searched ? matches.products : [];
   function cancel() {
     request.current?.abort();
@@ -337,6 +343,7 @@ function Compare() {
 
   function searchStores(next: string, pin: string) {
     if (!connected.length) return;
+    const score = relevance(next);
     setStoreResults(
       Object.fromEntries(connected.map((provider) => [provider, "loading"])),
     );
@@ -351,15 +358,21 @@ function Compare() {
       update: (provider, outcome) => {
         if (outcome.status !== "no_results")
           record(provider, connectionState(outcome));
-        setStoreResults((all) => ({ ...all, [provider]: outcome }));
-        if (outcome.status === "found")
-          setFound((items) => [...items, ...outcome.items]);
+        let result = outcome;
+        if (outcome.status === "found") {
+          const items = outcome.items.filter(score);
+          result = items.length
+            ? { ...outcome, items }
+            : { status: "no_results" };
+          setFound((previous) => [...previous, ...items]);
+        }
+        setStoreResults((all) => ({ ...all, [provider]: result }));
       },
       done: (items) => {
         if (run.current !== current) return;
         run.current = null;
         AccessibilityInfo.announceForAccessibility(
-          `${items.length} prices from your stores`,
+          `${items.filter(score).length} prices from your stores`,
         );
       },
     });
@@ -407,7 +420,14 @@ function Compare() {
       (prices) => {
         if (controller.signal.aborted) return;
         request.current = null;
-        setResult(prices);
+        if (typeof prices === "string") return setResult(prices);
+        const score = relevance(next);
+        setResult({
+          ...prices,
+          groups: prices.groups
+            .filter(score)
+            .sort((a, b) => score(b) - score(a)),
+        });
       },
       () => {},
     );
@@ -673,17 +693,26 @@ function Compare() {
                 <Text accessibilityRole="header" style={s.city}>
                   Stores in thriftto
                 </Text>
-                {data.coverage.map(({ provider, status }) => (
-                  <View
-                    key={provider}
-                    accessible
-                    accessibilityLabel={`${stores[provider]}: ${COVERAGE[status]}`}
-                    style={s.status}
-                  >
-                    <Text style={s.city}>{stores[provider]}</Text>
-                    <Text style={s.secondary}>{COVERAGE[status]}</Text>
-                  </View>
-                ))}
+                {data.coverage.map((entry) => {
+                  const { provider } = entry;
+                  const summary = storeCoverage(
+                    storeResults[provider],
+                    entry,
+                    data.groups,
+                    now,
+                  );
+                  return (
+                    <View
+                      key={provider}
+                      accessible
+                      accessibilityLabel={`${stores[provider]}: ${summary}`}
+                      style={s.status}
+                    >
+                      <Text style={s.city}>{stores[provider]}</Text>
+                      <Text style={s.secondary}>{summary}</Text>
+                    </View>
+                  );
+                })}
               </View>
             )}
             {!cart.length && <SafeAreaView edges={["bottom"]} />}

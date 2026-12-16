@@ -104,10 +104,11 @@ export function useProducts(
   items: readonly ReviewItem[],
   connected: readonly Provider[],
   ask: Ask | undefined,
+  query: string,
 ) {
   const groups = useMemo(
-    () => productsByName(items, connected),
-    [items, connected],
+    () => productsByName(items, connected, query),
+    [items, connected, query],
   );
   const action = useAction(groups, (signal) =>
     matchProducts(groups, async (input) => {
