@@ -6,8 +6,8 @@ import {
   optimizeBasket,
   quoteKey,
 } from "./basket/index.ts";
-import type { Provider, ReviewItem } from "./capture.ts";
-import { type CartItem, MAX_QUANTITY, paise } from "./cart.ts";
+import { PROVIDERS, type Provider, type ReviewItem } from "./capture.ts";
+import { type CartItem, MAX_QUANTITY, paise, setPinned } from "./cart.ts";
 import {
   addError,
   addSelection,
@@ -84,7 +84,37 @@ export type Line = {
   intent?: Intent;
   items?: ReviewItem[];
   chosen?: ReviewItem;
+  store?: Provider;
 };
+
+const storeName =
+  /\b(?:blinkit|zepto|(?:swiggy\s+)?instamart|big\s?basket|amazon[ -]now|flipkart[ -]minutes|jio\s?mart)\b/gi;
+function parseStore(source: string) {
+  if (source.includes("@")) return;
+  const names = source.match(storeName);
+  if (!names) return { query: source };
+  if (
+    names.length !== 1 ||
+    /\b(?:not|except|avoid|without|skip|nahi)\b/i.test(source)
+  )
+    return;
+  const key = names[0]
+    ?.toLowerCase()
+    .replace(/^swiggy\s+/, "")
+    .replace(/[\s-]/g, "");
+  const store = PROVIDERS.find((p) => p.replace("-", "") === key);
+  if (!store) return;
+  const query = source
+    .replace(storeName, "@")
+    .replace(/(?:\b(?:from|on|at|via)\s+)?@\s*(?:[:-]|\bse\b)?/i, " ")
+    .trim();
+  return { query, store };
+}
+
+export function unresolvedQuery(line: Line) {
+  return line.intent ? undefined : parseStore(line.source)?.query;
+}
+
 export function parseList(value: string): Line[] {
   return value
     .split(
@@ -93,20 +123,29 @@ export function parseList(value: string): Line[] {
     .map((s) => s.trim())
     .filter(Boolean)
     .map((source, index) => {
-      const intent = parseLine(source);
+      const parsed = parseStore(source);
+      const intent = parsed && parseLine(parsed.query);
       const id = String(index);
-      return intent ? { id, source, intent } : { id, source };
+      return {
+        id,
+        source,
+        ...(intent ? { intent } : {}),
+        ...(parsed?.store ? { store: parsed.store } : {}),
+      };
     });
 }
-export function resolveLine({ source, id }: Line, answer: unknown): Line[] {
+export function resolveLine(line: Line, answer: unknown): Line[] {
+  const { source, id } = line;
+  if (!parseStore(source)) return [line];
   const intents = basket.safeParse(answer).data?.intents;
   return intents?.length
     ? intents.map((intent, index) => ({
         id: `${id}.${index}`,
         source: intent.query,
         intent,
+        ...(line.store ? { store: line.store } : {}),
       }))
-    : [{ id, source }];
+    : [line];
 }
 
 const normalized = (s: string) => s.toLowerCase().trim().replace(/\s+/g, " ");
@@ -122,8 +161,9 @@ function identical(item: ReviewItem, chosen: ReviewItem) {
 
 export function latestLines(lines: Line[]) {
   const quotes = latestQuotes(lines.flatMap((line) => line.items ?? []));
-  return lines.map(({ id, source, intent, chosen, items }): Line => {
-    if (!items || !intent) return { id, source, ...(intent ? { intent } : {}) };
+  return lines.map((line): Line => {
+    const { id, source, intent, chosen, items, store } = line;
+    if (!items || !intent) return line;
     const latest = chosen && quotes.get(quoteKey(chosen));
     const current = [
       ...new Set(items.map((item) => quotes.get(quoteKey(item)) ?? item)),
@@ -133,6 +173,7 @@ export function latestLines(lines: Line[]) {
       source,
       intent,
       items: current,
+      ...(store ? { store } : {}),
       ...(latest?.available && chosen && identical(latest, chosen)
         ? { chosen: latest }
         : {}),
@@ -147,22 +188,28 @@ export function selection(
   now: Date,
 ) {
   let cart = [...initial];
-  const grouped = new Map<string, { chosen: ReviewItem; count: number }>();
-  for (const { chosen, intent } of latestLines(lines)) {
-    if (!chosen || !intent) return;
+  const grouped = new Map<
+    string,
+    { chosen: ReviewItem; count: number; pinned: boolean }
+  >();
+  for (const { chosen, intent, store } of latestLines(lines)) {
+    if (!chosen || !intent || (store && store !== chosen.provider)) return;
     const key = quoteKey(chosen);
     grouped.set(key, {
       chosen,
       count: (grouped.get(key)?.count ?? 0) + intent.qty,
+      pinned: !!store || !!grouped.get(key)?.pinned,
     });
   }
-  for (const { chosen, count } of grouped.values()) {
+  for (const { chosen, count, pinned } of grouped.values()) {
     if (
       addError(cart, chosen, pin, now) ||
       availableQuantity(cart, chosen) < count
     )
       return;
     cart = addSelection(cart, chosen, count);
+    if (pinned)
+      cart = setPinned(cart, `${chosen.provider}:${chosen.productId}`, true);
     if (!cart.some((i) => i.key === `${chosen.provider}:${chosen.productId}`))
       return;
   }

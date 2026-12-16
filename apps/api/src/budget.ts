@@ -12,7 +12,7 @@ const rates = new Map([
 export function budget(env: NodeJS.ProcessEnv, model: string) {
   const rate = rates.get(model);
   const cap = Math.floor(
-    Math.min(10, Number(env.THRIFTTO_AI_BUDGET_USD ?? 10)) * 1e7,
+    Math.min(9.99, Number(env.THRIFTTO_AI_BUDGET_USD ?? 9.99)) * 1e7,
   );
   const daily = Number(env.THRIFTTO_AI_DAILY_REQUESTS ?? 200);
   if (!rate || !(cap > 0) || !Number.isSafeInteger(daily) || daily < 1) return;

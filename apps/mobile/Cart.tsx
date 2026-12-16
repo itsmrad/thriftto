@@ -185,17 +185,11 @@ export function CartSheet({
     busy || orders || review || cart.some(needsReview)
       ? { suggestion: undefined, stale: [] as string[] }
       : basketAdvice(cart, offers, connected, now);
-  const proposed = suggestion && cartSummary(suggestion.next);
   const plan =
     busy || orders || review || expired
       ? undefined
       : autoAdjust(cart, offers, connected, now);
-  const explanation = useExplanation(
-    ask,
-    proposed?.total,
-    suggestion?.savingsPaise,
-    proposed?.stores.length ?? 0,
-  );
+  const explanation = useExplanation(ask, plan);
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
   const orderTitle =
@@ -681,6 +675,24 @@ export function CartSheet({
                   </View>
                 ))}
               </View>
+              {explanation.value ? (
+                <Text style={s.explanation}>{explanation.value}</Text>
+              ) : (
+                explanation.enabled && (
+                  <Button
+                    accessibilityLabel="Ask thriftto to explain this plan"
+                    disabled={explanation.busy}
+                    onPress={explanation.start}
+                    style={s.left}
+                  >
+                    <Text style={s.action}>
+                      {explanation.busy
+                        ? "Explaining…"
+                        : "Ask thriftto to explain this plan"}
+                    </Text>
+                  </Button>
+                )
+              )}
               {plan.nudges.map((nudge) => (
                 <Text key={nudge} style={s.nudge}>
                   {nudge}
@@ -711,24 +723,6 @@ export function CartSheet({
                           {STORES[move.from].name} → {STORES[move.to].name}
                         </Text>
                       ))}
-                      {explanation.value ? (
-                        <Text style={s.explanation}>{explanation.value}</Text>
-                      ) : (
-                        ask && (
-                          <Button
-                            accessibilityLabel="Ask thriftto to explain this plan"
-                            disabled={explanation.busy}
-                            onPress={explanation.start}
-                            style={s.left}
-                          >
-                            <Text style={s.action}>
-                              {explanation.busy
-                                ? "Explaining…"
-                                : "Ask thriftto to explain this plan"}
-                            </Text>
-                          </Button>
-                        )
-                      )}
                     </View>
                   )}
                   <Button

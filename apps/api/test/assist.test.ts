@@ -40,6 +40,61 @@ const plan = {
   orders: 2,
 };
 
+test("split explanation uses only optimizer prices and hides labels from the model", async (t) => {
+  const { env, model } = setup(
+    t,
+    { emphasis: "orders" },
+    { emphasis: "saving" },
+    { emphasis: "total", price: 999 },
+  );
+  const api = createAssistant(env, model);
+  t.after(api.close);
+  const split = [
+    {
+      provider: "zepto",
+      items: ["milk", "bread"],
+      more: 0,
+      itemsPaise: 21000,
+      feesPaise: 0,
+      freeDelivery: true,
+    },
+    {
+      provider: "blinkit",
+      items: ["eggs"],
+      more: 0,
+      itemsPaise: 6000,
+      feesPaise: 6900,
+      freeDelivery: false,
+    },
+  ];
+  const input = {
+    task: "savings",
+    single: { provider: "blinkit", totalPaise: 37300 },
+    split,
+  };
+  const run = (value: unknown) => api.run(value, "local");
+  assert.deepEqual((await run(input)).body, {
+    sentence:
+      "Buy milk and bread on Zepto (₹210, free delivery); eggs on Blinkit (₹129). Estimated total: ₹339. You save ₹34 versus buying everything on Blinkit.",
+  });
+  assert.doesNotMatch(
+    JSON.stringify(model.doGenerateCalls[0]?.prompt),
+    /milk|bread|eggs/,
+  );
+  const noBaseline = await run({ ...input, single: null });
+  assert.match(JSON.stringify(noBaseline.body), /No single store/);
+  assert.doesNotMatch(JSON.stringify(noBaseline.body), /You save/);
+  assert.equal(
+    (await run({ ...input, split: [split[0], split[0]] })).status,
+    400,
+  );
+  assert.equal(
+    (await run({ ...input, split: [{ ...split[0], feesPaise: null }] })).status,
+    400,
+  );
+  assert.equal((await run(input)).status, 502);
+});
+
 test("hard mismatches do not invoke a model even if it would confirm", async (t) => {
   const { env, model } = setup(t, { same: true });
   const api = createAssistant(env, model);

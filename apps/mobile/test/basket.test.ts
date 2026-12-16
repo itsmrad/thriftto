@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { splitRequest } from "../assist.ts";
 import {
   FEE_CONFIG,
   feesFor,
@@ -338,6 +339,30 @@ const autoCart = () =>
       ) as ReviewItem,
     ),
   );
+
+test("Ask thriftto serializes actual split assignments, delivery and cheapest complete baseline only", () => {
+  const plan = autoAdjust(autoCart(), split, connected, now);
+  const payload = splitRequest(plan);
+  assert.ok(payload);
+  assert.deepEqual(payload.single, plan.single);
+  assert.deepEqual(
+    payload.split.map((o) => [o.provider, o.items, o.freeDelivery]),
+    [
+      ["zepto", ["Ghee"], false],
+      ["blinkit", ["Atta"], true],
+      ["flipkart-minutes", ["Oil"], true],
+    ],
+  );
+  assert.equal(
+    payload.split.reduce((sum, o) => sum + o.itemsPaise + o.feesPaise, 0),
+    plan.split?.totalPaise,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(payload),
+    /productId|productUrl|storeId|observedAt|pin/,
+  );
+  assert.equal(splitRequest(undefined), undefined);
+});
 
 test("a ₹500 cart split across Zepto, Blinkit and Flipkart Minutes beats the cheapest single store", () => {
   const plan = autoAdjust(autoCart(), split, connected, now);

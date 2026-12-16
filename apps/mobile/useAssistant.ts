@@ -2,9 +2,15 @@ import { explanation, match, status } from "@thriftto/comparison/assist";
 import { fetch } from "expo/fetch";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState } from "react-native";
-import { type Ask, assist, matchProducts, withConsent } from "./assist";
+import {
+  type Ask,
+  assist,
+  matchProducts,
+  splitRequest,
+  withConsent,
+} from "./assist";
 import type { Provider, ReviewItem } from "./capture";
-import { productsByName } from "./shopping";
+import { type autoAdjust, productsByName } from "./shopping";
 
 export type { Ask } from "./assist";
 
@@ -32,7 +38,7 @@ export function useAssistant() {
         () =>
           confirm(
             "Use AI for this session?",
-            "Only when you tap Ask thriftto, we send the selected list line, product names and packs, or plan totals and order count to Anthropic via thriftto. Don’t include personal details. This is separate from sharing prices.",
+            "When you tap Ask thriftto, thriftto sends the selected line or product descriptions to Anthropic. For plan explanations, thriftto uses product names locally on the server and sends only stores, counts and amounts to Anthropic. Don’t include personal details.",
             "Allow",
           ),
       ),
@@ -136,20 +142,13 @@ export function useProducts(
 
 export function useExplanation(
   ask: Ask | undefined,
-  totalPaise: number | null | undefined,
-  savingsPaise: number | null | undefined,
-  orders: number,
+  plan: ReturnType<typeof autoAdjust> | undefined,
 ) {
-  return useAction(
-    `${totalPaise}:${savingsPaise}:${orders}`,
-    async (signal) => {
-      if (!ask || !totalPaise || !savingsPaise || savingsPaise < 0 || !orders)
-        return;
-      const answer = await ask(
-        { task: "savings", totalPaise, savingsPaise, orders },
-        signal,
-      );
-      return explanation.safeParse(answer).data?.sentence;
-    },
-  );
+  const input = splitRequest(plan);
+  const action = useAction(JSON.stringify(input), async (signal) => {
+    if (!ask || !input) return;
+    const answer = await ask(input, signal);
+    return explanation.safeParse(answer).data?.sentence;
+  });
+  return { ...action, enabled: !!ask && !!input };
 }
