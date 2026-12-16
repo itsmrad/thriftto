@@ -209,3 +209,52 @@ test("a complete listing can supply a missing card but never bypass a page gate"
   login.window.document.body.innerHTML = '<input type="password">';
   assert.deepEqual(login.capture(), []);
 });
+
+test("Zepto observes only its GET search gateway and supplies variant offers without DOM cards", async () => {
+  const { document } = parseHTML("<html><body></body></html>");
+  const location = new URL("https://www.zepto.com/search?query=milk");
+  const url =
+    "https://bff-gateway.zepto.com/search-federator-service/api/v1/search";
+  const clone = test.mock.fn(() => ({
+    text: async () => JSON.stringify(fixtures.zepto),
+  }));
+  const fetch = async (_url: string, _init?: { method: string }) => ({
+    ok: true,
+    url,
+    clone,
+  });
+  let posted = "";
+  class XHR {
+    open() {}
+  }
+  const context = {
+    store: "zepto",
+    document,
+    location,
+    URL,
+    Request,
+    XMLHttpRequest: XHR,
+    fetch,
+    ReactNativeWebView: {
+      postMessage: (value: string) => {
+        posted = value;
+      },
+    },
+  };
+  const window = Object.assign(context, { window: context });
+  runInNewContext(listingScript, window);
+  await window.fetch(url, { method: "POST" });
+  await window.fetch(`${url}/tracking`);
+  await window.fetch(url.replace(".com/", ".com.example/"));
+  await window.fetch(url.replace("bff-gateway.", "www."));
+  assert.equal(clone.mock.callCount(), 0);
+  await window.fetch(`${url}?query=milk`);
+  await Promise.resolve();
+  assert.equal(clone.mock.callCount(), 1);
+  runInNewContext(captureScript, window);
+  const result = acceptCapture(posted, "zepto", new Date());
+  assert.ok(!("error" in result));
+  assert.equal(result.items[0]?.productId, zeptoId);
+  assert.equal(result.items[0]?.priceInr, "32");
+  assert.equal(result.items[0]?.brand, "Sample");
+});
