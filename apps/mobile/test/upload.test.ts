@@ -54,20 +54,20 @@ test("explicit development tailnet endpoints stay within the accepted address ra
     assert.equal(configured(url), undefined);
     assert.equal(assistantEndpoint(), undefined);
   }
-  process.env.EXPO_PUBLIC_PRICES_ENDPOINT = "http://100.69.234.6:8084";
+  process.env.EXPO_PUBLIC_PRICES_ENDPOINT = "http://100.126.9.54:8084";
   assert.equal(
-    configured("http://100.69.234.6:8084/v2/observations"),
-    "http://100.69.234.6:8084/v2/observations",
+    configured("http://100.126.9.54:8084/v2/observations"),
+    "http://100.126.9.54:8084/v2/observations",
   );
   for (const host of [
     "100.63.255.255",
     "100.128.0.1",
-    "100.69.234.6.example.org",
+    "100.126.9.54.example.org",
     "192.168.1.5",
     "10.0.0.1",
     "pilot.example",
-    "100.69.234.006",
-    "100.69.234.6.",
+    "100.126.9.054",
+    "100.126.9.54.",
   ]) {
     process.env.EXPO_PUBLIC_PRICES_ENDPOINT = `http://${host}:3000/v2/prices`;
     assert.equal(pricesEndpoint(), undefined);
@@ -83,7 +83,7 @@ test("production pilot requests require the exact configured origin and refuse r
   t.after(() => {
     delete globals.__DEV__;
   });
-  const origin = "http://100.69.234.6:8084";
+  const origin = "http://100.126.9.54:8084";
   process.env.EXPO_PUBLIC_PRICES_ENDPOINT = origin;
   const upload = `${origin}/v2/observations`;
   const previous = process.env.EXPO_PUBLIC_BUILD_PROFILE;
@@ -108,8 +108,8 @@ test("production pilot requests require the exact configured origin and refuse r
     return Response.redirect("http://192.168.1.5/", 307);
   };
   for (const other of [
-    "http://100.69.234.7:8084",
-    "http://100.69.234.6:8085",
+    "http://100.126.9.55:8084",
+    "http://100.126.9.54:8085",
   ]) {
     assert.equal(assistantEndpoint(`${other}/v2/prices`), undefined);
     await assert.rejects(

@@ -3,7 +3,7 @@ import test from "node:test";
 import { PROVIDERS } from "../capture.ts";
 import { livePrices, pricesEndpoint, storeCoverage } from "../prices.ts";
 
-const endpoint = "http://100.69.234.6:8084/v2/prices";
+const endpoint = "http://100.126.9.54:8084/v2/prices";
 const observedAt = "2026-12-15T10:00:00.000Z";
 const body = {
   mode: "pilot",

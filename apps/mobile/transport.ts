@@ -19,7 +19,7 @@ function cleartext(url: URL) {
   if (loopback(url)) return development();
   return (
     (development() || process.env.EXPO_PUBLIC_BUILD_PROFILE === "preview") &&
-    url.origin === "http://100.69.234.6:8084"
+    url.origin === "http://100.126.9.54:8084"
   );
 }
 
