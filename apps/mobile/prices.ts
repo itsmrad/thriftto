@@ -21,6 +21,7 @@ export function storeCoverage(
   now: Date,
 ) {
   if (result === "loading") return STATUS_TEXT.loading;
+  if (result?.status === "closed") return `Closed · opens ${result.opens}`;
   if (result?.status === "attention") return ATTENTION_TEXT[result.reason];
   if (result?.status === "timed_out") return STATUS_TEXT.timed_out;
   if (result?.status === "no_results") return "No matches";

@@ -71,6 +71,7 @@ import {
   ADDRESS_PAGES,
   connectionState,
   type Job,
+  openStoreCount,
   PRODUCTION_PARALLEL,
   type StoreResult,
   setupPage,
@@ -439,7 +440,7 @@ function Compare() {
   const { cart, update: updateCart, ready, savedArea, savePin } = useCart();
   const {
     connected,
-    states,
+    states = {},
     record,
     connect,
     disconnect,
@@ -447,6 +448,23 @@ function Compare() {
     reset,
     unshown,
   } = useConnected(ready, savedArea);
+  const minutes = states["flipkart-minutes"];
+  useEffect(() => {
+    if (typeof minutes !== "object") return;
+    const timer = setTimeout(
+      () => {
+        disconnect("flipkart-minutes");
+        if (savedArea?.locality)
+          setQueue((current) =>
+            current.includes("flipkart-minutes")
+              ? current
+              : [...current, "flipkart-minutes"],
+          );
+      },
+      Math.max(1000, minutes.until - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [minutes, savedArea?.locality, disconnect]);
   useEffect(() => {
     if (firstRun && ready) setStoresOpen(true);
   }, [firstRun, ready]);
@@ -877,7 +895,7 @@ function Compare() {
             </View>
           </Button>
           <Button
-            accessibilityLabel={`Connect your stores. ${connected.length} of ${PROVIDERS.length} connected`}
+            accessibilityLabel={`Connect your stores. ${connected.length} of ${openStoreCount(states)} connected`}
             onPress={() => {
               Keyboard.dismiss();
               setStoresOpen(true);

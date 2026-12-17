@@ -1,7 +1,7 @@
 import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import { mediaUrl, PROVIDERS, type Provider, STORES } from "./capture";
 import { groceries, type RecentItem } from "./products";
-import type { Connections } from "./search";
+import { type Connections, openStoreCount } from "./search";
 import { radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, StoreMark } from "./ui";
 
@@ -64,8 +64,8 @@ function StoreStrip({
     <>
       <Section
         title="Your stores"
-        detail={`${connected.length} of ${PROVIDERS.length} connected`}
-        {...(connected.length < PROVIDERS.length
+        detail={`${connected.length} of ${openStoreCount(states)} connected`}
+        {...(connected.length < openStoreCount(states)
           ? {
               action: {
                 label: "Connect more",
@@ -87,7 +87,7 @@ function StoreStrip({
           return (
             <Button
               key={provider}
-              accessibilityLabel={`${STORES[provider].name}, ${on ? "connected" : attention ? "needs attention" : "not connected"}`}
+              accessibilityLabel={`${STORES[provider].name}, ${typeof state === "object" ? `closed · opens ${state.opens}` : on ? "connected" : attention ? "needs attention" : "not connected"}`}
               onPress={manage}
               style={s.store}
             >
@@ -103,7 +103,9 @@ function StoreStrip({
                 />
               )}
               <Text numberOfLines={1} style={[s.storeName, !on && s.muted]}>
-                {short[provider] ?? STORES[provider].name}
+                {typeof state === "object"
+                  ? `Opens ${state.opens}`
+                  : (short[provider] ?? STORES[provider].name)}
               </Text>
             </Button>
           );

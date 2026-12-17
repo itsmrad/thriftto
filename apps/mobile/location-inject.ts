@@ -1,5 +1,6 @@
 import type { Provider } from "./capture";
 import { redact } from "./location-trace";
+import { minutesBanner } from "./minutes-hours";
 
 type Target = {
   provider: Provider;
@@ -176,6 +177,7 @@ function sync() {
   let selected = false;
   let confirmed = false;
   let detected = false;
+  let allowed = false;
   let stable: HTMLElement | undefined;
   let interrupted = false;
   document.addEventListener(
@@ -213,6 +215,10 @@ function sync() {
       )
     )
       return finish("manual");
+    if (target.provider === "flipkart-minutes") {
+      const hours = minutesBanner();
+      if (hours) return finish(hours);
+    }
     const chips = deliveryChips(header);
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
     const chip = chips.length === 1 ? chips[0] : undefined;
@@ -236,6 +242,28 @@ function sync() {
         buttons[0].click();
         setTimeout(step, 300);
         return;
+      }
+    }
+    if (target.provider === "bigbasket" && target.hasPoint && !target.check) {
+      const prompts = visible("[role=alertdialog]").filter((el) =>
+        /allow bigbasket to detect the current location of this device/i.test(
+          label(el),
+        ),
+      );
+      if (prompts.length) {
+        const buttons = visible("button,[role=button]", prompts[0]).filter(
+          (el) => /^(allow|yes)$/i.test(label(el)) && !el.closest("a,form"),
+        );
+        if (
+          !allowed &&
+          prompts.length === 1 &&
+          buttons.length === 1 &&
+          buttons[0]
+        ) {
+          allowed = detected = true;
+          buttons[0].click();
+        }
+        return setTimeout(step, 300);
       }
     }
     const fields = visible(
@@ -272,7 +300,10 @@ function sync() {
         ),
     );
     const closed = !dialogs.length && !field && !savedRows.length;
-    const pinRequired = saved || target.provider === "jiomart";
+    const pinRequired =
+      saved ||
+      target.provider === "jiomart" ||
+      (target.provider === "bigbasket" && target.hasPoint);
     const matched = !!chip && matches(chip, pinRequired);
     const rows = saved
       ? savedRows
@@ -435,6 +466,14 @@ function sync() {
       return;
     }
     if (closed && matched) return finish("synced");
+    if (
+      target.provider === "bigbasket" &&
+      target.check &&
+      closed &&
+      !pinShown &&
+      ticks < 32
+    )
+      return setTimeout(step, 300);
     if (target.check || (closed && ticks > 32))
       return finish(closed && !pinShown ? "unknown" : "manual");
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {

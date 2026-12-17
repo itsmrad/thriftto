@@ -27,6 +27,31 @@ function run(provider: Provider, mode = "match") {
   const chip = document.querySelector("div");
   assert.ok(chip);
   const actions: string[] = [];
+  if (mode === "closed")
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      "<p>Closed for the day! We’ll be back at 6 AM.</p>",
+    );
+  if (mode.startsWith("allow")) {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<section role="alertdialog" aria-modal="true">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button>Block</button><button>Allow</button></section>`,
+    );
+    const prompt = document.querySelector("section");
+    assert.ok(prompt);
+    prompt
+      .querySelector("button")
+      ?.addEventListener("click", () => assert.fail("blocked"));
+    prompt.querySelector("button:last-child")?.addEventListener("click", () => {
+      actions.push("allow");
+      prompt.innerHTML = `<p>${area.pin}</p><button>Confirm Location</button>`;
+      prompt.querySelector("button")?.addEventListener("click", () => {
+        actions.push("confirm");
+        prompt.remove();
+        chip.textContent = area.pin;
+      });
+    });
+  }
   if (mode === "disappear") chip.textContent = "Deliver to 560001";
   if (mode === "mobile") {
     chip.removeAttribute("data-testid");
@@ -166,7 +191,7 @@ function run(provider: Provider, mode = "match") {
     location,
     target: {
       ...area,
-      hasPoint: mode === "point-map",
+      hasPoint: mode === "point-map" || mode === "allow",
       ...(mode === "jiomart" && { locality: "Sample Area, Sample City" }),
       provider,
       url,
@@ -193,6 +218,23 @@ function run(provider: Provider, mode = "match") {
   });
   return actions;
 }
+
+test("Minutes hours take precedence over a location picker", () => {
+  assert.deepEqual(run("flipkart-minutes", "closed"), [
+    "thriftto-location:test:closed:6 AM",
+  ]);
+});
+
+test("BigBasket only accepts the store's location prompt with a chosen point", () => {
+  assert.deepEqual(run("bigbasket", "allow"), [
+    "allow",
+    "confirm",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("bigbasket", "allow-no-point"), [
+    "thriftto-location:test:manual",
+  ]);
+});
 
 test("mobile delivery text, late location controls, PIN submit and saved-address changes", () => {
   assert.deepEqual(run("amazon-now", "disappear"), [

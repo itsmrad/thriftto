@@ -45,6 +45,7 @@ import {
 import { openCartDrawer } from "./cart";
 import type { Area, Coordinates } from "./location";
 import { logLocationTrace } from "./location-trace";
+import { closedMinutes } from "./minutes-hours";
 import {
   ADDRESS_PAGES,
   ATTENTION_TEXT,
@@ -55,6 +56,7 @@ import {
   initialConnection,
   type Job,
   type JobEvent,
+  openStoreCount,
   restoreConnections,
   STATUS_TEXT,
   type StoreResult,
@@ -207,6 +209,8 @@ export type Visible = {
 
 export function connectionLabel(provider: Provider, state: Connection) {
   const name = STORES[provider].name;
+  if (typeof state === "object")
+    return `${name} is closed · opens ${state.opens}`;
   switch (state) {
     case "address":
       return `Set your delivery address on ${name}`;
@@ -427,6 +431,15 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
+              const closed =
+                page.provider === "flipkart-minutes" &&
+                closedMinutes(state, new Date());
+              if (closed) {
+                settled.current = true;
+                unverified(closed, closed);
+                setNotice(connectionLabel(page.provider, closed));
+                return;
+              }
               if (state === "synced" || state === "unknown")
                 finish(state === "unknown");
               else if (background)
@@ -933,7 +946,8 @@ export function ConnectStores({
   reduced: boolean;
 }) {
   const remaining = PROVIDERS.filter(
-    (provider) => !connected.includes(provider),
+    (provider) =>
+      !connected.includes(provider) && typeof states[provider] !== "object",
   );
   const next =
     remaining.find(
@@ -963,7 +977,7 @@ export function ConnectStores({
           ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
           : area?.locality
             ? `Location synced on ${connected.length} ${connected.length === 1 ? "store" : "stores"}`
-            : `${connected.length} of ${PROVIDERS.length} connected`}
+            : `${connected.length} of ${openStoreCount(states)} connected`}
       </Text>
       <Button
         style={s.row}
@@ -1021,12 +1035,14 @@ export function ConnectStores({
           : (states[provider] ?? initialConnection(provider));
         const state = pending.includes(provider)
           ? "Syncing…"
-          : {
-              address: "Set location",
-              login: "Sign in",
-              retry: "Retry",
-              connected: "Connected",
-            }[access];
+          : typeof access === "object"
+            ? connectionLabel(provider, access)
+            : {
+                address: "Set location",
+                login: "Sign in",
+                retry: "Retry",
+                connected: "Connected",
+              }[access];
         return (
           <View key={provider} style={s.row}>
             <Button
@@ -1047,17 +1063,20 @@ export function ConnectStores({
                 >
                   {state}
                 </Text>
-                {area?.locality && !pending.includes(provider) && (
-                  <Text style={s.note}>
-                    {on && unshown.includes(provider)
-                      ? `PIN not shown by ${name}`
-                      : on || (synced.includes(provider) && access === "retry")
-                        ? `Location synced · ${area.locality}`
-                        : access === "login"
-                          ? "Sign in to set location"
-                          : `Finish location on ${name}`}
-                  </Text>
-                )}
+                {area?.locality &&
+                  typeof access !== "object" &&
+                  !pending.includes(provider) && (
+                    <Text style={s.note}>
+                      {on && unshown.includes(provider)
+                        ? `PIN not shown by ${name}`
+                        : on ||
+                            (synced.includes(provider) && access === "retry")
+                          ? `Location synced · ${area.locality}`
+                          : access === "login"
+                            ? "Sign in to set location"
+                            : `Finish location on ${name}`}
+                    </Text>
+                  )}
                 {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
@@ -1113,7 +1132,10 @@ export function Results({
     (provider) => results[provider] === "loading",
   );
   const skipped = providers.filter(
-    (provider) => !connected.includes(provider) && !results[provider],
+    (provider) =>
+      !connected.includes(provider) &&
+      !results[provider] &&
+      typeof states[provider] !== "object",
   ).length;
   const issues = providers.flatMap((provider) => {
     const result = results[provider];
@@ -1155,6 +1177,15 @@ export function Results({
           const access =
             states[provider] ??
             (on ? "connected" : initialConnection(provider));
+          if (typeof access === "object")
+            return (
+              <View key={provider} style={s.chip}>
+                <StoreMark small provider={provider} />
+                <Text style={s.chipText}>
+                  {connectionLabel(provider, access)}
+                </Text>
+              </View>
+            );
           const retrySetup = !on && !issue && access === "retry";
           const address = issue?.address || access === "address" || retrySetup;
           const state =

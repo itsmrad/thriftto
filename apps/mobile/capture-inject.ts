@@ -8,6 +8,7 @@ import {
   searchDestinations,
 } from "./bridge";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
+import { minutesBanner } from "./minutes-hours";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
 import { readerFor } from "./store-parser";
@@ -112,6 +113,10 @@ function poll() {
   if (!read) return;
   let report: PageRead | undefined;
   const gate = interruption();
+  if (minutes && (!gate || gate === "location")) {
+    const hours = minutesBanner();
+    if (hours) return post(hours);
+  }
   const listing = (globalThis as { __thrifttoListing?: ListingMap })
     .__thrifttoListing;
   if (steady && !dirty && !gate && previousListing === listing)

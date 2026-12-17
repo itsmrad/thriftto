@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
+import { minutesClosure } from "../minutes-hours.ts";
 import {
   connectionState,
   deliver,
@@ -8,6 +9,7 @@ import {
   type Job,
   type JobEvent,
   MAX_PARALLEL,
+  openStoreCount,
   parseConnected,
   restoreConnections,
   SEARCH_PAGES,
@@ -18,6 +20,35 @@ import {
 } from "../search.ts";
 
 const now = new Date("2026-12-15T10:00:00.000Z");
+
+test("Minutes closure excludes prices and expires at the next opening in India", () => {
+  const provider = "flipkart-minutes";
+  const web = fakeWebViews([provider]);
+  const data = minutesClosure("Closed for the day! We'll be back at 6 AM.");
+  assert.ok(data);
+  web.fire(provider, {
+    type: "message",
+    url: searchUrl(provider, "toned milk"),
+    data,
+  });
+  const result = web.updates[0]?.[1];
+  assert.ok(result);
+  assert.deepEqual(connectionState(result), {
+    status: "closed",
+    opens: "6 AM",
+    until: Date.parse("2026-12-16T00:30:00Z"),
+  });
+  assert.deepEqual(web.finished(), []);
+  assert.equal(
+    openStoreCount({ [provider]: connectionState(result) }),
+    PROVIDERS.length - 1,
+  );
+  assert.equal(
+    minutesClosure("Closed for the day! We'll be back at 16 AM"),
+    undefined,
+  );
+  assert.equal(minutesClosure("We'll be back at 6 AM"), undefined);
+});
 
 test("verification distinguishes delivery gates from login, prices and retry on every store", () => {
   for (const provider of PROVIDERS) {

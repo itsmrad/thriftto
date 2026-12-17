@@ -11,6 +11,7 @@ import {
   type UploadResult,
   unsentObservations,
 } from "./capture.ts";
+import { closedMinutes } from "./minutes-hours.ts";
 import { sensitivePath } from "./paths.ts";
 
 export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
@@ -121,8 +122,15 @@ export function parseConnected(raw: string | null): Provider[] {
   }
 }
 
-export type Connection = "connected" | "address" | "login" | "retry";
+type Closed = NonNullable<ReturnType<typeof closedMinutes>>;
+export type Connection = "connected" | "address" | "login" | "retry" | Closed;
 export type Connections = Partial<Record<Provider, Connection>>;
+
+export function openStoreCount(states: Connections) {
+  return (
+    PROVIDERS.length - Number(typeof states["flipkart-minutes"] === "object")
+  );
+}
 
 export function initialConnection(provider: Provider): Connection {
   return provider === "amazon-now" || provider === "flipkart-minutes"
@@ -146,6 +154,7 @@ export function setupPage(
 }
 
 export function connectionState(result: StoreResult): Connection {
+  if (result.status === "closed") return result;
   if (
     result.status === "found" &&
     result.items.some((item) => Number(item.priceInr) > 0)
@@ -189,6 +198,17 @@ export function restoreConnections(
         state === "retry"
       )
         states[provider] = state;
+      else if (
+        provider === "flipkart-minutes" &&
+        state &&
+        typeof state === "object" &&
+        "opens" in state &&
+        typeof state.opens === "string" &&
+        "until" in state
+      ) {
+        const closed = closedMinutes(`closed:${state.opens}`, new Date());
+        if (closed && closed.until === state.until) states[provider] = closed;
+      }
     }
   } catch {
     return {};
@@ -349,6 +369,7 @@ export function runJobs<T>(options: {
 export type Attention = "login" | "location" | "captcha" | "blocked" | "error";
 
 export type StoreResult = { diagnostic?: string } & (
+  | Closed
   | { status: "found"; items: ReviewItem[] }
   | { status: "no_results" }
   | { status: "attention"; reason: Attention; url: string }
@@ -357,6 +378,7 @@ export type StoreResult = { diagnostic?: string } & (
 
 export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
   loading: "Searching…",
+  closed: "Closed",
   found: "Found",
   no_results: "No matching items",
   attention: "Needs attention",
@@ -415,6 +437,10 @@ export function settleSearch(
     !searchNavigation(job.provider, event.url)
   )
     return undefined;
+  if (job.provider === "flipkart-minutes") {
+    const closed = closedMinutes(event.data, now);
+    if (closed) return closed;
+  }
   const result = acceptCapture(event.data, job.provider, now);
   if ("error" in result) return undefined;
   const count = result.diagnostic?.cards ?? result.items.length;
