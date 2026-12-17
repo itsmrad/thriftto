@@ -857,7 +857,10 @@ function Compare() {
   });
   useEffect(() => {
     if (typeof __DEV__ === "undefined" || !__DEV__ || !ready) return;
-    if (!devSession.current) devSession.current = randomUUID();
+    if (!devSession.current) {
+      devSession.current = randomUUID();
+      console.log(`[thriftto-e2e] session: ${devSession.current}`);
+    }
     const session = devSession.current;
     let active = true;
     const sub = Linking.addEventListener("url", ({ url }) => {
@@ -871,7 +874,6 @@ function Compare() {
       .catch(() => {});
     return () => {
       active = false;
-      devSession.current = undefined;
       sub.remove();
     };
   }, [ready]);
@@ -925,14 +927,6 @@ function Compare() {
           </Button>
           <Button
             accessibilityLabel={`Connect your stores. ${connected.length} of ${openStoreCount(states)} connected`}
-            onLongPress={() => {
-              if (
-                typeof __DEV__ !== "undefined" &&
-                __DEV__ &&
-                devSession.current
-              )
-                Alert.alert("Local test session", devSession.current);
-            }}
             onPress={() => {
               Keyboard.dismiss();
               setStoresOpen(true);
@@ -1009,6 +1003,7 @@ function Compare() {
             )}
             {showing && searched && (
               <Results
+                unshown={unshown}
                 states={states}
                 reduced={reduced}
                 connected={connected}

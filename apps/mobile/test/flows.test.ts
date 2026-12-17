@@ -333,7 +333,7 @@ test("a verified visible location starts one PIN-bound price check and never sen
   act(() => renderer.unmount());
 });
 
-test("an unshown PIN requires explicit verification before a priced search", () => {
+test("an unshown PIN keeps priced results without a confirmation tap", () => {
   for (const background of [false, true]) {
     let search!: Parameters<typeof startSearch>[0];
     const done = test.mock.fn();
@@ -343,7 +343,7 @@ test("an unshown PIN requires explicit verification before a priced search", () 
       uri: "https://blinkit.com/",
       mode: "address",
     };
-    const { renderer, find, press } = renderScreen(
+    const { renderer, find } = renderScreen(
       "Stores",
       {
         background,
@@ -379,17 +379,47 @@ test("an unshown PIN requires explicit verification before a priced search", () 
       }),
     );
     assert.equal(done.mock.callCount(), 0);
-    assert.equal(search, undefined);
-    if (background) {
-      assert.equal(unverified.mock.calls[0]?.arguments[0], "address");
-    } else {
-      press(`I verified Sample Area, PIN ${offer.pin} on Blinkit`);
-      act(() => search.done([offer]));
-      assert.equal(done.mock.callCount(), 1);
-      assert.equal(done.mock.calls[0]?.arguments[0], true);
-    }
+    act(() => search.done([offer]));
+    assert.equal(done.mock.callCount(), 1);
+    assert.equal(done.mock.calls[0]?.arguments[0], true);
+    assert.equal(unverified.mock.callCount(), 0);
     act(() => renderer.unmount());
   }
+});
+
+test("connected stores with unconfirmed location keep prices but do not inflate the synced count", () => {
+  const props = {
+    states: { zepto: "connected", "flipkart-minutes": "connected" },
+    area: { locality: "Sample Area", pin: offer.pin },
+    results: { zepto: { status: "found", items: [offer] } },
+    connected: ["zepto", "flipkart-minutes"],
+    unshown: ["zepto"],
+    reduced: true,
+  };
+  const chooser = renderScreen("Stores", props, {}, "ConnectStores");
+  assert.ok(
+    chooser.renderer.root.findByProps({
+      children: "Location synced on 1 of 2 connected stores",
+    }),
+  );
+  assert.ok(
+    chooser.renderer.root.findByProps({
+      accessibilityLabel: "Zepto, Connected. Location unconfirmed",
+    }),
+  );
+  act(() => chooser.renderer.unmount());
+  const results = renderScreen(
+    "Stores",
+    { ...props, hasProducts: true },
+    {},
+    "Results",
+  );
+  assert.ok(
+    results.renderer.root.findByProps({
+      accessibilityLabel: "Zepto: 1 found. Location unconfirmed",
+    }),
+  );
+  act(() => results.renderer.unmount());
 });
 
 test("guest onboarding walks through unconnected stores and offers login only where needed", () => {
@@ -1193,7 +1223,7 @@ test("test links are inert in release; development runs one search, selection an
   );
   await act(async () => {});
   assert.equal(searches.length, 0);
-  assert.deepEqual(logs, []);
+  assert.deepEqual(logs.splice(0), ["[thriftto-e2e] session: job"]);
   for (const token of ["", "&token=wrong", "&token=job&token=job"]) {
     await act(async () =>
       emit({ url: `thriftto://dev/e2e?action=reset${token}` }),

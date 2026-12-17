@@ -293,7 +293,6 @@ export function StorePage({
     };
   }, [lookup]);
   const [syncing, setSyncing] = useState(false);
-  const [confirmArea, setConfirmArea] = useState(false);
   const settled = useRef(false);
   function fallback(state: Connection) {
     if (!background || settled.current || verification.current) return;
@@ -309,7 +308,6 @@ export function StorePage({
   }, [background]);
   function syncLocation(check: boolean) {
     if (!sync || !storefront.current) return;
-    setConfirmArea(false);
     channel.current = randomUUID();
     const target = {
       provider: page.provider,
@@ -420,7 +418,6 @@ export function StorePage({
               geolocationEnabled: false,
             }),
           onLoadStart: () => {
-            setConfirmArea(false);
             setLoaded(false);
             channel.current = "";
             setSyncing(false);
@@ -454,14 +451,9 @@ export function StorePage({
                 setNotice(connectionLabel(page.provider, closed));
                 return;
               }
-              if (state === "synced") finish();
-              else if (state === "unknown") {
-                if (background) return fallback("address");
-                setConfirmArea(true);
-                setNotice(
-                  `${name} didn’t show the PIN. Verify the delivery area in the store before confirming.`,
-                );
-              } else if (background)
+              if (state === "synced" || state === "unknown")
+                finish(state === "unknown");
+              else if (background)
                 fallback(state === "login" ? "login" : "address");
               else
                 setNotice(
@@ -603,19 +595,6 @@ export function StorePage({
           )}
         </Bar>
         <View style={s.instructions}>
-          {confirmArea && (
-            <Button
-              accessibilityLabel={`I verified ${locality}, PIN ${pin} on ${name}`}
-              onPress={() => {
-                setConfirmArea(false);
-                finish(true);
-              }}
-            >
-              <Text style={s.action}>
-                I verified {locality}, PIN {pin} on {name}
-              </Text>
-            </Button>
-          )}
           {page.mode !== "buy" && (
             <Text style={s.note}>
               {page.mode === "checkout"
@@ -981,6 +960,9 @@ export function ConnectStores({
     (provider) =>
       !connected.includes(provider) && typeof states[provider] !== "object",
   );
+  const verified = connected.filter(
+    (provider) => !unshown.includes(provider),
+  ).length;
   const next =
     remaining.find(
       (provider) =>
@@ -1008,7 +990,7 @@ export function ConnectStores({
         {pending.length
           ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
           : area?.locality
-            ? `Location synced on ${connected.length} ${connected.length === 1 ? "store" : "stores"}`
+            ? `Location synced on ${verified} of ${connected.length} connected stores`
             : `${connected.length} of ${openStoreCount(states)} connected`}
       </Text>
       <Button
@@ -1083,7 +1065,7 @@ export function ConnectStores({
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${on && unshown.includes(provider) ? ". PIN not shown; verified manually" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${on && unshown.includes(provider) ? ". Location unconfirmed" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
               onPress={() => setup(provider)}
               style={s.rowMain}
             >
@@ -1104,7 +1086,7 @@ export function ConnectStores({
                   !pending.includes(provider) && (
                     <Text style={s.note}>
                       {on && unshown.includes(provider)
-                        ? `PIN not shown by ${name} · verified manually`
+                        ? "Location unconfirmed"
                         : on ||
                             (synced.includes(provider) && access === "retry")
                           ? `Location synced · ${area.locality}`
@@ -1147,6 +1129,7 @@ export function ConnectStores({
 
 export function Results({
   connected,
+  unshown = [],
   states,
   results,
   fix,
@@ -1155,6 +1138,7 @@ export function Results({
 }: {
   reduced: boolean;
   connected: readonly Provider[];
+  unshown?: readonly Provider[];
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
@@ -1234,6 +1218,7 @@ export function Results({
                   : retrySetup
                     ? `${name}: Couldn’t verify prices. Retry`
                     : connectionLabel(provider, access);
+          const uncertain = on && unshown.includes(provider);
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -1255,6 +1240,7 @@ export function Results({
                     ? `${name} · Set location`
                     : state}
               </Text>
+              {uncertain && <Text style={s.note}>Location unconfirmed</Text>}
               {(issue || !on) && (
                 <Icon name="arrow" size={16} color={c.warning} />
               )}
@@ -1284,7 +1270,7 @@ export function Results({
             <View
               key={provider}
               accessible
-              accessibilityLabel={`${name}: ${state}`}
+              accessibilityLabel={`${name}: ${state}${uncertain ? ". Location unconfirmed" : ""}`}
               style={s.chip}
             >
               {content}
