@@ -1,0 +1,336 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { assistantEndpoint, matchProducts, withConsent } from "../assist.ts";
+import type { ReviewItem } from "../capture.ts";
+import {
+  compareList,
+  parseLine,
+  parseList,
+  resolveLine,
+  selection,
+  unresolvedQuery,
+} from "../list.ts";
+import { productsByName } from "../shopping.ts";
+
+const now = new Date("2026-12-15T10:00:00Z");
+const milk: ReviewItem = {
+  id: "milk",
+  label: "Amul Taaza Milk",
+  variant: "Toned",
+  pack: "500 ml",
+  priceInr: "30",
+  available: true,
+  provider: "blinkit",
+  productId: "101",
+  productUrl: "https://blinkit.com/prn/milk/prid/101",
+  storeId: "web",
+  sku: "milk",
+  needsSkuMapping: true,
+  observedAt: now.toISOString(),
+  pin: "560001",
+};
+const connected = ["blinkit", "zepto"] as const;
+
+test("list defaults to auto; only an explicitly named store locks the selection", () => {
+  function pick(source: string) {
+    return selection(
+      parseList(source).map((line) => ({
+        ...line,
+        chosen: milk,
+        items: [milk],
+      })),
+      [],
+      milk.pin,
+      now,
+    );
+  }
+  assert.equal(pick("milk")?.[0]?.pinned, undefined);
+  assert.equal(pick("milk on Blinkit")?.[0]?.pinned, true);
+  assert.equal(pick("milk from Zepto"), undefined);
+  assert.equal(pick("milk not Blinkit"), undefined);
+  assert.equal(pick("milk, Blinkit: milk")?.[0]?.quantity, 2);
+  assert.equal(pick("milk, Blinkit: milk")?.[0]?.pinned, true);
+  assert.deepEqual(
+    parseList("Zepto se doodh, bread, eggs via Flipkart Minutes").map(
+      (line) => [line.intent?.query, line.store],
+    ),
+    [
+      ["milk", "zepto"],
+      ["bread", undefined],
+      ["eggs", "flipkart-minutes"],
+    ],
+  );
+  const line = parseList("milk for two days from Zepto")[0];
+  assert.ok(line && !line.intent);
+  assert.equal(unresolvedQuery(line), "milk for two days");
+  assert.equal(
+    resolveLine(line, { intents: [parseLine("milk")] })[0]?.store,
+    "zepto",
+  );
+  assert.equal(
+    resolveLine(line, {
+      intents: [{ ...parseLine("milk"), store: "blinkit" }],
+    })[0]?.intent,
+    undefined,
+  );
+});
+
+test("consent is required for every kind of payload and remembered only after acceptance", async () => {
+  const sent: string[] = [];
+  let prompts = 0;
+  const ask = withConsent(
+    async (input) => {
+      sent.push(input.task);
+    },
+    async () => ++prompts > 2,
+  );
+  const signal = new AbortController().signal;
+  await ask({ task: "status" }, signal);
+  const offer = { title: milk.label, pack: milk.pack };
+  await ask({ task: "match", offers: [offer, offer] }, signal);
+  await ask(
+    { task: "savings", totalPaise: 100, savingsPaise: 10, orders: 1 },
+    signal,
+  );
+  assert.deepEqual(sent, ["status"]);
+  await ask({ task: "basket", query: "milk" }, signal);
+  await ask({ task: "match", offers: [offer, offer] }, signal);
+  assert.deepEqual(sent, ["status", "basket", "match"]);
+  assert.equal(prompts, 3);
+});
+
+test("AI cannot override hard conflicts in brand, variant, size or multipack", async () => {
+  for (const change of [
+    { label: "Mother Dairy Milk" },
+    { variant: "Full Cream" },
+    { variant: "Double Toned" },
+    { variant: "Skimmed" },
+    { pack: "500 ml x 2" },
+    { label: "Amul Taaza Milk pack of 2" },
+    { pack: "1 L" },
+  ]) {
+    const candidate = {
+      ...milk,
+      provider: "zepto" as const,
+      id: "other",
+      label: "Amul Taaza Homogenised Milk",
+      ...change,
+    };
+    let calls = 0;
+    const groups = await matchProducts(
+      productsByName([milk, candidate], connected),
+      async () => {
+        calls++;
+        return { same: true };
+      },
+    );
+    assert.equal(groups.length, 2);
+    assert.equal(calls, 0);
+  }
+});
+
+test("branch and variant conflicts never produce a complete basket or merge into the cart", () => {
+  const bread = {
+    ...milk,
+    label: "Bread",
+    variant: "Brown",
+    productId: "102",
+    storeId: "south",
+    productUrl: "https://blinkit.com/prn/bread/prid/102",
+  };
+  const lines = parseList("milk,bread").map((line, i) => {
+    const chosen = i ? bread : milk;
+    return { ...line, chosen, items: [chosen] };
+  });
+  const result = compareList(lines, connected, now, milk.pin);
+  assert.equal(result.stores[0]?.total, null);
+  assert.equal(result.stores[0]?.missing.length, 1);
+  assert.equal(result.plan, undefined);
+  assert.equal(selection(lines, [], milk.pin, now), undefined);
+  const variants = parseList("milk,milk").map((line, i) => {
+    const chosen = i ? { ...milk, variant: "Full cream" } : milk;
+    return { ...line, chosen, items: [chosen] };
+  });
+  assert.equal(
+    compareList(variants, connected, now, milk.pin).stores[0]?.total,
+    null,
+  );
+  assert.equal(selection(variants, [], milk.pin, now), undefined);
+});
+
+test("newest quote wins regardless of list order, including later stock-outs", () => {
+  const old = {
+    ...milk,
+    observedAt: new Date(now.getTime() - 1000).toISOString(),
+  };
+  const fresh = { ...milk, priceInr: "40" };
+  for (const quotes of [
+    [old, fresh],
+    [fresh, old],
+  ]) {
+    const lines = parseList("milk,milk").map((line, index) => {
+      const chosen = quotes[index] ?? milk;
+      return { ...line, chosen, items: [chosen] };
+    });
+    const { stores, plan } = compareList(lines, connected, now, milk.pin);
+    assert.equal(stores[0]?.total, 14900);
+    assert.equal(plan?.best?.totalPaise, 14900);
+    const cart = selection(lines, [], milk.pin, now);
+    assert.equal(cart?.length, 1);
+    assert.equal(cart?.[0]?.quantity, 2);
+    assert.equal(cart?.[0]?.priceInr, "40");
+    const unavailable = lines.map((line) => ({
+      ...line,
+      items: [...line.items, { ...fresh, available: false }],
+    }));
+    assert.equal(
+      compareList(unavailable, connected, now, milk.pin).stores[0]?.total,
+      null,
+    );
+    assert.equal(selection(unavailable, [], milk.pin, now), undefined);
+    assert.equal(
+      selection(
+        lines.map((line) => ({
+          ...line,
+          intent: { query: "milk", qty: 6, packHint: null },
+        })),
+        [],
+        milk.pin,
+        now,
+      ),
+      undefined,
+    );
+  }
+});
+const other: ReviewItem = {
+  ...milk,
+  id: "other",
+  provider: "zepto",
+  priceInr: "29",
+  pack: "500ml",
+};
+
+test("local lists handle Hindi, Hinglish, packs, counts and line separators", () => {
+  for (const [raw, query, packHint, qty] of [
+    ["2 L milk", "milk", "2 l", 1],
+    ["1 dozen eggs", "eggs", "12 pcs", 1],
+    ["atta 5kg", "atta", "5 kg", 1],
+    ["bread", "bread", null, 1],
+    ["500ml doodh", "milk", "500 ml", 1],
+    ["6 pcs anda", "eggs", "6 pcs", 1],
+    ["2 aata", "atta", null, 2],
+    ["pyaaz 250g", "onion", "250 g", 1],
+    ["दूध 1.5 L", "milk", "1.5 l", 1],
+    ["आटा", "atta", null, 1],
+  ] as const)
+    assert.deepEqual(parseLine(raw), { query, packHint, qty });
+  const list = parseList(
+    "2 L milk, 1 dozen eggs, atta 5kg, bread\npyaaz aur aloo",
+  );
+  assert.equal(list.length, 6);
+  assert.ok(list.every((line) => line.intent));
+  for (const raw of [
+    "0 eggs",
+    "1.2 dozen eggs",
+    "1 day for 2 people",
+    "<html>",
+    "9".repeat(10),
+  ])
+    assert.equal(parseLine(raw), undefined);
+});
+
+test("natural language stays together and invalid AI output never drops a line", () => {
+  const list = parseList(
+    "milk, bread and eggs for 2 people for 3 days under ₹400",
+  );
+  assert.equal(list.length, 1);
+  const line = list[0];
+  assert.ok(line && !line.intent);
+  assert.deepEqual(resolveLine(line, { intents: [] }), list);
+  assert.deepEqual(
+    resolveLine(line, {
+      intents: [{ query: "milk", packHint: null, qty: 1, price: 300 }],
+    }),
+    list,
+  );
+  assert.equal(
+    resolveLine(line, { intents: [parseLine("milk"), parseLine("bread")] })
+      .length,
+    2,
+  );
+});
+
+test("no incomplete totals or splits; full baskets count quantities, fees and exact packs", () => {
+  const bread = {
+    ...milk,
+    label: "Bread",
+    variant: "Brown",
+    pack: "400g",
+    priceInr: "150",
+    productId: "102",
+    id: "bread",
+    productUrl: "https://blinkit.com/prn/bread/prid/102",
+  };
+  const lines = parseList("2 milk,bread");
+  const missing = compareList(lines, connected, now, milk.pin);
+  assert.equal(missing.plan, undefined);
+  assert.deepEqual(missing.stores[0]?.missing, ["2 milk", "bread"]);
+  const complete = lines.map((line) =>
+    line.source === "bread"
+      ? {
+          ...line,
+          chosen: bread,
+          items: [
+            bread,
+            { ...bread, provider: "zepto" as const, pack: "200g" },
+          ],
+        }
+      : { ...line, chosen: milk, items: [milk, other] },
+  );
+  const { stores, plan } = compareList(complete, connected, now, milk.pin);
+  assert.equal(stores[0]?.total, 21900);
+  assert.deepEqual(stores[1], {
+    provider: "zepto",
+    missing: ["bread"],
+    total: null,
+  });
+  assert.equal(plan?.best?.totalPaise, 21900);
+  assert.equal(selection(complete, [], milk.pin, now)?.[0]?.quantity, 2);
+  assert.equal(selection(complete, [], "110001", now), undefined);
+  assert.equal(
+    compareList(
+      complete,
+      connected,
+      new Date(now.getTime() + 31 * 60000),
+      milk.pin,
+    ).stores[0]?.total,
+    null,
+  );
+});
+
+test("fallback compares only ambiguous same-size offers and sends only product descriptions", async () => {
+  const candidate = { ...other, label: "Amul Taaza Homogenised Milk" };
+  const groups = productsByName([milk, candidate], connected);
+  const result = await matchProducts(groups, async (input) => {
+    assert.deepEqual(input, {
+      task: "match",
+      offers: [
+        { title: "Amul Taaza Milk Toned", pack: "500 ml" },
+        { title: "Amul Taaza Homogenised Milk Toned", pack: "500ml" },
+      ],
+    });
+    return { same: true };
+  });
+  assert.equal(result.length, 1);
+  assert.equal(result[0]?.packs[0]?.items[0], candidate);
+  assert.equal((await matchProducts(groups, async () => undefined)).length, 2);
+  await matchProducts(
+    productsByName([milk, { ...candidate, pack: "1 l" }], connected),
+    async () => assert.fail("different pack"),
+  );
+  assert.equal(
+    assistantEndpoint("https://example.org/v2/prices?pin=560001"),
+    "https://example.org/v2/assist",
+  );
+  assert.equal(assistantEndpoint("http://example.org/v2/prices"), undefined);
+});

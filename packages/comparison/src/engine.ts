@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mediaUrl } from "./image.js";
 import {
   CATALOG_PROVIDERS,
   type Catalog,
@@ -7,7 +8,8 @@ import {
 } from "./types.js";
 
 const MAX_GROUPS = 10;
-const MAX_OFFERS = 12;
+const MAX_SEARCH_OFFERS = 12;
+const MAX_PRICE_OFFERS = 48;
 const MAX_HISTORY = 5;
 const FRESH_MS = 15 * 60_000;
 
@@ -127,7 +129,7 @@ function freshAt(time: number, now: number) {
   return age >= 0 && age <= FRESH_MS;
 }
 
-function compare(stores: Product["stores"], now: number) {
+function compare(stores: Product["stores"], now: number, limit: number) {
   const offers = stores.map(({ latest, time, history }) => {
     const { provider, storeId, pricePaise, available, observedAt } = latest;
     return {
@@ -145,9 +147,14 @@ function compare(stores: Product["stores"], now: number) {
   offers.sort((a, b) => comparable(a) - comparable(b));
   const lowestPricePaise =
     offers.find((offer) => offer.fresh && offer.available)?.pricePaise ?? null;
+  const visible = offers.slice(0, limit);
+  const imageUrl = visible
+    .map((offer) => mediaUrl(offer.provider, offer.history[0]?.imageUrl))
+    .find(Boolean);
   return {
+    ...(imageUrl ? { imageUrl } : {}),
     lowestPricePaise,
-    offers: offers.slice(0, MAX_OFFERS).map((offer) => ({
+    offers: visible.map((offer) => ({
       ...offer,
       history: offer.history.map(({ pricePaise, available, observedAt }) => ({
         pricePaise,
@@ -156,7 +163,7 @@ function compare(stores: Product["stores"], now: number) {
       })),
       lowest: comparable(offer) === lowestPricePaise,
     })),
-    truncated: offers.length > MAX_OFFERS,
+    truncated: offers.length > limit,
   };
 }
 
@@ -247,7 +254,10 @@ function createIndexedSearch(
           0,
           MAX_GROUPS,
         )) {
-          groups.push({ ...product, ...compare(stores, now) });
+          groups.push({
+            ...product,
+            ...compare(stores, now, MAX_PRICE_OFFERS),
+          });
         }
         truncated = count > MAX_GROUPS;
       } else {
@@ -256,7 +266,10 @@ function createIndexedSearch(
           terms,
         )) {
           if (groups.length < MAX_GROUPS) {
-            groups.push({ ...product, ...compare(stores, now) });
+            groups.push({
+              ...product,
+              ...compare(stores, now, MAX_SEARCH_OFFERS),
+            });
           } else {
             truncated = true;
             break;

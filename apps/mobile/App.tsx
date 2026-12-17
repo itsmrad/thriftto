@@ -1,104 +1,147 @@
-import {
-  createDemoSearch,
-  DEMO_AREAS,
-  InvalidSearchError,
-  type SearchResult,
-} from "@thriftto/comparison/demo";
-import {
-  GlassView,
-  isGlassEffectAPIAvailable,
-  isLiquidGlassAvailable,
-} from "expo-glass-effect";
+import type { PriceSearchResult } from "@thriftto/comparison";
+import { fetch } from "expo/fetch";
+import { randomUUID } from "expo-crypto";
 import * as Location from "expo-location";
-import { useEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import {
   AccessibilityInfo,
+  Alert,
   AppState,
+  FlatList,
   Keyboard,
-  KeyboardAvoidingView,
-  Modal,
+  Linking,
   Platform,
-  Pressable,
-  ScrollView,
-  type ScrollViewInstance,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
   type TextInputInstance,
+  useWindowDimensions,
   View,
 } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { Assistant } from "./Assistant";
+import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
+import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
+import { needsReview, reconcileStore, setPinned, setQuantity } from "./cart";
+import type { TestAdd } from "./dev-e2e";
+import { brands, byBrand, type Sort, sortProducts, suggest } from "./grid";
+import { Home } from "./Home";
+import { selection } from "./list";
 import {
-  SafeAreaProvider,
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
-import { demoArea, detectPin, indianPin } from "./location";
+  type Area,
+  detectPin,
+  indianPin,
+  pinArea,
+  sameDeliveryArea,
+} from "./location";
 import { permit } from "./locationPermission";
+import { MapPicker } from "./MapPicker";
 import Offers from "./Offers";
-import { Discovery, Product, useFavorites } from "./products";
-import { Button, palette as c, Icon, Mark, useReducedMotion } from "./ui";
+import { ProductSheet } from "./Picker";
+import {
+  AddSheet,
+  BrandSheet,
+  FilterBar,
+  GridSkeleton,
+  gridColumns,
+  ProductTile,
+  Suggestions,
+} from "./ProductGrid";
+import { livePrices, pricesEndpoint, storeCoverage } from "./prices";
+import {
+  groceries,
+  Product,
+  stores,
+  useFavorites,
+  useRecentItems,
+  useRecentSearches,
+} from "./products";
+import Shop from "./Shop";
+import {
+  ConnectStores,
+  connectionLabel,
+  HiddenPages,
+  Results,
+  StorePage,
+  useConnected,
+  type Visible,
+} from "./Stores";
+import { SwitchPin } from "./SwitchPin";
+import {
+  ADDRESS_PAGES,
+  connectionState,
+  type Job,
+  openStoreCount,
+  PRODUCTION_PARALLEL,
+  type StoreResult,
+  setupPage,
+  startSearch,
+} from "./search";
+import {
+  addError,
+  addSelection,
+  nextOrder,
+  type OrderSession,
+  type ProductPacks,
+  relevance,
+} from "./shopping";
+import { numerals, radius, space, type } from "./tokens";
+import {
+  Button,
+  palette as c,
+  design,
+  Icon,
+  Sheet,
+  scheme,
+  useQuoteTime,
+  useReducedMotion,
+} from "./ui";
+import { useAssistant, useProducts } from "./useAssistant";
 
-type Area = (typeof DEMO_AREAS)[number];
-let demo: ReturnType<typeof createDemoSearch> | undefined;
+const live = pricesEndpoint();
 
-function search(area: Area, query: string): SearchResult | string {
-  if (!query.trim()) return "Enter a grocery to compare.";
-  try {
-    demo ??= createDemoSearch();
-    const result = demo({ pin: area.pin, query });
-    return result.groups.length
-      ? result
-      : `No demo matches in ${area.city}. Try a grocery below.`;
-  } catch (error) {
-    return error instanceof InvalidSearchError
-      ? "Use 2–80 characters with a word or number."
-      : "Demo prices are unavailable. Search again to retry.";
-  }
-}
+const placeholders = ["milk", "atta", "eggs", "paneer", "rice", "bread", "oil"];
 
 function SearchBar({
   value,
   change,
   submit,
   browse,
+  input,
+  reduced,
 }: {
   value: string;
   change: (text: string) => void;
   submit: () => void;
   browse: () => void;
+  input: RefObject<TextInputInstance | null>;
+  reduced: boolean;
 }) {
-  const input = useRef<TextInputInstance>(null);
   const [focused, setFocused] = useState(false);
-  const [opaque, setOpaque] = useState(true);
+  const [hint, setHint] = useState(0);
+  const rotating = !reduced && !focused && !value;
   useEffect(() => {
-    if (
-      Platform.OS !== "ios" ||
-      !isGlassEffectAPIAvailable() ||
-      !isLiquidGlassAvailable()
-    )
-      return;
-    void AccessibilityInfo.isReduceTransparencyEnabled().then(setOpaque);
-    const subscription = AccessibilityInfo.addEventListener(
-      "reduceTransparencyChanged",
-      setOpaque,
+    if (!rotating) return;
+    const timer = setInterval(
+      () => setHint((index) => (index + 1) % placeholders.length),
+      2500,
     );
-    return () => subscription.remove();
-  }, []);
+    return () => clearInterval(timer);
+  }, [rotating]);
   return (
-    <View style={[s.search, opaque && s.fallback, focused && s.focus]}>
-      {!opaque && (
-        <GlassView
-          colorScheme="dark"
-          style={[StyleSheet.absoluteFill, s.glass]}
-          pointerEvents="none"
-        />
-      )}
-      <Icon name="search" size={22} color={c.muted} />
+    <View style={[s.search, focused && s.focus]}>
+      <Icon name="search" size={18} color={c.ivory} />
       <TextInput
         ref={input}
         value={value}
-        accessibilityLabel="Search demo groceries"
+        accessibilityLabel="Search groceries"
         onChangeText={change}
         onFocus={() => {
           setFocused(true);
@@ -110,10 +153,10 @@ function SearchBar({
         autoCapitalize="none"
         autoCorrect={false}
         selectTextOnFocus
-        placeholder="Search groceries"
-        placeholderTextColor={c.muted}
-        keyboardAppearance="dark"
-        selectionColor={c.mint}
+        placeholder={`Search \u201C${placeholders[hint]}\u201D`}
+        placeholderTextColor={c.placeholder}
+        keyboardAppearance={scheme}
+        selectionColor={c.green}
         style={s.input}
       />
       {value.length > 0 && (
@@ -123,17 +166,20 @@ function SearchBar({
             change("");
             input.current?.focus();
           }}
+          style={s.clear}
         >
-          <Icon name="close" color={c.muted} size={18} />
+          <Icon name="close" color={c.muted} size={16} />
         </Button>
       )}
-      <Button
-        accessibilityLabel="Compare prices"
-        onPress={submit}
-        style={s.submit}
-      >
-        <Icon name="arrow" color={c.ink} size={22} />
-      </Button>
+      {value.trim().length > 0 && (
+        <Button
+          accessibilityLabel="Compare prices"
+          onPress={submit}
+          style={s.submit}
+        >
+          <Icon name="arrow" color={c.ink} size={16} />
+        </Button>
+      )}
     </View>
   );
 }
@@ -150,19 +196,23 @@ const device = {
   geocode: Location.reverseGeocodeAsync,
 };
 
-function Locations({
+export function Locations({
   area,
+  forget,
   select,
   close,
   reduced,
 }: {
-  area: Area;
+  area: Area | undefined;
+  forget?: () => void;
   select: (next: Area) => void;
   close: () => void;
   reduced: boolean;
 }) {
-  const insets = useSafeAreaInsets();
-  const [pin, setPin] = useState("");
+  const [pin, setPin] = useState(area?.pin ?? "");
+  const [locality, setLocality] = useState(area?.locality ?? "");
+  const [label, setLabel] = useState(area?.label ?? "");
+  const [unit, setUnit] = useState(area?.unit ?? "");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -170,7 +220,7 @@ function Locations({
   const cancel = useRef<(() => void) | null>(null);
   useEffect(() => () => cancel.current?.(), []);
   useEffect(() => {
-    if (Platform.OS === "ios" && message)
+    if (design.ios && message)
       AccessibilityInfo.announceForAccessibility(message);
   }, [message]);
 
@@ -190,19 +240,66 @@ function Locations({
       stop();
       if ("error" in result) return setMessage(result.error);
       setPin(result.pin);
-      const match = demoArea(result.pin);
-      setMessage(
-        typeof match === "string"
-          ? match
-          : `Suggested PIN: ${result.pin} · ${match.city}. Check it, then tap Use PIN to confirm.`,
-      );
+      setMessage(`Suggested PIN: ${result.pin}. Check it before syncing.`);
     });
+  }
+
+  async function searchArea() {
+    stop();
+    Keyboard.dismiss();
+    let active = true;
+    cancel.current = () => {
+      active = false;
+    };
+    setBusy(true);
+    setMessage("Looking up your area…");
+    try {
+      if (Platform.OS === "android" && !(await permit())) throw Error();
+      if (!active) return;
+      const points = await Location.geocodeAsync(`${locality.trim()}, India`);
+      if (!active) return;
+      if (points.length !== 1 || !points[0]) throw Error();
+      const addresses = await Location.reverseGeocodeAsync(points[0]);
+      if (!active) return;
+      const first = addresses[0];
+      if (
+        !first?.postalCode ||
+        !indianPin.test(first.postalCode) ||
+        !addresses.every(
+          (a) => a.isoCountryCode === "IN" && a.postalCode === first.postalCode,
+        )
+      )
+        throw Error();
+      stop();
+      setPin(first.postalCode);
+      setMessage(
+        `Suggested PIN: ${first.postalCode}. Check it before syncing.`,
+      );
+    } catch {
+      if (!active) return;
+      stop();
+      setMessage(
+        "Couldn’t find a single area. Include the city or enter a PIN manually.",
+      );
+    }
   }
 
   function confirmPin() {
     stop();
-    const match = demoArea(pin);
-    if (typeof match !== "string") return select(match);
+    const match = pinArea(pin);
+    if (!/\p{L}/u.test(locality))
+      return setMessage("Enter an area or locality.");
+    if (typeof match !== "string")
+      return select({
+        ...match,
+        ...(area?.point &&
+          sameDeliveryArea(area, { ...match, locality, point: area.point }) && {
+            point: area.point,
+          }),
+        locality: locality.trim(),
+        ...(label.trim() && { label: label.trim() }),
+        ...(unit.trim() && { unit: unit.trim() }),
+      });
     setMessage(match);
     if (!indianPin.test(pin.trim())) input.current?.focus();
     else Keyboard.dismiss();
@@ -215,231 +312,1218 @@ function Locations({
   }
 
   return (
-    <Modal
-      transparent
-      animationType={reduced ? "none" : "fade"}
-      onRequestClose={dismiss}
+    <Sheet
+      title="Default delivery location"
+      closeLabel="Close PIN picker"
+      close={dismiss}
+      reduced={reduced}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={[s.backdrop, { paddingTop: insets.top }]}
-      >
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={dismiss}
-          accessible={false}
-        />
-        <View
-          style={[s.sheet, { paddingBottom: insets.bottom + 16 }]}
-          accessibilityViewIsModal
-          onAccessibilityEscape={dismiss}
-        >
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-          >
-            <View style={s.header}>
-              <Text accessibilityRole="header" style={s.heading}>
-                Choose a demo area
-              </Text>
-              <Button accessibilityLabel="Close area picker" onPress={dismiss}>
-                <Icon name="close" />
-              </Button>
-            </View>
-            <Text style={s.secondary}>
-              Your device’s geocoder may send your location to its provider.
-              thriftto doesn’t save your location.
-            </Text>
-            <Button onPress={locate} style={s.locate}>
-              <Icon name="pin" color={c.mint} />
-              <Text style={s.action}>
-                {busy ? "Cancel lookup" : "Use current location"}
-              </Text>
+      <Text style={s.secondary}>
+        Saved on this phone. Stores search for your area, never your flat
+        number. Sync uses your device or Photon to look up your locality and PIN
+        and shares the resulting point with stores.
+      </Text>
+      {(
+        [
+          ["Area or locality", locality, setLocality],
+          ["Label (optional, e.g. Home)", label, setLabel],
+          ["House or flat (display only)", unit, setUnit],
+        ] as const
+      ).map(([title, value, update]) => (
+        <View key={title} style={s.search}>
+          <TextInput
+            accessibilityLabel={title}
+            placeholder={title}
+            placeholderTextColor={c.placeholder}
+            autoComplete="off"
+            autoCorrect={false}
+            maxLength={80}
+            value={value}
+            onChangeText={(text) => {
+              stop();
+              update(text);
+            }}
+            style={s.input}
+          />
+          {update === setLocality && (
+            <Button
+              accessibilityLabel="Search area for PIN"
+              disabled={busy || locality.trim().length < 2}
+              onPress={searchArea}
+            >
+              <Text style={s.action}>Search</Text>
             </Button>
-            <View style={[s.search, focused && s.focus]}>
-              <TextInput
-                ref={input}
-                accessibilityLabel="Six-digit Indian PIN"
-                value={pin}
-                onChangeText={(value) => {
-                  stop();
-                  setPin(value);
-                }}
-                onFocus={() => {
-                  if (cancel.current) stop();
-                  setFocused(true);
-                }}
-                onBlur={() => setFocused(false)}
-                inputMode="numeric"
-                keyboardAppearance="dark"
-                autoComplete="off"
-                autoCorrect={false}
-                returnKeyType="done"
-                onSubmitEditing={confirmPin}
-                placeholder="Indian PIN"
-                placeholderTextColor={c.muted}
-                selectionColor={c.mint}
-                style={s.input}
-              />
-              <Button onPress={confirmPin} style={s.usePin}>
-                <Text style={s.pinLabel}>Use PIN</Text>
-              </Button>
-            </View>
-            {message && (
-              <Text
-                accessibilityRole="alert"
-                accessibilityLiveRegion="polite"
-                style={s.feedback}
-              >
-                {message}
-              </Text>
-            )}
-            <Text style={s.demo}>Demo areas</Text>
-            {DEMO_AREAS.map((option) => (
-              <Button
-                key={option.pin}
-                accessibilityState={{ selected: option.pin === area.pin }}
-                onPress={() => {
-                  stop();
-                  select(option);
-                }}
-                style={s.location}
-              >
-                <Icon name="pin" color={c.mint} />
-                <View style={s.grow}>
-                  <Text style={s.city}>{option.city}</Text>
-                  <Text style={s.secondary}>
-                    {option.area} · {option.pin}
-                  </Text>
-                </View>
-                {area.pin === option.pin && (
-                  <Icon name="check" color={c.mint} />
-                )}
-              </Button>
-            ))}
-          </ScrollView>
+          )}
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      ))}
+      <Button
+        accessibilityLabel={busy ? "Cancel lookup" : "Use current location"}
+        onPress={locate}
+        style={s.locate}
+      >
+        <Icon name="pin" color={c.mint} />
+        <Text style={s.action}>
+          {busy ? "Cancel lookup" : "Use current location"}
+        </Text>
+      </Button>
+      <View style={[s.search, focused && s.focus]}>
+        <TextInput
+          ref={input}
+          accessibilityLabel="Six-digit Indian PIN"
+          value={pin}
+          onChangeText={(value) => {
+            stop();
+            setPin(value);
+          }}
+          onFocus={() => {
+            if (cancel.current) stop();
+            setFocused(true);
+          }}
+          onBlur={() => setFocused(false)}
+          inputMode="numeric"
+          keyboardAppearance={scheme}
+          autoComplete="off"
+          autoCorrect={false}
+          returnKeyType="done"
+          onSubmitEditing={confirmPin}
+          placeholder="Indian PIN"
+          placeholderTextColor={c.placeholder}
+          selectionColor={c.mint}
+          style={s.input}
+        />
+      </View>
+      <Button
+        accessibilityLabel="Sync to stores"
+        onPress={confirmPin}
+        style={s.usePin}
+      >
+        <Text style={s.pinLabel}>Sync to stores</Text>
+      </Button>
+      {area?.locality && forget && (
+        <Button
+          accessibilityLabel="Forget saved location"
+          onPress={() => {
+            stop();
+            forget();
+          }}
+        >
+          <Text style={s.action}>Forget saved location</Text>
+        </Button>
+      )}
+      {message && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={s.feedback}
+        >
+          {message}
+        </Text>
+      )}
+    </Sheet>
   );
 }
 
 function Compare() {
-  const [area, setArea] = useState<Area>(DEMO_AREAS[0]);
-  const [draft, setDraft] = useState("milk");
-  const [query, setQuery] = useState("milk");
-  const [result, setResult] = useState(() => search(area, query));
+  const [area, setArea] = useState<Area>();
+  const [switchTo, setSwitchTo] = useState<Area>();
+  const [pendingQuery, setPendingQuery] = useState<string>();
+  const devSession = useRef<string | undefined>(undefined);
+  const [draft, setDraft] = useState("");
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState<PriceSearchResult | string>();
+  const request = useRef<AbortController | null>(null);
+  const run = useRef<ReturnType<typeof startSearch> | null>(null);
+  const [jobs, setJobs] = useState<readonly Job[]>([]);
+  const [storeResults, setStoreResults] = useState<
+    Partial<Record<Provider, StoreResult | "loading">>
+  >({});
+  const [found, setFound] = useState<ReviewItem[]>([]);
+  const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
+
+  const [page, setPage] = useState<Visible>();
+  const [storesOpen, setStoresOpen] = useState(false);
+  const [lastStore, setLastStore] = useState<Provider>();
+  const [pendingStore, setPendingStore] = useState<Visible>();
+  const [queue, setQueue] = useState<Provider[]>([]);
+  const syncRun = useRef(0);
+  const [retried, setRetried] = useState<Provider[]>([]);
+  const activeSync = queue.slice(0, PRODUCTION_PARALLEL);
+  if (
+    activeSync.some(
+      (store) =>
+        store === "bigbasket" ||
+        store === "jiomart" ||
+        store === "flipkart-minutes",
+    )
+  )
+    activeSync.length = 1;
+  const [synced, setSynced] = useState<Provider[]>([]);
+  const [debug, setDebug] = useState(false);
   const [sku, setSku] = useState<string>();
   const [picker, setPicker] = useState(false);
+  const [manual, setManual] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  const [shop, setShop] = useState(false);
+  const [sort, setSort] = useState<Sort>("Relevance");
+  const [addFor, setAddFor] = useState<ProductPacks>();
+  const [details, setDetails] = useState<ProductPacks>();
+  const { width, fontScale } = useWindowDimensions();
+  const { columns, tile: tileWidth } = gridColumns(width, fontScale);
+  const [brand, setBrand] = useState<string>();
+  const [brandsOpen, setBrandsOpen] = useState(false);
+  const { recent, remember } = useRecentSearches();
+  const recentItems = useRecentItems();
+  const input = useRef<TextInputInstance>(null);
+  const { cart, update: updateCart, ready, savedArea, savePin } = useCart();
+  const {
+    connected,
+    states = {},
+    record,
+    connect,
+    disconnect,
+    firstRun,
+    reset,
+    unshown,
+  } = useConnected(ready, savedArea);
+  const minutes = states["flipkart-minutes"];
+  useEffect(() => {
+    if (typeof minutes !== "object") return;
+    const timer = setTimeout(
+      () => {
+        disconnect("flipkart-minutes");
+        if (savedArea?.locality)
+          setQueue((current) =>
+            current.includes("flipkart-minutes")
+              ? current
+              : [...current, "flipkart-minutes"],
+          );
+      },
+      Math.max(1000, minutes.until - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [minutes, savedArea?.locality, disconnect]);
+  const onboarded = useRef(false);
+  useEffect(() => {
+    if (firstRun && ready && !onboarded.current) {
+      onboarded.current = true;
+      setStoresOpen(true);
+      if (!savedArea) setPicker(true);
+    }
+  }, [firstRun, ready, savedArea]);
+  const ask = useAssistant();
+  const cartPin = cart[0]?.pin;
+  useEffect(() => {
+    if (savedArea) setArea(savedArea);
+    else if (cartPin) setArea({ pin: cartPin });
+  }, [cartPin, savedArea]);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [orders, setOrders] = useState<OrderSession>();
+  const [handoff, setHandoff] = useState<Provider>();
+  const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const reduced = useReducedMotion();
   const favorites = useFavorites();
-  const scroll = useRef<ScrollViewInstance>(null);
-  const group =
-    typeof result !== "string"
-      ? (result.groups.find((entry) => entry.sku === sku) ?? result.groups[0])
-      : undefined;
+  const scroll = useRef<FlatList<ProductPacks>>(null);
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      run.current?.cancel();
+    },
+    [],
+  );
+  const data = typeof result === "object" ? result : undefined;
+  const group = data
+    ? (data.groups.find((entry) => entry.sku === sku) ?? data.groups[0])
+    : undefined;
+  const showing = !browsing && draft === query;
+  const searched =
+    Object.keys(storeResults).length > 0 ||
+    (!connected.length && !!query.trim());
+
+  const now = useQuoteTime();
+  const matches = useProducts(
+    found,
+    connected,
+    jobs.length ? undefined : ask,
+    query,
+  );
+  const products = showing && searched ? matches.products : [];
+  const brandList = brands(products);
+  const sorted = sortProducts(
+    byBrand(
+      products,
+      brand && brandList.some((b) => b.name === brand) ? brand : undefined,
+    ),
+    sort,
+    now,
+  );
+  const hints = browsing
+    ? suggest(draft, recent, groceries, [
+        ...new Map(
+          [...cart, ...found].map((item) => [item.label.toLowerCase(), item]),
+        ).values(),
+      ])
+    : [];
+  const loading = Object.values(storeResults).includes("loading");
+  function cancel() {
+    syncRun.current++;
+    setQueue([]);
+    setRetried([]);
+    request.current?.abort();
+    request.current = null;
+    run.current?.cancel();
+    run.current = null;
+    setStoreResults((previous) =>
+      Object.fromEntries(
+        Object.entries(previous).filter(([, value]) => value !== "loading"),
+      ),
+    );
+  }
+
+  function searchStores(
+    next: string,
+    pin: string | undefined,
+    providers = connected,
+    report?: (result: StoreResult) => void,
+    verify = false,
+  ) {
+    if (!providers.length) return;
+    const score = relevance(next);
+    setStoreResults(
+      Object.fromEntries(providers.map((provider) => [provider, "loading"])),
+    );
+    setFound([]);
+
+    const current = startSearch({
+      parallel: PRODUCTION_PARALLEL,
+      ...(pin ? { pin } : {}),
+      query: next,
+      connected: providers,
+      mount: setJobs,
+      update: (provider, outcome) => {
+        if (verify || outcome.status !== "no_results")
+          record(provider, connectionState(outcome));
+        let result = outcome;
+        if (outcome.status === "found") {
+          const items = verify ? outcome.items : outcome.items.filter(score);
+          if (!verify && provider === "zepto")
+            items.sort((a, b) => score(b) - score(a));
+          result = items.length
+            ? { ...outcome, items }
+            : {
+                status: "no_results",
+                ...(outcome.diagnostic
+                  ? { diagnostic: outcome.diagnostic }
+                  : {}),
+              };
+          setFound((previous) => [...previous, ...items]);
+        }
+        setStoreResults((all) => ({ ...all, [provider]: result }));
+        report?.(result);
+      },
+      done: (items) => {
+        if (run.current !== current) return;
+        run.current = null;
+        AccessibilityInfo.announceForAccessibility(
+          `${items.filter(score).length} prices from your stores`,
+        );
+      },
+    });
+    run.current = current;
+  }
 
   function submit(next: string, location = area) {
+    if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
-    if (next !== query) setSku(undefined);
-    setArea(location);
+    if (next !== query) {
+      setSku(undefined);
+      setBrand(undefined);
+    }
+    remember(next);
+
     setDraft(next);
     setQuery(next);
-    const data = search(location, next);
-    setResult(data);
-    scroll.current?.scrollTo({ y: 0, animated: !reduced });
-    AccessibilityInfo.announceForAccessibility(
-      typeof data === "string"
-        ? data
-        : `${data.groups.length} matching packs in ${location.city}`,
+    cancel();
+    setFound([]);
+    setStoreResults({});
+    setResult(undefined);
+    if (!next.trim()) {
+      setResult("Enter a grocery to compare.");
+      return;
+    }
+    if (!connected.length && !live) return;
+    if (!location || cart.some((item) => item.pin !== location.pin)) {
+      setPendingQuery(next);
+      setPicker(true);
+      return;
+    }
+    beginSearch(next, location.pin);
+  }
+  function beginSearch(next: string, pin: string) {
+    searchStores(next, pin);
+    scroll.current?.scrollToOffset({ offset: 0, animated: !reduced });
+    if (!live) return;
+    const controller = new AbortController();
+    request.current = controller;
+    livePrices(live, pin, next, controller.signal, fetch).then(
+      (prices) => {
+        if (controller.signal.aborted) return;
+        request.current = null;
+        if (typeof prices === "string") return setResult(prices);
+        const score = relevance(next);
+        setResult({
+          ...prices,
+          groups: prices.groups
+            .filter(score)
+            .sort((a, b) => score(b) - score(a)),
+        });
+      },
+      () => {},
     );
+  }
+
+  function resetArea() {
+    cancel();
+    reset();
+    setSynced([]);
+    setLastStore(undefined);
+    setStoreResults({});
+    setFound([]);
+    setBasketOffers([]);
+    setOrders(undefined);
+    setResult(undefined);
+  }
+
+  function changeArea(value: Area) {
+    const same = sameDeliveryArea(area, value);
+    const next = {
+      ...value,
+      scope: same && area?.scope ? area.scope : randomUUID(),
+    };
+    savePin(next)?.then((saved) => {
+      if (!saved)
+        Alert.alert(
+          "Couldn’t save location",
+          "Your change only applies until you close the app.",
+        );
+    });
+    setArea(next);
+    if (same) return;
+    resetArea();
+    if (next.locality || area?.locality) setStoresOpen(true);
+  }
+  function syncStores(first?: Visible) {
+    cancel();
+    setStoreResults({});
+    setFound([]);
+    const visibleInstamart = firstRun && !connected.includes("instamart");
+    const providers = PROVIDERS.filter(
+      (provider) =>
+        provider !== first?.provider &&
+        !(visibleInstamart && provider === "instamart"),
+    );
+    if (first?.provider === "instamart" && visibleInstamart)
+      setPage(setupPage(first.provider, "address"));
+    else if (first) providers.unshift(first.provider);
+    setQueue(providers);
+  }
+  function selectArea(next: Area) {
+    setManual(false);
+    setPicker(false);
+    setPendingQuery(undefined);
+    if (cart.length && cartPin !== next.pin) {
+      cancel();
+      setSwitchTo(next);
+      return;
+    }
+    if (next.locality || next.pin !== area?.pin) changeArea(next);
+    if (next.locality && !sameDeliveryArea(area, next)) {
+      syncStores(pendingStore);
+      setPendingStore(undefined);
+      return;
+    }
+    if (pendingStore) {
+      setPage(pendingStore);
+      setPendingStore(undefined);
+      return;
+    }
+    if (pendingQuery) submit(pendingQuery, next);
+  }
+  function removeStore(provider: Provider) {
+    if (!connected.includes(provider)) return;
+    disconnect(provider);
+    setSynced((previous) => previous.filter((store) => store !== provider));
+    setFound([]);
+    setStoreResults({});
+    setBasketOffers((previous) =>
+      previous.filter((offer) => offer.provider !== provider),
+    );
+  }
+  function addItem(item: ReviewItem, quantity: number, pinned = false) {
+    setBasketOffers((previous) => {
+      const offers = new Map<string, ReviewItem>();
+      for (const offer of [...previous, ...found]) {
+        if (
+          offer.label === item.label ||
+          cart.some((entry) => entry.label === offer.label)
+        )
+          offers.set(`${offer.provider}:${offer.productId}`, offer);
+      }
+      return [...offers.values()];
+    });
+    recentItems.remember({
+      provider: item.provider,
+      label: item.label,
+      pack: item.pack,
+      ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+    });
+    const key = `${item.provider}:${item.productId}`;
+    const count = (cart: readonly { key: string; quantity: number }[]) =>
+      cart.find((entry) => entry.key === key)?.quantity ?? 0;
+    const saved = updateCart((current) => {
+      const next = addSelection(current, item, quantity);
+      return pinned && count(next) > count(current)
+        ? setPinned(next, key, true)
+        : next;
+    });
+    AccessibilityInfo.announceForAccessibility(
+      `Added ${quantity} ${item.label} to your cart`,
+    );
+    return saved;
+  }
+  const [testAdd, setTestAdd] = useState<TestAdd>();
+  const adding = useRef(false);
+  const lastSearch = useRef<ReviewItem[]>([]);
+  const onTestLink = useEffectEvent((raw: string, session: string) => {
+    if (typeof __DEV__ === "undefined" || !__DEV__) return;
+    const { drive } = require("./dev-e2e") as typeof import("./dev-e2e");
+    drive(raw, session, {
+      busy:
+        !!run.current ||
+        !!request.current ||
+        cartOpen ||
+        adding.current ||
+        !!orders ||
+        picker ||
+        storesOpen ||
+        !!switchTo ||
+        (!!page && page.mode !== "checkout"),
+      count: cartCount,
+      pin(value) {
+        const next = pinArea(value);
+        if (typeof next === "string" || (cart.length && cartPin !== next.pin))
+          return false;
+        selectArea(next);
+        return true;
+      },
+      confirmed: (provider) =>
+        cart.reduce(
+          (total, item) =>
+            total + (item.provider === provider ? item.added : 0),
+          0,
+        ),
+      reset() {
+        setBasketOffers([]);
+        setHandoff(undefined);
+        setTestAdd(undefined);
+        return updateCart(() => []);
+      },
+      query,
+      offers: lastSearch.current.filter((item) => found.includes(item)),
+      connected,
+      label: connectionLabel,
+      search(provider, q, verify, done) {
+        setPage(undefined);
+        setQuery(q);
+        setDraft(q);
+        setBrowsing(false);
+        lastSearch.current = [];
+        searchStores(
+          q,
+          area?.pin ?? cartPin,
+          [provider],
+          (result) => {
+            if (!verify && result.status === "found")
+              lastSearch.current = result.items;
+            done(result);
+          },
+          verify,
+        );
+      },
+      add(item, reply) {
+        const error = addError(cart, item, area?.pin ?? cartPin, new Date());
+        if (error) return reply(error, "blocked");
+        const key = `${item.provider}:${item.productId}`;
+        if (cart.some((entry) => entry.key === key))
+          return reply("Item already in cart.", "blocked");
+        adding.current = true;
+        setPage(undefined);
+        void addItem(item, 1).then((saved) => {
+          if (!saved) {
+            adding.current = false;
+            return reply("Couldn’t save cart.", "blocked");
+          }
+          setTestAdd({
+            provider: item.provider,
+            key,
+            reply(result, status, reason) {
+              adding.current = false;
+              setTestAdd(undefined);
+              setCartOpen(false);
+              reply(result, status, reason);
+            },
+          });
+          setCartOpen(true);
+        });
+      },
+      cart(provider) {
+        const next = checkoutPage(provider);
+        setPage(next);
+        return next.uri;
+      },
+    });
+  });
+  useEffect(() => {
+    if (typeof __DEV__ === "undefined" || !__DEV__ || !ready) return;
+    if (!devSession.current) {
+      devSession.current = randomUUID();
+      console.log(`[thriftto-e2e] session: ${devSession.current}`);
+    }
+    const session = devSession.current;
+    let active = true;
+    const sub = Linking.addEventListener("url", ({ url }) => {
+      active = false;
+      onTestLink(url, session);
+    });
+    void Linking.getInitialURL()
+      .then((url) => {
+        if (active && url) onTestLink(url, session);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [ready]);
+
+  function finishPage(pinNotShown = false) {
+    if (page?.mode === "connect" || page?.mode === "fix") {
+      const uri =
+        ADDRESS_PAGES[page.provider] ??
+        (area?.locality ? STORES[page.provider].start : undefined);
+      if (uri) {
+        setPage({ provider: page.provider, uri, mode: "address" });
+        return;
+      }
+    }
+    if (page && page.mode !== "buy") {
+      connect(page.provider, pinNotShown);
+      setStoreResults((all) => {
+        const { [page.provider]: _, ...rest } = all;
+        return rest;
+      });
+    }
+    setPage(undefined);
   }
 
   return (
     <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
-      <StatusBar barStyle="light-content" />
-      <ScrollView
-        ref={scroll}
-        keyboardDismissMode="on-drag"
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-        contentContainerStyle={s.content}
-      >
+      <StatusBar
+        barStyle={scheme === "light" ? "dark-content" : "light-content"}
+      />
+      <View style={s.top}>
         <View style={s.header}>
-          <View accessible accessibilityLabel="thriftto" style={s.brand}>
-            <Mark />
-            <Text style={s.wordmark}>thriftto</Text>
-          </View>
           <Button
-            accessibilityLabel={`${area.city}, PIN ${area.pin}. Change area`}
+            disabled={!ready}
+            accessibilityLabel={
+              area ? `Delivery PIN ${area.pin}. Change PIN` : "Set delivery PIN"
+            }
+            accessibilityValue={area?.locality ? { text: area.locality } : {}}
             onPress={() => {
               Keyboard.dismiss();
               setPicker(true);
             }}
             style={s.picker}
           >
-            <Icon name="pin" color={c.mint} size={18} />
-            <View style={s.shrink}>
-              <Text style={s.city}>{area.city}</Text>
-              <Text style={s.pin}>{area.pin}</Text>
+            <Text style={s.city}>Deliver to</Text>
+            <View style={s.pinRow}>
+              <Text numberOfLines={1} style={s.pin}>
+                {area?.label || area?.locality || area?.pin || "Set PIN"}
+              </Text>
+              <Icon name="down" size={16} />
             </View>
-            <Icon name="down" size={16} />
+          </Button>
+          <Button
+            accessibilityLabel={`Connect your stores. ${connected.length} of ${openStoreCount(states)} connected`}
+            onPress={() => {
+              Keyboard.dismiss();
+              setStoresOpen(true);
+            }}
+            style={s.round}
+          >
+            <Icon name="store" size={20} />
           </Button>
         </View>
         <SearchBar
+          input={input}
+          reduced={reduced}
           value={draft}
           browse={() => setBrowsing(true)}
-          change={setDraft}
+          change={(text) => {
+            cancel();
+            setDraft(text);
+          }}
           submit={() => submit(draft)}
         />
-        <Text style={s.demo}>Demo data · {area.city} · Not live</Text>
-        {!browsing && draft === query && typeof result !== "string" && group ? (
-          <>
-            {result.truncated && (
-              <Text style={s.secondary}>
-                First {result.groups.length} matches. Refine your search for
-                more.
-              </Text>
-            )}
-            <Product
-              favorites={favorites}
-              group={group}
-              groups={result.groups}
-              choose={setSku}
-              reduced={reduced}
-            />
-            <Offers
-              key={`${area.pin}:${group.sku}`}
-              group={group}
-              reduced={reduced}
-            />
-          </>
-        ) : (
-          <>
-            {!browsing && draft === query && typeof result === "string" && (
-              <Text accessibilityRole="alert" style={s.notice}>
-                {result}
-              </Text>
-            )}
-            <Discovery
-              saved={favorites.saved}
-              choose={(name) => submit(name)}
-            />
-          </>
+        {live && (
+          <Text style={s.secondary}>
+            Search sends your PIN and grocery query to the thriftto API and
+            searches connected stores. Don’t enter personal details.
+          </Text>
         )}
-        <SafeAreaView edges={["bottom"]} />
-      </ScrollView>
-      {picker && (
+      </View>
+      <FlatList
+        key={columns}
+        data={sorted}
+        numColumns={columns}
+        columnWrapperStyle={s.gridRow}
+        keyExtractor={(product) => product.key}
+        initialNumToRender={9}
+        maxToRenderPerBatch={9}
+        windowSize={5}
+        renderItem={({ item: product }) => (
+          <ProductTile
+            product={product}
+            cart={cart}
+            now={now}
+            width={tileWidth}
+            open={() => {
+              Keyboard.dismiss();
+              setAddFor(product);
+            }}
+            details={() => setDetails(product)}
+            refresh={() => submit(query)}
+            step={(line, quantity) =>
+              void updateCart((current) =>
+                setQuantity(current, line.key, quantity),
+              )
+            }
+          />
+        )}
+        ref={scroll}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        contentContainerStyle={s.content}
+        ListHeaderComponent={
+          <>
+            {browsing && (
+              <Suggestions items={hints} choose={(text) => submit(text)} />
+            )}
+            {debug && (
+              <Button
+                accessibilityLabel="Manual capture (debug)"
+                onPress={() => setShop(true)}
+                style={s.ghost}
+              >
+                <Text style={s.action}>Manual capture (debug)</Text>
+              </Button>
+            )}
+            {showing && searched && (
+              <Results
+                unshown={unshown}
+                states={states}
+                reduced={reduced}
+                connected={connected}
+                results={storeResults}
+                hasProducts={products.length > 0}
+                fix={(provider, uri, mode) => {
+                  cancel();
+                  const next =
+                    mode === "address"
+                      ? setupPage(provider, "address")
+                      : { provider, uri, mode };
+                  if (!area?.locality && !cartPin) {
+                    setPendingStore(next);
+                    setPicker(true);
+                  } else setPage(next);
+                }}
+              />
+            )}
+            {showing && searched && products.length > 0 && (
+              <FilterBar
+                sort={sort}
+                setSort={setSort}
+                brand={brand}
+                openBrands={
+                  brandList.length > 1 ? () => setBrandsOpen(true) : undefined
+                }
+              />
+            )}
+            {showing && loading && !products.length && (
+              <GridSkeleton width={tileWidth} count={columns * 2} />
+            )}
+            {showing && searched && matches.canAsk && (
+              <>
+                <Button
+                  accessibilityLabel="Ask thriftto to check possible matches"
+                  disabled={matches.busy}
+                  onPress={matches.start}
+                  style={s.ghost}
+                >
+                  <Text style={s.action}>
+                    {matches.busy
+                      ? "Checking matches…"
+                      : "Ask thriftto to check possible matches"}
+                  </Text>
+                </Button>
+                {matches.value && (
+                  <Text style={s.city}>
+                    Only matches you confirm are combined.
+                  </Text>
+                )}
+              </>
+            )}
+          </>
+        }
+        ListFooterComponent={
+          <>
+            {showing && data && group ? (
+              <>
+                <Text accessibilityRole="header" style={[s.city, s.section]}>
+                  Prices from thriftto
+                </Text>
+                {data.truncated && (
+                  <Text style={s.secondary}>
+                    First {data.groups.length} matches. Refine your search for
+                    more.
+                  </Text>
+                )}
+                <Product
+                  favorites={favorites}
+                  group={group}
+                  groups={data.groups}
+                  choose={setSku}
+                  reduced={reduced}
+                />
+                <Offers
+                  refresh={() => submit(query)}
+                  key={`${area?.pin}:${group.sku}`}
+                  group={group}
+                  reduced={reduced}
+                />
+              </>
+            ) : (
+              <>
+                {showing && typeof result === "string" && (
+                  <Text accessibilityRole="alert" style={s.notice}>
+                    {result}
+                  </Text>
+                )}
+                {!searched && !(browsing && hints.length) && (
+                  <Home
+                    width={Math.min(width, 680) - 2 * space.m}
+                    states={states}
+                    connected={connected}
+                    recent={recentItems.items}
+                    search={(name) => submit(name)}
+                    focus={() => input.current?.focus()}
+                    manage={() => {
+                      Keyboard.dismiss();
+                      setStoresOpen(true);
+                    }}
+                  />
+                )}
+              </>
+            )}
+            <Assistant
+              pin={ready ? area?.pin : undefined}
+              ask={ask}
+              cart={cart}
+              connected={connected}
+              reduced={reduced}
+              searching={jobs.length > 0}
+              add={(lines) => {
+                const next = selection(lines, cart, area?.pin, new Date());
+                if (!next) {
+                  Alert.alert(
+                    "Couldn’t add list",
+                    "Check your delivery PIN, quantities and price freshness.",
+                  );
+                  return false;
+                }
+                setBasketOffers((previous) => [
+                  ...previous,
+                  ...lines.flatMap((line) => line.items ?? []),
+                ]);
+                updateCart(() => next);
+                setCartOpen(true);
+                return true;
+              }}
+            />
+            {showing && data && (
+              <View style={s.coverage}>
+                <Text accessibilityRole="header" style={s.city}>
+                  Stores in thriftto
+                </Text>
+                {data.coverage.map((entry) => {
+                  const { provider } = entry;
+                  const summary = storeCoverage(
+                    storeResults[provider],
+                    entry,
+                    data.groups,
+                    now,
+                  );
+                  return (
+                    <View
+                      key={provider}
+                      accessible
+                      accessibilityLabel={`${stores[provider]}: ${summary}`}
+                      style={s.status}
+                    >
+                      <Text style={s.city}>{stores[provider]}</Text>
+                      <Text style={s.secondary}>{summary}</Text>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+            {!cart.length && <SafeAreaView edges={["bottom"]} />}
+          </>
+        }
+      />
+      {cart.length > 0 && (
+        <SafeAreaView edges={["bottom"]} style={s.cartBar}>
+          <Button
+            accessibilityLabel={`View cart, ${cartCount} items`}
+            onPress={() => {
+              Keyboard.dismiss();
+              cancel();
+              setCartOpen(true);
+            }}
+            style={s.cart}
+          >
+            <Icon name="bag" color={c.onGreen} />
+            <Text style={s.cartText}>
+              View cart · {cartCount} {cartCount === 1 ? "item" : "items"}
+            </Text>
+            <Icon name="arrow" color={c.onGreen} />
+          </Button>
+        </SafeAreaView>
+      )}
+      <HiddenPages jobs={jobs} report={run.current?.event} />
+      {addFor && (
+        <AddSheet
+          product={addFor}
+          cart={cart}
+          connected={connected}
+          now={now}
+          reduced={reduced}
+          close={() => setAddFor(undefined)}
+          add={(item, quantity, pinned) => {
+            const error = addError(cart, item, area?.pin, new Date());
+            if (error) return Alert.alert("Couldn’t add item", error);
+            void addItem(item, quantity, pinned);
+          }}
+        />
+      )}
+      {brandsOpen && (
+        <BrandSheet
+          brands={brandList}
+          brand={brand}
+          choose={setBrand}
+          close={() => setBrandsOpen(false)}
+          reduced={reduced}
+        />
+      )}
+      {details && (
+        <ProductSheet
+          product={details}
+          initial={0}
+          now={now}
+          cart={cart}
+          reduced={reduced}
+          refresh={() => submit(query)}
+          close={() => setDetails(undefined)}
+          buy={(item) =>
+            setPage({
+              provider: item.provider,
+              uri: item.productUrl,
+              mode: "buy",
+            })
+          }
+          add={(item, quantity) => {
+            const error = addError(cart, item, area?.pin, new Date());
+            if (error) return Alert.alert("Couldn’t add item", error);
+            void addItem(item, quantity, true);
+          }}
+        />
+      )}
+      {area?.locality &&
+        activeSync.map((provider) => {
+          const runId = syncRun.current;
+          const retry = retried.includes(provider);
+          const complete = (again = false) => {
+            if (syncRun.current !== runId) return;
+            if (again) setRetried((current) => [...current, provider]);
+            setQueue((current) => {
+              const rest = current.filter((store) => store !== provider);
+              return again ? [...rest, provider] : rest;
+            });
+          };
+          return (
+            <StorePage
+              key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}`}
+              background
+              displayArea={area}
+              page={setupPage(provider, "address")}
+              pin={area.pin}
+              locality={area.locality}
+              reduced
+              reconcile={undefined}
+              close={() => complete()}
+              done={(missing) => {
+                if (syncRun.current !== runId) return;
+                connect(provider, missing);
+                complete();
+              }}
+              unverified={(state, outcome) => {
+                if (syncRun.current !== runId) return;
+                if (
+                  !retry &&
+                  (outcome?.status === "timed_out" ||
+                    outcome?.status === "no_results" ||
+                    (outcome?.status === "attention" &&
+                      outcome.reason === "error"))
+                )
+                  return complete(true);
+                record(provider, state);
+                complete();
+              }}
+            />
+          );
+        })}
+      {storesOpen && !page && !picker && !switchTo && !cartOpen && (
+        <ConnectStores
+          pending={queue}
+          syncAll={() => syncStores()}
+          unshown={unshown}
+          synced={synced}
+          area={area}
+          editLocation={() => setPicker(true)}
+          after={lastStore}
+          states={states}
+          connected={connected}
+          results={storeResults}
+          open={(next) => {
+            cancel();
+            if (!area?.locality && !cartPin) {
+              setPendingStore(next);
+              setPicker(true);
+              return;
+            }
+            setLastStore(next.provider);
+            setPage(next);
+          }}
+          disconnect={(provider) => {
+            cancel();
+            removeStore(provider);
+          }}
+          debug={debug}
+          setDebug={setDebug}
+          close={() => {
+            setLastStore(undefined);
+            setStoresOpen(false);
+          }}
+          reduced={reduced}
+        />
+      )}
+      {cartOpen && (
+        <CartSheet
+          testAdd={testAdd}
+          ask={ask}
+          handoff={handoff}
+          choosePin={() => {
+            setCartOpen(false);
+            setOrders(undefined);
+            setPicker(true);
+          }}
+          setOffers={setBasketOffers}
+          offers={basketOffers}
+          orders={orders}
+          setOrders={setOrders}
+          cart={cart}
+          update={updateCart}
+          connected={connected}
+          open={(next) => {
+            setCartOpen(false);
+            setPage(next);
+          }}
+          close={() => {
+            testAdd?.reply("Quantity not confirmed.", "cancelled");
+            setCartOpen(false);
+            setHandoff(undefined);
+            setOrders(undefined);
+          }}
+          reduced={reduced}
+        />
+      )}
+      {page && (
+        <StorePage
+          displayArea={area}
+          synced={() =>
+            setSynced((previous) =>
+              previous.includes(page.provider)
+                ? previous
+                : [...previous, page.provider],
+            )
+          }
+          pin={area?.pin}
+          locality={area?.locality}
+          reconcile={
+            page.mode === "checkout" &&
+            cart.some(
+              (entry) => entry.provider === page.provider && needsReview(entry),
+            )
+              ? () => {
+                  const resolve = (decision: "empty" | "finished") => {
+                    updateCart((current) =>
+                      reconcileStore(current, page.provider, decision),
+                    );
+                    if (orders && decision === "finished")
+                      setOrders(nextOrder(orders, cart));
+                    setPage(undefined);
+                    setCartOpen(true);
+                  };
+                  Alert.alert(
+                    `Checked ${STORES[page.provider].name}?`,
+                    "Only clear the lock if you verified that the store cart is empty or you finished the order. This does not change the store cart.",
+                    [
+                      { text: "Keep locked", style: "cancel" },
+                      {
+                        text: "Store cart is empty",
+                        onPress: () => resolve("empty"),
+                      },
+                      {
+                        text: "Order completed",
+                        onPress: () => resolve("finished"),
+                      },
+                    ],
+                  );
+                }
+              : undefined
+          }
+          key={`${page.provider}:${page.mode}:${page.uri}`}
+          page={page}
+          done={finishPage}
+          unverified={(state, outcome) => {
+            if (state === "address" || state === "login")
+              setSynced((previous) =>
+                previous.filter((store) => store !== page.provider),
+              );
+            record(page.provider, state);
+            setStoreResults((all) =>
+              Object.keys(all).length
+                ? { ...all, [page.provider]: outcome }
+                : all,
+            );
+            setFound((items) =>
+              items.filter((item) => item.provider !== page.provider),
+            );
+            setBasketOffers((items) =>
+              items.filter((item) => item.provider !== page.provider),
+            );
+          }}
+          close={() => {
+            setPage(undefined);
+            if (page.mode === "checkout") {
+              setHandoff(page.provider);
+              setCartOpen(true);
+            }
+          }}
+          reduced={reduced}
+        />
+      )}
+      {shop && (
+        <Shop
+          initialPin={area?.pin ?? ""}
+          reduced={reduced}
+          close={() => setShop(false)}
+        />
+      )}
+      {switchTo && (
+        <SwitchPin
+          pin={switchTo.pin}
+          cart={cart}
+          connected={connected}
+          close={() => {
+            setPendingStore(undefined);
+            setSwitchTo(undefined);
+          }}
+          reduced={reduced}
+          complete={(updated, offers) => {
+            changeArea(switchTo);
+            if (switchTo.locality) syncStores(pendingStore);
+            setPendingStore(undefined);
+            updateCart(() => updated);
+            setBasketOffers(offers);
+            setSwitchTo(undefined);
+            setCartOpen(!switchTo.locality);
+          }}
+        />
+      )}
+      {picker && !manual && (
+        <MapPicker
+          area={area}
+          reduced={reduced}
+          select={selectArea}
+          manual={() => setManual(true)}
+          close={() => {
+            setPendingQuery(undefined);
+            setPendingStore(undefined);
+            setPicker(false);
+          }}
+        />
+      )}
+      {picker && manual && (
         <Locations
           area={area}
-          close={() => setPicker(false)}
-          reduced={reduced}
-          select={(next) => {
-            setPicker(false);
-            submit(draft, next);
+          forget={() => {
+            Alert.alert(
+              "Forget saved location?",
+              "This removes your delivery details and disconnects stores in thriftto. Store accounts and the PIN on existing cart items are unchanged.",
+              [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Forget",
+                  style: "destructive",
+                  onPress: () => {
+                    void savePin(undefined).then((removed) => {
+                      if (!removed)
+                        return Alert.alert(
+                          "Couldn’t delete saved location",
+                          "Try again after unlocking your device.",
+                        );
+                      resetArea();
+                      setPendingQuery(undefined);
+                      setPendingStore(undefined);
+                      setManual(false);
+                      setPicker(false);
+                      setArea(cartPin ? { pin: cartPin } : undefined);
+                    });
+                  },
+                },
+              ],
+            );
           }}
+          close={() => {
+            setManual(false);
+            setPendingQuery(undefined);
+            setPendingStore(undefined);
+            setPicker(false);
+          }}
+          reduced={reduced}
+          select={selectArea}
         />
       )}
     </SafeAreaView>
@@ -455,87 +1539,140 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  gridRow: { gap: space.m, marginBottom: space.xl },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   shrink: { flexShrink: 1 },
   content: {
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 20,
+    paddingHorizontal: space.m,
+    paddingTop: space.s,
+    paddingBottom: space.xl,
     width: "100%",
     maxWidth: 680,
     alignSelf: "center",
+  },
+  top: {
+    paddingHorizontal: space.m,
+    paddingTop: space.xs,
+    paddingBottom: space.m,
+    gap: space.m,
+    width: "100%",
+    maxWidth: 680,
+    alignSelf: "center",
+    backgroundColor: c.ink,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.border,
   },
   header: {
     flexDirection: "row",
     alignItems: "center",
-    flexWrap: "wrap",
     justifyContent: "space-between",
-    gap: 8,
-    marginBottom: 18,
+    gap: space.s,
   },
-  brand: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
-  wordmark: {
-    color: c.ivory,
-    fontSize: 24,
-    fontWeight: "800",
-    letterSpacing: -1.3,
+  picker: {
     flexShrink: 1,
+    minWidth: 0,
+    alignItems: "flex-start",
+    flexDirection: "column",
+    gap: 0,
   },
-  picker: { gap: 7, flexShrink: 1 },
-  city: { color: c.ivory, fontWeight: "600", fontSize: 15 },
-  pin: { color: c.muted, fontSize: 13, letterSpacing: 1 },
+  pinRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
+  round: {
+    width: 44,
+    height: 44,
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 22,
+    backgroundColor: c.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+  },
+  city: { ...type.caption, color: c.muted },
+  pin: { ...type.title, color: c.ivory, ...numerals },
   search: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 6,
-    paddingLeft: 17,
-    borderRadius: 32,
+    gap: space.s,
+    minHeight: 44,
+    paddingLeft: space.m,
+    paddingRight: space.xs,
+    borderRadius: radius.m,
     borderWidth: 1,
-    borderColor: "#4B5B54",
+    borderColor: c.border,
+    backgroundColor: c.surface,
   },
-  fallback: { backgroundColor: "#212B28", borderTopColor: "#66766F" },
-  glass: { borderRadius: 32 },
-  focus: { borderColor: c.mint, borderTopColor: c.mint },
+  focus: { borderColor: c.outline },
   input: {
     flex: 1,
     minWidth: 0,
-    minHeight: 44,
+    minHeight: 40,
+    fontSize: type.body.fontSize,
     color: c.ivory,
-    fontSize: 19,
-    fontWeight: "500",
-    paddingHorizontal: 10,
+    textAlignVertical: "center",
+    paddingVertical: 0,
   },
-  submit: { borderRadius: 22, backgroundColor: c.mint },
-  demo: { fontSize: 13, marginTop: 10, color: c.muted, alignSelf: "center" },
-  notice: { color: c.ivory, fontSize: 18, fontWeight: "500", paddingTop: 26 },
-  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "#0009" },
-  sheet: {
-    backgroundColor: c.surface,
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
-    padding: 24,
-    width: "100%",
+  clear: { minWidth: 32, minHeight: 32, borderRadius: 16 },
+  submit: {
+    minWidth: 32,
+    minHeight: 32,
+    borderRadius: 16,
+    backgroundColor: c.ivory,
+  },
+  label: { fontSize: 13, marginTop: 10, color: c.muted, alignSelf: "center" },
+  ghost: { alignSelf: "center", marginTop: 4 },
+  cartBar: {
+    paddingHorizontal: space.l,
+    paddingVertical: space.s,
     maxWidth: 680,
+    width: "100%",
     alignSelf: "center",
-    maxHeight: "100%",
   },
-  heading: { fontSize: 23, color: c.ivory, fontWeight: "700", flex: 1 },
-  locate: { gap: 8, marginVertical: 8 },
+  cart: {
+    gap: space.m,
+    minHeight: 52,
+    borderRadius: radius.m,
+    backgroundColor: c.green,
+  },
+  notice: {
+    color: c.warning,
+    fontSize: 16,
+    fontWeight: "600",
+    padding: 16,
+    marginTop: 16,
+    backgroundColor: c.surface,
+    borderRadius: design.action,
+  },
+  locate: {
+    gap: 8,
+    marginVertical: 8,
+    backgroundColor: c.ink,
+    paddingHorizontal: 12,
+    minHeight: 52,
+  },
   action: { color: c.mint, fontWeight: "600", fontSize: 16, flexShrink: 1 },
   usePin: {
     backgroundColor: c.mint,
-    borderRadius: 22,
+    borderRadius: design.action,
     paddingHorizontal: 14,
-    maxWidth: "50%",
+    minHeight: 52,
   },
-  pinLabel: { color: c.ink, fontWeight: "700", flexShrink: 1 },
-  feedback: { color: c.ivory, marginTop: 10 },
-  location: {
-    gap: 14,
-    paddingVertical: 16,
+  pinLabel: { ...design.buttonText, color: c.ink },
+  cartText: { ...type.title, color: c.onGreen, ...numerals },
+  coverage: { marginTop: 24, gap: 4 },
+  section: { marginTop: 24 },
+  status: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingVertical: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
   },
-  secondary: { color: c.muted, fontSize: 14, marginTop: 4 },
+  feedback: { color: c.ivory, marginTop: 10 },
+  secondary: {
+    color: c.muted,
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 4,
+    flexShrink: 1,
+  },
 });

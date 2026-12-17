@@ -1,29 +1,276 @@
+import {
+  GlassView,
+  isGlassEffectAPIAvailable,
+  isLiquidGlassAvailable,
+} from "expo-glass-effect";
 import * as Haptics from "expo-haptics";
+import * as SystemUI from "expo-system-ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  Alert,
   Animated,
+  Appearance,
+  AppState,
+  Easing,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
   Platform,
+  PlatformColor,
   Pressable,
   type PressableProps,
+  ScrollView,
   type StyleProp,
   StyleSheet,
+  Text,
+  View,
   type ViewStyle,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
+import type { Provider } from "./products";
+import { radius, space, themes, type } from "./tokens";
 
-export const palette = {
-  ink: "#101413",
-  surface: "#1A211F",
-  border: "#303B36",
-  muted: "#B5C1BA",
-  mint: "#B7F2D1",
-  ivory: "#F5F5ED",
+const ios = Platform.OS === "ios";
+const android = Platform.OS === "android";
+export const design = {
+  target: ios ? 44 : 48,
+  card: ios ? 22 : 28,
+  action: ios ? 99 : 16,
+  field: ios ? 36 : 24,
+  chip: ios ? 24 : 14,
+  comparison: ios ? 26 : 32,
+  offer: ios ? 16 : 22,
+  title: ios ? 22 : 24,
+  body: ios ? 17 : 16,
+  buttonText: {
+    fontSize: ios ? 17 : 16,
+    fontWeight: "700",
+    flexShrink: 1,
+    textAlign: "center",
+    paddingVertical: 8,
+  } as const,
+  duration: ios ? 200 : 260,
+  easing: ios ? Easing.out(Easing.cubic) : Easing.bezier(0.2, 0, 0, 1),
+  shadow: ios ? "0px 5px 14px #0000003D" : "0px 2px 6px #00000024",
+  keyboard: ios ? ("padding" as const) : undefined,
+  ios,
 };
 
-export const serif = Platform.OS === "ios" ? "Georgia" : "serif";
+// shortcut: resolved once at launch from the system setting; a theme change mid-session applies on the next launch.
+export const scheme =
+  Appearance.getColorScheme() === "light" ? "light" : "dark";
+export const palette = {
+  ...themes[scheme],
+  focus:
+    android && Number(Platform.Version) >= 31
+      ? PlatformColor("@android:color/system_accent1_200")
+      : themes[scheme].mint,
+};
+
+if (android)
+  void SystemUI.setBackgroundColorAsync(palette.ink).catch(() => undefined);
+
+export const serif = ios ? "Georgia" : "serif";
+
+export function confirmExternal(url: string) {
+  const target = URL.parse(url);
+  if (
+    !target ||
+    !["https:", "http:", "tel:", "mailto:"].includes(target.protocol)
+  )
+    return;
+  Alert.alert(
+    "Leave thriftto?",
+    `Open ${target.hostname || target.protocol} in another app?`,
+    [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Open",
+        onPress: () =>
+          void Linking.openURL(url).catch(() =>
+            Alert.alert("Couldn’t open the link."),
+          ),
+      },
+    ],
+  );
+}
+
+export function Material({ radius }: { radius: number }) {
+  const [opaque, setOpaque] = useState(true);
+  useEffect(() => {
+    if (!ios || !isGlassEffectAPIAvailable() || !isLiquidGlassAvailable())
+      return;
+    void AccessibilityInfo.isReduceTransparencyEnabled().then(setOpaque);
+    const subscription = AccessibilityInfo.addEventListener(
+      "reduceTransparencyChanged",
+      setOpaque,
+    );
+    return () => subscription.remove();
+  }, []);
+  const style = [
+    StyleSheet.absoluteFill,
+    { borderRadius: radius, boxShadow: design.shadow },
+  ];
+  return opaque ? (
+    <View pointerEvents="none" style={[style, styles.fallback]} />
+  ) : (
+    <GlassView colorScheme={scheme} style={style} pointerEvents="none" />
+  );
+}
+
+export function Bar({ children }: { children: ReactNode }) {
+  return (
+    <View style={styles.bar}>
+      <Material radius={design.card} />
+      {children}
+    </View>
+  );
+}
+
+export function Sheet({
+  children,
+  title,
+  closeLabel,
+  close,
+  reduced,
+  background,
+  footer,
+}: {
+  children: ReactNode;
+  title: string;
+  closeLabel: string;
+  close: () => void;
+  reduced: boolean;
+  background?: ReactNode;
+  footer?: ReactNode;
+}) {
+  return (
+    <Modal
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType={reduced ? "none" : "fade"}
+      onRequestClose={close}
+    >
+      <KeyboardAvoidingView style={styles.scrim} behavior={design.keyboard}>
+        <Pressable
+          accessible={false}
+          style={StyleSheet.absoluteFill}
+          onPress={close}
+        />
+        <SafeAreaView pointerEvents="box-none" style={styles.inset}>
+          <View
+            style={styles.sheet}
+            accessibilityViewIsModal
+            onAccessibilityEscape={close}
+          >
+            <Material radius={design.card} />
+            <View style={styles.heading}>
+              <Text accessibilityRole="header" style={styles.title}>
+                {title}
+              </Text>
+              <Button
+                accessibilityLabel={closeLabel}
+                onPress={close}
+                style={styles.close}
+              >
+                <Icon name="close" size={18} />
+              </Button>
+            </View>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              contentContainerStyle={styles.content}
+            >
+              {children}
+            </ScrollView>
+            {footer}
+          </View>
+        </SafeAreaView>
+        {background}
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+export function Skeleton() {
+  return (
+    <View aria-hidden style={styles.skeleton}>
+      <View style={styles.bone} />
+      <View style={[styles.bone, { width: "60%" }]} />
+    </View>
+  );
+}
+
+/** Wordmark initial, brand background, brand ink: one squircle per store, never a redrawn logo. */
+const marks: Record<Provider, [string, string, string]> = {
+  blinkit: ["b", "#F8CB46", "#1C1C1C"],
+  zepto: ["z", "#4B1A8C", "#FFFFFF"],
+  instamart: ["i", "#FC8019", "#FFFFFF"],
+  bigbasket: ["bb", "#84C225", "#FFFFFF"],
+  "amazon-now": ["a", "#232F3E", "#FF9900"],
+  "flipkart-minutes": ["f", "#2874F0", "#FFE11B"],
+  jiomart: ["j", "#0078AD", "#FFFFFF"],
+};
+
+export function StoreMark({
+  provider,
+  small = false,
+  size,
+}: {
+  provider: Provider;
+  small?: boolean;
+  size?: number;
+}) {
+  const [mark, backgroundColor, color] = marks[provider];
+  return (
+    <View
+      aria-hidden
+      style={[
+        styles.monogram,
+        small && styles.small,
+        size !== undefined && {
+          width: size,
+          height: size,
+          borderRadius: Math.round(size * 0.28),
+        },
+        { backgroundColor },
+      ]}
+    >
+      <Text
+        allowFontScaling={false}
+        style={[
+          styles.mark,
+          { color },
+          mark.length > 1 && { fontSize: 19 },
+          small && { fontSize: mark.length > 1 ? 13 : 16 },
+          size !== undefined && {
+            fontSize: Math.round(size * (mark.length > 1 ? 0.4 : 0.5)),
+          },
+        ]}
+      >
+        {mark}
+      </Text>
+    </View>
+  );
+}
+
+/** A brand-coloured dot for dense rows where a full mark would crowd the text. */
+export function StoreDot({ provider }: { provider: Provider }) {
+  return (
+    <View
+      aria-hidden
+      style={[styles.dot, { backgroundColor: marks[provider][1] }]}
+    />
+  );
+}
 
 const paths = {
+  plus: "M5 12h14M12 5v14",
+  minus: "M5 12h14",
+  clock: "M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
   heart:
     "M12 21S2 15 2 8.5a5.5 5.5 0 0 1 10-3.2 5.5 5.5 0 0 1 10 3.2C22 15 12 21 12 21Z",
   search: "M17 17l4 4 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0",
@@ -32,7 +279,14 @@ const paths = {
   up: "m6 15 6-6 6 6",
   close: "M6 6l12 12M6 18 18 6",
   check: "m4 12 5 5L20 6",
+  bag: "M4 8h16l1 13H3L4 8ZM8 10V7a4 4 0 0 1 8 0v3",
   pin: "M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  next: "m9 6 6 6-6 6",
+  back: "m15 18-6-6 6-6",
+  store:
+    "M3 9.5 4.5 4h15L21 9.5M3 9.5a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M5 12v8h14v-8M10 20v-5h4v5",
+  repeat:
+    "M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.3L3 16M3 21v-5h5",
 };
 
 export function Icon({
@@ -75,11 +329,15 @@ export function Button({
   style,
   onPress,
   ...props
-}: Omit<PressableProps, "style"> & { style?: StyleProp<ViewStyle> }) {
+}: Omit<PressableProps, "style"> & {
+  accessibilityLabel: string;
+  style?: StyleProp<ViewStyle>;
+}) {
   const [focused, setFocused] = useState(false);
   return (
     <Pressable
       accessibilityRole="button"
+      android_ripple={{ color: "#8BADA54D", foreground: true }}
       {...props}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -92,13 +350,29 @@ export function Button({
       style={({ pressed }) => [
         styles.button,
         style,
-        pressed && { opacity: 0.65 },
+        pressed && ios && { opacity: 0.7, transform: [{ scale: 0.98 }] },
+        props.disabled && { opacity: 0.5 },
         focused && styles.focus,
       ]}
     />
   );
 }
 
+export function useQuoteTime() {
+  const [, setTick] = useState(Date.now);
+  useEffect(() => {
+    const update = () => setTick(Date.now());
+    const timer = setInterval(update, 30_000);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") update();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, []);
+  return new Date();
+}
 export function useReducedMotion() {
   const [reduced, setReduced] = useState(true);
   useEffect(() => {
@@ -127,7 +401,8 @@ export function Reveal({
     }
     const animation = Animated.timing(progress, {
       toValue: 1,
-      duration: 180,
+      duration: design.duration,
+      easing: design.easing,
       useNativeDriver: true,
     });
     animation.start();
@@ -141,7 +416,7 @@ export function Reveal({
           {
             translateY: progress.interpolate({
               inputRange: [0, 1],
-              outputRange: [6, 0],
+              outputRange: [ios ? 6 : 14, 0],
             }),
           },
         ],
@@ -153,12 +428,72 @@ export function Reveal({
 }
 
 const styles = StyleSheet.create({
+  scrim: { flex: 1, backgroundColor: "#000000A3" },
+  inset: { flex: 1, justifyContent: "flex-end", padding: space.s },
+  sheet: {
+    alignSelf: "center",
+    maxWidth: 640,
+    width: "100%",
+    maxHeight: "95%",
+    paddingBottom: space.m,
+    borderRadius: radius.xl,
+    boxShadow: "0px 12px 28px #00000066",
+    backgroundColor: ios ? palette.glass : palette.raised,
+    elevation: 8,
+  },
+  heading: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.s,
+    paddingVertical: space.m,
+    paddingHorizontal: space.l,
+  },
+  title: { ...type.title, color: palette.ivory, flexShrink: 1 },
+  close: { backgroundColor: palette.hint, borderRadius: radius.pill },
+  content: { paddingHorizontal: space.l, paddingBottom: space.s, gap: space.s },
+  small: { width: 26, height: 26, borderRadius: 9 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  monogram: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  mark: { fontSize: 24, fontWeight: "700", letterSpacing: -1 },
+  bar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginHorizontal: 12,
+    marginVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  fallback: {
+    backgroundColor: palette.raised,
+    borderWidth: ios ? 1 : 0,
+    borderColor: palette.border,
+    borderTopColor: scheme === "light" ? palette.border : "#53665D",
+  },
+  skeleton: { gap: 6, marginTop: 8 },
+  bone: {
+    backgroundColor: palette.border,
+    height: 8,
+    borderRadius: 4,
+    width: "85%",
+  },
   button: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: design.target,
+    minHeight: design.target,
+    maxWidth: "100%",
+    borderRadius: design.action,
+    overflow: "hidden",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
   },
-  focus: { outlineWidth: 2, outlineOffset: 2, outlineColor: palette.mint },
+  focus: { outlineWidth: 2, outlineOffset: 2, outlineColor: palette.focus },
 });

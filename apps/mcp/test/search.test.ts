@@ -4,9 +4,10 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod";
+import { catalogEnv } from "../../../packages/comparison/test/fixture.ts";
 
-const demoResult = z.object({
-  mode: z.literal("demo"),
+const catalogResult = z.object({
+  mode: z.literal("catalog"),
   groups: z.array(
     z.object({
       pack: z.string(),
@@ -49,10 +50,10 @@ async function withClient(
   }
 }
 
-test("search tool returns labeled demo results over stdio", {
+test("search tool returns labeled catalog results over stdio", {
   timeout: 10_000,
-}, async () => {
-  await withClient({ THRIFTTO_DEMO: "1" }, async (client) => {
+}, async (t) => {
+  await withClient(catalogEnv(t), async (client) => {
     const { tools } = await client.listTools();
     const tool = tools.find(({ name }) => name === "search_products");
     assert.ok(tool);
@@ -63,7 +64,7 @@ test("search tool returns labeled demo results over stdio", {
       arguments: { pin: "560001", query: "milk" },
     });
     assert.notEqual(result.isError, true);
-    const { groups } = demoResult.parse(result.structuredContent);
+    const { groups } = catalogResult.parse(result.structuredContent);
     assert.equal(groups.length, 2);
     for (const [pack, provider, price] of [
       ["500 ml", "blinkit", 2900],
@@ -100,8 +101,8 @@ test("search reports unavailable data without configuration", {
   });
 });
 
-test("search rejects invalid input safely", { timeout: 10_000 }, async () => {
-  await withClient({ THRIFTTO_DEMO: "1" }, async (client) => {
+test("search rejects invalid input safely", { timeout: 10_000 }, async (t) => {
+  await withClient(catalogEnv(t), async (client) => {
     for (const args of [
       { pin: "000000", query: "milk" },
       { pin: "560001", query: " " },

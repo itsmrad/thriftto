@@ -2,15 +2,28 @@
   "expo": {
     "name": "thriftto",
     "slug": "thriftto",
+    "version": "0.1.0",
+    "scheme": "thriftto",
     "platforms": ["ios", "android"],
+    "ios": {
+      "bundleIdentifier": "com.itsmrad.thriftto",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": false }
+      }
+    },
     "android": {
+      "package": "com.itsmrad.thriftto",
+      "versionCode": 1,
+      "allowBackup": false,
       "blockedPermissions": ["android.permission.ACCESS_FINE_LOCATION"]
     },
     "plugins": [
+      "./plugins/withPilotNetwork.ts",
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Let thriftto suggest an Indian PIN for you to confirm using your device’s geocoder.",
+          "locationWhenInUsePermission": "Use your location to position the delivery map or suggest a PIN. You can also search or enter your area manually.",
           "locationAlwaysAndWhenInUsePermission": false,
           "locationAlwaysPermission": false,
           "locationFullAccuracyPermission": false,
@@ -19,7 +32,13 @@
         }
       ]
     ],
-    "userInterfaceStyle": "dark",
-    "backgroundColor": "#101413"
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#101413",
+    "extra": {
+      "eas": {
+        "projectId": "5afffb9d-02bb-477e-841e-d062212cc66d"
+      }
+    },
+    "owner": "itsmrad"
   }
 }

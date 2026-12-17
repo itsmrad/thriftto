@@ -1,0 +1,207 @@
+import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture.ts";
+import { type CartItem, paise } from "./cart.ts";
+import { packSize, quoteAge, unitPrice } from "./quotes.ts";
+import type { PackGroup } from "./search.ts";
+import { availableQuantity, type ProductPacks } from "./shopping.ts";
+
+export const SORTS = ["Relevance", "Price", "Unit price", "Quantity"] as const;
+export type Sort = (typeof SORTS)[number];
+
+const text = (s: string | undefined) =>
+  (s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/** Only an in-stock quote seen in the last 30 minutes can be the lowest price. */
+export function current(item: ReviewItem, now: Date) {
+  return (
+    item.available &&
+    !quoteAge(item.observedAt, now).stale &&
+    paise(item.priceInr) > 0
+  );
+}
+
+export function lowest(pack: PackGroup, now: Date) {
+  const offers = pack.items
+    .filter((item) => current(item, now))
+    .sort(
+      (a, b) =>
+        paise(a.priceInr) - paise(b.priceInr) ||
+        a.provider.localeCompare(b.provider),
+    );
+  const best = offers[0];
+  if (!best) return undefined;
+  const value = paise(best.priceInr);
+  const mrp = best.mrpInr ? paise(best.mrpInr) : 0;
+  return {
+    item: best,
+    pricePaise: value,
+    mrpPaise: mrp > value ? mrp : undefined,
+    unit: unitPrice(pack.pack, value),
+    others: new Set(offers.map((offer) => offer.provider)).size - 1,
+  };
+}
+
+export function sortProducts(
+  products: readonly ProductPacks[],
+  sort: Sort,
+  now: Date,
+) {
+  if (sort === "Relevance") return [...products];
+  const key = (product: ProductPacks) => {
+    const pack = product.packs[0];
+    const low = pack && lowest(pack, now);
+    if (!pack || !low) return Infinity;
+    if (sort === "Price") return low.pricePaise;
+    if (sort === "Unit price") return low.unit?.rate ?? Infinity;
+    return packSize(pack.pack)?.quantity ?? Infinity;
+  };
+  return products
+    .map((product, index) => ({ product, index, key: key(product) }))
+    .sort((a, b) => a.key - b.key || a.index - b.index)
+    .map(({ product }) => product);
+}
+
+/** Cart lines for this exact product and pack, oldest first. */
+export function cartLines(
+  cart: readonly CartItem[],
+  item: Pick<ReviewItem, "label" | "variant">,
+  pack: string,
+) {
+  return cart.filter(
+    (entry) =>
+      text(entry.label) === text(item.label) &&
+      text(entry.pack) === text(pack) &&
+      (entry.variant === undefined ||
+        text(entry.variant) === text(item.variant)),
+  );
+}
+
+export type StoreOption = {
+  provider: Provider;
+  item?: ReviewItem;
+  deltaPaise?: number;
+  reason?: string;
+};
+
+export function storeOptions(
+  pack: PackGroup,
+  connected: readonly Provider[],
+  cart: readonly CartItem[],
+  now: Date,
+): StoreOption[] {
+  const low = lowest(pack, now);
+  return connected
+    .map((provider): StoreOption => {
+      const offers = pack.items.filter((item) => item.provider === provider);
+      const item = offers
+        .filter((offer) => current(offer, now))
+        .sort((a, b) => paise(a.priceInr) - paise(b.priceInr))[0];
+      const shown = item ?? offers[0];
+      const reason = !shown
+        ? "Not found for this pack"
+        : !shown.available
+          ? "Out of stock"
+          : !item
+            ? "Price outdated"
+            : !availableQuantity(cart, item)
+              ? `Cart limit or another ${STORES[provider].name} branch`
+              : undefined;
+      return {
+        provider,
+        ...(shown ? { item: shown } : {}),
+        ...(reason ? { reason } : {}),
+        ...(!reason && item && low
+          ? { deltaPaise: paise(item.priceInr) - low.pricePaise }
+          : {}),
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(!!a.reason) - Number(!!b.reason) ||
+        (a.deltaPaise ?? 0) - (b.deltaPaise ?? 0) ||
+        connected.indexOf(a.provider) - connected.indexOf(b.provider),
+    );
+}
+
+// shortcut: brand = the label's first word (two for a few known names); upgrade when parsers capture brand.
+const TWO_WORD = [
+  "mother dairy",
+  "country delight",
+  "farm fresh",
+  "tata sampann",
+];
+export function brandOf(label: string) {
+  const words = label.trim().split(/\s+/);
+  const two = words.slice(0, 2).join(" ");
+  return TWO_WORD.includes(two.toLowerCase()) ? two : (words[0] ?? "");
+}
+
+function productBrand(product: ProductPacks) {
+  const first = product.packs[0]?.items[0];
+  return first?.brand ?? brandOf(first?.label ?? "");
+}
+
+export function brands(products: readonly ProductPacks[]) {
+  const counts = new Map<string, number>();
+  for (const product of products) {
+    const name = productBrand(product);
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ name, count }));
+}
+
+export function byBrand(products: readonly ProductPacks[], brand?: string) {
+  return brand
+    ? products.filter((product) => productBrand(product) === brand)
+    : [...products];
+}
+
+export type Suggestion = {
+  provider?: Provider;
+  text: string;
+  kind: "recent" | "product" | "grocery";
+  image?: string | number;
+};
+
+/** Up to six matches for the typed words from recent searches, local groceries and products already seen. */
+export function suggest(
+  draft: string,
+  recent: readonly string[],
+  groceries: readonly { name: string; image: number }[],
+  seen: readonly { label: string; provider: Provider; imageUrl?: string }[],
+) {
+  const typed = text(draft).split(" ").filter(Boolean);
+  const hit = (value: string) => {
+    const words = text(value).split(" ");
+    return typed.every((part) => words.some((word) => word.startsWith(part)));
+  };
+  const out: Suggestion[] = [];
+  const add = (item: Suggestion) => {
+    if (
+      out.length < 6 &&
+      !out.some((entry) => text(entry.text) === text(item.text))
+    )
+      out.push(item);
+  };
+  for (const query of recent)
+    if (!typed.length || hit(query)) add({ text: query, kind: "recent" });
+  if (!typed.length) return out;
+  for (const item of groceries)
+    if (hit(item.name))
+      add({
+        text: item.name.toLowerCase(),
+        kind: "grocery",
+        image: item.image,
+      });
+  for (const item of seen)
+    if (hit(item.label)) {
+      const image = mediaUrl(item.provider, item.imageUrl);
+      add({
+        text: item.label,
+        kind: "product",
+        ...(image ? { image, provider: item.provider } : {}),
+      });
+    }
+  return out;
+}

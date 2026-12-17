@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { demoArea, detectPin } from "../location.ts";
+import { detectPin, pinArea } from "../location.ts";
 
 const address = { isoCountryCode: "IN", postalCode: "400001" };
 const device = {
@@ -17,15 +17,11 @@ function lookup(overrides: Partial<Parameters<typeof detectPin>[0]>) {
   });
 }
 
-test("only exact demo PINs select an area", () => {
-  for (const pin of ["560001", "400001", "500001"]) {
-    const area = demoArea(pin);
-    assert.ok(typeof area !== "string" && area.pin === pin);
-  }
-  assert.equal(demoArea(" 400001 "), demoArea("400001"));
+test("any valid Indian PIN selects an area", () => {
+  for (const pin of ["560001", "400001", "110001"])
+    assert.deepEqual(pinArea(` ${pin} `), { pin });
   for (const pin of ["", "012345", "12345", "4000011", "400 001", "4abc01"])
-    assert.match(String(demoArea(pin)), /six digits/);
-  assert.match(String(demoArea("110001")), /No demo prices for 110001/);
+    assert.match(String(pinArea(pin)), /six digits/);
 });
 
 test("lookup only suggests a PIN and rejects uncertain country or postal data", async () => {

@@ -1,0 +1,531 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { parseHTML } from "linkedom";
+import { locationDebugScript, locationScript } from "../capture.bundle.ts";
+import { PROVIDERS, type Provider } from "../capture.ts";
+import { restoreArea } from "../location.ts";
+import { redact } from "../location-trace.ts";
+import { initialConnection, restoreConnections, setupPage } from "../search.ts";
+
+const headers: Record<Provider, string> = {
+  blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
+  zepto: 'class="VqOIQW_location-eta"',
+  instamart: 'data-testid="address-bar"',
+  bigbasket: 'data-testid="addressDropdown"',
+  jiomart: 'class="DeliverySection__addressCntAndDropdown"',
+  "amazon-now": 'data-testid="delivery-address"',
+  "flipkart-minutes": 'data-testid="delivery-pincode"',
+};
+const area = { locality: "Sample Area", pin: "400001" };
+
+function run(provider: Provider, mode = "match") {
+  const saved = initialConnection(provider) === "login";
+  const { document, window: dom } = parseHTML(
+    `<html><body><div ${headers[provider]}>Set location</div></body></html>`,
+  );
+  const chip = document.querySelector("div");
+  assert.ok(chip);
+  const actions: string[] = [];
+  if (mode === "jiomart-prompt") {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<aside role="dialog"><button class="AppDownloadSheet__closeBtn"></button></aside><button id="manual">Select manually</button>`,
+    );
+    document.querySelector("aside button")?.addEventListener("click", () => {
+      actions.push("dismiss");
+      document.querySelector("aside")?.remove();
+    });
+    document.querySelector("#manual")?.addEventListener("click", () => {
+      actions.push("manual");
+      document.querySelector("#manual")?.remove();
+      chip.click();
+    });
+  }
+  if (mode === "locality") chip.textContent = `Deliver to ${area.locality}`;
+  const listing = (ids: string[]) =>
+    ids.map((id) => `<a href="/sample/p/itm?pid=${id}">Sample</a>`).join("");
+  if (mode.startsWith("listing"))
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<main>${listing(["PRODUCTA", "PRODUCTB"])}</main>`,
+    );
+  if (mode === "closed")
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      "<p>Closed for the day! We’ll be back at 6 AM.</p>",
+    );
+  if (mode.startsWith("allow")) {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<section role="alertdialog" aria-modal="true">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button>Block</button><button>Allow</button></section>`,
+    );
+    const prompt = document.querySelector("section");
+    assert.ok(prompt);
+    prompt
+      .querySelector("button")
+      ?.addEventListener("click", () => assert.fail("blocked"));
+    prompt.querySelector("button:last-child")?.addEventListener("click", () => {
+      actions.push("allow");
+      prompt.innerHTML = `<p>${area.pin}</p><button>Confirm Location</button>`;
+      prompt.querySelector("button")?.addEventListener("click", () => {
+        actions.push("confirm");
+        prompt.remove();
+        chip.textContent = area.pin;
+      });
+    });
+  }
+  if (mode === "disappear") chip.textContent = "Deliver to 560001";
+  if (mode === "mobile") {
+    chip.removeAttribute("data-testid");
+    chip.removeAttribute("class");
+    chip.innerHTML =
+      provider === "zepto"
+        ? `<span>Delivery in 8 mins</span><span>${area.locality}</span>`
+        : `<span>Deliver to</span><span>${area.pin}</span>`;
+  }
+  if (mode === "glow") {
+    chip.removeAttribute("data-testid");
+    chip.id = "glow-ingress-line2";
+    chip.textContent = "560001";
+  }
+  if (mode === "hydrate") {
+    chip.removeAttribute("data-testid");
+    chip.textContent = "";
+  }
+  if (mode === "delivery-pin") {
+    chip.outerHTML = `<div><div><i class="icon-map_pin_outline"></i>Deliver to Selected Location</div><p>Another Area 560001</p></div>`;
+  }
+  if (mode === "app-banner") {
+    chip.remove();
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div role="dialog" class="chakra-modal__content"><button>Download App now</button><button>Continue with web</button></div>',
+    );
+    document
+      .querySelector("button")
+      ?.addEventListener("click", () => assert.fail("opened app"));
+    document
+      .querySelector("button:last-child")
+      ?.addEventListener("click", () => {
+        actions.push("web");
+        document.querySelector("[role=dialog]")?.remove();
+      });
+  }
+  if (mode === "deliver")
+    chip.outerHTML = `<header>Deliver to … ${area.pin}</header>`;
+  if (mode === "debug")
+    chip.insertAdjacentHTML(
+      "beforeend",
+      `<span aria-label="Location Confidential 42 ${area.pin}"></span>`,
+    );
+  if (mode === "unknown") chip.remove();
+  const row = saved
+    ? `<div data-testid="saved-address">${area.pin}</div>`
+    : mode === "basket-picker"
+      ? `<div class="chakra-modal__body"><div><div><p class="chakra-text">${area.pin}</p><p class="chakra-text">Sample City</p></div><div><p class="chakra-text">${area.pin}, Wrong Street</p><p class="chakra-text">Other City</p></div></div></div>`
+      : mode === "jiomart"
+        ? `<div class="AddressListModal__search-results">
+          <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Sample City, Sample State</span></button>
+          <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
+        </div>`
+        : `<div role="option">${area.locality}, ${area.pin}</div>`;
+  const url =
+    mode === "guest-pin"
+      ? "https://www.amazon.in/"
+      : setupPage(provider, "address").uri;
+  const location = {
+    href: url,
+    pathname: mode.startsWith("preview") ? "/hyperlocal-preview-page" : "/",
+  };
+  if (mode.startsWith("preview")) {
+    const guest = mode === "preview-guest";
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<section><input placeholder="Search by area, street name, pin code"><p>Saved addresses</p><div>${guest ? "Login to see saved addresses" : `Sample City ${area.pin}`}</div></section>`,
+    );
+    const section = document.querySelector("section");
+    if (mode === "preview-ambiguous")
+      section?.insertAdjacentHTML(
+        "beforeend",
+        `<div>Another Area ${area.pin}</div>`,
+      );
+    section?.querySelector("div")?.addEventListener("click", () => {
+      actions.push("select");
+      section.remove();
+      chip.textContent = area.pin;
+    });
+  }
+  chip.addEventListener("click", () => {
+    actions.push("open");
+    if (mode === "disappear") {
+      chip.remove();
+      return;
+    }
+    if (mode === "navigate") location.href = "https://example.org/";
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<section role="dialog">${saved ? "" : '<input placeholder="Search for area">'}<div role="listbox">${row.repeat(mode === "ambiguous" ? 2 : 1)}</div><button>Delete</button></section>`,
+    );
+    const section = document.querySelector("section");
+    assert.ok(section);
+    if (mode === "guest-pin") {
+      section.innerHTML =
+        '<div id="GLUXMobilePostalCodeLink"><a>Enter PIN</a></div><button>Sign in</button>';
+      section.querySelector("a")?.addEventListener("click", () => {
+        actions.push("postal");
+        section.innerHTML =
+          '<input id="GLUXZipUpdateInput"><div class="GLUX_Full_Width_Mobile_Zip"><input type="submit"></div>';
+        section
+          .querySelector("[type=submit]")
+          ?.addEventListener("click", () => {
+            actions.push(section.querySelector("input")?.value ?? "", "apply");
+            chip.textContent = area.pin;
+            section.remove();
+          });
+      });
+    }
+    if (mode === "basket-picker") section.className = "chakra-modal__content";
+    if (mode === "apply") {
+      section.innerHTML =
+        '<input type="tel" placeholder="Enter pincode"><button>Clear search</button><button aria-label="Pincode search">Apply</button>';
+      section.querySelector("[aria-label]")?.addEventListener("click", () => {
+        actions.push("apply");
+        chip.textContent = area.pin;
+        section.remove();
+      });
+    }
+    section
+      .querySelector("input")
+      ?.addEventListener("input", () =>
+        actions.push(section.querySelector("input")?.value ?? ""),
+      );
+    section
+      .querySelector("section > button")
+      ?.addEventListener("click", () => assert.fail("unrelated control"));
+    section
+      .querySelector(
+        "[role=option],[data-testid=saved-address],.AddressListModal__search-result-item,.chakra-modal__body > div > div",
+      )
+      ?.addEventListener("click", () => {
+        actions.push("pick");
+        if (mode === "point-map") {
+          section.innerHTML = `<div class="gm-style"></div><button type="button">Current location</button><p>${area.pin}</p><button type="button">Confirm Location</button>`;
+          section
+            .querySelector("button")
+            ?.addEventListener("click", () => actions.push("detect"));
+          section
+            .querySelector("button:last-child")
+            ?.addEventListener("click", () => {
+              actions.push("confirm");
+              section.remove();
+              chip.textContent = area.pin;
+            });
+          return;
+        }
+        if (mode === "map") {
+          section.insertAdjacentHTML(
+            "beforeend",
+            '<div class="gm-style"></div>',
+          );
+          return;
+        }
+        section.remove();
+        if (mode.startsWith("listing")) {
+          chip.textContent =
+            mode === "listing-conflict" ? "560001" : "Delivery";
+          const main = document.querySelector("main");
+          assert.ok(main);
+          main.innerHTML = listing(
+            mode === "listing-order"
+              ? ["PRODUCTB", "PRODUCTA"]
+              : ["PRODUCTA", "PRODUCTC"],
+          );
+          return;
+        }
+        chip.textContent =
+          mode === "mismatch"
+            ? `${area.locality} 560001`
+            : mode === "hydrate"
+              ? `Deliver to ${area.pin}`
+              : area.pin;
+      });
+  });
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => actions.push(text) },
+  };
+  runInNewContext(mode === "debug" ? locationDebugScript : locationScript, {
+    window,
+    top: window,
+    document,
+    location,
+    target: {
+      ...area,
+      hasPoint: mode === "point-map" || mode === "allow",
+      ...((mode === "jiomart" || mode === "locality") && {
+        locality: "Sample Area, Sample City",
+      }),
+      provider,
+      url,
+      token: "test",
+      check: mode === "unknown",
+    },
+    Event: dom.Event,
+    ...(mode === "hydrate" && {
+      MutationObserver: class {
+        callback: () => void;
+        constructor(callback: () => void) {
+          this.callback = callback;
+        }
+        observe() {
+          actions.push("hydrate");
+          chip.textContent = "Select Location";
+          this.callback();
+        }
+        disconnect() {}
+      },
+    }),
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return actions;
+}
+
+test("Minutes hours take precedence over a location picker", () => {
+  assert.deepEqual(run("flipkart-minutes", "closed"), [
+    "thriftto-location:test:closed:6 AM",
+  ]);
+});
+
+test("Minutes preview distinguishes guest login from an exact saved address", () => {
+  assert.deepEqual(run("flipkart-minutes", "preview-ambiguous"), [
+    "thriftto-location:test:manual",
+  ]);
+  assert.deepEqual(run("flipkart-minutes", "preview-guest"), [
+    "thriftto-location:test:login",
+  ]);
+  assert.deepEqual(run("flipkart-minutes", "preview-saved"), [
+    "select",
+    "thriftto-location:test:synced",
+  ]);
+});
+
+test("BigBasket only accepts the store's location prompt with a chosen point", () => {
+  assert.deepEqual(run("bigbasket", "allow"), [
+    "allow",
+    "confirm",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("bigbasket", "allow-no-point"), [
+    "thriftto-location:test:manual",
+  ]);
+});
+
+test("mobile delivery text, late location controls, PIN submit and saved-address changes", () => {
+  assert.deepEqual(run("amazon-now", "guest-pin"), [
+    "open",
+    "postal",
+    area.pin,
+    "apply",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("amazon-now", "disappear"), [
+    "open",
+    "thriftto-location:test:manual",
+  ]);
+  for (const provider of ["zepto", "flipkart-minutes"] as const)
+    assert.deepEqual(run(provider, "mobile"), [
+      "thriftto-location:test:synced",
+    ]);
+  assert.deepEqual(run("jiomart", "apply"), [
+    "open",
+    area.pin,
+    "apply",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("amazon-now", "glow"), [
+    "open",
+    "pick",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("bigbasket", "hydrate"), [
+    "hydrate",
+    "open",
+    area.locality,
+    "pick",
+    "thriftto-location:test:synced",
+  ]);
+});
+
+test("debug diagnostics preserve selectors and UI wording but not stored tokens", () => {
+  for (const text of [
+    "Enter pincode",
+    "Select location",
+    "Detect my location",
+    "Change",
+    "Apply",
+    "Deliver to",
+  ])
+    assert.equal(redact(text, area.pin, area.locality), text);
+  assert.equal(
+    redact("LocationBar__Container-sc-23", area.pin, area.locality, true),
+    "LocationBar__Container-sc-##",
+  );
+  assert.equal(redact("Sample Area 32", area.pin, area.locality), "… … ##");
+  assert.equal(
+    redact("Deliver to Private 400001", area.pin, area.locality),
+    "Deliver to … 400001",
+  );
+  assert.equal(
+    redact("Delivery in 16 minutes", area.pin, area.locality),
+    "Delivery in ## minutes",
+  );
+});
+
+test("BigBasket continues on web; JioMart recognizes its mobile result buttons", () => {
+  assert.deepEqual(run("jiomart", "jiomart-prompt"), [
+    "dismiss",
+    "manual",
+    "open",
+    area.pin,
+    "pick",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("bigbasket", "basket-picker"), [
+    "open",
+    area.pin,
+    "pick",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("jiomart", "point-map"), [
+    "open",
+    area.pin,
+    "pick",
+    "detect",
+    "confirm",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("bigbasket", "delivery-pin"), [
+    "thriftto-location:test:manual",
+  ]);
+  assert.deepEqual(run("bigbasket", "app-banner"), [
+    "web",
+    "thriftto-location:test:unknown",
+  ]);
+  assert.deepEqual(run("jiomart", "jiomart"), [
+    "open",
+    area.pin,
+    "pick",
+    "thriftto-location:test:synced",
+  ]);
+});
+
+test("Zepto and Minutes accept a locality chip without a PIN and never infer sync from reordered cards", () => {
+  for (const provider of ["zepto", "flipkart-minutes"] as const)
+    assert.deepEqual(run(provider, "locality"), [
+      "thriftto-location:test:synced",
+    ]);
+  for (const [mode, state] of [
+    ["listing-change", "synced"],
+    ["listing-order", "unknown"],
+    ["listing-conflict", "manual"],
+  ] as const)
+    assert.deepEqual(run("flipkart-minutes", mode), [
+      "open",
+      "pick",
+      `thriftto-location:test:${state}`,
+    ]);
+});
+
+test("saved-address stores recognize a visible delivery PIN without a selector", () => {
+  for (const provider of ["amazon-now", "flipkart-minutes"] as const) {
+    assert.deepEqual(run(provider, "deliver"), [
+      "thriftto-location:test:synced",
+    ]);
+    assert.deepEqual(run(provider, "unknown"), [
+      "thriftto-location:test:unknown",
+    ]);
+  }
+});
+
+test("step traces are debug-only and withhold non-UI words and non-PIN digits", () => {
+  assert.doesNotMatch(locationScript, /trace:|pickerNodes/);
+  const traces = run("blinkit", "debug").filter((line) =>
+    line.includes("trace:"),
+  );
+  assert.doesNotMatch(traces.join(""), /confidential|42|sample area/i);
+  assert.match(traces.join(""), /location … ## 400001/i);
+  const data = traces.map((line) => JSON.parse(line.split("trace:")[1] ?? ""));
+  assert.deepEqual(
+    data.map((row) => row.step),
+    ["inspect", "open", "type", "suggestions", "choose", "synced"],
+  );
+  assert.equal(data.at(-1).headerMatch, true);
+  assert.equal(data.at(-2).chosen, 0);
+});
+
+for (const provider of PROVIDERS) {
+  test(`${provider}: sync uses a unique visible choice and checks the header`, () => {
+    const saved = provider === "amazon-now" || provider === "flipkart-minutes";
+    assert.equal(setupPage(provider).mode, saved ? "connect" : "address");
+    const start = saved
+      ? ["open"]
+      : ["open", provider === "jiomart" ? area.pin : area.locality];
+    assert.deepEqual(run(provider), [
+      ...start,
+      "pick",
+      "thriftto-location:test:synced",
+    ]);
+    assert.deepEqual(run(provider, "ambiguous"), [
+      ...start,
+      "thriftto-location:test:manual",
+    ]);
+    assert.deepEqual(run(provider, "mismatch"), [
+      ...start,
+      "pick",
+      "thriftto-location:test:manual",
+    ]);
+    assert.deepEqual(run(provider, "map"), [
+      ...start,
+      "pick",
+      "thriftto-location:test:manual",
+    ]);
+    assert.deepEqual(run(provider, "navigate"), ["open"]);
+  });
+}
+
+test("the single saved location accepts legacy PINs but not malformed defaults", () => {
+  assert.deepEqual(restoreArea(area.pin), { pin: area.pin });
+  assert.deepEqual(
+    restoreArea(JSON.stringify({ ...area, label: " Home ", extra: true })),
+    { ...area, label: "Home" },
+  );
+  assert.equal(restoreArea('{"pin":"000000"}'), undefined);
+  assert.equal(restoreArea("bad"), undefined);
+  const saved = JSON.stringify({ blinkit: "connected", scope: "old" });
+  assert.deepEqual(restoreConnections(saved, null, null, "old"), {
+    blinkit: "connected",
+  });
+  assert.deepEqual(restoreConnections(saved, null, null, "new"), {});
+  assert.deepEqual(restoreConnections(saved, null, null), {});
+  const legacy = JSON.stringify({
+    blinkit: "connected",
+    scope: JSON.stringify([area.pin, area.locality]),
+  });
+  assert.deepEqual(restoreConnections(legacy, null, null, area.pin), {
+    blinkit: "connected",
+  });
+  assert.deepEqual(restoreConnections(legacy, null, null, "560001"), {});
+  assert.deepEqual(
+    restoreConnections('{"blinkit":"connected"}', null, null, area.pin),
+    { blinkit: "connected" },
+  );
+});

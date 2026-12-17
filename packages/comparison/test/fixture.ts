@@ -1,6 +1,17 @@
-import { type Catalog, type Observation, PROVIDERS } from "./types.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
+import {
+  CATALOG_PROVIDERS,
+  type Catalog,
+  type Observation,
+} from "../dist/types.js";
+export const PROVIDERS = CATALOG_PROVIDERS.filter(
+  (provider) => provider !== "jiomart",
+);
 
-export const DEMO_AREAS = [
+export const AREAS = [
   { pin: "560001", city: "Bengaluru", area: "MG Road" },
   { pin: "400001", city: "Mumbai", area: "Fort" },
   { pin: "500001", city: "Hyderabad", area: "Abids" },
@@ -60,13 +71,27 @@ function samples(
       }
     }
   }
-  return { mode: "demo", observations };
+  return { mode: "catalog", observations };
 }
 
 export function milkCatalog() {
-  return samples([DEMO_AREAS[0]], milk, Date.now());
+  return samples([AREAS[0]], milk, Date.now());
 }
 
-export function sampleCatalog(demoTime: number) {
-  return samples(DEMO_AREAS, groceries, demoTime);
+export function sampleCatalog(now: number) {
+  return samples(AREAS, groceries, now);
+}
+
+export function catalogEnv(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "thriftto-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "catalog.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      authorizationRef: "test",
+      observations: milkCatalog().observations,
+    }),
+  );
+  return { THRIFTTO_CATALOG_PATH: path };
 }

@@ -1,0 +1,518 @@
+import { useState } from "react";
+import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { type ReviewItem, STORES } from "./capture";
+import { type CartItem, paise } from "./cart";
+import { ProductImage } from "./ProductImage";
+import { price } from "./products";
+import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
+import type { PackGroup } from "./search";
+import { availableQuantity, type ProductPacks } from "./shopping";
+import { numerals, radius, space, type as t } from "./tokens";
+import { Button, palette as c, Icon, StoreMark } from "./ui";
+
+type Props = {
+  now: Date;
+  refresh: () => void;
+  product: ProductPacks;
+  cart: readonly CartItem[];
+  reduced: boolean;
+  buy: (item: ReviewItem) => void;
+  add: (item: ReviewItem, count: number) => void;
+};
+
+function lowestIn(pack: PackGroup, now: Date) {
+  return pack.items.reduce<number | undefined>((min, entry) => {
+    if (!entry.available || quoteAge(entry.observedAt, now).stale) return min;
+    const value = paise(entry.priceInr);
+    return min === undefined || value < min ? value : min;
+  }, undefined);
+}
+
+/** Full-page product view: photo, packs, every store's price and a sticky add bar. */
+export function ProductSheet({
+  now,
+  refresh,
+  product,
+  cart,
+  reduced,
+  buy,
+  add,
+  initial,
+  close,
+}: Props & { initial: number; close: () => void }) {
+  const [selected, setSelected] = useState(product.packs[0]?.items[0]?.id);
+  const [compare, setCompare] = useState(false);
+  const [quantity, setQuantity] = useState(initial);
+  const group =
+    product.packs.find((pack) =>
+      pack.items.some((item) => item.id === selected),
+    ) ?? product.packs[0];
+  const item =
+    group?.items.find((entry) => entry.id === selected) ?? group?.items[0];
+  if (!item || !group) return null;
+  const ranked = rankedPacks(product.packs, now);
+  const age = quoteAge(item.observedAt, now);
+  const stale = age.stale;
+  const gap = group.items.find((entry) => !entry.available);
+  const other = gap && alternative(product.packs, gap, now);
+  const limit = availableQuantity(cart, item);
+  const count = stale ? 0 : Math.min(quantity, limit);
+  const value = paise(item.priceInr);
+  const mrp = item.mrpInr ? paise(item.mrpInr) : 0;
+  const discount = mrp > value ? Math.floor(((mrp - value) * 100) / mrp) : 0;
+  const unit = unitPrice(item.pack, value);
+  const total = price(value * count);
+  const name = STORES[item.provider].name;
+  const label = `${count} item${count === 1 ? "" : "s"} · ${total} · Add to cart`;
+  const savings =
+    group.items.reduce(
+      (max, entry) =>
+        entry.available && !quoteAge(entry.observedAt, now).stale
+          ? Math.max(max, paise(entry.priceInr))
+          : max,
+      0,
+    ) - value;
+  function choose(next: ReviewItem) {
+    setSelected(next.id);
+    setQuantity((current) => Math.min(current, availableQuantity(cart, next)));
+  }
+  return (
+    <Modal
+      animationType={reduced ? "none" : "slide"}
+      presentationStyle="fullScreen"
+      onRequestClose={close}
+    >
+      <SafeAreaView edges={["top", "left", "right"]} style={s.page}>
+        <View style={s.top}>
+          <Button
+            accessibilityLabel="Close product"
+            onPress={close}
+            style={s.back}
+          >
+            <Icon name="back" size={22} />
+          </Button>
+          <Text numberOfLines={1} style={s.topTitle}>
+            {item.label}
+          </Text>
+        </View>
+        <ScrollView contentContainerStyle={s.scroll}>
+          <View style={s.photo}>
+            <View style={s.photoInner}>
+              <ProductImage
+                large
+                bare
+                provider={item.imageUrl ? item.provider : group.imageProvider}
+                uri={item.imageUrl ?? group.imageUrl}
+              />
+            </View>
+          </View>
+          <View style={s.body}>
+            <Text accessibilityRole="header" style={s.name}>
+              {item.label}
+            </Text>
+            <Text style={s.meta}>{group.pack}</Text>
+            <View style={s.amount}>
+              <Text style={s.price}>{price(value)}</Text>
+              {mrp > value && <Text style={s.mrp}>MRP {price(mrp)}</Text>}
+              {discount > 0 && <Text style={s.discount}>{discount}% off</Text>}
+            </View>
+            <Text style={[s.meta, stale && s.warning]}>
+              {unit ? `${unit.label} · ` : ""}
+              {name} · {age.label}
+            </Text>
+          </View>
+          {product.packs.length > 1 && (
+            <>
+              <View style={s.divider} />
+              <View style={s.section}>
+                <Text accessibilityRole="header" style={s.heading}>
+                  Select unit
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel="Choose pack size"
+                  contentContainerStyle={s.packs}
+                >
+                  {product.packs.map((pack) => {
+                    const from = lowestIn(pack, now);
+                    return (
+                      <Button
+                        key={pack.pack}
+                        accessibilityRole="radio"
+                        accessibilityLabel={pack.pack}
+                        accessibilityState={{ checked: pack === group }}
+                        style={[s.pack, pack === group && s.packOn]}
+                        onPress={() => {
+                          if (pack.items[0]) choose(pack.items[0]);
+                        }}
+                      >
+                        <Text style={s.packName}>{pack.pack}</Text>
+                        <Text style={s.meta}>
+                          {from === undefined ? "No fresh price" : price(from)}
+                        </Text>
+                      </Button>
+                    );
+                  })}
+                </ScrollView>
+                {ranked.length > 1 && (
+                  <Button
+                    accessibilityLabel="Compare different packs by unit price"
+                    accessibilityState={{ expanded: compare }}
+                    onPress={() => setCompare(!compare)}
+                    style={s.link}
+                  >
+                    <Text style={s.linkText}>
+                      {compare
+                        ? "Hide unit comparison"
+                        : "Compare packs by unit price"}
+                    </Text>
+                    <Icon name={compare ? "up" : "down"} size={16} />
+                  </Button>
+                )}
+                {compare &&
+                  ranked.length > 1 &&
+                  ranked.map(({ item: entry, unit: each }) => (
+                    <Button
+                      key={entry.id}
+                      style={s.row}
+                      accessibilityLabel={`Select ${entry.pack} at ${each.label}`}
+                      onPress={() => {
+                        choose(entry);
+                        setCompare(false);
+                      }}
+                    >
+                      <Text style={[s.rowText, s.grow]}>{entry.pack}</Text>
+                      <Text style={s.meta}>{each.label}</Text>
+                      <Text style={s.rowText}>
+                        {price(paise(entry.priceInr))}
+                      </Text>
+                    </Button>
+                  ))}
+              </View>
+            </>
+          )}
+          <View style={s.divider} />
+          <View style={s.section}>
+            <Text accessibilityRole="header" style={s.heading}>
+              Prices at your stores
+            </Text>
+            <View
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Choose a store"
+            >
+              {group.items.map((entry) => (
+                <StoreOffer
+                  now={now}
+                  key={entry.id}
+                  item={entry}
+                  group={group}
+                  lowest={value}
+                  selected={entry === item}
+                  choose={choose}
+                />
+              ))}
+            </View>
+            {gap && other && (
+              <Button
+                accessibilityLabel={`Choose ${other.pack} from ${STORES[other.provider].name}`}
+                onPress={() => choose(other)}
+                style={s.link}
+              >
+                <Text style={s.linkText}>
+                  {STORES[gap.provider].name} unavailable · Choose {other.pack}{" "}
+                  at {STORES[other.provider].name}
+                </Text>
+              </Button>
+            )}
+            {!stale && savings > 0 && group.best.has(item.id) && (
+              <Text style={s.save}>
+                Save {price(savings)} vs the most expensive store
+              </Text>
+            )}
+            <Button
+              accessibilityLabel={`Buy ${item.label} on ${name}`}
+              onPress={() => {
+                close();
+                buy(item);
+              }}
+              style={s.link}
+            >
+              <Text style={s.linkText}>Open on {name}</Text>
+              <Icon name="next" size={16} />
+            </Button>
+          </View>
+        </ScrollView>
+        <SafeAreaView edges={["bottom"]} style={s.bar}>
+          <View style={s.grow}>
+            <Text style={s.barPrice}>{count > 1 ? total : price(value)}</Text>
+            <Text numberOfLines={1} style={s.meta}>
+              {group.pack} · {name}
+            </Text>
+          </View>
+          {stale ? (
+            <Button
+              accessibilityLabel="Re-check prices"
+              style={s.outline}
+              onPress={() => {
+                close();
+                refresh();
+              }}
+            >
+              <Text style={s.outlineText}>Re-check</Text>
+            </Button>
+          ) : count > 0 ? (
+            <>
+              <View style={s.stepper}>
+                <Button
+                  accessibilityLabel="Decrease quantity"
+                  onPress={() => setQuantity(count - 1)}
+                  style={s.step}
+                >
+                  <Icon name="minus" size={16} />
+                </Button>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  accessibilityLabel={`Quantity ${count}`}
+                  style={s.count}
+                >
+                  {count}
+                </Text>
+                <Button
+                  accessibilityLabel="Increase quantity"
+                  disabled={count >= limit}
+                  onPress={() => setQuantity(count + 1)}
+                  style={s.step}
+                >
+                  <Icon name="plus" size={16} />
+                </Button>
+              </View>
+              <Button
+                accessibilityLabel={`${label} from ${name}`}
+                onPress={() => {
+                  add(item, count);
+                  close();
+                }}
+                style={s.primary}
+              >
+                <Text style={s.primaryText}>Add</Text>
+              </Button>
+            </>
+          ) : (
+            <Button
+              accessibilityLabel={`Add ${item.label} from ${name}`}
+              disabled={!limit}
+              onPress={() => setQuantity(1)}
+              style={s.primary}
+            >
+              <Text style={s.primaryText}>
+                {!item.available
+                  ? "Out of stock"
+                  : limit
+                    ? "Add to cart"
+                    : "Cart limit"}
+              </Text>
+            </Button>
+          )}
+        </SafeAreaView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+function StoreOffer({
+  now,
+  item,
+  group,
+  lowest,
+  selected,
+  choose,
+}: {
+  item: ReviewItem;
+  group: PackGroup;
+  lowest: number;
+  now: Date;
+  selected: boolean;
+  choose: (item: ReviewItem) => void;
+}) {
+  const age = quoteAge(item.observedAt, now);
+  const best = !age.stale && group.best.has(item.id);
+  const stock = item.available ? "In stock" : "Out of stock";
+  const name = STORES[item.provider].name;
+  const value = paise(item.priceInr);
+  const delta = value - lowest;
+  return (
+    <Button
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+      accessibilityLabel={`${name}, ${price(value)}, ${stock}, ${age.label}, ${unitPrice(item.pack, value)?.label ?? ""}${best ? ", cheapest" : ""}${item.mrpInr ? `, MRP ${price(paise(item.mrpInr))}` : ""}`}
+      disabled={!item.available}
+      style={s.offer}
+      onPress={() => choose(item)}
+    >
+      <View style={[s.radio, selected && s.radioOn]}>
+        {selected && <Icon name="check" size={12} color={c.onGreen} />}
+      </View>
+      <StoreMark provider={item.provider} size={36} />
+      <View style={s.grow}>
+        <Text style={s.rowText}>{name}</Text>
+        <Text style={[s.meta, age.stale && s.warning]}>
+          {stock} · {age.label}
+        </Text>
+      </View>
+      <View style={s.end}>
+        <Text style={[s.rowText, !item.available && s.muted]}>
+          {item.available ? price(value) : "—"}
+        </Text>
+        {best ? (
+          <Text style={s.lowest}>Lowest</Text>
+        ) : item.available && delta > 0 && !selected ? (
+          <Text style={s.meta}>+{price(delta)}</Text>
+        ) : null}
+      </View>
+    </Button>
+  );
+}
+
+const s = StyleSheet.create({
+  page: { flex: 1, backgroundColor: c.ink },
+  top: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.xs,
+    paddingHorizontal: space.xs,
+    minHeight: 48,
+  },
+  back: { minWidth: 44, minHeight: 44, borderRadius: 22 },
+  topTitle: { ...t.label, color: c.ivory, flex: 1, marginRight: space.l },
+  scroll: { paddingBottom: space.xl },
+  photo: {
+    marginHorizontal: space.l,
+    paddingVertical: space.s,
+    borderRadius: radius.l,
+    overflow: "hidden",
+    backgroundColor: c.tile,
+    alignItems: "center",
+  },
+  photoInner: { width: "66%" },
+  body: { paddingHorizontal: space.l, paddingTop: space.l, gap: space.xs },
+  name: { ...t.heading, color: c.ivory },
+  amount: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    flexWrap: "wrap",
+    gap: space.s,
+    marginTop: space.s,
+  },
+  price: { ...t.display, color: c.ivory, ...numerals },
+  mrp: {
+    ...t.meta,
+    color: c.muted,
+    textDecorationLine: "line-through",
+    ...numerals,
+  },
+  discount: { ...t.label, color: c.ivory },
+  meta: { ...t.caption, color: c.muted, flexShrink: 1, ...numerals },
+  muted: { color: c.muted },
+  warning: { color: c.warning },
+  divider: { height: space.s, backgroundColor: c.band, marginTop: space.l },
+  section: { paddingHorizontal: space.l, paddingTop: space.l, gap: space.m },
+  heading: { ...t.title, color: c.ivory },
+  packs: { gap: space.s },
+  pack: {
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: 2,
+    minWidth: 96,
+    paddingHorizontal: space.m,
+    paddingVertical: space.s,
+    borderRadius: radius.m,
+    borderWidth: 1,
+    borderColor: c.border,
+    backgroundColor: c.surface,
+  },
+  packOn: { borderColor: c.green, borderWidth: 1.5 },
+  packName: { ...t.bodyStrong, color: c.ivory },
+  link: {
+    alignSelf: "flex-start",
+    justifyContent: "flex-start",
+    gap: space.xs,
+    minHeight: 40,
+    paddingHorizontal: 0,
+  },
+  linkText: { ...t.label, color: c.ivory, flexShrink: 1 },
+  row: {
+    justifyContent: "flex-start",
+    gap: space.m,
+    minHeight: 44,
+    borderRadius: 0,
+  },
+  rowText: { ...t.bodyStrong, color: c.ivory, ...numerals },
+  grow: { flex: 1, minWidth: 0 },
+  offer: {
+    justifyContent: "flex-start",
+    gap: space.m,
+    minHeight: 64,
+    borderRadius: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.border,
+  },
+  end: { alignItems: "flex-end", gap: 2 },
+  lowest: { ...t.label, color: c.green },
+  save: { ...t.label, color: c.green },
+  radio: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: c.outline,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radioOn: { backgroundColor: c.green, borderColor: c.green },
+  bar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.s,
+    paddingHorizontal: space.l,
+    paddingTop: space.m,
+    paddingBottom: space.m,
+    backgroundColor: c.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: c.border,
+  },
+  barPrice: { ...t.title, color: c.ivory, ...numerals },
+  stepper: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 48,
+    borderRadius: radius.m,
+    backgroundColor: c.raised,
+  },
+  step: { minWidth: 40, minHeight: 48, borderRadius: radius.m },
+  count: {
+    ...t.bodyStrong,
+    color: c.ivory,
+    minWidth: 20,
+    textAlign: "center",
+    ...numerals,
+  },
+  primary: {
+    minHeight: 48,
+    minWidth: 112,
+    paddingHorizontal: space.l,
+    borderRadius: radius.m,
+    backgroundColor: c.green,
+  },
+  primaryText: { ...t.bodyStrong, color: c.onGreen },
+  outline: {
+    minHeight: 48,
+    paddingHorizontal: space.l,
+    borderRadius: radius.m,
+    borderWidth: 1.5,
+    borderColor: c.green,
+  },
+  outlineText: { ...t.bodyStrong, color: c.green },
+});

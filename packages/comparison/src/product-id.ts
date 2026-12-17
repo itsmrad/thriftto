@@ -1,5 +1,13 @@
 import type { Provider } from "./types.js";
 
+export function parseUrl(raw: string | URL, base?: URL | string) {
+  try {
+    return new URL(raw, base);
+  } catch {
+    return null;
+  }
+}
+
 export function isProductId(provider: Provider, id: string): boolean {
   if (typeof id !== "string") return false;
   switch (provider) {
@@ -29,7 +37,7 @@ export function productId(provider: Provider, productUrl: string): string {
     throw new Error(invalid);
   }
   const rawPath = /^https:\/\/[a-z0-9.]+(\/[^?#]*)/i.exec(productUrl)?.[1];
-  const url = URL.parse(productUrl);
+  const url = parseUrl(productUrl);
   if (!url || url.pathname !== rawPath) {
     throw new Error(invalid);
   }
@@ -51,7 +59,7 @@ export function productId(provider: Provider, productUrl: string): string {
       break;
     case "instamart":
       if (hostname === "instamart.in") {
-        id = /^\/item\/(\w+)\/?$/.exec(pathname)?.[1];
+        id = /^\/(?:item\/|p\/[\w-]+-)(\w+)\/?$/.exec(pathname)?.[1];
       } else if (hostname === "swiggy.com" || hostname === "www.swiggy.com") {
         id = /^\/instamart\/item\/(\w+)\/?$/.exec(pathname)?.[1];
       }

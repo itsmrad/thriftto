@@ -1,6 +1,7 @@
 node_modules/
 .pnpm-store/
 dist/
+apps/mobile/capture.bundle.ts
 build/
 .expo/
 *.tsbuildinfo
@@ -21,3 +22,4 @@ coverage/
 credentials.json
 catalog.json
 *.catalog.json
+assist.sqlite*

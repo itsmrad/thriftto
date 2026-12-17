@@ -1,0 +1,1609 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { randomUUID } from "expo-crypto";
+import * as Location from "expo-location";
+import {
+  type ComponentType,
+  createElement,
+  type Ref,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ActivityIndicator,
+  Modal,
+  StatusBar,
+  StyleSheet,
+  Switch,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { WebView } from "react-native-webview";
+import {
+  bridge,
+  canInspect,
+  minutesAddressSwitch,
+  minutesLocationGate,
+  nowListing,
+  openStoreControl,
+  searchDestinations,
+  signInRedirect,
+  visibleDecision,
+} from "./bridge";
+import { PROVIDERS, type Provider, STORES } from "./capture";
+import {
+  captureScript,
+  cartDebugScript,
+  cartScript,
+  listingScript,
+  locationDebugScript,
+  locationScript,
+} from "./capture.bundle";
+import { openCartDrawer } from "./cart";
+import type { Area, Coordinates } from "./location";
+import { logLocationTrace } from "./location-trace";
+import { closedMinutes } from "./minutes-hours";
+import {
+  ADDRESS_PAGES,
+  ATTENTION_TEXT,
+  CONNECTED_KEY,
+  type Connection,
+  type Connections,
+  connectionState,
+  initialConnection,
+  type Job,
+  type JobEvent,
+  openStoreCount,
+  restoreConnections,
+  STATUS_TEXT,
+  type StoreResult,
+  settleMs,
+  setupPage,
+  startSearch,
+  storeTimeout,
+} from "./search";
+import { storePoint, storePositionScript } from "./store-point";
+import { radius, space, type } from "./tokens";
+
+import {
+  Bar,
+  Button,
+  palette as c,
+  confirmExternal,
+  design,
+  Icon,
+  Sheet,
+  Skeleton,
+  StoreMark,
+  scheme,
+} from "./ui";
+
+type NativeEvent<T> = { nativeEvent: T };
+type WebProps = {
+  ref?: Ref<WebView>;
+  source: { uri: string };
+  style?: object;
+  containerStyle?: object;
+  originWhitelist?: string[];
+  sharedCookiesEnabled?: boolean;
+  injectedJavaScript?: string;
+  injectedJavaScriptBeforeContentLoaded?: string;
+  injectedJavaScriptBeforeContentLoadedForMainFrameOnly?: boolean;
+  geolocationEnabled?: boolean;
+  setSupportMultipleWindows?: boolean;
+  javaScriptCanOpenWindowsAutomatically?: boolean;
+  webviewDebuggingEnabled?: boolean;
+  allowsBackForwardNavigationGestures?: boolean;
+  onLoad?: (event: NativeEvent<{ url: string }>) => void;
+  onNavigationStateChange?: (nav: { url: string }) => void;
+  onLoadStart?: (event: NativeEvent<{ url: string }>) => void;
+  onShouldStartLoadWithRequest?: (request: {
+    url: string;
+    isTopFrame?: boolean;
+  }) => boolean;
+  onOpenWindow?: (event: NativeEvent<{ targetUrl: string }>) => void;
+  onMessage?: (event: NativeEvent<{ data: string; url: string }>) => void;
+  onHttpError?: (
+    event: NativeEvent<{ statusCode: number; url: string }>,
+  ) => void;
+  onError?: (event: NativeEvent<{ url: string }>) => void;
+};
+
+// Platform prop types intersect to never under exactOptionalPropertyTypes.
+const Web = WebView as unknown as ComponentType<WebProps>;
+const shared = {
+  originWhitelist: ["*"],
+  sharedCookiesEnabled: true,
+  setSupportMultipleWindows: false,
+  javaScriptCanOpenWindowsAutomatically: false,
+  webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
+};
+
+export function useConnected(ready: boolean, area: Area | undefined) {
+  const [states, setStates] = useState<Connections>();
+  const [firstRun, setFirstRun] = useState(false);
+  const scope = area?.scope;
+  const [unshown, setUnshown] = useState<Provider[]>([]);
+  useEffect(() => {
+    if (!ready || states) return;
+    let active = true;
+    void AsyncStorage.multiGet([
+      CONNECTED_KEY,
+      "thriftto.verifiedStores",
+      "thriftto.connectedStores",
+    ])
+      .then(([current, verified, legacy]) => {
+        if (!active) return;
+        setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
+        const raw = current?.[1];
+        const saved: Connections =
+          !scope || !raw
+            ? {}
+            : restoreConnections(
+                raw ?? null,
+                verified?.[1] ?? null,
+                legacy?.[1] ?? null,
+                scope,
+              );
+        if (raw && Object.keys(saved).length) {
+          const restored = JSON.parse(raw);
+          if (restored?.scope !== scope) return setStates({});
+          if (Array.isArray(restored?.unshown))
+            setUnshown(
+              PROVIDERS.filter(
+                (p) => saved[p] === "connected" && restored.unshown.includes(p),
+              ),
+            );
+        }
+        setStates((previous) => ({ ...saved, ...previous }));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [ready, scope, states]);
+  useEffect(() => {
+    if (states)
+      void AsyncStorage.setItem(
+        CONNECTED_KEY,
+        JSON.stringify({ ...states, scope, unshown }),
+      ).catch(() => undefined);
+  }, [states, scope, unshown]);
+  const connected = useMemo(
+    () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
+    [states],
+  );
+  function record(provider: Provider, state: Connection) {
+    setStates((previous) =>
+      previous?.[provider] === state
+        ? previous
+        : { ...previous, [provider]: state },
+    );
+  }
+  return {
+    connected,
+    firstRun,
+    unshown,
+    reset: () => {
+      setUnshown([]);
+      setStates({});
+    },
+    states: states ?? {},
+    record,
+    connect: (provider: Provider, missing = false) => {
+      setUnshown((previous) => [
+        ...previous.filter((p) => p !== provider),
+        ...(missing ? [provider] : []),
+      ]);
+      record(provider, "connected");
+    },
+    disconnect: (provider: Provider) =>
+      record(provider, initialConnection(provider)),
+  };
+}
+
+export type Visible = {
+  orderTitle?: string;
+  provider: Provider;
+  uri: string;
+  mode: "connect" | "address" | "fix" | "buy" | "checkout";
+};
+
+export function connectionLabel(provider: Provider, state: Connection) {
+  const name = STORES[provider].name;
+  if (typeof state === "object")
+    return `${name} is closed · opens ${state.opens}`;
+  switch (state) {
+    case "address":
+      return `Set your delivery address on ${name}`;
+    case "login":
+      return `Sign in to ${name}`;
+    case "retry":
+      return "Retry";
+    case "connected":
+      return "Connected";
+  }
+}
+
+export function StorePage({
+  displayArea,
+  background = false,
+  synced,
+  pin,
+  locality,
+  reconcile,
+  page,
+  done,
+  unverified,
+  close,
+  reduced,
+}: {
+  displayArea?: Area | undefined;
+  background?: boolean;
+  synced?: () => void;
+  pin?: string | undefined;
+  locality?: string | undefined;
+  page: Visible;
+  reconcile: (() => void) | undefined;
+  done: (pinNotShown?: boolean) => void;
+  unverified: (state: Connection, outcome: StoreResult) => void;
+  close: () => void;
+  reduced: boolean;
+}) {
+  const { width, height } = useWindowDimensions();
+  const [uri, setUri] = useState(page.uri);
+  const addressUrl =
+    page.provider === "amazon-now" && uri === "https://www.amazon.in/"
+      ? uri
+      : page.uri;
+  const storefront = useRef<WebView>(null);
+  const opened = useRef(false);
+  const [diagnostic, setDiagnostic] = useState<string>();
+  const [loaded, setLoaded] = useState(false);
+  const [jobs, setJobs] = useState<readonly Job[]>([]);
+  const [notice, setNotice] = useState("");
+  const verification = useRef<ReturnType<typeof startSearch> | undefined>(
+    undefined,
+  );
+  useEffect(() => () => verification.current?.cancel(), []);
+  const name = STORES[page.provider].name;
+  const signIn =
+    page.mode === "buy" || page.mode === "checkout" ? undefined : page.provider;
+  const chooseAddress =
+    signIn && page.mode !== "address" && (ADDRESS_PAGES[signIn] || locality);
+  const guest =
+    initialConnection(page.provider) === "address" && page.mode === "address";
+  const sync =
+    page.mode === "address" &&
+    locality &&
+    pin &&
+    page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
+  const channel = useRef("");
+  const activeUrl = useRef(page.uri);
+  const isLocationPage = (url: string) =>
+    url === addressUrl ||
+    (page.provider === "flipkart-minutes" && minutesLocationGate(url));
+  const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
+  const lookup =
+    sync &&
+    (page.provider === "bigbasket" || page.provider === "jiomart") &&
+    displayArea;
+  useEffect(() => {
+    if (!lookup) return;
+    let active = true;
+    void storePoint(lookup, Location).then((position) => {
+      if (active) setPoint(position ?? null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [lookup]);
+  const [syncing, setSyncing] = useState(false);
+  const settled = useRef(false);
+  function fallback(state: Connection, timeout = false) {
+    if (!background || settled.current || verification.current) return;
+    settled.current = true;
+    channel.current = "";
+    unverified(
+      state,
+      timeout || state === "retry"
+        ? { status: "timed_out", url: page.uri }
+        : {
+            status: "attention",
+            reason: state === "login" ? "login" : "location",
+            url: page.uri,
+          },
+    );
+  }
+  const onTimeout = useEffectEvent(fallback);
+  useEffect(() => {
+    if (!background) return;
+    const timer = setTimeout(
+      () => onTimeout("retry"),
+      3 * storeTimeout(page.provider),
+    );
+    return () => clearTimeout(timer);
+  }, [background, page.provider]);
+  function syncLocation(check: boolean) {
+    if (!sync || !storefront.current) return;
+    channel.current = randomUUID();
+    const target = {
+      provider: page.provider,
+      locality,
+      pin,
+      url: activeUrl.current,
+      token: channel.current,
+      ...(point && { hasPoint: true }),
+      check,
+    };
+    setSyncing(true);
+    setNotice(`Checking ${locality} on ${name}…`);
+    storefront.current.injectJavaScript(
+      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
+    );
+  }
+  useEffect(() => {
+    if (!syncing) return;
+    const timer = setTimeout(
+      () => {
+        channel.current = "";
+        if (point)
+          storefront.current?.injectJavaScript(
+            'window.dispatchEvent(new Event("thriftto-location-finished"));true;',
+          );
+        setSyncing(false);
+        setNotice(`Finish location on ${name}`);
+        onTimeout("address", true);
+      },
+      page.provider === "bigbasket" ? 22000 : storeTimeout(page.provider),
+    );
+    return () => clearTimeout(timer);
+  }, [syncing, name, page.provider, point]);
+  const [checkoutLogin, setCheckoutLogin] = useState(false);
+  const [retry, setRetry] = useState(false);
+  function finish(pinNotShown = false) {
+    if (verification.current || (!loaded && !background) || settled.current)
+      return;
+    if (chooseAddress) return done();
+    if (sync && !pinNotShown) synced?.();
+    setRetry(false);
+    setDiagnostic(undefined);
+    setNotice("Checking for prices…");
+    verification.current = startSearch({
+      query: "milk",
+      ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
+      ...(pin && { pin }),
+      connected: [page.provider],
+      mount: setJobs,
+      update: (provider, outcome) => {
+        const state = connectionState(outcome);
+        if (state !== "connected") {
+          if (background) settled.current = true;
+          unverified(state, outcome);
+          setDiagnostic(state === "retry" ? outcome.diagnostic : undefined);
+          setRetry(state === "retry" || state === "login");
+          setNotice(
+            state === "retry"
+              ? "Couldn’t verify prices. Check the store and retry."
+              : connectionLabel(provider, state),
+          );
+        }
+      },
+      done: (items) => {
+        verification.current = undefined;
+        if (settled.current) return;
+        if (
+          items.some(
+            (item) =>
+              item.provider === page.provider &&
+              (!pin || item.pin === pin) &&
+              Number(item.priceInr) > 0,
+          )
+        ) {
+          settled.current = true;
+          done(pinNotShown);
+        } else if (background) fallback("retry");
+      },
+    });
+  }
+  function beginLocation(url: string) {
+    if (
+      !sync ||
+      !isLocationPage(url) ||
+      verification.current ||
+      settled.current
+    )
+      return;
+    if (channel.current && activeUrl.current === url) return;
+    activeUrl.current = url;
+    syncLocation(opened.current && url === addressUrl);
+    opened.current = true;
+  }
+  const browser = (
+    <>
+      <HiddenPages
+        jobs={jobs}
+        report={verification.current?.event}
+        guestNow={addressUrl !== page.uri}
+      />
+      <View style={s.grow}>
+        {createElement(Web, {
+          ...shared,
+          ref: storefront,
+          setSupportMultipleWindows: background || signIn === "instamart",
+          source: { uri },
+          ...(sync &&
+            point && {
+              injectedJavaScriptBeforeContentLoaded: storePositionScript(
+                page.uri,
+                point,
+              ),
+              injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
+              geolocationEnabled: false,
+            }),
+          onLoadStart: () => {
+            setLoaded(false);
+            if (page.provider === "instamart" && channel.current)
+              opened.current = false;
+            channel.current = "";
+            setSyncing(false);
+          },
+          ...(sync && {
+            ...(background && {
+              ...(design.ios && { sharedCookiesEnabled: false }),
+              injectedJavaScript: `if(window===top)window.ReactNativeWebView.postMessage("thriftto-location-ready");true;`,
+              onNavigationStateChange: ({ url }: { url: string }) => {
+                if (
+                  page.provider === "flipkart-minutes" &&
+                  minutesLocationGate(url)
+                )
+                  beginLocation(url);
+              },
+            }),
+            onMessage: ({
+              nativeEvent,
+            }: NativeEvent<{ data: string; url: string }>) => {
+              if (
+                background &&
+                nativeEvent.data === "thriftto-location-ready"
+              ) {
+                beginLocation(nativeEvent.url);
+                return;
+              }
+              if (!channel.current || nativeEvent.url !== activeUrl.current)
+                return;
+              const prefix = `thriftto-location:${channel.current}:`;
+              if (!nativeEvent.data.startsWith(prefix)) return;
+              const state = nativeEvent.data.slice(prefix.length);
+              if (state.startsWith("trace:")) {
+                if (typeof __DEV__ !== "undefined" && __DEV__)
+                  logLocationTrace(
+                    page.provider,
+                    state.slice(6),
+                    pin,
+                    [locality, displayArea?.label, displayArea?.unit].join(" "),
+                  );
+                return;
+              }
+              channel.current = "";
+              setSyncing(false);
+              const closed =
+                page.provider === "flipkart-minutes" &&
+                closedMinutes(state, new Date());
+              if (closed) {
+                settled.current = true;
+                unverified(closed, closed);
+                setNotice(connectionLabel(page.provider, closed));
+                return;
+              }
+              if (
+                state === "synced" ||
+                (state === "unknown" && addressUrl === page.uri)
+              )
+                finish(state === "unknown");
+              else if (background)
+                fallback(state === "login" ? "login" : "address");
+              else
+                setNotice(
+                  state === "login"
+                    ? "Sign in to set location"
+                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                );
+            },
+          }),
+          onError: () => {
+            if (background) {
+              fallback("retry");
+              return;
+            }
+            verification.current?.cancel();
+            verification.current = undefined;
+            setJobs([]);
+            setLoaded(false);
+            setDiagnostic(undefined);
+            setNotice("Couldn’t load the store. Close and retry.");
+          },
+          onHttpError: ({ nativeEvent }) => {
+            if (
+              !settled.current &&
+              sync &&
+              page.provider === "instamart" &&
+              nativeEvent.url === page.uri &&
+              [403, 429].includes(nativeEvent.statusCode)
+            ) {
+              settled.current = true;
+              channel.current = "";
+              setSyncing(false);
+              setNotice(
+                "Instamart blocked this visit. Close the store and try again later.",
+              );
+              unverified("address", {
+                status: "attention",
+                reason: "blocked",
+                url: page.uri,
+              });
+            }
+          },
+          onLoad: (event) => {
+            if (settled.current) return;
+            if (background && !isLocationPage(event.nativeEvent.url)) {
+              fallback(
+                signInRedirect(page.uri, event.nativeEvent.url)
+                  ? "login"
+                  : "address",
+              );
+              return;
+            }
+            setLoaded(true);
+            if (
+              sync &&
+              isLocationPage(event.nativeEvent.url) &&
+              !channel.current &&
+              !verification.current
+            ) {
+              beginLocation(event.nativeEvent.url);
+            } else if (sync && !isLocationPage(event.nativeEvent.url))
+              setNotice(
+                `Finish location on ${name}, then return to the store home page.`,
+              );
+            else if (
+              guest &&
+              !opened.current &&
+              event.nativeEvent.url === STORES[page.provider].start
+            ) {
+              opened.current = true;
+              storefront.current?.injectJavaScript(
+                openStoreControl(page.provider, "location"),
+              );
+            }
+            if (page.mode === "checkout")
+              setCheckoutLogin(signInRedirect(page.uri, event.nativeEvent.url));
+            if (page.mode !== "checkout" || opened.current) return;
+            const script = openCartDrawer(page.provider, event.nativeEvent.url);
+            if (!script) return;
+            opened.current = true;
+            storefront.current?.injectJavaScript(script);
+          },
+          style: s.web,
+          allowsBackForwardNavigationGestures: true,
+          onShouldStartLoadWithRequest: (request) => {
+            if (
+              sync &&
+              page.provider === "amazon-now" &&
+              request.isTopFrame !== false &&
+              addressUrl === page.uri &&
+              signInRedirect(page.uri, request.url)
+            ) {
+              opened.current = false;
+              setUri("https://www.amazon.in/");
+              return false;
+            }
+            if (background) {
+              if (request.isTopFrame === false) return false;
+              if (isLocationPage(request.url)) return true;
+              fallback(
+                signInRedirect(page.uri, request.url) ? "login" : "address",
+              );
+              return false;
+            }
+            const decision = visibleDecision(
+              request.url,
+              request.isTopFrame,
+              signIn,
+            );
+            if (decision === "load") return true;
+            if (decision === "external") confirmExternal(request.url);
+            return false;
+          },
+          onOpenWindow: (event) => {
+            if (background) return;
+            const target = event.nativeEvent.targetUrl;
+            const decision = visibleDecision(target, true, signIn);
+            if (decision === "load") setUri(target);
+            else if (decision === "external") confirmExternal(target);
+          },
+        })}
+      </View>
+    </>
+  );
+  if (lookup && point === undefined) return null;
+  if (background && jobs.length)
+    return <HiddenPages jobs={jobs} report={verification.current?.event} />;
+  if (background)
+    return (
+      <View
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[s.hidden, { width, height }]}
+      >
+        {browser}
+      </View>
+    );
+  return (
+    <Modal
+      animationType={reduced ? "none" : "slide"}
+      onRequestClose={close}
+      statusBarTranslucent
+    >
+      <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
+        <StatusBar
+          barStyle={scheme === "light" ? "dark-content" : "light-content"}
+        />
+        <Bar>
+          <Button accessibilityLabel={`Close ${name}`} onPress={close}>
+            <Icon name="close" />
+          </Button>
+          <Text accessibilityRole="header" style={s.title}>
+            {page.mode === "buy"
+              ? `Buy on ${name}`
+              : page.mode === "checkout"
+                ? (page.orderTitle ?? `Pay on ${name}`)
+                : name}
+          </Text>
+          {page.mode === "buy" || page.mode === "checkout" ? (
+            <View style={s.spacer} />
+          ) : (
+            <Button
+              accessibilityLabel={
+                retry ? `Retry ${name} sign-in check` : `Done with ${name}`
+              }
+              disabled={!loaded || !!jobs.length || syncing}
+              onPress={() => (sync ? syncLocation(true) : finish())}
+              style={s.done}
+            >
+              <Text style={s.doneLabel}>{retry ? "Retry" : "Done"}</Text>
+            </Button>
+          )}
+        </Bar>
+        <View style={s.instructions}>
+          {page.mode !== "buy" && (
+            <Text style={s.note}>
+              {page.mode === "checkout"
+                ? checkoutLogin
+                  ? `You'll sign in on ${name} to check out.`
+                  : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
+                : chooseAddress
+                  ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
+                  : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
+            </Text>
+          )}
+          {guest && (
+            <Button
+              disabled={!loaded || !!jobs.length || syncing}
+              accessibilityLabel={`Sign in on ${name} for saved addresses and faster checkout`}
+              onPress={() => {
+                setNotice(
+                  `Use ${name}’s sign-in option, then set your delivery location.`,
+                );
+                storefront.current?.injectJavaScript(
+                  openStoreControl(page.provider, "login"),
+                );
+              }}
+            >
+              <Text style={s.action}>
+                Sign in for saved addresses and faster checkout
+              </Text>
+            </Button>
+          )}
+          {!!notice && (
+            <Text accessibilityLiveRegion="polite" style={s.note}>
+              {notice}
+            </Text>
+          )}
+          {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
+        </View>
+        {browser}
+        {reconcile && (
+          <Button
+            accessibilityLabel={`I checked my cart on ${name}`}
+            disabled={!loaded}
+            onPress={reconcile}
+            style={s.done}
+          >
+            <Text style={s.doneLabel}>I checked my cart on {name}</Text>
+          </Button>
+        )}
+        <SafeAreaView edges={["bottom"]} />
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+const identities = new WeakMap<Job, string>();
+function jobIdentity(job: Job) {
+  let id = identities.get(job);
+  if (!id) {
+    id = randomUUID();
+    identities.set(job, id);
+  }
+  return id;
+}
+
+type Report = (id: string, event: JobEvent) => void;
+const searchScript = (provider: Provider) =>
+  `window.__thrifttoSettle=${settleMs(provider)};${captureScript}`;
+function HiddenPage({
+  job,
+  report,
+  guestNow,
+}: {
+  job: Job;
+  report: Report;
+  guestNow: boolean;
+}) {
+  const [guest, setGuest] = useState(guestNow);
+  const guestSearch =
+    guest &&
+    job.kind === "search" &&
+    job.provider === "amazon-now" &&
+    job.storefrontQuery
+      ? nowListing(job.storefrontQuery)
+      : undefined;
+  const [switching, setSwitching] = useState<string>();
+  const [returned, setReturned] = useState(false);
+  if (switching)
+    return createElement(Web, {
+      ...shared,
+      source: { uri: switching },
+      style: StyleSheet.absoluteFill,
+      onShouldStartLoadWithRequest: (request) =>
+        request.isTopFrame !== false &&
+        (request.url === switching ||
+          request.url === job.url ||
+          request.url === ADDRESS_PAGES["flipkart-minutes"]),
+      onLoad: () => {
+        report(job.id, { type: "loading", url: job.url, switched: true });
+        setReturned(true);
+        setSwitching(undefined);
+      },
+      onError: () =>
+        report(job.id, { type: "error", url: job.url, reason: "location" }),
+    });
+  return (
+    <JobPage
+      key={guestSearch}
+      guestSearch={guestSearch}
+      job={job}
+      report={(id, event) => {
+        if (
+          !guestSearch &&
+          event.type === "error" &&
+          event.reason === "login" &&
+          job.kind === "search" &&
+          job.provider === "amazon-now" &&
+          job.storefrontQuery
+        ) {
+          report(id, { type: "loading", url: job.url, switched: true });
+          setGuest(true);
+          return;
+        }
+        report(id, event);
+      }}
+      switchAddress={returned ? undefined : setSwitching}
+    />
+  );
+}
+function JobPage({
+  job,
+  guestSearch,
+  report,
+  switchAddress,
+}: {
+  job: Job;
+  guestSearch: string | undefined;
+  report: Report;
+  switchAddress: ((url: string) => void) | undefined;
+}) {
+  const web = useRef<WebView>(null);
+  const [diagnostic] = useState(() =>
+    typeof __DEV__ !== "undefined" && __DEV__ && job.kind === "cart"
+      ? (
+          require("./cart-diagnostic") as typeof import("./cart-diagnostic")
+        ).cartDiagnostic(job.provider, (line) => console.log(line))
+      : undefined,
+  );
+  useEffect(() => () => diagnostic?.finish("uncertain"), [diagnostic]);
+  const [receipt] = useState(() =>
+    job.kind === "cart" ? randomUUID() : undefined,
+  );
+  const [{ channel, atDocumentEnd }] = useState(() => {
+    const channel = bridge(
+      jobIdentity(job),
+      job.url,
+      job.kind === "cart" ? job.productId : undefined,
+      job.kind === "search" && job.provider === "amazon-now"
+        ? job.storefrontQuery
+        : undefined,
+    );
+    const atDocumentEnd =
+      design.ios && job.kind === "search" && channel.commit(job.url)
+        ? channel.script(searchScript(job.provider))
+        : undefined;
+    return { channel, atDocumentEnd };
+  });
+  const started = useRef<string | undefined>(undefined);
+  const injectedCart = useRef(false);
+  const reloaded = useRef(false);
+  const canReload = (url: string) =>
+    (!!atDocumentEnd ||
+      (design.ios &&
+        job.kind === "cart" &&
+        job.searchOnly &&
+        !injectedCart.current)) &&
+    job.provider === "instamart" &&
+    !reloaded.current &&
+    started.current === job.url &&
+    url === job.url;
+  function reject(url?: string) {
+    if (
+      job.kind === "search" &&
+      job.provider === "flipkart-minutes" &&
+      url &&
+      minutesAddressSwitch(url, job.url)
+    ) {
+      channel.invalidate();
+      if (switchAddress) return switchAddress(url);
+      return report(job.id, {
+        type: "error",
+        reason: "location",
+        url: job.url,
+      });
+    }
+    diagnostic?.finish("uncertain", "navigation");
+    channel.invalidate();
+    const location =
+      job.kind === "search" &&
+      !!url &&
+      ((job.provider === "flipkart-minutes" && minutesLocationGate(url)) ||
+        (url !== job.url && url === ADDRESS_PAGES[job.provider]));
+    report(job.id, {
+      type: "error",
+      reason: location
+        ? "location"
+        : job.kind === "search" && url && signInRedirect(job.url, url)
+          ? "login"
+          : "navigation",
+      url: job.url,
+    });
+  }
+  useEffect(() => () => channel.invalidate(), [channel]);
+  if (
+    !(
+      canInspect(job.url) ||
+      (job.kind === "search" &&
+        job.provider === "amazon-now" &&
+        job.storefrontQuery &&
+        job.url === ADDRESS_PAGES["amazon-now"])
+    )
+  )
+    return null;
+  return createElement(Web, {
+    ...shared,
+    ref: web,
+    ...((job.kind === "search" ||
+      (job.provider === "bigbasket" && job.label)) &&
+      ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider) && {
+        injectedJavaScriptBeforeContentLoaded: `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();true;`,
+      }),
+    ...(atDocumentEnd && {
+      injectedJavaScript: atDocumentEnd,
+      sharedCookiesEnabled: false,
+    }),
+    source: { uri: guestSearch ?? job.url },
+    containerStyle:
+      job.kind === "search" &&
+      (job.provider === "blinkit" || job.provider === "instamart")
+        ? s.lazyListing
+        : StyleSheet.absoluteFill,
+    style: StyleSheet.absoluteFill,
+    onLoadStart: ({ nativeEvent }) => {
+      if (canReload(nativeEvent.url) && channel.allows(nativeEvent.url)) {
+        reloaded.current = true;
+        return;
+      }
+      if (
+        !channel.allows(nativeEvent.url) ||
+        (started.current &&
+          (started.current !== job.url || nativeEvent.url === job.url) &&
+          !(
+            job.kind === "search" &&
+            job.provider === "amazon-now" &&
+            nativeEvent.url !== started.current &&
+            nativeEvent.url !== job.url
+          ))
+      )
+        return reject(nativeEvent.url);
+      started.current = nativeEvent.url;
+      if (job.kind === "search")
+        report(job.id, { type: "loading", url: job.url });
+    },
+    onNavigationStateChange: (nav) => {
+      if (!channel.allows(nav.url)) reject(nav.url);
+    },
+    onShouldStartLoadWithRequest: (request) => {
+      if (request.isTopFrame === false) return false;
+      if (
+        channel.allows(request.url) &&
+        (!started.current ||
+          canReload(request.url) ||
+          (started.current === job.url && request.url !== job.url) ||
+          (job.kind === "search" &&
+            job.provider === "amazon-now" &&
+            request.url !== started.current &&
+            request.url !== job.url))
+      )
+        return true;
+      reject(request.url);
+      return false;
+    },
+    onOpenWindow: () => reject(),
+    onLoad: ({ nativeEvent }) => {
+      if (atDocumentEnd) return;
+      if (injectedCart.current && nativeEvent.url === job.url) return;
+      if (!started.current || !channel.commit(nativeEvent.url))
+        return reject(nativeEvent.url);
+      const code =
+        job.kind === "cart"
+          ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
+          : searchScript(job.provider);
+      injectedCart.current = job.kind === "cart";
+      web.current?.injectJavaScript(channel.script(code));
+    },
+    onMessage: ({ nativeEvent }) => {
+      if (!started.current) return;
+      const data = channel.accept(
+        nativeEvent.url,
+        nativeEvent.data,
+        diagnostic?.trace,
+      );
+      if (job.kind === "cart" && receipt && data === receipt) {
+        diagnostic?.finish("added");
+        report(job.id, {
+          type: "message",
+          url: job.url,
+          readback: true,
+          data: JSON.stringify({
+            type: "thriftto-cart",
+            status: "added",
+            added: job.quantity,
+            priceInr: job.priceInr,
+          }),
+        });
+        return;
+      }
+      if (diagnostic && data !== undefined) {
+        try {
+          const result = JSON.parse(data);
+          if (
+            result?.type === "thriftto-cart" &&
+            result.status !== "progress"
+          ) {
+            diagnostic.finish(
+              result.reason === "not_confirmed" ? "not_confirmed" : "uncertain",
+              result.reason,
+            );
+          }
+        } catch {}
+      }
+      if (data !== undefined)
+        report(job.id, {
+          type: "message",
+          data,
+          url: job.url,
+          ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
+        });
+    },
+    onHttpError: ({ nativeEvent }) => {
+      if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
+        return;
+      diagnostic?.finish("uncertain", "http_error");
+      channel.invalidate();
+      report(job.id, {
+        type: "error",
+        url: job.url,
+        statusCode: nativeEvent.statusCode,
+        ...([403, 429].includes(nativeEvent.statusCode)
+          ? { reason: "blocked" as const }
+          : {}),
+      });
+    },
+    onError: () => {
+      diagnostic?.finish("uncertain", "load_error");
+      channel.invalidate();
+      report(job.id, { type: "error", url: job.url });
+    },
+  });
+}
+
+export function HiddenPages({
+  jobs,
+  report,
+  guestNow = false,
+}: {
+  jobs: readonly Job[];
+  report: Report | undefined;
+  guestNow?: boolean;
+}) {
+  const { width, height } = useWindowDimensions();
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[s.hidden, { width, height }]}
+    >
+      {report &&
+        jobs.map((job) => (
+          <HiddenPage
+            key={jobIdentity(job)}
+            job={job}
+            report={report}
+            guestNow={guestNow}
+          />
+        ))}
+    </View>
+  );
+}
+
+export function ConnectStores({
+  syncAll,
+  pending = [],
+  unshown = [],
+  synced = [],
+  area,
+  editLocation,
+  after,
+  connected,
+  states,
+  results,
+  open,
+  disconnect,
+  debug,
+  setDebug,
+  close,
+  reduced,
+}: {
+  syncAll: () => void;
+  pending?: readonly Provider[];
+  unshown?: readonly Provider[];
+  synced?: readonly Provider[];
+  area?: Area | undefined;
+  editLocation: () => void;
+  after?: Provider | undefined;
+  connected: readonly Provider[];
+  states: Connections;
+  results: Partial<Record<Provider, StoreResult | "loading">>;
+  open: (page: Visible) => void;
+  disconnect: (provider: Provider) => void;
+  debug: boolean;
+  setDebug: (on: boolean) => void;
+  close: () => void;
+  reduced: boolean;
+}) {
+  const remaining = PROVIDERS.filter(
+    (provider) =>
+      !connected.includes(provider) && typeof states[provider] !== "object",
+  );
+  const verified = connected.filter(
+    (provider) => !unshown.includes(provider),
+  ).length;
+  const next =
+    remaining.find(
+      (provider) =>
+        !after || PROVIDERS.indexOf(provider) > PROVIDERS.indexOf(after),
+    ) ?? remaining[0];
+  const accessFor = (provider: Provider) =>
+    states[provider] ??
+    (area?.locality && provider === "amazon-now"
+      ? "address"
+      : initialConnection(provider));
+  function setup(provider: Provider) {
+    const access = accessFor(provider);
+    const result = results[provider];
+    if (
+      provider === "instamart" &&
+      typeof result === "object" &&
+      result.status === "attention" &&
+      result.reason === "blocked"
+    )
+      return open(setupPage(provider, "address"));
+    if (access === "retry" && typeof result === "object" && "url" in result)
+      return open({ provider, uri: result.url, mode: "fix" });
+    open(setupPage(provider, access));
+  }
+  return (
+    <Sheet
+      title="Connect your stores"
+      closeLabel="Close store list"
+      close={close}
+      reduced={reduced}
+    >
+      <Text style={s.intro}>
+        Prices are read from the store pages on your phone. We never see your
+        password and never pay.
+      </Text>
+      <Text style={s.note} accessibilityLiveRegion="polite">
+        {pending.length
+          ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
+          : area?.locality
+            ? `Location synced on ${verified} of ${connected.length} connected stores`
+            : `${connected.length} of ${openStoreCount(states)} connected`}
+      </Text>
+      <Button
+        style={s.row}
+        accessibilityLabel={
+          area?.locality
+            ? `Edit default delivery location, ${area.locality}, PIN ${area.pin}`
+            : "Edit default delivery location"
+        }
+        onPress={editLocation}
+      >
+        <Icon name="pin" color={c.mint} />
+        <Text style={s.action}>
+          {area?.locality
+            ? [area.label, area.unit, area.locality, area.pin]
+                .filter(Boolean)
+                .join(" · ")
+            : "Set default delivery location"}
+        </Text>
+      </Button>
+      {area?.locality && !pending.length && (
+        <Button
+          accessibilityLabel="Sync location to all stores"
+          onPress={syncAll}
+        >
+          <Text style={s.action}>Sync to stores</Text>
+        </Button>
+      )}
+      <Button
+        style={s.done}
+        accessibilityLabel={
+          !pending.length && next
+            ? `Connect next: ${STORES[next].name}`
+            : "Start comparing"
+        }
+        onPress={() => (!pending.length && next ? setup(next) : close())}
+      >
+        <Text style={s.doneLabel}>
+          {!pending.length && next
+            ? `Connect next · ${STORES[next].name}`
+            : "Start comparing"}
+        </Text>
+      </Button>
+      {PROVIDERS.map((provider) => {
+        const on = connected.includes(provider);
+        const result = results[provider];
+        const attention =
+          typeof result === "object" &&
+          (result.status === "attention" || result.status === "timed_out")
+            ? result
+            : undefined;
+        const name = STORES[provider].name;
+        const diagnostic =
+          typeof result === "object" &&
+          (attention || debug || states[provider] === "retry")
+            ? result.diagnostic
+            : undefined;
+        const access = on ? "connected" : accessFor(provider);
+        const state = pending.includes(provider)
+          ? "Syncing…"
+          : typeof access === "object"
+            ? connectionLabel(provider, access)
+            : {
+                address: "Set location",
+                login: "Sign in",
+                retry: "Retry",
+                connected: "Connected",
+              }[access];
+        return (
+          <View key={provider} style={s.row}>
+            <Button
+              disabled={pending.includes(provider)}
+              accessibilityLabel={`${name}, ${state}${on && unshown.includes(provider) ? ". Location unconfirmed" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              onPress={() => setup(provider)}
+              style={s.rowMain}
+            >
+              <StoreMark provider={provider} />
+              <View style={s.grow}>
+                <Text style={s.name}>{name}</Text>
+                <Text
+                  style={[
+                    s.badge,
+                    on && s.bestText,
+                    access === "retry" && s.warn,
+                  ]}
+                >
+                  {state}
+                </Text>
+                {area?.locality &&
+                  typeof access !== "object" &&
+                  !pending.includes(provider) && (
+                    <Text style={s.note}>
+                      {on && unshown.includes(provider)
+                        ? "Location unconfirmed"
+                        : on ||
+                            (synced.includes(provider) && access === "retry")
+                          ? `Location synced · ${area.locality}`
+                          : access === "login"
+                            ? "Sign in to set location"
+                            : `Finish location on ${name}`}
+                    </Text>
+                  )}
+                {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
+              </View>
+              <Icon name="arrow" color={c.muted} size={18} />
+            </Button>
+            {on && (
+              <Button
+                accessibilityLabel={`Disconnect ${name}`}
+                onPress={() => disconnect(provider)}
+              >
+                <Text style={s.action}>Disconnect</Text>
+              </Button>
+            )}
+          </View>
+        );
+      })}
+      {typeof __DEV__ !== "undefined" && __DEV__ && (
+        <View style={s.row}>
+          <Text style={[s.note, s.grow]}>Manual capture (debug)</Text>
+          <Switch
+            accessibilityRole="switch"
+            hitSlop={10}
+            accessibilityLabel="Manual capture (debug)"
+            value={debug}
+            onValueChange={setDebug}
+            trackColor={{ true: c.mint, false: c.border }}
+          />
+        </View>
+      )}
+    </Sheet>
+  );
+}
+
+export function Results({
+  connected,
+  unshown = [],
+  states,
+  results,
+  fix,
+  hasProducts,
+  reduced,
+}: {
+  reduced: boolean;
+  connected: readonly Provider[];
+  unshown?: readonly Provider[];
+  states: Connections;
+  results: Partial<Record<Provider, StoreResult | "loading">>;
+  fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
+  hasProducts: boolean;
+}) {
+  const providers = [
+    ...connected,
+    ...PROVIDERS.filter((provider) => !connected.includes(provider)),
+  ];
+  const searching = connected.some(
+    (provider) => results[provider] === "loading",
+  );
+  const skipped = providers.filter(
+    (provider) =>
+      !connected.includes(provider) &&
+      !results[provider] &&
+      typeof states[provider] !== "object",
+  ).length;
+  const issues = providers.flatMap((provider) => {
+    const result = results[provider];
+    if (typeof result !== "object" || !("url" in result)) return [];
+    const blocked =
+      provider === "instamart" &&
+      result.status === "attention" &&
+      result.reason === "blocked";
+    const address = blocked
+      ? "Open Instamart to check your delivery location"
+      : connectionState(result) === "address"
+        ? connectionLabel(provider, "address")
+        : undefined;
+    return [
+      {
+        provider,
+        address,
+        url: blocked
+          ? STORES[provider].start
+          : address
+            ? (ADDRESS_PAGES[provider] ?? result.url)
+            : result.url,
+        diagnostic: result.diagnostic,
+        hint:
+          result.status === "attention"
+            ? (address ?? ATTENTION_TEXT[result.reason])
+            : STATUS_TEXT.timed_out,
+      },
+    ];
+  });
+  return (
+    <View style={s.results}>
+      <Text accessibilityRole="header" style={s.title}>
+        Your stores
+      </Text>
+      {skipped > 0 && (
+        <Text style={s.note}>
+          {skipped} {skipped === 1 ? "store needs" : "stores need"} setup. Tap a
+          highlighted store to fix it.
+        </Text>
+      )}
+      <View style={s.chips}>
+        {providers.map((provider) => {
+          const name = STORES[provider].name;
+          const on = connected.includes(provider);
+          const result = results[provider];
+          const issue = issues.find((entry) => entry.provider === provider);
+          const access =
+            states[provider] ??
+            (on ? "connected" : initialConnection(provider));
+          if (typeof access === "object")
+            return (
+              <View key={provider} style={s.chip}>
+                <StoreMark small provider={provider} />
+                <Text style={s.chipText}>
+                  {connectionLabel(provider, access)}
+                </Text>
+              </View>
+            );
+          const retrySetup = !on && !issue && access === "retry";
+          const address = issue?.address || access === "address" || retrySetup;
+          const state =
+            result === "loading"
+              ? STATUS_TEXT.loading
+              : on && result?.status === "found"
+                ? `${result.items.length} found`
+                : on && result?.status === "no_results"
+                  ? "No matches"
+                  : retrySetup
+                    ? `${name}: Couldn’t verify prices. Retry`
+                    : connectionLabel(provider, access);
+          const uncertain = on && unshown.includes(provider);
+          const content = (
+            <>
+              <StoreMark small provider={provider} />
+              {result === "loading" && !reduced && (
+                <ActivityIndicator size="small" color={c.mint} />
+              )}
+              <Text
+                style={[
+                  s.chipText,
+                  (issue || !on) && s.warn,
+                  typeof result === "object" &&
+                    result.status === "found" &&
+                    s.bestText,
+                ]}
+              >
+                {retrySetup
+                  ? `${name} · Prices unverified`
+                  : !on && access === "address"
+                    ? `${name} · Set location`
+                    : state}
+              </Text>
+              {uncertain && <Text style={s.note}>Location unconfirmed</Text>}
+              {(issue || !on) && (
+                <Icon name="arrow" size={16} color={c.warning} />
+              )}
+            </>
+          );
+          return issue || !on ? (
+            <Button
+              key={provider}
+              accessibilityLabel={
+                issue?.address ??
+                (access === "retry" && !retrySetup ? `Retry ${name}` : state)
+              }
+              style={[s.chip, s.issue]}
+              onPress={() =>
+                fix(
+                  provider,
+                  issue?.url ??
+                    (address ? ADDRESS_PAGES[provider] : undefined) ??
+                    STORES[provider].start,
+                  address ? "address" : "fix",
+                )
+              }
+            >
+              {content}
+            </Button>
+          ) : (
+            <View
+              key={provider}
+              accessible
+              accessibilityLabel={`${name}: ${state}${uncertain ? ". Location unconfirmed" : ""}`}
+              style={s.chip}
+            >
+              {content}
+            </View>
+          );
+        })}
+      </View>
+      {issues.map(({ provider, hint, diagnostic }) => (
+        <View key={provider} style={s.detail}>
+          <Text style={[s.note, s.warn]}>
+            {STORES[provider].name}: {hint}.
+          </Text>
+          {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
+        </View>
+      ))}
+      {searching ? (
+        <View
+          accessible
+          accessibilityLabel="Searching your stores"
+          accessibilityState={{ busy: true }}
+          style={s.comparison}
+        >
+          <View style={s.product}>
+            <View style={s.image} />
+            <View style={s.grow}>
+              <Skeleton />
+            </View>
+          </View>
+          <View style={s.offer}>
+            <Skeleton />
+            <Skeleton />
+          </View>
+        </View>
+      ) : (
+        !hasProducts && (
+          <View style={s.empty}>
+            <Icon name="search" size={30} color={c.mint} />
+            <Text accessibilityRole="header" style={s.name}>
+              No matches yet
+            </Text>
+            <Text style={s.note}>
+              {issues.length
+                ? "Open a highlighted store above, then search again."
+                : connected.length
+                  ? "Try a shorter name or leave out the pack size."
+                  : "Connect a store to start comparing prices."}
+            </Text>
+          </View>
+        )
+      )}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  detail: {
+    backgroundColor: c.surface,
+    padding: 14,
+    borderRadius: design.offer,
+  },
+  diagnostic: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: c.muted,
+    marginTop: 6,
+    fontVariant: ["tabular-nums"],
+  },
+  root: { flex: 1, backgroundColor: c.ink },
+  grow: { flex: 1 },
+  spacer: { width: design.target },
+  instructions: { paddingHorizontal: 20, paddingBottom: 12 },
+  intro: { color: c.muted, fontSize: 15, lineHeight: 22, marginBottom: 10 },
+  title: {
+    color: c.ivory,
+    fontSize: design.title,
+    letterSpacing: -0.5,
+    fontWeight: "700",
+    flexShrink: 1,
+  },
+  done: {
+    backgroundColor: c.mint,
+    borderRadius: design.action,
+    paddingHorizontal: 16,
+  },
+  doneLabel: { color: c.ink, fontWeight: "700" },
+  web: { flex: 1, backgroundColor: "#fff" },
+  hidden: { position: "absolute", left: 0, top: 0, opacity: 0 },
+  lazyListing: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 4600,
+  },
+  note: { color: c.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
+  warn: { color: c.warning },
+  action: { color: c.mint, fontWeight: "600", fontSize: 15, flexShrink: 1 },
+  row: {
+    borderWidth: 1,
+    borderColor: c.border,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 12,
+    padding: 12,
+    borderRadius: design.card,
+    backgroundColor: c.surface,
+  },
+  badge: {
+    ...type.label,
+    color: c.ivory,
+    alignSelf: "flex-start",
+    marginTop: space.xs,
+    paddingVertical: space.xs,
+    paddingHorizontal: space.s,
+    borderRadius: radius.pill,
+    backgroundColor: c.raised,
+  },
+  rowMain: {
+    flexGrow: 1,
+    flexBasis: 175,
+    gap: 12,
+    justifyContent: "flex-start",
+  },
+  name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
+  results: { marginTop: 24, gap: 12 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: {
+    minHeight: design.target,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: design.chip,
+    backgroundColor: c.surface,
+  },
+  issue: { backgroundColor: scheme === "light" ? "#FCE8E6" : "#382925" },
+  chipText: { fontSize: 14, fontWeight: "600", color: c.muted, flexShrink: 1 },
+  comparison: {
+    marginTop: 6,
+    padding: 8,
+    gap: 8,
+    borderRadius: design.comparison,
+    backgroundColor: c.surface,
+    boxShadow: design.shadow,
+    borderWidth: 1,
+    borderColor: c.border,
+  },
+  empty: {
+    gap: 8,
+    alignItems: "center",
+    padding: 24,
+    backgroundColor: c.surface,
+    borderRadius: design.card,
+  },
+  product: { flexDirection: "row", alignItems: "center", padding: 10, gap: 16 },
+  image: { width: 68, height: 68, borderRadius: 16, backgroundColor: c.raised },
+  offer: {
+    padding: 16,
+    gap: 10,
+    borderRadius: design.offer,
+    backgroundColor: c.ink,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  bestText: { color: c.mint, fontWeight: "700" },
+});

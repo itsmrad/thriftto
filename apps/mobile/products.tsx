@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { Provider, SearchResult } from "@thriftto/comparison/demo";
+import type { SearchResult } from "@thriftto/comparison";
 import { useEffect, useState } from "react";
 import {
   Image,
@@ -10,9 +10,20 @@ import {
   View,
 } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
-import { Button, palette as c, Icon, Reveal, serif } from "./ui";
+import { quoteAge, unitPrice } from "./quotes";
+import { type RecentItem, recentItem } from "./recent-item";
+import {
+  Button,
+  palette as c,
+  design,
+  Icon,
+  Reveal,
+  serif,
+  useQuoteTime,
+} from "./ui";
 
 export type Group = SearchResult["groups"][number];
+export type Provider = Group["offers"][number]["provider"];
 export const stores: Record<Provider, string> = {
   blinkit: "Blinkit",
   zepto: "Zepto",
@@ -20,16 +31,29 @@ export const stores: Record<Provider, string> = {
   bigbasket: "BigBasket",
   "amazon-now": "Amazon Now",
   "flipkart-minutes": "Flipkart Minutes",
+  jiomart: "JioMart",
 };
 
-const groceries = [
-  { name: "Milk", image: require("./assets/products/milk.png") },
-  { name: "Eggs", image: require("./assets/products/eggs.png") },
-  { name: "Atta", image: require("./assets/products/atta.png") },
-  { name: "Rice", image: require("./assets/products/rice.png") },
-  { name: "Bread", image: require("./assets/products/bread.png") },
-  { name: "Cooking Oil", image: require("./assets/products/oil.png") },
-  { name: "Paneer", image: require("./assets/products/paneer.png") },
+export const groceries = [
+  { name: "Milk", short: "Milk", image: require("./assets/products/milk.png") },
+  { name: "Eggs", short: "Eggs", image: require("./assets/products/eggs.png") },
+  { name: "Atta", short: "Atta", image: require("./assets/products/atta.png") },
+  { name: "Rice", short: "Rice", image: require("./assets/products/rice.png") },
+  {
+    name: "Bread",
+    short: "Bread",
+    image: require("./assets/products/bread.png"),
+  },
+  {
+    name: "Cooking Oil",
+    short: "Oil",
+    image: require("./assets/products/oil.png"),
+  },
+  {
+    name: "Paneer",
+    short: "Paneer",
+    image: require("./assets/products/paneer.png"),
+  },
 ];
 
 const favoritesKey = "swiftto:saved";
@@ -76,49 +100,91 @@ export function useFavorites() {
   return { saved, toggle, temporary };
 }
 
+const recentKey = "thriftto.recentSearches";
+
+/** The last six searches, kept on this device only. */
+export function useRecentSearches() {
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => {
+    void AsyncStorage.getItem(recentKey)
+      .then((raw) => {
+        const value: unknown = JSON.parse(raw ?? "[]");
+        if (Array.isArray(value))
+          setRecent(
+            value
+              .filter(
+                (item): item is string =>
+                  typeof item === "string" &&
+                  item.length > 0 &&
+                  item.length <= 64,
+              )
+              .slice(0, 6),
+          );
+      })
+      .catch(() => {});
+  }, []);
+  function remember(query: string) {
+    const clean = query.trim().replace(/\s+/g, " ");
+    if (!clean || clean.length > 64) return;
+    setRecent((current) => {
+      const next = [
+        clean,
+        ...current.filter((item) => item.toLowerCase() !== clean.toLowerCase()),
+      ].slice(0, 6);
+      void AsyncStorage.setItem(recentKey, JSON.stringify(next)).catch(
+        () => {},
+      );
+      return next;
+    });
+  }
+  return { recent, remember };
+}
+
+export type { RecentItem };
+
+const itemsKey = "thriftto.recentItems";
+
+/** Products the person added to a cart, newest first, kept on this device only. */
+export function useRecentItems() {
+  const [items, setItems] = useState<RecentItem[]>([]);
+  useEffect(() => {
+    void AsyncStorage.getItem(itemsKey)
+      .then((raw) => {
+        const value: unknown = JSON.parse(raw ?? "[]");
+        if (!Array.isArray(value)) return;
+        const clean = value
+          .map(recentItem)
+          .filter((item) => !!item)
+          .slice(0, 12);
+        setItems(clean);
+        const saved = JSON.stringify(clean);
+        if (raw && raw !== saved) return AsyncStorage.setItem(itemsKey, saved);
+      })
+      .catch(() => {});
+  }, []);
+  function remember(next: RecentItem) {
+    const item = recentItem(next);
+    if (!item) return;
+    setItems((current) => {
+      const list = [
+        item,
+        ...current.filter(
+          (entry) => entry.label !== item.label || entry.pack !== item.pack,
+        ),
+      ].slice(0, 12);
+      void AsyncStorage.setItem(itemsKey, JSON.stringify(list)).catch(() => {});
+      return list;
+    });
+  }
+  return { items, remember };
+}
+
 export function price(paise: number) {
   return `₹${(paise / 100).toFixed(paise % 100 ? 2 : 0)}`;
 }
 
 function grocery(group: Group) {
   return groceries.find(({ name }) => group.label.endsWith(name));
-}
-
-export function Discovery({
-  choose,
-  saved,
-}: {
-  choose: (name: string) => void;
-  saved: string[] | undefined;
-}) {
-  return (
-    <View style={s.discovery}>
-      {[true, false].map((isSaved) => {
-        const items = groceries.filter(
-          ({ name }) => !!saved?.includes(name) === isSaved,
-        );
-        if (!items.length) return null;
-        return (
-          <View key={String(isSaved)} style={s.matches}>
-            <Text accessibilityRole="header" style={s.heading}>
-              {isSaved ? "Saved groceries" : "Explore demo groceries"}
-            </Text>
-            {items.map(({ name, image }) => (
-              <Button
-                key={name}
-                style={s.choice}
-                onPress={() => choose(name.toLowerCase())}
-              >
-                <Image source={image} style={s.thumbnail} />
-                <Text style={s.item}>{name}</Text>
-                <Icon name="arrow" size={17} color={c.muted} />
-              </Button>
-            ))}
-          </View>
-        );
-      })}
-    </View>
-  );
 }
 
 export function Product({
@@ -138,7 +204,14 @@ export function Product({
   const compact = width / fontScale < 305;
   const item = grocery(group);
   const saved = item && favorites.saved?.includes(item.name);
-  const winners = group.offers.filter((offer) => offer.lowest);
+  const now = useQuoteTime();
+  const winners = group.offers.filter(
+    (offer) =>
+      offer.lowest &&
+      offer.available &&
+      offer.fresh &&
+      !quoteAge(offer.observedAt, now).stale,
+  );
   const first = winners[0];
   const packs = groups.filter(
     (other) => other.label === group.label && other.variant === group.variant,
@@ -158,6 +231,7 @@ export function Product({
           {products.map((product) => (
             <Button
               key={product.sku}
+              accessibilityLabel={grocery(product)?.name ?? product.label}
               accessibilityState={{ selected: packs.includes(product) }}
               onPress={() => choose(product.sku)}
               style={s.option}
@@ -184,6 +258,10 @@ export function Product({
             {group.lowestPricePaise !== null && first ? (
               <View accessibilityLiveRegion="polite">
                 <Text style={s.price}>{price(group.lowestPricePaise)}</Text>
+                <Text style={s.caption}>
+                  {unitPrice(group.pack, group.lowestPricePaise)?.label}{" "}
+                  {quoteAge(first.observedAt, now).label}
+                </Text>
                 <Text style={s.lowest}>
                   {winners.length === 1
                     ? `Lowest at ${stores[first.provider]}`
@@ -251,6 +329,7 @@ export function Product({
             return (
               <Button
                 key={sku}
+                accessibilityLabel={pack}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: selected }}
                 onPress={() => choose(sku)}
@@ -271,20 +350,23 @@ export function Product({
 
 const s = StyleSheet.create({
   discovery: { gap: 20, marginTop: 22 },
-  matches: { gap: 1 },
+  matches: { gap: 6 },
   heading: {
-    fontSize: 20,
+    fontSize: design.title,
+    letterSpacing: -0.55,
     fontWeight: "700",
     color: c.ivory,
-    marginBottom: 10,
+    marginBottom: 6,
   },
   choice: {
-    paddingVertical: 7,
-    gap: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
+    paddingVertical: 8,
+    paddingLeft: 10,
+    paddingRight: 18,
+    gap: 14,
+    borderRadius: design.card,
+    backgroundColor: c.surface,
   },
-  thumbnail: { width: 44, height: 44 },
+  thumbnail: { width: 50, height: 50 },
   item: { fontSize: 17, fontWeight: "600", color: c.ivory, flex: 1 },
   option: { marginRight: 22 },
   active: { color: c.mint, textDecorationLine: "underline", fontWeight: "700" },
@@ -324,11 +406,12 @@ const s = StyleSheet.create({
     right: -4,
     top: -8,
     backgroundColor: c.surface,
-    borderRadius: 22,
+    borderRadius: design.action,
     borderWidth: 1,
     borderColor: c.border,
   },
   segment: {
+    flexWrap: "wrap",
     backgroundColor: c.surface,
     borderWidth: 1,
     borderColor: c.border,
@@ -336,7 +419,7 @@ const s = StyleSheet.create({
     padding: 4,
     flexDirection: "row",
   },
-  pack: { flex: 1, gap: 6, borderRadius: 14 },
+  pack: { flexGrow: 1, gap: 6, paddingHorizontal: 10, borderRadius: 14 },
   selected: { backgroundColor: c.mint },
   packName: { fontWeight: "700", fontSize: 16, color: c.ivory, flexShrink: 1 },
 });

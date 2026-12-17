@@ -1,0 +1,20 @@
+{
+  "cli": { "appVersionSource": "local" },
+  "build": {
+    "base": { "node": "24.24.0", "pnpm": "12.29.0" },
+    "production": {
+      "extends": "base",
+      "env": { "EXPO_PUBLIC_BUILD_PROFILE": "production" }
+    },
+    "preview": {
+      "extends": "base",
+      "distribution": "internal",
+      "android": { "buildType": "apk" },
+      "env": {
+        "EXPO_PUBLIC_BUILD_PROFILE": "preview",
+        "EXPO_PUBLIC_PRICES_ENDPOINT": "http://100.126.9.54:8084",
+        "EXPO_PUBLIC_INGEST_ENDPOINT": "http://100.126.9.54:8084/v2/observations"
+      }
+    }
+  }
+}

@@ -9,6 +9,8 @@ import {
   DataUnavailableError,
   InvalidSearchError,
 } from "@thriftto/comparison";
+import { createAssistant } from "./assist.js";
+import { handleObservations, type IngestConfig } from "./ingest.js";
 
 const MAX_BODY_BYTES = 8 * 1024;
 const TIMEOUT_MS = 10_000;
@@ -27,6 +29,8 @@ function handleRequest(
   res: ServerResponse,
   search: ReturnType<typeof createSearch>,
   prices: ReturnType<typeof createPriceSearch>,
+  ingest: IngestConfig | undefined,
+  assistant: ReturnType<typeof createAssistant>,
 ): void {
   const hosts = req.headersDistinct.host;
   const origins = req.headersDistinct.origin;
@@ -45,7 +49,15 @@ function handleRequest(
     req.resume();
     return;
   }
-  if (req.url !== "/v1/search" && req.url !== "/v2/prices") {
+  if (req.url === "/v2/observations") {
+    handleObservations(req, res, ingest);
+    return;
+  }
+  if (
+    req.url !== "/v1/search" &&
+    req.url !== "/v2/prices" &&
+    req.url !== "/v2/assist"
+  ) {
     respond(res, 404, { error: "Not found" });
     req.resume();
     return;
@@ -101,6 +113,30 @@ function handleRequest(
       respond(res, 400, { error: "Invalid JSON" });
       return;
     }
+    if (req.url === "/v2/assist") {
+      const installs = req.headersDistinct["x-thriftto-install"];
+      const id = installs?.[0];
+      if (
+        installs &&
+        (installs.length !== 1 ||
+          !id ||
+          !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(
+            id,
+          ))
+      ) {
+        respond(res, 400, { error: "Invalid installation ID" });
+        return;
+      }
+      const quotaKey = id
+        ? `install:${id.toLowerCase()}`
+        : `ip:${req.socket.remoteAddress ?? ""}`;
+      res.setTimeout(TIMEOUT_MS + 1000);
+      void assistant.run(input, quotaKey).then(
+        ({ status, body }) => respond(res, status, body),
+        () => respond(res, 503, { error: "assistant unavailable" }),
+      );
+      return;
+    }
     try {
       respond(
         res,
@@ -122,11 +158,14 @@ function handleRequest(
 export function createApiServer(
   search: ReturnType<typeof createSearch>,
   prices = createPriceSearch(undefined),
+  ingest?: IngestConfig,
+  assistant = createAssistant({}),
 ) {
   const server = createServer(
     { connectionsCheckingInterval: 1000 },
-    (req, res) => handleRequest(req, res, search, prices),
+    (req, res) => handleRequest(req, res, search, prices, ingest, assistant),
   );
+  server.once("close", assistant.close);
   server.headersTimeout = TIMEOUT_MS;
   server.requestTimeout = TIMEOUT_MS;
   server.timeout = TIMEOUT_MS;

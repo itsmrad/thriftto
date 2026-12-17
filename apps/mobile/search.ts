@@ -1,0 +1,664 @@
+import { NOW_HOME, nowListing, searchDestinations } from "./bridge.ts";
+import {
+  acceptCapture,
+  mediaUrl,
+  PROVIDERS,
+  type Provider,
+  pageProvider,
+  type ReviewItem,
+  STORES,
+  toJsonl,
+  type UploadResult,
+  unsentObservations,
+} from "./capture.ts";
+import { closedMinutes } from "./minutes-hours.ts";
+import { sensitivePath } from "./paths.ts";
+
+export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
+  "amazon-now": NOW_HOME,
+  "flipkart-minutes":
+    "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
+};
+
+export function minutesFallback(href: string, status: number) {
+  if (status !== 404) return;
+  const query = URL.parse(href)?.searchParams.get("q");
+  if (!query || href !== searchUrl("flipkart-minutes", query)) return;
+  return `https://www.flipkart.com/hyperlocal/pr?q=${encodeURIComponent(query)}&marketplace=HYPERLOCAL&sid=search.flipkart.com`;
+}
+
+/**
+ * Public route patterns. Only automatic providers are offered for connected search.
+ * Sources are public pages that link to the pattern.
+ */
+export const SEARCH_PAGES: Record<
+  Provider,
+  { url: (query: string) => string; source: string; verified: false }
+> = {
+  blinkit: {
+    url: (q) => `https://blinkit.com/s/?q=${q}`,
+    source:
+      "Saved Blinkit listing canonical https://blinkit.com/s/ and public links like https://blinkit.com/s/?q=Huckleberry",
+    verified: false,
+  },
+  zepto: {
+    url: (q) => `https://www.zepto.com/search?query=${q}`,
+    source:
+      "Saved Zepto listing canonical https://www.zepto.com/search; browse.sh zepto.com search skill",
+    verified: false,
+  },
+  instamart: {
+    url: (q) => `https://www.swiggy.com/instamart/search?query=${q}`,
+    source:
+      "Public outgoing link https://www.swiggy.com/instamart/search?query=Ekvee (urlscan.io)",
+    verified: false,
+  },
+  bigbasket: {
+    url: (q) => `https://www.bigbasket.com/ps/?q=${q}`,
+    source:
+      "Commonly linked BigBasket /ps/?q= search path; no first-party link found",
+    verified: false,
+  },
+  "amazon-now": {
+    url: () => NOW_HOME,
+    source: "Amazon Now storefront search control; no query URL.",
+    verified: false,
+  },
+  "flipkart-minutes": {
+    url: (q) => `https://www.flipkart.com/search?q=${q}&marketplace=HYPERLOCAL`,
+    source:
+      "Public example https://www.flipkart.com/search?q=atta&marketplace=HYPERLOCAL (apify.com Flipkart Minutes docs)",
+    verified: false,
+  },
+  jiomart: {
+    url: (q) => `https://www.jiomart.com/products?q=${q}`,
+    source:
+      "JioMart desktop search form and saved rendered results at /products?q=milk",
+    verified: false,
+  },
+};
+
+export const MAX_PARALLEL = 7;
+export const PRODUCTION_PARALLEL = 2;
+export const STORE_TIMEOUT_MS = 15_000;
+export const SETTLE_MS = 8_000;
+const SLOW_STORES: Partial<Record<Provider, number>> = {
+  instamart: 20_000,
+  "amazon-now": 20_000,
+  jiomart: 20_000,
+};
+export const storeTimeout = (provider: Provider) =>
+  SLOW_STORES[provider] ?? STORE_TIMEOUT_MS;
+/** How long a background search page waits for cards after document end. */
+export const settleMs = (provider: Provider) =>
+  SETTLE_MS + storeTimeout(provider) - STORE_TIMEOUT_MS;
+export const CONNECTED_KEY = "thriftto.storeAccess";
+export const KEPT_KEY = "thriftto.keptObservations";
+const MAX_KEPT = 500;
+
+export const QUERY_SIZE =
+  /\b\d+(?:\.\d+)?\s*(?:kg|g|gm|gms|grams?|l|ltr|litres?|ml|pcs?|pieces?)\b/i;
+
+export function searchUrl(provider: Provider, query: string) {
+  const terms =
+    provider === "zepto" ? query.replace(QUERY_SIZE, " ").trim() : query.trim();
+  return SEARCH_PAGES[provider].url(
+    encodeURIComponent(/\p{L}/u.test(terms) ? terms : query.trim()),
+  );
+}
+
+export function searchTarget(provider: Provider, query: string) {
+  const url = searchUrl(provider, query);
+  return provider === "amazon-now"
+    ? { url, storefrontQuery: query.trim() }
+    : { url };
+}
+
+export function parseConnected(raw: string | null): Provider[] {
+  try {
+    const value: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(value)
+      ? PROVIDERS.filter((provider) => value.includes(provider))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+type Closed = NonNullable<ReturnType<typeof closedMinutes>>;
+export type Connection = "connected" | "address" | "login" | "retry" | Closed;
+export type Connections = Partial<Record<Provider, Connection>>;
+
+export function openStoreCount(states: Connections) {
+  return (
+    PROVIDERS.length - Number(typeof states["flipkart-minutes"] === "object")
+  );
+}
+
+export function initialConnection(provider: Provider): Connection {
+  return provider === "amazon-now" || provider === "flipkart-minutes"
+    ? "login"
+    : "address";
+}
+
+export function setupPage(
+  provider: Provider,
+  access: Connection = initialConnection(provider),
+) {
+  const address =
+    access === "address" ||
+    access === "connected" ||
+    (access === "retry" && initialConnection(provider) === "address");
+  return {
+    provider,
+    uri: (address && ADDRESS_PAGES[provider]) || STORES[provider].start,
+    mode: address ? ("address" as const) : ("connect" as const),
+  };
+}
+
+export function connectionState(result: StoreResult): Connection {
+  if (result.status === "closed") return result;
+  if (
+    result.status === "found" &&
+    result.items.some((item) => Number(item.priceInr) > 0)
+  )
+    return "connected";
+  if (result.status === "attention") {
+    if (result.reason === "location") return "address";
+    if (result.reason === "login") return "login";
+  }
+  return "retry";
+}
+
+export function restoreConnections(
+  raw: string | null,
+  verified: string | null,
+  legacy: string | null,
+  scope?: string,
+): Connections {
+  const states: Connections = {};
+  if (raw === null) {
+    for (const provider of parseConnected(legacy)) states[provider] = "retry";
+    for (const provider of parseConnected(verified))
+      states[provider] = "connected";
+    return states;
+  }
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== "object") return states;
+    const stored = (value as { scope?: unknown }).scope;
+    if (stored !== undefined && stored !== scope) {
+      if (typeof stored !== "string" || !scope) return states;
+      const old = JSON.parse(stored);
+      if (!Array.isArray(old) || old[0] !== scope) return states;
+    }
+    for (const provider of PROVIDERS) {
+      const state = (value as Record<string, unknown>)[provider];
+      if (
+        state === "connected" ||
+        state === "address" ||
+        state === "login" ||
+        state === "retry"
+      )
+        states[provider] = state;
+      else if (
+        provider === "flipkart-minutes" &&
+        state &&
+        typeof state === "object" &&
+        "opens" in state &&
+        typeof state.opens === "string" &&
+        "until" in state
+      ) {
+        const closed = closedMinutes(`closed:${state.opens}`, new Date());
+        if (closed && closed.until === state.until) states[provider] = closed;
+      }
+    }
+  } catch {
+    return {};
+  }
+  return states;
+}
+
+/** A page a hidden WebView loads once: a store search, or one item's add-to-cart. */
+export type Job =
+  | {
+      id: string;
+      kind: "search";
+      provider: Provider;
+      url: string;
+      storefrontQuery?: string;
+    }
+  | {
+      id: string;
+      kind: "cart";
+      provider: Provider;
+      url: string;
+      productId: string;
+      label?: string;
+      pack?: string;
+      searchOnly?: true;
+      quantity: number;
+      priceInr: string;
+    };
+
+export type JobEvent =
+  | {
+      type: "message";
+      data: string;
+      url: string;
+      readback?: true;
+      listingUrl?: string;
+    }
+  | { type: "loading"; url: string; switched?: true }
+  | {
+      type: "error";
+      url: string;
+      statusCode?: number;
+      reason?: "blocked" | "navigation" | "location" | "login";
+    };
+
+export function searchNavigation(provider: Provider, href: string) {
+  if (sensitivePath(href)) return false;
+  if (pageProvider(href) === provider) return true;
+  const url = URL.parse(href);
+  return (
+    provider === "blinkit" &&
+    url?.origin === "https://www.blinkit.com" &&
+    !url.username &&
+    !url.password
+  );
+}
+
+function diagnosticPath(provider: Provider, href: string) {
+  if (provider === "amazon-now" && href === NOW_HOME)
+    return "www.amazon.in/tez/browse/home";
+  const url = URL.parse(href);
+  if (!url || !searchNavigation(provider, href)) return "route unavailable";
+  const path = url.pathname;
+  const safe =
+    /^\/(?:s|ps|products|search|tez\/browse|instamart\/search|login|signin|sign-in|account\/login|ap\/signin|captcha|challenge)?\/?$/i.test(
+      path,
+    );
+  return (
+    url.hostname +
+    (safe ? path : path.startsWith("/search/") ? "/search/…" : "/…")
+  );
+}
+
+type Timers = {
+  set: (fn: () => void, ms: number) => unknown;
+  clear: (handle: unknown) => void;
+};
+
+const realTimers: Timers = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+export function runJobs<T>(options: {
+  jobs: readonly Job[];
+  mount: (active: readonly Job[]) => void;
+  settle: (job: Job, event: JobEvent) => T | undefined;
+  timeout: (job: Job) => T;
+  update: (job: Job, result: T) => void;
+  done: (results: ReadonlyMap<string, T>) => void;
+  timeoutMs?: number;
+  timers?: Timers;
+  parallel?: number;
+  abort?: (result: T) => boolean;
+}) {
+  const timers = options.timers ?? realTimers;
+  const queue = [...options.jobs];
+  const active = new Map<
+    string,
+    { job: Job; timer: unknown; switched?: true }
+  >();
+  const results = new Map<string, T>();
+  let stopped = false;
+
+  function finish(id: string, result: T) {
+    const run = active.get(id);
+    if (!run || stopped) return;
+    timers.clear(run.timer);
+    active.delete(id);
+    results.set(id, result);
+    options.update(run.job, result);
+    if (options.abort?.(result)) queue.length = 0;
+    fill();
+  }
+
+  function fill() {
+    while (queue.length && active.size < (options.parallel ?? MAX_PARALLEL)) {
+      const job = queue.shift() as Job;
+      const timer = timers.set(
+        () => finish(job.id, options.timeout(job)),
+        options.timeoutMs ?? storeTimeout(job.provider),
+      );
+      active.set(job.id, { job, timer });
+    }
+    options.mount([...active.values()].map((run) => run.job));
+    if (!active.size && !queue.length) {
+      stopped = true;
+      options.done(results);
+    }
+  }
+
+  fill();
+  return {
+    event(id: string, event: JobEvent) {
+      const run = active.get(id);
+      if (!run) return;
+      if (
+        event.type === "loading" &&
+        event.switched &&
+        !run.switched &&
+        run.job.kind === "search" &&
+        (run.job.provider === "flipkart-minutes" ||
+          run.job.provider === "amazon-now") &&
+        event.url === run.job.url
+      ) {
+        run.switched = true;
+        timers.clear(run.timer);
+        run.timer = timers.set(
+          () => finish(id, options.timeout(run.job)),
+          options.timeoutMs ?? storeTimeout(run.job.provider),
+        );
+      }
+      const result = options.settle(run.job, event);
+      if (result !== undefined) finish(id, result);
+    },
+    cancel() {
+      if (stopped) return;
+      stopped = true;
+      for (const run of active.values()) timers.clear(run.timer);
+      active.clear();
+      queue.length = 0;
+      options.mount([]);
+    },
+  };
+}
+
+export type Attention = "login" | "location" | "captcha" | "blocked" | "error";
+
+export type StoreResult = { diagnostic?: string } & (
+  | Closed
+  | { status: "found"; items: ReviewItem[] }
+  | { status: "no_results" }
+  | { status: "attention"; reason: Attention; url: string }
+  | { status: "timed_out"; url: string }
+);
+
+export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
+  loading: "Searching…",
+  closed: "Closed",
+  found: "Found",
+  no_results: "No matching items",
+  attention: "Needs attention",
+  timed_out: "Didn’t load in time",
+};
+
+export const ATTENTION_TEXT: Record<Attention, string> = {
+  login: "Sign in on the store",
+  location: "Set your delivery location on the store",
+  captcha: "The store wants you to complete a check",
+  blocked: "The store blocked this search",
+  error: "The store page didn’t load",
+};
+
+const listings = new WeakMap<ReviewItem, string>();
+export function listingFor(item: ReviewItem) {
+  return listings.get(item);
+}
+
+export function settleSearch(
+  job: Job,
+  event: JobEvent,
+  now: Date,
+  elapsed = 0,
+  pin?: string,
+): StoreResult | undefined {
+  if (event.type === "loading") return;
+  const describe = (page: string, cards: number, reason: string) =>
+    `${diagnosticPath(job.provider, event.url)} · ${page} · ${elapsed} ms · ${cards} cards · ${reason}`;
+  if (event.type === "error")
+    return {
+      status: "attention",
+      reason:
+        event.reason === "blocked" ||
+        event.reason === "location" ||
+        event.reason === "login"
+          ? event.reason
+          : "error",
+      url:
+        job.kind === "search" &&
+        job.provider === "flipkart-minutes" &&
+        event.url === job.url &&
+        event.statusCode === 404
+          ? (minutesFallback(job.url, event.statusCode) ?? job.url)
+          : job.url,
+      diagnostic: describe(event.reason ?? "error", 0, "not parsed"),
+    };
+  if (
+    !(
+      job.kind === "search" &&
+      job.provider === "amazon-now" &&
+      job.storefrontQuery &&
+      event.url === NOW_HOME &&
+      job.url === NOW_HOME
+    ) &&
+    !searchNavigation(job.provider, event.url)
+  )
+    return undefined;
+  if (job.provider === "flipkart-minutes") {
+    const closed = closedMinutes(event.data, now);
+    if (closed) return closed;
+  }
+  const result = acceptCapture(event.data, job.provider, now);
+  if ("error" in result) return undefined;
+  const count = result.diagnostic?.cards ?? result.items.length;
+  const reason = result.diagnostic?.reason ?? "none";
+  const synthetic = result.items.filter((item) => item.searchOnly).length;
+  const diagnostic = describe(
+    result.page,
+    count,
+    result.page !== "ok"
+      ? "not captured"
+      : !result.items.length && count && reason === "none"
+        ? "candidate rejected"
+        : reason,
+  );
+  const counts = result.items.length
+    ? ` · ${result.items.length - synthetic} real / ${synthetic} synthetic`
+    : "";
+  if (result.page !== "ok")
+    return {
+      status: "attention",
+      reason: result.page,
+      url: job.url,
+      diagnostic,
+    };
+  if (
+    !result.items.length &&
+    (count || reason === "parserError" || reason === "searchIncomplete")
+  )
+    return { status: "attention", reason: "error", url: job.url, diagnostic };
+  const items = pin
+    ? result.items.map((item) => ({ ...item, pin }))
+    : result.items;
+  if (job.kind === "search" && job.provider !== "blinkit") {
+    const listing =
+      job.provider === "amazon-now" && job.storefrontQuery
+        ? nowListing(job.storefrontQuery)
+        : event.listingUrl &&
+            searchDestinations(job.url).includes(event.listingUrl)
+          ? event.listingUrl
+          : job.url;
+    for (const item of items)
+      if (job.provider !== "instamart" || item.searchOnly)
+        listings.set(item, listing);
+  }
+  return items.length
+    ? {
+        status: "found",
+        items,
+        diagnostic: diagnostic + counts,
+      }
+    : { status: "no_results", diagnostic };
+}
+
+export function startSearch(options: {
+  parallel?: number;
+  timeoutMs?: number;
+  pin?: string;
+  query: string;
+  connected: readonly Provider[];
+  mount: (active: readonly Job[]) => void;
+  update: (provider: Provider, result: StoreResult) => void;
+  done: (items: ReviewItem[]) => void;
+  now?: () => Date;
+  timers?: Timers;
+}) {
+  const jobs = PROVIDERS.filter((provider) =>
+    options.connected.includes(provider),
+  ).map(
+    (provider): Job => ({
+      id: provider,
+      kind: "search",
+      provider,
+      ...searchTarget(provider, options.query),
+    }),
+  );
+  const now = options.now ?? (() => new Date());
+  const starts = new Map<string, number>();
+  const elapsed = (id: string, time: Date) =>
+    Math.max(0, time.getTime() - (starts.get(id) ?? time.getTime()));
+  const paths = new Map<string, string>();
+  return runJobs<StoreResult>({
+    jobs,
+    ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+    ...(options.parallel ? { parallel: options.parallel } : {}),
+    mount: (active) => {
+      for (const job of active)
+        if (!starts.has(job.id)) starts.set(job.id, now().getTime());
+      options.mount(active);
+    },
+    settle: (job, event) => {
+      if (event.type === "loading") {
+        paths.set(job.id, diagnosticPath(job.provider, event.url));
+        return;
+      }
+      const time = now();
+      return settleSearch(job, event, time, elapsed(job.id, time), options.pin);
+    },
+    timeout: (job) => ({
+      status: "timed_out",
+      url: job.url,
+      diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(storeTimeout(job.provider), elapsed(job.id, now()))} ms · 0 cards · no response`,
+    }),
+    update: (job, result) => options.update(job.provider, result),
+    done: (results) =>
+      options.done(
+        [...results.values()].flatMap((result) =>
+          result.status === "found" ? result.items : [],
+        ),
+      ),
+    ...(options.timers ? { timers: options.timers } : {}),
+  });
+}
+
+export type PackGroup = {
+  imageUrl?: string;
+  imageProvider?: Provider;
+  pack: string;
+  items: ReviewItem[];
+  best: ReadonlySet<string>;
+};
+
+export function groupByPack(
+  items: readonly ReviewItem[],
+  normalize = (pack: string) => pack.toLowerCase().replace(/\s+/g, " ").trim(),
+): PackGroup[] {
+  const groups = new Map<string, ReviewItem[]>();
+  for (const item of items) {
+    const key = normalize(item.pack);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  const paise = (item: ReviewItem) => Math.round(Number(item.priceInr) * 100);
+  return [...groups.entries()]
+    .map(([pack, group]) => {
+      const sorted = [...group].sort(
+        (a, b) =>
+          Number(b.available) - Number(a.available) || paise(a) - paise(b),
+      );
+      const cheapest = sorted.find((item) => item.available);
+      const best = new Set(
+        cheapest
+          ? sorted
+              .filter(
+                (item) => item.available && paise(item) === paise(cheapest),
+              )
+              .map((item) => item.id)
+          : [],
+      );
+      const result: PackGroup = { pack, items: sorted, best };
+      for (const item of sorted) {
+        const image = mediaUrl(item.provider, item.imageUrl);
+        if (image) {
+          result.imageUrl = image;
+          result.imageProvider = item.provider;
+          break;
+        }
+      }
+      return result;
+    })
+    .sort((a, b) => {
+      const low = (group: PackGroup) =>
+        group.best.size ? paise(group.items[0] as ReviewItem) : Infinity;
+      return low(a) - low(b) || b.items.length - a.items.length;
+    });
+}
+
+export async function deliver(options: {
+  active?: () => boolean;
+  items: readonly ReviewItem[];
+  pin: string | undefined;
+  token: string | undefined;
+  endpoint: string | undefined;
+  send: (
+    endpoint: string,
+    token: string,
+    body: string,
+  ) => Promise<void> | Promise<UploadResult>;
+  read: () => Promise<string | null>;
+  write: (value: string) => Promise<void>;
+}): Promise<"none" | "sent" | "kept"> {
+  if (!options.items.length || options.active?.() === false) return "none";
+  let unsent = options.items;
+  const body =
+    options.pin && options.token && options.endpoint
+      ? toJsonl([...options.items], options.pin)
+      : undefined;
+  if (body && options.token && options.endpoint) {
+    try {
+      const result = await options.send(options.endpoint, options.token, body);
+      if (!result) return "sent";
+      unsent = unsentObservations(options.items, result);
+      if (!unsent.length) return "sent";
+    } catch {}
+  }
+  let kept: unknown[] = [];
+  try {
+    const value: unknown = JSON.parse((await options.read()) ?? "[]");
+    if (Array.isArray(value)) kept = value;
+  } catch {}
+  if (options.active?.() === false) return "none";
+  await options.write(
+    JSON.stringify(
+      [
+        ...kept,
+        ...unsent.map((item) => ({ ...item, pin: options.pin ?? null })),
+      ].slice(-MAX_KEPT),
+    ),
+  );
+  return "kept";
+}

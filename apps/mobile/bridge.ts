@@ -1,0 +1,280 @@
+import { parseUrl } from "@thriftto/capture";
+import {
+  AMAZON_NOW_ENTRY,
+  navigationDecision,
+  type Provider,
+  STORES,
+} from "./capture.ts";
+import { capturePath } from "./paths.ts";
+export const canInspect = capturePath;
+export const NOW_HOME = "https://www.amazon.in/tez/browse/home";
+export const NOW_SEARCH = AMAZON_NOW_ENTRY.replace(
+  "/browse?",
+  "/browse/search?",
+);
+export function nowListing(query: string) {
+  return `${NOW_SEARCH}&searchKeyword=${encodeURIComponent(query)}`;
+}
+export function nowDestinations(query: string) {
+  const prefix = `${NOW_SEARCH}&searchKeyword=`;
+  const encoded = encodeURIComponent(query);
+  return [
+    NOW_HOME,
+    NOW_SEARCH,
+    nowListing(query),
+    prefix + encoded.replaceAll("%20", "+"),
+    prefix + encodeURIComponent(encoded),
+  ];
+}
+export function openStoreControl(
+  provider: Provider,
+  control: "location" | "login",
+) {
+  const start = STORES[provider].start;
+  const label =
+    control === "location"
+      ? /^(?:(?:select|choose|set|change|enter|add|update) (?:your )?(?:delivery )?(?:location|address|pin ?code)|deliver to|delivery location)$/i
+      : /^(?:log ?in|sign ?in)(?: ?\/ ?(?:sign ?up|register))?$/i;
+  return `(()=>{
+    if(window!==top||location.href!==${JSON.stringify(start)}||
+      document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]'))return;
+    const matches=[...document.querySelectorAll('button,[role="button"],header [aria-label],[data-testid="location-selector"],[class*="LocationBar__Container"]')].filter(el=>{
+      if(el.closest('form,[disabled],[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]'))return false;
+      const text=(el.getAttribute("aria-label")||el.innerText||"").trim().replace(/\\s+/g," ");
+      if(!${label}.test(text)&&!(${control === "location"}&&el.matches('[data-testid="location-selector"],[class*="LocationBar__Container"]')))return false;
+      const box=el.getBoundingClientRect();
+      return box.width>0&&box.height>0&&el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
+    });
+    if(matches.length===1)matches[0].click();
+  })();true;`;
+}
+export function visibleDecision(
+  href: string,
+  top?: boolean,
+  signIn?: Provider,
+) {
+  const decision = navigationDecision(href, true);
+  if (signIn === "instamart") {
+    if (top === false || decision === "block") return "block";
+    const url = new URL(href);
+    if (
+      url.protocol !== "https:" ||
+      url.port ||
+      !/^(?:www\.)?swiggy\.(?:com|in)$/.test(url.hostname)
+    )
+      return "external";
+    if (
+      /^\/(?:login|sign-?in|auth|account|my-account|profile)(?:\/|$)/i.test(
+        url.pathname,
+      )
+    )
+      return "load";
+  }
+  // Visible store pages need third-party frames such as reCAPTCHA; hidden capture pages keep their own stricter rule.
+  if (top === false) return decision === "block" ? "block" : "load";
+  return decision;
+}
+
+export function signInRedirect(start: string, target: string) {
+  const url = URL.parse(target);
+  return (
+    !!url &&
+    url.origin === URL.parse(start)?.origin &&
+    !url.username &&
+    !url.password &&
+    /^\/(?:login|signin|sign-in|ap\/signin|account\/login)\/?$/i.test(
+      url.pathname,
+    )
+  );
+}
+
+export function searchDestinations(href: string) {
+  const urls = [href];
+  const source = parseUrl(href);
+  if (
+    source?.origin === "https://www.jiomart.com" &&
+    source.pathname === "/products" &&
+    href.includes("%20") &&
+    canInspect(href)
+  )
+    urls.push(href.replaceAll("%20", "+"));
+  if (
+    source?.origin === "https://www.swiggy.com" &&
+    source.pathname === "/instamart/search" &&
+    source.searchParams.size === 1 &&
+    canInspect(href)
+  ) {
+    const query = source.searchParams.get("query");
+    if (query)
+      for (const value of new Set([
+        encodeURIComponent(query),
+        source.searchParams.toString().slice("query=".length),
+      ])) {
+        const base = source.origin + source.pathname;
+        urls.push(
+          `${base}?custom_back=true&query=${value}`,
+          `${base}?query=${value}&custom_back=true`,
+        );
+      }
+  }
+  return urls;
+}
+
+export function minutesLocationGate(href: string) {
+  const url = URL.parse(href);
+  return (
+    url?.origin === "https://www.flipkart.com" &&
+    !url.username &&
+    !url.password &&
+    !url.hash &&
+    url.pathname === "/hyperlocal-preview-page" &&
+    url.searchParams.getAll("marketplace").length === 1 &&
+    url.searchParams.get("marketplace") === "HYPERLOCAL" &&
+    !!url.searchParams.get("originalUrl")
+  );
+}
+
+export function minutesAddressSwitch(href: string, search: string) {
+  const url = URL.parse(href);
+  if (
+    url?.origin !== "https://www.flipkart.com" ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    url.pathname !== "/flipkart-minutes-store" ||
+    url.searchParams.size !== 3 ||
+    url.searchParams.get("marketplace") !== "HYPERLOCAL" ||
+    url.searchParams.get("autoSwitchAddress") !== "true"
+  )
+    return false;
+  const original = url.searchParams.get("originalUrl");
+  const back = original && URL.parse(original, url.origin);
+  if (
+    !back ||
+    back.origin !== url.origin ||
+    back.username ||
+    back.password ||
+    back.hash ||
+    back.pathname !== "/search"
+  )
+    return false;
+  const requested = URL.parse(search);
+  return (
+    requested?.origin === url.origin &&
+    requested.pathname === "/search" &&
+    requested.searchParams.get("marketplace") === "HYPERLOCAL" &&
+    back.searchParams.getAll("q").length === 1 &&
+    back.searchParams.get("q") === requested.searchParams.get("q") &&
+    (back.searchParams.size === 1 ||
+      (back.searchParams.size === 2 &&
+        back.searchParams.get("marketplace") === "HYPERLOCAL"))
+  );
+}
+
+export function bridge(
+  operation: string,
+  href: string,
+  product?: string,
+  nowQuery?: string,
+) {
+  const nowSearch =
+    !product &&
+    href === NOW_HOME &&
+    !!nowQuery?.trim() &&
+    nowQuery.length <= 80;
+  const destinations = nowSearch
+    ? nowDestinations(nowQuery as string)
+    : product
+      ? [href]
+      : searchDestinations(href);
+  let committed: string | undefined;
+  let closed = false;
+  const origin = URL.parse(href)?.origin;
+  const allows = (url: string) =>
+    destinations.includes(url) &&
+    (!committed || committed === href || url === committed);
+  return {
+    allows,
+    commit(url: string) {
+      const canonicalCommit = committed === href && url !== href;
+      if (
+        closed ||
+        (committed && !canonicalCommit) ||
+        !destinations.includes(url) ||
+        !(canInspect(url) || nowSearch)
+      ) {
+        closed = true;
+        return false;
+      }
+      committed = url;
+      return true;
+    },
+    invalidate() {
+      closed = true;
+    },
+    script(code: string) {
+      if (!committed || closed) return "";
+      const payload = JSON.stringify({ operation, href: committed, product });
+      const allowed = committed === href ? destinations : [committed];
+      return `(()=>{const allowed=${JSON.stringify(allowed)};if(window!==top||!allowed.includes(location.href))return;
+        const documentAtStart=document;
+        const send=window.ReactNativeWebView.postMessage.bind(window.ReactNativeWebView);
+        const context=${payload};
+        ((window)=>{${nowSearch ? `window.__thrifttoQuery=${JSON.stringify(nowQuery)};` : ""}${code}
+        })({ReactNativeWebView:{postMessage(data){
+          if(allowed.includes(location.href)&&document===documentAtStart)send(JSON.stringify({...context,data}));
+        }}});
+      })();true;`;
+    },
+    accept(sender: string, data: string, diagnostic?: (data: unknown) => void) {
+      if (!committed || closed || !origin || data.length > 2_000_000) return;
+      if (!allows(sender) && sender !== origin && sender !== `${origin}/`)
+        return;
+      try {
+        const envelope: unknown = JSON.parse(data);
+        if (
+          !envelope ||
+          typeof envelope !== "object" ||
+          !("operation" in envelope) ||
+          envelope.operation !== operation ||
+          !("href" in envelope) ||
+          envelope.href !== committed ||
+          ("product" in envelope ? envelope.product : undefined) !== product ||
+          !("data" in envelope) ||
+          typeof envelope.data !== "string"
+        )
+          return;
+        if (
+          (typeof __DEV__ === "undefined" || __DEV__) &&
+          product &&
+          diagnostic &&
+          envelope.data.length <= 4096 &&
+          envelope.data.startsWith('{"type":"thriftto-cart-trace",')
+        ) {
+          diagnostic(JSON.parse(envelope.data));
+          return;
+        }
+        if (
+          product &&
+          envelope.data.length <= 2048 &&
+          envelope.data.startsWith("{")
+        ) {
+          const report: unknown = JSON.parse(envelope.data);
+          if (
+            report &&
+            typeof report === "object" &&
+            "type" in report &&
+            report.type === "thriftto-cart" &&
+            "status" in report &&
+            report.status === "progress"
+          )
+            return envelope.data;
+        }
+        closed = true;
+        return envelope.data;
+      } catch {
+        return;
+      }
+    },
+  };
+}

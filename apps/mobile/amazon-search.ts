@@ -1,0 +1,157 @@
+import { interruption } from "./address-search";
+
+function visible(element: HTMLElement) {
+  if (
+    element.closest(
+      "[hidden],[aria-hidden=true],[aria-disabled=true],[disabled],[role=dialog],[aria-modal=true],[data-testid*='address' i]:not(input),[data-testid*='location' i]:not(input)",
+    )
+  )
+    return false;
+  const style = getComputedStyle(element);
+  const box = element.getBoundingClientRect();
+  if (
+    !box.width ||
+    !box.height ||
+    style.visibility !== "visible" ||
+    style.display === "none"
+  )
+    return false;
+  const front = document.elementFromPoint(
+    box.left + box.width / 2,
+    box.top + box.height / 2,
+  );
+  return !!front && element.contains(front);
+}
+
+export function needsNowLocation() {
+  return [
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-testid="address-selection-search-input"]',
+    ),
+  ].some(visible);
+}
+
+export function nowSearch(query: string) {
+  let openedAt: number | undefined;
+  let reopened = false;
+  let typed = false;
+  let submitted = false;
+  const href = location.href;
+  const original = document;
+  return () => {
+    if (location.href !== href || document !== original) return false;
+    if (submitted) return true;
+    const fields = [
+      ...document.querySelectorAll<HTMLInputElement>(
+        'input[data-testid="search-input"],input[role="searchbox"]:not([data-testid*="address" i]):not([data-testid*="location" i])',
+      ),
+    ].filter(visible);
+    const field = fields[0];
+    if (
+      !field ||
+      fields.length !== 1 ||
+      !query ||
+      query.length > 256 ||
+      /\p{Cc}/u.test(query)
+    )
+      return false;
+    if (
+      field.readOnly ||
+      (openedAt === undefined &&
+        location.pathname === "/tez/browse/home" &&
+        field.matches('[data-testid="search-input"]') &&
+        !field.closest("form") &&
+        !field.parentElement?.querySelector("button"))
+    ) {
+      if (openedAt === undefined) {
+        openedAt = Date.now();
+        field.click();
+      } else if (
+        !reopened &&
+        !typed &&
+        location.pathname === "/tez/browse/home" &&
+        field.matches('[data-testid="search-input"]') &&
+        Date.now() - openedAt >= 2_000
+      ) {
+        reopened = true;
+        field.click();
+      }
+      return false;
+    }
+    if (!typed) {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      if (!setter) return false;
+      typed = true;
+      field.focus();
+      if (
+        location.href !== href ||
+        document !== original ||
+        !visible(field) ||
+        needsNowLocation() ||
+        interruption()
+      )
+        return false;
+      setter.call(field, query);
+      field.dispatchEvent(
+        typeof InputEvent === "function"
+          ? new InputEvent("input", {
+              bubbles: true,
+              data: query,
+              inputType: "insertText",
+            })
+          : new Event("input", { bubbles: true }),
+      );
+      return false;
+    }
+    if (field.value !== query) return false;
+    const region =
+      field.closest('form,[role="search"]') ??
+      field.parentElement?.parentElement;
+    if (!region) return false;
+    const buttons = [
+      ...region.querySelectorAll<HTMLElement>(
+        'button[aria-label="Search" i],[role="button"][aria-label="Search" i],button[data-testid="search-submit"], [role="button"][data-testid="search-submit"]',
+      ),
+    ].filter(visible);
+    if (
+      !buttons.length &&
+      location.pathname === "/tez/browse/search" &&
+      field.matches('[data-testid="search-input"][role=searchbox]') &&
+      field.form &&
+      field.form.querySelectorAll("input").length === 1 &&
+      !field.form.hasAttribute("action")
+    ) {
+      submitted = true;
+      field.form.requestSubmit();
+      return false;
+    }
+    if (
+      !buttons.length &&
+      field.closest("[role=search]") &&
+      field.matches('[data-testid="search-input"][role=searchbox]') &&
+      !field.closest("form") &&
+      typeof KeyboardEvent === "function"
+    ) {
+      submitted = true;
+      for (const type of ["keydown", "keypress", "keyup"])
+        field.dispatchEvent(
+          new KeyboardEvent(type, {
+            key: "Enter",
+            code: "Enter",
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      return false;
+    }
+    if (buttons.length !== 1 || !buttons[0]) return false;
+    submitted = true;
+    buttons[0].click();
+    return false;
+  };
+}

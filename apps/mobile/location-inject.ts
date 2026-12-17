@@ -1,0 +1,801 @@
+import type { Provider } from "./capture";
+import { redact } from "./location-trace";
+import { minutesBanner } from "./minutes-hours";
+
+type Target = {
+  provider: Provider;
+  pin: string;
+  locality: string;
+  url: string;
+  token: string;
+  check: boolean;
+  hasPoint?: boolean;
+};
+declare const target: Target;
+
+const headers: Record<Provider, string> = {
+  blinkit: '[class*="LocationBar__Container"]',
+  zepto:
+    '[class*="_location-eta"],[data-testid="user-address"],[data-testid="address-button"],[data-testid="delivery-time"]',
+  instamart:
+    '[data-testid="address-selector"],[data-testid="delivery-location"],[data-testid="address-bar"]',
+  bigbasket:
+    '[class*="AddressDropdown"],[data-testid="addressDropdown"],[data-testid="location-dropdown"],[aria-label="Select Location" i]',
+  jiomart: ".DeliverySection__addressCntAndDropdown",
+  "amazon-now":
+    '[data-testid="address-selection"],[data-testid="delivery-address"],#nav-global-location-popover-link,#glow-ingress-line2,#glow-ingress-block,#nav-global-location-data-modal-action,#nav-greeting-location',
+  "flipkart-minutes":
+    '[data-testid="delivery-pincode"],[data-testid="address-selector"],[data-testid="pincode"],[aria-label^="Deliver to" i]',
+};
+
+function visible(selector: string, root: Element | Document = document) {
+  return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
+    (el) => {
+      if (
+        el.closest(
+          "[hidden],[disabled],[inert],[aria-hidden=true],[aria-disabled=true]",
+        )
+      )
+        return false;
+      const box = el.getBoundingClientRect();
+      return (
+        box.width > 0 &&
+        box.height > 0 &&
+        el.contains(
+          document.elementFromPoint(
+            box.left + box.width / 2,
+            box.top + box.height / 2,
+          ),
+        )
+      );
+    },
+  );
+}
+
+function words(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .trim();
+}
+function label(el: HTMLElement) {
+  // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
+  return `${el.innerText ?? ""} ${el.getAttribute("aria-label") ?? ""}`
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function matches(el: HTMLElement, saved = false, deliveryChip = false) {
+  const text = words(
+    [
+      label(el),
+      ...Array.from(el.children)
+        .filter(
+          (node): node is HTMLElement =>
+            node.matches("div,span,p,strong") &&
+            !node.matches("[hidden],[aria-hidden=true]") &&
+            node.getBoundingClientRect().width > 0,
+        )
+        // biome-ignore lint/performance/useDomNodeTextContent: Inline ETA and address children can run together.
+        .map((node) => node.innerText),
+    ].join(" "),
+  );
+  const pins = text.match(/\b\d{6}\b/g);
+  if (pins) return pins.every((pin) => pin === target.pin);
+  if (
+    deliveryChip &&
+    (target.provider === "zepto" || target.provider === "flipkart-minutes")
+  ) {
+    const locality = words(target.locality.split(",")[0] ?? "");
+    if (
+      locality.length >= 4 &&
+      /\p{L}/u.test(locality) &&
+      ` ${text} `.includes(` ${locality} `)
+    )
+      return true;
+  }
+  return (
+    !saved &&
+    !!words(target.locality) &&
+    ` ${text} `.includes(` ${words(target.locality)} `)
+  );
+}
+
+function productIds() {
+  if (target.provider !== "zepto" && target.provider !== "flipkart-minutes")
+    return [];
+  const ids = new Set<string>();
+  for (const link of document.querySelectorAll<HTMLAnchorElement>(
+    'a[href*="/pvid/"],a[href*="/p/itm"]',
+  )) {
+    if (link.closest("dialog,[role=dialog],[hidden],[aria-hidden=true]"))
+      continue;
+    const href = link.getAttribute("href") ?? "";
+    const id =
+      target.provider === "zepto"
+        ? /\/pvid\/([a-f\d-]{36})(?:[/?#]|$)/i.exec(href)?.[1]
+        : /[?&]pid=([A-Z\d]{8,32})(?:[&#]|$)/.exec(href)?.[1];
+    if (id) ids.add(id);
+    if (ids.size >= 12) break;
+  }
+  return [...ids].sort();
+}
+
+function deliveryChips(selector: string) {
+  let chips = visible(selector);
+  if (
+    !["amazon-now", "flipkart-minutes", "bigbasket", "zepto"].includes(
+      target.provider,
+    )
+  )
+    return chips;
+  if (!chips.length) {
+    const candidates = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        "header,[role=banner],button,[role=button],[aria-label],span,p,div",
+      ),
+    ).slice(0, 350);
+    chips = candidates.filter((el) => {
+      if (
+        el.closest(
+          "form,footer,article,[role=dialog],[hidden],[aria-hidden=true],[inert],[disabled]",
+        )
+      )
+        return false;
+      const box = el.getBoundingClientRect();
+      if (
+        !box.width ||
+        !box.height ||
+        box.top < 0 ||
+        box.top > 230 ||
+        box.height > 150
+      )
+        return false;
+      const text = label(el);
+      if (
+        text.length > 150 ||
+        !(
+          /^(?:deliver(?:y|ing)? to\b|delivery in\b|select (?:a |your )?(?:location|address)\b|change location\b)/i.test(
+            text,
+          ) ||
+          (target.provider === "flipkart-minutes" &&
+            /^(?:pin\s*code\s*:?\s*)?\d{6}$/i.test(text))
+        )
+      )
+        return false;
+      return el.contains(
+        document.elementFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        ),
+      );
+    });
+  }
+  const withPin = chips.filter((el) => /\b\d{6}\b/.test(label(el)));
+  if (withPin.length) chips = withPin;
+  const leaf = chips.filter(
+    (el) => !chips.some((other) => other !== el && el.contains(other)),
+  );
+  return [
+    ...new Set(
+      leaf.map((el) => {
+        const parent = el.parentElement;
+        if (
+          parent &&
+          !parent.matches("body,main,form,article") &&
+          !/\b\d{6}\b/.test(label(el)) &&
+          /^(delivery in|deliver(?:y|ing)? to)/i.test(label(el)) &&
+          label(parent).length < 150 &&
+          parent.getBoundingClientRect().height < 150
+        )
+          return parent;
+        return el;
+      }),
+    ),
+  ];
+}
+
+function sync() {
+  const guestPin =
+    target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
+  const saved =
+    target.provider === "amazon-now" || target.provider === "flipkart-minutes";
+  const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
+  let opened = false;
+  let dismissed = false;
+  let retried = false;
+  let typed = false;
+  let query = "";
+  let applied = false;
+  let pinShown = false;
+  let selected = false;
+  let before: string[] = [];
+  let changed = "";
+  let confirmed = false;
+  let detected = false;
+  let allowed = false;
+  let stable: HTMLElement | undefined;
+  let interrupted = false;
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      interrupted = true;
+    },
+    { once: true, capture: true },
+  );
+  let ticks = 0;
+  let previous = "";
+  function post(state: string) {
+    (
+      window as Window & {
+        ReactNativeWebView?: { postMessage: (value: string) => void };
+      }
+    ).ReactNativeWebView?.postMessage(
+      `thriftto-location:${target.token}:${state}`,
+    );
+  }
+  let trace = (step: string, _chosen?: number) => {
+    if (__DEV__) post(`trace:${JSON.stringify({ step })}`);
+  };
+  function finish(state: string) {
+    if (target.hasPoint)
+      window.dispatchEvent?.(new Event("thriftto-location-finished"));
+    if (__DEV__) trace(state);
+    post(state);
+  }
+  function step() {
+    if (window !== top || location.href !== target.url) return;
+    if (
+      interrupted ||
+      document.querySelector(
+        'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i]',
+      )
+    )
+      return finish("manual");
+    ticks++;
+    if (guestPin && !selected && !target.check) {
+      const links = visible("#GLUXMobilePostalCodeLink");
+      if (links.length === 1 && links[0]) {
+        selected = true;
+        (links[0].querySelector("a") ?? links[0]).click();
+      }
+    }
+    if (target.provider === "flipkart-minutes") {
+      const hours = minutesBanner();
+      if (hours) return finish(hours);
+      if (
+        location.pathname === "/hyperlocal-preview-page" &&
+        /login to see saved addresses/i.test(label(document.body))
+      )
+        return finish("login");
+    }
+    if (target.provider === "jiomart" && !target.check) {
+      const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];
+      if (dismiss && !dismissed) {
+        dismissed = true;
+        dismiss.click();
+        return setTimeout(step, 300);
+      }
+      const manual =
+        !opened &&
+        /select manually/i.test(label(document.body)) &&
+        visible("button,[role=button],span,div")
+          .filter(
+            (el) =>
+              /^select manually$/i.test(label(el)) && !el.closest("form,a"),
+          )
+          .at(-1);
+      if (!opened && manual) {
+        opened = true;
+        manual.click();
+        return setTimeout(step, 300);
+      }
+    }
+    const chips = deliveryChips(header);
+    pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
+    const chip = chips.length === 1 ? chips[0] : undefined;
+    const dialogs = visible(
+      '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
+    );
+    const hint = (el: HTMLElement) =>
+      ["placeholder", "aria-label", "data-testid", "autocomplete", "name"]
+        .map((attr) => el.getAttribute(attr))
+        .join(" ");
+    const pinHint =
+      /pin[\s_-]*code|postal[\s_-]*code|zip[\s_-]*code|\bdelivery pin\b/i;
+    if (target.provider === "bigbasket" && !dismissed && !target.check) {
+      const buttons = visible(".chakra-modal__content button").filter(
+        (el) =>
+          /^continue with web$/i.test(el.textContent?.trim() ?? "") &&
+          !el.closest("a,form"),
+      );
+      if (buttons.length === 1 && buttons[0]) {
+        dismissed = true;
+        buttons[0].click();
+        setTimeout(step, 300);
+        return;
+      }
+    }
+    if (target.provider === "bigbasket" && target.hasPoint && !target.check) {
+      const prompts = visible("[role=alertdialog]").filter((el) =>
+        /allow bigbasket to detect the current location of this device/i.test(
+          label(el),
+        ),
+      );
+      if (prompts.length) {
+        const buttons = visible("button,[role=button]", prompts[0]).filter(
+          (el) => /^(allow|yes)$/i.test(label(el)) && !el.closest("a,form"),
+        );
+        if (
+          !allowed &&
+          prompts.length === 1 &&
+          buttons.length === 1 &&
+          buttons[0]
+        ) {
+          allowed = detected = true;
+          buttons[0].click();
+        }
+        return setTimeout(step, 300);
+      }
+    }
+    const fields = visible(
+      "input:not([type]),input[type=text],input[type=search],input[type=tel],input[type=number]",
+    ).filter((el) => {
+      if (guestPin) return el.id === "GLUXZipUpdateInput";
+      return (
+        !/password|one-time-code|security|otp|sign.in|login|mobile.number/i.test(
+          hint(el),
+        ) &&
+        (pinHint.test(hint(el)) ||
+          /\b(?:location|locality|area|address|landmark|neighbou?rhood|society|apartment)\b/i.test(
+            hint(el),
+          )) &&
+        !el.closest(
+          'form[action*="login"],[autocomplete="street-address"],[autocomplete="address-line1"]',
+        )
+      );
+    });
+    if (
+      visible(
+        "input[type=password],input[autocomplete=one-time-code],input[type=tel]",
+      ).some((el) => !fields.includes(el))
+    )
+      return finish("login");
+    const field = fields[0] as HTMLInputElement | undefined;
+    const savedChoices = saved
+      ? visible(
+          '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
+        )
+      : [];
+    if (
+      target.provider === "flipkart-minutes" &&
+      field &&
+      !field.value &&
+      !savedChoices.length &&
+      location.pathname === "/hyperlocal-preview-page" &&
+      /saved addresses/i.test(label(document.body))
+    ) {
+      const candidates = visible("div,span,p").filter(
+        (el) => !el.children.length,
+      );
+      const heading = candidates.findIndex((el) =>
+        /^saved addresses$/i.test(label(el)),
+      );
+      if (heading >= 0) {
+        savedChoices.push(
+          ...candidates
+            .slice(heading + 1)
+            .filter(
+              (el) =>
+                matches(el, true) &&
+                !el.closest("a,form,button") &&
+                label(el).length < 250,
+            ),
+        );
+      }
+    }
+    const savedRows = savedChoices.filter(
+      (el) =>
+        !savedChoices.some(
+          (child) => child !== el && el.contains(child) && matches(child, true),
+        ),
+    );
+    const closed = !dialogs.length && !field && !savedRows.length;
+    if (ticks > 36)
+      return finish(
+        !pinShown &&
+          location.pathname !== "/hyperlocal-preview-page" &&
+          (target.provider === "zepto" ||
+            target.provider === "flipkart-minutes")
+          ? "unknown"
+          : "manual",
+      );
+    const pinRequired =
+      saved ||
+      target.provider === "jiomart" ||
+      (target.provider === "bigbasket" && target.hasPoint);
+    const matched = !!chip && matches(chip, pinRequired, true);
+    const rows = saved
+      ? savedRows
+      : visible(
+          '[role=listbox] [role=option],[role=dialog] [role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[class*="LocationSearchList__LocationListItem"],.pac-item,[aria-label*="location suggestion" i],[class*="AddressSearch"] li,[class*="LocationSearch"] li,[data-testid*="location-result" i],.AddressListModal__search-results .AddressListModal__search-result-item',
+        );
+    const basketPicker =
+      target.provider === "bigbasket" &&
+      field?.closest(".chakra-modal__content");
+    if (basketPicker && !rows.length) {
+      rows.push(
+        ...visible(
+          ".chakra-modal__body div:has(> p.chakra-text + p.chakra-text)",
+          basketPicker,
+        ),
+      );
+    }
+    if (__DEV__) {
+      trace = (step, chosen) => {
+        const key = [
+          step,
+          !!field,
+          !!dialogs.length,
+          rows.length,
+          matched,
+        ].join(":");
+        if (previous === key) return;
+        previous = key;
+        const clean = (value: unknown, structural = false) =>
+          redact(value, target.pin, target.locality, structural);
+        const uiText = (el: HTMLElement, text: string | null) => {
+          if (!text || rows.some((row) => row.contains(el) || el.contains(row)))
+            return "";
+          if (
+            chip?.contains(el) ||
+            el.closest('[data-testid="user-address"],[class*="_location-eta"]')
+          ) {
+            if (/^location\b/i.test(text))
+              return clean(
+                text.replace(
+                  /^(location)\b(.*)/i,
+                  (_, key, tail) => key + tail.replace(/[\p{L}\p{M}]+/gu, "…"),
+                ),
+              );
+            const prefix = text
+              .trim()
+              .match(
+                /^(?:(?:select|set|choose|change|enter|update|detect) (?:my |your )?(?:delivery )?(?:address|location|pin ?code)|deliver(?:y|ing)? to|delivery in \d+ min(?:ute)?s?|location selector|delivery location)\b/i,
+              );
+            return clean(
+              `${prefix?.[0] ?? "…"}${text.includes(target.pin) ? ` ${target.pin}` : ""}`,
+            );
+          }
+          return clean(text);
+        };
+        const summary = (root?: HTMLElement) =>
+          root
+            ? [
+                root,
+                ...visible(
+                  "button,input,[role],[aria-label],[data-testid],[class]",
+                  root,
+                ),
+              ]
+                .slice(0, 20)
+                .map((el) => ({
+                  tag: clean(el.tagName, true),
+                  role: clean(el.getAttribute("role"), true),
+                  aria: uiText(el, el.getAttribute("aria-label")),
+                  className: clean(el.getAttribute("class"), true),
+                  testId: clean(el.getAttribute("data-testid"), true),
+                  placeholder: clean(el.getAttribute("placeholder")),
+                  button: el.matches("button,[role=button]")
+                    ? uiText(el, el.textContent)
+                    : "",
+                }))
+            : [];
+        const data = {
+          step,
+          picker: !closed,
+          input: !!field,
+          suggestions: rows.length,
+          chosen,
+          headerMatch: matched,
+          header: summary(
+            chip ??
+              visible(
+                'header,[role=banner],nav,[data-testid*="header" i],[class*="header" i],[class*="location" i]',
+              )[0] ??
+              visible("button,[role=button],[aria-label]")[0]?.parentElement ??
+              undefined,
+          ),
+          pickerNodes: summary(
+            dialogs[0] ??
+              field?.parentElement ??
+              savedRows[0]?.parentElement ??
+              undefined,
+          ),
+        };
+        post(`trace:${JSON.stringify(data)}`);
+      };
+      if (!previous) trace("inspect");
+    }
+    if (
+      target.hasPoint &&
+      !target.check &&
+      !detected &&
+      ((target.provider === "bigbasket" && opened) ||
+        (target.provider === "jiomart" && selected))
+    ) {
+      const detect = visible(
+        "button,[role=button],[class*='current-location' i],[class*='currentLocation' i]",
+      ).filter(
+        (el) =>
+          /^(?:detect (?:my )?(?:current )?location|use (?:my )?current location|current location)$/i.test(
+            label(el),
+          ) && !el.closest("form,a"),
+      );
+      const leaf = detect.filter(
+        (node) =>
+          !detect.some((child) => child !== node && node.contains(child)),
+      );
+      if (leaf.length === 1 && leaf[0]) {
+        detected = true;
+        if (__DEV__) trace("detect");
+        leaf[0].click();
+        setTimeout(step, 300);
+        return;
+      }
+    }
+    const map =
+      visible('[data-testid*="map" i],.gm-style,.mapboxgl-map').length > 0;
+    if (
+      map &&
+      selected &&
+      (target.provider === "jiomart" || target.provider === "bigbasket") &&
+      visible("button,[role=button]").some((el) =>
+        /^confirm location$/i.test(label(el)),
+      )
+    ) {
+      detected = true;
+    }
+    if (map && !detected) {
+      if (target.hasPoint && selected && target.provider === "jiomart")
+        return setTimeout(step, 300);
+      return finish("manual");
+    }
+    if (detected && !confirmed) {
+      const confirm = visible("button,[role=button]").filter(
+        (btn) =>
+          /^(?:confirm location|confirm|use this location|deliver here)$/i.test(
+            label(btn),
+          ) && !btn.closest("a,form"),
+      );
+      const button = confirm[0];
+      let panel = button?.parentElement;
+      for (
+        let i = 0;
+        i < 4 &&
+        panel &&
+        !matches(panel, true) &&
+        !panel.matches("body,main,html");
+        i++
+      )
+        panel = panel.parentElement;
+      if (
+        confirm.length === 1 &&
+        button &&
+        panel &&
+        !panel.matches("body,main,html") &&
+        label(panel).length < 450 &&
+        matches(panel, true)
+      ) {
+        confirmed = true;
+        if (__DEV__) trace("confirm");
+        button.click();
+      }
+    }
+    if (detected && (!closed || map)) {
+      setTimeout(step, 300);
+      return;
+    }
+    if (closed && matched) return finish("synced");
+    if (closed && selected && !pinShown && before.length >= 2) {
+      const current = productIds();
+      if (
+        current.length >= 2 &&
+        before.some((id) => !current.includes(id)) &&
+        current.some((id) => !before.includes(id))
+      ) {
+        const signature = current.join(",");
+        if (signature === changed) return finish("synced");
+        changed = signature;
+      } else changed = "";
+    }
+    if (
+      target.provider === "bigbasket" &&
+      target.check &&
+      closed &&
+      !pinShown &&
+      ticks < 32
+    )
+      return setTimeout(step, 300);
+    if (target.check || (closed && ticks > 32))
+      return finish(closed && !pinShown ? "unknown" : "manual");
+    if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
+      opened = false;
+      retried = true;
+    }
+    if (!opened && closed && !selected && !typed) {
+      const controls =
+        chip &&
+        !chip.closest(
+          "form,article,a:not(#nav-global-location-popover-link)",
+        ) &&
+        !chip.matches("header,nav,[role=banner]")
+          ? [chip]
+          : visible(
+              'button,[role="button"],header [aria-label],[aria-label*="location" i],[aria-label*="address" i]',
+            ).filter(
+              (el) =>
+                /^(?:(?:select|choose|set|change|enter|add|update|switch) (?:your )?(?:delivery )?(?:location|address|pin ?code)|deliver to|delivery (?:location|address)|location selector)$/i.test(
+                  (
+                    el.getAttribute("aria-label") ||
+                    el.textContent ||
+                    ""
+                  ).trim(),
+                ) && !el.closest("a,form"),
+            );
+      if (controls.length === 1 && controls[0]) {
+        if (__DEV__) trace("open");
+        opened = true;
+        const control = controls[0];
+        const trigger =
+          control.closest<HTMLElement>(
+            "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
+          ) ?? control;
+        if (!trigger.closest("form,[disabled],[aria-disabled=true]"))
+          trigger.click();
+      }
+    } else if (
+      (!saved || guestPin) &&
+      !typed &&
+      fields.length === 1 &&
+      field &&
+      !field.readOnly
+    ) {
+      typed = true;
+      query =
+        guestPin ||
+        target.provider === "jiomart" ||
+        basketPicker ||
+        pinHint.test(hint(field))
+          ? target.pin
+          : target.locality;
+      if (__DEV__) trace("type");
+      field.focus();
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(field, query);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (guestPin) {
+      if (!applied && typed && field?.value === target.pin) {
+        const apply = visible(
+          "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
+        );
+        if (apply.length === 1 && apply[0]) {
+          applied = true;
+          if (__DEV__) trace("apply");
+          apply[0].click();
+        }
+      }
+    } else if (!selected && (saved || (typed && field?.value === query))) {
+      if (__DEV__ && !stable) trace("suggestions");
+      const matchingPin = rows.filter((row) => matches(row, true));
+      let choices = matchingPin.length
+        ? matchingPin
+        : rows.filter((row) => matches(row, saved || query === target.pin));
+      if (basketPicker || target.provider === "jiomart") {
+        const exact = choices.filter((row) => {
+          const title = row.querySelector<HTMLElement>(
+            basketPicker
+              ? "p.chakra-text"
+              : ".AddressListModal__search-result-title",
+          );
+          return title && words(label(title)) === target.pin;
+        });
+        if (exact.length) choices = exact;
+        if (
+          target.provider === "jiomart" &&
+          exact.length > 1 &&
+          target.locality.includes(",")
+        ) {
+          const city = words(target.locality.split(",").at(-1) ?? "");
+          if (city)
+            choices = exact.filter((row) => {
+              const detail = row.querySelector<HTMLElement>(
+                ".AddressListModal__search-result-description",
+              );
+              return (
+                detail && words(label(detail).split(",")[0] ?? "") === city
+              );
+            });
+        }
+      }
+      if (choices.length > 1) return finish("manual");
+      const choice = choices[0];
+      if (!rows.length && field && query === target.pin && !applied) {
+        const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
+        if (root && !root.matches("body,html,main")) {
+          const buttons = visible("button,[role=button]", root).filter(
+            (el) =>
+              /^(?:(?:apply|check|submit|confirm|search|go)(?: (?:pin ?code|location|address))?|(?:pin ?code|location|address|perform|submit|start) search)$/i.test(
+                (el.getAttribute("aria-label") || el.textContent || "").trim(),
+              ) && !el.closest("a"),
+          );
+          if (buttons.length === 1 && buttons[0]) {
+            applied = true;
+            if (__DEV__) trace("apply");
+            buttons[0].click();
+          }
+        }
+      }
+      if (choice && choice === stable) {
+        if (
+          choice.closest("a,form") ||
+          choice.matches('[type="submit"],[type="reset"]') ||
+          choice.querySelector("button,a,[role=button]") ||
+          /\b(edit|delete|remove|add new)\b/i.test(choice.textContent ?? "")
+        )
+          return finish("manual");
+        before = productIds();
+        selected = true;
+        if (__DEV__) trace("choose", rows.indexOf(choice));
+        choice.click();
+      }
+      stable = choice;
+    } else if (selected && !confirmed && dialogs.length === 1 && dialogs[0]) {
+      const buttons = visible(
+        "button[type=button],[role=button]",
+        dialogs[0],
+      ).filter(
+        (el) =>
+          /^(confirm location|use this location|deliver here)$/i.test(
+            el.textContent?.trim() ?? "",
+          ) && !el.closest("form,a"),
+      );
+      if (buttons.length === 1 && buttons[0]) {
+        confirmed = true;
+        if (__DEV__) trace("confirm");
+        buttons[0].click();
+      }
+    }
+    setTimeout(step, 300);
+  }
+  if (
+    target.provider !== "bigbasket" ||
+    typeof MutationObserver === "undefined" ||
+    target.check
+  )
+    return step();
+  let started = false;
+  const inspect = () => {
+    if (started) return;
+    started = true;
+    observer.disconnect();
+    step();
+  };
+  const observer = new MutationObserver(() => {
+    if (
+      deliveryChips(header).length ||
+      visible('[role=dialog],input[placeholder*="pin" i]').length
+    )
+      inspect();
+  });
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+  setTimeout(inspect, 3500);
+}
+sync();

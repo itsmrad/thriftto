@@ -6,8 +6,8 @@ import {
   DataUnavailableError,
   InvalidSearchError,
 } from "../dist/engine.js";
-import { milkCatalog } from "../dist/samples.js";
 import { CATALOG_PROVIDERS, type Observation } from "../dist/types.js";
+import { milkCatalog } from "./fixture.ts";
 
 const input = { pin: "560001", query: "milk" };
 const now = Date.UTC(2026, 0, 1);
@@ -33,6 +33,16 @@ function prices(...observations: Observation[]) {
   return createPriceSearch({ mode: "catalog", observations }, () => now);
 }
 
+test("comparison group uses a priced store photo without leaking it into history", () => {
+  const imageUrl = "https://cdn.grofers.com/milk.webp";
+  const group = prices(
+    row({ imageUrl: "https://cdn.grofers.com/stale.webp", available: false }),
+    row({ storeId: "b", imageUrl }),
+  )(input).groups[0];
+  assert.equal(group?.imageUrl, imageUrl);
+  assert.equal(JSON.stringify(group?.offers).includes("imageUrl"), false);
+});
+
 test("validates v2 before reporting a missing catalog", () => {
   const search = createPriceSearch(undefined);
   assert.throws(() => search({ ...input, extra: true }), InvalidSearchError);
@@ -40,7 +50,7 @@ test("validates v2 before reporting a missing catalog", () => {
   assert.throws(() => search(input), DataUnavailableError);
 });
 
-test("demo adds provider coverage without changing the v1 result", () => {
+test("v2 adds provider coverage without changing the v1 result", () => {
   const catalog = milkCatalog();
   const { coverage, ...result } = createPriceSearch(catalog)(input);
   assert.deepEqual(result, createCatalogSearch(catalog)(input));
@@ -112,17 +122,25 @@ test("v2 surfaces a fresh in-stock group ahead of earlier out-of-stock groups; v
 
 test("coverage sees matches beyond both offer and group limits", () => {
   const result = prices(
-    ...Array.from({ length: 12 }, (_, i) => row({ storeId: `store-${i}` })),
+    ...Array.from({ length: 48 }, (_, i) => row({ storeId: `store-${i}` })),
     row({ provider: "zepto", pricePaise: 5000 }),
     ...Array.from({ length: 9 }, (_, i) => row({ sku: `milk-${i}` })),
     row({ sku: "last", provider: "instamart", available: false }),
   )(input);
   assert.equal(result.groups.length, 10);
   assert.equal(result.truncated, true);
-  assert.equal(result.groups[0]?.offers.length, 12);
+  assert.equal(result.groups[0]?.offers.length, 48);
   assert.equal(result.groups[0]?.truncated, true);
   assert.equal(result.coverage[1]?.status, "in_stock");
   assert.equal(result.coverage[2]?.status, "out_of_stock");
+});
+
+test("the prices route includes the thirteenth branch for basket matching", () => {
+  const result = prices(
+    ...Array.from({ length: 13 }, (_, i) => row({ storeId: `branch-${i}` })),
+  )(input);
+  assert.equal(result.groups[0]?.truncated, false);
+  assert.equal(result.groups[0]?.offers[12]?.storeId, "branch-12");
 });
 
 test("intersects exact variant and pack postings in catalog order", () => {

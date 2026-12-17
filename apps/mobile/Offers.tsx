@@ -1,19 +1,20 @@
-import type { Provider } from "@thriftto/comparison/demo";
 import { useState } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { mediaUrl } from "./capture";
+import { ProductImage } from "./ProductImage";
 import { type Group, price, stores } from "./products";
-import { Button, palette as c, Icon, Reveal } from "./ui";
+import { quoteAge, unitPrice } from "./quotes";
+import {
+  Button,
+  palette as c,
+  design,
+  Icon,
+  Reveal,
+  StoreMark,
+  useQuoteTime,
+} from "./ui";
 
 type Offer = Group["offers"][number];
-const marks: Record<Provider, [string, string, string]> = {
-  blinkit: ["b", "#FBE36D", "#183327"],
-  zepto: ["Z", "#7A45D0", "#FFFFFF"],
-  instamart: ["i", "#B5471B", "#FFFFFF"],
-  bigbasket: ["bb", "#AFD974", "#18250A"],
-  "amazon-now": ["a", "#344867", "#FFCF88"],
-  "flipkart-minutes": ["F", "#3357B1", "#FFE688"],
-};
-
 const timestamp = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata",
   day: "numeric",
@@ -50,24 +51,39 @@ function History({ offer }: { offer: Offer }) {
 }
 
 export default function Offers({
+  refresh,
   group,
   reduced,
 }: {
   group: Group;
+  refresh: () => void;
   reduced: boolean;
 }) {
   const [expanded, setExpanded] = useState<string[]>([]);
+  const now = useQuoteTime();
   const { width, fontScale } = useWindowDimensions();
   const narrow = width / fontScale < 340;
   const latest = group.offers[0]?.observedAt;
   return (
     <View style={s.section}>
-      <Text accessibilityRole="header" style={s.heading}>
-        Available nearby
-      </Text>
-      <Text style={s.caption}>
-        Lowest in-stock item price first · Fees unknown
-      </Text>
+      <View style={s.summary}>
+        <ProductImage
+          provider={
+            group.offers.find(({ provider }) =>
+              mediaUrl(provider, group.imageUrl),
+            )?.provider
+          }
+          uri={group.imageUrl}
+        />
+        <View style={s.nameBlock}>
+          <Text accessibilityRole="header" style={s.heading}>
+            Available nearby
+          </Text>
+          <Text style={s.caption}>
+            Lowest in-stock item price first · Fees unknown
+          </Text>
+        </View>
+      </View>
       {group.offers.length === 0 && (
         <Text style={s.caption}>No store observations for this pack.</Text>
       )}
@@ -76,13 +92,15 @@ export default function Offers({
           const id = `${offer.provider}:${offer.storeId}`;
           const open = expanded.includes(id);
           const name = stores[offer.provider];
-          const [mark, backgroundColor, color] = marks[offer.provider];
-          const eligible = offer.available && offer.fresh;
-          const status = !offer.fresh
-            ? "Older observation"
-            : offer.available
-              ? "In stock"
-              : "Out of stock";
+
+          const age = quoteAge(offer.observedAt, now);
+          const eligible = offer.available && offer.fresh && !age.stale;
+          const status =
+            !offer.fresh || age.stale
+              ? "Older observation"
+              : offer.available
+                ? "In stock"
+                : "Out of stock";
           return (
             <View key={id} style={[index > 0 && s.rule, open && s.open]}>
               <Button
@@ -105,25 +123,20 @@ export default function Offers({
                     {eligible ? index + 1 : "–"}
                   </Text>
                 )}
-                <View style={[s.monogram, { backgroundColor }]}>
-                  <Text
-                    allowFontScaling={false}
-                    style={[
-                      s.mark,
-                      { color },
-                      mark.length > 1 && { fontSize: 19 },
-                    ]}
-                  >
-                    {mark}
-                  </Text>
-                </View>
+                <StoreMark provider={offer.provider} />
                 <View style={[s.info, narrow && s.stacked]}>
                   <View style={s.nameBlock}>
                     <Text style={s.name}>{name}</Text>
                     <Text style={[s.caption, offer.lowest && s.highlight]}>
                       {status}
-                      {offer.lowest && " · Lowest"}
+                      {eligible && offer.lowest && " · Lowest"}
                     </Text>
+                    <Text style={s.caption}>{age.label}</Text>
+                    {eligible && (
+                      <Text style={s.caption}>
+                        {unitPrice(group.pack, offer.pricePaise)?.label}
+                      </Text>
+                    )}
                   </View>
                   <Text
                     style={[
@@ -150,6 +163,13 @@ export default function Offers({
           );
         })}
       </View>
+      {group.offers.some(
+        (offer) => !offer.fresh || quoteAge(offer.observedAt, now).stale,
+      ) && (
+        <Button accessibilityLabel="Re-check prices" onPress={refresh}>
+          <Text style={s.highlight}>Re-check prices</Text>
+        </Button>
+      )}
       {group.truncated && (
         <Text style={s.caption}>
           Showing the first {group.offers.length} stores.
@@ -165,9 +185,10 @@ export default function Offers({
 
 const s = StyleSheet.create({
   section: { marginTop: 26, gap: 5 },
+  summary: { flexDirection: "row", alignItems: "center", gap: 14 },
   heading: {
     color: c.ivory,
-    fontSize: 22,
+    fontSize: design.title,
     fontWeight: "700",
     letterSpacing: -0.55,
   },
@@ -175,19 +196,11 @@ const s = StyleSheet.create({
   list: {
     marginTop: 10,
     backgroundColor: c.surface,
-    borderRadius: 24,
+    borderRadius: design.card,
     overflow: "hidden",
   },
   rule: { borderColor: c.border, borderTopWidth: StyleSheet.hairlineWidth },
   row: { gap: 10, paddingHorizontal: 14, paddingVertical: 16 },
-  monogram: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  mark: { fontSize: 24, fontWeight: "800", letterSpacing: -1 },
   number: {
     fontWeight: "600",
     fontSize: 13,
@@ -208,7 +221,7 @@ const s = StyleSheet.create({
   },
   highlight: { color: c.mint },
   unavailable: { color: c.muted },
-  open: { backgroundColor: "#222E29" },
+  open: { backgroundColor: c.tinted },
   history: { paddingHorizontal: 16, paddingBottom: 18, gap: 12 },
   label: { color: c.ivory, fontWeight: "600", fontSize: 14 },
   point: {

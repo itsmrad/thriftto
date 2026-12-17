@@ -1,0 +1,644 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
+import { minutesClosure } from "../minutes-hours.ts";
+import {
+  connectionState,
+  deliver,
+  groupByPack,
+  type Job,
+  type JobEvent,
+  listingFor,
+  MAX_PARALLEL,
+  openStoreCount,
+  parseConnected,
+  restoreConnections,
+  SEARCH_PAGES,
+  type StoreResult,
+  searchNavigation,
+  searchUrl,
+  startSearch,
+} from "../search.ts";
+
+const now = new Date("2026-12-15T10:00:00.000Z");
+
+test("Minutes closure excludes prices and expires at the next opening in India", () => {
+  const provider = "flipkart-minutes";
+  const web = fakeWebViews([provider]);
+  const data = minutesClosure("Closed for the day! We'll be back at 6 AM.");
+  assert.ok(data);
+  web.fire(provider, {
+    type: "message",
+    url: searchUrl(provider, "toned milk"),
+    data,
+  });
+  const result = web.updates[0]?.[1];
+  assert.ok(result);
+  assert.deepEqual(connectionState(result), {
+    status: "closed",
+    opens: "6 AM",
+    until: Date.parse("2026-12-16T00:30:00Z"),
+  });
+  assert.deepEqual(web.finished(), []);
+  assert.equal(
+    openStoreCount({ [provider]: connectionState(result) }),
+    PROVIDERS.length - 1,
+  );
+  assert.equal(
+    minutesClosure("Closed for the day! We'll be back at 16 AM"),
+    undefined,
+  );
+  assert.equal(minutesClosure("We'll be back at 6 AM"), undefined);
+});
+
+test("verification distinguishes delivery gates from login, prices and retry on every store", () => {
+  for (const provider of PROVIDERS) {
+    const url = searchUrl(provider, "milk");
+    const attention = (
+      reason: "login" | "location" | "error" | "captcha" | "blocked",
+    ) => ({ status: "attention", reason, url }) as const;
+    assert.equal(
+      connectionState({
+        status: "found",
+        items: [{ provider, priceInr: "42" } as ReviewItem],
+      }),
+      "connected",
+    );
+    assert.equal(connectionState(attention("location")), "address");
+    assert.equal(connectionState(attention("login")), "login");
+    const failures: StoreResult[] = [
+      attention("error"),
+      attention("captcha"),
+      attention("blocked"),
+      { status: "timed_out", url } as const,
+      { status: "no_results" } as const,
+      { status: "found", items: [] },
+    ];
+    for (const failure of failures)
+      assert.equal(connectionState(failure), "retry");
+    const stored = JSON.stringify({
+      [provider]: "address",
+      other: "connected",
+    });
+    assert.deepEqual(restoreConnections(stored, null, null), {
+      [provider]: "address",
+    });
+    assert.deepEqual(
+      restoreConnections(null, JSON.stringify([provider]), null),
+      { [provider]: "connected" },
+    );
+    assert.deepEqual(
+      restoreConnections(null, null, JSON.stringify([provider])),
+      { [provider]: "retry" },
+    );
+    assert.deepEqual(
+      restoreConnections(
+        "{}",
+        JSON.stringify([provider]),
+        JSON.stringify([provider]),
+      ),
+      {},
+    );
+  }
+});
+const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
+
+function candidate(overrides: Record<string, unknown> = {}) {
+  return {
+    productUrl: `https://www.zepto.com/pn/amul-taaza/pvid/${pvid}`,
+    productId: pvid,
+    storeId: "web",
+    label: "Amul Taaza Toned Milk",
+    variant: "Amul Taaza Toned Milk",
+    pack: "500 ml",
+    priceInr: "27",
+    mrpInr: "29",
+    imageUrl: "https://cdn.zeptonow.com/a.jpg",
+    available: true,
+    ...overrides,
+  };
+}
+
+const capture = (candidates: unknown[], page = "ok") =>
+  JSON.stringify({ type: "thriftto-capture", candidates, page });
+
+type Timer = { fn: () => void; ms: number; cleared: boolean };
+
+// Stands in for HiddenPages: records every page mount and lets the test fire WebView events.
+function fakeWebViews(connected: readonly Provider[]) {
+  const timers: Timer[] = [];
+  const loads: Job[] = [];
+  let mounted: readonly Job[] = [];
+  const updates: [Provider, StoreResult][] = [];
+  let finished: ReviewItem[] | undefined;
+  const run = startSearch({
+    query: " toned milk ",
+    connected,
+    now: () => now,
+    mount: (active) => {
+      for (const job of active)
+        if (!mounted.some((entry) => entry.id === job.id)) loads.push(job);
+      mounted = active;
+    },
+    update: (provider, result) => updates.push([provider, result]),
+    done: (items) => {
+      finished = items;
+    },
+    timers: {
+      set: (fn, ms) => {
+        const timer = { fn, ms, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clear: (handle) => {
+        (handle as Timer).cleared = true;
+      },
+    },
+  });
+  return {
+    run,
+    timers,
+    loads,
+    updates,
+    mounted: () => mounted,
+    finished: () => finished,
+    fire: (provider: Provider, event: JobEvent) => run.event(provider, event),
+  };
+}
+
+test("Zepto searches product terms without a pack, but preserves size-only queries", () => {
+  assert.equal(
+    searchUrl("zepto", "amul milk 500 ml"),
+    searchUrl("zepto", "amul milk"),
+  );
+  assert.equal(
+    searchUrl("zepto", "500 ml"),
+    "https://www.zepto.com/search?query=500%20ml",
+  );
+  assert.equal(
+    searchUrl("blinkit", "milk 500 ml"),
+    "https://blinkit.com/s/?q=milk%20500%20ml",
+  );
+});
+
+test("each store encodes its search query in a link or exclusively in the Now search job", () => {
+  for (const provider of PROVIDERS) {
+    const url = new URL(searchUrl(provider, " milk & eggs "));
+    assert.equal(url.protocol, "https:");
+    assert.equal(SEARCH_PAGES[provider].verified, false);
+    assert.ok(SEARCH_PAGES[provider].source.length > 10);
+    if (provider === "amazon-now") {
+      assert.equal(url.href, "https://www.amazon.in/tez/browse/home");
+      const web = fakeWebViews([provider]);
+      assert.deepEqual(web.loads, [
+        {
+          kind: "search",
+          id: provider,
+          provider,
+          url: url.href,
+          storefrontQuery: "toned milk",
+        },
+      ]);
+      web.run.cancel();
+    } else assert.ok(url.href.includes("milk%20%26%20eggs"));
+  }
+});
+
+test("only connected stores are searched, each loaded exactly once", () => {
+  const web = fakeWebViews(["zepto", "blinkit"]);
+  assert.deepEqual(
+    web.loads.map((job) => [job.provider, job.url]),
+    [
+      ["blinkit", "https://blinkit.com/s/?q=toned%20milk"],
+      ["zepto", "https://www.zepto.com/search?query=toned%20milk"],
+    ],
+  );
+  web.fire("zepto", {
+    type: "message",
+    data: capture([candidate()]),
+    url: "https://www.zepto.com/search?query=toned%20milk",
+  });
+  web.fire("zepto", {
+    type: "message",
+    data: capture([candidate({ priceInr: "1" })]),
+    url: "https://www.zepto.com/search?query=toned%20milk",
+  });
+  assert.deepEqual(
+    web.mounted().map((job) => job.provider),
+    ["blinkit"],
+  );
+  web.fire("blinkit", {
+    type: "message",
+    data: capture([]),
+    url: "https://blinkit.com/s/?q=toned%20milk",
+  });
+  assert.equal(web.loads.length, 2);
+  assert.deepEqual(web.mounted(), []);
+  assert.deepEqual(
+    web.updates.map(([provider, result]) => [provider, result.status]),
+    [
+      ["zepto", "found"],
+      ["blinkit", "no_results"],
+    ],
+  );
+  const items = web.finished() ?? [];
+  assert.equal(items.length, 1);
+  assert.equal(items[0]?.priceInr, "27");
+  assert.equal(items[0]?.mrpInr, "29");
+  assert.equal(items[0]?.imageUrl, "https://cdn.zeptonow.com/a.jpg");
+  assert.equal(items[0]?.productId, pvid);
+  assert.ok(web.timers.every((timer) => timer.cleared));
+});
+
+test("Blinkit redirects stay on store hosts; diagnostics exclude queries, private paths and arbitrary messages", () => {
+  const url = "https://www.blinkit.com/s/?q=private#fragment";
+  assert.ok(searchNavigation("blinkit", url));
+  for (const invalid of [
+    "https://www.blinkit.com.evil.example/s/",
+    "https://www.blinkit.com/cart",
+    "https://www.zepto.com/search",
+    "https://private@www.blinkit.com/s/",
+  ])
+    assert.equal(searchNavigation("blinkit", invalid), false);
+  const web = fakeWebViews(["blinkit"]);
+  const message = (diagnostic: unknown) =>
+    web.fire("blinkit", {
+      type: "message",
+      url,
+      data: JSON.stringify({
+        type: "thriftto-capture",
+        candidates: [],
+        page: "ok",
+        diagnostic,
+      }),
+    });
+  message({ cards: 2, reason: "private" });
+  message({ cards: -1, reason: "priceAmbiguous" });
+  message({ cards: 1, reason: "priceAmbiguous", secret: "private" });
+  assert.equal(web.updates.length, 0);
+  message({ cards: 3, reason: "priceAmbiguous" });
+  assert.equal(web.loads.length, 1);
+  assert.equal(web.updates[0]?.[1].status, "attention");
+  assert.equal(
+    web.updates[0]?.[1].diagnostic,
+    "www.blinkit.com/s/ · ok · 0 ms · 3 cards · priceAmbiguous",
+  );
+  const slow = fakeWebViews(["blinkit"]);
+  slow.fire("blinkit", {
+    type: "loading",
+    url: "https://www.blinkit.com/search/private?q=secret",
+  });
+  slow.timers[0]?.fn();
+  assert.equal(
+    slow.updates[0]?.[1].diagnostic,
+    "www.blinkit.com/search/… · timeout · 15000 ms · 0 cards · no response",
+  );
+  const blocked = fakeWebViews(["blinkit"]);
+  blocked.fire("blinkit", { type: "error", reason: "blocked", url });
+  assert.equal(
+    blocked.updates[0]?.[1].diagnostic,
+    "www.blinkit.com/s/ · blocked · 0 ms · 0 cards · not parsed",
+  );
+  assert.equal(blocked.loads.length, 1);
+});
+
+test("JioMart opens one products search with the encoded query", () => {
+  const web = fakeWebViews(["jiomart"]);
+  assert.deepEqual(
+    web.loads.map((job) => job.url),
+    ["https://www.jiomart.com/products?q=toned%20milk"],
+  );
+  web.run.cancel();
+});
+
+test("cart handoff keeps only canonical variations of the original search", () => {
+  const provider = "jiomart";
+  const url = searchUrl(provider, "toned milk");
+  const normalized = url.replace("%20", "+");
+  for (const listingUrl of [
+    normalized,
+    normalized.replace("milk", "tea"),
+    "https://www.jiomart.com/cart",
+  ]) {
+    const web = fakeWebViews([provider]);
+    web.fire(provider, {
+      type: "message",
+      url,
+      listingUrl,
+      data: capture([
+        candidate({
+          productId: "123",
+          productUrl: "https://www.jiomart.com/product/milk-abc123-123",
+          quickService: true,
+          imageUrl: undefined,
+        }),
+      ]),
+    });
+    const offer = web.finished()?.[0];
+    assert.ok(offer);
+    assert.equal(
+      listingFor(offer),
+      listingUrl === normalized ? normalized : url,
+    );
+  }
+});
+
+test("a queued store's diagnostic measures only its own load time", () => {
+  let ms = 0;
+  const updates: StoreResult[] = [];
+  const run = startSearch({
+    connected: ["blinkit", "zepto"],
+    parallel: 1,
+    query: "milk",
+    mount: () => {},
+    update: (_, result) => updates.push(result),
+    done: () => {},
+    now: () => new Date(ms),
+  });
+  ms = 9_000;
+  run.event("blinkit", { type: "error", url: searchUrl("blinkit", "milk") });
+  ms = 10_000;
+  run.event("zepto", { type: "error", url: searchUrl("zepto", "milk") });
+  assert.match(updates[0]?.diagnostic ?? "", / · 9000 ms · /);
+  assert.match(updates[1]?.diagnostic ?? "", / · 1000 ms · /);
+});
+
+test("no connected store means no page loads", () => {
+  const web = fakeWebViews([]);
+  assert.equal(web.loads.length, 0);
+  assert.deepEqual(web.finished(), []);
+});
+
+test("only one Minutes address switch can renew a search deadline", () => {
+  const web = fakeWebViews(["flipkart-minutes"]);
+  const url = web.loads[0]?.url;
+  assert.ok(url);
+  for (let i = 0; i < 2; i++)
+    web.fire("flipkart-minutes", { type: "loading", switched: true, url });
+  assert.equal(web.timers.length, 2);
+  assert.equal(web.timers[0]?.cleared, true);
+  web.timers[1]?.fn();
+  assert.equal(web.updates[0]?.[1].status, "timed_out");
+});
+
+test("Now can renew its deadline once for the guest listing", () => {
+  const web = fakeWebViews(["amazon-now"]);
+  const url = web.loads[0]?.url;
+  assert.ok(url);
+  for (let i = 0; i < 2; i++)
+    web.fire("amazon-now", { type: "loading", switched: true, url });
+  assert.equal(web.timers.length, 2);
+  assert.equal(web.timers[0]?.cleared, true);
+  web.timers[1]?.fn();
+  assert.equal(web.updates[0]?.[1].status, "timed_out");
+});
+
+test("all seven can run in parallel with per-store deadlines", () => {
+  const web = fakeWebViews(PROVIDERS);
+  assert.equal(MAX_PARALLEL, 7);
+  assert.equal(web.mounted().length, 7);
+  assert.equal(web.timers.length, 7);
+  assert.deepEqual(
+    web.timers.map((timer) => timer.ms),
+    web
+      .mounted()
+      .map((job) =>
+        ["instamart", "amazon-now", "jiomart"].includes(job.provider)
+          ? 20_000
+          : 15_000,
+      ),
+  );
+  for (const timer of web.timers) timer.fn();
+  assert.ok(web.updates.every(([, result]) => result.status === "timed_out"));
+  assert.deepEqual(web.finished(), []);
+  assert.equal(web.loads.length, 7);
+});
+
+test("login, location, captcha and error pages need attention and are never retried", () => {
+  const web = fakeWebViews(["blinkit", "zepto", "bigbasket", "jiomart"]);
+  web.fire("blinkit", {
+    type: "message",
+    data: capture([], "login"),
+    url: "https://blinkit.com/login",
+  });
+  web.fire("zepto", {
+    type: "message",
+    data: capture([candidate()], "location"),
+    url: "https://www.zepto.com/search?query=toned%20milk",
+  });
+  web.fire("bigbasket", {
+    type: "message",
+    data: capture([], "captcha"),
+    url: "https://www.bigbasket.com/ps/?q=toned%20milk",
+  });
+  web.fire("jiomart", {
+    type: "error",
+    url: "https://www.jiomart.com/search/toned%20milk",
+  });
+  assert.deepEqual(
+    web.updates.map(([provider, result]) => [
+      provider,
+      result.status === "attention" ? result.reason : result.status,
+    ]),
+    [
+      ["blinkit", "login"],
+      ["zepto", "location"],
+      ["bigbasket", "captcha"],
+      ["jiomart", "error"],
+    ],
+  );
+  assert.equal(web.loads.length, 4);
+  assert.deepEqual(web.finished(), []);
+});
+
+test("messages from another host or malformed data are ignored until timeout", () => {
+  const web = fakeWebViews(["zepto"]);
+  web.fire("zepto", {
+    type: "message",
+    data: capture([candidate()]),
+    url: "https://evil.example/search",
+  });
+  web.fire("zepto", {
+    type: "message",
+    data: "{not json",
+    url: "https://www.zepto.com/search",
+  });
+  web.fire("zepto", {
+    type: "message",
+    data: JSON.stringify({
+      type: "thriftto-capture",
+      candidates: [],
+      page: "admin",
+    }),
+    url: "https://www.zepto.com/search",
+  });
+  assert.equal(web.updates.length, 0);
+  web.timers[0]?.fn();
+  assert.equal(web.updates[0]?.[1].status, "timed_out");
+});
+
+test("cancel unmounts every page and ignores late events", () => {
+  const web = fakeWebViews(["zepto", "blinkit"]);
+  web.run.cancel();
+  assert.deepEqual(web.mounted(), []);
+  web.fire("zepto", {
+    type: "message",
+    data: capture([candidate()]),
+    url: "https://www.zepto.com/search",
+  });
+  assert.equal(web.updates.length, 0);
+  assert.equal(web.finished(), undefined);
+  assert.ok(web.timers.every((timer) => timer.cleared));
+});
+
+function item(overrides: Partial<ReviewItem>): ReviewItem {
+  return {
+    id: "x",
+    needsSkuMapping: true,
+    provider: "zepto",
+    productUrl: "https://www.zepto.com/pn/a/pvid/x",
+    productId: "x",
+    storeId: "web",
+    sku: "zepto:x",
+    label: "Milk",
+    variant: "Milk",
+    pack: "500 ml",
+    priceInr: "27",
+    available: true,
+    observedAt: now.toISOString(),
+    ...overrides,
+  };
+}
+
+test("pack thumbnails prefer the best offer and fall back within the same pack", () => {
+  const best = "https://cdn.zeptonow.com/best.jpg";
+  const other = "https://cdn.zeptonow.com/other.jpg";
+  const offers = [
+    item({ priceInr: "32", imageUrl: other }),
+    item({ priceInr: "30", imageUrl: best }),
+  ];
+  assert.equal(groupByPack(offers)[0]?.imageUrl, best);
+  assert.equal(
+    groupByPack([item({ priceInr: "25" }), ...offers])[0]?.imageUrl,
+    best,
+  );
+});
+
+test("results group by exact pack and highlight the cheapest in-stock offer", () => {
+  const groups = groupByPack([
+    item({ id: "a", provider: "zepto", priceInr: "27" }),
+    item({ id: "b", provider: "blinkit", priceInr: "25", available: false }),
+    item({ id: "c", provider: "instamart", priceInr: "26.5", pack: "500  ML" }),
+    item({ id: "d", provider: "bigbasket", priceInr: "26.50" }),
+    item({ id: "e", provider: "jiomart", priceInr: "50", pack: "1 l" }),
+    item({
+      id: "f",
+      provider: "blinkit",
+      priceInr: "20",
+      pack: "200 ml",
+      available: false,
+    }),
+  ]);
+  assert.deepEqual(
+    groups.map((group) => [
+      group.pack,
+      group.items.map((row) => row.id),
+      [...group.best],
+    ]),
+    [
+      ["500 ml", ["c", "d", "a", "b"], ["c", "d"]],
+      ["1 l", ["e"], ["e"]],
+      ["200 ml", ["f"], []],
+    ],
+  );
+});
+
+test("observations are sent only with a token, otherwise kept on the device", async (t) => {
+  const items = [item({ id: "a" })];
+  let store: string | null = null;
+  const io = {
+    read: async () => store,
+    write: async (value: string) => {
+      store = value;
+    },
+  };
+  const send = t.mock.fn(async () => {});
+  assert.equal(
+    await deliver({
+      items,
+      pin: "560001",
+      token: undefined,
+      endpoint: "http://127.0.0.1:3000/v2/observations",
+      send,
+      ...io,
+    }),
+    "kept",
+  );
+  assert.equal(send.mock.callCount(), 0);
+  assert.equal(JSON.parse(store ?? "[]").length, 1);
+  assert.equal(
+    await deliver({
+      items,
+      pin: undefined,
+      token: "tok",
+      endpoint: "http://127.0.0.1:3000/v2/observations",
+      send,
+      ...io,
+    }),
+    "kept",
+  );
+  assert.equal(send.mock.callCount(), 0);
+  assert.equal(
+    await deliver({
+      items,
+      pin: "560001",
+      token: "tok",
+      endpoint: "http://127.0.0.1:3000/v2/observations",
+      send,
+      ...io,
+    }),
+    "sent",
+  );
+  assert.equal(send.mock.callCount(), 1);
+  const [, token, body] = (send.mock.calls[0]?.arguments ??
+    []) as unknown as string[];
+  assert.equal(token, "tok");
+  const row = JSON.parse(String(body));
+  assert.equal(row.pin, "560001");
+  assert.equal("imageUrl" in row || "mrpInr" in row, false);
+  const failing = t.mock.fn(async () => {
+    throw new Error("down");
+  });
+  assert.equal(
+    await deliver({
+      items,
+      pin: "560001",
+      token: "tok",
+      endpoint: "http://127.0.0.1:3000/v2/observations",
+      send: failing,
+      ...io,
+    }),
+    "kept",
+  );
+  assert.equal(JSON.parse(store ?? "[]").length, 3);
+  assert.equal(
+    await deliver({
+      items: [],
+      pin: "560001",
+      token: "tok",
+      endpoint: "x",
+      send,
+      ...io,
+    }),
+    "none",
+  );
+});
+
+test("connected stores are parsed strictly from storage", () => {
+  assert.deepEqual(parseConnected('["zepto","blinkit","evil"]'), [
+    "blinkit",
+    "zepto",
+  ]);
+  for (const raw of [null, "", "nope", '{"zepto":true}'])
+    assert.deepEqual(parseConnected(raw), []);
+});
