@@ -653,6 +653,30 @@ test("duplicate WKWebView history finishes preserve the pending capture but a ne
   act(() => renderer.unmount());
 });
 
+test("Instamart can reload the exact iOS listing once without restarting its deadline", () => {
+  const url = "https://www.swiggy.com/instamart/search?query=milk";
+  const report = test.mock.fn();
+  const { find, renderer } = renderScreen(
+    "Stores",
+    { jobs: [{ kind: "search", id: "i", provider: "instamart", url }], report },
+    {
+      "./ui": { design: { ios: true }, palette: {} },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
+    "HiddenPages",
+  );
+  const web = find("web").props;
+  const event = { nativeEvent: { url } };
+  web.onLoadStart(event);
+  const request = { url, isTopFrame: true };
+  assert.equal(web.onShouldStartLoadWithRequest(request), true);
+  web.onLoadStart(event);
+  assert.equal(report.mock.callCount(), 1);
+  assert.equal(web.onShouldStartLoadWithRequest(request), false);
+  assert.equal(report.mock.calls[1]?.arguments[1].reason, "navigation");
+  act(() => renderer.unmount());
+});
+
 test("JioMart cart history finishes keep a single committed job; a real navigation still stops it", () => {
   const url = "https://www.jiomart.com/product/amul-gold-milk-mffn9u-123";
   const report = test.mock.fn();
