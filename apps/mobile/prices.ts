@@ -2,7 +2,12 @@ import type { CoverageStatus, PriceSearchResult } from "@thriftto/comparison";
 import { mediaUrl, PROVIDERS } from "./capture.ts";
 import { indianPin } from "./location.ts";
 import { MAX_AGE } from "./quotes.ts";
-import { ATTENTION_TEXT, STATUS_TEXT, type StoreResult } from "./search.ts";
+import {
+  ATTENTION_TEXT,
+  INSTAMART_BUSY,
+  STATUS_TEXT,
+  type StoreResult,
+} from "./search.ts";
 
 export { pricesEndpoint } from "./transport.ts";
 
@@ -22,7 +27,10 @@ export function storeCoverage(
 ) {
   if (result === "loading") return STATUS_TEXT.loading;
   if (result?.status === "closed") return `Closed · opens ${result.opens}`;
-  if (result?.status === "attention") return ATTENTION_TEXT[result.reason];
+  if (result?.status === "attention")
+    return provider === "instamart" && result.reason === "blocked"
+      ? INSTAMART_BUSY
+      : ATTENTION_TEXT[result.reason];
   if (result?.status === "timed_out") return STATUS_TEXT.timed_out;
   if (result?.status === "no_results") return "No matches";
   const prices =

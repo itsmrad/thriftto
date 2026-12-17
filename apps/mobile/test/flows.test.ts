@@ -970,6 +970,114 @@ test("duplicate WKWebView history finishes preserve the pending capture but a ne
   act(() => renderer.unmount());
 });
 
+test("Instamart keeps the priced WebView for one matching cart job and requires its receipt", () => {
+  const url = "https://www.swiggy.com/instamart/search?query=milk";
+  const canonical = `${url}&custom_back=true`;
+  const search = { kind: "search", id: "i", provider: "instamart", url };
+  const listingAdd: { current?: import("../Stores.tsx").ListingAdd } = {};
+  const injectJavaScript = test.mock.fn();
+  const { find, renderer } = renderScreen(
+    "Stores",
+    { jobs: [search], report: test.mock.fn(), listingAdd },
+    {
+      "./ui": { design: { ios: true }, palette: {} },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
+    "HiddenPages",
+    false,
+    { injectJavaScript },
+  );
+  const page = find("web");
+  const message = (body: object) => ({
+    nativeEvent: {
+      url: canonical,
+      data: JSON.stringify({ operation: "job", ...body }),
+    },
+  });
+  act(() => {
+    page.props.onLoadStart({ nativeEvent: { url } });
+    page.props.onMessage(message({ href: url, data: "prices" }));
+    renderer.update(
+      createElement(
+        renderer.root.type as ComponentType<Record<string, unknown>>,
+        { jobs: [], listingAdd, retainListing: true },
+      ),
+    );
+  });
+  const cartJob = {
+    kind: "cart",
+    id: "line",
+    provider: "instamart",
+    url: canonical,
+    productId: "search-aaaaaaaa",
+    quantity: 1,
+    priceInr: "31",
+    searchOnly: true,
+  } as const;
+  const report = test.mock.fn();
+  assert.ok(listingAdd.current);
+  assert.equal(listingAdd.current({ ...cartJob, url }, report), undefined);
+  let release: (() => void) | undefined;
+  act(() => {
+    release = listingAdd.current?.(cartJob, report);
+  });
+  assert.equal(find("web"), page);
+  assert.equal(page.props.source.uri, url);
+  assert.equal(listingAdd.current, undefined);
+  assert.equal(injectJavaScript.mock.callCount(), 1);
+  page.props.onLoad({ nativeEvent: { url: canonical } });
+  assert.equal(injectJavaScript.mock.callCount(), 1);
+  page.props.onMessage(message({ href: url, data: "job" }));
+  assert.equal(report.mock.callCount(), 0);
+  page.props.onMessage(
+    message({ href: canonical, product: cartJob.productId, data: "job" }),
+  );
+  assert.equal(report.mock.calls[0]?.arguments[1].readback, true);
+  assert.equal(JSON.parse(report.mock.calls[0]?.arguments[1].data).added, 1);
+  act(() => release?.());
+  assert.equal(
+    renderer.root.findAll((node) => String(node.type) === "web").length,
+    0,
+  );
+  act(() => renderer.unmount());
+});
+
+test("Instamart backs off after a main-frame refusal without loading the next listing", () => {
+  for (const statusCode of [403, 429]) {
+    const url = "https://www.swiggy.com/instamart/search?query=milk";
+    const job = { kind: "search", id: "i", provider: "instamart", url };
+    const report = test.mock.fn();
+    let id = 0;
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { jobs: [job], report },
+      { "expo-crypto": { randomUUID: () => String(++id) } },
+      "HiddenPages",
+    );
+    const web = find("web").props;
+    web.onHttpError({
+      nativeEvent: { url: "https://www.swiggy.com/icon", statusCode },
+    });
+    assert.equal(report.mock.callCount(), 0);
+    web.onHttpError({ nativeEvent: { url, statusCode } });
+    assert.equal(report.mock.calls[0]?.arguments[1].reason, "blocked");
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { jobs: [{ ...job, id: "b" }], report },
+        ),
+      ),
+    );
+    assert.equal(
+      renderer.root.findAll((node) => String(node.type) === "web").length,
+      0,
+    );
+    assert.equal(report.mock.calls[1]?.arguments[1].reason, "blocked");
+    act(() => renderer.unmount());
+  }
+});
+
 test("Instamart can reload the exact iOS listing once without restarting its deadline", () => {
   const url = "https://www.swiggy.com/instamart/search?query=milk";
   const report = test.mock.fn();

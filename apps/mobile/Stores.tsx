@@ -54,6 +54,7 @@ import {
   type Connection,
   type Connections,
   connectionState,
+  INSTAMART_BUSY,
   initialConnection,
   type Job,
   type JobEvent,
@@ -115,6 +116,10 @@ type WebProps = {
 
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
 const Web = WebView as unknown as ComponentType<WebProps>;
+let instamartBlockedUntil = 0;
+export function instamartBusy() {
+  return Date.now() < instamartBlockedUntil;
+}
 const shared = {
   originWhitelist: ["*"],
   sharedCookiesEnabled: true,
@@ -530,17 +535,16 @@ export function StorePage({
           onHttpError: ({ nativeEvent }) => {
             if (
               !settled.current &&
-              sync &&
               page.provider === "instamart" &&
               nativeEvent.url === page.uri &&
               [403, 429].includes(nativeEvent.statusCode)
             ) {
+              instamartBlockedUntil = Date.now() + 60_000;
+              setNotice(INSTAMART_BUSY);
+              if (!sync) return;
               settled.current = true;
               channel.current = "";
               setSyncing(false);
-              setNotice(
-                "Instamart blocked this visit. Close the store and try again later.",
-              );
               unverified("address", {
                 status: "attention",
                 reason: "blocked",
@@ -745,6 +749,7 @@ function jobIdentity(job: Job) {
 }
 
 type Report = (id: string, event: JobEvent) => void;
+export type ListingAdd = (job: Job, report: Report) => (() => void) | undefined;
 const searchScript = (provider: Provider) =>
   `window.__thrifttoSettle=${settleMs(provider)};${captureScript}`;
 function HiddenPage({
@@ -757,6 +762,15 @@ function HiddenPage({
   guestNow: boolean;
 }) {
   const [guest, setGuest] = useState(guestNow);
+  const [busy] = useState(
+    () => job.provider === "instamart" && instamartBusy(),
+  );
+  const refuse = useEffectEvent(() =>
+    report(job.id, { type: "error", reason: "blocked", url: job.url }),
+  );
+  useEffect(() => {
+    if (busy) refuse();
+  }, [busy]);
   const guestSearch =
     guest &&
     job.kind === "search" &&
@@ -766,6 +780,7 @@ function HiddenPage({
       : undefined;
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
+  if (busy) return null;
   if (switching)
     return createElement(Web, {
       ...shared,
@@ -820,18 +835,22 @@ function JobPage({
   switchAddress: ((url: string) => void) | undefined;
 }) {
   const web = useRef<WebView>(null);
-  const [diagnostic] = useState(() =>
-    typeof __DEV__ !== "undefined" && __DEV__ && job.kind === "cart"
-      ? (
-          require("./cart-diagnostic") as typeof import("./cart-diagnostic")
-        ).cartDiagnostic(job.provider, (line) => console.log(line))
-      : undefined,
+  const [initial] = useState(job);
+  const diagnostic = useMemo(
+    () =>
+      typeof __DEV__ !== "undefined" && __DEV__ && job.kind === "cart"
+        ? (
+            require("./cart-diagnostic") as typeof import("./cart-diagnostic")
+          ).cartDiagnostic(job.provider, (line) => console.log(line))
+        : undefined,
+    [job],
   );
   useEffect(() => () => diagnostic?.finish("uncertain"), [diagnostic]);
-  const [receipt] = useState(() =>
-    job.kind === "cart" ? randomUUID() : undefined,
+  const receipt = useMemo(
+    () => (job.kind === "cart" ? randomUUID() : undefined),
+    [job],
   );
-  const [{ channel, atDocumentEnd }] = useState(() => {
+  const { channel, atDocumentEnd } = useMemo(() => {
     const channel = bridge(
       jobIdentity(job),
       job.url,
@@ -845,7 +864,7 @@ function JobPage({
         ? channel.script(searchScript(job.provider))
         : undefined;
     return { channel, atDocumentEnd };
-  });
+  }, [job]);
   const started = useRef<string | undefined>(undefined);
   const injectedCart = useRef(false);
   const reloaded = useRef(false);
@@ -856,6 +875,7 @@ function JobPage({
         job.searchOnly &&
         !injectedCart.current)) &&
     job.provider === "instamart" &&
+    initial === job &&
     !reloaded.current &&
     started.current === job.url &&
     url === job.url;
@@ -892,6 +912,20 @@ function JobPage({
     });
   }
   useEffect(() => () => channel.invalidate(), [channel]);
+  function inject(url: string) {
+    if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
+    if (!started.current || !channel.commit(url)) return reject(url);
+    const code =
+      job.kind === "cart"
+        ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
+        : searchScript(job.provider);
+    injectedCart.current = job.kind === "cart";
+    web.current?.injectJavaScript(channel.script(code));
+  }
+  const injectListing = useEffectEvent(() => inject(job.url));
+  useEffect(() => {
+    if (initial !== job) injectListing();
+  }, [initial, job]);
   if (
     !(
       canInspect(job.url) ||
@@ -910,13 +944,13 @@ function JobPage({
       ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider) && {
         injectedJavaScriptBeforeContentLoaded: `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();true;`,
       }),
-    ...(atDocumentEnd && {
-      injectedJavaScript: atDocumentEnd,
+    ...(atDocumentEnd && { injectedJavaScript: atDocumentEnd }),
+    ...((atDocumentEnd || (design.ios && initial !== job)) && {
       sharedCookiesEnabled: false,
     }),
-    source: { uri: guestSearch ?? job.url },
+    source: { uri: guestSearch ?? initial.url },
     containerStyle:
-      job.kind === "search" &&
+      initial.kind === "search" &&
       (job.provider === "blinkit" || job.provider === "instamart")
         ? s.lazyListing
         : StyleSheet.absoluteFill,
@@ -962,18 +996,7 @@ function JobPage({
       return false;
     },
     onOpenWindow: () => reject(),
-    onLoad: ({ nativeEvent }) => {
-      if (atDocumentEnd) return;
-      if (injectedCart.current && nativeEvent.url === job.url) return;
-      if (!started.current || !channel.commit(nativeEvent.url))
-        return reject(nativeEvent.url);
-      const code =
-        job.kind === "cart"
-          ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
-          : searchScript(job.provider);
-      injectedCart.current = job.kind === "cart";
-      web.current?.injectJavaScript(channel.script(code));
-    },
+    onLoad: ({ nativeEvent }) => inject(nativeEvent.url),
     onMessage: ({ nativeEvent }) => {
       if (!started.current) return;
       const data = channel.accept(
@@ -1021,6 +1044,11 @@ function JobPage({
     onHttpError: ({ nativeEvent }) => {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
         return;
+      if (
+        job.provider === "instamart" &&
+        [403, 429].includes(nativeEvent.statusCode)
+      )
+        instamartBlockedUntil = Date.now() + 60_000;
       diagnostic?.finish("uncertain", "http_error");
       channel.invalidate();
       report(job.id, {
@@ -1044,12 +1072,50 @@ export function HiddenPages({
   jobs,
   report,
   guestNow = false,
+  listingAdd,
+  retainListing,
 }: {
   jobs: readonly Job[];
   report: Report | undefined;
   guestNow?: boolean;
+  listingAdd?: React.RefObject<ListingAdd | undefined>;
+  retainListing?: boolean;
 }) {
   const { width, height } = useWindowDimensions();
+  const [held, hold] = useState<{
+    search: Job;
+    url: string;
+    cart?: { job: Job; report: Report };
+  }>();
+  useEffect(() => {
+    if (!held || !listingAdd || held.cart) return;
+    if (!retainListing) {
+      hold(undefined);
+      return;
+    }
+    const release = () => hold(undefined);
+    const timer = setTimeout(release, 60_000);
+    listingAdd.current = (job, report) => {
+      if (
+        job.provider !== "instamart" ||
+        job.kind !== "cart" ||
+        !job.searchOnly ||
+        job.url !== held.url
+      )
+        return;
+      listingAdd.current = undefined;
+      clearTimeout(timer);
+      hold({ ...held, cart: { job, report } });
+      return release;
+    };
+    return () => {
+      clearTimeout(timer);
+      listingAdd.current = undefined;
+    };
+  }, [held, listingAdd, retainListing]);
+  const pages = report ? [...jobs] : [];
+  if (held && (retainListing || held.cart) && !pages.includes(held.search))
+    pages.push(held.search);
   return (
     <View
       pointerEvents="none"
@@ -1057,15 +1123,41 @@ export function HiddenPages({
       importantForAccessibility="no-hide-descendants"
       style={[s.hidden, { width, height }]}
     >
-      {report &&
-        jobs.map((job) => (
+      {pages.map((job) => {
+        const retained = job === held?.search;
+        const cart = retained ? held.cart : undefined;
+        return (
           <HiddenPage
             key={jobIdentity(job)}
-            job={job}
-            report={report}
+            job={cart?.job ?? job}
+            report={
+              cart?.report ??
+              ((id, event) => {
+                if (retained) {
+                  if (event.type === "error") hold(undefined);
+                  return;
+                }
+                if (
+                  listingAdd &&
+                  job.provider === "instamart" &&
+                  job.kind === "search" &&
+                  event.type === "message"
+                )
+                  hold({
+                    search: job,
+                    url:
+                      event.listingUrl &&
+                      searchDestinations(job.url).includes(event.listingUrl)
+                        ? event.listingUrl
+                        : job.url,
+                  });
+                report?.(id, event);
+              })
+            }
             guestNow={guestNow}
           />
-        ))}
+        );
+      })}
     </View>
   );
 }
@@ -1324,7 +1416,7 @@ export function Results({
       result.status === "attention" &&
       result.reason === "blocked";
     const address = blocked
-      ? "Open Instamart to check your delivery location"
+      ? INSTAMART_BUSY
       : connectionState(result) === "address"
         ? connectionLabel(provider, "address")
         : undefined;
@@ -1449,7 +1541,10 @@ export function Results({
       {issues.map(({ provider, hint, diagnostic }) => (
         <View key={provider} style={s.detail}>
           <Text style={[s.note, s.warn]}>
-            {STORES[provider].name}: {hint}.
+            {hint === INSTAMART_BUSY
+              ? hint
+              : `${STORES[provider].name}: ${hint}`}
+            .
           </Text>
           {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>

@@ -68,6 +68,7 @@ import {
   ConnectStores,
   connectionLabel,
   HiddenPages,
+  type ListingAdd,
   Results,
   StorePage,
   useConnected,
@@ -434,6 +435,7 @@ function Compare() {
   const request = useRef<AbortController | null>(null);
   const run = useRef<ReturnType<typeof startSearch> | null>(null);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
+  const listingAdd = useRef<ListingAdd>(undefined);
   const [storeResults, setStoreResults] = useState<
     Partial<Record<Provider, StoreResult | "loading">>
   >({});
@@ -600,7 +602,11 @@ function Compare() {
       connected: providers,
       mount: setJobs,
       update: (provider, outcome) => {
-        if (verify || outcome.status !== "no_results")
+        const refused =
+          provider === "instamart" &&
+          outcome.status === "attention" &&
+          outcome.reason === "blocked";
+        if (verify || (outcome.status !== "no_results" && !refused))
           record(provider, connectionState(outcome));
         let result = outcome;
         if (outcome.status === "found") {
@@ -1211,7 +1217,15 @@ function Compare() {
           </Button>
         </SafeAreaView>
       )}
-      <HiddenPages jobs={jobs} report={run.current?.event} />
+      <HiddenPages
+        jobs={jobs}
+        report={run.current?.event}
+        listingAdd={listingAdd}
+        retainListing={
+          !page &&
+          found.some((item) => item.provider === "instamart" && item.searchOnly)
+        }
+      />
       {addFor && (
         <AddSheet
           product={addFor}
@@ -1340,6 +1354,7 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          listingAdd={listingAdd}
           testAdd={testAdd}
           ask={ask}
           handoff={handoff}

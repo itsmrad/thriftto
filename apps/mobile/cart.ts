@@ -356,7 +356,14 @@ const KEYS = new Set([
 export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
   if (job.kind !== "cart" || event.type === "loading") return undefined;
   if (event.type === "error")
-    return { status: "attention", reason: "error", url: job.url };
+    return {
+      status: "attention",
+      reason:
+        job.provider === "instamart" && event.reason === "blocked"
+          ? "blocked"
+          : "error",
+      url: job.url,
+    };
   if (pageProvider(event.url) !== job.provider || sensitivePath(event.url))
     return undefined;
   let raw: unknown;

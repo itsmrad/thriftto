@@ -397,6 +397,7 @@ export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
   timed_out: "Didn’t load in time",
 };
 
+export const INSTAMART_BUSY = "Instamart is busy. Retry in a minute";
 export const ATTENTION_TEXT: Record<Attention, string> = {
   login: "Sign in on the store",
   location: "Set your delivery location on the store",
