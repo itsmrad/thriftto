@@ -491,6 +491,7 @@ export function settleSearch(
 
 export function startSearch(options: {
   parallel?: number;
+  timeoutMs?: number;
   pin?: string;
   query: string;
   connected: readonly Provider[];
@@ -517,6 +518,7 @@ export function startSearch(options: {
   const paths = new Map<string, string>();
   return runJobs<StoreResult>({
     jobs,
+    ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.parallel ? { parallel: options.parallel } : {}),
     mount: (active) => {
       for (const job of active)

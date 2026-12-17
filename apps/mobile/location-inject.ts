@@ -254,6 +254,33 @@ function sync() {
     if (target.provider === "flipkart-minutes") {
       const hours = minutesBanner();
       if (hours) return finish(hours);
+      if (
+        location.pathname === "/hyperlocal-preview-page" &&
+        /login to see saved addresses/i.test(label(document.body))
+      )
+        return finish("login");
+    }
+    if (target.provider === "jiomart" && !target.check) {
+      const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];
+      if (dismiss && !dismissed) {
+        dismissed = true;
+        dismiss.click();
+        return setTimeout(step, 300);
+      }
+      const manual =
+        !opened &&
+        /select manually/i.test(label(document.body)) &&
+        visible("button,[role=button],span,div")
+          .filter(
+            (el) =>
+              /^select manually$/i.test(label(el)) && !el.closest("form,a"),
+          )
+          .at(-1);
+      if (!opened && manual) {
+        opened = true;
+        manual.click();
+        return setTimeout(step, 300);
+      }
     }
     const chips = deliveryChips(header);
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
@@ -329,6 +356,33 @@ function sync() {
           '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
         )
       : [];
+    if (
+      target.provider === "flipkart-minutes" &&
+      field &&
+      !field.value &&
+      !savedChoices.length &&
+      location.pathname === "/hyperlocal-preview-page" &&
+      /saved addresses/i.test(label(document.body))
+    ) {
+      const candidates = visible("div,span,p").filter(
+        (el) => !el.children.length,
+      );
+      const heading = candidates.findIndex((el) =>
+        /^saved addresses$/i.test(label(el)),
+      );
+      if (heading >= 0) {
+        savedChoices.push(
+          ...candidates
+            .slice(heading + 1)
+            .filter(
+              (el) =>
+                matches(el, true) &&
+                !el.closest("a,form,button") &&
+                label(el).length < 250,
+            ),
+        );
+      }
+    }
     const savedRows = savedChoices.filter(
       (el) =>
         !savedChoices.some(
@@ -339,6 +393,7 @@ function sync() {
     if (ticks > 36)
       return finish(
         !pinShown &&
+          location.pathname !== "/hyperlocal-preview-page" &&
           (target.provider === "zepto" ||
             target.provider === "flipkart-minutes")
           ? "unknown"
@@ -354,6 +409,17 @@ function sync() {
       : visible(
           '[role=listbox] [role=option],[role=dialog] [role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[class*="LocationSearchList__LocationListItem"],.pac-item,[aria-label*="location suggestion" i],[class*="AddressSearch"] li,[class*="LocationSearch"] li,[data-testid*="location-result" i],.AddressListModal__search-results .AddressListModal__search-result-item',
         );
+    const basketPicker =
+      target.provider === "bigbasket" &&
+      field?.closest(".chakra-modal__content");
+    if (basketPicker && !rows.length) {
+      rows.push(
+        ...visible(
+          ".chakra-modal__body div:has(> p.chakra-text + p.chakra-text)",
+          basketPicker,
+        ),
+      );
+    }
     if (__DEV__) {
       trace = (step, chosen) => {
         const key = [
@@ -469,6 +535,16 @@ function sync() {
     }
     const map =
       visible('[data-testid*="map" i],.gm-style,.mapboxgl-map').length > 0;
+    if (
+      map &&
+      selected &&
+      (target.provider === "jiomart" || target.provider === "bigbasket") &&
+      visible("button,[role=button]").some((el) =>
+        /^confirm location$/i.test(label(el)),
+      )
+    ) {
+      detected = true;
+    }
     if (map && !detected) {
       if (target.hasPoint && selected && target.provider === "jiomart")
         return setTimeout(step, 300);
@@ -576,7 +652,9 @@ function sync() {
     ) {
       typed = true;
       query =
-        target.provider === "jiomart" || pinHint.test(hint(field))
+        target.provider === "jiomart" ||
+        basketPicker ||
+        pinHint.test(hint(field))
           ? target.pin
           : target.locality;
       if (__DEV__) trace("type");
@@ -593,24 +671,31 @@ function sync() {
       let choices = matchingPin.length
         ? matchingPin
         : rows.filter((row) => matches(row, saved || query === target.pin));
-      if (target.provider === "jiomart" && choices.length > 1) {
-        const parts = target.locality.split(",").map(words).filter(Boolean);
-        const city = parts.at(-1);
-        if (parts.length > 1 && city) {
-          choices = choices.filter((row) => {
-            const title = row.querySelector<HTMLElement>(
-              ".AddressListModal__search-result-title",
-            );
-            const detail = row.querySelector<HTMLElement>(
-              ".AddressListModal__search-result-description",
-            );
-            return (
-              title &&
-              detail &&
-              label(title) === target.pin &&
-              words(label(detail).split(",")[0] ?? "") === city
-            );
-          });
+      if (basketPicker || target.provider === "jiomart") {
+        const exact = choices.filter((row) => {
+          const title = row.querySelector<HTMLElement>(
+            basketPicker
+              ? "p.chakra-text"
+              : ".AddressListModal__search-result-title",
+          );
+          return title && words(label(title)) === target.pin;
+        });
+        if (exact.length) choices = exact;
+        if (
+          target.provider === "jiomart" &&
+          exact.length > 1 &&
+          target.locality.includes(",")
+        ) {
+          const city = words(target.locality.split(",").at(-1) ?? "");
+          if (city)
+            choices = exact.filter((row) => {
+              const detail = row.querySelector<HTMLElement>(
+                ".AddressListModal__search-result-description",
+              );
+              return (
+                detail && words(label(detail).split(",")[0] ?? "") === city
+              );
+            });
         }
       }
       if (choices.length > 1) return finish("manual");

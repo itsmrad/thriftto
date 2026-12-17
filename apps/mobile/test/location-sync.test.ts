@@ -27,6 +27,21 @@ function run(provider: Provider, mode = "match") {
   const chip = document.querySelector("div");
   assert.ok(chip);
   const actions: string[] = [];
+  if (mode === "jiomart-prompt") {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<aside role="dialog"><button class="AppDownloadSheet__closeBtn"></button></aside><button id="manual">Select manually</button>`,
+    );
+    document.querySelector("aside button")?.addEventListener("click", () => {
+      actions.push("dismiss");
+      document.querySelector("aside")?.remove();
+    });
+    document.querySelector("#manual")?.addEventListener("click", () => {
+      actions.push("manual");
+      document.querySelector("#manual")?.remove();
+      chip.click();
+    });
+  }
   if (mode === "locality") chip.textContent = `Deliver to ${area.locality}`;
   const listing = (ids: string[]) =>
     ids.map((id) => `<a href="/sample/p/itm?pid=${id}">Sample</a>`).join("");
@@ -107,14 +122,37 @@ function run(provider: Provider, mode = "match") {
   if (mode === "unknown") chip.remove();
   const row = saved
     ? `<div data-testid="saved-address">${area.pin}</div>`
-    : mode === "jiomart"
-      ? `<div class="AddressListModal__search-results">
+    : mode === "basket-picker"
+      ? `<div class="chakra-modal__body"><div><div><p class="chakra-text">${area.pin}</p><p class="chakra-text">Sample City</p></div><div><p class="chakra-text">${area.pin}, Wrong Street</p><p class="chakra-text">Other City</p></div></div></div>`
+      : mode === "jiomart"
+        ? `<div class="AddressListModal__search-results">
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Sample City, Sample State</span></button>
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
         </div>`
-      : `<div role="option">${area.locality}, ${area.pin}</div>`;
+        : `<div role="option">${area.locality}, ${area.pin}</div>`;
   const url = setupPage(provider, "address").uri;
-  const location = { href: url };
+  const location = {
+    href: url,
+    pathname: mode.startsWith("preview") ? "/hyperlocal-preview-page" : "/",
+  };
+  if (mode.startsWith("preview")) {
+    const guest = mode === "preview-guest";
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<section><input placeholder="Search by area, street name, pin code"><p>Saved addresses</p><div>${guest ? "Login to see saved addresses" : `Sample City ${area.pin}`}</div></section>`,
+    );
+    const section = document.querySelector("section");
+    if (mode === "preview-ambiguous")
+      section?.insertAdjacentHTML(
+        "beforeend",
+        `<div>Another Area ${area.pin}</div>`,
+      );
+    section?.querySelector("div")?.addEventListener("click", () => {
+      actions.push("select");
+      section.remove();
+      chip.textContent = area.pin;
+    });
+  }
   chip.addEventListener("click", () => {
     actions.push("open");
     if (mode === "disappear") {
@@ -128,6 +166,7 @@ function run(provider: Provider, mode = "match") {
     );
     const section = document.querySelector("section");
     assert.ok(section);
+    if (mode === "basket-picker") section.className = "chakra-modal__content";
     if (mode === "apply") {
       section.innerHTML =
         '<input type="tel" placeholder="Enter pincode"><button>Clear search</button><button aria-label="Pincode search">Apply</button>';
@@ -147,7 +186,7 @@ function run(provider: Provider, mode = "match") {
       ?.addEventListener("click", () => assert.fail("unrelated control"));
     section
       .querySelector(
-        "[role=option],[data-testid=saved-address],.AddressListModal__search-result-item",
+        "[role=option],[data-testid=saved-address],.AddressListModal__search-result-item,.chakra-modal__body > div > div",
       )
       ?.addEventListener("click", () => {
         actions.push("pick");
@@ -247,6 +286,19 @@ test("Minutes hours take precedence over a location picker", () => {
   ]);
 });
 
+test("Minutes preview distinguishes guest login from an exact saved address", () => {
+  assert.deepEqual(run("flipkart-minutes", "preview-ambiguous"), [
+    "thriftto-location:test:manual",
+  ]);
+  assert.deepEqual(run("flipkart-minutes", "preview-guest"), [
+    "thriftto-location:test:login",
+  ]);
+  assert.deepEqual(run("flipkart-minutes", "preview-saved"), [
+    "select",
+    "thriftto-location:test:synced",
+  ]);
+});
+
 test("BigBasket only accepts the store's location prompt with a chosen point", () => {
   assert.deepEqual(run("bigbasket", "allow"), [
     "allow",
@@ -313,6 +365,20 @@ test("debug diagnostics preserve selectors and UI wording but not stored tokens"
 });
 
 test("BigBasket continues on web; JioMart recognizes its mobile result buttons", () => {
+  assert.deepEqual(run("jiomart", "jiomart-prompt"), [
+    "dismiss",
+    "manual",
+    "open",
+    area.pin,
+    "pick",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("bigbasket", "basket-picker"), [
+    "open",
+    area.pin,
+    "pick",
+    "thriftto-location:test:synced",
+  ]);
   assert.deepEqual(run("jiomart", "point-map"), [
     "open",
     area.pin,

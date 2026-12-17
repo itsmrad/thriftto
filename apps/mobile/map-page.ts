@@ -34,7 +34,7 @@ footer{bottom:0;right:0;font-size:11px}
 <script>${leafletJS}
 </script>
 <script>
-const map=L.map("map",{zoomControl:false,attributionControl:false,trackResize:false,minZoom:4,maxZoom:19,maxBounds:[[6,68],[38,98]],maxBoundsViscosity:1,zoomAnimation:false,inertia: ${!reduced}});
+const map=L.map("map",{zoomControl:false,attributionControl:false,trackResize:false,minZoom:4,maxZoom:19,maxBounds:[[6,68],[38,98]],maxBoundsViscosity:1,zoomAnimation:false,inertia: ${!reduced},inertiaMaxSpeed:1200});
 map.setView(${JSON.stringify(start ? [start.latitude, start.longitude] : [22, 80])},${start ? 16 : 5});
 L.control.zoom({position:"topright"}).addTo(map);
 const notice=document.getElementById("notice");
