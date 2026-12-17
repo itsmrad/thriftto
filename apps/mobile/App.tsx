@@ -42,6 +42,7 @@ import {
   sameDeliveryArea,
 } from "./location";
 import { permit } from "./locationPermission";
+import { MapPicker } from "./MapPicker";
 import Offers from "./Offers";
 import { ProductSheet } from "./Picker";
 import {
@@ -448,6 +449,7 @@ function Compare() {
   const [debug, setDebug] = useState(false);
   const [sku, setSku] = useState<string>();
   const [picker, setPicker] = useState(false);
+  const [manual, setManual] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [shop, setShop] = useState(false);
   const [sort, setSort] = useState<Sort>("Relevance");
@@ -488,9 +490,14 @@ function Compare() {
     );
     return () => clearTimeout(timer);
   }, [minutes, savedArea?.locality, disconnect]);
+  const onboarded = useRef(false);
   useEffect(() => {
-    if (firstRun && ready) setStoresOpen(true);
-  }, [firstRun, ready]);
+    if (firstRun && ready && !onboarded.current) {
+      onboarded.current = true;
+      setStoresOpen(true);
+      if (!savedArea) setPicker(true);
+    }
+  }, [firstRun, ready, savedArea]);
   const ask = useAssistant();
   const cartPin = cart[0]?.pin;
   useEffect(() => {
@@ -701,6 +708,7 @@ function Compare() {
     setQueue(providers);
   }
   function selectArea(next: Area) {
+    setManual(false);
     setPicker(false);
     setPendingQuery(undefined);
     if (cart.length && cartPin !== next.pin) {
@@ -1431,7 +1439,20 @@ function Compare() {
           }}
         />
       )}
-      {picker && (
+      {picker && !manual && (
+        <MapPicker
+          area={area}
+          reduced={reduced}
+          select={selectArea}
+          manual={() => setManual(true)}
+          close={() => {
+            setPendingQuery(undefined);
+            setPendingStore(undefined);
+            setPicker(false);
+          }}
+        />
+      )}
+      {picker && manual && (
         <Locations
           area={area}
           forget={() => {
@@ -1453,6 +1474,7 @@ function Compare() {
                       resetArea();
                       setPendingQuery(undefined);
                       setPendingStore(undefined);
+                      setManual(false);
                       setPicker(false);
                       setArea(cartPin ? { pin: cartPin } : undefined);
                     });
@@ -1462,6 +1484,7 @@ function Compare() {
             );
           }}
           close={() => {
+            setManual(false);
             setPendingQuery(undefined);
             setPendingStore(undefined);
             setPicker(false);

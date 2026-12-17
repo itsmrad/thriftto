@@ -23,7 +23,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Let thriftto suggest an Indian PIN for you to confirm using your device’s geocoder.",
+          "locationWhenInUsePermission": "Use your location to position the delivery map or suggest a PIN. You can also search or enter your area manually.",
           "locationAlwaysAndWhenInUsePermission": false,
           "locationAlwaysPermission": false,
           "locationFullAccuracyPermission": false,

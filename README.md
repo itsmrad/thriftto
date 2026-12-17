@@ -36,12 +36,22 @@ matches. A store gets an item total only if one branch has fresh, available
 offers for every line. Delivery and other fees are unknown. Unit prices
 compare only the same label and variant within weight, volume or piece count.
 
-On iOS and Android, **Use current location** requests foreground access
-for a single lookup. Android requests approximate location; iOS defaults
-to reduced accuracy. The device geocoder may send coordinates to its
-provider. thriftto does not store coordinates or send them to its own
-server. Check the suggested PIN and tap **Use PIN** to confirm it.
-You can cancel or enter a PIN manually without granting permission.
+On iOS and Android, open **Deliver to** to drag the map, search an Indian
+area, or **Use current location** for a one-time foreground lookup. Android
+requests approximate location; iOS defaults to reduced accuracy. You can
+search or enter an address manually without granting permission. Check the
+editable PIN before **Confirm location**. The app stores the chosen point,
+area, PIN and optional label in device-only secure storage and starts store
+sync. To remove the saved location, choose **Enter address manually** →
+**Forget saved location**. Existing cart items keep their PIN.
+
+The map uses bundled Leaflet and © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+tiles. Photon receives search text and settled points. Nominatim is a fallback
+for reverse lookups and explicitly submitted searches only, not autocomplete.
+Manual lookups may use the device geocoder. Stores can receive the selected
+area, PIN and point; thriftto’s prices API receives only PIN and grocery query.
+Public tile and geocoding services are for low-volume use; provision suitable
+capacity before broad rollout.
 The web app never requests location access.
 
 ## Run HTTP and MCP
