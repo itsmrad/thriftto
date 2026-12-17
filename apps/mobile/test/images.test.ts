@@ -21,6 +21,26 @@ test("JioMart accepts resized catalog photos only on its catalog CDN", () => {
     assert.equal(mediaUrl("jiomart", url), undefined);
 });
 
+test("new store CDNs only accept catalog paths on the exact host", () => {
+  for (const [store, url] of [
+    [
+      "instamart",
+      "https://instamart-media-assets.swiggy.com/swiggy/image/upload/milk.png",
+    ],
+    [
+      "flipkart-minutes",
+      "https://rukminim3.flixcart.com/image/240/320/milk.png",
+    ],
+  ] as const) {
+    assert.equal(mediaUrl(store, url), url);
+    assert.equal(
+      mediaUrl(store, url.replace(".com/", ".com.example/")),
+      undefined,
+    );
+    assert.equal(mediaUrl(store, `${new URL(url).origin}/cart`), undefined);
+  }
+});
+
 test("media requires an exact provider HTTPS origin and discards query and fragment", () => {
   assert.equal(mediaUrl("blinkit", photo.imageUrl), image);
   assert.equal(mediaUrl("zepto", image), undefined);

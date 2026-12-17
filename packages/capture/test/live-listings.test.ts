@@ -17,6 +17,21 @@ function fixture(store: string) {
   return parseHTML(html).document as unknown as Document;
 }
 
+test("JioMart Notify Me and Out of Stock override Add on a selected pack", () => {
+  const doc = fixture("jiomart");
+  const cards = doc.querySelectorAll(".productCard__cardWrapper");
+  cards[0]?.append("Notify Me");
+  cards[1]?.append("Out of stock");
+  const rows = parseJiomart(
+    doc,
+    new URL("https://www.jiomart.com/products?q=milk"),
+  );
+  assert.deepEqual(
+    rows.map((row) => row.available),
+    [false, false, true, true],
+  );
+});
+
 test("JioMart rendered grid uses the product slug, selected pack and current price", () => {
   const doc = fixture("jiomart");
   const url = new URL("https://www.jiomart.com/products?q=milk");

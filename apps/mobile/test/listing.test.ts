@@ -115,6 +115,14 @@ for (const store of Object.keys(fixtures) as ListingStore[]) {
   });
 }
 
+test("JioMart's variant flag cannot mark a rendered Add card out of stock", () => {
+  const rows = listingRows("jiomart", {
+    items: [{ ...fixtures.jiomart.items[0], in_stock_variant: false }],
+  });
+  assert.ok(rows.has("123"));
+  assert.equal(rows.get("123")?.available, undefined);
+});
+
 function page(price = 32, embedded = false) {
   const { document, Event } = parseHTML(`<html><body>
     ${embedded ? `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: blinkit } })}</script>` : ""}
