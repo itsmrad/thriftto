@@ -39,7 +39,7 @@ const lines = cart.addToCart(cart.addToCart([], offer), {
 const stores = ["blinkit", "zepto"];
 
 function renderScreen(
-  name: "App" | "Cart" | "Stores" | "Shop" | "ProductImage",
+  name: "App" | "Cart" | "Stores" | "Shop" | "ProductImage" | "MapPicker",
   props: Record<string, unknown>,
   overrides: Record<string, unknown> = {},
   component?: string,
@@ -67,6 +67,7 @@ function renderScreen(
       StatusBar: "StatusBar",
       Modal: "Modal",
       ScrollView: "scroll",
+      KeyboardAvoidingView: "keyboard",
       useWindowDimensions: () => ({ width: 360, height: 720 }),
       Keyboard: { dismiss() {} },
       AccessibilityInfo: { announceForAccessibility() {} },
@@ -96,6 +97,9 @@ function renderScreen(
     },
     "./cart": cart,
     "./location": require("../location.ts"),
+    "./MapPicker": { MapPicker: "map-picker" },
+    "./map-geo": require("../map-geo.ts"),
+    "./map-page": require("../map-page.ts"),
     "./bridge": require("../bridge.ts"),
     "expo-crypto": { randomUUID: () => "job" },
     "react-native-webview": { WebView: "web" },
@@ -111,6 +115,7 @@ function renderScreen(
     },
     "./ui": {
       palette: {},
+      scheme: "light",
       design: {},
       Button: "button",
       Bar: "bar",
@@ -159,6 +164,7 @@ function renderScreen(
   };
   runInNewContext(code, {
     __DEV__: dev,
+    AbortController,
     setTimeout,
     clearTimeout,
     URL,
@@ -245,6 +251,105 @@ test("location migrates to device-only storage before plaintext removal and can 
   assert.equal(secure, null);
   assert.equal(find("cart-state").props.savedArea, undefined);
   act(() => renderer.unmount());
+});
+
+test("map opens on first run, accepts a corrected PIN, and saves the settled point before sync", async () => {
+  const savePin = test.mock.fn(async (_area: unknown) => true);
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "./Cart.tsx": { useCart: () => ({ cart: [], ready: true, savePin }) },
+      "./Stores": {
+        useConnected: () => ({
+          connected: [],
+          states: {},
+          firstRun: true,
+          reset() {},
+        }),
+        HiddenPages: "jobs",
+        ConnectStores: "stores",
+        StorePage: "page",
+      },
+    },
+  );
+  const map = renderScreen(
+    "MapPicker",
+    app.find("map-picker").props,
+    {
+      "./locationPermission": { permit: async () => false },
+      "./map-geo": {
+        ...require("../map-geo.ts"),
+        geocode: async () => [
+          {
+            locality: "Sample Area, Sample City",
+            pin: "400001",
+            point: { latitude: 21, longitude: 80 },
+          },
+        ],
+      },
+    },
+    "MapPicker",
+  );
+  const web = map.find("web");
+  assert.equal(web.props.geolocationEnabled, false);
+  assert.equal(
+    web.props.onShouldStartLoadWithRequest({ url: "https://example.org/" }),
+    false,
+  );
+  assert.equal(
+    map.renderer.root.findByProps({ accessibilityLabel: "Confirm location" })
+      .props.disabled,
+    true,
+  );
+  await act(async () => {
+    map.press("Use current location");
+  });
+  assert.ok(
+    map.renderer.root.findByProps({
+      children: "Location permission denied. Search or move the map instead.",
+    }),
+  );
+  act(() =>
+    web.props.onMessage({
+      nativeEvent: {
+        url: "about:blank",
+        data: JSON.stringify({ lat: 20, lng: 80 }),
+      },
+    }),
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 450));
+  });
+  const edit = (accessibilityLabel: string, text: string) =>
+    act(() =>
+      map.renderer.root
+        .findByProps({ accessibilityLabel })
+        .props.onChangeText(text),
+    );
+  edit("Delivery PIN", "560001");
+  edit("Location label", "Home");
+  map.press("Confirm location");
+  assert.equal(savePin.mock.callCount(), 1);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(savePin.mock.calls[0]?.arguments[0])),
+    {
+      locality: "Sample Area, Sample City",
+      pin: "560001",
+      point: { latitude: 20, longitude: 80 },
+      label: "Home",
+      scope: "job",
+    },
+  );
+  const jobs = app.renderer.root.findAll(
+    (node) => String(node.type) === "page",
+  );
+  assert.ok(jobs.length);
+  assert.equal(jobs[0]?.props.displayArea.point.latitude, 20);
+  act(() => {
+    map.renderer.unmount();
+    app.renderer.unmount();
+  });
 });
 
 test("default location saves area, display fields and PIN before store sync", () => {
@@ -479,6 +584,7 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
     },
   );
   press("Delivery PIN 400001. Change PIN");
+  act(() => find("map-picker").props.manual());
   const fill = (accessibilityLabel: string, value: string) =>
     act(() =>
       renderer.root
@@ -493,12 +599,14 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
     renderer.root.findAll((node) => String(node.type) === "page");
   assert.equal(jobs().length, 0);
   press("Delivery PIN 400001. Change PIN");
+  act(() => find("map-picker").props.manual());
   fill("Area or locality", "Another Area");
   press("Sync to stores");
   assert.equal(reset.mock.callCount(), 1);
   assert.equal(jobs().length, 2);
   assert.equal(jobs()[0]?.props.locality, "Another Area");
   press("Delivery PIN 400001. Change PIN");
+  act(() => find("map-picker").props.manual());
   fill("Six-digit Indian PIN", "560001");
   press("Sync to stores");
   assert.equal(savePin.mock.callCount(), 3);

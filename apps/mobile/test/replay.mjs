@@ -9,6 +9,7 @@ import {
   locationScript,
 } from "../capture.bundle.ts";
 import { listings } from "../listing.ts";
+import { mapPage } from "../map-page.ts";
 import { fixtures, zeptoId } from "./listing-fixtures.ts";
 
 const stores = [
@@ -389,6 +390,43 @@ for (const engine of [chromium, webkit]) {
       serviceWorkers: "block",
     });
     await context.route("**/*", (route) => route.abort());
+    await t.test(
+      "bundled delivery map posts only the settled centre",
+      async (t) => {
+        const page = await context.newPage();
+        t.after(() => page.close());
+        page.setDefaultTimeout(6000);
+        await page.setViewportSize({ width: 390, height: 380 });
+        await page.evaluate(() => {
+          window.messages = [];
+          window.ReactNativeWebView = {
+            postMessage: (data) => window.messages.push(JSON.parse(data)),
+          };
+        });
+        await page.setContent(mapPage(undefined, "light", false));
+        await page.evaluate(() => window.movePin(20, 80));
+        await page.waitForFunction(() => window.messages.length > 0);
+        const center = await page.evaluate(() => window.messages.at(-1));
+        assert.deepEqual(Object.keys(center).sort(), ["lat", "lng"]);
+        assert.ok(
+          Math.abs(center.lat - 20) < 0.001 &&
+            Math.abs(center.lng - 80) < 0.001,
+        );
+        await page.mouse.move(195, 200);
+        await page.mouse.down();
+        await page.mouse.move(140, 180, { steps: 6 });
+        await page.mouse.up();
+        await page.waitForFunction(() => window.messages.length > 1);
+        assert.notDeepEqual(
+          await page.evaluate(() => window.messages.at(-1)),
+          center,
+        );
+        assert.match(
+          await page.locator("footer").innerText(),
+          /OpenStreetMap contributors/,
+        );
+      },
+    );
     for (const store of stores)
       await t.test(store.store, async (t) => {
         const page = await context.newPage();

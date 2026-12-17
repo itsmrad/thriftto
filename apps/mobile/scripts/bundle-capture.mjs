@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
@@ -52,4 +52,9 @@ for (const [name, entry, marker] of scripts) {
     : "";
   output += `export const ${name} = ${guard}${JSON.stringify(`${code}\ntrue;`)};\n`;
 }
+const leaflet = (file) =>
+  readFileSync(join(app, "node_modules/leaflet", file), "utf8");
+output += `export const leafletJS = ${JSON.stringify(leaflet("dist/leaflet.js").replace(/\/\/# sourceMappingURL=.*$/, ""))};\n`;
+output += `export const leafletCSS = ${JSON.stringify(leaflet("dist/leaflet.css"))};\n`;
+output += `export const leafletLicense = ${JSON.stringify(leaflet("LICENSE"))};\n`;
 writeFileSync(join(app, "capture.bundle.ts"), output);
