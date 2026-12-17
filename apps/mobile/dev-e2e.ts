@@ -168,7 +168,7 @@ export function drive(raw: string, session: string, app: Actions) {
       const items = result.status === "found" ? result.items : [];
       const state = connectionState(result);
       const metrics =
-        / · (\d{1,5}) ms · (\d{1,3}) cards · (none|missingProductId|parserError|notProduct|hostMismatch|priceUnitUnknown|priceAmbiguous|availabilityUnknown|quickServiceUnknown|packUnknown|not captured|candidate rejected|not parsed|no response)(?: · |$)/.exec(
+        / · (\d{1,5}) ms · (\d{1,3}) cards · (none|missingProductId|parserError|searchIncomplete|notProduct|hostMismatch|priceUnitUnknown|priceAmbiguous|availabilityUnknown|quickServiceUnknown|packUnknown|not captured|candidate rejected|not parsed|no response)(?: · |$)/.exec(
           result.diagnostic ?? "",
         );
       log(result.status, {

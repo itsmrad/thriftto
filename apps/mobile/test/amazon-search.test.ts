@@ -21,6 +21,7 @@ function storefront(
   options: {
     gate?: boolean;
     covered?: boolean;
+    lateHydration?: boolean;
     reroute?: boolean;
     noSubmit?: boolean;
     sheet?: "before" | "after";
@@ -39,6 +40,7 @@ function storefront(
   const clicks: string[] = [];
   field.addEventListener("click", () => {
     clicks.push("open");
+    if (options.lateHydration && clicks.length === 1) return;
     field.readOnly = false;
   });
   field.addEventListener("input", () => clicks.push("input"));
@@ -132,6 +134,16 @@ test("Now navigation stays bound to the exact query and service", () => {
   const results = `${NOW_SEARCH}&searchKeyword=milk`;
   assert.ok(channel.allows(NOW_SEARCH));
   assert.ok(channel.allows(results));
+  const multi = bridge("job", target.url, undefined, "toned milk");
+  const prefix = `${NOW_SEARCH}&searchKeyword=`;
+  for (const term of ["toned%20milk", "toned+milk", "toned%2520milk"])
+    assert.ok(multi.allows(prefix + term));
+  for (const term of [
+    "toned%2520bread",
+    "toned%252520milk",
+    "toned%2520milk&next=cart",
+  ])
+    assert.equal(multi.allows(prefix + term), false);
   for (const bad of [
     results.replace("milk", "bread"),
     `${results}&next=cart`,
@@ -164,8 +176,17 @@ test("Now stops at a location gate, a covered control or navigation away", () =>
     result && result.status === "attention" && result.reason === "location",
   );
   assert.deepEqual(storefront({ covered: true }).clicks, []);
+  const covered = storefront({ covered: true }).result;
+  assert.ok(covered && covered.status === "attention");
+  assert.match(covered.diagnostic ?? "", /0 cards · searchIncomplete/);
   assert.deepEqual(storefront({ noSubmit: true }).clicks, ["open", "input"]);
   assert.equal(storefront({ reroute: true }).replies.length, 0);
+});
+
+test("Now can reopen a home field that was inert before hydration without repeating the submission", () => {
+  const { clicks, result } = storefront({ lateHydration: true });
+  assert.deepEqual(clicks, ["open", "open", "input", "submit"]);
+  assert.ok(result && result.status === "found");
 });
 
 test("Now never interacts with an address sheet before or after submission", () => {

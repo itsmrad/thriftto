@@ -310,6 +310,26 @@ test("JioMart opens one products search with the encoded query", () => {
   web.run.cancel();
 });
 
+test("a queued store's diagnostic measures only its own load time", () => {
+  let ms = 0;
+  const updates: StoreResult[] = [];
+  const run = startSearch({
+    connected: ["blinkit", "zepto"],
+    parallel: 1,
+    query: "milk",
+    mount: () => {},
+    update: (_, result) => updates.push(result),
+    done: () => {},
+    now: () => new Date(ms),
+  });
+  ms = 9_000;
+  run.event("blinkit", { type: "error", url: searchUrl("blinkit", "milk") });
+  ms = 10_000;
+  run.event("zepto", { type: "error", url: searchUrl("zepto", "milk") });
+  assert.match(updates[0]?.diagnostic ?? "", / · 9000 ms · /);
+  assert.match(updates[1]?.diagnostic ?? "", / · 1000 ms · /);
+});
+
 test("no connected store means no page loads", () => {
   const web = fakeWebViews([]);
   assert.equal(web.loads.length, 0);
@@ -328,7 +348,7 @@ test("only one Minutes address switch can renew a search deadline", () => {
   assert.equal(web.updates[0]?.[1].status, "timed_out");
 });
 
-test("all seven run in parallel with a 15 second timeout except Instamart at 20", () => {
+test("all seven can run in parallel with per-store deadlines", () => {
   const web = fakeWebViews(PROVIDERS);
   assert.equal(MAX_PARALLEL, 7);
   assert.equal(web.mounted().length, 7);
@@ -337,7 +357,11 @@ test("all seven run in parallel with a 15 second timeout except Instamart at 20"
     web.timers.map((timer) => timer.ms),
     web
       .mounted()
-      .map((job) => (job.provider === "instamart" ? 20_000 : 15_000)),
+      .map((job) =>
+        ["instamart", "amazon-now", "jiomart"].includes(job.provider)
+          ? 20_000
+          : 15_000,
+      ),
   );
   for (const timer of web.timers) timer.fn();
   assert.ok(web.updates.every(([, result]) => result.status === "timed_out"));

@@ -97,6 +97,7 @@ const REASONS = [
   "none",
   "missingProductId",
   "parserError",
+  "searchIncomplete",
   "notProduct",
   "hostMismatch",
   "priceUnitUnknown",
