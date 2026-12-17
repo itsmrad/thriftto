@@ -281,9 +281,10 @@ function listing(doc: Document, url: URL): PageRead | undefined {
     const add = wrapper.querySelector(
       'button[aria-label="Add to cart"]:not([disabled]):not([aria-disabled=true])',
     );
-    const available =
-      availabilityFromText(wrapper.textContent ?? "") ??
-      (add ? true : undefined);
+    const text = wrapper.textContent ?? "";
+    const available = /notify me/i.test(text)
+      ? false
+      : (availabilityFromText(text) ?? (add ? true : undefined));
     const offer: ParsedOffer = {
       productUrl,
       productId,

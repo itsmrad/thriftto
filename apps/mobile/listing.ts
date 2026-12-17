@@ -121,7 +121,7 @@ function offer(store: ListingStore, row: unknown) {
       priceInr = parseInr(get("price.effective.min"));
       mrpInr = parseInr(get("price.marked.min"));
       image = get("medias.0.url");
-      available = get("in_stock_variant");
+      if (get("in_stock_variant") === true) available = true;
       break;
   }
   if (

@@ -96,6 +96,31 @@ for (const [fixture, parse, href, selector, image] of [
   });
 }
 
+test("Instamart keeps product transforms on its dedicated image host", () => {
+  const doc = load("live-instamart-search");
+  const photo =
+    "https://instamart-media-assets.swiggy.com/swiggy/image/upload/fl_lossy,f_auto,q_auto,h_272,w_252/NI_CATALOG/IMAGES/milk.png";
+  doc.querySelector("img")?.setAttribute("src", `${photo}?tracking=discard`);
+  const url = new URL("https://www.swiggy.com/instamart/search?query=milk");
+  assert.equal(parseInstamart(doc, url)[0]?.imageUrl, photo);
+});
+
+test("Minutes picks the higher resolution product from the rendered srcset", () => {
+  const doc = load("flipkart-minutes-search");
+  const photo =
+    "https://rukminim3.flixcart.com/image/240/320/xif0q/milk/sample.png";
+  const small = photo.replace("240/320", "120/160");
+  for (const link of doc.querySelectorAll("a"))
+    link.insertAdjacentHTML(
+      "beforeend",
+      `<img src="${small}" srcset="${small} 1x, ${photo} 2x">`,
+    );
+  const url = new URL(
+    "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
+  );
+  assert.equal(parseFlipkartMinutes(doc, url)[0]?.imageUrl, photo);
+});
+
 test("unsafe sources and decorative art never become photos", () => {
   const doc = load("blinkit-listing");
   doc.body.innerHTML = `<article><a href="/prn/sample/prid/123" aria-label="Sample Milk"><img src="https://user:pass@cdn.example/a"><img src="http://cdn.example/a"><img src="/a.svg?size=256"><img class="logo" src="/store.png"><span>500 ml</span><span>₹32</span></a><button>Add</button></article>`;
