@@ -347,7 +347,8 @@ export function runJobs<T>(options: {
         event.switched &&
         !run.switched &&
         run.job.kind === "search" &&
-        run.job.provider === "flipkart-minutes" &&
+        (run.job.provider === "flipkart-minutes" ||
+          run.job.provider === "amazon-now") &&
         event.url === run.job.url
       ) {
         run.switched = true;

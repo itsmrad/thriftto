@@ -130,7 +130,10 @@ function run(provider: Provider, mode = "match") {
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
         </div>`
         : `<div role="option">${area.locality}, ${area.pin}</div>`;
-  const url = setupPage(provider, "address").uri;
+  const url =
+    mode === "guest-pin"
+      ? "https://www.amazon.in/"
+      : setupPage(provider, "address").uri;
   const location = {
     href: url,
     pathname: mode.startsWith("preview") ? "/hyperlocal-preview-page" : "/",
@@ -166,6 +169,22 @@ function run(provider: Provider, mode = "match") {
     );
     const section = document.querySelector("section");
     assert.ok(section);
+    if (mode === "guest-pin") {
+      section.innerHTML =
+        '<div id="GLUXMobilePostalCodeLink"><a>Enter PIN</a></div><button>Sign in</button>';
+      section.querySelector("a")?.addEventListener("click", () => {
+        actions.push("postal");
+        section.innerHTML =
+          '<input id="GLUXZipUpdateInput"><div class="GLUX_Full_Width_Mobile_Zip"><input type="submit"></div>';
+        section
+          .querySelector("[type=submit]")
+          ?.addEventListener("click", () => {
+            actions.push(section.querySelector("input")?.value ?? "", "apply");
+            chip.textContent = area.pin;
+            section.remove();
+          });
+      });
+    }
     if (mode === "basket-picker") section.className = "chakra-modal__content";
     if (mode === "apply") {
       section.innerHTML =
@@ -311,6 +330,13 @@ test("BigBasket only accepts the store's location prompt with a chosen point", (
 });
 
 test("mobile delivery text, late location controls, PIN submit and saved-address changes", () => {
+  assert.deepEqual(run("amazon-now", "guest-pin"), [
+    "open",
+    "postal",
+    area.pin,
+    "apply",
+    "thriftto-location:test:synced",
+  ]);
   assert.deepEqual(run("amazon-now", "disappear"), [
     "open",
     "thriftto-location:test:manual",

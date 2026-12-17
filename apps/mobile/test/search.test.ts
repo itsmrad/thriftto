@@ -348,6 +348,18 @@ test("only one Minutes address switch can renew a search deadline", () => {
   assert.equal(web.updates[0]?.[1].status, "timed_out");
 });
 
+test("Now can renew its deadline once for the guest listing", () => {
+  const web = fakeWebViews(["amazon-now"]);
+  const url = web.loads[0]?.url;
+  assert.ok(url);
+  for (let i = 0; i < 2; i++)
+    web.fire("amazon-now", { type: "loading", switched: true, url });
+  assert.equal(web.timers.length, 2);
+  assert.equal(web.timers[0]?.cleared, true);
+  web.timers[1]?.fn();
+  assert.equal(web.updates[0]?.[1].status, "timed_out");
+});
+
 test("all seven can run in parallel with per-store deadlines", () => {
   const web = fakeWebViews(PROVIDERS);
   assert.equal(MAX_PARALLEL, 7);
