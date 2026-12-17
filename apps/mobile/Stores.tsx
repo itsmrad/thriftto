@@ -727,6 +727,14 @@ function JobPage({
     return { channel, atDocumentEnd };
   });
   const started = useRef<string | undefined>(undefined);
+  const reloaded = useRef(false);
+  const canReload = (url: string) =>
+    !!atDocumentEnd &&
+    job.kind === "search" &&
+    job.provider === "instamart" &&
+    !reloaded.current &&
+    started.current === job.url &&
+    url === job.url;
   const injectedCart = useRef(false);
   function reject(url?: string) {
     if (
@@ -790,6 +798,10 @@ function JobPage({
         : StyleSheet.absoluteFill,
     style: StyleSheet.absoluteFill,
     onLoadStart: ({ nativeEvent }) => {
+      if (canReload(nativeEvent.url) && channel.allows(nativeEvent.url)) {
+        reloaded.current = true;
+        return;
+      }
       if (
         !channel.allows(nativeEvent.url) ||
         (started.current &&
@@ -814,6 +826,7 @@ function JobPage({
       if (
         channel.allows(request.url) &&
         (!started.current ||
+          canReload(request.url) ||
           (started.current === job.url && request.url !== job.url) ||
           (job.kind === "search" &&
             job.provider === "amazon-now" &&
