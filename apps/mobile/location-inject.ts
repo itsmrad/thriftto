@@ -65,7 +65,7 @@ function label(el: HTMLElement) {
     .trim();
 }
 
-function matches(el: HTMLElement, saved = false) {
+function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   const text = words(
     [
       label(el),
@@ -82,11 +82,43 @@ function matches(el: HTMLElement, saved = false) {
   );
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
+  if (
+    deliveryChip &&
+    (target.provider === "zepto" || target.provider === "flipkart-minutes")
+  ) {
+    const locality = words(target.locality.split(",")[0] ?? "");
+    if (
+      locality.length >= 4 &&
+      /\p{L}/u.test(locality) &&
+      ` ${text} `.includes(` ${locality} `)
+    )
+      return true;
+  }
   return (
     !saved &&
     !!words(target.locality) &&
     ` ${text} `.includes(` ${words(target.locality)} `)
   );
+}
+
+function productIds() {
+  if (target.provider !== "zepto" && target.provider !== "flipkart-minutes")
+    return [];
+  const ids = new Set<string>();
+  for (const link of document.querySelectorAll<HTMLAnchorElement>(
+    'a[href*="/pvid/"],a[href*="/p/itm"]',
+  )) {
+    if (link.closest("dialog,[role=dialog],[hidden],[aria-hidden=true]"))
+      continue;
+    const href = link.getAttribute("href") ?? "";
+    const id =
+      target.provider === "zepto"
+        ? /\/pvid\/([a-f\d-]{36})(?:[/?#]|$)/i.exec(href)?.[1]
+        : /[?&]pid=([A-Z\d]{8,32})(?:[&#]|$)/.exec(href)?.[1];
+    if (id) ids.add(id);
+    if (ids.size >= 12) break;
+  }
+  return [...ids].sort();
 }
 
 function deliveryChips(selector: string) {
@@ -175,6 +207,8 @@ function sync() {
   let applied = false;
   let pinShown = false;
   let selected = false;
+  let before: string[] = [];
+  let changed = "";
   let confirmed = false;
   let detected = false;
   let allowed = false;
@@ -211,12 +245,12 @@ function sync() {
     if (window !== top || location.href !== target.url) return;
     if (
       interrupted ||
-      ++ticks > 36 ||
       document.querySelector(
         'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i]',
       )
     )
       return finish("manual");
+    ticks++;
     if (target.provider === "flipkart-minutes") {
       const hours = minutesBanner();
       if (hours) return finish(hours);
@@ -302,11 +336,19 @@ function sync() {
         ),
     );
     const closed = !dialogs.length && !field && !savedRows.length;
+    if (ticks > 36)
+      return finish(
+        !pinShown &&
+          (target.provider === "zepto" ||
+            target.provider === "flipkart-minutes")
+          ? "unknown"
+          : "manual",
+      );
     const pinRequired =
       saved ||
       target.provider === "jiomart" ||
       (target.provider === "bigbasket" && target.hasPoint);
-    const matched = !!chip && matches(chip, pinRequired);
+    const matched = !!chip && matches(chip, pinRequired, true);
     const rows = saved
       ? savedRows
       : visible(
@@ -468,6 +510,18 @@ function sync() {
       return;
     }
     if (closed && matched) return finish("synced");
+    if (closed && selected && !pinShown && before.length >= 2) {
+      const current = productIds();
+      if (
+        current.length >= 2 &&
+        before.some((id) => !current.includes(id)) &&
+        current.some((id) => !before.includes(id))
+      ) {
+        const signature = current.join(",");
+        if (signature === changed) return finish("synced");
+        changed = signature;
+      } else changed = "";
+    }
     if (
       target.provider === "bigbasket" &&
       target.check &&
@@ -585,6 +639,7 @@ function sync() {
           /\b(edit|delete|remove|add new)\b/i.test(choice.textContent ?? "")
         )
           return finish("manual");
+        before = productIds();
         selected = true;
         if (__DEV__) trace("choose", rows.indexOf(choice));
         choice.click();

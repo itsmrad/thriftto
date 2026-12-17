@@ -27,6 +27,14 @@ function run(provider: Provider, mode = "match") {
   const chip = document.querySelector("div");
   assert.ok(chip);
   const actions: string[] = [];
+  if (mode === "locality") chip.textContent = `Deliver to ${area.locality}`;
+  const listing = (ids: string[]) =>
+    ids.map((id) => `<a href="/sample/p/itm?pid=${id}">Sample</a>`).join("");
+  if (mode.startsWith("listing"))
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<main>${listing(["PRODUCTA", "PRODUCTB"])}</main>`,
+    );
   if (mode === "closed")
     document.body.insertAdjacentHTML(
       "beforeend",
@@ -165,6 +173,18 @@ function run(provider: Provider, mode = "match") {
           return;
         }
         section.remove();
+        if (mode.startsWith("listing")) {
+          chip.textContent =
+            mode === "listing-conflict" ? "560001" : "Delivery";
+          const main = document.querySelector("main");
+          assert.ok(main);
+          main.innerHTML = listing(
+            mode === "listing-order"
+              ? ["PRODUCTB", "PRODUCTA"]
+              : ["PRODUCTA", "PRODUCTC"],
+          );
+          return;
+        }
         chip.textContent =
           mode === "mismatch"
             ? `${area.locality} 560001`
@@ -192,7 +212,9 @@ function run(provider: Provider, mode = "match") {
     target: {
       ...area,
       hasPoint: mode === "point-map" || mode === "allow",
-      ...(mode === "jiomart" && { locality: "Sample Area, Sample City" }),
+      ...((mode === "jiomart" || mode === "locality") && {
+        locality: "Sample Area, Sample City",
+      }),
       provider,
       url,
       token: "test",
@@ -312,6 +334,23 @@ test("BigBasket continues on web; JioMart recognizes its mobile result buttons",
     "pick",
     "thriftto-location:test:synced",
   ]);
+});
+
+test("Zepto and Minutes accept a locality chip without a PIN and never infer sync from reordered cards", () => {
+  for (const provider of ["zepto", "flipkart-minutes"] as const)
+    assert.deepEqual(run(provider, "locality"), [
+      "thriftto-location:test:synced",
+    ]);
+  for (const [mode, state] of [
+    ["listing-change", "synced"],
+    ["listing-order", "unknown"],
+    ["listing-conflict", "manual"],
+  ] as const)
+    assert.deepEqual(run("flipkart-minutes", mode), [
+      "open",
+      "pick",
+      `thriftto-location:test:${state}`,
+    ]);
 });
 
 test("saved-address stores recognize a visible delivery PIN without a selector", () => {

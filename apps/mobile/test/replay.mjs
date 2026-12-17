@@ -193,6 +193,22 @@ async function locationReplay(page, provider, chip, url) {
     "choose",
     "confirm",
   ]);
+  if (provider === "zepto" || provider === "flipkart-minutes") {
+    for (const [text, result] of [
+      [locality, "synced"],
+      ["Delivery", "unknown"],
+    ]) {
+      await page.evaluate((chipText) => {
+        window.messages = [];
+        document.querySelector("button").textContent = chipText;
+      }, text);
+      const response = await inject(
+        page,
+        `(()=>{const target=${JSON.stringify({ ...target, check: true })};${locationScript}})()`,
+      );
+      assert.equal(response, `thriftto-location:replay:${result}`);
+    }
+  }
 }
 
 async function replayListing(page, store, href) {
