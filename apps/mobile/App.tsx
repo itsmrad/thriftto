@@ -445,6 +445,18 @@ function Compare() {
   const [lastStore, setLastStore] = useState<Provider>();
   const [pendingStore, setPendingStore] = useState<Visible>();
   const [queue, setQueue] = useState<Provider[]>([]);
+  const syncRun = useRef(0);
+  const [retried, setRetried] = useState<Provider[]>([]);
+  const activeSync = queue.slice(0, PRODUCTION_PARALLEL);
+  if (
+    activeSync.some(
+      (store) =>
+        store === "bigbasket" ||
+        store === "jiomart" ||
+        store === "flipkart-minutes",
+    )
+  )
+    activeSync.length = 1;
   const [synced, setSynced] = useState<Provider[]>([]);
   const [debug, setDebug] = useState(false);
   const [sku, setSku] = useState<string>();
@@ -553,6 +565,9 @@ function Compare() {
     : [];
   const loading = Object.values(storeResults).includes("loading");
   function cancel() {
+    syncRun.current++;
+    setQueue([]);
+    setRetried([]);
     request.current?.abort();
     request.current = null;
     run.current?.cancel();
@@ -669,7 +684,6 @@ function Compare() {
 
   function resetArea() {
     cancel();
-    setQueue([]);
     reset();
     setSynced([]);
     setLastStore(undefined);
@@ -699,6 +713,7 @@ function Compare() {
     if (next.locality || area?.locality) setStoresOpen(true);
   }
   function syncStores(first?: Visible) {
+    cancel();
     setStoreResults({});
     setFound([]);
     const visibleInstamart = firstRun && !connected.includes("instamart");
@@ -1245,14 +1260,20 @@ function Compare() {
         />
       )}
       {area?.locality &&
-        queue.slice(0, PRODUCTION_PARALLEL).map((provider) => {
-          const complete = () =>
-            setQueue((current) =>
-              current.filter((store) => store !== provider),
-            );
+        activeSync.map((provider) => {
+          const runId = syncRun.current;
+          const retry = retried.includes(provider);
+          const complete = (again = false) => {
+            if (syncRun.current !== runId) return;
+            if (again) setRetried((current) => [...current, provider]);
+            setQueue((current) => {
+              const rest = current.filter((store) => store !== provider);
+              return again ? [...rest, provider] : rest;
+            });
+          };
           return (
             <StorePage
-              key={`${area.scope ?? area.pin}:${provider}`}
+              key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}`}
               background
               displayArea={area}
               page={setupPage(provider, "address")}
@@ -1260,12 +1281,22 @@ function Compare() {
               locality={area.locality}
               reduced
               reconcile={undefined}
-              close={complete}
+              close={() => complete()}
               done={(missing) => {
+                if (syncRun.current !== runId) return;
                 connect(provider, missing);
                 complete();
               }}
-              unverified={(state) => {
+              unverified={(state, outcome) => {
+                if (syncRun.current !== runId) return;
+                if (
+                  !retry &&
+                  (outcome?.status === "timed_out" ||
+                    outcome?.status === "no_results" ||
+                    (outcome?.status === "attention" &&
+                      outcome.reason === "error"))
+                )
+                  return complete(true);
                 record(provider, state);
                 complete();
               }}
@@ -1275,10 +1306,7 @@ function Compare() {
       {storesOpen && !page && !picker && !switchTo && !cartOpen && (
         <ConnectStores
           pending={queue}
-          syncAll={() => {
-            cancel();
-            syncStores();
-          }}
+          syncAll={() => syncStores()}
           unshown={unshown}
           synced={synced}
           area={area}

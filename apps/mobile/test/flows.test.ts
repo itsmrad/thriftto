@@ -438,6 +438,57 @@ test("a verified visible location starts one PIN-bound price check and never sen
   act(() => renderer.unmount());
 });
 
+test("background Minutes starts on document readiness and accepts only its preview redirect", () => {
+  const injectJavaScript = test.mock.fn((_script: string) => {});
+  const unverified = test.mock.fn();
+  const page = {
+    provider: "flipkart-minutes",
+    mode: "address",
+    uri: "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
+  };
+  const preview =
+    "https://www.flipkart.com/hyperlocal-preview-page?marketplace=HYPERLOCAL&originalUrl=%2Fflipkart-minutes-store";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      background: true,
+      page,
+      unverified,
+      pin: offer.pin,
+      locality: "Sample Area",
+    },
+    {
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./minutes-hours": require("../minutes-hours.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  const web = find("web");
+  const ready = (url: string) =>
+    act(() =>
+      web.props.onMessage({
+        nativeEvent: { url, data: "thriftto-location-ready" },
+      }),
+    );
+  ready("https://example.org/");
+  assert.equal(injectJavaScript.mock.callCount(), 0);
+  ready(page.uri);
+  act(() => web.props.onLoad({ nativeEvent: { url: page.uri } }));
+  assert.equal(injectJavaScript.mock.callCount(), 1);
+  assert.equal(web.props.onShouldStartLoadWithRequest({ url: preview }), true);
+  act(() => web.props.onNavigationStateChange({ url: preview }));
+  assert.equal(injectJavaScript.mock.callCount(), 2);
+  act(() =>
+    web.props.onMessage({
+      nativeEvent: { url: preview, data: "thriftto-location:job:login" },
+    }),
+  );
+  assert.equal(unverified.mock.calls[0]?.arguments[0], "login");
+  act(() => renderer.unmount());
+});
+
 test("an unshown PIN keeps priced results without a confirmation tap", () => {
   for (const background of [false, true]) {
     let search!: Parameters<typeof startSearch>[0];
@@ -628,6 +679,8 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(reset.mock.callCount(), 1);
   assert.equal(jobs().length, 2);
   assert.equal(jobs()[0]?.props.locality, "Another Area");
+  const previous = jobs()[0]?.props;
+  assert.ok(previous);
   press("Delivery PIN 400001. Change PIN");
   act(() => find("map-picker").props.manual());
   fill("Six-digit Indian PIN", "560001");
@@ -637,6 +690,8 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(jobs().length, 2);
   assert.equal(jobs()[0]?.props.page.provider, "blinkit");
   assert.equal(jobs()[0]?.props.pin, "560001");
+  act(() => previous.done());
+  assert.equal(jobs()[0]?.props.page.provider, "blinkit");
   act(() => jobs()[0]?.props.unverified("address"));
   assert.equal(connect.mock.callCount(), 0);
   for (const provider of [
@@ -656,6 +711,15 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(jobs().length, 0);
   assert.equal(connect.mock.callCount(), 6);
   assert.equal(find("chooser").props.area.pin, "560001");
+  act(() => find("chooser").props.syncAll());
+  const timeout = () =>
+    act(() => jobs()[0]?.props.unverified("retry", { status: "timed_out" }));
+  timeout();
+  assert.equal(jobs()[0]?.props.page.provider, "zepto");
+  for (let i = 0; i < 6; i++) act(() => jobs()[0]?.props.close());
+  assert.equal(jobs()[0]?.props.page.provider, "blinkit");
+  timeout();
+  assert.equal(jobs().length, 0);
   act(() => renderer.unmount());
 });
 

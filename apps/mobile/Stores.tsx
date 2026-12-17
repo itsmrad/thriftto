@@ -64,6 +64,7 @@ import {
   settleMs,
   setupPage,
   startSearch,
+  storeTimeout,
 } from "./search";
 import { storePoint, storePositionScript } from "./store-point";
 import { radius, space, type } from "./tokens";
@@ -282,6 +283,10 @@ export function StorePage({
     pin &&
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
+  const activeUrl = useRef(page.uri);
+  const isLocationPage = (url: string) =>
+    url === addressUrl ||
+    (page.provider === "flipkart-minutes" && minutesLocationGate(url));
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
     sync &&
@@ -299,18 +304,30 @@ export function StorePage({
   }, [lookup]);
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
-  function fallback(state: Connection) {
+  function fallback(state: Connection, timeout = false) {
     if (!background || settled.current || verification.current) return;
     settled.current = true;
     channel.current = "";
-    unverified(state, { status: "timed_out", url: page.uri });
+    unverified(
+      state,
+      timeout || state === "retry"
+        ? { status: "timed_out", url: page.uri }
+        : {
+            status: "attention",
+            reason: state === "login" ? "login" : "location",
+            url: page.uri,
+          },
+    );
   }
   const onTimeout = useEffectEvent(fallback);
   useEffect(() => {
     if (!background) return;
-    const timer = setTimeout(() => onTimeout("retry"), 42000);
+    const timer = setTimeout(
+      () => onTimeout("retry"),
+      3 * storeTimeout(page.provider),
+    );
     return () => clearTimeout(timer);
-  }, [background]);
+  }, [background, page.provider]);
   function syncLocation(check: boolean) {
     if (!sync || !storefront.current) return;
     channel.current = randomUUID();
@@ -318,7 +335,7 @@ export function StorePage({
       provider: page.provider,
       locality,
       pin,
-      url: addressUrl,
+      url: activeUrl.current,
       token: channel.current,
       ...(point && { hasPoint: true }),
       check,
@@ -326,7 +343,7 @@ export function StorePage({
     setSyncing(true);
     setNotice(`Checking ${locality} on ${name}…`);
     storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||location.href!==${JSON.stringify(addressUrl)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
+      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
   useEffect(() => {
@@ -340,39 +357,29 @@ export function StorePage({
           );
         setSyncing(false);
         setNotice(`Finish location on ${name}`);
-        onTimeout("address");
+        onTimeout("address", true);
       },
-      page.provider === "bigbasket" ? 22000 : 15000,
+      page.provider === "bigbasket" ? 22000 : storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
   }, [syncing, name, page.provider, point]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [retry, setRetry] = useState(false);
-  function finish(pinNotShown = false, retrying = false) {
-    if (verification.current || !loaded || settled.current) return;
+  function finish(pinNotShown = false) {
+    if (verification.current || (!loaded && !background) || settled.current)
+      return;
     if (chooseAddress) return done();
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
     setDiagnostic(undefined);
     setNotice("Checking for prices…");
-    let retrySearch = false;
     verification.current = startSearch({
       query: "milk",
+      ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
       ...(pin && { pin }),
       connected: [page.provider],
       mount: setJobs,
       update: (provider, outcome) => {
-        if (
-          background &&
-          !retrying &&
-          provider === "blinkit" &&
-          (outcome.status === "no_results" ||
-            outcome.status === "timed_out" ||
-            (outcome.status === "attention" && outcome.reason === "error"))
-        ) {
-          retrySearch = true;
-          return;
-        }
         const state = connectionState(outcome);
         if (state !== "connected") {
           if (background) settled.current = true;
@@ -389,7 +396,6 @@ export function StorePage({
       done: (items) => {
         verification.current = undefined;
         if (settled.current) return;
-        if (retrySearch) return finish(pinNotShown, true);
         if (
           items.some(
             (item) =>
@@ -403,6 +409,19 @@ export function StorePage({
         } else if (background) fallback("retry");
       },
     });
+  }
+  function beginLocation(url: string) {
+    if (
+      !sync ||
+      !isLocationPage(url) ||
+      verification.current ||
+      settled.current
+    )
+      return;
+    if (channel.current && activeUrl.current === url) return;
+    activeUrl.current = url;
+    syncLocation(opened.current && url === addressUrl);
+    opened.current = true;
   }
   const browser = (
     <>
@@ -434,10 +453,29 @@ export function StorePage({
             setSyncing(false);
           },
           ...(sync && {
+            ...(background && {
+              ...(design.ios && { sharedCookiesEnabled: false }),
+              injectedJavaScript: `if(window===top)window.ReactNativeWebView.postMessage("thriftto-location-ready");true;`,
+              onNavigationStateChange: ({ url }: { url: string }) => {
+                if (
+                  page.provider === "flipkart-minutes" &&
+                  minutesLocationGate(url)
+                )
+                  beginLocation(url);
+              },
+            }),
             onMessage: ({
               nativeEvent,
             }: NativeEvent<{ data: string; url: string }>) => {
-              if (!channel.current || nativeEvent.url !== addressUrl) return;
+              if (
+                background &&
+                nativeEvent.data === "thriftto-location-ready"
+              ) {
+                beginLocation(nativeEvent.url);
+                return;
+              }
+              if (!channel.current || nativeEvent.url !== activeUrl.current)
+                return;
               const prefix = `thriftto-location:${channel.current}:`;
               if (!nativeEvent.data.startsWith(prefix)) return;
               const state = nativeEvent.data.slice(prefix.length);
@@ -512,7 +550,7 @@ export function StorePage({
           },
           onLoad: (event) => {
             if (settled.current) return;
-            if (background && event.nativeEvent.url !== addressUrl) {
+            if (background && !isLocationPage(event.nativeEvent.url)) {
               fallback(
                 signInRedirect(page.uri, event.nativeEvent.url)
                   ? "login"
@@ -523,13 +561,12 @@ export function StorePage({
             setLoaded(true);
             if (
               sync &&
-              event.nativeEvent.url === addressUrl &&
+              isLocationPage(event.nativeEvent.url) &&
               !channel.current &&
               !verification.current
             ) {
-              syncLocation(opened.current);
-              opened.current = true;
-            } else if (sync && event.nativeEvent.url !== addressUrl)
+              beginLocation(event.nativeEvent.url);
+            } else if (sync && !isLocationPage(event.nativeEvent.url))
               setNotice(
                 `Finish location on ${name}, then return to the store home page.`,
               );
@@ -567,7 +604,7 @@ export function StorePage({
             }
             if (background) {
               if (request.isTopFrame === false) return false;
-              if (request.url === addressUrl) return true;
+              if (isLocationPage(request.url)) return true;
               fallback(
                 signInRedirect(page.uri, request.url) ? "login" : "address",
               );
@@ -594,6 +631,8 @@ export function StorePage({
     </>
   );
   if (lookup && point === undefined) return null;
+  if (background && jobs.length)
+    return <HiddenPages jobs={jobs} report={verification.current?.event} />;
   if (background)
     return (
       <View
