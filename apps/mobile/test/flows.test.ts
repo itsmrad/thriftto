@@ -1078,6 +1078,75 @@ test("Instamart backs off after a main-frame refusal without loading the next li
   }
 });
 
+test("Instamart HTTP 200 refusal messages block the next search or cart load", () => {
+  const url = "https://www.swiggy.com/instamart/search?query=milk";
+  const search = { kind: "search", id: "search", provider: "instamart", url };
+  const cart = {
+    ...search,
+    kind: "cart",
+    id: "line",
+    productId: "search-aaaaaaaa",
+    quantity: 1,
+    priceInr: "31",
+    searchOnly: true,
+  };
+  for (const job of [search, cart]) {
+    const report = test.mock.fn();
+    let id = 0;
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { jobs: [job], report },
+      {
+        "expo-crypto": { randomUUID: () => String(++id) },
+        "./ui": { design: { ios: true }, palette: {} },
+        "./capture.bundle": require("../capture.bundle.ts"),
+      },
+      "HiddenPages",
+      false,
+      { injectJavaScript() {} },
+    );
+    const web = find("web").props;
+    const event = { nativeEvent: { url } };
+    web.onLoadStart(event);
+    web.onLoad(event);
+    const data =
+      job === search
+        ? { type: "thriftto-capture", page: "blocked", candidates: [] }
+        : {
+            type: "thriftto-cart",
+            status: "attention",
+            page: "blocked",
+            added: 0,
+          };
+    web.onMessage({
+      nativeEvent: {
+        url,
+        data: JSON.stringify({
+          operation: "1",
+          href: url,
+          product: job === cart ? cart.productId : undefined,
+          data: JSON.stringify(data),
+        }),
+      },
+    });
+    assert.equal(report.mock.calls.at(-1)?.arguments[1].type, "message");
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { jobs: [job === search ? cart : search], report },
+        ),
+      ),
+    );
+    assert.equal(
+      renderer.root.findAll((node) => String(node.type) === "web").length,
+      0,
+    );
+    assert.equal(report.mock.calls.at(-1)?.arguments[1].reason, "blocked");
+    act(() => renderer.unmount());
+  }
+});
+
 test("Instamart can reload the exact iOS listing once without restarting its deadline", () => {
   const url = "https://www.swiggy.com/instamart/search?query=milk";
   const report = test.mock.fn();

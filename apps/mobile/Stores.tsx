@@ -34,7 +34,7 @@ import {
   signInRedirect,
   visibleDecision,
 } from "./bridge";
-import { PROVIDERS, type Provider, STORES } from "./capture";
+import { acceptCapture, PROVIDERS, type Provider, STORES } from "./capture";
 import {
   captureScript,
   cartDebugScript,
@@ -43,7 +43,7 @@ import {
   locationDebugScript,
   locationScript,
 } from "./capture.bundle";
-import { openCartDrawer } from "./cart";
+import { openCartDrawer, settleAdd } from "./cart";
 import type { Area, Coordinates } from "./location";
 import { logLocationTrace } from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
@@ -117,6 +117,9 @@ type WebProps = {
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
 const Web = WebView as unknown as ComponentType<WebProps>;
 let instamartBlockedUntil = 0;
+function backOffInstamart() {
+  instamartBlockedUntil = Date.now() + 60_000;
+}
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
 }
@@ -539,7 +542,7 @@ export function StorePage({
               nativeEvent.url === page.uri &&
               [403, 429].includes(nativeEvent.statusCode)
             ) {
-              instamartBlockedUntil = Date.now() + 60_000;
+              backOffInstamart();
               setNotice(INSTAMART_BUSY);
               if (!sync) return;
               settled.current = true;
@@ -1033,13 +1036,25 @@ function JobPage({
           }
         } catch {}
       }
-      if (data !== undefined)
-        report(job.id, {
-          type: "message",
-          data,
-          url: job.url,
-          ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
-        });
+      if (data === undefined) return;
+      const event: JobEvent = {
+        type: "message",
+        data,
+        url: job.url,
+        ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
+      };
+      if (job.provider === "instamart" && data.includes('"blocked"')) {
+        if (job.kind === "search") {
+          const capture = acceptCapture(data, job.provider, new Date());
+          if ("page" in capture && capture.page === "blocked")
+            backOffInstamart();
+        } else {
+          const result = settleAdd(job, event);
+          if (result?.status === "attention" && result.reason === "blocked")
+            backOffInstamart();
+        }
+      }
+      report(job.id, event);
     },
     onHttpError: ({ nativeEvent }) => {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
@@ -1048,7 +1063,7 @@ function JobPage({
         job.provider === "instamart" &&
         [403, 429].includes(nativeEvent.statusCode)
       )
-        instamartBlockedUntil = Date.now() + 60_000;
+        backOffInstamart();
       diagnostic?.finish("uncertain", "http_error");
       channel.invalidate();
       report(job.id, {
