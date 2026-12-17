@@ -28,7 +28,7 @@ import {
   canInspect,
   minutesAddressSwitch,
   minutesLocationGate,
-  NOW_SEARCH,
+  nowListing,
   openStoreControl,
   searchDestinations,
   signInRedirect,
@@ -762,7 +762,7 @@ function HiddenPage({
     job.kind === "search" &&
     job.provider === "amazon-now" &&
     job.storefrontQuery
-      ? `${NOW_SEARCH}&searchKeyword=${encodeURIComponent(job.storefrontQuery)}`
+      ? nowListing(job.storefrontQuery)
       : undefined;
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
@@ -847,15 +847,18 @@ function JobPage({
     return { channel, atDocumentEnd };
   });
   const started = useRef<string | undefined>(undefined);
+  const injectedCart = useRef(false);
   const reloaded = useRef(false);
   const canReload = (url: string) =>
-    !!atDocumentEnd &&
-    job.kind === "search" &&
+    (!!atDocumentEnd ||
+      (design.ios &&
+        job.kind === "cart" &&
+        job.searchOnly &&
+        !injectedCart.current)) &&
     job.provider === "instamart" &&
     !reloaded.current &&
     started.current === job.url &&
     url === job.url;
-  const injectedCart = useRef(false);
   function reject(url?: string) {
     if (
       job.kind === "search" &&
@@ -902,7 +905,8 @@ function JobPage({
   return createElement(Web, {
     ...shared,
     ref: web,
-    ...(job.kind === "search" &&
+    ...((job.kind === "search" ||
+      (job.provider === "bigbasket" && job.label)) &&
       ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider) && {
         injectedJavaScriptBeforeContentLoaded: `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();true;`,
       }),
@@ -1007,7 +1011,12 @@ function JobPage({
         } catch {}
       }
       if (data !== undefined)
-        report(job.id, { type: "message", data, url: job.url });
+        report(job.id, {
+          type: "message",
+          data,
+          url: job.url,
+          ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
+        });
     },
     onHttpError: ({ nativeEvent }) => {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)

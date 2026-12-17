@@ -202,6 +202,30 @@ test("Now mobile results bind a visible price and pack to the card's own add ASI
   );
 });
 
+test("Now checks the current-price label against visible text and the named cart control", () => {
+  const url = new URL(
+    "https://www.amazon.in/tez/browse/search?qcbrand=qqfsWw9RkO&searchKeyword=milk",
+  );
+  const html = `<div data-csa-c-search-result-count="1"><div role="button"><img alt="Sample Milk"><span>500 ml</span><span aria-label="Current price: ₹38">₹38</span><span>₹1 OFF</span><s>₹39</s><button data-csa-c-content-id="AsinFaceout-AddToCart-${asin}" aria-label="Add Sample Milk to cart"></button></div></div>`;
+  const parse = (body: string) => parseAmazonNow(page(body).document, url);
+  assert.deepEqual(
+    parse(html).map((item) => [
+      item.productId,
+      item.pack,
+      item.priceInr,
+      item.available,
+    ]),
+    [[asin, "500 ml", "38", true]],
+  );
+  for (const bad of [
+    html.replace("price: ₹38", "price: ₹37"),
+    html.replace("Current price", "MRP"),
+    html.replace("Add Sample Milk", "Add Other Milk"),
+    html.replace("₹1 OFF", '<span aria-label="Current price: ₹41">₹41</span>'),
+  ])
+    assert.equal(parse(bad).length, 0);
+});
+
 test("another host is rejected and the parser does not touch the network", () => {
   const other = new URL("https://www.bigbasket.com/pd/400123/sample-milk");
   const report = readAmazonNow(page(jsonLd(offer), other).document, other);

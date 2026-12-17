@@ -12,13 +12,16 @@ export const NOW_SEARCH = AMAZON_NOW_ENTRY.replace(
   "/browse?",
   "/browse/search?",
 );
+export function nowListing(query: string) {
+  return `${NOW_SEARCH}&searchKeyword=${encodeURIComponent(query)}`;
+}
 export function nowDestinations(query: string) {
   const prefix = `${NOW_SEARCH}&searchKeyword=`;
   const encoded = encodeURIComponent(query);
   return [
     NOW_HOME,
     NOW_SEARCH,
-    prefix + encoded,
+    nowListing(query),
     prefix + encoded.replaceAll("%20", "+"),
     prefix + encodeURIComponent(encoded),
   ];

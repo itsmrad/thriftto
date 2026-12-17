@@ -327,6 +327,36 @@ function fromBlock(
   return { candidates: [], flags: noteSkuMapping([result.flag], 0) };
 }
 
+export function nowAddLabel(value: string, name: string) {
+  const text = value.replace(/\s+/g, " ").trim().toLowerCase();
+  return (
+    /^add(?: to cart)?$/.test(text) ||
+    text === `add ${name.toLowerCase()} to cart`
+  );
+}
+
+export function nowSellingPrice(card: Element) {
+  const prices = [...card.querySelectorAll("p,span[aria-label]")].filter(
+    (el) => {
+      if (
+        el.closest("[hidden],[aria-hidden=true],del,strike,s") ||
+        (el.getClientRects && !el.getClientRects().length) ||
+        (typeof getComputedStyle === "function" &&
+          getComputedStyle(el).textDecorationLine?.includes("line-through"))
+      )
+        return false;
+      const value = parseInr(el.textContent);
+      if (!value || !/^₹/.test(el.textContent?.trim() ?? "")) return false;
+      if (el.matches("p")) return !!el.querySelector("span");
+      const current = /^current price\s*:?\s*(₹\s*[\d,.]+)\s*$/i.exec(
+        el.getAttribute("aria-label")?.trim() ?? "",
+      );
+      return !el.closest("p") && !!current && parseInr(current[1]) === value;
+    },
+  );
+  return prices.length === 1 ? prices[0] : undefined;
+}
+
 function nowResults(doc: Document, url: URL): PageRead {
   const report: PageRead = { candidates: [], flags: [], cardsSeen: 0 };
   const mobile =
@@ -386,27 +416,20 @@ function nowResults(doc: Document, url: URL): PageRead {
       );
     if (!id || !name || seen.has(id)) continue;
     const paragraphs = mobile
-      ? Array.from(card.querySelectorAll("p")).filter(
+      ? Array.from(card.querySelectorAll("p,span")).filter(
           (p) =>
             !p.closest("[hidden],[aria-hidden=true],del,strike,s") &&
             (!p.getClientRects || p.getClientRects().length > 0),
         )
       : [];
-    const prices = paragraphs.filter(
-      (p) =>
-        p.querySelector("span") &&
-        parseInr(p.textContent) &&
-        /^₹/.test(p.textContent?.trim() ?? "") &&
-        (typeof getComputedStyle !== "function" ||
-          !getComputedStyle(p).textDecorationLine.includes("line-through")),
-    );
-    if (mobile && prices.length !== 1) continue;
+    const price = mobile ? nowSellingPrice(card) : undefined;
+    if (mobile && !price) continue;
     const pack =
       packText(card.querySelector('[data-testid="pack-size"]')?.textContent) ??
       paragraphs.map((p) => packText(p.textContent)).find(Boolean) ??
       packText(name);
     const selling =
-      prices[0] ??
+      price ??
       card.querySelector(
         '[data-testid="selling-price"],.a-price:not(.a-text-price) .a-offscreen',
       );
@@ -432,12 +455,9 @@ function nowResults(doc: Document, url: URL): PageRead {
     const add = [...card.querySelectorAll('button,[role="button"]')].some(
       (button) =>
         !button.matches("[disabled],[aria-disabled=true],[hidden]") &&
-        /^add(?: to cart)?$/i.test(
-          (
-            button.getAttribute("aria-label") ??
-            button.textContent ??
-            ""
-          ).trim(),
+        nowAddLabel(
+          button.getAttribute("aria-label") ?? button.textContent ?? "",
+          name,
         ),
     );
     const stock =

@@ -4,7 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
-import { bridge } from "../bridge.ts";
+import { bridge, canInspect, nowListing } from "../bridge.ts";
 import { cartDebugScript, cartScript } from "../capture.bundle.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
 import {
@@ -548,6 +548,76 @@ function runCart(
 }
 
 const target = { productId: pvid, pack: "500 ml", quantity: 1, priceInr: "27" };
+
+test("Now cart reads only an exact service listing query", () => {
+  const href = nowListing("toned milk");
+  assert.ok(canInspect(href));
+  for (const invalid of [
+    href.replace("www.amazon.in", "example.org"),
+    href.replace("qcbrand=", "qcbrand=other"),
+    `${href}&next=checkout`,
+    `${href}#cart`,
+    href.replace("toned%20milk", ""),
+  ])
+    assert.equal(canInspect(invalid), false);
+});
+
+test("listing adds bind one visible selling price, product, pack and stepper", async () => {
+  for (const [href, productId, card] of [
+    [
+      "https://www.bigbasket.com/ps/?q=milk",
+      "123",
+      '<li><a href="/pd/123/milk/">Milk</a><span>500 ml</span><span>₹27</span><s>₹28</s><p>₹1 OFF</p><button id="add">Add</button></li>',
+    ],
+    [
+      "https://www.jiomart.com/products?q=milk",
+      "123",
+      '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><h3>Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><s>₹28</s><button aria-label="Add to cart" id="add">Add</button></div></div>',
+    ],
+    [
+      nowListing("milk"),
+      "SAMPLE1234",
+      '<div data-csa-c-search-result-count="1"><div role="button"><img alt="Milk"><p>500 ml</p><p>₹<span>27</span></p><s>₹28</s><p>₹1 OFF</p><button data-csa-c-content-id="AsinFaceout-AddToCart-SAMPLE1234" id="add">Add</button></div></div>',
+    ],
+  ] as const) {
+    for (const [html, id, expected] of [
+      [card, productId, 1],
+      [card, "321", 0],
+      [card + card, productId, 0],
+      [card.replace("500 ml", "1 l"), productId, 0],
+      [card.replace("27", "29"), productId, 0],
+      [card.replace('id="add"', 'id="add" hidden'), productId, 0],
+      [card.replace('id="add"', 'id="add" aria-disabled="true"'), productId, 0],
+      [card.replace("500 ml", "500 ml</span><span>1 l"), productId, 0],
+      [card.replace("<button", "<button>Add</button><button"), productId, 0],
+      [card.replace('id="add"', 'disabled id="add"'), productId, 0],
+      [card.replace("Milk", "Other"), productId, 0],
+      [card.replace("500 ml", "Sponsored 500 ml"), productId, 0],
+    ] as const) {
+      const { document } = parseHTML(`<html><body>${html}</body></html>`);
+      let clicks = 0;
+      for (const el of document.querySelectorAll("*"))
+        Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+          width: 40,
+          height: 20,
+        });
+      for (const el of document.querySelectorAll<HTMLElement>("#add"))
+        el.onclick = () => {
+          clicks++;
+          el.outerHTML = href.includes("bigbasket")
+            ? "<div><button>-</button><button>1</button><button>+</button></div>"
+            : '<div><button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button></div>';
+        };
+      const result = await runCart(document, href, {
+        ...target,
+        productId: id,
+        label: "Milk",
+      });
+      assert.equal(clicks, expected, html);
+      assert.equal(result.status === "added", !!expected, html);
+    }
+  }
+});
 
 test("listing adds require a unique product, visible label, pack, price and matching stepper", async () => {
   for (const zepto of [true, false]) {

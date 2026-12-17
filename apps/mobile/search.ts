@@ -1,4 +1,4 @@
-import { NOW_HOME } from "./bridge.ts";
+import { NOW_HOME, nowListing, searchDestinations } from "./bridge.ts";
 import {
   acceptCapture,
   mediaUrl,
@@ -242,7 +242,13 @@ export type Job =
     };
 
 export type JobEvent =
-  | { type: "message"; data: string; url: string; readback?: true }
+  | {
+      type: "message";
+      data: string;
+      url: string;
+      readback?: true;
+      listingUrl?: string;
+    }
   | { type: "loading"; url: string; switched?: true }
   | {
       type: "error";
@@ -479,8 +485,18 @@ export function settleSearch(
   const items = pin
     ? result.items.map((item) => ({ ...item, pin }))
     : result.items;
-  if (job.provider === "zepto" || job.provider === "flipkart-minutes")
-    for (const item of items) listings.set(item, job.url);
+  if (job.kind === "search" && job.provider !== "blinkit") {
+    const listing =
+      job.provider === "amazon-now" && job.storefrontQuery
+        ? nowListing(job.storefrontQuery)
+        : event.listingUrl &&
+            searchDestinations(job.url).includes(event.listingUrl)
+          ? event.listingUrl
+          : job.url;
+    for (const item of items)
+      if (job.provider !== "instamart" || item.searchOnly)
+        listings.set(item, listing);
+  }
   return items.length
     ? {
         status: "found",

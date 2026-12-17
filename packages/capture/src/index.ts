@@ -1,6 +1,11 @@
 export { mediaUrl } from "../../comparison/dist/image.js";
 export { parseUrl } from "../../comparison/dist/product-id.js";
-export { parseAmazonNow, readAmazonNow } from "./parsers/amazon-now.js";
+export {
+  nowAddLabel,
+  nowSellingPrice,
+  parseAmazonNow,
+  readAmazonNow,
+} from "./parsers/amazon-now.js";
 export { parseBigbasket, readBigbasket } from "./parsers/bigbasket.js";
 export { parseBlinkit, readBlinkit } from "./parsers/blinkit.js";
 export {

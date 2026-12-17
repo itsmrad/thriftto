@@ -2,12 +2,15 @@ import {
   blinkitSearchCard,
   hostProvider,
   instamartSearchCard,
+  nowAddLabel,
+  nowSellingPrice,
   packText,
   parseInr,
   parseUrl,
   productIdFromUrl,
 } from "@thriftto/capture";
 import { safeNodes } from "./cart-diagnostic";
+import type { ListingMap } from "./listing";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
 import { parserFor } from "./store-parser";
@@ -308,6 +311,191 @@ function stepperCount(node: Element) {
   if (value && /^\d{1,2}$/.test(value)) return Number(value);
 }
 
+let selectedCard: HTMLElement | undefined;
+
+function scopedListing(id: string, readback: boolean) {
+  if (!params?.label || params.quantity !== 1) return;
+  const provider = hostProvider(url);
+  let cards: HTMLElement[];
+  if (provider === "bigbasket" && /^\/ps\/?$/.test(url.pathname)) {
+    cards = [
+      ...document.querySelectorAll<HTMLElement>('li,article,[role="listitem"]'),
+    ].filter((card) => {
+      const ids = new Set(
+        [...card.querySelectorAll<HTMLAnchorElement>("a[href]")]
+          .map((link) => {
+            const href = parseUrl(link.getAttribute("href") ?? "", url);
+            return (
+              href?.origin === url.origin &&
+              productIdFromUrl("bigbasket", href.href)
+            );
+          })
+          .filter(Boolean),
+      );
+      return ids.size === 1 && ids.has(id);
+    });
+  } else if (provider === "jiomart" && url.pathname === "/products") {
+    cards = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".product-listing__searchResultGrid [data-product-slug]",
+      ),
+    ].filter((card) => {
+      const slug = card.getAttribute("data-product-slug");
+      return (
+        slug &&
+        /^[a-z0-9-]+$/.test(slug) &&
+        productIdFromUrl("jiomart", `${url.origin}/product/${slug}`) === id
+      );
+    });
+  } else if (
+    provider === "amazon-now" &&
+    url.pathname === "/tez/browse/search"
+  ) {
+    cards = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-csa-c-search-result-count] div[role="button"]',
+      ),
+    ].filter(
+      (card) =>
+        card.querySelector(
+          `button[data-csa-c-content-id="AsinFaceout-AddToCart-${id}"]`,
+        ) ||
+        (readback &&
+          (card === selectedCard ||
+            card.querySelector(
+              `button[data-csa-c-content-id^="AsinFaceout-"][data-csa-c-content-id$="-${id}"]`,
+            )) &&
+          !card.querySelector(
+            'button[data-csa-c-content-id^="AsinFaceout-AddToCart-"]',
+          )),
+    );
+  } else return;
+  const element = cards[0];
+  if (
+    !element ||
+    cards.length !== 1 ||
+    !visible(element) ||
+    element.closest(
+      "form,dialog,[role=dialog],[aria-modal=true],[aria-disabled=true]",
+    ) ||
+    element.querySelector(
+      "form,dialog,[role=dialog],[aria-label='Sponsored' i],[aria-label='Ad' i]",
+    ) ||
+    /sponsored|advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now/i.test(
+      element.textContent ?? "",
+    )
+  )
+    return;
+  const fields = [...element.querySelectorAll<HTMLElement>("*")].filter(
+    visible,
+  );
+  const text = (el: Element) =>
+    (el.textContent ?? "").trim().replace(/\s+/g, " ");
+  if (
+    !fields.some(
+      (el) =>
+        (!el.childElementCount && text(el) === params.label) ||
+        (el.matches("img") && el.getAttribute("alt") === params.label),
+    )
+  )
+    return;
+  const listing =
+    provider === "bigbasket"
+      ? (
+          globalThis as { __thrifttoListing?: ListingMap }
+        ).__thrifttoListing?.get(id)
+      : undefined;
+  if (
+    listing &&
+    (listing.store !== provider ||
+      listing.available === false ||
+      listing.pack !== params.pack ||
+      listing.label !== params.label)
+  )
+    return;
+  const sizes = new Set(
+    fields
+      .filter((el) => !el.childElementCount)
+      .map((el) => packText(text(el)))
+      .filter(Boolean),
+  );
+  if (sizes.size ? sizes.size !== 1 || !sizes.has(params.pack) : !listing)
+    return;
+  const selling =
+    provider === "amazon-now" ? nowSellingPrice(element) : undefined;
+  const prices = fields.filter((el) => {
+    if (provider === "jiomart" && !el.matches(".PriceContainer__currentPrice"))
+      return false;
+    if (provider === "amazon-now") return el === selling;
+    if (
+      provider === "bigbasket" &&
+      (el.childElementCount || el.matches('[data-testid*="mrp" i]'))
+    )
+      return false;
+    return (
+      !el.closest("s,del,strike") &&
+      !getComputedStyle(el).textDecorationLine?.includes("line-through") &&
+      /^₹/.test(text(el)) &&
+      !!parseInr(text(el))
+    );
+  });
+  const priceInr =
+    prices.length === 1 && prices[0] && parseInr(text(prices[0]));
+  if (!priceInr || (listing && paise(listing.priceInr) !== paise(priceInr)))
+    return;
+  const buttons = fields.filter((el) => el.matches("button"));
+  const title = params.label;
+  const adds = buttons.filter((el) =>
+    provider === "amazon-now"
+      ? nowAddLabel(label(el), title)
+      : ADD.test(label(el)),
+  );
+  const button = adds[0];
+  if (!readback) {
+    if (
+      !button ||
+      adds.length !== 1 ||
+      (provider === "amazon-now" && buttons.length !== 1) ||
+      button.closest("a[href],[disabled],[aria-disabled=true]") ||
+      (provider === "amazon-now" &&
+        button.getAttribute("data-csa-c-content-id") !==
+          `AsinFaceout-AddToCart-${id}`) ||
+      buttons.some((el) => PLUS.test(label(el)) || MINUS.test(label(el)))
+    )
+      return;
+    selectedCard = element;
+    return { element, button, count: 0, priceInr, minus: undefined };
+  }
+  if (adds.length) return;
+  for (const count of fields.filter((el) => stepperCount(el) === 1)) {
+    let box = count.parentElement;
+    for (
+      let i = 0;
+      box && element.contains(box) && i < 3;
+      i++, box = box.parentElement
+    ) {
+      const controls = [...box.querySelectorAll("button")].filter(
+        (el) => !el.contains(count),
+      );
+      const named =
+        provider === "amazon-now" &&
+        controls.some((el) => label(el) === `Remove one ${title} from cart`) &&
+        controls.some((el) => label(el) === `Add one more ${title} to cart`);
+      if (
+        controls.length === 2 &&
+        controls.every(visible) &&
+        [...box.querySelectorAll("*")].filter(
+          (el) => stepperCount(el) !== undefined,
+        ).length === 1 &&
+        (named ||
+          (controls.some((el) => MINUS.test(label(el))) &&
+            controls.some((el) => PLUS.test(label(el)))))
+      )
+        return { element, button: count, count: 1, priceInr, minus: undefined };
+    }
+  }
+}
+
 function listingTarget(id: string, readback: boolean) {
   const provider = hostProvider(url);
   if (
@@ -440,7 +628,8 @@ function listingTarget(id: string, readback: boolean) {
 
 function target(id: string, readback = false) {
   if (!active()) return;
-  if (params?.label) return listingTarget(id, readback);
+  if (params?.label && !params.searchOnly)
+    return listingTarget(id, readback) ?? scopedListing(id, readback);
   const card = params?.searchOnly ? searchCard(id) : productCard(id);
   if (!card) return;
   const { element, priceInr } = card;
