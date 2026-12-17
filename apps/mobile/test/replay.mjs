@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { chromium, webkit } from "playwright";
+import { nowListing } from "../bridge.ts";
 import {
   captureScript,
   cartScript,
@@ -300,6 +301,34 @@ async function replay(page, { store, fixture, href, count, expected, chip }) {
 
   const { label, pack, priceInr, productId, productUrl, searchOnly } = item;
   const job = { pack, priceInr, productId, quantity: 1, searchOnly };
+  if (["bigbasket", "jiomart", "amazon-now"].includes(store)) {
+    const now = store === "amazon-now";
+    const listing = now
+      ? `<div data-csa-c-search-result-count="1"><div role="button"><p>${label}</p><span>${pack}</span><span aria-label="Current price: ₹${priceInr}">₹${priceInr}</span><p>₹1 OFF</p><button aria-label="Add ${label} to cart" data-csa-c-content-id="AsinFaceout-AddToCart-${productId}">+</button></div></div>`
+      : body;
+    await load(page, now ? nowListing("milk") : url, listing);
+    await page.evaluate(
+      ({ job, store }) => {
+        window.__thrifttoCart = job;
+        window.clicks = 0;
+        const add = document.querySelector(
+          store === "jiomart" ? 'button[aria-label="Add to cart"]' : "button",
+        );
+        add.onclick = () => {
+          window.clicks++;
+          add.outerHTML =
+            store === "amazon-now"
+              ? `<div><button aria-label="Remove one ${job.label} from cart">−</button><div><p>1</p></div><button aria-label="Add one more ${job.label} to cart">+</button></div>`
+              : store === "bigbasket"
+                ? "<div><button>-</button><button><p>1</p></button><button>+</button></div>"
+                : '<div><button aria-label="decrease">−</button><span>1</span><button aria-label="increase">+</button></div>';
+        };
+      },
+      { job: { ...job, label }, store },
+    );
+    assert.equal((await inject(page, cartScript)).status, "added");
+    assert.equal(await page.evaluate(() => window.clicks), 1);
+  }
   const minutes = store === "flipkart-minutes";
   const listing = minutes || store === "zepto";
   const fields = `<span>${label.replace(pack, "")}</span> <span>${pack}</span> <span>₹${priceInr}</span>`;

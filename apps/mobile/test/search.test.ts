@@ -8,6 +8,7 @@ import {
   groupByPack,
   type Job,
   type JobEvent,
+  listingFor,
   MAX_PARALLEL,
   openStoreCount,
   parseConnected,
@@ -308,6 +309,38 @@ test("JioMart opens one products search with the encoded query", () => {
     ["https://www.jiomart.com/products?q=toned%20milk"],
   );
   web.run.cancel();
+});
+
+test("cart handoff keeps only canonical variations of the original search", () => {
+  const provider = "jiomart";
+  const url = searchUrl(provider, "toned milk");
+  const normalized = url.replace("%20", "+");
+  for (const listingUrl of [
+    normalized,
+    normalized.replace("milk", "tea"),
+    "https://www.jiomart.com/cart",
+  ]) {
+    const web = fakeWebViews([provider]);
+    web.fire(provider, {
+      type: "message",
+      url,
+      listingUrl,
+      data: capture([
+        candidate({
+          productId: "123",
+          productUrl: "https://www.jiomart.com/product/milk-abc123-123",
+          quickService: true,
+          imageUrl: undefined,
+        }),
+      ]),
+    });
+    const offer = web.finished()?.[0];
+    assert.ok(offer);
+    assert.equal(
+      listingFor(offer),
+      listingUrl === normalized ? normalized : url,
+    );
+  }
 });
 
 test("a queued store's diagnostic measures only its own load time", () => {

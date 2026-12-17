@@ -994,6 +994,49 @@ test("Instamart can reload the exact iOS listing once without restarting its dea
   act(() => renderer.unmount());
 });
 
+test("Instamart permits one exact listing reload before cart injection, never after it", () => {
+  const url = "https://www.swiggy.com/instamart/search?query=milk";
+  for (const reload of [true, false]) {
+    const report = test.mock.fn();
+    const { find, renderer } = renderScreen(
+      "Stores",
+      {
+        jobs: [
+          {
+            kind: "cart",
+            id: "cart",
+            provider: "instamart",
+            url,
+            searchOnly: true,
+            productId: "search-aaaaaaaa",
+            pack: "500 ml",
+            quantity: 1,
+            priceInr: "31",
+          },
+        ],
+        report,
+      },
+      {
+        "./ui": { design: { ios: true }, palette: {} },
+        "./capture.bundle": require("../capture.bundle.ts"),
+      },
+      "HiddenPages",
+    );
+    const web = find("web").props;
+    const event = { nativeEvent: { url } };
+    const request = { url, isTopFrame: true };
+    web.onLoadStart(event);
+    if (reload) {
+      assert.equal(web.onShouldStartLoadWithRequest(request), true);
+      web.onLoadStart(event);
+    }
+    web.onLoad(event);
+    assert.equal(web.onShouldStartLoadWithRequest(request), false);
+    assert.equal(report.mock.calls[0]?.arguments[1].reason, "navigation");
+    act(() => renderer.unmount());
+  }
+});
+
 test("JioMart cart history finishes keep a single committed job; a real navigation still stops it", () => {
   const url = "https://www.jiomart.com/product/amul-gold-milk-mffn9u-123";
   const report = test.mock.fn();

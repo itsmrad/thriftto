@@ -1185,6 +1185,12 @@ export function capturePath(href: string): boolean {
   const url = new URL(href);
   const provider = hostProvider(url);
   if (!provider || url.hash) return false;
+  if (provider === "amazon-now" && url.pathname === "/tez/browse/search")
+    return (
+      /^https:\/\/www\.amazon\.in\/tez\/browse\/search\?qcbrand=qqfsWw9RkO&searchKeyword=[\w%+!'()*.-]+$/.test(
+        href,
+      ) && !!url.searchParams.get("searchKeyword")?.trim()
+    );
   if (provider === "amazon-now" && url.pathname === "/tez/browse")
     return /^https:\/\/www\.amazon\.in\/tez\/browse\?qcbrand=[A-Za-z0-9_-]{1,48}$/.test(
       href,
