@@ -9,8 +9,8 @@
       "android": { "buildType": "apk" },
       "env": {
         "EXPO_PUBLIC_BUILD_PROFILE": "preview",
-        "EXPO_PUBLIC_PRICES_ENDPOINT": "http://100.69.234.6:8084",
-        "EXPO_PUBLIC_INGEST_ENDPOINT": "http://100.69.234.6:8084/v2/observations"
+        "EXPO_PUBLIC_PRICES_ENDPOINT": "http://100.126.9.54:8084",
+        "EXPO_PUBLIC_INGEST_ENDPOINT": "http://100.126.9.54:8084/v2/observations"
       }
     }
   }

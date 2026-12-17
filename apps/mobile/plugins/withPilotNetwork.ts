@@ -11,7 +11,7 @@ const withPilotNetwork: ConfigPlugin = (config) => {
   const preview =
     process.env.EAS_BUILD_PROFILE === "preview" &&
     process.env.EXPO_PUBLIC_BUILD_PROFILE === "preview" &&
-    process.env.EXPO_PUBLIC_PRICES_ENDPOINT === "http://100.69.234.6:8084";
+    process.env.EXPO_PUBLIC_PRICES_ENDPOINT === "http://100.126.9.54:8084";
 
   withAndroidManifest(config, (mod) => {
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(
@@ -35,7 +35,7 @@ const withPilotNetwork: ConfigPlugin = (config) => {
         `<network-security-config>
   <base-config cleartextTrafficPermitted="false" />
   <domain-config cleartextTrafficPermitted="true">
-    <domain includeSubdomains="false">100.69.234.6</domain>
+    <domain includeSubdomains="false">100.126.9.54</domain>
   </domain-config>
 </network-security-config>
 `,
