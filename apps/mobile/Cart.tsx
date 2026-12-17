@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as SecureStore from "expo-secure-store";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { FEE_NOTICE, startRecheck } from "./basket";
@@ -59,6 +60,21 @@ function persistCart(items: CartItem[]) {
   );
 }
 
+const protectedArea = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+async function readArea() {
+  const secure = await SecureStore.getItemAsync(PIN_KEY);
+  const legacy = await AsyncStorage.getItem(PIN_KEY).catch(() => null);
+  if (legacy !== null) {
+    if (!secure && restoreArea(legacy))
+      await SecureStore.setItemAsync(PIN_KEY, legacy, protectedArea);
+    await AsyncStorage.removeItem(PIN_KEY).catch(() => {});
+  }
+  return secure ?? legacy;
+}
+
 export function useCart() {
   const [ready, setReady] = useState(false);
   const [savedArea, setSavedArea] = useState<Area>();
@@ -68,7 +84,7 @@ export function useCart() {
   useEffect(() => {
     void Promise.all([
       AsyncStorage.getItem(CART_KEY),
-      AsyncStorage.getItem(PIN_KEY).catch(() => null),
+      readArea().catch(() => null),
     ])
       .then(([raw, saved]) => {
         latest.current = parseCart(raw, (clean) => {
@@ -89,10 +105,15 @@ export function useCart() {
     writes.current = writes.current.then(() => persistCart(next));
     return writes.current;
   }
-  function savePin(area: Area) {
-    setSavedArea(area);
+  function savePin(area: Area | undefined) {
+    if (area) setSavedArea(area);
     writes.current = writes.current.then(() =>
-      AsyncStorage.setItem(PIN_KEY, JSON.stringify(area)).then(
+      (area
+        ? SecureStore.setItemAsync(PIN_KEY, JSON.stringify(area), protectedArea)
+        : AsyncStorage.removeItem(PIN_KEY)
+            .then(() => SecureStore.deleteItemAsync(PIN_KEY))
+            .then(() => setSavedArea(undefined))
+      ).then(
         () => true,
         () => false,
       ),

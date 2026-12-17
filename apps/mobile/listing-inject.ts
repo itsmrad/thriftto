@@ -1,3 +1,4 @@
+import { parseUrl } from "@thriftto/capture";
 import {
   type ListingMap,
   type ListingStore,
@@ -13,9 +14,10 @@ let rows: ListingMap = new Map();
 let network = false;
 
 function matches(raw: unknown, verb: unknown) {
+  if (location.href !== page) return false;
   if (typeof verb !== "string" || verb.toUpperCase() !== method) return false;
   if (typeof raw !== "string" && !(raw instanceof URL)) return false;
-  const url = URL.parse(raw, page);
+  const url = parseUrl(raw, page);
   return (
     url &&
     !url.username &&
@@ -76,32 +78,34 @@ function install() {
           receiver,
           args,
         );
-        const [input, init] = args;
-        const request =
-          typeof Request !== "undefined" && input instanceof Request
-            ? input
-            : undefined;
-        if (
-          matches(
-            request?.url ?? input,
-            init?.method ?? request?.method ?? "GET",
-          )
-        ) {
-          promise
-            .then((response) => {
-              if (
-                !response.ok ||
-                response.redirected ||
-                !matches(response.url, method)
-              )
-                return;
-              return response
-                .clone()
-                .text()
-                .then((text) => json(text));
-            })
-            .catch(() => {});
-        }
+        try {
+          const [input, init] = args;
+          const request =
+            typeof Request !== "undefined" && input instanceof Request
+              ? input
+              : undefined;
+          if (
+            matches(
+              request?.url ?? input,
+              init?.method ?? request?.method ?? "GET",
+            )
+          ) {
+            promise
+              .then((response) => {
+                if (
+                  !response.ok ||
+                  response.redirected ||
+                  !matches(response.url, method)
+                )
+                  return;
+                return response
+                  .clone()
+                  .text()
+                  .then((text) => json(text));
+              })
+              .catch(() => {});
+          }
+        } catch {}
         return promise;
       },
     });
@@ -121,9 +125,11 @@ function install() {
   prototype.open = new Proxy(prototype.open, {
     apply(original, xhr: XMLHttpRequest, args) {
       const result = Reflect.apply(original, xhr, args);
-      xhr.removeEventListener("load", loaded);
-      if (matches(args[1], args[0]))
-        xhr.addEventListener("load", loaded, { once: true });
+      try {
+        xhr.removeEventListener("load", loaded);
+        if (matches(args[1], args[0]))
+          xhr.addEventListener("load", loaded, { once: true });
+      } catch {}
       return result;
     },
   });

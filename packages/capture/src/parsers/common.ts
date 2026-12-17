@@ -1,5 +1,5 @@
 import { mediaUrl } from "../../../comparison/dist/image.js";
-import { productId } from "../../../comparison/dist/product-id.js";
+import { parseUrl, productId } from "../../../comparison/dist/product-id.js";
 
 export const CAPTURE_PROVIDERS = [
   "blinkit",
@@ -752,7 +752,7 @@ export function domListing(
   inspectCard?: (card: Element, id: string) => void,
 ): ParsedOffer[] {
   const idOf = (a: Element) => {
-    const href = URL.parse(a.getAttribute("href") ?? "", url)?.href;
+    const href = parseUrl(a.getAttribute("href") ?? "", url)?.href;
     const id = href ? productIdFromUrl(provider, href) : undefined;
     return id && href ? { id, href } : undefined;
   };
@@ -1167,7 +1167,7 @@ const SEARCH_ROUTES: Record<CaptureProvider, readonly [string, string]> = {
 };
 
 export function sensitivePath(href: string): boolean {
-  const url = URL.parse(href);
+  const url = parseUrl(href);
   if (!url || url.pathname.includes("%") || /[%/!]/.test(url.hash)) return true;
   if (
     /^\/(?:tez\/browse\/home|flipkart-minutes-store|hyperlocal-preview-page)(?:\/|$)/i.test(
@@ -1221,7 +1221,7 @@ export function capturePath(href: string): boolean {
 
 function sampleUrl(value: unknown) {
   if (typeof value !== "string") return;
-  const url = URL.parse(value);
+  const url = parseUrl(value);
   if (!url) return;
   const provider = hostProvider(url);
   if (!provider) return;

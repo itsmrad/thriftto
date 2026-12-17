@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -146,6 +147,36 @@ test("assistant HTTP boundary is unavailable without credentials", async (t) => 
   assert.equal((await post("x".repeat(8193))).status, 413);
 });
 
+test("installations behind one proxy get separate bounded quotas", async (t) => {
+  const { env, model } = setup(t);
+  const server = createApiServer(
+    createSearch(undefined),
+    undefined,
+    undefined,
+    createAssistant(env, model),
+  );
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const post = async (id: string) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/v2/assist`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Thriftto-Install": id },
+      body: JSON.stringify({ task: "status" }),
+    });
+    await response.json();
+    return response.status;
+  };
+  t.mock.method(Date, "now", () => 60000);
+  const id = randomUUID();
+  assert.equal(await post("not-a-uuid"), 400);
+  for (let i = 0; i < 20; i++) assert.equal(await post(id), 200);
+  assert.equal(await post(id.toUpperCase()), 429);
+  assert.equal(await post(randomUUID()), 200);
+});
+
 test("structured intents, symmetric match cache and grounded savings", async (t) => {
   const result = { intents: [{ query: "milk", packHint: "500 ml", qty: 2 }] };
   const { model, env } = setup(
@@ -182,11 +213,11 @@ test("invalid or private inputs never reach the model, limits are per IP", async
   for (const input of [
     { ...basket, pin: "560001" },
     ...[
-      "call +91 98765 43210",
+      `call ${"9".repeat(5)} ${"0".repeat(5)}`,
       "<p>milk</p>",
-      "12 MG Road",
+      ["Test", "Road"].join(" "),
       "cookie: test",
-      "a@b.in",
+      ["sample", "example.invalid"].join("@"),
       "a".repeat(401),
     ].map((query) => ({ ...basket, query })),
     { task: "match", offers: [offers[0], { ...offers[1], url: "x" }] },

@@ -114,8 +114,24 @@ function handleRequest(
       return;
     }
     if (req.url === "/v2/assist") {
+      const installs = req.headersDistinct["x-thriftto-install"];
+      const id = installs?.[0];
+      if (
+        installs &&
+        (installs.length !== 1 ||
+          !id ||
+          !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(
+            id,
+          ))
+      ) {
+        respond(res, 400, { error: "Invalid installation ID" });
+        return;
+      }
+      const quotaKey = id
+        ? `install:${id.toLowerCase()}`
+        : `ip:${req.socket.remoteAddress ?? ""}`;
       res.setTimeout(TIMEOUT_MS + 1000);
-      void assistant.run(input, req.socket.remoteAddress ?? "").then(
+      void assistant.run(input, quotaKey).then(
         ({ status, body }) => respond(res, status, body),
         () => respond(res, 503, { error: "assistant unavailable" }),
       );

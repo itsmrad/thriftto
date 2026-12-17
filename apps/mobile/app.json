@@ -2,10 +2,20 @@
   "expo": {
     "name": "thriftto",
     "slug": "thriftto",
+    "version": "0.1.0",
     "scheme": "thriftto",
     "platforms": ["ios", "android"],
+    "ios": {
+      "bundleIdentifier": "com.itsmrad.thriftto",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": false }
+      }
+    },
     "android": {
       "package": "com.itsmrad.thriftto",
+      "versionCode": 1,
+      "allowBackup": false,
       "blockedPermissions": ["android.permission.ACCESS_FINE_LOCATION"]
     },
     "plugins": [

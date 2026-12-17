@@ -122,8 +122,12 @@ test("validates capture messages and ignores page pins and extra fields", () => 
   }
   for (const raw of [
     message("blinkit", { pin: "560001" }),
-    message("blinkit", { phone: "9999999999" }),
-    message("blinkit", { name: "Ada", address: "1 Road", order: "9" }),
+    message("blinkit", { phone: "9".repeat(10) }),
+    message("blinkit", {
+      name: "[redacted]",
+      address: "[private]",
+      order: "9",
+    }),
     message("blinkit", { priceInr: "0" }),
     message("blinkit", { priceInr: "1.999" }),
     message("blinkit", { available: "true" }),

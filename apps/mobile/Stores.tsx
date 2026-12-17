@@ -124,7 +124,7 @@ const shared = {
 export function useConnected(ready: boolean, area: Area | undefined) {
   const [states, setStates] = useState<Connections>();
   const [firstRun, setFirstRun] = useState(false);
-  const scope = area?.pin;
+  const scope = area?.scope;
   const [unshown, setUnshown] = useState<Provider[]>([]);
   useEffect(() => {
     if (!ready || states) return;
@@ -137,19 +137,23 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       .then(([current, verified, legacy]) => {
         if (!active) return;
         setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
-        const saved = restoreConnections(
-          current?.[1] ?? null,
-          verified?.[1] ?? null,
-          legacy?.[1] ?? null,
-          scope,
-        );
         const raw = current?.[1];
+        const saved: Connections =
+          !scope || !raw
+            ? {}
+            : restoreConnections(
+                raw ?? null,
+                verified?.[1] ?? null,
+                legacy?.[1] ?? null,
+                scope,
+              );
         if (raw && Object.keys(saved).length) {
-          const missing = JSON.parse(raw)?.unshown;
-          if (Array.isArray(missing))
+          const restored = JSON.parse(raw);
+          if (restored?.scope !== scope) return setStates({});
+          if (Array.isArray(restored?.unshown))
             setUnshown(
               PROVIDERS.filter(
-                (p) => saved[p] === "connected" && missing.includes(p),
+                (p) => saved[p] === "connected" && restored.unshown.includes(p),
               ),
             );
         }
@@ -274,7 +278,10 @@ export function StorePage({
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
-  const lookup = sync && displayArea;
+  const lookup =
+    sync &&
+    (page.provider === "bigbasket" || page.provider === "jiomart") &&
+    displayArea;
   useEffect(() => {
     if (!lookup) return;
     let active = true;
@@ -286,6 +293,7 @@ export function StorePage({
     };
   }, [lookup]);
   const [syncing, setSyncing] = useState(false);
+  const [confirmArea, setConfirmArea] = useState(false);
   const settled = useRef(false);
   function fallback(state: Connection) {
     if (!background || settled.current || verification.current) return;
@@ -301,6 +309,7 @@ export function StorePage({
   }, [background]);
   function syncLocation(check: boolean) {
     if (!sync || !storefront.current) return;
+    setConfirmArea(false);
     channel.current = randomUUID();
     const target = {
       provider: page.provider,
@@ -322,6 +331,10 @@ export function StorePage({
     const timer = setTimeout(
       () => {
         channel.current = "";
+        if (point)
+          storefront.current?.injectJavaScript(
+            'window.dispatchEvent(new Event("thriftto-location-finished"));true;',
+          );
         setSyncing(false);
         setNotice(`Finish location on ${name}`);
         onTimeout("address");
@@ -329,7 +342,7 @@ export function StorePage({
       page.provider === "bigbasket" ? 22000 : 15000,
     );
     return () => clearTimeout(timer);
-  }, [syncing, name, page.provider]);
+  }, [syncing, name, page.provider, point]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [retry, setRetry] = useState(false);
   function finish(pinNotShown = false, retrying = false) {
@@ -403,10 +416,11 @@ export function StorePage({
                 page.uri,
                 point,
               ),
-              injectedJavaScriptBeforeContentLoadedForMainFrameOnly: false,
+              injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
               geolocationEnabled: false,
             }),
           onLoadStart: () => {
+            setConfirmArea(false);
             setLoaded(false);
             channel.current = "";
             setSyncing(false);
@@ -440,9 +454,14 @@ export function StorePage({
                 setNotice(connectionLabel(page.provider, closed));
                 return;
               }
-              if (state === "synced" || state === "unknown")
-                finish(state === "unknown");
-              else if (background)
+              if (state === "synced") finish();
+              else if (state === "unknown") {
+                if (background) return fallback("address");
+                setConfirmArea(true);
+                setNotice(
+                  `${name} didn’t show the PIN. Verify the delivery area in the store before confirming.`,
+                );
+              } else if (background)
                 fallback(state === "login" ? "login" : "address");
               else
                 setNotice(
@@ -584,6 +603,19 @@ export function StorePage({
           )}
         </Bar>
         <View style={s.instructions}>
+          {confirmArea && (
+            <Button
+              accessibilityLabel={`I verified ${locality}, PIN ${pin} on ${name}`}
+              onPress={() => {
+                setConfirmArea(false);
+                finish(true);
+              }}
+            >
+              <Text style={s.action}>
+                I verified {locality}, PIN {pin} on {name}
+              </Text>
+            </Button>
+          )}
           {page.mode !== "buy" && (
             <Text style={s.note}>
               {page.mode === "checkout"
@@ -981,7 +1013,11 @@ export function ConnectStores({
       </Text>
       <Button
         style={s.row}
-        accessibilityLabel="Edit default delivery location"
+        accessibilityLabel={
+          area?.locality
+            ? `Edit default delivery location, ${area.locality}, PIN ${area.pin}`
+            : "Edit default delivery location"
+        }
         onPress={editLocation}
       >
         <Icon name="pin" color={c.mint} />
@@ -1047,7 +1083,7 @@ export function ConnectStores({
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${on && unshown.includes(provider) ? ". PIN not shown; verified manually" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
               onPress={() => setup(provider)}
               style={s.rowMain}
             >
@@ -1068,7 +1104,7 @@ export function ConnectStores({
                   !pending.includes(provider) && (
                     <Text style={s.note}>
                       {on && unshown.includes(provider)
-                        ? `PIN not shown by ${name}`
+                        ? `PIN not shown by ${name} · verified manually`
                         : on ||
                             (synced.includes(provider) && access === "retry")
                           ? `Location synced · ${area.locality}`

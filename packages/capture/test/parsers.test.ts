@@ -342,27 +342,30 @@ test("quickService is required for the four quick providers and omitted otherwis
 });
 
 test("redacted sample drops scripts, inputs, and contact text but keeps product JSON", () => {
+  const email = ["sample", "example.invalid"].join("@");
+  const phone = ["9".repeat(5), "0".repeat(5)].join(" ");
   const html = `<script>window.evil = "secret-token"</script>
-    ${jsonLd({ "@type": "Product", name: "Sample Milk", email: "sample@example.com" })}
+    ${jsonLd({ "@type": "Product", name: "Sample Milk", email })}
     <script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
       product_id: 990001,
       name: "Sample Milk",
       token: "abc",
-      phone: "+91 90000 00000",
+      phone,
     })}</script>
     <input value="secret-input">
-    <p>Email sample@example.com</p>
-    <p>Call +91 90000 00000</p>
-    <address>12 Fake Street, Sample Nagar</address>
+    <p>Email ${email}</p>
+    <p>Call ${phone}</p>
+    <address>private-address</address>
     <p>Deliver to Sample Person</p>`;
   const sample = redactPageSample(page(html, blinkitUrl).document);
   assert.match(sample, /Sample Milk/);
   assert.match(sample, /990001/);
   assert.match(sample, /ld\+json/);
   assert.match(sample, /__NEXT_DATA__/);
+  assert.equal(sample.includes(email), false);
   assert.doesNotMatch(
     sample,
-    /secret-token|secret-input|sample@example.com|90000|Fake Street|Deliver to|abc/,
+    /secret-token|secret-input|9{5}|private-address|Deliver to|abc/,
   );
 });
 

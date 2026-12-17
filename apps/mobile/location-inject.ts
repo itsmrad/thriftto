@@ -202,6 +202,8 @@ function sync() {
     if (__DEV__) post(`trace:${JSON.stringify({ step })}`);
   };
   function finish(state: string) {
+    if (target.hasPoint)
+      window.dispatchEvent?.(new Event("thriftto-location-finished"));
     if (__DEV__) trace(state);
     post(state);
   }

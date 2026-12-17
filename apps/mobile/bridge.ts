@@ -1,3 +1,4 @@
+import { parseUrl } from "@thriftto/capture";
 import {
   AMAZON_NOW_ENTRY,
   navigationDecision,
@@ -86,7 +87,7 @@ export function signInRedirect(start: string, target: string) {
 
 export function searchDestinations(href: string) {
   const urls = [href];
-  const source = URL.parse(href);
+  const source = parseUrl(href);
   if (
     source?.origin === "https://www.jiomart.com" &&
     source.pathname === "/products" &&

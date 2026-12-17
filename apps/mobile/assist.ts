@@ -67,6 +67,7 @@ export async function assist(
   signal: AbortSignal,
   unavailable: () => void,
   fetchImpl: typeof fetch,
+  installId?: string,
 ) {
   const url = assistantEndpoint();
   const body = request.safeParse(input).data;
@@ -82,7 +83,10 @@ export async function assist(
       credentials: "omit",
       redirect: "error",
       signal: controller.signal,
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(installId && { "X-Thriftto-Install": installId }),
+      },
       body: JSON.stringify(body),
     });
     if (

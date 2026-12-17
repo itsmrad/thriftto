@@ -82,6 +82,28 @@ function page(price = 32, embedded = false) {
   return { window, clone, original, promise, capture, endpoint, XHR };
 }
 
+test("legacy WebViews and failed observer inspection leave store requests intact", async () => {
+  const { window, promise, endpoint, XHR, clone } = page();
+  const LegacyURL = class extends URL {};
+  Object.defineProperty(LegacyURL, "parse", { value: undefined });
+  window.URL = LegacyURL;
+  assert.equal(window.fetch("/other", { method: "POST" }), promise);
+  assert.equal(
+    window.fetch(endpoint, {
+      get method(): string {
+        throw Error();
+      },
+    }),
+    promise,
+  );
+  new XHR().open("POST", "/other");
+  await window.fetch(endpoint, { method: "POST" });
+  assert.equal(clone.mock.callCount(), 1);
+  window.location.pathname = "/account";
+  await window.fetch(endpoint, { method: "POST" });
+  assert.equal(clone.mock.callCount(), 1);
+});
+
 test("early fetch observer leaves the original promise intact and ignores unrelated calls", async () => {
   const { window, clone, original, promise, capture, endpoint } = page();
   assert.equal(original.mock.callCount(), 0);

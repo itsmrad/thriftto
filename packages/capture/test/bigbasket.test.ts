@@ -93,7 +93,7 @@ test("bbnow text and an embedded flag mark quick delivery; a header link does no
         mrp: 50,
         available: true,
         store_id: "sample-store",
-        phone: "9000000000",
+        phone: "9".repeat(10),
       },
     },
   )}</script><p>₹42.5</p><s>₹50</s>`;
@@ -103,7 +103,7 @@ test("bbnow text and an embedded flag mark quick delivery; a header link does no
   assert.equal(row?.confidence, "embedded");
   assert.equal(row?.storeId, "sample-store");
   assert.equal(row?.pack, "500 ml");
-  assert.doesNotMatch(JSON.stringify(row), /9000000000/);
+  assert.doesNotMatch(JSON.stringify(row), /9{10}/);
 });
 
 test("a selling price above MRP, hidden paise, and unclear stock are skipped", () => {

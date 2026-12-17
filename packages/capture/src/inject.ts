@@ -1,3 +1,4 @@
+import { parseUrl } from "../../comparison/dist/product-id.js";
 import { readAmazonNow } from "./parsers/amazon-now.js";
 import { readBigbasket } from "./parsers/bigbasket.js";
 import { readBlinkit } from "./parsers/blinkit.js";
@@ -33,7 +34,7 @@ const readers = {
 
 const initialDocument = document;
 const href = location.href;
-const url = URL.parse(href);
+const url = parseUrl(href);
 const provider = url && capturePath(href) && hostProvider(url);
 
 function current() {

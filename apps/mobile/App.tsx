@@ -34,7 +34,13 @@ import type { TestAdd } from "./dev-e2e";
 import { brands, byBrand, type Sort, sortProducts, suggest } from "./grid";
 import { Home } from "./Home";
 import { selection } from "./list";
-import { type Area, detectPin, indianPin, pinArea } from "./location";
+import {
+  type Area,
+  detectPin,
+  indianPin,
+  pinArea,
+  sameDeliveryArea,
+} from "./location";
 import { permit } from "./locationPermission";
 import Offers from "./Offers";
 import { ProductSheet } from "./Picker";
@@ -191,11 +197,13 @@ const device = {
 
 export function Locations({
   area,
+  forget,
   select,
   close,
   reduced,
 }: {
   area: Area | undefined;
+  forget?: () => void;
   select: (next: Area) => void;
   close: () => void;
   reduced: boolean;
@@ -283,6 +291,10 @@ export function Locations({
     if (typeof match !== "string")
       return select({
         ...match,
+        ...(area?.point &&
+          sameDeliveryArea(area, { ...match, locality, point: area.point }) && {
+            point: area.point,
+          }),
         locality: locality.trim(),
         ...(label.trim() && { label: label.trim() }),
         ...(unit.trim() && { unit: unit.trim() }),
@@ -386,6 +398,17 @@ export function Locations({
       >
         <Text style={s.pinLabel}>Sync to stores</Text>
       </Button>
+      {area?.locality && forget && (
+        <Button
+          accessibilityLabel="Forget saved location"
+          onPress={() => {
+            stop();
+            forget();
+          }}
+        >
+          <Text style={s.action}>Forget saved location</Text>
+        </Button>
+      )}
       {message && (
         <Text
           accessibilityRole="alert"
@@ -637,7 +660,25 @@ function Compare() {
     );
   }
 
-  function changeArea(next: Area) {
+  function resetArea() {
+    cancel();
+    setQueue([]);
+    reset();
+    setSynced([]);
+    setLastStore(undefined);
+    setStoreResults({});
+    setFound([]);
+    setBasketOffers([]);
+    setOrders(undefined);
+    setResult(undefined);
+  }
+
+  function changeArea(value: Area) {
+    const same = sameDeliveryArea(area, value);
+    const next = {
+      ...value,
+      scope: same && area?.scope ? area.scope : randomUUID(),
+    };
     savePin(next)?.then((saved) => {
       if (!saved)
         Alert.alert(
@@ -646,20 +687,9 @@ function Compare() {
         );
     });
     setArea(next);
-    if (next.pin === area?.pin) return;
-    cancel();
-    if (next.locality || area?.locality) {
-      reset();
-      setSynced([]);
-      setLastStore(undefined);
-      setStoresOpen(true);
-    }
-    setBasketOffers([]);
-    setFound([]);
-    setStoreResults({});
-    setResult(undefined);
-
-    setOrders(undefined);
+    if (same) return;
+    resetArea();
+    if (next.locality || area?.locality) setStoresOpen(true);
   }
   function syncStores(first?: Visible) {
     setStoreResults({});
@@ -679,7 +709,7 @@ function Compare() {
       return;
     }
     if (next.locality || next.pin !== area?.pin) changeArea(next);
-    if (next.locality && next.pin !== area?.pin) {
+    if (next.locality && !sameDeliveryArea(area, next)) {
       syncStores(pendingStore);
       setPendingStore(undefined);
       return;
@@ -827,10 +857,7 @@ function Compare() {
   });
   useEffect(() => {
     if (typeof __DEV__ === "undefined" || !__DEV__ || !ready) return;
-    if (!devSession.current) {
-      devSession.current = randomUUID();
-      console.log(`[thriftto-e2e] session: ${devSession.current}`);
-    }
+    if (!devSession.current) devSession.current = randomUUID();
     const session = devSession.current;
     let active = true;
     const sub = Linking.addEventListener("url", ({ url }) => {
@@ -844,6 +871,7 @@ function Compare() {
       .catch(() => {});
     return () => {
       active = false;
+      devSession.current = undefined;
       sub.remove();
     };
   }, [ready]);
@@ -880,6 +908,7 @@ function Compare() {
             accessibilityLabel={
               area ? `Delivery PIN ${area.pin}. Change PIN` : "Set delivery PIN"
             }
+            accessibilityValue={area?.locality ? { text: area.locality } : {}}
             onPress={() => {
               Keyboard.dismiss();
               setPicker(true);
@@ -896,6 +925,14 @@ function Compare() {
           </Button>
           <Button
             accessibilityLabel={`Connect your stores. ${connected.length} of ${openStoreCount(states)} connected`}
+            onLongPress={() => {
+              if (
+                typeof __DEV__ !== "undefined" &&
+                __DEV__ &&
+                devSession.current
+              )
+                Alert.alert("Local test session", devSession.current);
+            }}
             onPress={() => {
               Keyboard.dismiss();
               setStoresOpen(true);
@@ -916,6 +953,12 @@ function Compare() {
           }}
           submit={() => submit(draft)}
         />
+        {live && (
+          <Text style={s.secondary}>
+            Search sends your PIN and grocery query to the thriftto API and
+            searches connected stores. Don’t enter personal details.
+          </Text>
+        )}
       </View>
       <FlatList
         key={columns}
@@ -1201,7 +1244,7 @@ function Compare() {
             );
           return (
             <StorePage
-              key={`${area.pin}:${provider}`}
+              key={`${area.scope ?? area.pin}:${provider}`}
               background
               displayArea={area}
               page={setupPage(provider, "address")}
@@ -1396,6 +1439,33 @@ function Compare() {
       {picker && (
         <Locations
           area={area}
+          forget={() => {
+            Alert.alert(
+              "Forget saved location?",
+              "This removes your delivery details and disconnects stores in thriftto. Store accounts and the PIN on existing cart items are unchanged.",
+              [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Forget",
+                  style: "destructive",
+                  onPress: () => {
+                    void savePin(undefined).then((removed) => {
+                      if (!removed)
+                        return Alert.alert(
+                          "Couldn’t delete saved location",
+                          "Try again after unlocking your device.",
+                        );
+                      resetArea();
+                      setPendingQuery(undefined);
+                      setPendingStore(undefined);
+                      setPicker(false);
+                      setArea(cartPin ? { pin: cartPin } : undefined);
+                    });
+                  },
+                },
+              ],
+            );
+          }}
           close={() => {
             setPendingQuery(undefined);
             setPendingStore(undefined);
