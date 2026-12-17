@@ -82,8 +82,11 @@ export const MAX_PARALLEL = 7;
 export const PRODUCTION_PARALLEL = 2;
 export const STORE_TIMEOUT_MS = 15_000;
 export const SETTLE_MS = 8_000;
-// Instamart renders its search cards 9-14 s after the request on a simulator.
-const SLOW_STORES: Partial<Record<Provider, number>> = { instamart: 20_000 };
+const SLOW_STORES: Partial<Record<Provider, number>> = {
+  instamart: 20_000,
+  "amazon-now": 20_000,
+  jiomart: 20_000,
+};
 export const storeTimeout = (provider: Provider) =>
   SLOW_STORES[provider] ?? STORE_TIMEOUT_MS;
 /** How long a background search page waits for cards after document end. */
@@ -261,6 +264,8 @@ export function searchNavigation(provider: Provider, href: string) {
 }
 
 function diagnosticPath(provider: Provider, href: string) {
+  if (provider === "amazon-now" && href === NOW_HOME)
+    return "www.amazon.in/tez/browse/home";
   const url = URL.parse(href);
   if (!url || !searchNavigation(provider, href)) return "route unavailable";
   const path = url.pathname;
@@ -465,7 +470,10 @@ export function settleSearch(
       url: job.url,
       diagnostic,
     };
-  if (!result.items.length && (count || reason === "parserError"))
+  if (
+    !result.items.length &&
+    (count || reason === "parserError" || reason === "searchIncomplete")
+  )
     return { status: "attention", reason: "error", url: job.url, diagnostic };
   const items = pin
     ? result.items.map((item) => ({ ...item, pin }))
@@ -503,30 +511,30 @@ export function startSearch(options: {
     }),
   );
   const now = options.now ?? (() => new Date());
-  const start = now().getTime();
+  const starts = new Map<string, number>();
+  const elapsed = (id: string, time: Date) =>
+    Math.max(0, time.getTime() - (starts.get(id) ?? time.getTime()));
   const paths = new Map<string, string>();
   return runJobs<StoreResult>({
     jobs,
     ...(options.parallel ? { parallel: options.parallel } : {}),
-    mount: options.mount,
+    mount: (active) => {
+      for (const job of active)
+        if (!starts.has(job.id)) starts.set(job.id, now().getTime());
+      options.mount(active);
+    },
     settle: (job, event) => {
       if (event.type === "loading") {
         paths.set(job.id, diagnosticPath(job.provider, event.url));
         return;
       }
       const time = now();
-      return settleSearch(
-        job,
-        event,
-        time,
-        Math.max(0, time.getTime() - start),
-        options.pin,
-      );
+      return settleSearch(job, event, time, elapsed(job.id, time), options.pin);
     },
     timeout: (job) => ({
       status: "timed_out",
       url: job.url,
-      diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(storeTimeout(job.provider), now().getTime() - start)} ms · 0 cards · no response`,
+      diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(storeTimeout(job.provider), elapsed(job.id, now()))} ms · 0 cards · no response`,
     }),
     update: (job, result) => options.update(job.provider, result),
     done: (results) =>

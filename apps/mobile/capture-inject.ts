@@ -86,7 +86,8 @@ function poll() {
     }
     const elapsed = Date.now() - started;
     const gate = interruption() ?? (needsNowLocation() ? "location" : "ok");
-    if (gate !== "ok" || !submit || (!steady && elapsed >= wait)) {
+    const results = url.searchParams.has("searchKeyword");
+    if (gate !== "ok" || !submit || (!results && !steady && elapsed >= wait)) {
       post(
         JSON.stringify({
           type: "thriftto-capture",
@@ -94,16 +95,13 @@ function poll() {
           candidates: [],
           diagnostic: {
             cards: 0,
-            reason: gate === "ok" ? "notProduct" : "none",
+            reason: gate === "ok" ? "searchIncomplete" : "none",
           },
         }),
       );
       return;
     }
-    if (
-      elapsed < 1000 ||
-      (!url.searchParams.has("searchKeyword") && !submit())
-    ) {
+    if (elapsed < 1000 || (!results && !submit())) {
       setTimeout(poll, 250);
       return;
     }

@@ -13,8 +13,15 @@ export const NOW_SEARCH = AMAZON_NOW_ENTRY.replace(
   "/browse/search?",
 );
 export function nowDestinations(query: string) {
-  const result = `${NOW_SEARCH}&searchKeyword=${encodeURIComponent(query)}`;
-  return [NOW_HOME, NOW_SEARCH, result, result.replaceAll("%20", "+")];
+  const prefix = `${NOW_SEARCH}&searchKeyword=`;
+  const encoded = encodeURIComponent(query);
+  return [
+    NOW_HOME,
+    NOW_SEARCH,
+    prefix + encoded,
+    prefix + encoded.replaceAll("%20", "+"),
+    prefix + encodeURIComponent(encoded),
+  ];
 }
 export function openStoreControl(
   provider: Provider,
