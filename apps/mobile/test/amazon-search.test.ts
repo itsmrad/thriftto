@@ -20,6 +20,7 @@ const provider = "amazon-now";
 function storefront(
   options: {
     gate?: boolean;
+    guest?: boolean;
     covered?: boolean;
     lateHydration?: boolean;
     reroute?: boolean;
@@ -48,6 +49,14 @@ function storefront(
     throw Error("wrong control");
   });
   const location = { href: target.url, pathname: "/tez/browse/home" };
+  if (options.guest) {
+    location.href = `${NOW_SEARCH}&searchKeyword=milk`;
+    location.pathname = "/tez/browse/search";
+    document.body.innerHTML = `<p>Sign in to see products and offers available near you</p>
+      <div data-csa-c-search-result-count="1"><div role="button">
+      <img alt="Sample Milk"><p>500 ml</p><p><span>₹</span><span>32</span></p>
+      <button data-csa-c-content-id="AsinFaceout-AddToCart-TESTASIN01">Add</button></div></div>`;
+  }
   const sheet = `<div role="dialog" data-testid="address-bottom-sheet"><button>REDACTED</button></div>`;
   if (options.sheet === "before")
     document.body.insertAdjacentHTML("beforeend", sheet);
@@ -105,7 +114,11 @@ function storefront(
     Date: { now: () => ms },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
-    getComputedStyle: () => ({ visibility: "visible", display: "block" }),
+    getComputedStyle: () => ({
+      visibility: "visible",
+      display: "block",
+      textDecorationLine: "none",
+    }),
     setTimeout: (fn: () => void, delay: number) =>
       timers.push(() => {
         ms += delay;
@@ -117,7 +130,7 @@ function storefront(
     context,
   );
   while (timers.length && ms <= 8000) timers.shift()?.();
-  const raw = channel.accept(target.url, replies[0] ?? "");
+  const raw = channel.accept(location.href, replies[0] ?? "");
   const result =
     raw &&
     settleSearch(
@@ -127,6 +140,13 @@ function storefront(
     );
   return { clicks, result, replies };
 }
+
+test("the public Now listing reads guest prices without touching the login invitation", () => {
+  const { clicks, result } = storefront({ guest: true });
+  assert.deepEqual(clicks, []);
+  assert.ok(result && result.status === "found");
+  assert.equal(result.items[0]?.priceInr, "32");
+});
 
 test("Now navigation stays bound to the exact query and service", () => {
   const channel = bridge("job", target.url, undefined, "milk");

@@ -196,6 +196,8 @@ function deliveryChips(selector: string) {
 }
 
 function sync() {
+  const guestPin =
+    target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
   const saved =
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
   const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
@@ -251,6 +253,13 @@ function sync() {
     )
       return finish("manual");
     ticks++;
+    if (guestPin && !selected && !target.check) {
+      const links = visible("#GLUXMobilePostalCodeLink");
+      if (links.length === 1 && links[0]) {
+        selected = true;
+        (links[0].querySelector("a") ?? links[0]).click();
+      }
+    }
     if (target.provider === "flipkart-minutes") {
       const hours = minutesBanner();
       if (hours) return finish(hours);
@@ -304,8 +313,9 @@ function sync() {
     }
     const fields = visible(
       "input:not([type]),input[type=text],input[type=search],input[type=tel],input[type=number]",
-    ).filter(
-      (el) =>
+    ).filter((el) => {
+      if (guestPin) return el.id === "GLUXZipUpdateInput";
+      return (
         !/password|one-time-code|security|otp|sign.in|login|mobile.number/i.test(
           hint(el),
         ) &&
@@ -315,8 +325,9 @@ function sync() {
           )) &&
         !el.closest(
           'form[action*="login"],[autocomplete="street-address"],[autocomplete="address-line1"]',
-        ),
-    );
+        )
+      );
+    });
     if (
       visible(
         "input[type=password],input[autocomplete=one-time-code],input[type=tel]",
@@ -568,7 +579,7 @@ function sync() {
           trigger.click();
       }
     } else if (
-      !saved &&
+      (!saved || guestPin) &&
       !typed &&
       fields.length === 1 &&
       field &&
@@ -576,7 +587,7 @@ function sync() {
     ) {
       typed = true;
       query =
-        target.provider === "jiomart" || pinHint.test(hint(field))
+        guestPin || target.provider === "jiomart" || pinHint.test(hint(field))
           ? target.pin
           : target.locality;
       if (__DEV__) trace("type");
@@ -587,6 +598,17 @@ function sync() {
       )?.set?.call(field, query);
       field.dispatchEvent(new Event("input", { bubbles: true }));
       field.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (guestPin) {
+      if (!applied && typed && field?.value === target.pin) {
+        const apply = visible(
+          "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
+        );
+        if (apply.length === 1 && apply[0]) {
+          applied = true;
+          if (__DEV__) trace("apply");
+          apply[0].click();
+        }
+      }
     } else if (!selected && (saved || (typed && field?.value === query))) {
       if (__DEV__ && !stable) trace("suggestions");
       const matchingPin = rows.filter((row) => matches(row, true));

@@ -556,6 +556,29 @@ test("guest onboarding walks through unconnected stores and offers login only wh
   act(() => renderer.unmount());
 });
 
+test("first-run sync leaves Instamart for a visible visit", () => {
+  const savedArea = { pin: "400001", locality: "Sample Area" };
+  const { renderer, find } = renderScreen(
+    "App",
+    {},
+    {
+      "./Cart.tsx": {
+        useCart: () => ({ cart: [], ready: true, savedArea }),
+      },
+      "./Stores": {
+        useConnected: () => ({ firstRun: true, states: {}, connected: [] }),
+        HiddenPages: "jobs",
+        StorePage: "page",
+        ConnectStores: "chooser",
+      },
+    },
+  );
+  act(() => find("chooser").props.syncAll());
+  assert.equal(find("chooser").props.pending.length, 6);
+  assert.ok(!find("chooser").props.pending.includes("instamart"));
+  act(() => renderer.unmount());
+});
+
 test("locality or PIN changes queue all stores; display-only edits do not", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const savePin = test.mock.fn(async () => true);
@@ -701,6 +724,128 @@ test("visible store failures discard the failing URL and disable reconciliation"
     JSON.stringify(warn.mock.calls.map((call) => call.arguments)),
     /private-marker/,
   );
+});
+
+test("Amazon guest sync only trusts the PIN confirmed on the same-origin picker", () => {
+  const page = require("../search.ts").setupPage("amazon-now", "address");
+  const unverified = test.mock.fn();
+  const injectJavaScript = test.mock.fn();
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page,
+      background: true,
+      locality: "Sample Area",
+      pin: "400001",
+      unverified,
+    },
+    { "./capture.bundle": require("../capture.bundle.ts") },
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  const root = "https://www.amazon.in/";
+  const login = { url: `${root}ap/signin`, isTopFrame: true };
+  act(() => {
+    assert.equal(
+      find("web").props.onShouldStartLoadWithRequest({
+        ...login,
+        isTopFrame: false,
+      }),
+      false,
+    );
+  });
+  assert.equal(find("web").props.source.uri, page.uri);
+  act(() => {
+    assert.equal(find("web").props.onShouldStartLoadWithRequest(login), false);
+  });
+  const web = find("web").props;
+  assert.equal(web.source.uri, root);
+  act(() => web.onLoad({ nativeEvent: { url: root } }));
+  assert.equal(injectJavaScript.mock.callCount(), 1);
+  const send = (url: string) =>
+    act(() =>
+      web.onMessage({
+        nativeEvent: { url, data: "thriftto-location:job:unknown" },
+      }),
+    );
+  send(page.uri);
+  assert.equal(unverified.mock.callCount(), 0);
+  send(root);
+  assert.equal(unverified.mock.calls[0]?.arguments[0], "address");
+  act(() => renderer.unmount());
+});
+
+test("Now redirects a guest to the exact public search only once", () => {
+  const { NOW_HOME, NOW_SEARCH } = require("../bridge.ts");
+  const report = test.mock.fn();
+  const job = {
+    kind: "search",
+    id: "a",
+    provider: "amazon-now",
+    url: NOW_HOME,
+    storefrontQuery: "milk & eggs",
+  };
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { jobs: [job], report },
+    {
+      "./ui": { design: { ios: true }, palette: {} },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
+    "HiddenPages",
+  );
+  const request = { url: "https://www.amazon.in/ap/signin", isTopFrame: true };
+  act(() => {
+    assert.equal(
+      find("web").props.onShouldStartLoadWithRequest(request),
+      false,
+    );
+  });
+  assert.equal(report.mock.calls[0]?.arguments[1].switched, true);
+  const guest = find("web").props;
+  assert.equal(
+    guest.source.uri,
+    `${NOW_SEARCH}&searchKeyword=milk%20%26%20eggs`,
+  );
+  assert.equal(
+    guest.onShouldStartLoadWithRequest({
+      url: guest.source.uri,
+      isTopFrame: true,
+    }),
+    true,
+  );
+  assert.equal(guest.onShouldStartLoadWithRequest(request), false);
+  assert.equal(report.mock.calls[1]?.arguments[1].reason, "login");
+  act(() => renderer.unmount());
+});
+
+test("Instamart refuses sync without starting a second listing request", () => {
+  const unverified = test.mock.fn();
+  const injectJavaScript = test.mock.fn();
+  const page = require("../search.ts").setupPage("instamart", "address");
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page,
+      background: true,
+      locality: "Sample Area",
+      pin: "400001",
+      unverified,
+    },
+    {},
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  const event = { nativeEvent: { url: page.uri, statusCode: 403 } };
+  act(() => {
+    find("web").props.onHttpError(event);
+    find("web").props.onLoad(event);
+  });
+  assert.equal(unverified.mock.calls[0]?.arguments[1].reason, "blocked");
+  assert.equal(injectJavaScript.mock.callCount(), 0);
+  act(() => renderer.unmount());
 });
 
 test("parallel lazy listings each have space to render offscreen product photos", () => {

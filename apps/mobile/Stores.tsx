@@ -28,6 +28,7 @@ import {
   canInspect,
   minutesAddressSwitch,
   minutesLocationGate,
+  NOW_SEARCH,
   openStoreControl,
   searchDestinations,
   signInRedirect,
@@ -254,6 +255,10 @@ export function StorePage({
 }) {
   const { width, height } = useWindowDimensions();
   const [uri, setUri] = useState(page.uri);
+  const addressUrl =
+    page.provider === "amazon-now" && uri === "https://www.amazon.in/"
+      ? uri
+      : page.uri;
   const storefront = useRef<WebView>(null);
   const opened = useRef(false);
   const [diagnostic, setDiagnostic] = useState<string>();
@@ -313,7 +318,7 @@ export function StorePage({
       provider: page.provider,
       locality,
       pin,
-      url: page.uri,
+      url: addressUrl,
       token: channel.current,
       ...(point && { hasPoint: true }),
       check,
@@ -321,7 +326,7 @@ export function StorePage({
     setSyncing(true);
     setNotice(`Checking ${locality} on ${name}…`);
     storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||location.href!==${JSON.stringify(page.uri)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
+      `(()=>{if(window!==top||location.href!==${JSON.stringify(addressUrl)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
   useEffect(() => {
@@ -401,7 +406,11 @@ export function StorePage({
   }
   const browser = (
     <>
-      <HiddenPages jobs={jobs} report={verification.current?.event} />
+      <HiddenPages
+        jobs={jobs}
+        report={verification.current?.event}
+        guestNow={addressUrl !== page.uri}
+      />
       <View style={s.grow}>
         {createElement(Web, {
           ...shared,
@@ -419,6 +428,8 @@ export function StorePage({
             }),
           onLoadStart: () => {
             setLoaded(false);
+            if (page.provider === "instamart" && channel.current)
+              opened.current = false;
             channel.current = "";
             setSyncing(false);
           },
@@ -426,7 +437,7 @@ export function StorePage({
             onMessage: ({
               nativeEvent,
             }: NativeEvent<{ data: string; url: string }>) => {
-              if (!channel.current || nativeEvent.url !== page.uri) return;
+              if (!channel.current || nativeEvent.url !== addressUrl) return;
               const prefix = `thriftto-location:${channel.current}:`;
               if (!nativeEvent.data.startsWith(prefix)) return;
               const state = nativeEvent.data.slice(prefix.length);
@@ -451,7 +462,10 @@ export function StorePage({
                 setNotice(connectionLabel(page.provider, closed));
                 return;
               }
-              if (state === "synced" || state === "unknown")
+              if (
+                state === "synced" ||
+                (state === "unknown" && addressUrl === page.uri)
+              )
                 finish(state === "unknown");
               else if (background)
                 fallback(state === "login" ? "login" : "address");
@@ -475,8 +489,30 @@ export function StorePage({
             setDiagnostic(undefined);
             setNotice("Couldn’t load the store. Close and retry.");
           },
+          onHttpError: ({ nativeEvent }) => {
+            if (
+              !settled.current &&
+              sync &&
+              page.provider === "instamart" &&
+              nativeEvent.url === page.uri &&
+              [403, 429].includes(nativeEvent.statusCode)
+            ) {
+              settled.current = true;
+              channel.current = "";
+              setSyncing(false);
+              setNotice(
+                "Instamart blocked this visit. Close the store and try again later.",
+              );
+              unverified("address", {
+                status: "attention",
+                reason: "blocked",
+                url: page.uri,
+              });
+            }
+          },
           onLoad: (event) => {
-            if (background && event.nativeEvent.url !== page.uri) {
+            if (settled.current) return;
+            if (background && event.nativeEvent.url !== addressUrl) {
               fallback(
                 signInRedirect(page.uri, event.nativeEvent.url)
                   ? "login"
@@ -487,13 +523,13 @@ export function StorePage({
             setLoaded(true);
             if (
               sync &&
-              event.nativeEvent.url === page.uri &&
+              event.nativeEvent.url === addressUrl &&
               !channel.current &&
               !verification.current
             ) {
               syncLocation(opened.current);
               opened.current = true;
-            } else if (sync && event.nativeEvent.url !== page.uri)
+            } else if (sync && event.nativeEvent.url !== addressUrl)
               setNotice(
                 `Finish location on ${name}, then return to the store home page.`,
               );
@@ -518,9 +554,20 @@ export function StorePage({
           style: s.web,
           allowsBackForwardNavigationGestures: true,
           onShouldStartLoadWithRequest: (request) => {
+            if (
+              sync &&
+              page.provider === "amazon-now" &&
+              request.isTopFrame !== false &&
+              addressUrl === page.uri &&
+              signInRedirect(page.uri, request.url)
+            ) {
+              opened.current = false;
+              setUri("https://www.amazon.in/");
+              return false;
+            }
             if (background) {
               if (request.isTopFrame === false) return false;
-              if (request.url === page.uri) return true;
+              if (request.url === addressUrl) return true;
               fallback(
                 signInRedirect(page.uri, request.url) ? "login" : "address",
               );
@@ -661,7 +708,23 @@ function jobIdentity(job: Job) {
 type Report = (id: string, event: JobEvent) => void;
 const searchScript = (provider: Provider) =>
   `window.__thrifttoSettle=${settleMs(provider)};${captureScript}`;
-function HiddenPage({ job, report }: { job: Job; report: Report }) {
+function HiddenPage({
+  job,
+  report,
+  guestNow,
+}: {
+  job: Job;
+  report: Report;
+  guestNow: boolean;
+}) {
+  const [guest, setGuest] = useState(guestNow);
+  const guestSearch =
+    guest &&
+    job.kind === "search" &&
+    job.provider === "amazon-now" &&
+    job.storefrontQuery
+      ? `${NOW_SEARCH}&searchKeyword=${encodeURIComponent(job.storefrontQuery)}`
+      : undefined;
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
   if (switching)
@@ -684,18 +747,36 @@ function HiddenPage({ job, report }: { job: Job; report: Report }) {
     });
   return (
     <JobPage
+      key={guestSearch}
+      guestSearch={guestSearch}
       job={job}
-      report={report}
+      report={(id, event) => {
+        if (
+          !guestSearch &&
+          event.type === "error" &&
+          event.reason === "login" &&
+          job.kind === "search" &&
+          job.provider === "amazon-now" &&
+          job.storefrontQuery
+        ) {
+          report(id, { type: "loading", url: job.url, switched: true });
+          setGuest(true);
+          return;
+        }
+        report(id, event);
+      }}
       switchAddress={returned ? undefined : setSwitching}
     />
   );
 }
 function JobPage({
   job,
+  guestSearch,
   report,
   switchAddress,
 }: {
   job: Job;
+  guestSearch: string | undefined;
   report: Report;
   switchAddress: ((url: string) => void) | undefined;
 }) {
@@ -790,7 +871,7 @@ function JobPage({
       injectedJavaScript: atDocumentEnd,
       sharedCookiesEnabled: false,
     }),
-    source: { uri: job.url },
+    source: { uri: guestSearch ?? job.url },
     containerStyle:
       job.kind === "search" &&
       (job.provider === "blinkit" || job.provider === "instamart")
@@ -914,9 +995,11 @@ function JobPage({
 export function HiddenPages({
   jobs,
   report,
+  guestNow = false,
 }: {
   jobs: readonly Job[];
   report: Report | undefined;
+  guestNow?: boolean;
 }) {
   const { width, height } = useWindowDimensions();
   return (
@@ -928,7 +1011,12 @@ export function HiddenPages({
     >
       {report &&
         jobs.map((job) => (
-          <HiddenPage key={jobIdentity(job)} job={job} report={report} />
+          <HiddenPage
+            key={jobIdentity(job)}
+            job={job}
+            report={report}
+            guestNow={guestNow}
+          />
         ))}
     </View>
   );
@@ -981,9 +1069,21 @@ export function ConnectStores({
       (provider) =>
         !after || PROVIDERS.indexOf(provider) > PROVIDERS.indexOf(after),
     ) ?? remaining[0];
+  const accessFor = (provider: Provider) =>
+    states[provider] ??
+    (area?.locality && provider === "amazon-now"
+      ? "address"
+      : initialConnection(provider));
   function setup(provider: Provider) {
-    const access = states[provider] ?? initialConnection(provider);
+    const access = accessFor(provider);
     const result = results[provider];
+    if (
+      provider === "instamart" &&
+      typeof result === "object" &&
+      result.status === "attention" &&
+      result.reason === "blocked"
+    )
+      return open(setupPage(provider, "address"));
     if (access === "retry" && typeof result === "object" && "url" in result)
       return open({ provider, uri: result.url, mode: "fix" });
     open(setupPage(provider, access));
@@ -1061,9 +1161,7 @@ export function ConnectStores({
           (attention || debug || states[provider] === "retry")
             ? result.diagnostic
             : undefined;
-        const access = on
-          ? "connected"
-          : (states[provider] ?? initialConnection(provider));
+        const access = on ? "connected" : accessFor(provider);
         const state = pending.includes(provider)
           ? "Syncing…"
           : typeof access === "object"
@@ -1173,15 +1271,24 @@ export function Results({
   const issues = providers.flatMap((provider) => {
     const result = results[provider];
     if (typeof result !== "object" || !("url" in result)) return [];
-    const address =
-      connectionState(result) === "address"
+    const blocked =
+      provider === "instamart" &&
+      result.status === "attention" &&
+      result.reason === "blocked";
+    const address = blocked
+      ? "Open Instamart to check your delivery location"
+      : connectionState(result) === "address"
         ? connectionLabel(provider, "address")
         : undefined;
     return [
       {
         provider,
         address,
-        url: address ? (ADDRESS_PAGES[provider] ?? result.url) : result.url,
+        url: blocked
+          ? STORES[provider].start
+          : address
+            ? (ADDRESS_PAGES[provider] ?? result.url)
+            : result.url,
         diagnostic: result.diagnostic,
         hint:
           result.status === "attention"

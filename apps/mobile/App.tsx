@@ -701,10 +701,15 @@ function Compare() {
   function syncStores(first?: Visible) {
     setStoreResults({});
     setFound([]);
+    const visibleInstamart = firstRun && !connected.includes("instamart");
     const providers = PROVIDERS.filter(
-      (provider) => provider !== first?.provider,
+      (provider) =>
+        provider !== first?.provider &&
+        !(visibleInstamart && provider === "instamart"),
     );
-    if (first) providers.unshift(first.provider);
+    if (first?.provider === "instamart" && visibleInstamart)
+      setPage(setupPage(first.provider, "address"));
+    else if (first) providers.unshift(first.provider);
     setQueue(providers);
   }
   function selectArea(next: Area) {
