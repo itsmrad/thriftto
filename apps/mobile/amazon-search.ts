@@ -32,7 +32,8 @@ export function needsNowLocation() {
 }
 
 export function nowSearch(query: string) {
-  let opened = false;
+  let openedAt: number | undefined;
+  let reopened = false;
   let typed = false;
   let submitted = false;
   const href = location.href;
@@ -56,14 +57,23 @@ export function nowSearch(query: string) {
       return false;
     if (
       field.readOnly ||
-      (!opened &&
+      (openedAt === undefined &&
         location.pathname === "/tez/browse/home" &&
         field.matches('[data-testid="search-input"]') &&
         !field.closest("form") &&
         !field.parentElement?.querySelector("button"))
     ) {
-      if (!opened) {
-        opened = true;
+      if (openedAt === undefined) {
+        openedAt = Date.now();
+        field.click();
+      } else if (
+        !reopened &&
+        !typed &&
+        location.pathname === "/tez/browse/home" &&
+        field.matches('[data-testid="search-input"]') &&
+        Date.now() - openedAt >= 2_000
+      ) {
+        reopened = true;
         field.click();
       }
       return false;
