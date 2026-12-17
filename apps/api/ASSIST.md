@@ -28,9 +28,25 @@ For auto-adjust, send `task: "savings"` with `single` (cheapest complete
 the model prompt. The server renders the assignments and calculates the
 difference against the single-store estimate, not the current cart.
 
+## Production deployment
+
+Set `EXPO_PUBLIC_PRICES_ENDPOINT` to the trusted HTTPS origin in the production
+EAS environment; without it API prices and AI are disabled. Terminate TLS at an
+authenticated gateway, proxy only the required routes to the loopback listener
+with its local Host, and keep browser origin validation intact. Do not expose
+ingest without separate authorization. Redact request bodies, query strings
+(including web PIN and search text) and install headers from logs.
+
+Mobile sends a random UUIDv4 in `X-Thriftto-Install` after consent, separate
+from the ephemeral status-probe ID. The server uses the ID only for in-memory
+rate limiting; older clients without it share the socket IP limit. Client IDs
+can be reset or forged: enforce a shared per-authenticated-user or attested-device
+quota at the gateway, plus an aggregate abuse limit. Do not rely on proxy IPs
+or treat the header as authentication. Share the persistent budget ledger below.
+
 ## Limits
 
-- 20 requests/IP/minute, 10 seconds per model call, no retries, at most
+- 20 requests/installation/minute per process, 10 seconds per model call, no retries, at most
   300 output tokens for lists and 96 otherwise. Requests are limited to a
   400-character query, two short product descriptions, or a bounded plan.
 - `THRIFTTO_AI_DAILY_REQUESTS`: 200 model calls by default, resets at UTC midnight.

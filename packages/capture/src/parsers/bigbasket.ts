@@ -1,4 +1,4 @@
-import { isProductId } from "../../../comparison/dist/product-id.js";
+import { isProductId, parseUrl } from "../../../comparison/dist/product-id.js";
 import {
   availabilityFromSchema,
   availabilityFromText,
@@ -241,7 +241,7 @@ export function readBigbasket(doc: Document, url: URL): PageRead {
   const pageId = productIdFromUrl("bigbasket", url.href);
   if (pageId && doc.body) {
     const related = [...doc.body.querySelectorAll("a[href]")].some((anchor) => {
-      const href = URL.parse(anchor.getAttribute("href") ?? "", url);
+      const href = parseUrl(anchor.getAttribute("href") ?? "", url);
       const id = href && productIdFromUrl("bigbasket", href.href);
       return id && id !== pageId;
     });

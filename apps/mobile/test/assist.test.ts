@@ -234,7 +234,7 @@ test("local lists handle Hindi, Hinglish, packs, counts and line separators", ()
     "1.2 dozen eggs",
     "1 day for 2 people",
     "<html>",
-    "9876543210",
+    "9".repeat(10),
   ])
     assert.equal(parseLine(raw), undefined);
 });

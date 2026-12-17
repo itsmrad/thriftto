@@ -78,13 +78,34 @@ export function storePoint(area: Area, device: Geocoder) {
 
 export function storePositionScript(url: string, value: Coordinates) {
   const point = indiaPoint(value);
-  if (!point) return "";
-  const origin = new URL(url).origin;
-  return `(()=>{if(location.origin!==${JSON.stringify(origin)})return;
+  if (
+    !point ||
+    !["https://www.bigbasket.com/", "https://www.jiomart.com/"].includes(url)
+  )
+    return "";
+  return `(()=>{const page=${JSON.stringify(url)};
+    if(window!==top||location.href!==page)return;
     const point=${JSON.stringify(point)};
+    const previous=Object.getOwnPropertyDescriptor(navigator,"geolocation");
+    let active=true;
     let id=0;const watches=new Map();
-    function read(success){return setTimeout(()=>success({coords:{...point,accuracy:250,altitude:null,altitudeAccuracy:null,heading:null,speed:null},timestamp:Date.now()}),0)}
+    function stop(){
+      if(!active)return;
+      active=false;
+      for(const timer of watches.values())clearTimeout(timer);
+      watches.clear();
+      if(navigator.geolocation===geo){
+        if(previous)Object.defineProperty(navigator,"geolocation",previous);
+        else delete navigator.geolocation;
+      }
+    }
+    function read(success){return setTimeout(()=>{
+      if(!active||location.href!==page)return stop();
+      success({coords:{...point,accuracy:250,altitude:null,altitudeAccuracy:null,heading:null,speed:null},timestamp:Date.now()});
+    },0)}
     const geo={getCurrentPosition(success){read(success)},watchPosition(success){const key=++id;watches.set(key,read(success));return key},clearWatch(key){clearTimeout(watches.get(key));watches.delete(key)}};
     Object.defineProperty(navigator,"geolocation",{value:geo,configurable:true});
+    for(const event of ["pagehide","popstate","hashchange","thriftto-location-finished"])
+      window.addEventListener(event,stop,{once:true});
   })();true;`;
 }

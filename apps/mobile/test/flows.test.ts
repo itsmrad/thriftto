@@ -95,6 +95,7 @@ function renderScreen(
       CartSheet: "Cart",
     },
     "./cart": cart,
+    "./location": require("../location.ts"),
     "./bridge": require("../bridge.ts"),
     "expo-crypto": { randomUUID: () => "job" },
     "react-native-webview": { WebView: "web" },
@@ -170,14 +171,20 @@ function renderScreen(
         : (deps[id] ?? {}),
   });
   const Component =
-    module.exports[
-      component ??
-        (name === "App"
-          ? "default"
-          : name === "Stores"
-            ? "StorePage"
-            : "CartSheet")
-    ];
+    component === "useCart"
+      ? () => {
+          const useCart = module.exports
+            .useCart as unknown as typeof import("../Cart.tsx").useCart;
+          return createElement("cart-state", useCart());
+        }
+      : module.exports[
+          component ??
+            (name === "App"
+              ? "default"
+              : name === "Stores"
+                ? "StorePage"
+                : "CartSheet")
+        ];
   assert.ok(Component);
   let renderer!: ReactTestRenderer;
   act(() => {
@@ -193,6 +200,52 @@ function renderScreen(
     });
   return { renderer, find, press };
 }
+
+test("location migrates to device-only storage before plaintext removal and can be forgotten", async () => {
+  const saved = { pin: "400001", locality: "Sample Area", unit: "Display" };
+  let legacy: string | null = JSON.stringify(saved);
+  let secure: string | null = null;
+  const { renderer, find } = renderScreen(
+    "Cart",
+    {},
+    {
+      "@react-native-async-storage/async-storage": {
+        getItem: async (key: string) => (key === cart.PIN_KEY ? legacy : null),
+        removeItem: async () => {
+          assert.ok(secure);
+          legacy = null;
+        },
+      },
+      "expo-secure-store": {
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 7,
+        getItemAsync: async () => secure,
+        setItemAsync: async (
+          key: string,
+          value: string,
+          options: { keychainAccessible: number },
+        ) => {
+          assert.equal(key, cart.PIN_KEY);
+          assert.equal(options.keychainAccessible, 7);
+          secure = value;
+        },
+        deleteItemAsync: async () => {
+          secure = null;
+        },
+      },
+    },
+    "useCart",
+  );
+  await act(async () => {});
+  assert.equal(legacy, null);
+  assert.equal(secure, JSON.stringify(saved));
+  assert.deepEqual(find("cart-state").props.savedArea, saved);
+  await act(async () => {
+    assert.ok(await find("cart-state").props.savePin(undefined));
+  });
+  assert.equal(secure, null);
+  assert.equal(find("cart-state").props.savedArea, undefined);
+  act(() => renderer.unmount());
+});
 
 test("default location saves area, display fields and PIN before store sync", () => {
   const select = test.mock.fn();
@@ -280,8 +333,8 @@ test("a verified visible location starts one PIN-bound price check and never sen
   act(() => renderer.unmount());
 });
 
-test("background location jobs accept unshown PINs only after a priced search", () => {
-  for (const priced of [false, true]) {
+test("an unshown PIN requires explicit verification before a priced search", () => {
+  for (const background of [false, true]) {
     let search!: Parameters<typeof startSearch>[0];
     const done = test.mock.fn();
     const unverified = test.mock.fn();
@@ -290,10 +343,10 @@ test("background location jobs accept unshown PINs only after a priced search", 
       uri: "https://blinkit.com/",
       mode: "address",
     };
-    const { renderer, find } = renderScreen(
+    const { renderer, find, press } = renderScreen(
       "Stores",
       {
-        background: true,
+        background,
         page,
         done,
         unverified,
@@ -316,7 +369,7 @@ test("background location jobs accept unshown PINs only after a priced search", 
     );
     assert.equal(
       renderer.root.findAll((node) => String(node.type) === "Modal").length,
-      0,
+      background ? 0 : 1,
     );
     const web = find("web");
     act(() => web.props.onLoad({ nativeEvent: { url: page.uri } }));
@@ -326,10 +379,15 @@ test("background location jobs accept unshown PINs only after a priced search", 
       }),
     );
     assert.equal(done.mock.callCount(), 0);
-    act(() => search.done(priced ? [offer] : []));
-    assert.equal(done.mock.callCount(), priced ? 1 : 0);
-    if (priced) assert.equal(done.mock.calls[0]?.arguments[0], true);
-    else assert.equal(unverified.mock.callCount(), 1);
+    assert.equal(search, undefined);
+    if (background) {
+      assert.equal(unverified.mock.calls[0]?.arguments[0], "address");
+    } else {
+      press(`I verified Sample Area, PIN ${offer.pin} on Blinkit`);
+      act(() => search.done([offer]));
+      assert.equal(done.mock.callCount(), 1);
+      assert.equal(done.mock.calls[0]?.arguments[0], true);
+    }
     act(() => renderer.unmount());
   }
 });
@@ -363,7 +421,7 @@ test("guest onboarding walks through unconnected stores and offers login only wh
   act(() => renderer.unmount());
 });
 
-test("only a new PIN clears connections and queues all seven background stores in order", () => {
+test("locality or PIN changes queue all stores; display-only edits do not", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const savePin = test.mock.fn(async () => true);
   const reset = test.mock.fn();
@@ -397,7 +455,7 @@ test("only a new PIN clears connections and queues all seven background stores i
         .findByProps({ accessibilityLabel })
         .props.onChangeText(value),
     );
-  fill("Area or locality", "Another Area");
+  fill("Label (optional, e.g. Home)", "Home");
   press("Sync to stores");
   assert.equal(savePin.mock.callCount(), 1);
   assert.equal(reset.mock.callCount(), 0);
@@ -405,10 +463,16 @@ test("only a new PIN clears connections and queues all seven background stores i
     renderer.root.findAll((node) => String(node.type) === "page");
   assert.equal(jobs().length, 0);
   press("Delivery PIN 400001. Change PIN");
+  fill("Area or locality", "Another Area");
+  press("Sync to stores");
+  assert.equal(reset.mock.callCount(), 1);
+  assert.equal(jobs().length, 2);
+  assert.equal(jobs()[0]?.props.locality, "Another Area");
+  press("Delivery PIN 400001. Change PIN");
   fill("Six-digit Indian PIN", "560001");
   press("Sync to stores");
-  assert.equal(savePin.mock.callCount(), 2);
-  assert.equal(reset.mock.callCount(), 1);
+  assert.equal(savePin.mock.callCount(), 3);
+  assert.equal(reset.mock.callCount(), 2);
   assert.equal(jobs().length, 2);
   assert.equal(jobs()[0]?.props.page.provider, "blinkit");
   assert.equal(jobs()[0]?.props.pin, "560001");
@@ -1111,6 +1175,7 @@ test("test links are inert in release; development runs one search, selection an
         useConnected: () => ({
           connected: stores,
           states: {},
+          reset: () => {},
           record: () => {},
         }),
         connectionLabel: () => "Connected",
@@ -1128,7 +1193,7 @@ test("test links are inert in release; development runs one search, selection an
   );
   await act(async () => {});
   assert.equal(searches.length, 0);
-  assert.deepEqual(logs.splice(0), ["[thriftto-e2e] session: job"]);
+  assert.deepEqual(logs, []);
   for (const token of ["", "&token=wrong", "&token=job&token=job"]) {
     await act(async () =>
       emit({ url: `thriftto://dev/e2e?action=reset${token}` }),

@@ -67,21 +67,21 @@ export function createAssistant(
     injected ?? (apiKey ? createAnthropic({ apiKey })(id) : undefined);
   const ledger = model && budget(env, id);
   const cache = new Map<string, boolean>();
-  const ips = new Map<string, number>();
+  const requests = new Map<string, number>();
   let minute = 0;
   return {
     close: () => ledger?.close(),
-    async run(raw: unknown, ip: string) {
+    async run(raw: unknown, quotaKey: string) {
       if (!model) return unavailable;
       const now = Math.floor(Date.now() / 60_000);
       if (minute !== now) {
-        ips.clear();
+        requests.clear();
         minute = now;
       }
-      const count = (ips.get(ip) ?? 0) + 1;
-      if (count > 20)
+      const count = (requests.get(quotaKey) ?? 0) + 1;
+      if (count > 20 || (count === 1 && requests.size >= 10_000))
         return { status: 429, body: { error: "too many requests" } };
-      ips.set(ip, count);
+      requests.set(quotaKey, count);
       const input = request.safeParse(raw).data;
       if (!input)
         return { status: 400, body: { error: "invalid assistant request" } };

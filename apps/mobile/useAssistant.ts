@@ -1,5 +1,7 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { explanation, match, status } from "@thriftto/comparison/assist";
 import { fetch } from "expo/fetch";
+import { randomUUID } from "expo-crypto";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState } from "react-native";
 import {
@@ -13,6 +15,21 @@ import type { Provider, ReviewItem } from "./capture";
 import { type autoAdjust, productsByName } from "./shopping";
 
 export type { Ask } from "./assist";
+
+async function installId() {
+  const key = "thriftto.assistId";
+  const saved = await AsyncStorage.getItem(key).catch(() => null);
+  if (
+    saved &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(
+      saved,
+    )
+  )
+    return saved;
+  const id = randomUUID();
+  await AsyncStorage.setItem(key, id).catch(() => {});
+  return id;
+}
 
 function confirm(title: string, note: string, action: string) {
   return new Promise<boolean>((resolve) =>
@@ -30,20 +47,28 @@ function confirm(title: string, note: string, action: string) {
 
 export function useAssistant() {
   const [enabled, setEnabled] = useState(false);
-  const ask = useMemo(
-    () =>
-      withConsent(
-        (input, signal) =>
-          assist(input, signal, () => setEnabled(false), fetch),
-        () =>
-          confirm(
-            "Use AI for this session?",
-            "When you tap Ask thriftto, thriftto sends the selected line or product descriptions to Anthropic. For plan explanations, thriftto uses product names locally on the server and sends only stores, counts and amounts to Anthropic. Don’t include personal details.",
-            "Allow",
-          ),
-      ),
-    [],
-  );
+  const ask = useMemo(() => {
+    let id: Promise<string> | undefined;
+    const probe = randomUUID();
+    return withConsent(
+      async (input, signal) => {
+        if (input.task !== "status") id ??= installId();
+        return assist(
+          input,
+          signal,
+          () => setEnabled(false),
+          fetch,
+          input.task === "status" ? probe : await id,
+        );
+      },
+      () =>
+        confirm(
+          "Use AI for this session?",
+          "When you tap Ask thriftto, thriftto sends the selected line or product descriptions to Anthropic. Plan explanations send only stores, counts and amounts to Anthropic; names stay on our server. Our API uses a random installation ID for rate limits. Don’t include personal details.",
+          "Allow",
+        ),
+    );
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     let checked = 0;

@@ -1,11 +1,35 @@
 export const indianPin = /^[1-9][0-9]{5}$/;
 export type Area = {
   pin: string;
+  scope?: string;
   point?: Coordinates;
   locality?: string;
   label?: string;
   unit?: string;
 };
+
+export function sameDeliveryArea(previous: Area | undefined, next: Area) {
+  const locality = (area: Area) =>
+    area.locality?.trim().toLowerCase().replace(/\s+/g, " ");
+  if (
+    !previous ||
+    previous.pin !== next.pin ||
+    locality(previous) !== locality(next)
+  )
+    return false;
+  const a = previous.point;
+  const b = next.point;
+  if (!a || !b) return a === b;
+  const midLatitude = ((a.latitude + b.latitude) * Math.PI) / 360;
+  return (
+    Math.hypot(
+      a.latitude - b.latitude,
+      (a.longitude - b.longitude) * Math.cos(midLatitude),
+    ) *
+      111_195 <=
+    200
+  );
+}
 
 export function restoreArea(raw: string | null): Area | undefined {
   if (!raw) return;
@@ -14,6 +38,8 @@ export function restoreArea(raw: string | null): Area | undefined {
     const area = JSON.parse(raw);
     if (typeof area?.pin !== "string" || !indianPin.test(area.pin)) return;
     const result: Area = { pin: area.pin };
+    if (typeof area.scope === "string" && /^[a-f0-9-]{36}$/i.test(area.scope))
+      result.scope = area.scope;
     const point = indiaPoint(area.point);
     if (point) result.point = point;
     for (const key of ["locality", "label", "unit"] as const) {

@@ -102,7 +102,8 @@ function Home() {
             <strong>See recorded prices here</strong>
             <p>
               This website shows prices already recorded for your PIN. It can’t
-              open store pages itself.
+              open store pages itself. Your PIN and search appear in the URL and
+              may be saved in browser history.
             </p>
           </li>
         </ol>

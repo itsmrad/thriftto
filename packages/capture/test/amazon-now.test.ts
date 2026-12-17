@@ -112,8 +112,8 @@ test("embedded Amazon prices must match a visible rupee amount and ignore contac
     listPrice: { amount: 50 },
     inStock: true,
     storeId: "dark-9",
-    phone: "9000000000",
-    address: "12 Fake Street",
+    phone: "9".repeat(10),
+    address: "private-address",
     service: "amazon now",
   })}</script><p>₹42.5</p><p>MRP ₹50</p><p>PIN 560001</p>`;
   const row = readAmazonNow(page(html).document, productUrl).candidates[0];
@@ -122,7 +122,7 @@ test("embedded Amazon prices must match a visible rupee amount and ignore contac
   assert.equal(row?.storeId, "dark-9");
   assert.equal(row?.confidence, "embedded");
   assert.equal(row?.quickService, true);
-  assert.doesNotMatch(JSON.stringify(row), /9000000000|Fake Street|560001/);
+  assert.doesNotMatch(JSON.stringify(row), /9{10}|private-address|560001/);
 
   const hidden = `<script type="application/json">${JSON.stringify({
     asin,

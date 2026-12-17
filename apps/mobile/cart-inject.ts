@@ -4,6 +4,7 @@ import {
   instamartSearchCard,
   packText,
   parseInr,
+  parseUrl,
   productIdFromUrl,
 } from "@thriftto/capture";
 import { safeNodes } from "./cart-diagnostic";
@@ -320,7 +321,7 @@ function listingTarget(id: string, readback: boolean) {
   const links = [
     ...document.querySelectorAll<HTMLAnchorElement>("a[href]"),
   ].filter((link) => {
-    const href = URL.parse(link.getAttribute("href") ?? "", url);
+    const href = parseUrl(link.getAttribute("href") ?? "", url);
     return (
       href?.origin === url.origin &&
       productIdFromUrl(provider, href.href) === id

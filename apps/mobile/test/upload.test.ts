@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { assist, assistantEndpoint } from "../assist.ts";
 import { ingestEndpoint, sendObservations } from "../capture.ts";
@@ -131,6 +132,23 @@ test("production pilot requests require the exact configured origin and refuse r
     [upload, "error"],
     [`${origin}/v2/assist`, "error"],
   ]);
+  const id = randomUUID();
+  let request: RequestInit | undefined;
+  await assist(
+    { task: "basket", query: "milk" },
+    new AbortController().signal,
+    () => {},
+    async (_url, init) => {
+      request = init;
+      return Response.json({});
+    },
+    id,
+  );
+  assert.equal(new Headers(request?.headers).get("X-Thriftto-Install"), id);
+  assert.deepEqual(JSON.parse(String(request?.body)), {
+    task: "basket",
+    query: "milk",
+  });
 });
 
 test("upload reports accepted count and exact one-based unsent lines", async () => {
