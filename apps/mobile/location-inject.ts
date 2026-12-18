@@ -1,6 +1,7 @@
 import type { Provider } from "./capture";
 import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
+import { observeSession } from "./session";
 
 type Target = {
   provider: Provider;
@@ -241,6 +242,8 @@ function sync() {
     if (target.hasPoint)
       window.dispatchEvent?.(new Event("thriftto-location-finished"));
     if (__DEV__) trace(state);
+    const session = observeSession(document, target.provider);
+    if (session) post(`session:${session}`);
     post(state);
   }
   function step() {

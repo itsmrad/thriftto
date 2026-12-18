@@ -67,6 +67,7 @@ import {
   startSearch,
   storeTimeout,
 } from "./search";
+import type { Session } from "./session";
 import { storePoint, storePositionScript } from "./store-point";
 import { radius, space, type } from "./tokens";
 
@@ -132,6 +133,16 @@ const shared = {
 };
 
 export function useConnected(ready: boolean, area: Area | undefined) {
+  const [sessions, setSessions] = useState<
+    Partial<Record<Provider, Session | "price-gate">>
+  >({});
+  function observe(
+    provider: Provider,
+    session: Session | "price-gate" | undefined,
+  ) {
+    if (session)
+      setSessions((previous) => ({ ...previous, [provider]: session }));
+  }
   const [states, setStates] = useState<Connections>();
   const [firstRun, setFirstRun] = useState(false);
   const scope = area?.scope;
@@ -194,9 +205,12 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   }
   return {
     connected,
+    sessions,
+    observe,
     firstRun,
     unshown,
     reset: () => {
+      setSessions({});
       setUnshown([]);
       setStates({});
     },
@@ -209,8 +223,10 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       ]);
       record(provider, "connected");
     },
-    disconnect: (provider: Provider) =>
-      record(provider, initialConnection(provider)),
+    disconnect: (provider: Provider) => {
+      setSessions(({ [provider]: _, ...rest }) => rest);
+      record(provider, initialConnection(provider));
+    },
   };
 }
 
@@ -243,6 +259,7 @@ export function connectionLabel(provider: Provider, state: Connection) {
 }
 
 export function StorePage({
+  observe,
   displayArea,
   background = false,
   synced,
@@ -256,6 +273,7 @@ export function StorePage({
   reduced,
 }: {
   displayArea?: Area | undefined;
+  observe?: ReturnType<typeof useConnected>["observe"];
   background?: boolean;
   synced?: () => void;
   pin?: string | undefined;
@@ -394,6 +412,7 @@ export function StorePage({
       mount: setJobs,
       update: (provider, outcome) => {
         const state = connectionState(outcome);
+        observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (state !== "connected") {
           if (background) settled.current = true;
           unverified(state, outcome);
@@ -497,6 +516,13 @@ export function StorePage({
               const prefix = `thriftto-location:${channel.current}:`;
               if (!nativeEvent.data.startsWith(prefix)) return;
               const state = nativeEvent.data.slice(prefix.length);
+              if (state === "session:guest" || state === "session:signed-in") {
+                observe?.(
+                  page.provider,
+                  state === "session:guest" ? "guest" : "signed-in",
+                );
+                return;
+              }
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
                   logLocationTrace(
@@ -509,6 +535,12 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
+              if (
+                state === "login" &&
+                page.provider === "flipkart-minutes" &&
+                minutesLocationGate(nativeEvent.url)
+              )
+                observe?.(page.provider, "guest");
               const closed =
                 page.provider === "flipkart-minutes" &&
                 closedMinutes(state, new Date());
@@ -1198,6 +1230,7 @@ export function HiddenPages({
 }
 
 export function ConnectStores({
+  sessions = {},
   syncAll,
   pending = [],
   unshown = [],
@@ -1216,6 +1249,7 @@ export function ConnectStores({
   reduced,
 }: {
   syncAll: () => void;
+  sessions: ReturnType<typeof useConnected>["sessions"];
   pending?: readonly Provider[];
   unshown?: readonly Provider[];
   synced?: readonly Provider[];
@@ -1339,6 +1373,15 @@ export function ConnectStores({
             ? result.diagnostic
             : undefined;
         const access = on ? "connected" : accessFor(provider);
+        const session = sessions[provider];
+        const account =
+          session === "signed-in"
+            ? "Signed in"
+            : session === "guest"
+              ? "Guest"
+              : session === "price-gate" && !on
+                ? "Sign in required for prices"
+                : "Sign-in status unknown";
         const state = pending.includes(provider)
           ? "Syncing…"
           : typeof access === "object"
@@ -1354,13 +1397,14 @@ export function ConnectStores({
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${on && unshown.includes(provider) ? ". Location unconfirmed" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? ". Location unconfirmed" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
               onPress={() => setup(provider)}
               style={s.rowMain}
             >
               <StoreMark provider={provider} />
               <View style={s.grow}>
                 <Text style={s.name}>{name}</Text>
+                <Text style={s.note}>{account}</Text>
                 <Text
                   style={[
                     s.badge,
@@ -1377,11 +1421,14 @@ export function ConnectStores({
                       {on && unshown.includes(provider)
                         ? "Location unconfirmed"
                         : on ||
-                            (synced.includes(provider) && access === "retry")
+                            (synced.includes(provider) &&
+                              (access === "retry" || session === "price-gate"))
                           ? `Location synced · ${area.locality}`
-                          : access === "login"
-                            ? "Sign in to set location"
-                            : `Finish location on ${name}`}
+                          : session === "price-gate"
+                            ? "Location unconfirmed"
+                            : access === "login"
+                              ? "Sign in to set location"
+                              : `Finish location on ${name}`}
                     </Text>
                   )}
                 {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}

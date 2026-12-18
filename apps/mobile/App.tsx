@@ -480,6 +480,8 @@ function Compare() {
   const {
     connected,
     states = {},
+    sessions,
+    observe,
     record,
     connect,
     disconnect,
@@ -602,6 +604,10 @@ function Compare() {
       connected: providers,
       mount: setJobs,
       update: (provider, outcome) => {
+        observe?.(
+          provider,
+          connectionState(outcome) === "login" ? "price-gate" : outcome.session,
+        );
         const refused =
           provider === "instamart" &&
           outcome.status === "attention" &&
@@ -718,8 +724,14 @@ function Compare() {
     resetArea();
     if (next.locality || area?.locality) setStoresOpen(true);
   }
+  function markSynced(provider: Provider) {
+    setSynced((previous) =>
+      previous.includes(provider) ? previous : [...previous, provider],
+    );
+  }
   function syncStores(first?: Visible) {
     cancel();
+    setSynced([]);
     setStoreResults({});
     setFound([]);
     const visibleInstamart = firstRun && !connected.includes("instamart");
@@ -1287,6 +1299,10 @@ function Compare() {
           };
           return (
             <StorePage
+              observe={observe}
+              synced={() => {
+                if (syncRun.current === runId) markSynced(provider);
+              }}
               key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}`}
               background
               displayArea={area}
@@ -1319,6 +1335,7 @@ function Compare() {
         })}
       {storesOpen && !page && !picker && !switchTo && !cartOpen && (
         <ConnectStores
+          sessions={sessions}
           pending={queue}
           syncAll={() => syncStores()}
           unshown={unshown}
@@ -1385,14 +1402,9 @@ function Compare() {
       )}
       {page && (
         <StorePage
+          observe={observe}
           displayArea={area}
-          synced={() =>
-            setSynced((previous) =>
-              previous.includes(page.provider)
-                ? previous
-                : [...previous, page.provider],
-            )
-          }
+          synced={() => markSynced(page.provider)}
           pin={area?.pin}
           locality={area?.locality}
           reconcile={
@@ -1432,7 +1444,7 @@ function Compare() {
           page={page}
           done={finishPage}
           unverified={(state, outcome) => {
-            if (state === "address" || state === "login")
+            if (state === "address")
               setSynced((previous) =>
                 previous.filter((store) => store !== page.provider),
               );
