@@ -604,16 +604,15 @@ function Compare() {
       connected: providers,
       mount: setJobs,
       update: (provider, outcome) => {
-        observe?.(
-          provider,
-          connectionState(outcome) === "login" ? "price-gate" : outcome.session,
-        );
-        const refused =
-          provider === "instamart" &&
-          outcome.status === "attention" &&
-          outcome.reason === "blocked";
-        if (verify || (outcome.status !== "no_results" && !refused))
-          record(provider, connectionState(outcome));
+        const state = connectionState(outcome);
+        observe?.(provider, state === "login" ? "price-gate" : outcome.session);
+        const inconclusive =
+          outcome.status === "no_results" ||
+          outcome.status === "timed_out" ||
+          (outcome.status === "attention" &&
+            (outcome.reason === "error" ||
+              (provider === "instamart" && outcome.reason === "blocked")));
+        if (verify || !inconclusive) record(provider, state);
         let result = outcome;
         if (outcome.status === "found") {
           const items = verify ? outcome.items : outcome.items.filter(score);

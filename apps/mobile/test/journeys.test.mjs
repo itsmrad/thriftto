@@ -441,8 +441,11 @@ test("location change invalidates results and session evidence before resync", a
   assert.ok(!ui.labels().some((l) => /lowest on|Signed in|Guest/.test(l)));
 });
 test("timeouts show retry", async (t) => {
-  const ui = await launch(t);
-  await ui.search();
+  const ui = await results(t);
+  await ui.press("Compare prices");
   await ui.tick(90000);
   assert.match(ui.text(), /Didn’t load in time/);
+  await ui.press("Connect your stores. 2 of 7 connected");
+  ui.label(/^Blinkit, Connected. Signed in/);
+  ui.label(/^Zepto, Connected. Guest/);
 });
