@@ -1,0 +1,9 @@
+appId: host.exp.Exponent
+---
+- extendedWaitUntil:
+    visible: "JioMart: 4 found"
+    timeout: 60000
+- extendedWaitUntil:
+    notVisible: "Searching your stores"
+    timeout: 30000
+- waitForAnimationToEnd

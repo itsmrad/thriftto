@@ -1,6 +1,7 @@
 appId: host.exp.Exponent
 ---
 - tapOn: "Search for Milk"
+- runFlow: settled.yaml
 - extendedWaitUntil:
     visible: "Sample Milk, .*"
     timeout: 60000
@@ -19,6 +20,7 @@ appId: host.exp.Exponent
     file: search.yaml
     env:
       QUERY: "fresh milk"
+- runFlow: settled.yaml
 - extendedWaitUntil:
     visible: "Add Sample Fresh Milk, .*"
     timeout: 60000
