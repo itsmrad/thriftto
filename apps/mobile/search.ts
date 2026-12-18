@@ -83,6 +83,7 @@ export const PRODUCTION_PARALLEL = 2;
 export const STORE_TIMEOUT_MS = 15_000;
 export const SETTLE_MS = 8_000;
 const SLOW_STORES: Partial<Record<Provider, number>> = {
+  zepto: 20_000,
   instamart: 20_000,
   "amazon-now": 20_000,
   jiomart: 20_000,
