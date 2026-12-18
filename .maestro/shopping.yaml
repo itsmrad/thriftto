@@ -13,7 +13,7 @@ appId: host.exp.Exponent
       - waitForAnimationToEnd:
           timeout: 10000
 - extendedWaitUntil:
-    visible: "Instamart, Connected.*"
+    visible: "Location synced on 7 of 7 connected stores"
     timeout: 30000
 - tapOn: "Close store list"
 - runFlow: cart.yaml

@@ -381,7 +381,10 @@ export function runJobs<T>(options: {
 
 export type Attention = "login" | "location" | "captcha" | "blocked" | "error";
 
-export type StoreResult = { diagnostic?: string } & (
+export type StoreResult = {
+  diagnostic?: string;
+  session?: import("./session.ts").Session;
+} & (
   | Closed
   | { status: "found"; items: ReviewItem[] }
   | { status: "no_results" }
@@ -458,6 +461,7 @@ export function settleSearch(
   const result = acceptCapture(event.data, job.provider, now);
   if ("error" in result) return undefined;
   const count = result.diagnostic?.cards ?? result.items.length;
+  const session = result.session ? { session: result.session } : {};
   const reason = result.diagnostic?.reason ?? "none";
   const synthetic = result.items.filter((item) => item.searchOnly).length;
   const diagnostic = describe(
@@ -476,6 +480,7 @@ export function settleSearch(
     return {
       status: "attention",
       reason: result.page,
+      ...session,
       url: job.url,
       diagnostic,
     };
@@ -483,7 +488,13 @@ export function settleSearch(
     !result.items.length &&
     (count || reason === "parserError" || reason === "searchIncomplete")
   )
-    return { status: "attention", reason: "error", url: job.url, diagnostic };
+    return {
+      status: "attention",
+      reason: "error",
+      url: job.url,
+      diagnostic,
+      ...session,
+    };
   const items = pin
     ? result.items.map((item) => ({ ...item, pin }))
     : result.items;
@@ -504,8 +515,9 @@ export function settleSearch(
         status: "found",
         items,
         diagnostic: diagnostic + counts,
+        ...session,
       }
-    : { status: "no_results", diagnostic };
+    : { status: "no_results", diagnostic, ...session };
 }
 
 export function startSearch(options: {

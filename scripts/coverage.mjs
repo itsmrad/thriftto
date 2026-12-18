@@ -15,7 +15,7 @@ try {
       "apps/mobile/test/{basket,recheck}.test.ts",
     ],
     [`${dir}/cart.js`, 50.91, "apps/mobile/test/cart.test.ts"],
-    [`${dir}/location.js`, 96.68, "apps/mobile/test/location-sync.test.ts"],
+    [`${dir}/location.js`, 96.98, "apps/mobile/test/location-sync.test.ts"],
   ]) {
     const result = spawnSync(
       process.execPath,

@@ -27,6 +27,18 @@ function run(provider: Provider, mode = "match") {
   const chip = document.querySelector("div");
   assert.ok(chip);
   const actions: string[] = [];
+  if (mode === "signed-in") {
+    chip.textContent = area.pin;
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<header><div>REDACTED</div><ul hidden><a href="/account/?ref=test">My Profile</a></ul></header>',
+    );
+    const profile = document.querySelector("header div");
+    assert.ok(profile);
+    Object.assign(profile, {
+      checkVisibility: () => true,
+    });
+  }
   if (mode === "jiomart-prompt") {
     document.body.insertAdjacentHTML(
       "beforeend",
@@ -312,6 +324,13 @@ function run(provider: Provider, mode = "match") {
   });
   return actions;
 }
+
+test("Minutes sync posts session state before completion without profile text", () => {
+  assert.deepEqual(run("flipkart-minutes", "signed-in"), [
+    "thriftto-location:test:session:signed-in",
+    "thriftto-location:test:synced",
+  ]);
+});
 
 test("Minutes hours take precedence over a location picker", () => {
   assert.deepEqual(run("flipkart-minutes", "closed"), [

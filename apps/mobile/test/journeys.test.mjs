@@ -1,0 +1,451 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { buildSync } from "esbuild";
+import { createElement as h } from "react";
+import { act, create } from "react-test-renderer";
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const require = createRequire(import.meta.url);
+const code = buildSync({
+  entryPoints: ["App.tsx"],
+  resolveExtensions: [".ts", ".tsx", ".js"],
+  loader: { ".png": "empty" },
+  bundle: true,
+  write: false,
+  packages: "external",
+  platform: "node",
+  format: "cjs",
+  jsx: "automatic",
+  define: {
+    __DEV__: "false",
+    "process.env.EXPO_PUBLIC_PRICES_ENDPOINT": '"https://example.invalid"',
+  },
+}).outputFiles[0].text;
+const noop = () => {};
+const subscribe = () => ({ remove: noop });
+const native = {
+  Platform: { OS: "ios" },
+  Easing: { out: noop },
+  Appearance: { getColorScheme: () => "light" },
+  AccessibilityInfo: {
+    announceForAccessibility: noop,
+    isReduceMotionEnabled: async () => true,
+    addEventListener: subscribe,
+  },
+  AppState: { addEventListener: subscribe },
+  Keyboard: { dismiss: noop },
+  StyleSheet: { create: (x) => x, hairlineWidth: 1 },
+  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+  Animated: {
+    Value: class {
+      setValue() {}
+      interpolate() {
+        return 0;
+      }
+    },
+    View: "View",
+  },
+  FlatList: ({
+    ListHeaderComponent,
+    ListFooterComponent,
+    data,
+    renderItem,
+    keyExtractor,
+  }) =>
+    h(
+      "List",
+      null,
+      ListHeaderComponent,
+      ...data.map((item, index) =>
+        h(
+          "Row",
+          { key: keyExtractor(item, index) },
+          renderItem({ item, index }),
+        ),
+      ),
+      ListFooterComponent,
+    ),
+};
+for (const name of [
+  "Pressable",
+  "TextInput",
+  "ScrollView",
+  "Modal",
+  "KeyboardAvoidingView",
+  "StatusBar",
+  "View",
+  "Text",
+  "Image",
+  "ActivityIndicator",
+  "Switch",
+])
+  native[name] = name;
+
+async function launch(t, first = false) {
+  t.mock.timers.enable({
+    apis: ["setTimeout", "setInterval", "Date"],
+    now: Date.parse("2026-01-01T09:00:00Z"),
+  });
+  const saved = new Map();
+  const scope = randomUUID();
+  if (!first) {
+    saved.set(
+      "thriftto.confirmedPin",
+      JSON.stringify({ pin: "560001", locality: "Test City", scope }),
+    );
+    saved.set(
+      "thriftto.storeAccess",
+      JSON.stringify({ scope, blinkit: "connected", zepto: "connected" }),
+    );
+  }
+  const storage = {
+    getItem: async (k) => saved.get(k) ?? null,
+    setItem: async (k, v) => {
+      saved.set(k, v);
+    },
+    removeItem: async (k) => saved.delete(k),
+    multiGet: async (keys) => keys.map((k) => [k, saved.get(k) ?? null]),
+  };
+  const alerts = [],
+    requests = [];
+  const deps = {
+    "react-native": {
+      ...native,
+      Alert: {
+        alert: (title, note, buttons) => alerts.push({ title, note, buttons }),
+      },
+    },
+    "react-native-safe-area-context": {
+      SafeAreaProvider: "Provider",
+      SafeAreaView: "Safe",
+    },
+    "react-native-webview": { WebView: "Web" },
+    "react-native-svg": Object.assign(() => null, {
+      Path: "Path",
+      Defs: "Defs",
+      RadialGradient: "RadialGradient",
+      Rect: "Rect",
+      Stop: "Stop",
+    }),
+    "@react-native-async-storage/async-storage": storage,
+    "expo-secure-store": {
+      getItemAsync: storage.getItem,
+      setItemAsync: storage.setItem,
+    },
+    "expo-crypto": { randomUUID },
+    "expo-glass-effect": {
+      isGlassEffectAPIAvailable: () => false,
+      isLiquidGlassAvailable: () => false,
+    },
+    "expo-haptics": {
+      selectionAsync: async () => {},
+      notificationAsync: async () => {},
+      NotificationFeedbackType: { Success: "success" },
+    },
+    "expo-location": {},
+    "expo-system-ui": {},
+    "expo/fetch": {
+      fetch: async (url, options) => {
+        if (String(url).endsWith("/assist")) {
+          const body = JSON.parse(options.body);
+          if (body.task === "status") return Response.json({ available: true });
+          requests.push(body);
+          return Response.json(
+            { error: "assistant budget reached" },
+            { status: 503 },
+          );
+        }
+        if (String(url).includes("reverse"))
+          return Response.json({
+            lat: 12,
+            lon: 77,
+            address: {
+              country_code: "in",
+              city: "Test City",
+              postcode: "560002",
+            },
+          });
+        return new Response(null, { status: 404 });
+      },
+    },
+  };
+  const module = { exports: {} };
+  new Function("module", "require", code)(
+    module,
+    (id) => deps[id] ?? require(id),
+  );
+  let app;
+  const scripts = new Map();
+  await act(async () => {
+    app = create(h(module.exports.default), {
+      createNodeMock: ({ type, props }) =>
+        type === "Web"
+          ? { injectJavaScript: (s) => scripts.set(props.source.uri, s) }
+          : { scrollToOffset: noop, focus: noop },
+    });
+  });
+  t.after(async () => act(async () => app.unmount()));
+  const hosts = () => app.root.findAll((n) => typeof n.type === "string");
+  const labels = () =>
+    hosts()
+      .map((n) => n.props.accessibilityLabel)
+      .filter(Boolean);
+  const label = (pattern) => {
+    const node = hosts().find((n) =>
+      typeof pattern === "string"
+        ? n.props.accessibilityLabel === pattern
+        : pattern.test(n.props.accessibilityLabel ?? ""),
+    );
+    assert.ok(node, `${pattern} missing: ${labels().join(" | ")}`);
+    return node.props;
+  };
+  const press = async (pattern) => {
+    const btn = label(pattern);
+    assert.ok(!btn.disabled, String(pattern));
+    await act(async () => {
+      btn.onPress();
+    });
+  };
+  const change = async (name, value) =>
+    act(async () => label(name).onChangeText(value));
+  const tick = async (ms) => act(async () => t.mock.timers.tick(ms));
+  const webs = () =>
+    hosts()
+      .filter((n) => n.type === "Web")
+      .map((n) => n.props);
+  async function load(web) {
+    const url = web.source.uri;
+    const event = { nativeEvent: { url } };
+    await act(async () => {
+      web.onLoadStart?.(event);
+      web.onLoad?.(event);
+    });
+    return scripts.get(url) ?? web.injectedJavaScript;
+  }
+  const send = async (web, data) =>
+    act(async () =>
+      web.onMessage({
+        nativeEvent: { url: web.source.uri ?? web.source.baseUrl, data },
+      }),
+    );
+  async function capture(store, candidates = [], page = "ok", session) {
+    const web = webs().find(
+      (w) => w.source.uri.includes(store) && w.source.uri.includes("?"),
+    );
+    assert.ok(
+      web,
+      webs()
+        .map((w) => w.source.uri)
+        .join(","),
+    );
+    const script = await load(web);
+    const context = JSON.parse(
+      /const context=(.*?);/.exec(script)?.[1] ?? "null",
+    );
+    assert.ok(context, "missing capture channel");
+    await send(
+      web,
+      JSON.stringify({
+        ...context,
+        data: JSON.stringify({
+          type: "thriftto-capture",
+          page,
+          candidates,
+          session,
+        }),
+      }),
+    );
+  }
+  async function search() {
+    await change("Search groceries", "milk");
+    await press("Compare prices");
+  }
+  return {
+    alerts,
+    requests,
+    search,
+    labels,
+    label,
+    press,
+    change,
+    tick,
+    webs,
+    load,
+    send,
+    capture,
+    text: () =>
+      hosts()
+        .filter((n) => n.type === "Text")
+        .map((n) => [n.props.children].flat().join(""))
+        .join(" | "),
+  };
+}
+
+test("onboarding picks a map location and begins store sync", async (t) => {
+  const ui = await launch(t, true);
+  await ui.send(ui.webs()[0], JSON.stringify({ lat: 12, lng: 77 }));
+  await ui.tick(401);
+  await ui.press("Confirm location");
+  assert.match(ui.text(), /Syncing locations/);
+  const web = ui.webs().find((w) => w.source.uri.includes("blinkit"));
+  const script = await ui.load(web);
+  const token = JSON.parse(/const target=(.*?);/.exec(script)[1]).token;
+  await ui.send(web, `thriftto-location:${token}:session:signed-in`);
+  await ui.send(web, `thriftto-location:${token}:synced`);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  ui.label(/^Blinkit, Connected. Signed in/);
+  assert.match(ui.text(), /Location synced · Test City/);
+  const zepto = ui.webs().find((w) => w.source.uri.includes("zepto"));
+  const next = await ui.load(zepto);
+  const second = JSON.parse(/const target=(.*?);/.exec(next)[1]).token;
+  await ui.send(zepto, `thriftto-location:${second}:synced`);
+  await ui.capture("zepto", [], "login");
+  ui.label(/^Zepto, .*Sign in required for prices/);
+  assert.equal(ui.text().match(/Location synced · Test City/g)?.length, 2);
+});
+test("search reports a store refusal and login gate", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [], "blocked");
+  await ui.capture("zepto", [], "login");
+  assert.match(ui.text(), /blocked/);
+  await ui.press(/^Connect your stores/);
+  ui.label(/^Zepto, .*Sign in required for prices/);
+});
+
+const names = [
+  "Amul Toned Milk",
+  "Nandini Full Cream Milk",
+  "Mother Dairy Milk",
+];
+function milk(store, index, price, available = true) {
+  const id = String(101 + index);
+  const productId =
+    store === "blinkit" ? id : `2a231315-2b07-4de0-af4a-3a4f9c48a${id}`;
+  const productUrl =
+    store === "blinkit"
+      ? `https://blinkit.com/prn/milk/prid/${id}`
+      : `https://www.zepto.com/pn/milk/pvid/${productId}`;
+  return {
+    productUrl,
+    productId,
+    storeId: "web",
+    label: names[index],
+    variant: names[index],
+    pack: "500 ml",
+    priceInr: String(price),
+    available,
+  };
+}
+async function results(t) {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture(
+    "blinkit",
+    [milk("blinkit", 0, 29), milk("blinkit", 1, 45), milk("blinkit", 2, 55)],
+    "ok",
+    "signed-in",
+  );
+  await ui.capture(
+    "zepto",
+    [milk("zepto", 0, 30), milk("zepto", 1, 32), milk("zepto", 2, 10, false)],
+    "ok",
+    "guest",
+  );
+  return ui;
+}
+test("grid ranks fresh offers", async (t) => {
+  const ui = await results(t);
+  await ui.press("Sort by price");
+  assert.deepEqual(
+    ui
+      .labels()
+      .filter((l) => /lowest on/.test(l))
+      .map((l) => l.split(",")[0]),
+    [names[0], names[1], names[2]],
+  );
+  ui.label(/^Mother Dairy Milk, 500 ml, ₹55, lowest on Blinkit/);
+  await ui.press("Filter by brand");
+  await ui.press("Amul, 1");
+  assert.ok(!ui.labels().some((l) => l.startsWith("Nandini")));
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  ui.label("Choose a store");
+  await ui.press("Close product");
+  await ui.tick(31 * 60000);
+  ui.label("Check prices for Amul Toned Milk");
+});
+test("Ask requires consent and falls back to manual editing at the budget cap", async (t) => {
+  const ui = await launch(t);
+  await ui.press("Ask thriftto or paste a list");
+  await ui.change("Shopping list", "something for breakfast");
+  await ui.press("Preview list");
+  await ui.press(/^Ask thriftto to read/);
+  assert.equal(ui.alerts[0].title, "Use AI for this session?");
+  assert.equal(ui.requests.length, 0);
+  await act(async () => ui.alerts[0].buttons[0].onPress());
+  assert.equal(ui.requests.length, 0);
+  await ui.press(/^Ask thriftto to read/);
+  await act(async () => ui.alerts[1].buttons[1].onPress());
+  assert.equal(ui.requests.length, 1);
+  ui.label("Paste a list");
+  assert.match(ui.text(), /Couldn’t read that line/);
+});
+test("auto-adjust and pinned choice reach cart", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^Add Nandini/);
+  await ui.press(/^Zepto, ₹32/);
+  await ui.press(/^Add 1 Nandini/);
+  await ui.press(/^View cart/);
+  ui.label(/^Amul .*auto-adjust. Pin to Blinkit/);
+  ui.label(/^Nandini .*pinned to Zepto/);
+  await ui.press(/^Apply suggestion. Move Amul/);
+  ui.label(/^Amul .*auto-adjust. Pin to Zepto/);
+  ui.label(/^Nandini .*pinned to Zepto/);
+  await ui.press("Close cart");
+  await ui.press(/^Add Mother Dairy/);
+  await ui.press(/^Add 1 Mother Dairy/);
+  await ui.press(/^View cart/);
+  await ui.press("Review 2 orders one at a time");
+  assert.match(ui.text(), /You pay on each store/);
+  await ui.press(/^Checkout on/);
+  await ui.press(/^Review on/);
+  const [job] = ui.webs();
+  await act(async () => job.onError({ nativeEvent: { url: job.source.uri } }));
+  await ui.press(/^Continue to/);
+  ui.label("I checked my cart on Blinkit");
+  assert.match(ui.text(), /Order 1 of 2: Blinkit/);
+  assert.deepEqual(
+    ui.webs().map((web) => web.source.uri),
+    ["https://blinkit.com/"],
+  );
+});
+test("location change invalidates results and session evidence before resync", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Connect your stores/);
+  ui.label(/^Blinkit, Connected. Signed in/);
+  ui.label(/^Zepto, Connected. Guest/);
+  await ui.press(/^Edit default delivery location/);
+  await ui.send(
+    ui.webs().find((w) => w.source.html),
+    JSON.stringify({ lat: 12, lng: 77 }),
+  );
+  await ui.tick(401);
+  await ui.press("Confirm location");
+  ui.label(/^Delivery PIN 560002/);
+  ui.label(/^Connect your stores. 0 of 7 connected/);
+  assert.match(ui.text(), /Syncing locations/);
+  assert.ok(!ui.labels().some((l) => /lowest on|Signed in|Guest/.test(l)));
+});
+test("timeouts show retry", async (t) => {
+  const ui = await results(t);
+  await ui.press("Compare prices");
+  await ui.tick(90000);
+  assert.match(ui.text(), /Didn’t load in time/);
+  await ui.press("Connect your stores. 2 of 7 connected");
+  ui.label(/^Blinkit, Connected. Signed in/);
+  ui.label(/^Zepto, Connected. Guest/);
+});

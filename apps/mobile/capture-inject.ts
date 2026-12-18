@@ -7,10 +7,12 @@ import {
   nowDestinations,
   searchDestinations,
 } from "./bridge";
+import { storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { minutesBanner } from "./minutes-hours";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
+import { observeSession } from "./session";
 import { readerFor } from "./store-parser";
 
 type CaptureWindow = Window & {
@@ -182,8 +184,10 @@ function poll() {
     ? "parserError"
     : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
       "none");
+  const provider = blinkit ? "blinkit" : storeHost(url.hostname);
   const message = JSON.stringify({
     type: "thriftto-capture",
+    session: provider && observeSession(initialDocument, provider),
     candidates:
       page === "ok"
         ? rows.map(

@@ -2205,6 +2205,49 @@ test("a scoped quantity readback confirms just the reserved item without another
   act(() => renderer.unmount());
 });
 
+test("a timeout or load error reports the failure without disconnecting a verified store", () => {
+  let search!: Parameters<typeof startSearch>[0];
+  const record = test.mock.fn();
+  const { renderer, find, press } = renderScreen(
+    "App",
+    {},
+    {
+      "./Stores": {
+        useConnected: () => ({ connected: ["blinkit"], states: {}, record }),
+        HiddenPages: "jobs",
+        Results: "results",
+      },
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: typeof search) => {
+          search = options;
+          return { cancel() {} };
+        },
+      },
+    },
+  );
+  act(() => find("TextInput").props.onChangeText("milk"));
+  press("Compare prices");
+  const url = "https://blinkit.com/s/?q=milk";
+  act(() => search.update("blinkit", { status: "timed_out", url }));
+  assert.equal(find("results").props.results.blinkit.status, "timed_out");
+  assert.equal(record.mock.callCount(), 0);
+  press("Compare prices");
+  act(() =>
+    search.update("blinkit", { status: "attention", reason: "error", url }),
+  );
+  assert.equal(find("results").props.results.blinkit.reason, "error");
+  assert.equal(record.mock.callCount(), 0);
+  press("Compare prices");
+  act(() =>
+    search.update("blinkit", { status: "attention", reason: "login", url }),
+  );
+  assert.equal(record.mock.callCount(), 1);
+  assert.equal(record.mock.calls[0]?.arguments[0], "blinkit");
+  assert.equal(record.mock.calls[0]?.arguments[1], "login");
+  act(() => renderer.unmount());
+});
+
 test("dismissing a new query and opening the cart never leave unrelated results or loading chips", () => {
   let search!: Parameters<typeof startSearch>[0];
   const { renderer, find, press } = renderScreen(
