@@ -558,11 +558,10 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
       children: "Location synced on 1 of 2 connected stores",
     }),
   );
-  assert.ok(
-    chooser.renderer.root.findByProps({
-      accessibilityLabel: "Zepto, Connected. Location unconfirmed",
-    }),
-  );
+  const zepto = chooser.renderer.root.findByProps({
+    accessibilityLabel: "Zepto, Connected. Location unconfirmed",
+  });
+  assert.equal(zepto.props.accessibilityValue.text, "Sign-in status unknown");
   act(() => chooser.renderer.unmount());
   const results = renderScreen(
     "Stores",
