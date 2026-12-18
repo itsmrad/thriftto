@@ -15,5 +15,15 @@ appId: host.exp.Exponent
 - extendedWaitUntil:
     visible: "Location synced on 7 of 7 connected stores"
     timeout: 30000
+- scrollUntilVisible:
+    element: "Instamart, Connected.*"
+    direction: DOWN
+    centerElement: true
+- assertVisible: "Instamart, Connected.*"
+- scrollUntilVisible:
+    element: "JioMart, Connected.*"
+    direction: DOWN
+- assertVisible: "JioMart, Connected.*"
+- takeScreenshot: store-list-bottom
 - tapOn: "Close store list"
 - runFlow: cart.yaml
