@@ -43,7 +43,7 @@ import {
   locationDebugScript,
   locationScript,
 } from "./capture.bundle";
-import { openCartDrawer, settleAdd } from "./cart";
+import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
 import type { Area, Coordinates } from "./location";
 import { logLocationTrace } from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
@@ -221,6 +221,9 @@ export type Visible = {
   mode: "connect" | "address" | "fix" | "buy" | "checkout";
 };
 
+const minutesSignIn = "Sign in to Flipkart for Minutes prices";
+const minutesLogin = "https://www.flipkart.com/account/login";
+
 export function connectionLabel(provider: Provider, state: Connection) {
   const name = STORES[provider].name;
   if (typeof state === "object")
@@ -229,7 +232,9 @@ export function connectionLabel(provider: Provider, state: Connection) {
     case "address":
       return `Set your delivery address on ${name}`;
     case "login":
-      return `Sign in to ${name}`;
+      return provider === "flipkart-minutes"
+        ? minutesSignIn
+        : `Sign in to ${name}`;
     case "retry":
       return "Retry";
     case "connected":
@@ -431,13 +436,16 @@ export function StorePage({
     syncLocation(opened.current && url === addressUrl);
     opened.current = true;
   }
+  const verificationPages = (
+    <HiddenPages
+      jobs={jobs}
+      report={verification.current?.event}
+      guestNow={addressUrl !== page.uri}
+    />
+  );
   const browser = (
     <>
-      <HiddenPages
-        jobs={jobs}
-        report={verification.current?.event}
-        guestNow={addressUrl !== page.uri}
-      />
+      {verificationPages}
       <View style={s.grow}>
         {createElement(Web, {
           ...shared,
@@ -463,7 +471,9 @@ export function StorePage({
           ...(sync && {
             ...(background && {
               ...(design.ios && { sharedCookiesEnabled: false }),
-              injectedJavaScript: `if(window===top)window.ReactNativeWebView.postMessage("thriftto-location-ready");true;`,
+              ...(addressUrl === page.uri && {
+                injectedJavaScript: `if(window===top)window.ReactNativeWebView.postMessage("thriftto-location-ready");true;`,
+              }),
               onNavigationStateChange: ({ url }: { url: string }) => {
                 if (
                   page.provider === "flipkart-minutes" &&
@@ -638,8 +648,7 @@ export function StorePage({
     </>
   );
   if (lookup && point === undefined) return null;
-  if (background && jobs.length)
-    return <HiddenPages jobs={jobs} report={verification.current?.event} />;
+  if (background && jobs.length) return verificationPages;
   if (background)
     return (
       <View
@@ -672,7 +681,14 @@ export function StorePage({
                 ? (page.orderTitle ?? `Pay on ${name}`)
                 : name}
           </Text>
-          {page.mode === "buy" || page.mode === "checkout" ? (
+          {page.mode === "checkout" && page.provider === "bigbasket" ? (
+            <Button
+              accessibilityLabel="Open BigBasket basket outside thriftto"
+              onPress={() => confirmExternal(CHECKOUT_PAGES.bigbasket.url)}
+            >
+              <Text style={s.action}>Open externally</Text>
+            </Button>
+          ) : page.mode === "buy" || page.mode === "checkout" ? (
             <View style={s.spacer} />
           ) : (
             <Button
@@ -692,7 +708,9 @@ export function StorePage({
             <Text style={s.note}>
               {page.mode === "checkout"
                 ? checkoutLogin
-                  ? `You'll sign in on ${name} to check out.`
+                  ? page.provider === "bigbasket"
+                    ? "Sign in on BigBasket to view your basket."
+                    : `You'll sign in on ${name} to check out.`
                   : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
                 : chooseAddress
                   ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
@@ -877,7 +895,8 @@ function JobPage({
         job.kind === "cart" &&
         job.searchOnly &&
         !injectedCart.current)) &&
-    job.provider === "instamart" &&
+    (job.provider === "instamart" ||
+      (job.provider === "zepto" && job.kind === "search")) &&
     initial === job &&
     !reloaded.current &&
     started.current === job.url &&
@@ -1037,6 +1056,7 @@ function JobPage({
         } catch {}
       }
       if (data === undefined) return;
+      if (job.provider === "zepto") reloaded.current = true;
       const event: JobEvent = {
         type: "message",
         data,
@@ -1231,6 +1251,8 @@ export function ConnectStores({
       : initialConnection(provider));
   function setup(provider: Provider) {
     const access = accessFor(provider);
+    if (provider === "flipkart-minutes" && access === "login")
+      return open({ provider, uri: minutesLogin, mode: "connect" });
     const result = results[provider];
     if (
       provider === "instamart" &&
@@ -1323,7 +1345,8 @@ export function ConnectStores({
             ? connectionLabel(provider, access)
             : {
                 address: "Set location",
-                login: "Sign in",
+                login:
+                  provider === "flipkart-minutes" ? minutesSignIn : "Sign in",
                 retry: "Retry",
                 connected: "Connected",
               }[access];
@@ -1365,6 +1388,18 @@ export function ConnectStores({
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
+            {provider === "flipkart-minutes" &&
+              access === "address" &&
+              !pending.includes(provider) && (
+                <Button
+                  accessibilityLabel={minutesSignIn}
+                  onPress={() =>
+                    open({ provider, uri: minutesLogin, mode: "connect" })
+                  }
+                >
+                  <Text style={s.action}>Sign in</Text>
+                </Button>
+              )}
             {on && (
               <Button
                 accessibilityLabel={`Disconnect ${name}`}
@@ -1489,7 +1524,9 @@ export function Results({
               : on && result?.status === "found"
                 ? `${result.items.length} found`
                 : on && result?.status === "no_results"
-                  ? "No matches"
+                  ? provider === "jiomart"
+                    ? "No verified quick-delivery matches"
+                    : "No matches"
                   : retrySetup
                     ? `${name}: Couldn’t verify prices. Retry`
                     : connectionLabel(provider, access);
@@ -1532,7 +1569,9 @@ export function Results({
               onPress={() =>
                 fix(
                   provider,
-                  issue?.url ??
+                  (provider === "flipkart-minutes" && access === "login"
+                    ? minutesLogin
+                    : issue?.url) ??
                     (address ? ADDRESS_PAGES[provider] : undefined) ??
                     STORES[provider].start,
                   address ? "address" : "fix",
@@ -1553,7 +1592,7 @@ export function Results({
           );
         })}
       </View>
-      {issues.map(({ provider, hint, diagnostic }) => (
+      {issues.map(({ provider, hint, diagnostic, address }) => (
         <View key={provider} style={s.detail}>
           <Text style={[s.note, s.warn]}>
             {hint === INSTAMART_BUSY
@@ -1562,6 +1601,16 @@ export function Results({
             .
           </Text>
           {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
+          {provider === "flipkart-minutes" &&
+            address &&
+            !connected.includes(provider) && (
+              <Button
+                accessibilityLabel={minutesSignIn}
+                onPress={() => fix(provider, minutesLogin, "fix")}
+              >
+                <Text style={s.action}>{minutesSignIn}</Text>
+              </Button>
+            )}
         </View>
       ))}
       {searching ? (

@@ -130,10 +130,9 @@ function run(provider: Provider, mode = "match") {
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
         </div>`
         : `<div role="option">${area.locality}, ${area.pin}</div>`;
-  const url =
-    mode === "guest-pin"
-      ? "https://www.amazon.in/"
-      : setupPage(provider, "address").uri;
+  const url = mode.startsWith("guest-pin")
+    ? "https://www.amazon.in/"
+    : setupPage(provider, "address").uri;
   const location = {
     href: url,
     pathname: mode.startsWith("preview") ? "/hyperlocal-preview-page" : "/",
@@ -169,11 +168,10 @@ function run(provider: Provider, mode = "match") {
     );
     const section = document.querySelector("section");
     assert.ok(section);
-    if (mode === "guest-pin") {
+    if (mode.startsWith("guest-pin")) {
       section.innerHTML =
         '<div id="GLUXMobilePostalCodeLink"><a>Enter PIN</a></div><button>Sign in</button>';
-      section.querySelector("a")?.addEventListener("click", () => {
-        actions.push("postal");
+      const showInput = () => {
         section.innerHTML =
           '<input id="GLUXZipUpdateInput"><div class="GLUX_Full_Width_Mobile_Zip"><input type="submit"></div>';
         section
@@ -183,7 +181,23 @@ function run(provider: Provider, mode = "match") {
             chip.textContent = area.pin;
             section.remove();
           });
-      });
+      };
+      if (mode === "guest-pin-open") {
+        showInput();
+        section.insertAdjacentHTML(
+          "beforeend",
+          '<a id="GLUXMobilePostalCodeLink">PIN</a>',
+        );
+        section
+          .querySelector("a")
+          ?.addEventListener("click", () =>
+            assert.fail("already editing the PIN"),
+          );
+      } else
+        section.querySelector("a")?.addEventListener("click", () => {
+          actions.push("postal");
+          showInput();
+        });
     }
     if (mode === "basket-picker") section.className = "chakra-modal__content";
     if (mode === "apply") {
@@ -333,6 +347,13 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
   assert.deepEqual(run("amazon-now", "guest-pin"), [
     "open",
     "postal",
+    area.pin,
+    "apply",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("amazon-now", "guest-pin-open"), [
+    "open",
+    area.pin,
     area.pin,
     "apply",
     "thriftto-location:test:synced",

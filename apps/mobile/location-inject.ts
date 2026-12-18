@@ -253,11 +253,17 @@ function sync() {
     )
       return finish("manual");
     ticks++;
-    if (guestPin && !selected && !target.check) {
+    if (
+      guestPin &&
+      !selected &&
+      !target.check &&
+      !visible("#GLUXZipUpdateInput").length
+    ) {
       const links = visible("#GLUXMobilePostalCodeLink");
       if (links.length === 1 && links[0]) {
         selected = true;
         (links[0].querySelector("a") ?? links[0]).click();
+        return setTimeout(step, 600);
       }
     }
     if (target.provider === "flipkart-minutes") {
@@ -610,7 +616,7 @@ function sync() {
       } else changed = "";
     }
     if (
-      target.provider === "bigbasket" &&
+      (target.provider === "bigbasket" || guestPin) &&
       target.check &&
       closed &&
       !pinShown &&

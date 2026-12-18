@@ -607,6 +607,30 @@ test("guest onboarding walks through unconnected stores and offers login only wh
   act(() => renderer.unmount());
 });
 
+test("Minutes offers a login shortcut beside its location setup", () => {
+  const open = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      open,
+      states: { "flipkart-minutes": "address" },
+      results: {},
+      connected: [],
+      reduced: true,
+    },
+    {},
+    "ConnectStores",
+  );
+  press("Sign in to Flipkart for Minutes prices");
+  assert.equal(
+    open.mock.calls[0]?.arguments[0].uri,
+    "https://www.flipkart.com/account/login",
+  );
+  press("Flipkart Minutes, Set location");
+  assert.equal(open.mock.calls[1]?.arguments[0].mode, "address");
+  act(() => renderer.unmount());
+});
+
 test("first-run sync leaves Instamart for a visible visit", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const { renderer, find } = renderScreen(
@@ -788,6 +812,76 @@ test("visible store failures discard the failing URL and disable reconciliation"
     JSON.stringify(warn.mock.calls.map((call) => call.arguments)),
     /private-marker/,
   );
+});
+
+test("BigBasket shows its guest login step and offers only the original basket externally", () => {
+  const uri = cart.CHECKOUT_PAGES.bigbasket.url;
+  const confirmExternal = test.mock.fn();
+  const { renderer, find, press } = renderScreen(
+    "Stores",
+    { page: { provider: "bigbasket", mode: "checkout", uri } },
+    {
+      "./ui": {
+        design: {},
+        palette: {},
+        Button: "button",
+        Bar: "bar",
+        Icon: "icon",
+        confirmExternal,
+      },
+    },
+    "StorePage",
+  );
+  const web = find("web");
+  const url = "https://www.bigbasket.com/auth/login/?next=%2Fbasket%2F";
+  assert.equal(
+    web.props.onShouldStartLoadWithRequest({ url, isTopFrame: true }),
+    true,
+  );
+  act(() => web.props.onLoad({ nativeEvent: { url } }));
+  assert.match(
+    JSON.stringify(renderer.toJSON()),
+    /Sign in on BigBasket to view your basket/,
+  );
+  assert.equal(confirmExternal.mock.callCount(), 0);
+  press("Open BigBasket basket outside thriftto");
+  assert.deepEqual(
+    [...(confirmExternal.mock.calls[0]?.arguments ?? [])],
+    [uri],
+  );
+  act(() => renderer.unmount());
+});
+
+test("Amazon guest verification starts directly on the public listing after PIN sync", () => {
+  const page = require("../search.ts").setupPage("amazon-now", "address");
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page, background: true, locality: "Sample Area", pin: "400001" },
+    { "./capture.bundle": require("../capture.bundle.ts") },
+    "StorePage",
+    false,
+    { injectJavaScript: () => {} },
+  );
+  const root = "https://www.amazon.in/";
+  act(() => {
+    find("web").props.onShouldStartLoadWithRequest({
+      url: `${root}ap/signin`,
+      isTopFrame: true,
+    });
+  });
+  const web = find("web").props;
+  assert.equal(web.injectedJavaScript, undefined);
+  act(() => web.onLoad({ nativeEvent: { url: root } }));
+  act(() =>
+    web.onMessage({
+      nativeEvent: { url: root, data: "thriftto-location:job:synced" },
+    }),
+  );
+  assert.equal(
+    find("web").props.source.uri,
+    require("../bridge.ts").nowListing("milk"),
+  );
+  act(() => renderer.unmount());
 });
 
 test("Amazon guest sync only trusts the PIN confirmed on the same-origin picker", () => {
@@ -1147,6 +1241,35 @@ test("Instamart HTTP 200 refusal messages block the next search or cart load", (
   }
 });
 
+test("Zepto permits a single exact iOS search reload, never a changed query", () => {
+  const url = "https://www.zepto.com/search?query=milk";
+  for (const next of [url, `${url}&page=2`, url.replace("milk", "eggs")]) {
+    const report = test.mock.fn();
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { jobs: [{ kind: "search", id: "z", provider: "zepto", url }], report },
+      {
+        "./ui": { design: { ios: true }, palette: {} },
+        "./capture.bundle": require("../capture.bundle.ts"),
+      },
+      "HiddenPages",
+    );
+    const web = find("web").props;
+    const event = { nativeEvent: { url } };
+    web.onLoadStart(event);
+    web.onLoad(event);
+    const request = { url: next, isTopFrame: true };
+    assert.equal(web.onShouldStartLoadWithRequest(request), next === url);
+    if (next === url) {
+      web.onLoadStart(event);
+      assert.equal(report.mock.callCount(), 1);
+      assert.equal(web.onShouldStartLoadWithRequest(request), false);
+    }
+    assert.equal(report.mock.calls[1]?.arguments[1].reason, "navigation");
+    act(() => renderer.unmount());
+  }
+});
+
 test("Instamart can reload the exact iOS listing once without restarting its deadline", () => {
   const url = "https://www.swiggy.com/instamart/search?query=milk";
   const report = test.mock.fn();
@@ -1300,6 +1423,61 @@ test("the results strip explains skipped stores and opens recovery in one tap", 
       ["bigbasket", "https://www.bigbasket.com/", "address"],
       ["amazon-now", "https://www.amazon.in/tez/browse/home", "address"],
     ],
+  );
+  act(() => renderer.unmount());
+});
+
+test("JioMart explains the quick-delivery requirement when no verified products match", () => {
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      connected: ["jiomart"],
+      states: { jiomart: "connected" },
+      results: {
+        jiomart: {
+          status: "no_results",
+          diagnostic:
+            "www.jiomart.com/products · ok · 14000 ms · 14 cards · quickServiceUnknown",
+        },
+      },
+      hasProducts: false,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  assert.match(
+    JSON.stringify(renderer.toJSON()),
+    /No verified quick-delivery matches/,
+  );
+  act(() => renderer.unmount());
+});
+
+test("a disconnected Minutes location gate offers Flipkart sign-in without replacing the address picker", () => {
+  const fix = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      connected: [],
+      states: { "flipkart-minutes": "address" },
+      results: {
+        "flipkart-minutes": {
+          status: "attention",
+          reason: "location",
+          url: "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
+        },
+      },
+      fix,
+      hasProducts: false,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  press("Sign in to Flipkart for Minutes prices");
+  assert.deepEqual(
+    [...(fix.mock.calls[0]?.arguments ?? [])],
+    ["flipkart-minutes", "https://www.flipkart.com/account/login", "fix"],
   );
   act(() => renderer.unmount());
 });
