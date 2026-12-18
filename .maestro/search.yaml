@@ -1,0 +1,15 @@
+appId: host.exp.Exponent
+---
+- retry:
+    maxRetries: 2
+    commands:
+      - runFlow:
+          when:
+            visible: "Clear search"
+          commands:
+            - tapOn: "Clear search"
+      - tapOn: "Search groceries"
+      - setClipboard: "${QUERY}"
+      - pasteText
+      - assertVisible: "${QUERY}"
+- tapOn: "Compare prices"

@@ -7,6 +7,7 @@ import {
   type Ref,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -47,6 +48,7 @@ import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
 import type { Area, Coordinates } from "./location";
 import { logLocationTrace } from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
+import { mock } from "./mock-origin";
 import {
   ADDRESS_PAGES,
   ATTENTION_TEXT,
@@ -115,7 +117,52 @@ type WebProps = {
 };
 
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
-const Web = WebView as unknown as ComponentType<WebProps>;
+const NativeWeb = WebView as unknown as ComponentType<WebProps>;
+const Web = mock ? LocalWeb : NativeWeb;
+
+function LocalWeb({ ref, ...props }: WebProps) {
+  const inner = useRef<WebView>(null);
+  const prefix = `${mock}/store/`;
+  const uri = prefix + encodeURIComponent(props.source.uri);
+  const original = (url: string) => (url === uri ? props.source.uri : "");
+  function script(code: string) {
+    return `if(window.location.href===${JSON.stringify(uri)}){((location)=>{${code}\n})(new URL(${JSON.stringify(props.source.uri)}))}true;`;
+  }
+  useImperativeHandle(
+    ref,
+    () =>
+      ({
+        injectJavaScript: (code: string) =>
+          inner.current?.injectJavaScript(script(code)),
+      }) as WebView,
+  );
+  function event<T extends { url: string }>({ nativeEvent }: NativeEvent<T>) {
+    return { nativeEvent: { ...nativeEvent, url: original(nativeEvent.url) } };
+  }
+  return createElement(NativeWeb, {
+    ...props,
+    ref: inner,
+    source: { uri },
+    injectedJavaScript: script(props.injectedJavaScript ?? ""),
+    injectedJavaScriptBeforeContentLoaded: script(
+      props.injectedJavaScriptBeforeContentLoaded ?? "",
+    ),
+    onShouldStartLoadWithRequest: (request) =>
+      request.url === uri &&
+      (props.onShouldStartLoadWithRequest?.({
+        ...request,
+        url: original(request.url),
+      }) ??
+        true),
+    onNavigationStateChange: (nav) =>
+      props.onNavigationStateChange?.({ url: original(nav.url) }),
+    onLoadStart: (e) => props.onLoadStart?.(event(e)),
+    onLoad: (e) => props.onLoad?.(event(e)),
+    onMessage: (e) => props.onMessage?.(event(e)),
+    onHttpError: (e) => props.onHttpError?.(event(e)),
+    onError: (e) => props.onError?.(event(e)),
+  });
+}
 let instamartBlockedUntil = 0;
 function backOffInstamart() {
   instamartBlockedUntil = Date.now() + 60_000;

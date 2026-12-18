@@ -1,4 +1,5 @@
 import { type Coordinates, indianPin, indiaPoint } from "./location.ts";
+import { mock } from "./mock-origin.ts";
 
 export const mapOrigin = "https://map.thriftto.invalid/";
 export const mapAgent =
@@ -108,6 +109,14 @@ export async function geocode(
   request: typeof fetch,
   submitted = false,
 ) {
+  if (mock)
+    return [
+      {
+        point: { latitude: 22, longitude: 80.1 },
+        locality: "Example Park",
+        pin: "500001",
+      },
+    ];
   const query = typeof input === "string" ? input.trim() : "";
   const point = typeof input === "string" ? undefined : indiaPoint(input);
   if (

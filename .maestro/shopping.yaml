@@ -1,0 +1,19 @@
+appId: host.exp.Exponent
+---
+- extendedWaitUntil:
+    visible: "Location synced on .* connected stores"
+    timeout: 120000
+- assertVisible: "Blinkit, Connected.*"
+- assertVisible: "Zepto, Connected.*"
+- runFlow:
+    when:
+      visible: "Instamart, Set location.*"
+    commands:
+      - tapOn: "Instamart, Set location.*"
+      - waitForAnimationToEnd:
+          timeout: 10000
+- extendedWaitUntil:
+    visible: "Instamart, Connected.*"
+    timeout: 30000
+- tapOn: "Close store list"
+- runFlow: cart.yaml
