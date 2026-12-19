@@ -379,7 +379,8 @@ export function runJobs<T>(options: {
   };
 }
 
-export type Attention = "login" | "location" | "captcha" | "blocked" | "error";
+export type Attention =
+  "login" | "location" | "captcha" | "blocked" | "error" | "quickService";
 
 export type StoreResult = {
   diagnostic?: string;
@@ -408,6 +409,7 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   captcha: "The store wants you to complete a check",
   blocked: "The store blocked this search",
   error: "The store page didn’t load",
+  quickService: "Prices found, but quick delivery wasn’t confirmed",
 };
 
 const listings = new WeakMap<ReviewItem, string>();
@@ -460,18 +462,25 @@ export function settleSearch(
   }
   const result = acceptCapture(event.data, job.provider, now);
   if ("error" in result) return undefined;
-  const count = result.diagnostic?.cards ?? result.items.length;
+  const count =
+    result.diagnostic?.cards ?? result.items.length + result.dropped.length;
   const session = result.session ? { session: result.session } : {};
   const reason = result.diagnostic?.reason ?? "none";
+  const quickMissing =
+    job.provider === "bigbasket" &&
+    !result.items.length &&
+    (result.dropped.length > 0 || reason === "quickServiceUnknown");
   const synthetic = result.items.filter((item) => item.searchOnly).length;
   const diagnostic = describe(
     result.page,
     count,
     result.page !== "ok"
       ? "not captured"
-      : !result.items.length && count && reason === "none"
-        ? "candidate rejected"
-        : reason,
+      : quickMissing
+        ? "quickServiceUnknown"
+        : !result.items.length && count && reason === "none"
+          ? "candidate rejected"
+          : reason,
   );
   const counts = result.items.length
     ? ` · ${result.items.length - synthetic} real / ${synthetic} synthetic`
@@ -486,11 +495,14 @@ export function settleSearch(
     };
   if (
     !result.items.length &&
-    (count || reason === "parserError" || reason === "searchIncomplete")
+    (count ||
+      quickMissing ||
+      reason === "parserError" ||
+      reason === "searchIncomplete")
   )
     return {
       status: "attention",
-      reason: "error",
+      reason: quickMissing ? "quickService" : "error",
       url: job.url,
       diagnostic,
       ...session,

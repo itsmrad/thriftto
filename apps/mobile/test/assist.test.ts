@@ -99,6 +99,28 @@ test("consent is required for every kind of payload and remembered only after ac
   assert.equal(prompts, 3);
 });
 
+test("cancelling while the consent sheet is open neither sends nor grants access", async () => {
+  const controller = new AbortController();
+  const send = test.mock.fn(async () => {});
+  const ask = withConsent(send, async (task, signal) => {
+    assert.equal(task, "savings");
+    if (signal === controller.signal) {
+      controller.abort();
+      return true;
+    }
+    return false;
+  });
+  const plan = {
+    task: "savings",
+    totalPaise: 100,
+    savingsPaise: 10,
+    orders: 1,
+  } as const;
+  await ask(plan, controller.signal);
+  await ask(plan, new AbortController().signal);
+  assert.equal(send.mock.callCount(), 0);
+});
+
 test("AI cannot override hard conflicts in brand, variant, size or multipack", async () => {
   for (const change of [
     { label: "Mother Dairy Milk" },

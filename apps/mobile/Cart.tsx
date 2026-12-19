@@ -173,6 +173,7 @@ export function checkoutPage(provider: Provider): Visible {
 }
 
 export function CartSheet({
+  consent,
   listingAdd,
   testAdd,
   ask,
@@ -190,6 +191,7 @@ export function CartSheet({
   reduced,
 }: {
   testAdd?: TestAdd | undefined;
+  consent?: React.ReactNode;
   listingAdd?: React.RefObject<ListingAdd | undefined>;
   ask: Ask | undefined;
   choosePin: () => void;
@@ -455,6 +457,7 @@ export function CartSheet({
     ({ result }) => result?.status === "attention",
   )?.result;
 
+  if (consent) return consent;
   if (approval && pin)
     return (
       <Sheet

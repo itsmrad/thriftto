@@ -69,7 +69,8 @@ import {
   startSearch,
   storeTimeout,
 } from "./search";
-import type { Session } from "./session";
+import { accountPages, type Session } from "./session";
+import { logSessionTrace } from "./session-trace";
 import { storePoint, storePositionScript } from "./store-point";
 import { radius, space, type } from "./tokens";
 
@@ -281,7 +282,7 @@ export type Visible = {
   orderTitle?: string;
   provider: Provider;
   uri: string;
-  mode: "connect" | "address" | "fix" | "buy" | "checkout";
+  mode: "connect" | "address" | "fix" | "buy" | "checkout" | "session";
 };
 
 const minutesSignIn = "Sign in to Flipkart for Minutes prices";
@@ -355,6 +356,8 @@ export function StorePage({
     signIn && page.mode !== "address" && (ADDRESS_PAGES[signIn] || locality);
   const guest =
     initialConnection(page.provider) === "address" && page.mode === "address";
+  const accountOnly =
+    page.mode === "session" && page.uri === accountPages[page.provider];
   const sync =
     page.mode === "address" &&
     locality &&
@@ -407,19 +410,28 @@ export function StorePage({
     return () => clearTimeout(timer);
   }, [background, page.provider]);
   function syncLocation(check: boolean) {
-    if (!sync || !storefront.current) return;
+    if ((!sync && !accountOnly) || !storefront.current) return;
     channel.current = randomUUID();
-    const target = {
-      provider: page.provider,
-      locality,
-      pin,
-      url: activeUrl.current,
-      token: channel.current,
-      ...(point && { hasPoint: true }),
-      check,
-    };
-    setSyncing(true);
-    setNotice(`Checking ${locality} on ${name}…`);
+    const target = accountOnly
+      ? {
+          provider: page.provider,
+          url: page.uri,
+          token: channel.current,
+          accountOnly: true,
+        }
+      : {
+          provider: page.provider,
+          locality,
+          pin,
+          url: activeUrl.current,
+          token: channel.current,
+          ...(point && { hasPoint: true }),
+          check,
+        };
+    if (!accountOnly) {
+      setSyncing(true);
+      setNotice(`Checking ${locality} on ${name}…`);
+    }
     storefront.current.injectJavaScript(
       `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
     );
@@ -466,9 +478,11 @@ export function StorePage({
           setDiagnostic(state === "retry" ? outcome.diagnostic : undefined);
           setRetry(state === "retry" || state === "login");
           setNotice(
-            state === "retry"
-              ? "Couldn’t verify prices. Check the store and retry."
-              : connectionLabel(provider, state),
+            outcome.status === "attention" && outcome.reason === "quickService"
+              ? ATTENTION_TEXT.quickService
+              : state === "retry"
+                ? "Couldn’t verify prices. Check the store and retry."
+                : connectionLabel(provider, state),
           );
         }
       },
@@ -534,7 +548,7 @@ export function StorePage({
             channel.current = "";
             setSyncing(false);
           },
-          ...(sync && {
+          ...((sync || accountOnly) && {
             ...(background && {
               ...(design.ios && { sharedCookiesEnabled: false }),
               ...(addressUrl === page.uri && {
@@ -563,13 +577,20 @@ export function StorePage({
               const prefix = `thriftto-location:${channel.current}:`;
               if (!nativeEvent.data.startsWith(prefix)) return;
               const state = nativeEvent.data.slice(prefix.length);
+              if (state.startsWith("account:")) {
+                logSessionTrace(page.provider, state.slice(8));
+                return;
+              }
               if (state === "session:guest" || state === "session:signed-in") {
+                if (accountOnly)
+                  setNotice(state === "session:guest" ? "Guest" : "Signed in");
                 observe?.(
                   page.provider,
                   state === "session:guest" ? "guest" : "signed-in",
                 );
                 return;
               }
+              if (accountOnly || !sync) return;
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
                   logLocationTrace(
@@ -655,6 +676,10 @@ export function StorePage({
               return;
             }
             setLoaded(true);
+            if (accountOnly) {
+              if (event.nativeEvent.url === page.uri) syncLocation(true);
+              return;
+            }
             if (
               sync &&
               isLocationPage(event.nativeEvent.url) &&
@@ -767,7 +792,7 @@ export function StorePage({
             >
               <Text style={s.action}>Open externally</Text>
             </Button>
-          ) : page.mode === "buy" || page.mode === "checkout" ? (
+          ) : page.mode === "buy" || page.mode === "checkout" || accountOnly ? (
             <View style={s.spacer} />
           ) : (
             <Button
@@ -785,15 +810,17 @@ export function StorePage({
         <View style={s.instructions}>
           {page.mode !== "buy" && (
             <Text style={s.note}>
-              {page.mode === "checkout"
-                ? checkoutLogin
-                  ? page.provider === "bigbasket"
-                    ? "Sign in on BigBasket to view your basket."
-                    : `You'll sign in on ${name} to check out.`
-                  : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
-                : chooseAddress
-                  ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
-                  : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
+              {accountOnly
+                ? `Checking sign-in on ${name}. Close to return to stores.`
+                : page.mode === "checkout"
+                  ? checkoutLogin
+                    ? page.provider === "bigbasket"
+                      ? "Sign in on BigBasket to view your basket."
+                      : `You'll sign in on ${name} to check out.`
+                    : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
+                  : chooseAddress
+                    ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
+                    : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
             </Text>
           )}
           {guest && (
@@ -1421,6 +1448,7 @@ export function ConnectStores({
             : undefined;
         const access = on ? "connected" : accessFor(provider);
         const session = sessions[provider];
+        const accountPage = accountPages?.[provider];
         const account =
           session === "signed-in"
             ? "Signed in"
@@ -1483,6 +1511,18 @@ export function ConnectStores({
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
+            {accountPage &&
+              !pending.includes(provider) &&
+              (!session || session === "price-gate") && (
+                <Button
+                  accessibilityLabel={`Check sign-in on ${name}`}
+                  onPress={() =>
+                    open({ provider, uri: accountPage, mode: "session" })
+                  }
+                >
+                  <Text style={s.action}>Check sign-in</Text>
+                </Button>
+              )}
             {provider === "flipkart-minutes" &&
               access === "address" &&
               !pending.includes(provider) && (

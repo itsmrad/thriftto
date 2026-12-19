@@ -55,6 +55,8 @@ function run(provider: Provider, mode = "match") {
     });
   }
   if (mode === "locality") chip.textContent = `Deliver to ${area.locality}`;
+  if (mode === "zepto-header")
+    chip.innerHTML = `<h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address">Home · ${area.locality}</h3></button>`;
   const listing = (ids: string[]) =>
     ids.map((id) => `<a href="/sample/p/itm?pid=${id}">Sample</a>`).join("");
   if (mode.startsWith("listing"))
@@ -464,6 +466,12 @@ test("BigBasket continues on web; JioMart recognizes its mobile result buttons",
     "open",
     area.pin,
     "pick",
+    "thriftto-location:test:synced",
+  ]);
+});
+
+test("Zepto checks the user address rather than the adjacent delivery time", () => {
+  assert.deepEqual(run("zepto", "zepto-header"), [
     "thriftto-location:test:synced",
   ]);
 });

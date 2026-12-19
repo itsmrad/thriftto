@@ -514,7 +514,7 @@ function Compare() {
       if (!savedArea) setPicker(true);
     }
   }, [firstRun, ready, savedArea]);
-  const ask = useAssistant();
+  const { ask, consent } = useAssistant() ?? {};
   const cartPin = cart[0]?.pin;
   useEffect(() => {
     if (savedArea) setArea(savedArea);
@@ -525,6 +525,33 @@ function Compare() {
   const [handoff, setHandoff] = useState<Provider>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const reduced = useReducedMotion();
+  const consentSheet = consent && (
+    <Sheet
+      title="Use AI for this session?"
+      closeLabel="Cancel AI request"
+      close={() => consent.answer(false)}
+      reduced={reduced}
+    >
+      <Text style={s.disclosure}>
+        When you tap Ask thriftto, thriftto sends the selected line or product
+        descriptions to Anthropic. Plan explanations send only stores, counts
+        and amounts to Anthropic; names stay on our server. Our API uses a
+        random installation ID for rate limits. Don’t include personal details.
+      </Text>
+      <Button
+        accessibilityLabel="Allow AI for this session"
+        onPress={() => consent.answer(true)}
+      >
+        <Text style={s.action}>Allow AI for this session</Text>
+      </Button>
+      <Button
+        accessibilityLabel="Not now"
+        onPress={() => consent.answer(false)}
+      >
+        <Text style={s.action}>Not now</Text>
+      </Button>
+    </Sheet>
+  );
   const favorites = useFavorites();
   const scroll = useRef<FlatList<ProductPacks>>(null);
   useEffect(
@@ -611,6 +638,7 @@ function Compare() {
           outcome.status === "timed_out" ||
           (outcome.status === "attention" &&
             (outcome.reason === "error" ||
+              outcome.reason === "quickService" ||
               (provider === "instamart" && outcome.reason === "blocked")));
         if (verify || !inconclusive) record(provider, state);
         let result = outcome;
@@ -945,6 +973,7 @@ function Compare() {
 
   return (
     <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
+      {consent?.task === "match" && consentSheet}
       <StatusBar
         barStyle={scheme === "light" ? "dark-content" : "light-content"}
       />
@@ -1154,6 +1183,7 @@ function Compare() {
               </>
             )}
             <Assistant
+              consent={consent?.task === "basket" && consentSheet}
               pin={ready ? area?.pin : undefined}
               ask={ask}
               cart={cart}
@@ -1370,6 +1400,7 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          consent={consent?.task === "savings" && consentSheet}
           listingAdd={listingAdd}
           testAdd={testAdd}
           ask={ask}
@@ -1565,6 +1596,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  disclosure: { ...type.body, color: c.ivory },
   gridRow: { gap: space.m, marginBottom: space.xl },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },

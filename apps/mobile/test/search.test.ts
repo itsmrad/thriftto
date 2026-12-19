@@ -166,6 +166,34 @@ function fakeWebViews(connected: readonly Provider[]) {
   };
 }
 
+test("BigBasket reports missing quick delivery evidence without accepting regular offers", () => {
+  const provider = "bigbasket";
+  for (const quickService of [false, undefined, true]) {
+    const web = fakeWebViews([provider]);
+    web.fire(provider, {
+      type: "message",
+      url: searchUrl(provider, "toned milk"),
+      data: capture([
+        candidate({
+          productId: "123",
+          productUrl: "https://www.bigbasket.com/pd/123/milk/",
+          imageUrl: undefined,
+          quickService,
+        }),
+      ]),
+    });
+    const result = web.updates[0]?.[1];
+    assert.ok(result);
+    assert.equal(connectionState(result), quickService ? "connected" : "retry");
+    if (!quickService) {
+      assert.equal(result.status, "attention");
+      assert.equal(result.reason, "quickService");
+      assert.match(result.diagnostic ?? "", /quickServiceUnknown$/);
+      assert.deepEqual(web.finished(), []);
+    }
+  }
+});
+
 test("Zepto searches product terms without a pack, but preserves size-only queries", () => {
   assert.equal(
     searchUrl("zepto", "amul milk 500 ml"),

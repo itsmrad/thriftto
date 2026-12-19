@@ -1,7 +1,8 @@
 import type { Provider } from "./capture";
 import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
-import { observeSession } from "./session";
+import { accountPages, observeSession } from "./session";
+import { sessionRegion } from "./session-trace";
 
 type Target = {
   provider: Provider;
@@ -11,6 +12,7 @@ type Target = {
   token: string;
   check: boolean;
   hasPoint?: boolean;
+  accountOnly?: boolean;
 };
 declare const target: Target;
 
@@ -124,6 +126,12 @@ function productIds() {
 
 function deliveryChips(selector: string) {
   let chips = visible(selector);
+  if (target.provider === "zepto") {
+    const addresses = chips.filter((el) =>
+      el.matches('[data-testid="user-address"]'),
+    );
+    if (addresses.length) return addresses;
+  }
   if (
     !["amazon-now", "flipkart-minutes", "bigbasket", "zepto"].includes(
       target.provider,
@@ -238,12 +246,36 @@ function sync() {
   let trace = (step: string, _chosen?: number) => {
     if (__DEV__) post(`trace:${JSON.stringify({ step })}`);
   };
+  function reportSession() {
+    if (__DEV__) post(`account:${JSON.stringify(sessionRegion(document))}`);
+    const session = observeSession(
+      document,
+      target.provider,
+      target.accountOnly,
+    );
+    if (session) post(`session:${session}`);
+    return session;
+  }
+  if (target.accountOnly) {
+    function checkAccount() {
+      if (
+        window !== top ||
+        location.href !== accountPages[target.provider] ||
+        document.querySelector(
+          'input[type="password"],input[type="tel"],input[autocomplete="one-time-code"]',
+        )
+      )
+        return;
+      if (!reportSession() && ++ticks < 4) setTimeout(checkAccount, 1200);
+    }
+    checkAccount();
+    return;
+  }
   function finish(state: string) {
     if (target.hasPoint)
       window.dispatchEvent?.(new Event("thriftto-location-finished"));
     if (__DEV__) trace(state);
-    const session = observeSession(document, target.provider);
-    if (session) post(`session:${session}`);
+    reportSession();
     post(state);
   }
   function step() {

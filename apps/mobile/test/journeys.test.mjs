@@ -9,7 +9,7 @@ import { act, create } from "react-test-renderer";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
 const code = buildSync({
-  entryPoints: ["App.tsx"],
+  entryPoints: [require.resolve("../App.tsx")],
   resolveExtensions: [".ts", ".tsx", ".js"],
   loader: { ".png": "empty" },
   bundle: true,
@@ -305,6 +305,25 @@ test("onboarding picks a map location and begins store sync", async (t) => {
   ui.label(/^Zepto, .*Sign in required for prices/);
   assert.equal(ui.text().match(/Location synced · Test City/g)?.length, 2);
 });
+test("explicit account checks verify sign-in without changing price access or sending the delivery area", async (t) => {
+  const ui = await launch(t);
+  await ui.press(/^Connect your stores/);
+  await ui.press("Check sign-in on Blinkit");
+  const web = ui
+    .webs()
+    .find((w) => w.source.uri === "https://blinkit.com/account");
+  const script = await ui.load(web);
+  const target = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  assert.equal(target.accountOnly, true);
+  assert.equal(target.pin, undefined);
+  assert.equal(target.locality, undefined);
+  await ui.send(web, `thriftto-location:${target.token}:synced`);
+  await ui.send(web, `thriftto-location:${target.token}:session:signed-in`);
+  await ui.press("Close Blinkit");
+  ui.label(/^Blinkit, Connected. Signed in/);
+  ui.label(/^Zepto, Connected/);
+});
+
 test("search reports a store refusal and login gate", async (t) => {
   const ui = await launch(t);
   await ui.search();
@@ -313,6 +332,7 @@ test("search reports a store refusal and login gate", async (t) => {
   assert.match(ui.text(), /blocked/);
   await ui.press(/^Connect your stores/);
   ui.label(/^Zepto, .*Sign in required for prices/);
+  ui.label("Check sign-in on Zepto");
 });
 
 const names = [
@@ -382,15 +402,34 @@ test("Ask requires consent and falls back to manual editing at the budget cap", 
   await ui.change("Shopping list", "something for breakfast");
   await ui.press("Preview list");
   await ui.press(/^Ask thriftto to read/);
-  assert.equal(ui.alerts[0].title, "Use AI for this session?");
+  assert.match(ui.text(), /Use AI for this session\?/);
   assert.equal(ui.requests.length, 0);
-  await act(async () => ui.alerts[0].buttons[0].onPress());
+  await ui.press("Not now");
   assert.equal(ui.requests.length, 0);
   await ui.press(/^Ask thriftto to read/);
-  await act(async () => ui.alerts[1].buttons[1].onPress());
+  await ui.press("Allow AI for this session");
   assert.equal(ui.requests.length, 1);
   ui.label("Paste a list");
   assert.match(ui.text(), /Couldn’t read that line/);
+});
+test("plan explanations stay silent on decline and show an error on failure", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^View cart/);
+  const explain = "Ask thriftto to explain this plan";
+  await ui.press(explain);
+  await ui.press("Not now");
+  assert.deepEqual(ui.requests, []);
+  assert.deepEqual(ui.alerts, []);
+  await ui.press(explain);
+  await ui.press("Allow AI for this session");
+  assert.deepEqual(
+    ui.requests.map((r) => r.task),
+    ["savings"],
+  );
+  assert.equal(ui.alerts[0].title, "Couldn’t explain this plan");
+  ui.label(explain);
 });
 test("auto-adjust and pinned choice reach cart", async (t) => {
   const ui = await results(t);
