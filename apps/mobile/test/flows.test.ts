@@ -438,6 +438,40 @@ test("a verified visible location starts one PIN-bound price check and never sen
   act(() => renderer.unmount());
 });
 
+test("the visible Minutes sheet supplies the chosen point only when Add New opens", () => {
+  const storePoint = require("../store-point.ts");
+  const map = "https://www.flipkart.com/address-map/changeShippingAddress/add";
+  const point = { latitude: 19, longitude: 73 };
+  const injectJavaScript = test.mock.fn((_script: string) => {});
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "flipkart-minutes",
+        mode: "connect",
+        uri: "https://www.flipkart.com/my-account",
+      },
+      displayArea: { pin: offer.pin, point },
+    },
+    { "./store-point": storePoint },
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  const web = find("web");
+  assert.equal(web.props.injectedJavaScriptBeforeContentLoaded, undefined);
+  web.props.onNavigationStateChange({ url: web.props.source.uri });
+  web.props.onNavigationStateChange({ url: `${map}/edit` });
+  assert.equal(injectJavaScript.mock.callCount(), 0);
+  web.props.onNavigationStateChange({ url: `${map}?source=account` });
+  assert.equal(injectJavaScript.mock.callCount(), 1);
+  assert.equal(
+    injectJavaScript.mock.calls[0]?.arguments[0],
+    storePoint.storePositionScript(map, point),
+  );
+  act(() => renderer.unmount());
+});
+
 test("background Minutes starts on document readiness and accepts only its preview redirect", () => {
   const injectJavaScript = test.mock.fn((_script: string) => {});
   const unverified = test.mock.fn();
@@ -558,11 +592,10 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
       children: "Location synced on 1 of 2 connected stores",
     }),
   );
-  assert.ok(
-    chooser.renderer.root.findByProps({
-      accessibilityLabel: "Zepto, Connected. Location unconfirmed",
-    }),
-  );
+  const zepto = chooser.renderer.root.findByProps({
+    accessibilityLabel: "Zepto, Connected. Location unconfirmed",
+  });
+  assert.equal(zepto.props.accessibilityValue.text, "Sign-in status unknown");
   act(() => chooser.renderer.unmount());
   const results = renderScreen(
     "Stores",
@@ -604,6 +637,30 @@ test("guest onboarding walks through unconnected stores and offers login only wh
     open.mock.calls.map((call) => call.arguments[0].mode),
     ["address", "address", "connect"],
   );
+  act(() => renderer.unmount());
+});
+
+test("Minutes offers a login shortcut beside its location setup", () => {
+  const open = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      open,
+      states: { "flipkart-minutes": "address" },
+      results: {},
+      connected: [],
+      reduced: true,
+    },
+    {},
+    "ConnectStores",
+  );
+  press("Sign in to Flipkart for Minutes prices");
+  assert.equal(
+    open.mock.calls[0]?.arguments[0].uri,
+    "https://www.flipkart.com/account/login",
+  );
+  press("Flipkart Minutes, Set location");
+  assert.equal(open.mock.calls[1]?.arguments[0].mode, "address");
   act(() => renderer.unmount());
 });
 
@@ -790,6 +847,76 @@ test("visible store failures discard the failing URL and disable reconciliation"
   );
 });
 
+test("BigBasket shows its guest login step and offers only the original basket externally", () => {
+  const uri = cart.CHECKOUT_PAGES.bigbasket.url;
+  const confirmExternal = test.mock.fn();
+  const { renderer, find, press } = renderScreen(
+    "Stores",
+    { page: { provider: "bigbasket", mode: "checkout", uri } },
+    {
+      "./ui": {
+        design: {},
+        palette: {},
+        Button: "button",
+        Bar: "bar",
+        Icon: "icon",
+        confirmExternal,
+      },
+    },
+    "StorePage",
+  );
+  const web = find("web");
+  const url = "https://www.bigbasket.com/auth/login/?next=%2Fbasket%2F";
+  assert.equal(
+    web.props.onShouldStartLoadWithRequest({ url, isTopFrame: true }),
+    true,
+  );
+  act(() => web.props.onLoad({ nativeEvent: { url } }));
+  assert.match(
+    JSON.stringify(renderer.toJSON()),
+    /Sign in on BigBasket to view your basket/,
+  );
+  assert.equal(confirmExternal.mock.callCount(), 0);
+  press("Open BigBasket basket outside thriftto");
+  assert.deepEqual(
+    [...(confirmExternal.mock.calls[0]?.arguments ?? [])],
+    [uri],
+  );
+  act(() => renderer.unmount());
+});
+
+test("Amazon guest verification starts directly on the public listing after PIN sync", () => {
+  const page = require("../search.ts").setupPage("amazon-now", "address");
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page, background: true, locality: "Sample Area", pin: "400001" },
+    { "./capture.bundle": require("../capture.bundle.ts") },
+    "StorePage",
+    false,
+    { injectJavaScript: () => {} },
+  );
+  const root = "https://www.amazon.in/";
+  act(() => {
+    find("web").props.onShouldStartLoadWithRequest({
+      url: `${root}ap/signin`,
+      isTopFrame: true,
+    });
+  });
+  const web = find("web").props;
+  assert.equal(web.injectedJavaScript, undefined);
+  act(() => web.onLoad({ nativeEvent: { url: root } }));
+  act(() =>
+    web.onMessage({
+      nativeEvent: { url: root, data: "thriftto-location:job:synced" },
+    }),
+  );
+  assert.equal(
+    find("web").props.source.uri,
+    require("../bridge.ts").nowListing("milk"),
+  );
+  act(() => renderer.unmount());
+});
+
 test("Amazon guest sync only trusts the PIN confirmed on the same-origin picker", () => {
   const page = require("../search.ts").setupPage("amazon-now", "address");
   const unverified = test.mock.fn();
@@ -970,6 +1097,212 @@ test("duplicate WKWebView history finishes preserve the pending capture but a ne
   act(() => renderer.unmount());
 });
 
+test("Instamart keeps the priced WebView for one matching cart job and requires its receipt", () => {
+  const url = "https://www.swiggy.com/instamart/search?query=milk";
+  const canonical = `${url}&custom_back=true`;
+  const search = { kind: "search", id: "i", provider: "instamart", url };
+  const listingAdd: { current?: import("../Stores.tsx").ListingAdd } = {};
+  const injectJavaScript = test.mock.fn();
+  const { find, renderer } = renderScreen(
+    "Stores",
+    { jobs: [search], report: test.mock.fn(), listingAdd },
+    {
+      "./ui": { design: { ios: true }, palette: {} },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
+    "HiddenPages",
+    false,
+    { injectJavaScript },
+  );
+  const page = find("web");
+  const message = (body: object) => ({
+    nativeEvent: {
+      url: canonical,
+      data: JSON.stringify({ operation: "job", ...body }),
+    },
+  });
+  act(() => {
+    page.props.onLoadStart({ nativeEvent: { url } });
+    page.props.onMessage(message({ href: url, data: "prices" }));
+    renderer.update(
+      createElement(
+        renderer.root.type as ComponentType<Record<string, unknown>>,
+        { jobs: [], listingAdd, retainListing: true },
+      ),
+    );
+  });
+  const cartJob = {
+    kind: "cart",
+    id: "line",
+    provider: "instamart",
+    url: canonical,
+    productId: "search-aaaaaaaa",
+    quantity: 1,
+    priceInr: "31",
+    searchOnly: true,
+  } as const;
+  const report = test.mock.fn();
+  assert.ok(listingAdd.current);
+  assert.equal(listingAdd.current({ ...cartJob, url }, report), undefined);
+  let release: (() => void) | undefined;
+  act(() => {
+    release = listingAdd.current?.(cartJob, report);
+  });
+  assert.equal(find("web"), page);
+  assert.equal(page.props.source.uri, url);
+  assert.equal(listingAdd.current, undefined);
+  assert.equal(injectJavaScript.mock.callCount(), 1);
+  page.props.onLoad({ nativeEvent: { url: canonical } });
+  assert.equal(injectJavaScript.mock.callCount(), 1);
+  page.props.onMessage(message({ href: url, data: "job" }));
+  assert.equal(report.mock.callCount(), 0);
+  page.props.onMessage(
+    message({ href: canonical, product: cartJob.productId, data: "job" }),
+  );
+  assert.equal(report.mock.calls[0]?.arguments[1].readback, true);
+  assert.equal(JSON.parse(report.mock.calls[0]?.arguments[1].data).added, 1);
+  act(() => release?.());
+  assert.equal(
+    renderer.root.findAll((node) => String(node.type) === "web").length,
+    0,
+  );
+  act(() => renderer.unmount());
+});
+
+test("Instamart backs off after a main-frame refusal without loading the next listing", () => {
+  for (const statusCode of [403, 429]) {
+    const url = "https://www.swiggy.com/instamart/search?query=milk";
+    const job = { kind: "search", id: "i", provider: "instamart", url };
+    const report = test.mock.fn();
+    let id = 0;
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { jobs: [job], report },
+      { "expo-crypto": { randomUUID: () => String(++id) } },
+      "HiddenPages",
+    );
+    const web = find("web").props;
+    web.onHttpError({
+      nativeEvent: { url: "https://www.swiggy.com/icon", statusCode },
+    });
+    assert.equal(report.mock.callCount(), 0);
+    web.onHttpError({ nativeEvent: { url, statusCode } });
+    assert.equal(report.mock.calls[0]?.arguments[1].reason, "blocked");
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { jobs: [{ ...job, id: "b" }], report },
+        ),
+      ),
+    );
+    assert.equal(
+      renderer.root.findAll((node) => String(node.type) === "web").length,
+      0,
+    );
+    assert.equal(report.mock.calls[1]?.arguments[1].reason, "blocked");
+    act(() => renderer.unmount());
+  }
+});
+
+test("Instamart HTTP 200 refusal messages block the next search or cart load", () => {
+  const url = "https://www.swiggy.com/instamart/search?query=milk";
+  const search = { kind: "search", id: "search", provider: "instamart", url };
+  const cart = {
+    ...search,
+    kind: "cart",
+    id: "line",
+    productId: "search-aaaaaaaa",
+    quantity: 1,
+    priceInr: "31",
+    searchOnly: true,
+  };
+  for (const job of [search, cart]) {
+    const report = test.mock.fn();
+    let id = 0;
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { jobs: [job], report },
+      {
+        "expo-crypto": { randomUUID: () => String(++id) },
+        "./ui": { design: { ios: true }, palette: {} },
+        "./capture.bundle": require("../capture.bundle.ts"),
+      },
+      "HiddenPages",
+      false,
+      { injectJavaScript() {} },
+    );
+    const web = find("web").props;
+    const event = { nativeEvent: { url } };
+    web.onLoadStart(event);
+    web.onLoad(event);
+    const data =
+      job === search
+        ? { type: "thriftto-capture", page: "blocked", candidates: [] }
+        : {
+            type: "thriftto-cart",
+            status: "attention",
+            page: "blocked",
+            added: 0,
+          };
+    web.onMessage({
+      nativeEvent: {
+        url,
+        data: JSON.stringify({
+          operation: "1",
+          href: url,
+          product: job === cart ? cart.productId : undefined,
+          data: JSON.stringify(data),
+        }),
+      },
+    });
+    assert.equal(report.mock.calls.at(-1)?.arguments[1].type, "message");
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { jobs: [job === search ? cart : search], report },
+        ),
+      ),
+    );
+    assert.equal(
+      renderer.root.findAll((node) => String(node.type) === "web").length,
+      0,
+    );
+    assert.equal(report.mock.calls.at(-1)?.arguments[1].reason, "blocked");
+    act(() => renderer.unmount());
+  }
+});
+
+test("Zepto permits a single exact iOS search reload, never a changed query", () => {
+  const url = "https://www.zepto.com/search?query=milk";
+  for (const next of [url, `${url}&page=2`, url.replace("milk", "eggs")]) {
+    const report = test.mock.fn();
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { jobs: [{ kind: "search", id: "z", provider: "zepto", url }], report },
+      {
+        "./ui": { design: { ios: true }, palette: {} },
+        "./capture.bundle": require("../capture.bundle.ts"),
+      },
+      "HiddenPages",
+    );
+    const web = find("web").props;
+    const event = { nativeEvent: { url } };
+    web.onLoadStart(event);
+    web.onLoad(event);
+    const request = { url: next, isTopFrame: true };
+    assert.equal(web.onShouldStartLoadWithRequest(request), next === url);
+    if (next === url) {
+      web.onLoadStart(event);
+      assert.equal(report.mock.callCount(), 1);
+      assert.equal(web.onShouldStartLoadWithRequest(request), false);
+    }
+    assert.equal(report.mock.calls[1]?.arguments[1].reason, "navigation");
+    act(() => renderer.unmount());
+  }
+});
+
 test("Instamart can reload the exact iOS listing once without restarting its deadline", () => {
   const url = "https://www.swiggy.com/instamart/search?query=milk";
   const report = test.mock.fn();
@@ -1123,6 +1456,61 @@ test("the results strip explains skipped stores and opens recovery in one tap", 
       ["bigbasket", "https://www.bigbasket.com/", "address"],
       ["amazon-now", "https://www.amazon.in/tez/browse/home", "address"],
     ],
+  );
+  act(() => renderer.unmount());
+});
+
+test("JioMart explains the quick-delivery requirement when no verified products match", () => {
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      connected: ["jiomart"],
+      states: { jiomart: "connected" },
+      results: {
+        jiomart: {
+          status: "no_results",
+          diagnostic:
+            "www.jiomart.com/products · ok · 14000 ms · 14 cards · quickServiceUnknown",
+        },
+      },
+      hasProducts: false,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  assert.match(
+    JSON.stringify(renderer.toJSON()),
+    /No verified quick-delivery matches/,
+  );
+  act(() => renderer.unmount());
+});
+
+test("a disconnected Minutes location gate offers Flipkart sign-in without replacing the address picker", () => {
+  const fix = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      connected: [],
+      states: { "flipkart-minutes": "address" },
+      results: {
+        "flipkart-minutes": {
+          status: "attention",
+          reason: "location",
+          url: "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
+        },
+      },
+      fix,
+      hasProducts: false,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  press("Sign in to Flipkart for Minutes prices");
+  assert.deepEqual(
+    [...(fix.mock.calls[0]?.arguments ?? [])],
+    ["flipkart-minutes", "https://www.flipkart.com/account/login", "fix"],
   );
   act(() => renderer.unmount());
 });
@@ -1847,6 +2235,49 @@ test("a scoped quantity readback confirms just the reserved item without another
   assert.equal(current[0]?.uncertain, undefined);
   assert.equal(current[1]?.added, 0);
   assert.equal(find("sheet").props.background.props.jobs.length, 0);
+  act(() => renderer.unmount());
+});
+
+test("a timeout or load error reports the failure without disconnecting a verified store", () => {
+  let search!: Parameters<typeof startSearch>[0];
+  const record = test.mock.fn();
+  const { renderer, find, press } = renderScreen(
+    "App",
+    {},
+    {
+      "./Stores": {
+        useConnected: () => ({ connected: ["blinkit"], states: {}, record }),
+        HiddenPages: "jobs",
+        Results: "results",
+      },
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: typeof search) => {
+          search = options;
+          return { cancel() {} };
+        },
+      },
+    },
+  );
+  act(() => find("TextInput").props.onChangeText("milk"));
+  press("Compare prices");
+  const url = "https://blinkit.com/s/?q=milk";
+  act(() => search.update("blinkit", { status: "timed_out", url }));
+  assert.equal(find("results").props.results.blinkit.status, "timed_out");
+  assert.equal(record.mock.callCount(), 0);
+  press("Compare prices");
+  act(() =>
+    search.update("blinkit", { status: "attention", reason: "error", url }),
+  );
+  assert.equal(find("results").props.results.blinkit.reason, "error");
+  assert.equal(record.mock.callCount(), 0);
+  press("Compare prices");
+  act(() =>
+    search.update("blinkit", { status: "attention", reason: "login", url }),
+  );
+  assert.equal(record.mock.callCount(), 1);
+  assert.equal(record.mock.calls[0]?.arguments[0], "blinkit");
+  assert.equal(record.mock.calls[0]?.arguments[1], "login");
   act(() => renderer.unmount());
 });
 

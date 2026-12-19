@@ -21,5 +21,7 @@ jobs:
           node-version-file: .node-version
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm check
+      - run: corepack pnpm test:coverage
       - run: corepack pnpm exec playwright install --with-deps chromium webkit
+      - run: corepack pnpm test:integration
       - run: corepack pnpm test:replay

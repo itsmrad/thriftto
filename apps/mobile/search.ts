@@ -83,6 +83,7 @@ export const PRODUCTION_PARALLEL = 2;
 export const STORE_TIMEOUT_MS = 15_000;
 export const SETTLE_MS = 8_000;
 const SLOW_STORES: Partial<Record<Provider, number>> = {
+  zepto: 20_000,
   instamart: 20_000,
   "amazon-now": 20_000,
   jiomart: 20_000,
@@ -378,9 +379,13 @@ export function runJobs<T>(options: {
   };
 }
 
-export type Attention = "login" | "location" | "captcha" | "blocked" | "error";
+export type Attention =
+  "login" | "location" | "captcha" | "blocked" | "error" | "quickService";
 
-export type StoreResult = { diagnostic?: string } & (
+export type StoreResult = {
+  diagnostic?: string;
+  session?: import("./session.ts").Session;
+} & (
   | Closed
   | { status: "found"; items: ReviewItem[] }
   | { status: "no_results" }
@@ -397,12 +402,14 @@ export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
   timed_out: "Didn’t load in time",
 };
 
+export const INSTAMART_BUSY = "Instamart is busy. Retry in a minute";
 export const ATTENTION_TEXT: Record<Attention, string> = {
   login: "Sign in on the store",
   location: "Set your delivery location on the store",
   captcha: "The store wants you to complete a check",
   blocked: "The store blocked this search",
   error: "The store page didn’t load",
+  quickService: "Prices found, but quick delivery wasn’t confirmed",
 };
 
 const listings = new WeakMap<ReviewItem, string>();
@@ -455,17 +462,25 @@ export function settleSearch(
   }
   const result = acceptCapture(event.data, job.provider, now);
   if ("error" in result) return undefined;
-  const count = result.diagnostic?.cards ?? result.items.length;
+  const count =
+    result.diagnostic?.cards ?? result.items.length + result.dropped.length;
+  const session = result.session ? { session: result.session } : {};
   const reason = result.diagnostic?.reason ?? "none";
+  const quickMissing =
+    job.provider === "bigbasket" &&
+    !result.items.length &&
+    (result.dropped.length > 0 || reason === "quickServiceUnknown");
   const synthetic = result.items.filter((item) => item.searchOnly).length;
   const diagnostic = describe(
     result.page,
     count,
     result.page !== "ok"
       ? "not captured"
-      : !result.items.length && count && reason === "none"
-        ? "candidate rejected"
-        : reason,
+      : quickMissing
+        ? "quickServiceUnknown"
+        : !result.items.length && count && reason === "none"
+          ? "candidate rejected"
+          : reason,
   );
   const counts = result.items.length
     ? ` · ${result.items.length - synthetic} real / ${synthetic} synthetic`
@@ -474,14 +489,24 @@ export function settleSearch(
     return {
       status: "attention",
       reason: result.page,
+      ...session,
       url: job.url,
       diagnostic,
     };
   if (
     !result.items.length &&
-    (count || reason === "parserError" || reason === "searchIncomplete")
+    (count ||
+      quickMissing ||
+      reason === "parserError" ||
+      reason === "searchIncomplete")
   )
-    return { status: "attention", reason: "error", url: job.url, diagnostic };
+    return {
+      status: "attention",
+      reason: quickMissing ? "quickService" : "error",
+      url: job.url,
+      diagnostic,
+      ...session,
+    };
   const items = pin
     ? result.items.map((item) => ({ ...item, pin }))
     : result.items;
@@ -502,8 +527,9 @@ export function settleSearch(
         status: "found",
         items,
         diagnostic: diagnostic + counts,
+        ...session,
       }
-    : { status: "no_results", diagnostic };
+    : { status: "no_results", diagnostic, ...session };
 }
 
 export function startSearch(options: {

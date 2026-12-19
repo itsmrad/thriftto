@@ -38,6 +38,7 @@ const examples = [
   "500 ml doodh, 1 kg pyaaz",
 ];
 export function Assistant({
+  consent,
   pin,
   ask,
   cart,
@@ -46,6 +47,7 @@ export function Assistant({
   reduced,
   searching,
 }: Props & {
+  consent?: React.ReactNode;
   pin: string | undefined;
   add: (lines: Line[]) => boolean;
   reduced: boolean;
@@ -183,7 +185,8 @@ export function Assistant({
         </Text>
         <Icon name="next" size={16} color={c.muted} />
       </Button>
-      {open && (
+      {consent}
+      {open && !consent && (
         <Sheet
           title={title}
           closeLabel="Close shopping list"

@@ -170,8 +170,14 @@ test("payment handoffs use cart routes or a single visible storefront control", 
       provider === "blinkit"
         ? '<div class="CartButton__Button-sc-1fuy2nj-5">My Cart</div>'
         : '<button aria-label="Go to cart">Cart</button>';
+    const nowDrawer =
+      '<div role="button" aria-label="Click to open bottomsheet to view shopping cart with 2 items and total payable ₹62">₹62 2 items</div>';
     for (const [html, url, expected] of [
       [control, href, 1],
+      [nowDrawer, href, provider === "amazon-now" ? 1 : 0],
+      [control + nowDrawer, href, provider === "amazon-now" ? 0 : 1],
+      [nowDrawer.replace("₹62 2 items", "Pay now"), href, 0],
+      [nowDrawer.replace("view shopping cart", "checkout"), href, 0],
       [
         '<button aria-label="View cart">2 items</button>',
         href,

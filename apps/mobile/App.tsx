@@ -68,6 +68,7 @@ import {
   ConnectStores,
   connectionLabel,
   HiddenPages,
+  type ListingAdd,
   Results,
   StorePage,
   useConnected,
@@ -434,6 +435,7 @@ function Compare() {
   const request = useRef<AbortController | null>(null);
   const run = useRef<ReturnType<typeof startSearch> | null>(null);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
+  const listingAdd = useRef<ListingAdd>(undefined);
   const [storeResults, setStoreResults] = useState<
     Partial<Record<Provider, StoreResult | "loading">>
   >({});
@@ -478,6 +480,8 @@ function Compare() {
   const {
     connected,
     states = {},
+    sessions,
+    observe,
     record,
     connect,
     disconnect,
@@ -510,7 +514,7 @@ function Compare() {
       if (!savedArea) setPicker(true);
     }
   }, [firstRun, ready, savedArea]);
-  const ask = useAssistant();
+  const { ask, consent } = useAssistant() ?? {};
   const cartPin = cart[0]?.pin;
   useEffect(() => {
     if (savedArea) setArea(savedArea);
@@ -521,6 +525,33 @@ function Compare() {
   const [handoff, setHandoff] = useState<Provider>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const reduced = useReducedMotion();
+  const consentSheet = consent && (
+    <Sheet
+      title="Use AI for this session?"
+      closeLabel="Cancel AI request"
+      close={() => consent.answer(false)}
+      reduced={reduced}
+    >
+      <Text style={s.disclosure}>
+        When you tap Ask thriftto, thriftto sends the selected line or product
+        descriptions to Anthropic. Plan explanations send only stores, counts
+        and amounts to Anthropic; names stay on our server. Our API uses a
+        random installation ID for rate limits. Don’t include personal details.
+      </Text>
+      <Button
+        accessibilityLabel="Allow AI for this session"
+        onPress={() => consent.answer(true)}
+      >
+        <Text style={s.action}>Allow AI for this session</Text>
+      </Button>
+      <Button
+        accessibilityLabel="Not now"
+        onPress={() => consent.answer(false)}
+      >
+        <Text style={s.action}>Not now</Text>
+      </Button>
+    </Sheet>
+  );
   const favorites = useFavorites();
   const scroll = useRef<FlatList<ProductPacks>>(null);
   useEffect(
@@ -600,8 +631,16 @@ function Compare() {
       connected: providers,
       mount: setJobs,
       update: (provider, outcome) => {
-        if (verify || outcome.status !== "no_results")
-          record(provider, connectionState(outcome));
+        const state = connectionState(outcome);
+        observe?.(provider, state === "login" ? "price-gate" : outcome.session);
+        const inconclusive =
+          outcome.status === "no_results" ||
+          outcome.status === "timed_out" ||
+          (outcome.status === "attention" &&
+            (outcome.reason === "error" ||
+              outcome.reason === "quickService" ||
+              (provider === "instamart" && outcome.reason === "blocked")));
+        if (verify || !inconclusive) record(provider, state);
         let result = outcome;
         if (outcome.status === "found") {
           const items = verify ? outcome.items : outcome.items.filter(score);
@@ -712,8 +751,14 @@ function Compare() {
     resetArea();
     if (next.locality || area?.locality) setStoresOpen(true);
   }
+  function markSynced(provider: Provider) {
+    setSynced((previous) =>
+      previous.includes(provider) ? previous : [...previous, provider],
+    );
+  }
   function syncStores(first?: Visible) {
     cancel();
+    setSynced([]);
     setStoreResults({});
     setFound([]);
     const visibleInstamart = firstRun && !connected.includes("instamart");
@@ -928,6 +973,7 @@ function Compare() {
 
   return (
     <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
+      {consent?.task === "match" && consentSheet}
       <StatusBar
         barStyle={scheme === "light" ? "dark-content" : "light-content"}
       />
@@ -1137,6 +1183,7 @@ function Compare() {
               </>
             )}
             <Assistant
+              consent={consent?.task === "basket" && consentSheet}
               pin={ready ? area?.pin : undefined}
               ask={ask}
               cart={cart}
@@ -1211,7 +1258,15 @@ function Compare() {
           </Button>
         </SafeAreaView>
       )}
-      <HiddenPages jobs={jobs} report={run.current?.event} />
+      <HiddenPages
+        jobs={jobs}
+        report={run.current?.event}
+        listingAdd={listingAdd}
+        retainListing={
+          !page &&
+          found.some((item) => item.provider === "instamart" && item.searchOnly)
+        }
+      />
       {addFor && (
         <AddSheet
           product={addFor}
@@ -1273,6 +1328,10 @@ function Compare() {
           };
           return (
             <StorePage
+              observe={observe}
+              synced={() => {
+                if (syncRun.current === runId) markSynced(provider);
+              }}
               key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}`}
               background
               displayArea={area}
@@ -1305,6 +1364,7 @@ function Compare() {
         })}
       {storesOpen && !page && !picker && !switchTo && !cartOpen && (
         <ConnectStores
+          sessions={sessions}
           pending={queue}
           syncAll={() => syncStores()}
           unshown={unshown}
@@ -1340,6 +1400,8 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          consent={consent?.task === "savings" && consentSheet}
+          listingAdd={listingAdd}
           testAdd={testAdd}
           ask={ask}
           handoff={handoff}
@@ -1370,14 +1432,9 @@ function Compare() {
       )}
       {page && (
         <StorePage
+          observe={observe}
           displayArea={area}
-          synced={() =>
-            setSynced((previous) =>
-              previous.includes(page.provider)
-                ? previous
-                : [...previous, page.provider],
-            )
-          }
+          synced={() => markSynced(page.provider)}
           pin={area?.pin}
           locality={area?.locality}
           reconcile={
@@ -1417,7 +1474,7 @@ function Compare() {
           page={page}
           done={finishPage}
           unverified={(state, outcome) => {
-            if (state === "address" || state === "login")
+            if (state === "address")
               setSynced((previous) =>
                 previous.filter((store) => store !== page.provider),
               );
@@ -1539,6 +1596,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  disclosure: { ...type.body, color: c.ivory },
   gridRow: { gap: space.m, marginBottom: space.xl },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },

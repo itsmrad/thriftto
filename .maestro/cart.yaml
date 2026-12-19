@@ -1,0 +1,46 @@
+appId: host.exp.Exponent
+---
+- tapOn: "Search for Milk"
+- runFlow: settled.yaml
+- extendedWaitUntil:
+    visible: "Sample Milk, .*"
+    timeout: 60000
+- tapOn: "Sample Milk, .*"
+- assertVisible: "Close product"
+- takeScreenshot: product-photo
+- tapOn: "Close product"
+- tapOn: "Add Sample Milk, .*"
+- assertVisible: "Auto-adjust, recommended.*"
+- tapOn: "Add 1 Sample Milk, .*auto-adjust.*"
+- tapOn: "View cart, 1 items"
+- tapOn: "Apply suggestion.*"
+- assertVisible: "Sample Milk, .*Zepto, quantity 1"
+- tapOn: "Close cart"
+- runFlow:
+    file: search.yaml
+    env:
+      QUERY: "fresh milk"
+- runFlow: settled.yaml
+- extendedWaitUntil:
+    visible: "Add Sample Fresh Milk, .*"
+    timeout: 60000
+- tapOn: "Add Sample Fresh Milk, .*"
+- tapOn: "Blinkit, .*in stock.*"
+- tapOn: "Add 1 Sample Fresh Milk, .*Blinkit.*"
+- tapOn: "View cart, 2 items"
+- tapOn: "Review 2 orders one at a time"
+- assertVisible: "Return to all stores"
+- assertVisible: "Sample Fresh Milk, .*pinned to Blinkit.*"
+- scrollUntilVisible:
+    element: "Checkout on .*"
+- tapOn: "Checkout on .*"
+- tapOn: "Review on .*"
+- extendedWaitUntil:
+    visible: "1 added on (Blinkit|Zepto).*"
+    timeout: 30000
+- tapOn: "Continue to .*"
+- assertVisible: "Close (Zepto|Blinkit)"
+- tapOn: "Close (Zepto|Blinkit)"
+- tapOn:
+    text: "Close cart"
+    optional: true

@@ -116,6 +116,25 @@ test("the signed-in fixture settles after a canonical commit or a same-document 
   }
 });
 
+test("Instamart's temporary refusal is not an empty listing or a login request", () => {
+  const document = parseHTML(
+    "<html><body>We'll be back shortly</body></html>",
+  ).document;
+  const replies: string[] = [];
+  runInNewContext(captureScript, {
+    document,
+    location: new URL(original),
+    window: {
+      __thrifttoSettle: 0,
+      ReactNativeWebView: { postMessage: (text: string) => replies.push(text) },
+    },
+    URL,
+    URLSearchParams,
+    setTimeout: (f: () => void) => f(),
+  });
+  assert.equal(JSON.parse(replies[0] ?? "{}").page, "blocked");
+});
+
 test("Instamart waits for hydration before reporting the login prompt instead of zero results", () => {
   const document = parseHTML(
     "<html><body>Log in to continue<button>Log in</button></body></html>",

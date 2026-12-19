@@ -1,6 +1,8 @@
 import type { Provider } from "./capture";
 import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
+import { accountPages, observeSession } from "./session";
+import { sessionRegion } from "./session-trace";
 
 type Target = {
   provider: Provider;
@@ -10,6 +12,7 @@ type Target = {
   token: string;
   check: boolean;
   hasPoint?: boolean;
+  accountOnly?: boolean;
 };
 declare const target: Target;
 
@@ -87,6 +90,15 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
     (target.provider === "zepto" || target.provider === "flipkart-minutes")
   ) {
     const locality = words(target.locality.split(",")[0] ?? "");
+    if (target.provider === "flipkart-minutes") {
+      const parts = /^(.{4,}) ([a-z0-9]+ block)$/.exec(locality);
+      if (
+        parts &&
+        ` ${text} `.includes(` ${parts[1]} `) &&
+        ` ${text} `.includes(` ${parts[2]} `)
+      )
+        return true;
+    }
     if (
       locality.length >= 4 &&
       /\p{L}/u.test(locality) &&
@@ -123,6 +135,12 @@ function productIds() {
 
 function deliveryChips(selector: string) {
   let chips = visible(selector);
+  if (target.provider === "zepto") {
+    const addresses = chips.filter((el) =>
+      el.matches('[data-testid="user-address"]'),
+    );
+    if (addresses.length) return addresses;
+  }
   if (
     !["amazon-now", "flipkart-minutes", "bigbasket", "zepto"].includes(
       target.provider,
@@ -132,7 +150,7 @@ function deliveryChips(selector: string) {
   if (!chips.length) {
     const candidates = Array.from(
       document.querySelectorAll<HTMLElement>(
-        "header,[role=banner],button,[role=button],[aria-label],span,p,div",
+        "header,[role=banner],button,[role=button],[aria-label],span,p,div,a:not([href])",
       ),
     ).slice(0, 350);
     chips = candidates.filter((el) => {
@@ -159,7 +177,11 @@ function deliveryChips(selector: string) {
             text,
           ) ||
           (target.provider === "flipkart-minutes" &&
-            /^(?:pin\s*code\s*:?\s*)?\d{6}$/i.test(text))
+            (/^(?:pin\s*code\s*:?\s*)?\d{6}$/i.test(text) ||
+              (el.matches("a:not([href])") &&
+                el.querySelector("svg") &&
+                (el.onclick || /\b\d{1,3}\s*min(?:s|utes)?\b/i.test(text)) &&
+                matches(el, true, true))))
         )
       )
         return false;
@@ -237,10 +259,36 @@ function sync() {
   let trace = (step: string, _chosen?: number) => {
     if (__DEV__) post(`trace:${JSON.stringify({ step })}`);
   };
+  function reportSession() {
+    if (__DEV__) post(`account:${JSON.stringify(sessionRegion(document))}`);
+    const session = observeSession(
+      document,
+      target.provider,
+      target.accountOnly,
+    );
+    if (session) post(`session:${session}`);
+    return session;
+  }
+  if (target.accountOnly) {
+    function checkAccount() {
+      if (
+        window !== top ||
+        location.href !== accountPages[target.provider] ||
+        document.querySelector(
+          'input[type="password"],input[type="tel"],input[autocomplete="one-time-code"]',
+        )
+      )
+        return;
+      if (!reportSession() && ++ticks < 4) setTimeout(checkAccount, 1200);
+    }
+    checkAccount();
+    return;
+  }
   function finish(state: string) {
     if (target.hasPoint)
       window.dispatchEvent?.(new Event("thriftto-location-finished"));
     if (__DEV__) trace(state);
+    reportSession();
     post(state);
   }
   function step() {
@@ -253,11 +301,17 @@ function sync() {
     )
       return finish("manual");
     ticks++;
-    if (guestPin && !selected && !target.check) {
+    if (
+      guestPin &&
+      !selected &&
+      !target.check &&
+      !visible("#GLUXZipUpdateInput").length
+    ) {
       const links = visible("#GLUXMobilePostalCodeLink");
       if (links.length === 1 && links[0]) {
         selected = true;
         (links[0].querySelector("a") ?? links[0]).click();
+        return setTimeout(step, 600);
       }
     }
     if (target.provider === "flipkart-minutes") {
@@ -610,7 +664,7 @@ function sync() {
       } else changed = "";
     }
     if (
-      target.provider === "bigbasket" &&
+      (target.provider === "bigbasket" || guestPin) &&
       target.check &&
       closed &&
       !pinShown &&
