@@ -438,6 +438,40 @@ test("a verified visible location starts one PIN-bound price check and never sen
   act(() => renderer.unmount());
 });
 
+test("the visible Minutes sheet supplies the chosen point only when Add New opens", () => {
+  const storePoint = require("../store-point.ts");
+  const map = "https://www.flipkart.com/address-map/changeShippingAddress/add";
+  const point = { latitude: 19, longitude: 73 };
+  const injectJavaScript = test.mock.fn((_script: string) => {});
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "flipkart-minutes",
+        mode: "connect",
+        uri: "https://www.flipkart.com/my-account",
+      },
+      displayArea: { pin: offer.pin, point },
+    },
+    { "./store-point": storePoint },
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  const web = find("web");
+  assert.equal(web.props.injectedJavaScriptBeforeContentLoaded, undefined);
+  web.props.onNavigationStateChange({ url: web.props.source.uri });
+  web.props.onNavigationStateChange({ url: `${map}/edit` });
+  assert.equal(injectJavaScript.mock.callCount(), 0);
+  web.props.onNavigationStateChange({ url: `${map}?source=account` });
+  assert.equal(injectJavaScript.mock.callCount(), 1);
+  assert.equal(
+    injectJavaScript.mock.calls[0]?.arguments[0],
+    storePoint.storePositionScript(map, point),
+  );
+  act(() => renderer.unmount());
+});
+
 test("background Minutes starts on document readiness and accepts only its preview redirect", () => {
   const injectJavaScript = test.mock.fn((_script: string) => {});
   const unverified = test.mock.fn();

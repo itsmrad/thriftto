@@ -71,7 +71,11 @@ import {
 } from "./search";
 import { accountPages, type Session } from "./session";
 import { logSessionTrace } from "./session-trace";
-import { storePoint, storePositionScript } from "./store-point";
+import {
+  minutesAddressMap,
+  storePoint,
+  storePositionScript,
+} from "./store-point";
 import { radius, space, type } from "./tokens";
 
 import {
@@ -523,6 +527,8 @@ export function StorePage({
       guestNow={addressUrl !== page.uri}
     />
   );
+  const mapPoint =
+    !background && signIn === "flipkart-minutes" && displayArea?.point;
   const browser = (
     <>
       {verificationPages}
@@ -532,6 +538,14 @@ export function StorePage({
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
+          ...(mapPoint && {
+            onNavigationStateChange: ({ url }: { url: string }) => {
+              if (url.split("?")[0] === minutesAddressMap)
+                storefront.current?.injectJavaScript(
+                  storePositionScript(minutesAddressMap, mapPoint),
+                );
+            },
+          }),
           ...(sync &&
             point && {
               injectedJavaScriptBeforeContentLoaded: storePositionScript(
