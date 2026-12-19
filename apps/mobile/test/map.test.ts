@@ -84,3 +84,50 @@ test("autocomplete never hits Nominatim, explicit fallback is identified and can
   assert.deepEqual(await geocode(point, controller.signal, request), []);
   assert.equal(calls.length, 3);
 });
+
+test("numbered phase searches and the selected map pin reject other phases or sector-only results", async () => {
+  const query = "Sample Phase 1, Sample City";
+  const selected = { ...expected, locality: query };
+  const request: typeof fetch = async (url) => {
+    const { hostname, pathname } = new URL(String(url));
+    if (hostname === "photon.komoot.io") {
+      const district = pathname.includes("reverse")
+        ? "Sector 28"
+        : "Sample Phase 3";
+      return Response.json({
+        features: [{ ...feature, properties: { ...properties, district } }],
+      });
+    }
+    return Response.json([
+      { ...fallback, address: { ...address, neighbourhood: "Sample Phase 1" } },
+    ]);
+  };
+  const { signal } = new AbortController();
+  assert.deepEqual(await geocode(query, signal, request), []);
+  assert.deepEqual(await geocode(query, signal, request, true), [selected]);
+  assert.deepEqual(await geocode(point, signal, request, false, selected), [
+    selected,
+  ]);
+  assert.deepEqual(
+    places(
+      {
+        ...fallback,
+        address: { ...address, neighbourhood: "Sample Phase 11" },
+      },
+      query,
+    ),
+    [],
+  );
+  assert.equal(
+    (
+      await geocode(
+        { ...point, latitude: 21 },
+        signal,
+        request,
+        false,
+        selected,
+      )
+    )[0]?.locality,
+    "Sector 28, Sample City",
+  );
+});
