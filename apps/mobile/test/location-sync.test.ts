@@ -7,6 +7,7 @@ import { PROVIDERS, type Provider } from "../capture.ts";
 import { restoreArea } from "../location.ts";
 import { redact } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
+import { accountPages } from "../session.ts";
 
 const headers: Record<Provider, string> = {
   blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
@@ -55,8 +56,15 @@ function run(provider: Provider, mode = "match") {
     });
   }
   if (mode === "locality") chip.textContent = `Deliver to ${area.locality}`;
-  if (mode === "zepto-header")
-    chip.innerHTML = `<h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address">Home · ${area.locality}</h3></button>`;
+  if (mode.startsWith("zepto-header")) {
+    const address = mode === "zepto-header-conflict" ? "560001" : area.locality;
+    chip.innerHTML = `<h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address">Home · ${address}</h3></button>`;
+    if (mode === "zepto-header-missing") chip.querySelector("h3")?.remove();
+  }
+  if (mode === "confirm-location") {
+    chip.removeAttribute("class");
+    chip.setAttribute("role", "button");
+  }
   const listing = (ids: string[]) =>
     ids.map((id) => `<a href="/sample/p/itm?pid=${id}">Sample</a>`).join("");
   if (mode.startsWith("listing"))
@@ -144,9 +152,15 @@ function run(provider: Provider, mode = "match") {
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
         </div>`
         : `<div role="option">${area.locality}, ${area.pin}</div>`;
-  const url = mode.startsWith("guest-pin")
-    ? "https://www.amazon.in/"
-    : setupPage(provider, "address").uri;
+  const accountOnly = mode.startsWith("account-");
+  const url = accountOnly
+    ? accountPages[provider]
+    : mode.startsWith("guest-pin")
+      ? "https://www.amazon.in/"
+      : setupPage(provider, "address").uri;
+  assert.ok(url);
+  if (mode === "account-login")
+    chip.innerHTML = '<input type="tel"><span>Log out</span>';
   const location = {
     href: url,
     pathname: mode.startsWith("preview") ? "/hyperlocal-preview-page" : "/",
@@ -237,6 +251,17 @@ function run(provider: Provider, mode = "match") {
       )
       ?.addEventListener("click", () => {
         actions.push("pick");
+        if (mode === "confirm-location") {
+          section.innerHTML =
+            '<button type="button">Use this location</button>';
+          section.querySelector("button")?.addEventListener("click", () => {
+            actions.push("confirm");
+            chip.setAttribute("data-testid", "user-address");
+            chip.textContent = area.pin;
+            section.remove();
+          });
+          return;
+        }
         if (mode === "point-map") {
           section.innerHTML = `<div class="gm-style"></div><button type="button">Current location</button><p>${area.pin}</p><button type="button">Confirm Location</button>`;
           section
@@ -304,7 +329,8 @@ function run(provider: Provider, mode = "match") {
       provider,
       url,
       token: "test",
-      check: mode === "unknown",
+      accountOnly,
+      check: mode === "unknown" || mode.startsWith("zepto-header-"),
     },
     Event: dom.Event,
     ...(mode === "hydrate" && {
@@ -322,7 +348,13 @@ function run(provider: Provider, mode = "match") {
       },
     }),
     HTMLInputElement: dom.HTMLInputElement,
-    setTimeout: (fn: () => void) => fn(),
+    setTimeout: (fn: () => void) => {
+      if (mode === "account-delayed")
+        chip.innerHTML = "<div><svg></svg>Log out</div>";
+      if (mode === "interrupted")
+        document.dispatchEvent(new dom.Event("pointerdown"));
+      fn();
+    },
   });
   return actions;
 }
@@ -474,6 +506,37 @@ test("Zepto checks the user address rather than the adjacent delivery time", () 
   assert.deepEqual(run("zepto", "zepto-header"), [
     "thriftto-location:test:synced",
   ]);
+  assert.deepEqual(run("zepto", "zepto-header-conflict"), [
+    "thriftto-location:test:manual",
+  ]);
+  assert.deepEqual(run("zepto", "zepto-header-missing"), [
+    "thriftto-location:test:unknown",
+  ]);
+});
+
+test("Zepto falls back to a location control and verifies the chip after confirmation", () => {
+  assert.deepEqual(run("zepto", "confirm-location"), [
+    "open",
+    area.locality,
+    "pick",
+    "confirm",
+    "thriftto-location:test:synced",
+  ]);
+});
+
+test("a user interaction stops the picker before it selects a location", () => {
+  assert.deepEqual(run("zepto", "interrupted"), [
+    "open",
+    "thriftto-location:test:manual",
+  ]);
+});
+
+test("account checks wait for visible session evidence but ignore phone login pages", () => {
+  assert.deepEqual(run("jiomart", "account-delayed"), [
+    "thriftto-location:test:session:signed-in",
+  ]);
+  assert.deepEqual(run("jiomart", "account-login"), []);
+  assert.deepEqual(run("jiomart", "account-unknown"), []);
 });
 
 test("Zepto and Minutes accept a locality chip without a PIN and never infer sync from reordered cards", () => {
