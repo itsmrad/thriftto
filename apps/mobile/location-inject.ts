@@ -90,6 +90,15 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
     (target.provider === "zepto" || target.provider === "flipkart-minutes")
   ) {
     const locality = words(target.locality.split(",")[0] ?? "");
+    if (target.provider === "flipkart-minutes") {
+      const parts = /^(.{4,}) ([a-z0-9]+ block)$/.exec(locality);
+      if (
+        parts &&
+        ` ${text} `.includes(` ${parts[1]} `) &&
+        ` ${text} `.includes(` ${parts[2]} `)
+      )
+        return true;
+    }
     if (
       locality.length >= 4 &&
       /\p{L}/u.test(locality) &&
@@ -141,7 +150,7 @@ function deliveryChips(selector: string) {
   if (!chips.length) {
     const candidates = Array.from(
       document.querySelectorAll<HTMLElement>(
-        "header,[role=banner],button,[role=button],[aria-label],span,p,div",
+        "header,[role=banner],button,[role=button],[aria-label],span,p,div,a:not([href])",
       ),
     ).slice(0, 350);
     chips = candidates.filter((el) => {
@@ -168,7 +177,11 @@ function deliveryChips(selector: string) {
             text,
           ) ||
           (target.provider === "flipkart-minutes" &&
-            /^(?:pin\s*code\s*:?\s*)?\d{6}$/i.test(text))
+            (/^(?:pin\s*code\s*:?\s*)?\d{6}$/i.test(text) ||
+              (el.matches("a:not([href])") &&
+                el.querySelector("svg") &&
+                (el.onclick || /\b\d{1,3}\s*min(?:s|utes)?\b/i.test(text)) &&
+                matches(el, true, true))))
         )
       )
         return false;

@@ -56,6 +56,19 @@ function run(provider: Provider, mode = "match") {
     });
   }
   if (mode === "locality") chip.textContent = `Deliver to ${area.locality}`;
+  if (mode.startsWith("minutes-chip")) {
+    const title = mode.endsWith("mismatch")
+      ? "Other Area"
+      : mode.endsWith("block")
+        ? `B Block Road, ${area.locality}`
+        : area.locality;
+    const link = mode.endsWith("product") ? 'href="/product"' : "";
+    const eta = mode.endsWith("clickable") ? "" : "In 8 mins";
+    const parent = chip.parentElement;
+    chip.outerHTML = `<a ${link}><svg></svg><span>${eta}</span><div>Home · ${title}</div></a>`;
+    const anchor = parent?.querySelector("a");
+    if (!eta && anchor) anchor.onclick = () => {};
+  }
   if (mode.startsWith("zepto-header")) {
     const address = mode === "zepto-header-conflict" ? "560001" : area.locality;
     chip.innerHTML = `<h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address">Home · ${address}</h3></button>`;
@@ -326,11 +339,17 @@ function run(provider: Provider, mode = "match") {
       ...((mode === "jiomart" || mode === "locality") && {
         locality: "Sample Area, Sample City",
       }),
+      ...(mode.endsWith("block") && {
+        locality: `${area.locality} ${mode.includes("other") ? "A" : "B"} Block`,
+      }),
       provider,
       url,
       token: "test",
       accountOnly,
-      check: mode === "unknown" || mode.startsWith("zepto-header-"),
+      check:
+        mode === "unknown" ||
+        mode.startsWith("zepto-header-") ||
+        mode.startsWith("minutes-chip"),
     },
     Event: dom.Event,
     ...(mode === "hydrate" && {
@@ -500,6 +519,26 @@ test("BigBasket continues on web; JioMart recognizes its mobile result buttons",
     "pick",
     "thriftto-location:test:synced",
   ]);
+});
+
+test("Minutes recognizes a matching ETA address control, not a product link or another area", () => {
+  assert.deepEqual(run("flipkart-minutes", "minutes-chip"), [
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("flipkart-minutes", "minutes-chip-block"), [
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("flipkart-minutes", "minutes-chip-clickable"), [
+    "thriftto-location:test:synced",
+  ]);
+  for (const mode of [
+    "minutes-chip-product",
+    "minutes-chip-mismatch",
+    "minutes-chip-other-block",
+  ])
+    assert.deepEqual(run("flipkart-minutes", mode), [
+      "thriftto-location:test:unknown",
+    ]);
 });
 
 test("Zepto checks the user address rather than the adjacent delivery time", () => {
