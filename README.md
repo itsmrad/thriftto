@@ -52,11 +52,12 @@ The same milk has a different price in every quick-delivery app, and each app sh
 
 - **Compares seven stores:** Blinkit, Zepto, Instamart, BigBasket, Amazon Now, Flipkart Minutes and JioMart. Prices appear as each store answers, and one store that fails doesn't take the others with it. [`search.ts`](apps/mobile/search.ts)
 - **Compares equal packs only,** with unit prices, sorting and a brand filter. Sponsored results are left out. [`shopping.ts`](apps/mobile/shopping.ts), [`grid.ts`](apps/mobile/grid.ts)
-- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in. A store whose area can't be confirmed is marked, and its prices never count as the lowest or as a saving. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
+- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in, and Instamart is still being fixed. A store whose area can't be confirmed is marked, and its prices never count as the lowest or as a saving. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
 - **Reads a pasted list,** with common Hindi words such as "doodh". [`list.ts`](apps/mobile/list.ts)
 - **Suggests how to split a basket:** the best single store against up to three orders, on items and estimated fees. Other charges are not known, and Blinkit's fees aren't either, so a basket with Blinkit gets no saving. [`basket/`](apps/mobile/basket/index.ts)
 - **Fills the store's cart,** one item at a time, and says "Quantity not confirmed" when the store doesn't show it. You pay on the store's page. [`cart.ts`](apps/mobile/cart.ts)
-- **Searches a price file you supply,** through a [local website, an HTTP API and an MCP tool](docs/http-api.md). None of them contacts a store, and the website isn't online.
+
+**Also in this repository:** a website, an [HTTP API and an MCP tool](docs/http-api.md) that search a price file you supply. None of them contacts a store. The website also has a start, help and privacy page. It isn't online.
 
 ### What is being built
 
@@ -65,9 +66,11 @@ None of this can be used yet, even where a part of it is already in the code.
 - "Lowest" always says which store is missing. Today it can still leave out a store that answers late.
 - One engine for all store pages. Its [limiter](apps/mobile/engine/limiter.ts) is tested; no screen uses it.
 - Amazon search in a second tab. A [reader](packages/capture/src/parsers/shop-amazon.ts) exists; no screen uses it.
-- Ride fares from Rapido, Ola and Uber, then booking inside thriftto.
+- Ride fares, Rapido first, then Ola and Uber, with booking inside thriftto after that.
 - Shared price history. The [API](docs/http-api.md#price-sharing-api) is tested; it isn't hosted and nothing sends prices to it.
-- A new website, optional sign-in, and anonymous usage data with an off switch.
+- The rest of the new website. Its first [three pages](docs/getting-started.md#try-the-website) are here.
+
+Planned, not started: optional sign-in, and anonymous usage data with an off switch.
 
 ## Built with
 
@@ -123,7 +126,7 @@ sequenceDiagram
   A->>Q: One job per connected store
   loop Two pages at a time
     Q->>P: Open the store's own search page
-    P->>R: Text of the page once the cards stop changing
+    P->>R: Page text, at four stores also the store's search answer
     alt Prices are clear
       R-->>A: Offers with name, pack, price, stock
       A-->>U: Rows of equal packs, updated
@@ -148,7 +151,7 @@ flowchart TD
   check -- "no answer again" --> you
 ```
 
-BigBasket, Flipkart Minutes and Instamart have area pickers that are kept apart, and JioMart runs alone.
+BigBasket, Flipkart Minutes and Instamart have area pickers that are kept apart, and JioMart runs alone. Instamart's area isn't set reliably yet; that is being fixed.
 
 ### Asking several ride companies (planned)
 
@@ -172,6 +175,8 @@ sequenceDiagram
     A->>Y: Request
   end
   X-->>A: Driver found
+  A->>U: Driver found. Keep this ride?
+  U->>A: One tap, keep it and stop the others
   A->>Y: Cancel
   A->>Y: Read the page again
   alt The page shows it is cancelled
@@ -219,7 +224,7 @@ Each has a longer [record](docs/adr/README.md).
 
 **[You pay only on the store's page](docs/adr/0006-pay-on-the-stores-page.md).** The app fills the cart and stops. We turned down one payment for all stores and pressing "Pay" for you. Three stores mean three checkouts. An official way to order, with its own confirmation, would change this.
 
-**[Rides stay inside our app](docs/adr/0007-rides-inside-the-app.md)** (planned). You will sign in on the company's page, inside thriftto. We turned down sending you to each company's app, which loses the comparison, and booking from our server. Cancelling isn't free of risk, so two taps come before any request. If cancelling can't be relied on, the app stops at comparing fares.
+**[Rides stay inside our app](docs/adr/0007-rides-inside-the-app.md)** (planned). You will sign in on the company's page, inside thriftto. We turned down sending you to each company's app, which loses the comparison, and booking from our server. Two taps come before any request, and thriftto never cancels by itself: one tap keeps a ride and stops the others. If cancelling can't be relied on, the app stops at comparing fares.
 
 **[Neon in Singapore, no Redis](docs/adr/0008-neon-postgres-without-redis.md)** (tested, not in production). Price history needs a database, and Neon had no region in India. We turned down running Postgres ourselves, a job queue that keeps it awake, and Redis for limits that one process can count in memory. The first call after a pause is slow. Several API processes would bring Redis back into question.
 
@@ -231,22 +236,22 @@ Each has a longer [record](docs/adr/README.md).
 
 | Measured                                 | Result                                                                             | How                                    |
 | ---------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------- |
-| Setting the area in six stores           | 13.9 s one after another, 11.1 s with two at once                                  | Replay, median of 3                    |
+| Setting the area in six stores           | 13.9 s before, 11.1 s after letting more stores run in pairs                       | Replay, median of 3                    |
 | "milk" in seven stores                   | First price 1.9 s, last 7.3 s, 7 page loads                                        | Replay, median of 3                    |
 | Pages behind a full-screen sheet on iOS  | A newly opened page never starts; with `overFullScreen` it does                    | iOS 27 simulator                       |
 | Lines covered by tests, lowest CI allows | Basket 98.56 %, location script 96.98 %, page readers 91.39 %, cart script 50.91 % | [`coverage.mjs`](scripts/coverage.mjs) |
 
-Replay means the app's own code against saved or made-up store pages, in Chromium on a Linux server with Node 24, on 22 December 2026 (`sh scripts/qc-perf.sh`). It leaves out the network and the stores' own speed, so a real search takes longer. Instamart wasn't part of the first row.
+Replay means the app's own code against saved or made-up store pages, in Chromium on a Linux server with Node 24, on 22 December 2026 (`sh scripts/qc-perf.sh`). It leaves out the network and the stores' own speed, so a real search takes longer. Instamart wasn't part of the first row. The command measures today's code only; the "before" figure comes from an earlier commit.
 
 **Not tested:** any Android device, speed on a real phone, and the app over a longer time with live stores.
 
 ## Privacy and security
 
-- **Your delivery area is sent out.** Stores can't show prices without it. Setting it opens the pages of all seven stores, also those you never connected, and gives them your area and PIN. BigBasket, JioMart and Flipkart Minutes also get the exact point. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
-- **On the phone,** the area is saved in secure storage and the cart in ordinary app storage. A house or flat number, if you type one, is saved with the area and only shown to you.
+- **Your delivery area is sent out.** Stores can't show prices without it. Setting it opens the pages of all seven stores, also those you never connected, and gives them your area and PIN. On the first run Instamart waits until you open it. BigBasket, JioMart and Flipkart Minutes also get the exact point. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
+- **On the phone,** the area is saved in secure storage and the cart, saved items, recent searches and recent items in ordinary app storage. A house or flat number, if you type one, is saved with the area and only shown to you.
 - **Permissions:** Android asks for approximate location only; iOS starts with reduced accuracy. You can type an address without giving either.
-- **You sign in on the store's page.** A build check refuses page scripts that use cookies, page storage or network calls.
-- **AI helpers are off** unless a build sets an API address and that API has a key. They ask before the first use in a session.
+- **You sign in on the store's page.** A build check refuses page scripts that touch cookies or page storage, or make their own network calls. On Blinkit, Zepto, BigBasket and JioMart one script also reads the store's own answer to the search, inside the page.
+- **AI helpers are off** unless a build sets an API address and that API has a key. They ask before the first use in a session. They then send the list line, the product names or the basket plan you ask about, with a random id for the app, to that API. The API passes on to Anthropic what the answer needs; for a basket plan that is stores, counts and amounts, not item names.
 - **Servers:** both APIs and the website listen on `127.0.0.1` only. The local API has no sign-in, so don't put it on a network.
 
 Found a security problem? Please don't put the details in a public issue. Open one that asks for a private contact.
@@ -327,7 +332,7 @@ The order can change. A step counts as done when it works on a phone, not when i
 
 1. **Groceries you can trust:** a store set to the wrong area never counts as lowest
 2. **Amazon** in a second tab
-3. **Ride fares** from Rapido, Ola and Uber, booked on the company's page inside thriftto
+3. **Ride fares** from Rapido, then Ola and Uber, booked on the company's page inside thriftto
 4. **Rides without leaving thriftto:** ask several companies, follow, cancel
 5. **A steadier app,** and the same product on Amazon and Flipkart
 6. **Price history,** and baskets with the stores' real fees

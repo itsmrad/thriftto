@@ -6,7 +6,7 @@
 
 **Choice.** The user will type a trip once. Each company's own page will open inside thriftto, where the user signs in. The first version will show the fares we can read and leave the Book button to the user.
 
-A later version will ask several companies at once, keep the first that finds a driver and cancel the others. Its rules are fixed before any code:
+A later version will ask several companies at once. When one finds a driver, one tap, "Keep this ride and stop the others", keeps that ride and cancels the rest. thriftto never cancels by itself. Its rules are fixed before any code:
 
 - Two taps from the user before any request, and at most one open request per company.
 - The app saves "sending" before it presses. If it stops there, the state is unknown, and it never sends again by itself.
