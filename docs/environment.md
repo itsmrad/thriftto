@@ -10,7 +10,7 @@ never receive them. Everything else belongs in `/`.
 
 ## Run each app
 
-Complete [Setup](../README.md#setup) first.
+Complete [Setup](getting-started.md#setup) first.
 
 ```sh
 infisical run --path=/ --path=/api -- corepack pnpm --filter @thriftto/api dev
@@ -88,7 +88,7 @@ feature stays off until the variables it requires are set.
 | `THRIFTTO_API_PORT`           | API, web | No     | No, has a default                                      |
 | `THRIFTTO_CATALOG_PATH`       | API, MCP | No     | For search and ingest                                  |
 | `THRIFTTO_AUTHORIZATION_REF`  | API      | No     | For ingest                                             |
-| `THRIFTTO_INGEST_TOKEN`       | API      | Yes    | For ingest ([rules](../README.md#submit-observations)) |
+| `THRIFTTO_INGEST_TOKEN`       | API      | Yes    | For ingest ([rules](http-api.md#submit-observations)) |
 | `ANTHROPIC_API_KEY`           | API      | Yes    | For the [assistant](../apps/api/ASSIST.md)             |
 | `THRIFTTO_AI_MODEL`           | API      | No     | No, has a default                                      |
 | `THRIFTTO_AI_DAILY_REQUESTS`  | API      | No     | No, has a default                                      |
