@@ -2,11 +2,12 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
-import { checkScript, pageScripts } from "./page-scripts.mjs";
+import { checkScript, pageScripts, sourceList } from "./page-scripts.mjs";
 
-// Tests pass a folder of their own.
+// Tests set a folder of their own. Not an argument: metro.config.ts imports this file too.
 const app =
-  process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), "..");
+  process.env.THRIFTTO_BUNDLE_APP ??
+  join(dirname(fileURLToPath(import.meta.url)), "..");
 const scripts = [
   ["locationScript", "location-inject.ts", "thriftto-location"],
   ["locationDebugScript", "location-inject.ts", "thriftto-location"],
@@ -38,6 +39,7 @@ for (const [name, entry, marker] of scripts) {
   output += `export const ${name} = ${guard}${JSON.stringify(`${code}\ntrue;`)};\n`;
 }
 output += `export const pageScripts: Partial<Record<string, string>> = ${JSON.stringify(pageScripts(app))};\n`;
+output += sourceList(app);
 const leaflet = (file) =>
   readFileSync(join(app, "node_modules/leaflet", file), "utf8");
 output += `export const leafletJS = ${JSON.stringify(leaflet("dist/leaflet.js").replace(/\/\/# sourceMappingURL=.*$/, ""))};\n`;

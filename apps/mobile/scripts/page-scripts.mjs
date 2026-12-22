@@ -26,42 +26,59 @@ export function checkScript(entry, code, marker, listing = false) {
   }
 }
 
-/** Bundles every `<source>-inject.ts` directly inside shop/ and rides/, keyed by source. */
-export function pageScripts(app) {
-  const scripts = {};
+/** Finds every `<name>-<kind>.ts` directly inside shop/ and rides/, by name. */
+function find(app, kind) {
+  const found = {};
   for (const folder of FOLDERS) {
     const path = join(app, folder);
     if (!existsSync(path)) continue;
     for (const file of readdirSync(path).sort()) {
-      const source = file.match(/^([a-z0-9-]+)-inject\.ts$/)?.[1];
-      if (!source) continue;
+      if (!file.endsWith(`-${kind}.ts`)) continue;
       const entry = `${folder}/${file}`;
-      if (source in scripts)
-        throw new Error(`${entry}: ${source} already has a page script`);
-      const result = esbuild.buildSync({
-        absWorkingDir: app,
-        entryPoints: [entry],
-        bundle: true,
-        define: { __DEV__: "false" },
-        minifySyntax: true,
-        format: "iife",
-        platform: "browser",
-        target: "es2020",
-        write: false,
-        legalComments: "none",
-        metafile: true,
-      });
-      const output = Object.values(result.metafile.outputs)[0];
-      if (
-        Object.keys(output.inputs).some((input) =>
-          input.includes("node_modules/zod/"),
-        )
-      )
-        throw new Error(`${entry} bundle contains zod; import only its types`);
-      const code = result.outputFiles[0].text.trim();
-      checkScript(entry, code, "thriftto-page");
-      scripts[source] = `${code}\ntrue;`;
+      const name = file.slice(0, -`-${kind}.ts`.length);
+      if (!/^[a-z0-9-]+$/.test(name))
+        throw new Error(`${entry}: use lower-case letters, digits and dashes`);
+      if (name in found)
+        throw new Error(`${entry}: ${name} already has one in ${found[name]}`);
+      found[name] = entry;
     }
+  }
+  return found;
+}
+
+/** Lists every adapter, the default export of `<name>-source.ts`. */
+export function sourceList(app) {
+  const entries = Object.values(find(app, "source"));
+  return `${entries.map((entry, index) => `import source${index} from "./${entry}";\n`).join("")}export const sources = [${entries.map((_, index) => `source${index}`).join(", ")}] as const;\n`;
+}
+
+/** Bundles every `<name>-inject.ts`, keyed by name. */
+export function pageScripts(app) {
+  const scripts = {};
+  for (const [source, entry] of Object.entries(find(app, "inject"))) {
+    const result = esbuild.buildSync({
+      absWorkingDir: app,
+      entryPoints: [entry],
+      bundle: true,
+      define: { __DEV__: "false" },
+      minifySyntax: true,
+      format: "iife",
+      platform: "browser",
+      target: "es2020",
+      write: false,
+      legalComments: "none",
+      metafile: true,
+    });
+    const output = Object.values(result.metafile.outputs)[0];
+    if (
+      Object.keys(output.inputs).some((input) =>
+        input.includes("node_modules/zod/"),
+      )
+    )
+      throw new Error(`${entry} bundle contains zod; import only its types`);
+    const code = result.outputFiles[0].text.trim();
+    checkScript(entry, code, "thriftto-page");
+    scripts[source] = `${code}\ntrue;`;
   }
   return scripts;
 }

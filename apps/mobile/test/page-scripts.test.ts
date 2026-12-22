@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { pageScripts } from "../scripts/page-scripts.mjs";
+import { pageScripts, sourceList } from "../scripts/page-scripts.mjs";
 
 const post = (extra = "") =>
   `${extra}\nwindow.ReactNativeWebView.postMessage(JSON.stringify({ type: "thriftto-page" }));`;
@@ -70,8 +70,27 @@ test("a script that breaks the rules fails the build", () => {
   );
   assert.throws(
     () => bundle({ "shop/x-inject.ts": post(), "rides/x-inject.ts": post() }),
-    /already has a page script/,
+    /already has one in shop/,
   );
+});
+
+test("adapters are listed by folder", () => {
+  const app = mkdtempSync(join(tmpdir(), "page-sources-"));
+  try {
+    assert.equal(sourceList(app), "export const sources = [] as const;\n");
+    for (const name of ["shop/amazon-source.ts", "rides/ola-source.ts"]) {
+      mkdirSync(dirname(join(app, name)), { recursive: true });
+      writeFileSync(join(app, name), "export default {};");
+    }
+    assert.equal(
+      sourceList(app),
+      'import source0 from "./shop/amazon-source.ts";\nimport source1 from "./rides/ola-source.ts";\nexport const sources = [source0, source1] as const;\n',
+    );
+    writeFileSync(join(app, "shop/Amazon-source.ts"), "export default {};");
+    assert.throws(() => sourceList(app), /lower-case/);
+  } finally {
+    rmSync(app, { recursive: true, force: true });
+  }
 });
 
 const mobile = join(import.meta.dirname, "..");
@@ -110,7 +129,8 @@ async function build(changed?: string, extra = "") {
     const error = await new Promise<string>((resolve) =>
       execFile(
         process.execPath,
-        [join(mobile, "scripts/bundle-capture.mjs"), app],
+        [join(mobile, "scripts/bundle-capture.mjs"), "export"],
+        { env: { ...process.env, THRIFTTO_BUNDLE_APP: app } },
         (failed, _, stderr) => resolve(failed ? stderr : ""),
       ),
     );
