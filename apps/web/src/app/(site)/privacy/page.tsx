@@ -84,7 +84,9 @@ export default function Privacy() {
           The release settings give the app no thriftto server, so a release
           build sends thriftto nothing. A test version connected to a thriftto
           server sends it your PIN code and the words you search, to fetch
-          recorded prices.
+          recorded prices. If you tap “Send to thriftto” and confirm, it also
+          sends the prices and product details you saved from store pages, when
+          you saw them, and your PIN code.
         </p>
         <p>
           AI help works only with a server set up for it, and the app asks
