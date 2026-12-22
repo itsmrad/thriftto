@@ -280,10 +280,14 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     states: states ?? {},
     record,
     connect: (provider: Provider, missing = false) => {
-      setUnshown((previous) => [
-        ...previous.filter((p) => p !== provider),
-        ...(missing ? [provider] : []),
-      ]);
+      setUnshown((previous) =>
+        missing && previous.includes(provider)
+          ? previous
+          : [
+              ...previous.filter((p) => p !== provider),
+              ...(missing ? [provider] : []),
+            ],
+      );
       record(provider, "connected");
     },
     disconnect: (provider: Provider) => {

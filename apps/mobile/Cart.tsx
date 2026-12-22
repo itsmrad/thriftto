@@ -3,7 +3,7 @@ import * as SecureStore from "expo-secure-store";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { FEE_NOTICE, startRecheck } from "./basket";
-import { type Provider, type ReviewItem, STORES } from "./capture";
+import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type AddResult,
   CART_KEY,
@@ -41,6 +41,7 @@ import {
   type Job,
   PRODUCTION_PARALLEL,
   type StoreResult,
+  setupPage,
 } from "./search";
 import {
   basketAdvice,
@@ -112,7 +113,9 @@ export function useCart() {
       .finally(() => setReady(true));
   }, []);
   function update(change: (current: CartItem[]) => CartItem[]) {
-    const next = change(latest.current).map(cleanCartImage);
+    const changed = change(latest.current);
+    if (changed === latest.current) return writes.current;
+    const next = changed.map(cleanCartImage);
     latest.current = next;
     setCart(next);
     writes.current = writes.current.then(() => persistCart(next));
@@ -246,6 +249,13 @@ export function CartSheet({
   const busy = !!running || refreshing;
   const now = useQuoteTime();
   const expired = cart.some((item) => !currentPrice(item, pin, now));
+  const unset = PROVIDERS.filter(
+    (provider) =>
+      !connected.includes(provider) &&
+      cart.some(
+        (item) => item.provider === provider && !currentPrice(item, pin, now),
+      ),
+  );
   const oldest = cart
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
@@ -264,7 +274,11 @@ export function CartSheet({
       : undefined;
   useEffect(() => () => run.current?.cancel(), []);
   // A store was connected or its area confirmed meanwhile, so what this refresh has read may be for another area.
-  const areas = JSON.stringify([connected, unconfirmed]);
+  const areas = JSON.stringify([
+    connected,
+    unconfirmed,
+    cart.map((item) => item.observedAt),
+  ]);
   const lastAreas = useRef(areas);
   const dropRefresh = useEffectEvent(() => {
     if (!stopRefresh.current) return;
@@ -272,6 +286,7 @@ export function CartSheet({
     run.current = undefined;
     stopRefresh.current = undefined;
     setProgress(undefined);
+    setMessage("A store was just set up. Refresh again.");
   });
   useEffect(() => {
     if (lastAreas.current === areas) return;
@@ -725,6 +740,20 @@ export function CartSheet({
           )}
         </View>
       )}
+      {!busy &&
+        !review &&
+        unset.map((provider) => (
+          <Button
+            key={provider}
+            accessibilityLabel={`Connect ${STORES[provider].name} to refresh its prices.`}
+            onPress={() => open(setupPage(provider, "address"))}
+            style={s.left}
+          >
+            <Text style={s.action}>
+              Connect {STORES[provider].name} to refresh its prices.
+            </Text>
+          </Button>
+        ))}
       {!cart.length && (
         <View style={s.card}>
           <Icon name="bag" size={32} color={c.green} />

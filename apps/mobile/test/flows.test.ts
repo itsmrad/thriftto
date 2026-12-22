@@ -9,6 +9,7 @@ import { type ComponentType, createElement, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import type { ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
+import { lowest } from "../grid.ts";
 import type { startSearch } from "../search.ts";
 import * as shopping from "../shopping.ts";
 
@@ -258,14 +259,20 @@ function renderScreen(
             .useCart as unknown as typeof import("../Cart.tsx").useCart;
           return createElement("cart-state", useCart());
         }
-      : module.exports[
-          component ??
-            (name === "App"
-              ? "default"
-              : name === "Stores"
-                ? "StorePage"
-                : "CartSheet")
-        ];
+      : component === "useConnected"
+        ? () => {
+            const useConnected = module.exports
+              .useConnected as unknown as typeof import("../Stores.tsx").useConnected;
+            return createElement("store-state", useConnected(true, undefined));
+          }
+        : module.exports[
+            component ??
+              (name === "App"
+                ? "default"
+                : name === "Stores"
+                  ? "StorePage"
+                  : "CartSheet")
+          ];
   assert.ok(Component);
   props = { unconfirmed: [], ...props };
   let renderer!: ReactTestRenderer;
@@ -335,7 +342,9 @@ test("map opens on first run, accepts a corrected PIN, and saves the settled poi
     "App",
     {},
     {
-      "./Cart.tsx": { useCart: () => ({ cart: [], ready: true, savePin }) },
+      "./Cart.tsx": {
+        useCart: () => ({ cart: [], ready: true, savePin, update() {} }),
+      },
       "./Stores": {
         useConnected: () => ({
           connected: [],
@@ -774,7 +783,13 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
     {},
     {
       "./Cart.tsx": {
-        useCart: () => ({ cart: [], ready: true, savedArea, savePin }),
+        useCart: () => ({
+          cart: [],
+          ready: true,
+          savedArea,
+          savePin,
+          update() {},
+        }),
       },
       "./location": require("../location.ts"),
       "./Stores": {
@@ -878,7 +893,7 @@ test("product thumbnails keep their footprint and a silent placeholder on load f
   );
   act(() => find("Image").props.onError());
   assert.ok(find("icon"));
-  assert.equal(find("View"), tile);
+  assert.ok(find("View") === tile);
   act(() => renderer.unmount());
 });
 
@@ -1293,7 +1308,7 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
   act(() => {
     release = listingAdd.current?.(cartJob, report);
   });
-  assert.equal(find("web"), page);
+  assert.ok(find("web") === page);
   assert.equal(page.props.source.uri, url);
   assert.equal(listingAdd.current, undefined);
   assert.equal(injectJavaScript.mock.callCount(), 1);
@@ -3194,6 +3209,107 @@ test("prices read before a store's area was confirmed are dropped once it is che
   act(() => renderer.unmount());
 });
 
+test("checking an unconfirmed store searches again, so the lowest price is right either way", () => {
+  const { useState } = require("react") as typeof import("react");
+  for (const missing of [false, true]) {
+    const searches: Parameters<typeof startSearch>[0][] = [];
+    const { renderer, find, press } = renderScreen(
+      "App",
+      {},
+      {
+        "./Stores": {
+          useConnected: () => {
+            const [unshown, setUnshown] = useState(["blinkit"]);
+            return {
+              connected: stores,
+              states: {},
+              record() {},
+              unshown,
+              connect: (provider: string, still: boolean) =>
+                setUnshown(still ? [provider] : []),
+            };
+          },
+          HiddenPages: "jobs",
+          Results: "results",
+          StorePage: "page",
+        },
+        "./useAssistant": {
+          useAssistant: () => undefined,
+          useProducts: (items: ReviewItem[]) => ({
+            products: items.length
+              ? [
+                  {
+                    key: "milk",
+                    packs: require("../search.ts").groupByPack(items, []),
+                  },
+                ]
+              : [],
+          }),
+        },
+        "./search": {
+          ...require("../search.ts"),
+          startSearch: (options: Parameters<typeof startSearch>[0]) => {
+            searches.push(options);
+            return { cancel() {} };
+          },
+        },
+      },
+    );
+    const answer = () => {
+      const search = searches.at(-1);
+      act(() => {
+        for (const [provider, priceInr] of [
+          ["blinkit", "28"],
+          ["zepto", "30"],
+        ] as const)
+          search?.update(provider, {
+            status: "found",
+            items: [{ ...offer, id: provider, provider, priceInr }],
+          });
+      });
+      const { product, unconfirmed } = find("list").props.tile(0).props;
+      const best = lowest(product.packs[0], new Date(), unconfirmed);
+      return [best?.item.provider, product.packs[0].items.length];
+    };
+    act(() => find("TextInput").props.onChangeText("milk"));
+    press("Compare prices");
+    assert.deepEqual(answer(), ["zepto", 2]);
+    act(() =>
+      find("results").props.fix("blinkit", "https://blinkit.com/", "address"),
+    );
+    act(() => find("page").props.done(missing));
+    assert.equal(searches.length, 2);
+    assert.deepEqual([...(searches[1]?.connected ?? [])], stores);
+    assert.deepEqual(answer(), [missing ? "zepto" : "blinkit", 2]);
+    act(() => renderer.unmount());
+  }
+});
+
+test("a store that stays unconfirmed keeps its place in the list", async () => {
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {},
+    {
+      "@react-native-async-storage/async-storage": {
+        multiGet: async () => [],
+        setItem: async () => {},
+      },
+    },
+    "useConnected",
+  );
+  await act(async () => {});
+  const connect = (provider: string, missing: boolean) =>
+    act(() => find("store-state").props.connect(provider, missing));
+  const unshown = () => [...find("store-state").props.unshown];
+  connect("blinkit", true);
+  connect("zepto", true);
+  connect("blinkit", true);
+  assert.deepEqual(unshown(), ["blinkit", "zepto"]);
+  connect("blinkit", false);
+  assert.deepEqual(unshown(), ["zepto"]);
+  act(() => renderer.unmount());
+});
+
 type Screen = ReturnType<typeof renderScreen>;
 
 /** App with a live cart that records each write. */
@@ -3308,7 +3424,7 @@ test("a PIN switch keeps a full cart but no price from the old area, not even a 
     },
   );
   // Nothing may be asked before the stores are set to the new area.
-  assert.equal(dialog.find("sheet").props.background, undefined);
+  assert.ok(!dialog.find("sheet").props.background);
   dialog.press("Switch to 400001");
   act(late);
   assert.equal(app.find("list").props.count, 0);
@@ -3594,6 +3710,75 @@ test("a confirmed store keeps its lines when checked again; another locality at 
   act(() => again.app.renderer.unmount());
 });
 
+test("a line added while its store is being checked needs a refresh once the store is confirmed", () => {
+  const { app, cart: saved } = liveApp(
+    cart.addToCart([], zeptoLine),
+    ["blinkit"],
+    { "./list": require("../list.ts") },
+  );
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() => app.find("chooser").props.syncAll());
+  // The check holds on to what the app knew when it started.
+  const { done } = app.renderer.root.find(
+    (node) =>
+      String(node.type) === "page" && node.props.page.provider === "blinkit",
+  ).props;
+  const intent = { query: "milk", qty: 1 };
+  act(() => {
+    app
+      .find("assistant")
+      .props.add([
+        { id: "1", source: "milk", intent, items: [offer], chosen: offer },
+      ]);
+  });
+  const current = () =>
+    saved().map((line) => [
+      line.provider,
+      shopping.currentPrice(line, "110001", new Date()),
+    ]);
+  assert.deepEqual(current(), [
+    ["zepto", true],
+    ["blinkit", true],
+  ]);
+  act(() => done());
+  assert.deepEqual(current(), [
+    ["zepto", true],
+    ["blinkit", false],
+  ]);
+  act(() => app.renderer.unmount());
+});
+
+test("a line that needs a refresh names its store when that store isn't connected", () => {
+  const old = cart.unconfirmPrices(cart.addToCart(lines, zeptoLine), {});
+  const buttons = (items: typeof lines, connected: string[]) => {
+    const open = test.mock.fn();
+    const { renderer } = renderScreen("Cart", {
+      cart: items,
+      offers: [],
+      connected,
+      open,
+    });
+    const found = renderer.root.findAll(
+      (node) =>
+        String(node.type) === "button" &&
+        /^Connect /.test(node.props.accessibilityLabel),
+    );
+    for (const node of found) act(() => node.props.onPress());
+    const labels = found.map((node) => node.props.accessibilityLabel);
+    act(() => renderer.unmount());
+    return [labels, open.mock.calls.map((call) => call.arguments[0].provider)];
+  };
+  const blinkit = "Connect Blinkit to refresh its prices.";
+  const zepto = "Connect Zepto to refresh its prices.";
+  assert.deepEqual(buttons(old, ["blinkit"]), [[zepto], ["zepto"]]);
+  assert.deepEqual(buttons(old, []), [
+    [blinkit, zepto],
+    ["blinkit", "zepto"],
+  ]);
+  assert.deepEqual(buttons(old, stores), [[], []]);
+  assert.deepEqual(buttons(lines, []), [[], []]);
+});
+
 test("a refresh that was running when a store's area was confirmed saves nothing", () => {
   let run!: Parameters<typeof import("../basket/index.ts").startRecheck>[0];
   const cancel = test.mock.fn();
@@ -3628,7 +3813,20 @@ test("a refresh that was running when a store's area was confirmed saves nothing
   );
   assert.equal(cancel.mock.callCount(), 1);
   assert.equal(saved.mock.callCount(), 0);
-  renderer.root.findByProps({ accessibilityLabel: "Refresh cart prices" });
+  const reason = { children: "A store was just set up. Refresh again." };
+  assert.ok(renderer.root.findByProps(reason));
+  // The same when the store stays unconfirmed: only its cart line changes.
+  press("Refresh cart prices");
+  assert.equal(renderer.root.findAllByProps(reason).length, 0);
+  act(() => find("approval").props.onConfirm());
+  const stripped = cart.unconfirmPrices(lines, { provider: "blinkit" });
+  act(() =>
+    renderer.update(
+      createElement(type, { ...props, unconfirmed: [], cart: stripped }),
+    ),
+  );
+  assert.equal(cancel.mock.callCount(), 2);
+  assert.ok(renderer.root.findByProps(reason));
   act(() => renderer.unmount());
 });
 

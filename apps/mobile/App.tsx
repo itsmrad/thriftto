@@ -990,8 +990,12 @@ function Compare() {
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
     if (unshown.includes(provider) || !connected.includes(provider)) {
-      if (cart.some((item) => item.provider === provider))
-        void updateCart((current) => unconfirmPrices(current, { provider }));
+      // The latest cart: a line may have been added while the store was being checked.
+      void updateCart((current) =>
+        current.some((item) => item.provider === provider && item.observedAt)
+          ? unconfirmPrices(current, { provider })
+          : current,
+      );
       const others = (item: ReviewItem) => item.provider !== provider;
       setFound((items) => items.filter(others));
       setBasketOffers((items) => items.filter(others));
@@ -1016,6 +1020,9 @@ function Compare() {
         const { [page.provider]: _, ...rest } = all;
         return rest;
       });
+      // Its prices just went, so the others can't be called lowest until it is read again.
+      if (unshown.includes(page.provider) && showing && query.trim())
+        submit(query);
     }
     setPage(undefined);
   }
