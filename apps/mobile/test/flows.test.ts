@@ -1323,7 +1323,116 @@ test("Instamart refuses sync without starting a second listing request", () => {
   act(() => renderer.unmount());
 });
 
-test("Instamart setup stays closed while the store is busy, then Retry opens it", (t) => {
+test("Instamart's own location button receives the delivery point chosen in thriftto", async () => {
+  const injectJavaScript = test.mock.fn((_: string) => {});
+  const page = require("../search.ts").setupPage("instamart", "address");
+  const area = {
+    locality: "Sample Area",
+    pin: "400001",
+    point: { latitude: 20, longitude: 80 },
+  };
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page, background: true, displayArea: area, ...area },
+    { "./store-point": require("../store-point.ts") },
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  await act(async () => {});
+  const web = find("web").props;
+  assert.match(web.injectedJavaScriptBeforeContentLoaded, /"latitude":20/);
+  assert.equal(web.geolocationEnabled, false);
+  act(() => web.onLoad({ nativeEvent: { url: page.uri } }));
+  assert.match(
+    injectJavaScript.mock.calls[0]?.arguments[0] ?? "",
+    /"hasPoint":true/,
+  );
+  act(() => renderer.unmount());
+});
+
+test("an Instamart page shows Close while the delivery point is looked up", async () => {
+  const page = require("../search.ts").setupPage("instamart", "address");
+  let found = () => {};
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page,
+      locality: "Sample Area",
+      pin: "400001",
+      displayArea: { locality: "Sample Area", pin: "400001" },
+    },
+    {
+      "./store-point": {
+        ...require("../store-point.ts"),
+        storePoint: () =>
+          new Promise<undefined>((resolve) => {
+            found = () => resolve(undefined);
+          }),
+      },
+    },
+    "StorePage",
+    false,
+    { injectJavaScript() {} },
+  );
+  const webs = () =>
+    renderer.root.findAll((node) => String(node.type) === "web").length;
+  assert.equal(webs(), 0);
+  assert.match(JSON.stringify(renderer.toJSON()), /Checking…/);
+  assert.ok(
+    renderer.root.findByProps({ accessibilityLabel: "Close Instamart" }),
+  );
+  await act(async () => found());
+  assert.equal(webs(), 1);
+  assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Checking…/);
+  assert.ok(find("web"));
+  act(() => renderer.unmount());
+});
+
+test("a reload remembers that Share location was pressed, and the tap message needs the button", async () => {
+  const injectJavaScript = test.mock.fn((_: string) => {});
+  const page = require("../search.ts").setupPage("instamart", "address");
+  const area = {
+    locality: "Sample Area",
+    pin: "400001",
+    point: { latitude: 20, longitude: 80 },
+  };
+  for (const [state, message] of [
+    ["tap-share", /Tap “Share location” on Instamart/],
+    ["manual", /Search for Sample Area by name in Instamart’s location search/],
+  ] as const) {
+    injectJavaScript.mock.resetCalls();
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, displayArea: area, ...area },
+      { "./store-point": require("../store-point.ts") },
+      "StorePage",
+      false,
+      { injectJavaScript },
+    );
+    await act(async () => {});
+    const event = { nativeEvent: { url: page.uri } };
+    const send = (text: string) =>
+      act(() =>
+        find("web").props.onMessage({
+          nativeEvent: { url: page.uri, data: `thriftto-location:job:${text}` },
+        }),
+      );
+    const target = () => injectJavaScript.mock.calls.at(-1)?.arguments[0] ?? "";
+    act(() => find("web").props.onLoad(event));
+    assert.doesNotMatch(target(), /"shared":/);
+    send("shared:-123.45");
+    act(() => find("web").props.onLoadStart(event));
+    act(() => find("web").props.onLoad(event));
+    assert.equal(injectJavaScript.mock.callCount(), 2);
+    assert.match(target(), /"shared":"-123\.45"/);
+    send(state);
+    assert.match(JSON.stringify(renderer.toJSON()), message);
+    act(() => renderer.unmount());
+  }
+});
+
+test("Instamart setup stays closed while the store is busy, then Retry opens it", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   const unverified = t.mock.fn();
   const page = require("../search.ts").setupPage("instamart", "address");
@@ -1336,16 +1445,17 @@ test("Instamart setup stays closed while the store is busy, then Retry opens it"
       displayArea: { pin: "400001", point: { latitude: 19, longitude: 72 } },
       unverified,
     },
-    {},
+    { "./store-point": require("../store-point.ts") },
     "StorePage",
     false,
     { injectJavaScript() {} },
   );
+  await act(async () => {});
   const webs = () =>
     renderer.root.findAll((node) => String(node.type) === "web").length;
   const text = () => JSON.stringify(renderer.toJSON());
   const reopen = (key: string) =>
-    act(() =>
+    act(async () =>
       renderer.update(
         createElement(
           renderer.root.type as ComponentType<Record<string, unknown>>,
@@ -1362,7 +1472,7 @@ test("Instamart setup stays closed while the store is busy, then Retry opens it"
   assert.equal(webs(), 0);
   t.mock.timers.tick(59_999);
   press("Retry Instamart");
-  reopen("from the store list");
+  await reopen("from the store list");
   assert.equal(webs(), 0);
   assert.match(text(), /Instamart is busy/);
   assert.ok(
