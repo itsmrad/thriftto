@@ -11,6 +11,10 @@
     "./shop": {
       "types": "./dist/shop.d.ts",
       "default": "./dist/shop.js"
+    },
+    "./*": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
     }
   },
   "engines": {
