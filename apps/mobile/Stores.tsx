@@ -431,6 +431,20 @@ export function StorePage({
     setNotice("");
     observe?.(page.provider, "recheck");
   }
+  const sentToSignIn = useRef(false);
+  // A store that sends the page to its sign-in form has ended any "Signed in".
+  function noteSignIn(url: string) {
+    // Not when the user opened the sign-in page themselves.
+    const sent = url !== page.uri && signInRedirect(page.uri, url);
+    if (sent) {
+      observe?.(page.provider, "guest");
+      if (accountOnly) setNotice("Guest");
+    }
+    // Past the sign-in page: nothing says yet how that went.
+    else if (sentToSignIn.current) observe?.(page.provider, "recheck");
+    sentToSignIn.current = sent;
+    return sent;
+  }
   const isLocationPage = (url: string) =>
     url === addressUrl ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
@@ -638,6 +652,7 @@ export function StorePage({
               if (url !== ownAddress.current) {
                 ownAddress.current = url;
                 dropSignIn();
+                noteSignIn(url);
               }
               if (mapPoint && url.split("?")[0] === minutesAddressMap)
                 storefront.current?.injectJavaScript(
@@ -787,6 +802,7 @@ export function StorePage({
             pause();
           },
           onLoad: (event) => {
+            noteSignIn(event.nativeEvent.url);
             if (settled.current) return;
             if (
               (background || (sync && dropRefusal)) &&
@@ -844,15 +860,14 @@ export function StorePage({
               signInRedirect(page.uri, request.url)
             ) {
               opened.current = false;
+              observe?.(page.provider, "guest");
               setUri("https://www.amazon.in/");
               return false;
             }
             if (background) {
               if (request.isTopFrame === false) return false;
               if (isLocationPage(request.url)) return true;
-              fallback(
-                signInRedirect(page.uri, request.url) ? "login" : "address",
-              );
+              fallback(noteSignIn(request.url) ? "login" : "address");
               return false;
             }
             const decision = visibleDecision(

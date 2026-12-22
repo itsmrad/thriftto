@@ -846,3 +846,65 @@ test("a sign-in check with no clear answer says it couldn't tell, and a later an
   await ui.press("Close");
   assert.deepEqual(uris(ui), []);
 });
+
+for (const [name, account, signIn] of [
+  ["Zepto", "https://www.zepto.com/account", "https://www.zepto.com/login"],
+  [
+    "Amazon Now",
+    "https://www.amazon.in/",
+    "https://www.amazon.in/ax/claim?arb=1",
+  ],
+])
+  test(`${name} sending a signed-in user to its sign-in page ends "Signed in"`, async (t) => {
+    const store = name === "Zepto" ? "zepto" : "amazon-now";
+    const ui = await launch(t, false, [store]);
+    await openStores(ui);
+    await ui.press(`Check sign-in on ${name}`);
+    const web = () => ui.webs().find((w) => w.source.uri === account);
+    const script = await ui.load(web());
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    await ui.send(web(), `thriftto-location:${token}:session:signed-in`);
+    const page = web();
+    const go = (url) =>
+      act(async () => {
+        page.onNavigationStateChange({ url });
+        page.onLoad({ nativeEvent: { url } });
+      });
+    await go(signIn);
+    assert.match(ui.text(), /Guest/);
+    await ui.press(`Close ${name}`);
+    ui.label(new RegExp(`^${name}, Connected. Guest`));
+  });
+
+test("past a sign-in page nothing is claimed until the store is read again", async (t) => {
+  const ui = await launch(t, false, ["zepto"]);
+  await openStores(ui);
+  await ui.press("Check sign-in on Zepto");
+  const page = ui.webs()[0];
+  for (const url of [
+    "https://www.zepto.com/login",
+    "https://www.zepto.com/cart",
+  ])
+    await act(async () => {
+      page.onNavigationStateChange({ url });
+      page.onLoad({ nativeEvent: { url } });
+    });
+  await ui.press("Close Zepto");
+  assert.ok(!ui.labels().some((l) => /^Zepto, .*(Guest|Signed in)/.test(l)));
+});
+
+test("a background sync sent to the sign-in page ends Signed in", async (t) => {
+  const ui = await launch(t, false, ["zepto"]);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 30)], "ok", "signed-in");
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  const web = ui.webs().find((w) => w.source.uri.includes("zepto"));
+  await act(async () => {
+    web.onShouldStartLoadWithRequest({
+      url: "https://www.zepto.com/login",
+      isTopFrame: true,
+    });
+  });
+  ui.label(/^Zepto, .*Guest/);
+});

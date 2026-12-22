@@ -2068,7 +2068,7 @@ test("Done verifies only the selected store, rejects unpriced pages and offers a
         "https://swiggy.com/my-account",
       );
     }
-    act(() => web.props.onLoad());
+    act(() => web.props.onLoad({ nativeEvent: { url: web.props.source.uri } }));
     modal.press(`Done with ${name}`);
     modal.press(`Done with ${name}`);
     assert.equal(done.mock.callCount(), 0);
@@ -2160,7 +2160,7 @@ test("address setup is visible and script-free, then verifies just that store be
     const web = modal.find("web");
     assert.equal(web.props.onMessage, undefined);
     assert.equal(web.props.injectedJavaScript, undefined);
-    act(() => web.props.onLoad());
+    act(() => web.props.onLoad({ nativeEvent: { url: web.props.source.uri } }));
     modal.press(`Done with ${STORES[provider].name}`);
     assert.equal(search.query, "milk");
     assert.deepEqual([...search.connected], [provider]);
