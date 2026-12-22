@@ -76,28 +76,60 @@ function label(el: HTMLElement) {
     .trim();
 }
 
+/** A state or country is no other place, and proves no city when typed as one. */
+// shortcut: any other word typed there counts as the city; telling needs a list of cities.
+const notACity =
+  /^(?:andhra pradesh|arunachal pradesh|assam|bihar|chhattisgarh|goa|gujarat|haryana|himachal pradesh|jharkhand|karnataka|kerala|madhya pradesh|maharashtra|manipur|meghalaya|mizoram|nagaland|odisha|orissa|punjab|rajasthan|sikkim|tamil nadu|telangana|tripura|uttar pradesh|uttarakhand|west bengal|jammu (?:and )?kashmir|ladakh|andaman (?:and )?nicobar islands|dadra (?:and )?nagar haveli.*|daman (?:and )?diu|lakshadweep|delhi ncr|ncr|india|bharat)$/;
 function chosenPlace() {
-  const [area = "", ...more] = target.locality.split(",");
-  return { area: words(area), city: sameCity(words(more.pop() ?? "")) };
+  const [area = "", ...more] = target.locality
+    .split(",")
+    .map((part) => sameCity(words(part)));
+  return {
+    area,
+    cities: more.filter((part) => part && !notACity.test(part)),
+  };
+}
+/** Instamart's header as whole lines and comma parts, without the chosen PIN. */
+function placeParts(el: HTMLElement) {
+  // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
+  return `${el.innerText ?? ""}\n${el.getAttribute("aria-label") ?? ""}`
+    .split(/[\n,⌄|•·]/)
+    .map((part) =>
+      sameCity(
+        words(part)
+          .split(" ")
+          .filter((word) => word !== target.pin)
+          .join(" "),
+      ),
+    )
+    .filter(Boolean);
+}
+/** The header shows the chosen PIN, or no PIN and the chosen area: usable, not yet proof. */
+function namesChosen(el: HTMLElement) {
+  const pins = label(el).match(/\b\d{6}\b/g);
+  return pins
+    ? pins.every((pin) => pin === target.pin)
+    : placeParts(el).includes(chosenPlace().area);
 }
 /**
- * Whether Instamart's header names the chosen area as a whole line or comma part, so that
- * "New Ashok Nagar" is never "Ashok Nagar". "partial" needs a Share press behind it.
+ * Confirmed only by the chosen area with its city or PIN, each a whole part, and no other
+ * place beside them. Anything less is at most "unknown".
  */
-function namesChosen(el: HTMLElement) {
-  const { area, city } = chosenPlace();
-  // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
-  const parts = `${el.innerText ?? ""}\n${el.getAttribute("aria-label") ?? ""}`
-    .split(/[\n,⌄|•·]/)
-    .map(words)
-    .filter(Boolean);
-  if (!area || !parts.includes(area)) return;
-  const only = parts.every((part) => part === area);
-  const inCity = parts.some((part) => part !== area && sameCity(part) === city);
-  // "Sector 5" exists in many cities, so anything shown beside it must name the chosen one.
-  if (city && !only && !inCity) return;
-  // The name alone does not prove the city, nor a city chosen alone which road.
-  return (city ? inCity : only) ? "confirmed" : "partial";
+function provesChosen(el: HTMLElement) {
+  const { area, cities } = chosenPlace();
+  const parts = placeParts(el);
+  return (
+    parts.includes(area) &&
+    parts.every(
+      (part) =>
+        part === area ||
+        cities.includes(part) ||
+        notACity.test(part) ||
+        /^(?:home|\d+ ?min(?:s|utes?)?)$/.test(part),
+    ) &&
+    (words(label(el)).split(" ").includes(target.pin) ||
+      (cities.length > 0 && cities.every((city) => parts.includes(city))))
+  );
 }
 
 function matches(el: HTMLElement, saved = false, deliveryChip = false) {
@@ -115,15 +147,9 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
         .map((node) => node.innerText),
     ].join(" "),
   );
+  if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
-  if (deliveryChip && target.provider === "instamart") {
-    const named = namesChosen(el);
-    return (
-      named === "confirmed" ||
-      (named === "partial" && sharedHeader() !== undefined)
-    );
-  }
   if (deliveryChip && ["zepto", "flipkart-minutes"].includes(target.provider)) {
     const locality = words(target.locality.split(",")[0] ?? "");
     if (target.provider === "flipkart-minutes") {
@@ -200,9 +226,12 @@ const unsettled =
 function headerParts() {
   const lines = headerLines();
   if (unsettled.test(lines.join(" "))) return [];
-  const { city } = chosenPlace();
+  const { cities } = chosenPlace();
   return lines
-    .filter((line) => !city || sameCity(words(line)) !== city)
+    .filter((line) => {
+      const part = sameCity(words(line));
+      return !cities.includes(part) && !notACity.test(part);
+    })
     .map((line) =>
       // A delivery time changes without the address changing.
       line
@@ -867,16 +896,17 @@ function sync() {
       ticks < 32
     )
       return setTimeout(step, 300);
-    if (target.check || (closed && ticks > 32))
-      return finish(
-        closed &&
-          !pinShown &&
-          (target.provider !== "instamart" ||
-            movedAfterShare() ||
-            (!!chip && namesChosen(chip) === "partial"))
-          ? "unknown"
-          : "manual",
-      );
+    if (target.check || (closed && ticks > 32)) {
+      const usable =
+        target.provider === "instamart"
+          ? // Also with a picker still open, unless Share is there to tap.
+            (!!chip &&
+              namesChosen(chip) &&
+              (closed || !(target.hasPoint && shareButtons().length))) ||
+            (closed && !pinShown && movedAfterShare())
+          : closed && !pinShown;
+      return finish(usable ? "unknown" : "manual");
+    }
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
       opened = false;
       retried = true;

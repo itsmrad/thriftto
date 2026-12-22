@@ -315,7 +315,9 @@ function run(provider: Provider, mode = "match") {
             ? `${area.locality} 560001`
             : mode === "hydrate"
               ? `Deliver to ${area.pin}`
-              : area.pin;
+              : provider === "instamart"
+                ? `${area.locality}, ${area.pin}`
+                : area.pin;
       });
   });
   let front: Element;
@@ -888,22 +890,6 @@ test("a reload after Share location never presses or reopens the sheet again", (
   );
 });
 
-test("Instamart's address match needs the same city whenever the header shows more", () => {
-  const locality = "Sector 5, Gurugram";
-  for (const [header, matched] of [
-    ["Sector 5 ⌄ Noida", false],
-    ["Sector 5 ⌄ Tower Road, Gurgaon, Haryana", true],
-  ] as const)
-    assert.equal(
-      instamart({ sheet: false, before: header, locality }).includes(
-        "synced",
-      ) &&
-        !instamart({ sheet: false, before: header, locality }).includes("open"),
-      matched,
-      header,
-    );
-});
-
 test("only a whole part of Instamart's header can name the chosen area", () => {
   const old = "Other Area ⌄ Sample City";
   for (const [locality, header] of [
@@ -932,43 +918,132 @@ test("only a whole part of Instamart's header can name the chosen area", () => {
       header,
     );
   }
+});
+
+test("only the area with its city or PIN, and nothing else, ever confirms Instamart", () => {
+  const situations = [
+    { sheet: false, done: true },
+    { done: true },
+    { check: true, sheet: false },
+    { hasPoint: false, sheet: false },
+    { reloaded: "1", sheet: false },
+    { after: true, done: true },
+    { after: true, sheet: false },
+  ];
+  const results = (
+    locality: string,
+    header: string,
+    { after, ...situation }: (typeof situations)[number],
+  ) =>
+    instamart({
+      locality,
+      ...situation,
+      ...(after ? { before: "Other Area", after: header } : { before: header }),
+    });
   for (const [locality, header] of [
-    ["Ashok Nagar, Delhi", "Ashok Nagar, Delhi"],
-    ["Ashok Nagar, Delhi", "<div>Ashok Nagar</div><div>Far Road, Delhi</div>"],
-    ["Patel Nagar, New Delhi", "Patel Nagar ⌄ Main Road, Delhi"],
+    // The same area name in another city.
+    ["Sector 5, Gurugram", "Sector 5, Noida"],
+    ["Sector 5, Gurugram", "<div>Sector 5</div><div>Faridabad</div>"],
+    ["MG Road, Bangalore", "MG Road, Pune"],
+    // One name inside another.
+    ["Ashok Nagar, Delhi", "New Ashok Nagar, Delhi"],
+    ["New Ashok Nagar, Delhi", "Ashok Nagar, Delhi"],
+    ["Sector 5, Gurugram", "Sector 50, Gurugram"],
+    ["Sector 5, Gurugram", "Sector 15, Gurugram"],
+    ["Sector 50, Gurugram", "Sector 5, Gurugram"],
+    ["Sector 15, Gurugram", "Sector 5, Gurugram"],
+    // No city.
+    ["Sector 5, Gurugram", "Sector 5"],
+    ["Sector 5, Gurugram", "<div>Sector 5</div><div>Tower Road</div>"],
+    ["Sector 5", "Sector 5"],
+    ["Sector 5", "Sector 5 ⌄ Noida"],
+    ["Gurugram", "Gurugram"],
+    ["Gurugram", "Far Road ⌄ Gurugram"],
+    // A state or country in place of the city.
+    ["Sector 5, Haryana", "Sector 5, Haryana"],
+    ["Sector 5, Haryana", "Sector 5, Faridabad, Haryana"],
+    ["Sector 5, India", "Sector 5, Noida, India"],
+    ["Sector 5, Gurugram, Haryana", "Sector 5, Faridabad, Haryana"],
+    ["Sector 5, Gurugram, India", "Sector 5, Noida, India"],
+    // Another place beside the right words.
+    ["Sector 5, Delhi", "Sector 5, Rohini, New Delhi"],
+    ["Sector 5, Delhi", "<div>Sector 5</div><div>Dwarka, New Delhi</div>"],
+    [
+      "Sector 5, Delhi",
+      "<div>Home</div><div>Flat 2, Sector 5, R K Puram, New Delhi</div>",
+    ],
+    ["Sample Area, Sample City", "Sample Area, Far Town, Sample City"],
+    ["Sample Area, Sample City", `Sample Area, Far Town ${area.pin}`],
+    // Another PIN.
+    ["Sector 5, Gurugram", "Sector 5, Gurugram 999999"],
   ] as const)
-    for (const check of [false, true])
-      assert.deepEqual(
-        instamart({ locality, check, sheet: false, before: header }),
-        ["point off", "synced"],
-        header,
+    for (const situation of situations)
+      assert.ok(
+        !results(locality, header, situation).includes("synced"),
+        `${locality} | ${header} | ${JSON.stringify(situation)}`,
+      );
+  for (const [locality, header] of [
+    ["Sector 5, Gurugram", "Sector 5, Gurugram"],
+    ["Sector 5, Gurugram", "<div>Sector 5</div><div>Gurgaon</div>"],
+    ["Sector 5, Gurugram", "Sector 5, Gurugram, Haryana, India"],
+    ["Sector 5, Gurugram", `Sector 5 ⌄ Gurugram, Haryana ${area.pin}`],
+    ["Sector 5, Gurugram, Haryana", "Sector 5, Gurugram, Haryana"],
+    [
+      "Patel Nagar, New Delhi",
+      "<div>8 MINS</div><div>Home</div><div>Patel Nagar, New Delhi</div>",
+    ],
+    ["Sector 5", `Sector 5, Haryana ${area.pin}`],
+    ["Ashok Nagar, Delhi", "Ashok Nagar, Delhi"],
+  ] as const)
+    for (const situation of situations.filter((s) => s.hasPoint !== false))
+      assert.ok(
+        results(locality, header, situation).includes("synced"),
+        `${locality} | ${header} | ${JSON.stringify(situation)}`,
       );
 });
 
-test("a header that does not prove the chosen place needs a Share press", () => {
+test("a header that names the chosen area without proving it ends as unconfirmed", () => {
   for (const [locality, header] of [
-    ["Gurugram", "Far Road ⌄ Gurugram"],
+    ["Sector 5", "Sector 5 ⌄ Noida"],
     ["Sector 5, Gurugram", "<div>Sector 5</div>"],
+    ["Sector 5, Delhi", "Sector 5, Rohini, New Delhi"],
+    ["Sector 5, Gurugram", "Sector 5 ⌄ Tower Road, Gurgaon, Haryana"],
+    ["Ashok Nagar, Delhi", "<div>Ashok Nagar</div><div>Far Road, Delhi</div>"],
+    ["Patel Nagar, New Delhi", "Patel Nagar ⌄ Main Road, Delhi"],
   ] as const) {
     const options = { locality, sheet: false, before: header };
+    // Share left the header as it was.
     assert.deepEqual(
       instamart(options),
-      ["open", "share", "point off", "synced"],
+      ["open", "share", "point off", "unknown"],
       header,
     );
-    // Done never presses, so it can only leave the location unconfirmed.
+    // Done never presses.
     assert.deepEqual(
       instamart({ ...options, check: true }),
       ["point off", "unknown"],
       header,
     );
-    assert.ok(!instamart({ ...options, hasPoint: false }).includes("synced"));
   }
-  // A city chosen alone, shown alone, is all there is to prove.
-  assert.deepEqual(
-    instamart({ locality: "Gurugram", sheet: false, before: "Gurugram" }),
-    ["point off", "synced"],
-  );
+});
+
+test("the chosen PIN beside another place is used but never confirmed", () => {
+  for (const check of [false, true])
+    assert.equal(
+      instamart({
+        check,
+        sheet: false,
+        before: `Far Road, Sample City ${area.pin}`,
+      }).at(-1),
+      "unknown",
+    );
+});
+
+test("Done is not stuck while a picker covers a header naming the chosen area", () => {
+  const open = { check: true, before: "Sample Area" };
+  assert.deepEqual(instamart({ ...open, hasPoint: false }), ["unknown"]);
+  // With Share there to tap, that stays the thing to do.
+  assert.deepEqual(instamart(open), ["tap-share"]);
 });
 
 test("status texts after Share are not a new area, and the city's own line is not the old one", () => {
