@@ -12,7 +12,7 @@ import type {
   Variant,
 } from "@thriftto/core/shop";
 import { mediaUrl } from "../../../comparison/dist/image.js";
-import { parseInr } from "./common.js";
+import { availabilityFromText } from "./common.js";
 
 export type AmazonRead =
   | { state: "ok"; data: PageRead; at: IsoTime }
@@ -53,13 +53,67 @@ function cut(value: unknown): string | null {
 const text = (root: Element | Document, selector: string) =>
   clean(root.querySelector(selector)?.textContent);
 
-/** The first rupee amount in the text. Zero is a misread, so it is no price. */
+// Indian or no grouping: "16,4", "16 499" and "1.5 lakh" are not prices.
+const AMOUNT = /^₹ ?(\d{1,2}(?:,\d{2})*,\d{3}|\d+)(\.\d{1,2})?$/;
+
+/** The text as one whole rupee amount. Zero is a misread, so it is no price. */
 function paise(value: unknown): number | null {
-  const inr = parseInr(
-    /₹\s*[\d,]+(?:\.\d+)?/.exec(typeof value === "string" ? value : "")?.[0],
-  );
-  const amount = inr ? Math.round(Number(inr) * 100) : 0;
+  const found = AMOUNT.exec(clean(value) ?? "");
+  const amount = found
+    ? Math.round(Number(found[1]?.replaceAll(",", "") + (found[2] ?? "")) * 100)
+    : 0;
   return amount > 0 && Number.isSafeInteger(amount) ? amount : null;
+}
+
+/** The one amount in a line of prose. Two, or a scaled one, is no amount. */
+function amountIn(line: string): number | null {
+  const [, after, ...more] = line.split("₹");
+  if (
+    after === undefined ||
+    more.length ||
+    /\b(?:lakh|lac|crore)/i.test(line)
+  ) {
+    return null;
+  }
+  const token = /^ ?[\d,.]*\d/.exec(after)?.[0] ?? "";
+  return /^\s*\d/.test(after.slice(token.length)) ? null : paise(`₹${token}`);
+}
+
+/** "From ₹X", "₹X - ₹Y" and "₹1.5 lakh" name no exact price. */
+function qualified(price: Element): boolean {
+  const words = (step: "previousSibling" | "nextSibling") => {
+    let node = price[step];
+    while (node && !node.textContent?.trim()) node = node[step];
+    return node?.textContent?.trim() ?? "";
+  };
+  return (
+    /(?:\bfrom|\bstarting(?: at| from)?|₹ ?[\d,.]+ ?[-–—])$/i.test(
+      words("previousSibling"),
+    ) || /^(?:lakh|lac|crore|onwards|[-–—] ?₹)/i.test(words("nextSibling"))
+  );
+}
+
+/** The amount drawn on screen, from an .a-price. */
+function drawnAmount(price: Element): number | null {
+  if (qualified(price)) return null;
+  const box = price.querySelector('[aria-hidden="true"]');
+  const whole = box?.querySelector(".a-price-whole")?.textContent?.trim();
+  if (!whole) return paise(box?.textContent);
+  const symbol = box?.querySelector(".a-price-symbol")?.textContent?.trim();
+  const rupees = `${symbol}${whole.replace(/\.$/, "")}`;
+  const fraction = box?.querySelector(".a-price-fraction");
+  if (!fraction) return paise(rupees);
+  // A fraction that cannot be read is not ".00".
+  const digits = fraction.textContent?.trim() ?? "";
+  return /^\d{2}$/.test(digits) ? paise(`${rupees}.${digits}`) : null;
+}
+
+/** An .a-price holds its amount twice. Half a page leaves the copies unequal. */
+function agreedAmount(price: Element): number | null {
+  const drawn = drawnAmount(price);
+  return paise(price.querySelector(".a-offscreen")?.textContent) === drawn
+    ? drawn
+    : null;
 }
 
 const listingKey = (asin: string): ListingKey<"amazon"> => ({
@@ -86,23 +140,26 @@ function rating(box: Element | null, count: unknown): Offer["rating"] {
 /** Free delivery counts only when the page attaches no condition to it. */
 function deliveryCharge(message: string): number | null {
   if (/\bfree (?:scheduled )?delivery\b/i.test(message)) {
-    return /\b(?:over|above|first|orders?|prime|members?|minimum|eligible|qualifying)\b|\bon ₹|\bof items\b/i.test(
+    return /\b(?:over|above|first|orders?|spend|purchases?|prime|members?|minimum|eligible|qualifying)\b|\bon ₹|\bof items\b/i.test(
       message,
     )
       ? null
       : 0;
   }
-  return paise(
-    /₹\s*[\d,]+(?=\s+(?:scheduled\s+)?delivery\b)/i.exec(message)?.[0],
-  );
+  return paise(/₹ ?[\d,]+(?= (?:scheduled )?delivery\b)/i.exec(message)?.[0]);
 }
 
-function delivery(doc: Document, message: string | null): Delivery | null {
-  // Six digits only: on a signed-in phone this line also carries a name.
-  const pin =
-    /\b[1-9]\d{5}\b/.exec(
-      text(doc, "#contextualIngressPtLabel, #glow-ingress-block") ?? "",
-    )?.[0] ?? null;
+/**
+ * The area the prices are for. It stays on the phone, never logged or shared.
+ * Six digits only: on a signed-in phone this line also carries a name.
+ */
+const pinOf = (doc: Document) =>
+  /\b[1-9]\d{5}\b/.exec(
+    text(doc, "#contextualIngressPtLabel, #glow-ingress-block") ?? "",
+  )?.[0] ?? null;
+
+/** Pass a message only when the page is known to hold all of it. */
+function delivery(pin: string | null, message: string | null): Delivery | null {
   const dateText = upTo(128, message);
   const chargePaise = message ? deliveryCharge(message) : null;
   return pin || dateText || chargePaise !== null
@@ -170,7 +227,7 @@ function gate(doc: Document, url: URL): AmazonRead | undefined {
   if (url.pathname.startsWith("/errors/validateCaptcha")) {
     return { state: "needs-user", why: "check" };
   }
-  if (/^\/(?:ap\/signin|ax\/claim)/.test(url.pathname)) {
+  if (/^\/(?:ap\/|ax\/claim)/.test(url.pathname)) {
     return { state: "needs-user", why: "sign-in" };
   }
   if (
@@ -203,8 +260,8 @@ function card(
   asin: string,
   at: IsoTime,
   audience: Offer["audience"],
-  doc: Document,
-): { offer?: Offer; flag?: PageFlag } {
+  pin: string | null,
+): { offer: Offer; twoPrices: boolean } | { flag: PageFlag } {
   // Some cards put the brand on a heading of its own above the product name.
   const headings = [...node.querySelectorAll('[data-cy="title-recipe"] h2')]
     .map((h) => clean(h.textContent))
@@ -216,17 +273,28 @@ function card(
     };
   }
   const recipe = node.querySelector('[data-cy="price-recipe"]');
+  // The delivery block follows the price block: without it, the card may be half there.
+  const delivered = node.querySelector('[data-cy="delivery-recipe"]');
   // The unit price and the MRP are both .a-text-price.
   const shown = new Set(
-    [
-      ...(recipe?.querySelectorAll(
-        ".a-price:not(.a-text-price) .a-offscreen",
-      ) ?? []),
-    ].map((el) => paise(el.textContent)),
+    [...(recipe?.querySelectorAll(".a-price:not(.a-text-price)") ?? [])].map(
+      agreedAmount,
+    ),
   );
-  const delivered = node.querySelector('[data-cy="delivery-recipe"]');
-  const gone = /currently unavailable/i.test(delivered?.textContent ?? "");
-  const price = !gone && shown.size === 1 ? ([...shown][0] ?? null) : null;
+  // Not a bare "unavailable": delivery wording may say that of one delivery option.
+  const gone = /currently unavailable|out of stock|sold out/i.test(
+    delivered?.textContent ?? "",
+  );
+  // Without a featured offer, the amount on the card is some other seller's.
+  const featured = !/no featured offers? available/i.test(
+    node.textContent ?? "",
+  );
+  const price =
+    delivered && featured && !gone && shown.size === 1
+      ? ([...shown][0] ?? null)
+      : null;
+  const strike = recipe?.querySelector('.a-text-price[data-a-strike="true"]');
+  const add = !!node.querySelector('[data-cy="add-to-cart"]');
   const img = node.querySelector(
     '[data-component-type="s-product-image"] img.s-image',
   );
@@ -243,18 +311,14 @@ function card(
       null,
     pricePaise: price,
     audience,
-    mrpPaise: /M\.?R\.?P/.test(recipe?.textContent ?? "")
-      ? paise(
-          recipe?.querySelector(
-            '.a-text-price[data-a-strike="true"] .a-offscreen',
-          )?.textContent,
-        )
-      : null,
-    inStock: gone
-      ? false
-      : node.querySelector('[data-cy="add-to-cart"]')
-        ? true
+    mrpPaise:
+      delivered &&
+      featured &&
+      strike &&
+      /M\.?R\.?P/.test(recipe?.textContent ?? "")
+        ? agreedAmount(strike)
         : null,
+    inStock: gone ? false : add ? true : null,
     rating: rating(
       reviews,
       /^([\d,]+) ratings?$/.exec(
@@ -263,16 +327,19 @@ function card(
           ?.getAttribute("aria-label") ?? "",
       )?.[1],
     ),
+    // The button follows the message, so with it the message is all there.
     delivery: gone
       ? null
       : delivery(
-          doc,
-          clean(
-            (
-              delivered?.querySelector(".udm-primary-delivery-message") ??
-              delivered
-            )?.textContent,
-          ),
+          pin,
+          add
+            ? clean(
+                (
+                  delivered?.querySelector(".udm-primary-delivery-message") ??
+                  delivered
+                )?.textContent,
+              )
+            : null,
         ),
     // Only the marked case is known; no mark does not prove a card is unpaid.
     sponsored:
@@ -281,12 +348,25 @@ function card(
         ? true
         : null,
   });
-  return shown.size > 1 && !gone
-    ? {
-        offer: found,
-        flag: { code: "priceAmbiguous", detail: `${asin}: two prices` },
-      }
-    : { offer: found };
+  return { offer: found, twoPrices: !gone && shown.size > 1 };
+}
+
+/** One offer for a product that has several cards: the unpaid ones decide. */
+function pick(cards: { offer: Offer; twoPrices: boolean }[]): {
+  offer: Offer | undefined;
+  clash: boolean;
+} {
+  const unpaid = cards.filter((c) => !c.offer.sponsored);
+  const pool = unpaid.length ? unpaid : cards;
+  const priced = pool.filter((c) => c.offer.pricePaise !== null);
+  const clash =
+    pool.some((c) => c.twoPrices) ||
+    new Set(priced.map((c) => c.offer.pricePaise)).size > 1;
+  const best = (priced[0] ?? pool[0])?.offer;
+  return {
+    offer: best && clash ? { ...best, pricePaise: null, audience: null } : best,
+    clash,
+  };
 }
 
 export function readAmazonSearch(
@@ -296,31 +376,43 @@ export function readAmazonSearch(
 ): AmazonRead {
   const stopped = gate(doc, url);
   if (stopped) return stopped;
-  if (url.pathname !== "/s") return { state: "changed", code: "notSearch" };
+  if (!/^(?:\/-\/[a-z]{2})?\/s(?:\/|$)/.test(url.pathname)) {
+    return { state: "changed", code: "notSearch" };
+  }
+  // What follows "No results for …" is a suggestion, not a result.
+  const none = [
+    ...doc.querySelectorAll('[data-component-type="s-search-results"] h2'),
+  ].some((h) => /^no results for\b/i.test(clean(h.textContent) ?? ""));
+  if (none) return { state: "empty", at };
   const cards = doc.querySelectorAll(
     'div[data-component-type="s-search-result"][data-asin]',
   );
-  if (!cards.length) {
-    const none = [
-      ...doc.querySelectorAll('[data-component-type="s-search-results"] h2'),
-    ].some((h) => /^no results for\b/i.test(clean(h.textContent) ?? ""));
-    return none
-      ? { state: "empty", at }
-      : { state: "changed", code: "noCards" };
-  }
+  if (!cards.length) return { state: "changed", code: "noCards" };
   const audience = signedOut(doc) ? "everyone" : null;
-  const offers = new Map<string, Offer>();
+  const pin = pinOf(doc);
+  const byId = new Map<string, { offer: Offer; twoPrices: boolean }[]>();
   const flags: PageFlag[] = [];
   for (const node of cards) {
     const asin = node.getAttribute("data-asin") ?? "";
-    if (!ASIN.test(asin) || offers.has(asin)) continue;
-    const read = card(node, asin, at, audience, doc);
-    if (read.offer) offers.set(asin, read.offer);
-    if (read.flag) flags.push(read.flag);
+    if (!ASIN.test(asin)) continue;
+    const read = card(node, asin, at, audience, pin);
+    if ("flag" in read) flags.push(read.flag);
+    else byId.set(asin, [...(byId.get(asin) ?? []), read]);
   }
-  const rows = [...offers.values()];
-  // Cards without a single price or "unavailable" mean the price markup moved.
-  if (!rows.some((row) => row.pricePaise !== null || row.inStock === false)) {
+  const rows: Offer[] = [];
+  for (const [asin, same] of byId) {
+    const { offer: row, clash } = pick(same);
+    if (row) rows.push(row);
+    if (clash) {
+      flags.push({ code: "priceAmbiguous", detail: `${asin}: two prices` });
+    }
+  }
+  // No price anywhere is believable only when every card says it is unavailable.
+  if (
+    !rows.length ||
+    (rows.every((row) => row.pricePaise === null) &&
+      rows.some((row) => row.inStock !== false))
+  ) {
     return { state: "changed", code: "noPrices" };
   }
   return {
@@ -389,7 +481,7 @@ function gigabytes(value: string | undefined): number | null {
   const match = /^(\d+(?:\.\d+)?) ?(GB|TB)$/i.exec(value ?? "");
   const size =
     Number(match?.[1]) * (match?.[2]?.toUpperCase() === "TB" ? 1024 : 1);
-  return size > 0 ? size : null;
+  return Number.isFinite(size) && size > 0 ? size : null;
 }
 
 function extras(doc: Document): Extra[] | null {
@@ -411,7 +503,7 @@ function extras(doc: Document): Extra[] | null {
     found.set(line, {
       kind,
       text: line,
-      amountPaise: /up ?to|%/i.test(saving) ? null : paise(saving),
+      amountPaise: /up ?to|from|%/i.test(saving) ? null : amountIn(saving),
       code: null,
     });
   }
@@ -428,10 +520,14 @@ export function readAmazonProduct(
   const asin = PRODUCT_PATH.exec(url.pathname)?.[1];
   if (!asin) return { state: "changed", code: "notProduct" };
   // Picking a variant can redraw the page under an unchanged address.
-  const drawn = doc
-    .querySelector('input[name="items[0.base][asin]"], input#ASIN')
-    ?.getAttribute("value");
-  if (drawn && drawn !== asin) return { state: "changed", code: "otherAsin" };
+  const drawn = [
+    ...doc.querySelectorAll('input[name="items[0.base][asin]"], input#ASIN'),
+  ]
+    .map((input) => input.getAttribute("value"))
+    .filter(Boolean);
+  if (drawn.some((id) => id !== asin)) {
+    return { state: "changed", code: "otherAsin" };
+  }
   const title = cut(doc.querySelector("#productTitle, #title")?.textContent);
   if (!title) return { state: "changed", code: "noTitle" };
 
@@ -439,27 +535,33 @@ export function readAmazonProduct(
     "#corePriceDisplay_mobile_feature_div, #corePriceDisplay_desktop_feature_div",
   );
   const pay = prices?.querySelector(".priceToPay, .apexPriceToPay");
-  const whole = pay?.querySelector(".a-price-whole")?.textContent;
-  // The mobile buy box leaves .a-offscreen blank.
-  const shown =
-    paise(pay?.querySelector(".a-offscreen")?.textContent) ??
-    paise(whole ? `₹${whole.trim().replace(/\.$/, "")}` : null);
-  // The add-to-cart form repeats the price. Two different amounts: unknown.
-  const sent = paise(
-    `₹${doc.querySelector('input[name="items[0.base][customerVisiblePrice][amount]"]')?.getAttribute("value") ?? ""}`,
-  );
-  const clash =
-    shown !== null &&
-    sent !== null &&
-    Math.floor(shown / 100) !== Math.floor(sent / 100);
+  const shown = pay ? drawnAmount(pay) : null;
+  // The page may repeat the price: in .a-offscreen (blank on mobile) and in the
+  // add-to-cart form. A copy that differs or cannot be read means unknown.
+  const hidden = pay?.querySelector(".a-offscreen")?.textContent?.trim();
+  const sent = doc
+    .querySelector('input[name="items[0.base][customerVisiblePrice][amount]"]')
+    ?.getAttribute("value");
+  const copies = [
+    ...(hidden ? [paise(hidden)] : []),
+    ...(sent == null
+      ? []
+      : [/^\d+(\.\d+)?$/.test(sent) ? Math.round(Number(sent) * 100) : null]),
+  ];
   const gone =
     !!doc.querySelector("#outOfStock") ||
-    /currently unavailable/i.test(text(doc, "#availability") ?? "");
+    availabilityFromText(text(doc, "#availability") ?? "") === false;
   const buyable = !!doc.querySelector("#add-to-cart-button, #buy-now-button");
-  const price = gone || clash || shown === null ? null : (sent ?? shown);
-  if (price === null && !gone && !buyable) {
-    return { state: "changed", code: "noBuyBox" };
-  }
+  // A price needs the page to name its own variant (which also shows that the
+  // price block above is complete), and a second copy or a buy button.
+  const price =
+    !gone &&
+    drawn.length > 0 &&
+    (copies.length > 0 || buyable) &&
+    copies.every((copy) => copy === shown)
+      ? shown
+      : null;
+  if (price === null && !gone) return { state: "changed", code: "noPrice" };
 
   const rows = details(doc);
   const choices = variants(doc);
@@ -467,9 +569,8 @@ export function readAmazonProduct(
   const size = chosen?.size_name;
   const image = doc.querySelector("#main-image, #landingImage");
   const reviews = doc.querySelector("#averageCustomerReviews_feature_div");
-  const basis = prices?.querySelector(
-    ".apex-basisprice-offscreen-label, .basisPrice",
-  )?.textContent;
+  const basis = prices?.querySelector(".basisPrice");
+  const strike = basis?.querySelector(".a-price");
   const found = offer(asin, "product", at, title, {
     variantText: chosen ? cut(Object.values(chosen).join(", ")) : null,
     variants: choices,
@@ -497,7 +598,10 @@ export function readAmazonProduct(
     pricePaise: price,
     audience: signedOut(doc) ? "everyone" : null,
     // "Was" and "List price" are other claims; only MRP is MRP.
-    mrpPaise: /M\.?R\.?P/.test(basis ?? "") ? paise(basis) : null,
+    mrpPaise:
+      strike && /M\.?R\.?P/.test(basis?.textContent ?? "")
+        ? agreedAmount(strike)
+        : null,
     inStock: gone ? false : buyable ? true : null,
     seller: upTo(
       128,
@@ -510,24 +614,21 @@ export function readAmazonProduct(
       reviews,
       /\(([\d,]+)\)/.exec(reviews?.textContent ?? "")?.[1],
     ),
+    // Delivery and offers sit above the buy button, so with it they are all there.
     delivery: delivery(
-      doc,
-      text(
-        doc,
-        "#mir-layout-DELIVERY_BLOCK-slot-PRIMARY_DELIVERY_MESSAGE_LARGE",
-      )?.replace(/\s*\.?\s*(?:Order within|Details)\b.*$/i, "") ?? null,
+      pinOf(doc),
+      buyable
+        ? (text(
+            doc,
+            "#mir-layout-DELIVERY_BLOCK-slot-PRIMARY_DELIVERY_MESSAGE_LARGE",
+          )?.replace(/\s*\.?\s*(?:Order within|Details)\b.*$/i, "") ?? null)
+        : null,
     ),
-    extras: extras(doc),
+    extras: buyable ? extras(doc) : null,
   });
   return {
     state: "ok",
     at,
-    data: {
-      offers: [found],
-      flags: clash
-        ? [{ code: "priceAmbiguous", detail: `${asin}: two prices` }]
-        : [],
-      cardsSeen: null,
-    },
+    data: { offers: [found], flags: [], cardsSeen: null },
   };
 }
