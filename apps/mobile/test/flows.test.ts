@@ -2789,7 +2789,7 @@ test("a store that needs the user is named while prices show, and its action sta
     "Results",
   );
   const heading = renderer.root.findByProps({ accessibilityRole: "header" });
-  assert.equal(heading.props.children, "Zepto needs attention");
+  assert.equal(String(heading.props.children), "Your stores");
   const strip = renderer.root.findByProps({ horizontal: true });
   const order = renderer.root.findAll(
     (node) =>
@@ -2797,8 +2797,9 @@ test("a store that needs the user is named while prices show, and its action sta
       node.props.horizontal === true ||
       node.props.accessibilityLabel === "Zepto needs attention",
   );
-  assert.equal(order[0], heading);
-  assert.equal(order[1], strip);
+  // Never hand whole React elements to assert: printing a failure walks the entire tree.
+  assert.ok(order[0] === heading);
+  assert.ok(order[1] === strip);
   const line = renderer.root.find(
     (node) =>
       String(node.type) === "Pressable" &&
@@ -2990,7 +2991,7 @@ test("priced results with every store settled show no attention line", () => {
   act(() => renderer.unmount());
 });
 
-test("a searching store keeps the attention line's height after prices show", () => {
+test("a searching store keeps the attention line's height after prices show and once it settles", () => {
   const { renderer } = renderScreen(
     "Stores",
     {
@@ -3016,14 +3017,25 @@ test("a searching store keeps the attention line's height after prices show", ()
     }).length,
     0,
   );
-  const slot = renderer.root.findAll(
-    (node) =>
-      node.props.style &&
-      !Array.isArray(node.props.style) &&
-      node.props.style.flexWrap === "wrap" &&
-      node.props.style.minHeight === 44,
+  const slots = () =>
+    renderer.root.findAll(
+      (node) =>
+        String(node.type) === "View" &&
+        node.props.style?.minHeight === 44 &&
+        node.props.style.flexDirection === "row" &&
+        node.children.length === 0,
+    ).length;
+  assert.equal(slots(), 1);
+  const { type, props } = renderer.root;
+  act(() =>
+    renderer.update(
+      createElement(type, {
+        ...props,
+        results: { ...props.results, zepto: { status: "no_results" } },
+      }),
+    ),
   );
-  assert.equal(slot.length, 1);
+  assert.equal(slots(), 1);
   act(() => renderer.unmount());
 });
 
@@ -3050,7 +3062,12 @@ test("an Instamart refusal is named on the attention line while prices show", ()
   );
   assert.equal(
     renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
-    "Instamart needs attention",
+    "Your stores",
+  );
+  assert.ok(
+    renderer.root.findByProps({
+      accessibilityLabel: "Instamart needs attention",
+    }),
   );
   const line = renderer.root.find(
     (node) =>

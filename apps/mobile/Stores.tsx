@@ -1767,16 +1767,9 @@ export function Results({
   ));
   return (
     <View style={hasProducts ? s.compactResults : s.results}>
-      {!hasProducts && (
-        <Text accessibilityRole="header" style={s.title}>
-          Your stores
-        </Text>
-      )}
-      {hasProducts && (
-        <Text accessibilityRole="header" style={s.name}>
-          {attention ?? "Your stores"}
-        </Text>
-      )}
+      <Text accessibilityRole="header" style={hasProducts ? s.name : s.title}>
+        Your stores
+      </Text>
       {none && <Text style={s.note}>{NONE_CONFIRMED}</Text>}
       {!hasProducts && skipped > 0 && (
         <Text style={s.note}>
@@ -2015,7 +2008,6 @@ const s = StyleSheet.create({
   attention: {
     minHeight: design.target,
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
   },
