@@ -14,7 +14,12 @@ import {
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
 import { type Job, PRODUCTION_PARALLEL, startSearch } from "./search";
-import { relevance } from "./shopping";
+import {
+  NONE_CONFIRMED,
+  noneConfirmed,
+  relevance,
+  UNCONFIRMED,
+} from "./shopping";
 import { radius, space, type } from "./tokens";
 import {
   Button,
@@ -31,6 +36,7 @@ type Props = {
   ask: Ask | undefined;
   cart: CartItem[];
   connected: readonly Provider[];
+  unconfirmed: readonly Provider[];
 };
 
 const examples = [
@@ -43,6 +49,7 @@ export function Assistant({
   ask,
   cart,
   connected,
+  unconfirmed,
   add,
   answered,
   reduced,
@@ -63,7 +70,7 @@ export function Assistant({
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const run = useRef<ReturnType<typeof startSearch>>(undefined);
   const pending = useRef<AbortController>(undefined);
-  const scope = `${pin}:${connected.join(",")}`;
+  const scope = `${pin}:${connected.join(",")}:${unconfirmed.join(",")}`;
   const activeScope = useRef(scope);
   useLayoutEffect(() => {
     if (activeScope.current === scope) return;
@@ -74,9 +81,7 @@ export function Assistant({
       setBusy("");
       setJobs([]);
     }
-    setLines((current) =>
-      current.map(({ items, chosen, ...line }) => ({ ...line, items: [] })),
-    );
+    setLines((current) => current.map(({ items, chosen, ...line }) => line));
   }, [scope]);
   useEffect(
     () => () => {
@@ -86,7 +91,10 @@ export function Assistant({
     [],
   );
   const now = useQuoteTime();
-  const { stores, plan } = compareList(lines, connected, now, pin);
+  const { stores, plan } = compareList(lines, connected, unconfirmed, now, pin);
+  const none = noneConfirmed(connected, unconfirmed);
+  const unsure = (provider: Provider) =>
+    !none && unconfirmed.includes(provider);
   const current = latestLines(lines);
   const matched = current.filter((line) => line.chosen);
   const valid = selection(matched, cart, pin, now);
@@ -259,6 +267,9 @@ export function Assistant({
               {busy || message}
             </Text>
           )}
+          {none && !!lines.length && (
+            <Text style={s.note}>{NONE_CONFIRMED}</Text>
+          )}
           {current.map((line, index) => {
             const { intent, items, chosen, source, store } = line;
             const targets = store
@@ -320,7 +331,7 @@ export function Assistant({
                     (i) => i.available && (!store || i.provider === store),
                   )
                   .map((item) => {
-                    const label = `${item.label}${item.variant && item.variant !== item.label ? ` · ${item.variant}` : ""} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each`;
+                    const label = `${item.label}${item.variant && item.variant !== item.label ? ` · ${item.variant}` : ""} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each${unsure(item.provider) ? ` · ${UNCONFIRMED}` : ""}`;
                     return (
                       <Button
                         key={`${item.provider}:${item.id}`}
@@ -355,8 +366,15 @@ export function Assistant({
                   <Text style={s.body}>
                     {STORES[provider].name} · {lines.length - missing.length}/
                     {lines.length} available
-                    {total !== null ? ` · ${price(total)}` : ""}
+                    {total !== null
+                      ? ` · ${price(total)}`
+                      : missing.length
+                        ? ""
+                        : " · fees not known"}
                   </Text>
+                  {unsure(provider) && (
+                    <Text style={s.note}>{UNCONFIRMED}</Text>
+                  )}
                   {!!missing.length && (
                     <Text style={s.note}>
                       Missing or not checked at the same branch:{" "}

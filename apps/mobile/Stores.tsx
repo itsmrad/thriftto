@@ -73,6 +73,7 @@ import {
 } from "./search";
 import { accountPages, type Session } from "./session";
 import { logSessionTrace } from "./session-trace";
+import { NONE_CONFIRMED, noneConfirmed, UNCONFIRMED } from "./shopping";
 import {
   minutesAddressMap,
   storePoint,
@@ -132,7 +133,12 @@ function LocalWeb({ ref, ...props }: WebProps) {
   const inner = useRef<WebView>(null);
   const prefix = `${mock}/store/`;
   const uri = prefix + encodeURIComponent(props.source.uri);
-  const original = (url: string) => (url === uri ? props.source.uri : "");
+  const original = (url: string) => {
+    if (url === uri) return props.source.uri;
+    // Android messages name only the sender's origin.
+    if (!design.ios && url === mock) return new URL(props.source.uri).origin;
+    return "";
+  };
   function script(code: string) {
     return `if(window.location.href===${JSON.stringify(uri)}){((location)=>{${code}\n})(new URL(${JSON.stringify(props.source.uri)}))}true;`;
   }
@@ -279,15 +285,22 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     states: states ?? {},
     record,
     connect: (provider: Provider, missing = false) => {
-      setUnshown((previous) => [
-        ...previous.filter((p) => p !== provider),
-        ...(missing ? [provider] : []),
-      ]);
+      setUnshown((previous) =>
+        missing && previous.includes(provider)
+          ? previous
+          : [
+              ...previous.filter((p) => p !== provider),
+              ...(missing ? [provider] : []),
+            ],
+      );
       record(provider, "connected");
     },
     disconnect: (provider: Provider) => {
       setSessions(({ [provider]: _, ...rest }) => rest);
-      record(provider, initialConnection(provider));
+      setStates((previous) => {
+        const { [provider]: _, ...rest } = previous ?? {};
+        return rest;
+      });
     },
   };
 }
@@ -632,7 +645,13 @@ export function StorePage({
                 beginLocation(nativeEvent.url);
                 return;
               }
-              if (!channel.current || nativeEvent.url !== activeUrl.current)
+              // Android names only the sender's origin; the one-time code below ties the reply to this page.
+              if (
+                !channel.current ||
+                (nativeEvent.url !== activeUrl.current &&
+                  (design.ios ||
+                    nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
+              )
                 return;
               const prefix = `thriftto-location:${channel.current}:`;
               if (!nativeEvent.data.startsWith(prefix)) return;
@@ -668,7 +687,7 @@ export function StorePage({
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
-                minutesLocationGate(nativeEvent.url)
+                minutesLocationGate(activeUrl.current)
               )
                 observe?.(page.provider, "guest");
               const closed =
@@ -832,10 +851,16 @@ export function StorePage({
   return (
     <Modal
       animationType={reduced ? "none" : "slide"}
+      // iOS stops hidden store pages behind a "fullScreen" screen.
+      presentationStyle="overFullScreen"
       onRequestClose={close}
       statusBarTranslucent
     >
-      <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
+      <SafeAreaView
+        style={s.root}
+        edges={["top", "left", "right"]}
+        accessibilityViewIsModal
+      >
         <StatusBar
           barStyle={scheme === "light" ? "dark-content" : "light-content"}
         />
@@ -1137,6 +1162,9 @@ function JobPage({
         ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
         : searchScript(job.provider);
     injectedCart.current = job.kind === "cart";
+    // Said before the script goes in: until then nothing on the page can have been tapped.
+    if (job.kind === "cart")
+      report(job.id, { type: "loading", url: job.url, switched: true });
     web.current?.injectJavaScript(channel.script(code));
   }
   const injectListing = useEffectEvent(() => inject(job.url));
@@ -1256,7 +1284,9 @@ function JobPage({
         type: "message",
         data,
         url: job.url,
-        ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
+        ...(job.kind === "search" && {
+          listingUrl: design.ios ? nativeEvent.url : started.current,
+        }),
       };
       if (data.includes('"blocked"')) {
         const capture = acceptCapture(data, job.provider, new Date());
@@ -1550,7 +1580,7 @@ export function ConnectStores({
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? ". Location unconfirmed" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
               accessibilityValue={session ? undefined : { text: account }}
               onPress={() => setup(provider)}
               style={s.rowMain}
@@ -1579,14 +1609,14 @@ export function ConnectStores({
                             ? STATUS_TEXT.timed_out
                             : ATTENTION_TEXT[attention.reason]
                           : on && unshown.includes(provider)
-                            ? "Location unconfirmed"
+                            ? `${UNCONFIRMED} · Check in ${name}`
                             : on ||
                                 (synced.includes(provider) &&
                                   (access === "retry" ||
                                     session === "price-gate"))
                               ? `Location synced · ${area.locality}`
                               : session === "price-gate"
-                                ? "Location unconfirmed"
+                                ? UNCONFIRMED
                                 : access === "login"
                                   ? "Sign in to set location"
                                   : `Finish location on ${name}`}
@@ -1667,6 +1697,7 @@ export function Results({
     ...connected,
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
   ];
+  const none = noneConfirmed(connected, unshown);
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
@@ -1765,16 +1796,10 @@ export function Results({
   ));
   return (
     <View style={hasProducts ? s.compactResults : s.results}>
-      {!hasProducts && (
-        <Text accessibilityRole="header" style={s.title}>
-          Your stores
-        </Text>
-      )}
-      {hasProducts && (
-        <Text accessibilityRole="header" style={s.name}>
-          {attention ?? "Your stores"}
-        </Text>
-      )}
+      <Text accessibilityRole="header" style={hasProducts ? s.name : s.title}>
+        Your stores
+      </Text>
+      {none && <Text style={s.note}>{NONE_CONFIRMED}</Text>}
       {!hasProducts && skipped > 0 && (
         <Text style={s.note}>
           {skipped} {skipped === 1 ? "store needs" : "stores need"} setup. Tap a
@@ -1833,7 +1858,10 @@ export function Results({
                     ? `${name} · Set location`
                     : state}
               </Text>
-              {uncertain && <Text style={s.note}>Location unconfirmed</Text>}
+              {uncertain && !none && <Text style={s.note}>{UNCONFIRMED}</Text>}
+              {uncertain && !issue && (
+                <Text style={s.action}>Check in {name}</Text>
+              )}
               {(issue || !on) && (
                 <Icon name="arrow" size={16} color={c.warning} />
               )}
@@ -1851,11 +1879,26 @@ export function Results({
             >
               {content}
             </Button>
+          ) : uncertain ? (
+            <Button
+              key={provider}
+              accessibilityLabel={`${name}: ${state}. ${UNCONFIRMED}. Check in ${name}`}
+              style={s.chip}
+              onPress={() =>
+                fix(
+                  provider,
+                  ADDRESS_PAGES[provider] ?? STORES[provider].start,
+                  "address",
+                )
+              }
+            >
+              {content}
+            </Button>
           ) : (
             <View
               key={provider}
               accessible
-              accessibilityLabel={`${name}: ${state}${uncertain ? ". Location unconfirmed" : ""}`}
+              accessibilityLabel={`${name}: ${state}`}
               style={s.chip}
             >
               {content}
@@ -1994,7 +2037,6 @@ const s = StyleSheet.create({
   attention: {
     minHeight: design.target,
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
   },

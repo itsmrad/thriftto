@@ -5,7 +5,7 @@ import {
   request,
   type SplitRequest,
 } from "@thriftto/comparison/assist";
-import type { ReviewItem } from "./capture.ts";
+import type { Provider, ReviewItem } from "./capture.ts";
 import { groupByPack } from "./search.ts";
 import type { autoAdjust, ProductPacks } from "./shopping.ts";
 import { allowedTransport, pricesEndpoint } from "./transport.ts";
@@ -118,6 +118,7 @@ const size = (s: string) => s.toLowerCase().replace(/\s+/g, "");
 
 export async function matchProducts(
   products: ProductPacks[],
+  unconfirmed: readonly Provider[],
   ask: (input: Request) => Promise<unknown>,
 ) {
   const result = products.slice();
@@ -147,7 +148,10 @@ export async function matchProducts(
       const items = [...left.packs, ...right.packs].flatMap(
         (group) => group.items,
       );
-      result[i] = { key: left.key, packs: groupByPack(items, size) };
+      result[i] = {
+        key: left.key,
+        packs: groupByPack(items, unconfirmed, size),
+      };
       result.splice(j, 1);
       break;
     }

@@ -19,9 +19,16 @@ export function current(item: ReviewItem, now: Date) {
   );
 }
 
-export function lowest(pack: PackGroup, now: Date) {
+/** Lowest confirmed price; `unconfirmed` stores may serve another area. Pass none to read a price for display only. */
+export function lowest(
+  pack: PackGroup,
+  now: Date,
+  unconfirmed: readonly Provider[],
+) {
   const offers = pack.items
-    .filter((item) => current(item, now))
+    .filter(
+      (item) => current(item, now) && !unconfirmed.includes(item.provider),
+    )
     .sort(
       (a, b) =>
         paise(a.priceInr) - paise(b.priceInr) ||
@@ -44,19 +51,23 @@ export function sortProducts(
   products: readonly ProductPacks[],
   sort: Sort,
   now: Date,
+  unconfirmed: readonly Provider[],
 ) {
   if (sort === "Relevance") return [...products];
-  const key = (product: ProductPacks) => {
-    const pack = product.packs[0];
-    const low = pack && lowest(pack, now);
-    if (!pack || !low) return Infinity;
-    if (sort === "Price") return low.pricePaise;
-    if (sort === "Unit price") return low.unit?.rate ?? Infinity;
-    return packSize(pack.pack)?.quantity ?? Infinity;
+  const key = ({ packs: [pack] }: ProductPacks) => {
+    const best = pack && lowest(pack, now, unconfirmed);
+    const low = best ?? (pack && lowest(pack, now, []));
+    if (!pack || !low) return { after: 2, value: Infinity };
+    if (sort === "Quantity")
+      return { after: 0, value: packSize(pack.pack)?.quantity ?? Infinity };
+    return {
+      after: best ? 0 : 1,
+      value: sort === "Price" ? low.pricePaise : (low.unit?.rate ?? Infinity),
+    };
   };
   return products
-    .map((product, index) => ({ product, index, key: key(product) }))
-    .sort((a, b) => a.key - b.key || a.index - b.index)
+    .map((product, index) => ({ product, index, ...key(product) }))
+    .sort((a, b) => a.after - b.after || a.value - b.value || a.index - b.index)
     .map(({ product }) => product);
 }
 
@@ -85,10 +96,15 @@ export type StoreOption = {
 export function storeOptions(
   pack: PackGroup,
   connected: readonly Provider[],
+  unconfirmed: readonly Provider[],
   cart: readonly CartItem[],
   now: Date,
 ): StoreOption[] {
-  const low = lowest(pack, now);
+  const low = lowest(pack, now, unconfirmed);
+  const after = ({ provider }: StoreOption) =>
+    Number(unconfirmed.includes(provider));
+  const amount = ({ item, reason }: StoreOption) =>
+    item && !reason ? paise(item.priceInr) : 0;
   return connected
     .map((provider): StoreOption => {
       const offers = pack.items.filter((item) => item.provider === provider);
@@ -109,7 +125,7 @@ export function storeOptions(
         provider,
         ...(shown ? { item: shown } : {}),
         ...(reason ? { reason } : {}),
-        ...(!reason && item && low
+        ...(!reason && item && low && !unconfirmed.includes(provider)
           ? { deltaPaise: paise(item.priceInr) - low.pricePaise }
           : {}),
       };
@@ -117,7 +133,8 @@ export function storeOptions(
     .sort(
       (a, b) =>
         Number(!!a.reason) - Number(!!b.reason) ||
-        (a.deltaPaise ?? 0) - (b.deltaPaise ?? 0) ||
+        after(a) - after(b) ||
+        amount(a) - amount(b) ||
         connected.indexOf(a.provider) - connected.indexOf(b.provider),
     );
 }

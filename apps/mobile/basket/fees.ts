@@ -36,7 +36,15 @@ function estimate(
 export const FEE_CONFIG = {
   version: 1,
   stores: {
-    blinkit: estimate("blinkit", 3000, 19900, 900, 3000),
+    // A real cart showed other fees than the guide, so they stay unknown until they are read from the store.
+    blinkit: {
+      ...estimate("blinkit", 0, 0, 0, 0),
+      deliveryPaise: null,
+      freeAtPaise: null,
+      handlingPaise: null,
+      smallCartPaise: null,
+      smallBelowPaise: null,
+    },
     zepto: estimate("zepto", 3000, 19900, 0, 0),
     instamart: estimate("swiggy-instamart", 3540, 14900, 1416, 2360),
     bigbasket: {
