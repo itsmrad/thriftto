@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { pageScripts, sourceList } from "../scripts/page-scripts.mjs";
 
 const post = (extra = "") =>
@@ -115,6 +116,29 @@ test("adapters are listed by folder", () => {
   }
 });
 
+test("an adapter can read its own page script while it loads", async () => {
+  const app = mkdtempSync(join(tmpdir(), "page-adapter-"));
+  try {
+    for (const [name, code] of Object.entries({
+      ...GOOD,
+      "package.json": '{"type":"module"}',
+      "rides/rapido-source.ts":
+        'import { pageScripts } from "../capture.bundle.ts";\nexport default { id: "rapido", script: pageScripts.rapido };',
+    })) {
+      mkdirSync(dirname(join(app, name)), { recursive: true });
+      writeFileSync(join(app, name), code);
+    }
+    symlinkSync(join(mobile, "node_modules"), join(app, "node_modules"));
+    assert.equal(await runBuild(app), "");
+    const { sources } = await import(
+      pathToFileURL(join(app, "sources.bundle.ts")).href
+    );
+    assert.match(sources[0].script, /thriftto-page/);
+  } finally {
+    rmSync(app, { recursive: true, force: true });
+  }
+});
+
 const mobile = join(import.meta.dirname, "..");
 const FORBIDDEN = [
   "document.cookie;",
@@ -142,6 +166,16 @@ const GOOD: Record<string, string> = {
   "rides/rapido-inject.ts": message("thriftto-page"),
 };
 
+const runBuild = (app: string) =>
+  new Promise<string>((resolve) =>
+    execFile(
+      process.execPath,
+      [join(mobile, "scripts/bundle-capture.mjs"), "export"],
+      { env: { ...process.env, THRIFTTO_BUNDLE_APP: app } },
+      (failed, _, stderr) => resolve(failed ? stderr : ""),
+    ),
+  );
+
 /** Runs the real build command on a small app with one entry changed. */
 async function build(changed?: string, extra = "") {
   const app = mkdtempSync(join(tmpdir(), "page-build-"));
@@ -154,14 +188,7 @@ async function build(changed?: string, extra = "") {
       );
     }
     symlinkSync(join(mobile, "node_modules"), join(app, "node_modules"));
-    const error = await new Promise<string>((resolve) =>
-      execFile(
-        process.execPath,
-        [join(mobile, "scripts/bundle-capture.mjs"), "export"],
-        { env: { ...process.env, THRIFTTO_BUNDLE_APP: app } },
-        (failed, _, stderr) => resolve(failed ? stderr : ""),
-      ),
-    );
+    const error = await runBuild(app);
     if (error) return error;
     return readFileSync(join(app, "capture.bundle.ts"), "utf8").includes(
       '"rapido"',

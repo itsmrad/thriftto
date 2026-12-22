@@ -9,7 +9,7 @@ import type {
   Read,
   SourceId,
 } from "../../../packages/core/src/source.ts";
-import { pageScripts, sources } from "../capture.bundle.ts";
+import { pageScripts } from "../capture.bundle.ts";
 import { createLimiter } from "../engine/limiter.ts";
 import { embeddedCounts } from "../engine/page.ts";
 import {
@@ -18,6 +18,7 @@ import {
   OFFLINE_MS,
   type PageJob,
 } from "../engine/runner.ts";
+import { sources } from "../sources.bundle.ts";
 import {
   type Clock,
   clock,
@@ -31,7 +32,7 @@ const SITE: Partial<Record<SourceId, Adapter["site"]>> = {
 };
 const adapterOf = (id: SourceId): Adapter => ({
   id,
-  mode: id === "uber" ? "rides" : "groceries",
+  mode: id === "uber" || id === "ola" ? "rides" : "groceries",
   site: SITE[id] ?? (id as Adapter["site"]),
   hosts: [`${id}.example`],
   frames: ["frames.example"],
@@ -504,6 +505,35 @@ test("a press that moves the page on still counts as accepted", async () => {
   const result = page.run({ id: "a", name: "book" });
   p.time.advance(COMMAND_MS);
   assert.equal(await result, "accepted");
+});
+
+test("whoever waits behind rides can say so, and nothing is pressed or closed", async () => {
+  const p = await phone();
+  const fares = p.open("uber", { keep: "held" });
+  const read = p.open("blinkit", { keep: "held" });
+  assert.equal(read.behindRides(), true);
+  let told = 0;
+  p.engine.subscribe(() => told++);
+  p.time.advance(3_000);
+  assert.ok(told);
+  assert.equal(read.behindRides(), false);
+  p.time.advance(3_000);
+  assert.equal(p.reads.blinkit?.state, "ok");
+  const second = p.open("ola", { keep: "held" });
+  p.time.advance(3_000);
+  assert.equal(fares.become("locked"), true);
+  assert.equal(second.become("locked"), true);
+  assert.equal(read.behindRides(), true);
+  assert.equal(await read.run({ id: "a", name: "book" }), "behind-rides");
+  assert.equal(p.booked(), 0);
+  assert.deepEqual(p.gone, []);
+  // The user ends a ride. The same press may go now.
+  told = 0;
+  second.close();
+  assert.ok(told);
+  assert.equal(read.behindRides(), false);
+  assert.equal(await read.run({ id: "a", name: "book" }), "accepted");
+  assert.equal(p.booked(), 1);
 });
 
 test("a page that pressed something can't be closed to make room", async () => {

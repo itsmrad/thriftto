@@ -444,6 +444,31 @@ test("a held ride that starts closes the user's oldest page, not the one just op
   assert.equal(take(), "stop one, +ride");
 });
 
+test("a cart job knows when it waits for rides, and when only for other carts", async () => {
+  const { open, take } = await setup();
+  const rides = [S.uber, S.ola].map((source) => open(source.id, source));
+  for (const ride of rides) ride.become("locked");
+  const read = open("read", S.blinkit);
+  assert.equal(read.behindRides(), true);
+  const cart = open("cart", S.zepto, "locked");
+  assert.equal(cart.behindRides(), true);
+  assert.equal(rides[0]?.behindRides(), false);
+  rides[0]?.release();
+  assert.equal(take(), "+uber, +ola, +read, +cart");
+  assert.equal(cart.behindRides(), false);
+  rides[1]?.release();
+  open("second", S.jiomart, "locked");
+  const third = open("third", S.bigbasket, "locked");
+  assert.equal(take(), "+second");
+  assert.equal(third.behindRides(), false);
+  read.release();
+  // A ride search holds every waiting page back.
+  open("fares", S.uber);
+  assert.equal(third.behindRides(), true);
+  third.release();
+  assert.equal(third.behindRides(), false);
+});
+
 test("a held ride that ends the search as it starts leaves three pages", async () => {
   const { open, take, limiter } = await setup();
   for (const source of [S.blinkit, S.zepto, S.bigbasket])

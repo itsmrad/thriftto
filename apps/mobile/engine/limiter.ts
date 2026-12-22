@@ -45,6 +45,8 @@ export type Page = {
    * A locked or searching page asked to be `user` stays as it is, which protects it more: true.
    */
   become: (kind: Exclude<PageKind, "read">) => boolean;
+  /** It waits for ride pages. Once mounted: it can't be locked now, because of them. */
+  behindRides: () => boolean;
   /** A second page this one needs, on the same site. It ends with this page and can't have its own. */
   nested: (owner: PageOwner) => Page;
 };
@@ -343,6 +345,19 @@ export function createLimiter(options: {
           watch(ticket);
           settle();
           return true;
+        },
+        behindRides() {
+          if (isRide(ticket)) return false;
+          const up = mounted.includes(ticket);
+          if (!up && !waiting.includes(ticket)) return false;
+          if (!up && searching()) return true;
+          const locked = mounted.filter(isLocked);
+          return (
+            (up || ticket.kind === "locked") &&
+            !mayLock(ticket) &&
+            locked.some(isRide) &&
+            locked.filter((other) => !isRide(other)).length < PAGE_LIMIT - 1
+          );
         },
         nested: (inner) => request(source, "read", inner, ticket),
       },
