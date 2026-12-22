@@ -158,7 +158,7 @@ async function locationReplay(page, provider, chip, url) {
     </div>`,
   );
   await page.evaluate(
-    ({ saved, pin }) => {
+    ({ saved, pin, header }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -176,10 +176,15 @@ async function locationReplay(page, provider, chip, url) {
       confirm.onclick = () => {
         window.steps.push("confirm");
         dialog.hidden = true;
-        open.textContent = pin;
+        open.textContent = header;
       };
     },
-    { saved, pin },
+    // Instamart's header has to name the area as well as the PIN.
+    {
+      saved,
+      pin,
+      header: provider === "instamart" ? `${locality}, ${pin}` : pin,
+    },
   );
   const target = {
     provider,
@@ -484,7 +489,8 @@ for (const engine of [chromium, webkit]) {
           navigator.geolocation.getCurrentPosition(({ coords }) => {
             window.shared = [coords.latitude, coords.longitude];
             document.getElementById("sheet").remove();
-            document.getElementById("address").textContent = "Sample Area";
+            document.getElementById("address").textContent =
+              "Sample Area, Sample City";
           });
       });
       const target = {
@@ -509,23 +515,25 @@ for (const engine of [chromium, webkit]) {
         /:shared:(?!0$)[-.\d]+$/,
       );
       assert.deepEqual(await page.evaluate(() => window.shared), [20, 80]);
-      // Real line breaks: only a whole line or comma part may name the chosen area.
-      for (const [title, result] of [
-        ["New Sample Area", "unknown"],
-        ["Sample Area", "synced"],
+      // Real line breaks: only the area with its city, and nothing else, confirms.
+      for (const [lines, result] of [
+        [["New Sample Area", "Sample City"], "unknown"],
+        [["Sample Area", "Far Road, Sample City"], "unknown"],
+        [["Sample Area", "Sample City"], "synced"],
       ]) {
-        await page.evaluate((title) => {
+        await page.evaluate((lines) => {
           window.messages = [];
-          document.getElementById("address").innerHTML =
-            `<div>${title}</div><div>Far Road, Sample City</div>`;
-        }, title);
+          document.getElementById("address").innerHTML = lines
+            .map((line) => `<div>${line}</div>`)
+            .join("");
+        }, lines);
         assert.equal(
           await inject(
             page,
             `(()=>{const target=${JSON.stringify({ ...target, check: true })};${locationScript}})()`,
           ),
           `thriftto-location:replay:${result}`,
-          title,
+          lines.join(" / "),
         );
       }
     });
