@@ -8,18 +8,26 @@
   },
   "scripts": {
     "dev": "corepack pnpm --filter @thriftto/api... run build && node dist/index.js",
+    "dev:app": "corepack pnpm --filter @thriftto/api... run build && node dist/app/index.js",
+    "migrate": "node-pg-migrate up --migrations-dir migrations --database-url-var DATABASE_URL_UNPOOLED --no-verbose",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "test": "tsc -p tsconfig.json && node --test test/*.test.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.121",
+    "@fastify/rate-limit": "11.3.1",
     "@thriftto/comparison": "workspace:*",
+    "@thriftto/core": "workspace:*",
     "ai": "7.1.6",
+    "fastify": "5.12.10",
+    "pg": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
+    "@types/pg": "8.23.1",
+    "node-pg-migrate": "9.0.1",
     "typescript": "^6.0.3"
   }
 }
