@@ -2,6 +2,21 @@ import type { Provider } from "../capture.ts";
 
 export const FEE_NOTICE = "Estimated, the store shows the final amount.";
 
+export type FeeKind = "delivery" | "handling" | "smallCart" | "other";
+export type FeeState = "read" | "estimated" | "unknown";
+export type FeeLine =
+  | { state: "read"; paise: number; observedAt: string }
+  | { state: "estimated"; paise: number }
+  | { state: "unknown"; paise: null };
+
+/** The fees on one real store cart. They hold for exactly this item total; null is a fee we could not read. */
+export type CartBill = {
+  pin: string;
+  observedAt: string;
+  itemsPaise: number;
+  fees: Record<FeeKind, number | null>;
+};
+
 export type StoreFees = {
   estimated: true;
   asOf: string;
@@ -12,6 +27,7 @@ export type StoreFees = {
   smallCartPaise: number | null;
   smallBelowPaise: number | null;
   smallDeliveryPaise?: number;
+  bill?: CartBill | undefined;
 };
 
 function estimate(
@@ -57,7 +73,30 @@ export const FEE_CONFIG = {
   } satisfies Record<Provider, StoreFees>,
 };
 
-export function feeLines(rule: StoreFees, subtotal: number) {
+const read = (rule: StoreFees, subtotal: number) =>
+  rule.bill?.itemsPaise === subtotal ? rule.bill : undefined;
+
+export function feeLines(
+  rule: StoreFees,
+  subtotal: number,
+): Record<FeeKind, FeeLine> {
+  const bill = read(rule, subtotal);
+  const line = (paise: number | null): FeeLine =>
+    paise === null
+      ? { state: "unknown", paise }
+      : bill
+        ? { state: "read", paise, observedAt: bill.observedAt }
+        : { state: "estimated", paise };
+  const fees = bill?.fees ?? estimates(rule, subtotal);
+  return {
+    delivery: line(fees.delivery),
+    handling: line(fees.handling),
+    smallCart: line(fees.smallCart),
+    other: line(fees.other),
+  };
+}
+
+function estimates(rule: StoreFees, subtotal: number) {
   const {
     freeAtPaise,
     handlingPaise,
@@ -85,13 +124,33 @@ export function feeLines(rule: StoreFees, subtotal: number) {
   return { delivery, handling: handlingPaise, smallCart: penalty, other: null };
 }
 
+/** A guide never covers other fees, so an estimate leaves them out. A read bill must account for them. */
 export function feesFor(rule: StoreFees, subtotal: number): number | null {
-  const {
-    delivery,
-    handling: handlingPaise,
-    smallCart: penalty,
-  } = feeLines(rule, subtotal);
-  return handlingPaise === null || delivery === null || penalty === null
-    ? null
-    : handlingPaise + delivery + penalty;
+  const { other, ...known } = feeLines(rule, subtotal);
+  const lines = Object.values(known);
+  if (read(rule, subtotal)) lines.push(other);
+  return lines.reduce<number | null>(
+    (sum, { paise }) => (sum === null || paise === null ? null : sum + paise),
+    0,
+  );
+}
+
+export function feeState(rule: StoreFees, subtotal: number): FeeState {
+  return feesFor(rule, subtotal) === null
+    ? "unknown"
+    : read(rule, subtotal)
+      ? "read"
+      : "estimated";
+}
+
+/** Where the guide says delivery is free. A read bill already shows the real delivery fee. */
+export const freeAt = (rule: StoreFees, subtotal: number) =>
+  read(rule, subtotal) ? null : rule.freeAtPaise;
+
+export function feeNote(lines: readonly FeeLine[]) {
+  if (lines.some((line) => line.state === "estimated"))
+    return `Nov 2026 fee estimates; other fees unknown. ${FEE_NOTICE}`;
+  return lines.every((line) => line.state === "read")
+    ? "Fees read from your store cart. The store shows the final amount."
+    : "The store shows its fees and the final amount.";
 }

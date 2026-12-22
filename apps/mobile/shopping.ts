@@ -1,10 +1,11 @@
-import { feeLines } from "./basket/fees.ts";
+import { feeLines, feeState, freeAt } from "./basket/fees.ts";
 import {
   FEE_CONFIG,
   feesFor,
   latestQuotes,
   optimizeBasket,
   quoteKey,
+  type Rules,
 } from "./basket/index.ts";
 
 export {
@@ -273,12 +274,15 @@ export function totalNote(
     : undefined;
 }
 
-export function cartSummary(cart: readonly CartItem[]) {
+export function cartSummary(
+  cart: readonly CartItem[],
+  rules: Rules = FEE_CONFIG.stores,
+) {
   const stores = sections(cart).map((store) => {
-    const rule = FEE_CONFIG.stores[store.provider];
+    const rule = rules[store.provider];
     const lines = feeLines(rule, store.subtotalPaise);
     const from = Object.values(lines).reduce<number>(
-      (sum, fee) => (fee === null ? sum : sum + fee),
+      (sum, { paise }) => sum + (paise ?? 0),
       store.subtotalPaise,
     );
     return {
@@ -286,7 +290,8 @@ export function cartSummary(cart: readonly CartItem[]) {
       lines,
       from,
       fee: feesFor(rule, store.subtotalPaise),
-      threshold: rule.freeAtPaise,
+      state: feeState(rule, store.subtotalPaise),
+      threshold: freeAt(rule, store.subtotalPaise),
     };
   });
   const items = stores.reduce((sum, store) => sum + store.subtotalPaise, 0);
@@ -299,6 +304,12 @@ export function cartSummary(cart: readonly CartItem[]) {
     stores,
     items,
     fees,
+    state:
+      fees === null
+        ? ("unknown" as const)
+        : stores.every((store) => store.state === "read")
+          ? ("read" as const)
+          : ("estimated" as const),
     from: stores.reduce((sum, store) => sum + store.from, 0),
     total: fees === null ? null : items + fees,
   };
@@ -310,6 +321,7 @@ export function basketAdvice(
   connected: readonly Provider[],
   unconfirmed: readonly Provider[],
   now: Date,
+  rules: Rules = FEE_CONFIG.stores,
 ) {
   const expired = cart.filter(
     (item) => item.pin !== undefined && !currentPrice(item, cart[0]?.pin, now),
@@ -326,6 +338,7 @@ export function basketAdvice(
     connected,
     unconfirmed,
     now,
+    fees: rules,
   });
   const { best, current, savingsPaise, actions, stale, nudges, exact } = result;
   if (
@@ -344,11 +357,19 @@ export function basketAdvice(
     return {
       stale,
       suggestion: undefined,
-      plan: autoAdjust(cart, offers, connected, unconfirmed, now, result),
+      plan: autoAdjust(
+        cart,
+        offers,
+        connected,
+        unconfirmed,
+        now,
+        rules,
+        result,
+      ),
     };
   const next = moveOffers(cart, best.assignments);
   const suggestion =
-    next && cartSummary(next).total === best.totalPaise
+    next && cartSummary(next, rules).total === best.totalPaise
       ? {
           next,
           savingsPaise,
@@ -369,7 +390,7 @@ export function basketAdvice(
     stale,
     suggestion,
     plan: suggestion
-      ? autoAdjust(cart, offers, connected, unconfirmed, now, result)
+      ? autoAdjust(cart, offers, connected, unconfirmed, now, rules, result)
       : undefined,
   };
 }
@@ -381,7 +402,15 @@ export function autoAdjust(
   connected: readonly Provider[],
   unconfirmed: readonly Provider[],
   now: Date,
-  result = optimizeBasket({ cart, offers, connected, unconfirmed, now }),
+  rules: Rules = FEE_CONFIG.stores,
+  result = optimizeBasket({
+    cart,
+    offers,
+    connected,
+    unconfirmed,
+    now,
+    fees: rules,
+  }),
 ) {
   const unpinned = cart.map(({ pinned: _, ...item }) => item);
   const single = optimizeBasket({
@@ -391,6 +420,7 @@ export function autoAdjust(
     unconfirmed,
     now,
     maxOrders: 1,
+    fees: rules,
   }).best;
   const { best, nudges, stale, exact } = result;
   const singleOrder =

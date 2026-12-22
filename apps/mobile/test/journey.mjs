@@ -7,22 +7,29 @@ import { act, create } from "react-test-renderer";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
-const code = buildSync({
-  entryPoints: [require.resolve("../App.tsx")],
-  inject: [require.resolve("./known-fees.ts")],
-  resolveExtensions: [".ts", ".tsx", ".js"],
-  loader: { ".png": "empty" },
-  bundle: true,
-  write: false,
-  packages: "external",
-  platform: "node",
-  format: "cjs",
-  jsx: "automatic",
-  define: {
-    __DEV__: "false",
-    "process.env.EXPO_PUBLIC_PRICES_ENDPOINT": '"https://example.invalid"',
-  },
-}).outputFiles[0].text;
+/** The whole app: with made-up known Blinkit fees where a journey needs a plan, or with the real fee settings. */
+const bundle = (inject) =>
+  buildSync({
+    entryPoints: [require.resolve("../App.tsx")],
+    inject,
+    resolveExtensions: [".ts", ".tsx", ".js"],
+    loader: { ".png": "empty" },
+    bundle: true,
+    write: false,
+    packages: "external",
+    platform: "node",
+    format: "cjs",
+    jsx: "automatic",
+    define: {
+      __DEV__: "false",
+      "process.env.EXPO_PUBLIC_PRICES_ENDPOINT": '"https://example.invalid"',
+    },
+  }).outputFiles[0].text;
+const bundles = {};
+const app = (realFees) =>
+  (bundles[realFees] ??= bundle(
+    realFees ? [] : [require.resolve("./known-fees.ts")],
+  ));
 const noop = () => {};
 const subscribe = () => ({ remove: noop });
 const native = {
@@ -88,6 +95,7 @@ export async function launch(
   first = false,
   stores = ["blinkit", "zepto"],
   replay,
+  realFees = false,
 ) {
   if (!replay)
     t.mock.timers.enable({
@@ -185,22 +193,22 @@ export async function launch(
     },
   };
   const module = { exports: {} };
-  new Function("module", "require", code)(
+  new Function("module", "require", app(realFees))(
     module,
     (id) => deps[id] ?? require(id),
   );
-  let app;
+  let root;
   const scripts = new Map();
   await act(async () => {
-    app = create(h(module.exports.default), {
+    root = create(h(module.exports.default), {
       createNodeMock: ({ type, props }) =>
         type === "Web"
           ? { injectJavaScript: (s) => scripts.set(props.source.uri, s) }
           : { scrollToOffset: noop, focus: noop },
     });
   });
-  t.after(async () => act(async () => app.unmount()));
-  const hosts = () => app.root.findAll((n) => typeof n.type === "string");
+  t.after(async () => act(async () => root.unmount()));
+  const hosts = () => root.root.findAll((n) => typeof n.type === "string");
   const labels = () =>
     hosts()
       .map((n) => n.props.accessibilityLabel)
@@ -289,7 +297,7 @@ export async function launch(
     send,
     capture,
     hasPriceTile: () =>
-      app.root
+      root.root
         .findAllByType("Row")
         .some((row) =>
           row

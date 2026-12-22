@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
-import { FEE_NOTICE, startRecheck } from "./basket";
+import { feeNote, startRecheck } from "./basket";
 import { type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type AddResult,
@@ -65,6 +65,15 @@ import {
   useQuoteTime,
 } from "./ui";
 import { type Ask, useExplanation } from "./useAssistant";
+
+const TOTAL = {
+  read: "Total with store fees",
+  estimated: "Estimated total",
+  unknown: "Incomplete total",
+};
+/** Only a total whose every fee was read is exact. */
+const fromPrice = (paise: number, state: keyof typeof TOTAL) =>
+  `${state === "read" ? "" : "From "}${price(paise)}`;
 
 function persistCart(items: CartItem[]) {
   return AsyncStorage.setItem(CART_KEY, JSON.stringify(items)).then(
@@ -249,7 +258,7 @@ export function CartSheet({
   const oldest = cart
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
-  const { stores, items: itemsTotal, fees, from } = cartSummary(cart);
+  const { stores, items: itemsTotal, fees, state, from } = cartSummary(cart);
   const note = totalNote(cart, unconfirmed);
   const { suggestion, stale, plan } =
     busy || orders || review || expired
@@ -738,10 +747,10 @@ export function CartSheet({
         <View style={s.panel}>
           <View style={s.summary}>
             <Text style={s.name}>
-              {expired ? "Refresh stale prices" : "Estimated total"}
+              {expired ? "Refresh stale prices" : TOTAL[state]}
             </Text>
             <Text style={s.amount}>
-              {expired ? "—" : `From ${price(from)}`}
+              {expired ? "—" : fromPrice(from, state)}
             </Text>
           </View>
           {!expired && (
@@ -754,7 +763,7 @@ export function CartSheet({
           )}
           {!expired && note && <Text style={s.note}>{note}</Text>}
           <Text style={s.fine}>
-            Nov 2026 fee estimates; other fees unknown. {FEE_NOTICE}
+            {feeNote(stores.flatMap(({ lines }) => Object.values(lines)))}
           </Text>
         </View>
       )}
@@ -776,6 +785,8 @@ export function CartSheet({
             <Text style={s.splitName}>
               {plan.split.orders.length}{" "}
               {plan.split.orders.length === 1 ? "order" : "orders"}
+              {plan.split.orders.some((o) => o.feeState !== "read") &&
+                " · estimated"}
             </Text>
             <Text style={s.splitTotal}>{price(plan.split.totalPaise)}</Text>
           </View>
@@ -784,7 +795,7 @@ export function CartSheet({
               <View
                 key={order.provider}
                 accessible
-                accessibilityLabel={`${STORES[order.provider].name}: items ${price(order.itemsPaise)}, ${order.feesPaise === null ? "fees unknown" : `estimated fees ${price(order.feesPaise)}`}`}
+                accessibilityLabel={`${STORES[order.provider].name}: items ${price(order.itemsPaise)}, ${order.feesPaise === null ? "fees unknown" : `${order.feeState === "read" ? "" : "estimated "}fees ${price(order.feesPaise)}`}`}
                 style={s.splitRow}
               >
                 <StoreMark small provider={order.provider} />
@@ -928,7 +939,9 @@ export function CartSheet({
       )}
       {stores
         .filter((store) => !active || active === store.provider)
-        .map(({ provider, items, subtotalPaise, lines, from, threshold }) => {
+        .map((store) => {
+          const { provider, items, subtotalPaise, lines, threshold } = store;
+          const read = Object.values(lines).find((fee) => fee.state === "read");
           const name = STORES[provider].name;
           const pending = items.filter((item) => !needsReview(item));
           const locked = !pending.length;
@@ -1091,23 +1104,32 @@ export function CartSheet({
                     Handling: lines.handling,
                     "Small cart": lines.smallCart,
                     "Other fees": lines.other,
-                  }).map(([label, value]) => (
+                  }).map(([label, fee]) => (
                     <View key={label} style={s.summary}>
                       <Text style={s.note}>{label}</Text>
                       <Text style={s.note}>
-                        {value === null
+                        {fee.state === "unknown"
                           ? "Unknown, shown at store"
-                          : price(value)}
+                          : `${price(fee.paise)} · ${fee.state === "read" ? `from your ${name} cart` : "estimated"}`}
                       </Text>
                     </View>
                   ))}
                   <View style={s.summary}>
-                    <Text style={s.name}>Store estimate</Text>
                     <Text style={s.name}>
-                      From {price(from)}
-                      {lines.delivery === null ? " · fees not known" : ""}
+                      {store.state === "estimated"
+                        ? "Store estimate"
+                        : "Store total"}
+                    </Text>
+                    <Text style={s.name}>
+                      {fromPrice(store.from, store.state)}
+                      {store.state === "unknown" ? " · fees not known" : ""}
                     </Text>
                   </View>
+                  {read && (
+                    <Text style={s.note}>
+                      Fees: {quoteAge(read.observedAt, now).label}
+                    </Text>
+                  )}
                 </>
               )}
               {!outdated && threshold !== null && threshold > 0 && (
@@ -1116,6 +1138,7 @@ export function CartSheet({
                     {subtotalPaise >= threshold
                       ? "Free delivery"
                       : `Add ${price(threshold - subtotalPaise)} for free delivery`}
+                    {" · estimated"}
                   </Text>
                   <View
                     accessibilityRole="progressbar"
@@ -1130,7 +1153,7 @@ export function CartSheet({
                 </View>
               )}
               {!outdated && orders && (
-                <Text style={s.fine}>Nov 2026 fee estimates. {FEE_NOTICE}</Text>
+                <Text style={s.fine}>{feeNote(Object.values(lines))}</Text>
               )}
               <Button
                 accessibilityLabel={

@@ -90,8 +90,8 @@ const instamartMilk = {
   priceInr: "29",
   available: true,
 };
-async function results(t) {
-  const ui = await launch(t);
+async function results(t, realFees = false) {
+  const ui = await launch(t, false, undefined, undefined, realFees);
   await ui.search();
   await ui.capture(
     "blinkit",
@@ -192,6 +192,23 @@ test("auto-adjust and pinned choice reach cart", async (t) => {
     ui.webs().map((web) => web.source.uri),
     ["https://blinkit.com/"],
   );
+});
+test("with the real fee settings a Blinkit cart shows no full total, saving or plan", async (t) => {
+  const ui = await results(t, true);
+  await ui.press(/^Add Nandini/);
+  await ui.press(/^Blinkit, ₹45/);
+  await ui.press(/^Add 1 Nandini/);
+  await ui.press(/^View cart/);
+  const text = ui.text();
+  assert.match(
+    text,
+    /Incomplete total \| From ₹45 \| ₹45 items · fees not known/,
+  );
+  assert.match(text, /Store total \| From ₹45 · fees not known/);
+  assert.match(text, /Delivery \| Unknown, shown at store/);
+  // Zepto sells the same milk for ₹32, but nobody knows what Blinkit adds to its ₹45.
+  assert.doesNotMatch(text, /Save |save |cheaper|estimated|Estimated|₹0/);
+  assert.ok(!ui.labels().some((label) => /^Apply suggestion/.test(label)));
 });
 test("location change invalidates results and session evidence before resync", async (t) => {
   const ui = await results(t);

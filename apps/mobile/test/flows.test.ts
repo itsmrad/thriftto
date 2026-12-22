@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
 import { type ComponentType, createElement, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import * as basket from "../basket/index.ts";
 import type { ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
 import type { startSearch } from "../search.ts";
@@ -168,6 +169,7 @@ function renderScreen(
       CartSheet: "Cart",
     },
     "./cart": cart,
+    "./basket": basket,
     "./location": require("../location.ts"),
     "./MapPicker": { MapPicker: "map-picker" },
     "./map-geo": require("../map-geo.ts"),
@@ -1952,6 +1954,50 @@ test("L16: two rendered packs announce separate store, pack and live quantity la
     assert.equal(quantity.props.accessibilityLiveRegion, "polite");
   }
   act(() => renderer.unmount());
+});
+
+test("the cart names each fee as read, estimated or unknown", () => {
+  const { blinkit } = basket.FEE_CONFIG.stores;
+  const texts = () => {
+    const { renderer } = renderScreen("Cart", {
+      cart: lines,
+      pin: "110001",
+      offers: [],
+      connected: stores,
+    });
+    const text = renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => [node.props.children].flat(9).join(""))
+      .join(" | ");
+    act(() => renderer.unmount());
+    return text;
+  };
+  const estimated = texts();
+  assert.match(estimated, /Estimated total \| From ₹?12900/);
+  assert.match(estimated, /Delivery \| 3000 · estimated/);
+  assert.match(estimated, /Other fees \| Unknown, shown at store/);
+  assert.match(estimated, /for free delivery · estimated/);
+  const withBill = (other: number | null) => {
+    Object.assign(blinkit, {
+      bill: {
+        pin: "110001",
+        observedAt: new Date().toISOString(),
+        itemsPaise: 6000,
+        fees: { delivery: 2500, handling: 200, smallCart: 0, other },
+      },
+    });
+    const text = texts();
+    delete (blinkit as basket.StoreFees).bill;
+    return text;
+  };
+  const read = withBill(0);
+  assert.match(read, /Total with store fees \| 8700/);
+  assert.match(read, /Delivery \| 2500 · from your Blinkit cart/);
+  assert.match(read, /Store total \| 8700 \| Fees: Seen just now/);
+  assert.doesNotMatch(read, /[Ee]stimate|free delivery/);
+  const partly = withBill(null);
+  assert.match(partly, /Incomplete total \| From 8700/);
+  assert.match(partly, /Store total \| From 8700 · fees not known/);
 });
 
 test("a store report cannot start another cart line or mark an item as added", async () => {

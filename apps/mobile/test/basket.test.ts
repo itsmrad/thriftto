@@ -235,7 +235,7 @@ test("default three orders; no partial plan if impossible", () => {
 
 test("pruned search agrees with exhaustive assignment across delivery tiers and order limits", () => {
   const stores = ["blinkit", "zepto", "bigbasket"] as const;
-  for (let seed = 1; seed <= 16; seed++) {
+  for (let seed = 1; seed <= 32; seed++) {
     const maxOrders = 1 + (seed % 3);
     const rows = Array.from({ length: 6 }, (_, i) =>
       stores.map((provider, j) =>
@@ -247,6 +247,28 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
       ),
     );
     const cart = rows.map(([o]) => line(o as ReviewItem));
+    // Every other round, Blinkit's fees are known only from a bill for some of these items.
+    const { blinkit } = FEE_CONFIG.stores;
+    const some = rows.filter((_, i) => (seed >> 1) & (1 << (i % 3)));
+    const rules = {
+      ...FEE_CONFIG.stores,
+      blinkit:
+        seed % 2
+          ? blinkit
+          : {
+              ...blinkit,
+              ...(seed % 4 ? { freeAtPaise: null, handlingPaise: null } : {}),
+              bill: {
+                pin: "110001",
+                observedAt: now.toISOString(),
+                itemsPaise: some.reduce(
+                  (sum, [o]) => sum + Number(o?.priceInr) * 100,
+                  0,
+                ),
+                fees: { delivery: 100, handling: 0, smallCart: 0, other: 0 },
+              },
+            },
+    };
     let minimum = Infinity;
     for (let code = 0; code < 3 ** rows.length; code++) {
       const totals = new Map<Provider, number>();
@@ -260,8 +282,7 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
       if (totals.size > maxOrders) continue;
       let total = 0;
       for (const [p, subtotal] of totals)
-        total +=
-          subtotal + (feesFor(FEE_CONFIG.stores[p], subtotal) ?? Infinity);
+        total += subtotal + (feesFor(rules[p], subtotal) ?? Infinity);
       minimum = Math.min(minimum, total);
     }
     const result = optimizeBasket({
@@ -271,6 +292,7 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
       unconfirmed: [],
       now,
       maxOrders,
+      fees: rules,
     });
     assert.equal(result.best?.totalPaise, minimum);
     assert.ok(result.exact);

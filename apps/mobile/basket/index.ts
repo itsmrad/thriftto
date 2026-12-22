@@ -6,20 +6,34 @@ import {
 } from "../capture.ts";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "../cart.ts";
 import { quoteAge } from "../quotes.ts";
-import { FEE_CONFIG, feesFor, type StoreFees } from "./fees.ts";
+import {
+  type CartBill,
+  FEE_CONFIG,
+  type FeeState,
+  feeState,
+  feesFor,
+  freeAt,
+  type StoreFees,
+} from "./fees.ts";
 
-export { FEE_CONFIG, FEE_NOTICE, feesFor, type StoreFees } from "./fees.ts";
+export {
+  FEE_CONFIG,
+  feeNote,
+  feesFor,
+  type StoreFees,
+} from "./fees.ts";
 export { planRecheck, startRecheck } from "./recheck.ts";
 
 type Assignment = { item: CartItem; offer: ReviewItem };
 type Choice = Assignment & { store: number; cost: number };
-type Rules = Record<Provider, StoreFees>;
+export type Rules = Record<Provider, StoreFees>;
 export type BasketPlan = {
   assignments: Assignment[];
   orders: {
     provider: Provider;
     itemsPaise: number;
     feesPaise: number | null;
+    feeState: FeeState;
     freeAtPaise: number | null;
   }[];
   totalPaise: number | null;
@@ -50,6 +64,21 @@ export function latestQuotes(offers: readonly ReviewItem[]) {
   return latest;
 }
 
+/** The fee rules with the bills that still hold: read for this area, at most 30 minutes ago. */
+export function withBills(
+  bills: Partial<Record<Provider, CartBill>>,
+  pin: string | undefined,
+  now: Date,
+): Rules {
+  const rules: Rules = { ...FEE_CONFIG.stores };
+  for (const provider of PROVIDERS) {
+    const bill = bills[provider];
+    if (bill && bill.pin === pin && !quoteAge(bill.observedAt, now).stale)
+      rules[provider] = { ...rules[provider], bill };
+  }
+  return rules;
+}
+
 function plan(choices: readonly Choice[], rules: Rules): BasketPlan {
   const sums = new Map<Provider, number>();
   for (const { offer, cost } of choices)
@@ -58,7 +87,8 @@ function plan(choices: readonly Choice[], rules: Rules): BasketPlan {
     provider,
     itemsPaise,
     feesPaise: feesFor(rules[provider], itemsPaise),
-    freeAtPaise: rules[provider].freeAtPaise,
+    feeState: feeState(rules[provider], itemsPaise),
+    freeAtPaise: freeAt(rules[provider], itemsPaise),
   }));
   return {
     assignments: choices.map(({ item, offer }) => ({ item, offer })),
@@ -100,7 +130,13 @@ function solve(
     if (lower < limit) candidates.push({ active, options, lower });
   }
   const sums = stores.map(() => 0);
-  const rates = stores.map((p) => rules[p]);
+  const rates = stores.map((p) => ({ ...rules[p], bill: undefined }));
+  // A bill holds for one item total only, so its fee may lie below what the estimate allows.
+  const bills = stores.map((p) => {
+    const at = rules[p].bill?.itemsPaise;
+    const fee = at === undefined ? null : feesFor(rules[p], at);
+    return at === undefined || fee === null ? undefined : { at, fee };
+  });
   const paidRates = rates.map((rule) =>
     feesFor(rule, (rule.freeAtPaise ?? 0) - 1),
   );
@@ -125,15 +161,20 @@ function solve(
         const potential = (sums[s] ?? 0) + (remaining[s] ?? 0);
         if (!potential) return;
         const rule = rates[s] as StoreFees;
-        const minimum = feesFor(rule, potential);
-        if (minimum === null) return;
+        const bill = bills[s];
+        const read =
+          bill && bill.at >= (sums[s] ?? 0) && bill.at <= potential
+            ? bill.fee
+            : Infinity;
+        const minimum = Math.min(feesFor(rule, potential) ?? Infinity, read);
+        if (minimum === Infinity) return;
         bound += minimum;
         if (bound >= limit) return;
         const threshold = rule.freeAtPaise ?? 0;
         const paid = paidRates[s];
         required += Math.max(
           sums[s] ?? 0,
-          paid != null && floor + paid >= limit ? threshold : 0,
+          paid != null && floor + Math.min(paid, read) >= limit ? threshold : 0,
         );
       }
       if (required + bound - floor >= limit) return;
