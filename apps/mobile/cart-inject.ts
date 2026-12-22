@@ -69,8 +69,10 @@ async function until<T>(check: () => T | undefined, ms: number) {
   const started = Date.now();
   for (;;) {
     if (!active()) return;
+    // Read the clock first, so the last check always sees the full wait.
+    const last = Date.now() - started >= ms;
     const value = check();
-    if (value !== undefined || Date.now() - started >= ms) return value;
+    if (value !== undefined || last) return value;
     await sleep(250);
   }
 }
@@ -713,7 +715,7 @@ function target(id: string, readback = false) {
   }
 }
 
-/** The visible lines of the store's own messages and of the card. */
+/** The visible elements with text of their own, in the store's messages and in the card. */
 function notices(card: Element) {
   const messages = [
     ...document.querySelectorAll<HTMLElement>(
@@ -723,16 +725,28 @@ function notices(card: Element) {
   if (card.isConnected) messages.push(card as HTMLElement);
   return messages
     .flatMap((root) => [root, ...root.querySelectorAll("*")])
-    .filter((el) => !el.childElementCount && visible(el));
+    .filter(
+      (el) =>
+        [...el.childNodes].some(
+          (node) => node.nodeType === 3 && node.textContent?.trim(),
+        ) && visible(el),
+    );
 }
 
-function rejection(lines: readonly Element[]) {
-  const text = lines
+const words = (els: readonly Element[]) =>
+  els
     .map((el) => el.textContent)
     .join(" ")
     .replace(/\s+/g, " ");
+
+function rejection(lines: readonly Element[], card: Element) {
+  // "couldn't", "couldn’t", "couldnt" and "could not" all read as "could not".
+  const text = words(lines).replace(
+    /\b(can|could|did|do|does|was|were|is|are|has|have)(?:n?['’‘ʼ`´]?t| ?not)\b/gi,
+    "$1 not",
+  );
   if (
-    /\b(?:not deliverable|not serviceable|cannot be delivered|not available (?:at|in|for) (?:this|your|the selected) (?:address|location|area|pincode))\b/i.test(
+    /\b(?:not deliverable|not serviceable|(?:can|do|does) not (?:be )?deliver(?:ed)?|not available (?:at|in|for) (?:this|your|the selected) (?:address|location|area|pincode))\b/i.test(
       text,
     )
   )
@@ -751,8 +765,12 @@ function rejection(lines: readonly Element[]) {
   )
     return "location";
   if (
-    /\b(?:unable to add|could not add|couldn’t add|try again|something went wrong|sold out|out of stock)\b/i.test(
+    /\b(?:(?:not|unable to) (?:be |been )?(?:add|update)(?:e?d)?|failed|error (?:adding|updating)|try again|went wrong)\b/i.test(
       text,
+    ) ||
+    // Another product in a message or suggestion can be sold out, so only this item's card counts.
+    /\b(?:sold out|out of stock)\b/i.test(
+      words(lines.filter((el) => card.contains(el))),
     )
   )
     return "not_confirmed";
@@ -786,16 +804,17 @@ async function tap(
   let seen: string | undefined;
   let since = start;
   let drawn = false;
+  let messaged = false;
   return until(() => {
     const page = pageState(0);
     if (page === "blocked" || page === "captcha") return { page };
     const lines = notices(card);
-    const reason = rejection(
-      minutes ? lines : lines.filter((el) => old.get(el) !== el.textContent),
-    );
-    if (minutes && reason) return { reason };
-    if (reason && reason !== "location")
-      return { reason: "not_confirmed" as const };
+    const fresh = lines.filter((el) => old.get(el) !== el.textContent);
+    const reason = rejection(minutes ? lines : fresh, card);
+    if (reason)
+      return { reason: minutes ? reason : ("not_confirmed" as const) };
+    // A message in words we don't know may still be a rejection, so the quantity must outlast the full wait.
+    messaged ||= fresh.some((el) => !card.contains(el));
     const next = target(id, readback);
     const changed =
       next && (next.count !== from || paise(next.priceInr) !== price);
@@ -823,7 +842,8 @@ async function tap(
     const age = Date.now() - start;
     if (!evidence || Date.now() - since < 1500) return;
     if (removed) return age >= CONFIRM_MS ? { count: from + 1 } : undefined;
-    if (next && age >= 2500) return { ...next, gained: gained() };
+    if (next && age >= (messaged ? CONFIRM_MS : 2500))
+      return { ...next, gained: gained() };
   }, CONFIRM_MS);
 }
 
