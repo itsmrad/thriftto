@@ -164,7 +164,7 @@ function renderScreen(
       SafeAreaView: "SafeArea",
     },
     "./Cart.tsx": {
-      useCart: () => ({ cart: lines, ready: true }),
+      useCart: () => ({ cart: lines, ready: true, update() {} }),
       CartSheet: "Cart",
     },
     "./cart": cart,
