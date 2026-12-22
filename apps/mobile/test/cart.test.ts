@@ -929,6 +929,96 @@ test("Blinkit selected pack confirms a nested stepper or an exact cart delta, ne
   }
 });
 
+test("a stale cart total never confirms an item the card has rolled back", async () => {
+  const { document, href, add, bar, params } = blinkitPage();
+  const slot = add.parentElement;
+  const fresh = add.cloneNode(true);
+  assert.ok(slot);
+  const stepper = document.createElement("div");
+  stepper.innerHTML = "<button>−</button><span>1</span><button>+</button>";
+  add.onclick = () => {
+    add.replaceWith(stepper);
+    bar.textContent = "View cart · 3 items · ₹151";
+  };
+  const result = await runCart(document, href, params, [], undefined, (ms) => {
+    if (ms === 500) stepper.replaceWith(fresh);
+  });
+  assert.equal(result.reason, "not_confirmed");
+  assert.equal(result.added, 0);
+});
+
+test("a refusal shown after the tap beats a drawn stepper on every store", async () => {
+  for (const [before, after, expected] of [
+    ["", "Unable to add", "not_confirmed"],
+    ["", "Maximum quantity reached", "not_confirmed"],
+    ["Try again", "Try again", "added"],
+    ["", "Item added", "added"],
+  ] as const) {
+    const { document, href, add, params } = blinkitPage();
+    const alert = document.createElement("div");
+    alert.setAttribute("role", "alert");
+    alert.textContent = before;
+    document.body.append(alert);
+    let clicks = 0;
+    add.onclick = () => {
+      clicks++;
+      add.outerHTML =
+        "<div><button>−</button><span>1</span><button>+</button></div>";
+    };
+    const result = await runCart(
+      document,
+      href,
+      params,
+      [],
+      undefined,
+      (ms) => {
+        if (ms === 2000) alert.textContent = after;
+      },
+    );
+    assert.equal(clicks, 1);
+    assert.equal(result.reason ?? result.status, expected, after);
+  }
+});
+
+test("a refusal page after the tap is reported as blocked, never as added", async () => {
+  const milk = searchIdentity(
+    "instamart",
+    "Nandini GoodLife Toned Milk",
+    "1 l",
+  );
+  assert.ok(milk);
+  const { document } = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-instamart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const tag of ["a", "span", "div", "button", "img"])
+    Object.getPrototypeOf(document.createElement(tag)).getBoundingClientRect =
+      () => ({ width: 40, height: 20 });
+  const add = document.querySelector<HTMLElement>('button,[role="button"]');
+  assert.ok(add);
+  let clicks = 0;
+  add.onclick = () => {
+    clicks++;
+    document.body.innerHTML = "<p>We'll be back shortly</p>";
+  };
+  const result = await runCart(document, milk.productUrl, {
+    productId: milk.productId,
+    pack: "1 l",
+    priceInr: "80",
+    quantity: 1,
+    searchOnly: true,
+  });
+  assert.equal(clicks, 1);
+  assert.equal(result.status, "attention");
+  assert.equal(result.page, "blocked");
+  assert.equal(result.added, 0);
+});
+
 test("scoped post-add steppers require an exact visible quantity, never a lone Remove", async () => {
   for (const [markup, expected] of [
     [

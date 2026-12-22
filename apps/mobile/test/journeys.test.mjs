@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { searchIdentity } from "@thriftto/capture";
 import { buildSync } from "esbuild";
 import { createElement as h } from "react";
 import { act, create } from "react-test-renderer";
@@ -362,6 +363,16 @@ function milk(store, index, price, available = true) {
     available,
   };
 }
+const instamartMilk = {
+  ...searchIdentity("instamart", "Amul Toned Milk", "500 ml"),
+  searchOnly: true,
+  storeId: "web",
+  label: "Amul Toned Milk",
+  variant: "Amul Toned Milk",
+  pack: "500 ml",
+  priceInr: "29",
+  available: true,
+};
 async function results(t) {
   const ui = await launch(t);
   await ui.search();
@@ -493,6 +504,9 @@ test("sign-in can always be rechecked and the old label goes when a check starts
 });
 test("a refused Instamart sync keeps the store connected and says it is busy", async (t) => {
   const ui = await launch(t, false, ["instamart"]);
+  await ui.search();
+  await ui.capture("swiggy", [instamartMilk]);
+  ui.label("Instamart: 1 found");
   await ui.press(/^Connect your stores/);
   await ui.press("Sync location to all stores");
   const start = "https://www.swiggy.com/instamart";
@@ -507,7 +521,27 @@ test("a refused Instamart sync keeps the store connected and says it is busy", a
   ui.label(/^Instamart, Connected/);
   assert.match(ui.text(), /Instamart is busy/);
   assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
+  await ui.press("Close store list");
   assert.doesNotMatch(ui.text(), /No matches yet/);
+  await ui.tick(60_000);
+  await ui.search();
+  await ui.capture("swiggy", [instamartMilk]);
+  await ui.press(/^Connect your stores/);
+  assert.doesNotMatch(ui.text(), /Instamart is busy/);
+});
+test("a page that shows both sign-in and account clears only its own store's label", async (t) => {
+  const ui = await launch(t, false, ["instamart", "zepto"]);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 30)], "ok", "guest");
+  await ui.capture("swiggy", [instamartMilk], "ok", "signed-in");
+  await ui.press(/^Connect your stores/);
+  ui.label(/^Instamart, Connected. Signed in/);
+  await ui.press("Close store list");
+  await ui.press("Compare prices");
+  await ui.capture("swiggy", [instamartMilk], "ok", "unclear");
+  await ui.press(/^Connect your stores/);
+  assert.ok(!ui.labels().some((l) => /^Instamart, .*Signed in/.test(l)));
+  ui.label(/^Zepto, Connected. Guest/);
 });
 test("timeouts show retry", async (t) => {
   const ui = await results(t);

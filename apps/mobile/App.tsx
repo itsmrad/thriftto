@@ -440,6 +440,8 @@ function Compare() {
   const [storeResults, setStoreResults] = useState<
     Partial<Record<Provider, StoreResult | "loading">>
   >({});
+  /** A refused location sync, kept apart from search results. */
+  const [refusal, setRefusal] = useState<StoreResult>();
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
 
@@ -620,6 +622,7 @@ function Compare() {
   ) {
     if (!providers.length) return;
     const score = relevance(next);
+    if (providers.includes("instamart")) setRefusal(undefined);
     setStoreResults(
       Object.fromEntries(providers.map((provider) => [provider, "loading"])),
     );
@@ -640,7 +643,7 @@ function Compare() {
           (outcome.status === "attention" &&
             (outcome.reason === "error" ||
               outcome.reason === "quickService" ||
-              (provider === "instamart" && outcome.reason === "blocked")));
+              instamartRefused(provider, outcome)));
         if (verify || !inconclusive) record(provider, state);
         let result = outcome;
         if (outcome.status === "found") {
@@ -727,6 +730,7 @@ function Compare() {
     reset();
     setSynced([]);
     setLastStore(undefined);
+    setRefusal(undefined);
     setStoreResults({});
     setFound([]);
     setBasketOffers([]);
@@ -760,6 +764,7 @@ function Compare() {
   function syncStores(first?: Visible) {
     cancel();
     setSynced([]);
+    setRefusal(undefined);
     setStoreResults({});
     setFound([]);
     const visibleInstamart = firstRun && !connected.includes("instamart");
@@ -798,6 +803,7 @@ function Compare() {
   function removeStore(provider: Provider) {
     if (!connected.includes(provider)) return;
     disconnect(provider);
+    if (provider === "instamart") setRefusal(undefined);
     setSynced((previous) => previous.filter((store) => store !== provider));
     setFound([]);
     setStoreResults({});
@@ -963,6 +969,7 @@ function Compare() {
       }
     }
     if (page && page.mode !== "buy") {
+      if (page.provider === "instamart") setRefusal(undefined);
       connect(page.provider, pinNotShown);
       setStoreResults((all) => {
         const { [page.provider]: _, ...rest } = all;
@@ -1357,8 +1364,7 @@ function Compare() {
                       outcome.reason === "error"))
                 )
                   return complete(true);
-                if (instamartRefused(provider, outcome))
-                  setStoreResults((all) => ({ ...all, [provider]: outcome }));
+                if (instamartRefused(provider, outcome)) setRefusal(outcome);
                 else record(provider, state);
                 complete();
               }}
@@ -1377,7 +1383,9 @@ function Compare() {
           after={lastStore}
           states={states}
           connected={connected}
-          results={storeResults}
+          results={
+            refusal ? { ...storeResults, instamart: refusal } : storeResults
+          }
           open={(next) => {
             cancel();
             if (!area?.locality && !cartPin) {
@@ -1478,10 +1486,7 @@ function Compare() {
           done={finishPage}
           unverified={(state, outcome) => {
             if (instamartRefused(page.provider, outcome))
-              return setStoreResults((all) => ({
-                ...all,
-                [page.provider]: outcome,
-              }));
+              return setRefusal(outcome);
             if (state === "address")
               setSynced((previous) =>
                 previous.filter((store) => store !== page.provider),

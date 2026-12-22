@@ -713,16 +713,21 @@ function target(id: string, readback = false) {
   }
 }
 
-function minutesFeedback(card: Element) {
+/** The visible lines of the store's own messages and of the card. */
+function notices(card: Element) {
   const messages = [
     ...document.querySelectorAll<HTMLElement>(
       '[role="alert"],[role="status"],[aria-live],[role="dialog"],[aria-modal="true"],dialog[open],[data-testid*="sheet" i],[class*="toast" i],[class*="snackbar" i]',
     ),
   ].filter(visible);
   if (card.isConnected) messages.push(card as HTMLElement);
-  const text = messages
+  return messages
     .flatMap((root) => [root, ...root.querySelectorAll("*")])
-    .filter((el) => !el.childElementCount && visible(el))
+    .filter((el) => !el.childElementCount && visible(el));
+}
+
+function rejection(lines: readonly Element[]) {
+  const text = lines
     .map((el) => el.textContent)
     .join(" ")
     .replace(/\s+/g, " ");
@@ -753,34 +758,72 @@ function minutesFeedback(card: Element) {
     return "not_confirmed";
 }
 
-/** Stores draw the new quantity before their server accepts it and may take it back, so it must hold. */
-async function settledCount(
+/**
+ * Taps once and decides whether the store took it. Every confirmed quantity comes from here.
+ * Stores draw a new quantity before their server accepts it and may take it back, so it must hold.
+ * A refusal or rejection wins at once, and unclear evidence is never confirmed.
+ */
+async function tap(
   id: string,
-  before: number,
-  readback: boolean,
+  control: HTMLElement,
   card: Element,
+  from: number,
+  readback: boolean,
 ) {
   const minutes = params?.label && url.hostname === "www.flipkart.com";
+  const price = paise(params?.priceInr ?? "");
+  const bar = cartBar();
+  /** How many of this item the store's cart bar gained, when its total agrees. */
+  const gained = () => {
+    const now = bar && cartBar();
+    return now && now.total - bar.total === (now.count - bar.count) * price
+      ? now.count - bar.count
+      : undefined;
+  };
+  const old = new Map(notices(card).map((el) => [el, el.textContent]));
+  control.click();
   const start = Date.now();
-  let count: number | undefined;
+  let seen: string | undefined;
   let since = start;
+  let drawn = false;
   return until(() => {
-    const reason = minutes && minutesFeedback(card);
-    if (reason) return { reason };
+    const page = pageState(0);
+    if (page === "blocked" || page === "captcha") return { page };
+    const lines = notices(card);
+    const reason = rejection(
+      minutes ? lines : lines.filter((el) => old.get(el) !== el.textContent),
+    );
+    if (minutes && reason) return { reason };
+    if (reason && reason !== "location")
+      return { reason: "not_confirmed" as const };
     const next = target(id, readback);
-    if (
-      !next ||
-      next.count === before ||
-      paise(next.priceInr) !== paise(params?.priceInr ?? "")
-    ) {
-      count = undefined;
-      return;
-    }
-    if (next.count !== count) {
-      count = next.count;
+    const changed =
+      next && (next.count !== from || paise(next.priceInr) !== price);
+    drawn ||= !!changed;
+    // With no control left to read, only the cart bar can tell. A stepper seen earlier makes that unclear.
+    const removed =
+      !next &&
+      !drawn &&
+      !params?.label &&
+      readback &&
+      !control.isConnected &&
+      gained() === 1;
+    const evidence =
+      page !== "ok"
+        ? undefined
+        : changed && paise(next.priceInr) === price
+          ? `${next.count}`
+          : removed
+            ? "bar"
+            : undefined;
+    if (evidence !== seen) {
+      seen = evidence;
       since = Date.now();
     }
-    if (Date.now() - start >= 2500 && Date.now() - since >= 1500) return next;
+    const age = Date.now() - start;
+    if (!evidence || Date.now() - since < 1500) return;
+    if (removed) return age >= CONFIRM_MS ? { count: from + 1 } : undefined;
+    if (next && age >= 2500) return { ...next, gained: gained() };
   }, CONFIRM_MS);
 }
 
@@ -817,77 +860,54 @@ async function run(id: string, quantity: number, expected: string) {
     )
       return post({ status: "failed", reason: "not_confirmed", added });
     if (!active()) return;
-    const bar = cartBar();
     if (__DEV__ && added > 0) traceTarget(id, "before", current.element);
-    current.button.click();
-    const result = await settledCount(
+    let result = await tap(
       id,
+      current.button,
+      current.element,
       before,
       before + 1 === quantity,
-      current.element,
     );
-    if (result && "reason" in result) {
-      if (__DEV__) traceTarget(id, "after", current.element);
+    if (__DEV__)
+      traceTarget(
+        id,
+        "after",
+        result && "element" in result ? result.element : current.element,
+      );
+    if (
+      blinkit &&
+      result &&
+      "minus" in result &&
+      result.minus &&
+      result.button !== result.minus &&
+      result.count === quantity + 1 &&
+      before + 1 === quantity &&
+      result.gained === 2
+    )
+      result = await tap(
+        id,
+        result.minus,
+        current.element,
+        result.count,
+        false,
+      );
+    if (!active()) return;
+    if (result && "page" in result)
+      return post({ status: "attention", page: result.page, added });
+    if (result && "reason" in result)
       return post(
         result.reason === "location"
           ? { status: "attention", page: "location", added }
           : { status: "failed", reason: result.reason, added },
       );
-    }
-    let after = result;
-    if (__DEV__) traceTarget(id, "after", after?.element ?? current.element);
-    if (!active() || pageState(0) !== "ok")
-      return post({ status: "failed", reason: "not_confirmed", added });
-    const updated = bar && cartBar();
-    const delta =
-      updated &&
-      bar &&
-      updated.total - bar.total ===
-        (updated.count - bar.count) * paise(expected)
-        ? updated.count - bar.count
-        : undefined;
-    if (
-      !after &&
-      !params?.label &&
-      delta === 1 &&
-      before + 1 === quantity &&
-      !current.button.isConnected
-    ) {
-      added++;
-      break;
-    }
-    if (
-      blinkit &&
-      after?.minus &&
-      after.button !== after.minus &&
-      after.count === quantity + 1 &&
-      before + 1 === quantity &&
-      delta === 2 &&
-      paise(after.priceInr) === paise(expected) &&
-      active()
-    ) {
-      after.minus.click();
-      const reduced = await settledCount(
-        id,
-        after.count,
-        false,
-        current.element,
-      );
-      after = reduced && "count" in reduced ? reduced : undefined;
-      if (pageState(0) !== "ok") after = undefined;
-    }
-    if (
-      !after ||
-      after.count !== before + 1 ||
-      paise(after.priceInr) !== paise(expected)
-    )
+    if (result?.count !== before + 1)
       return post({
         status: "failed",
         reason: "not_confirmed",
         added,
-        observed: after?.count,
+        observed: result?.count,
       });
-    before = after.count;
+    before = result.count;
     added += 1;
     if (added < quantity) post({ status: "progress", added, priceInr: seen });
   }

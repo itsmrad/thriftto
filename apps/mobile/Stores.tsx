@@ -171,9 +171,13 @@ function LocalWeb({ ref, ...props }: WebProps) {
   });
 }
 let instamartBlockedUntil = 0;
-function backOffInstamart() {
+/** Every Instamart refusal, by status or by page, starts the pause here. */
+function noteRefusal(provider: Provider, refused: boolean) {
+  if (provider !== "instamart" || !refused) return false;
   instamartBlockedUntil = Date.now() + 60_000;
+  return true;
 }
+const refusedStatus = (status: number) => [403, 429].includes(status);
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
 }
@@ -193,7 +197,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     provider: Provider,
     session: Session | "price-gate" | undefined | "recheck",
   ) {
-    if (session === "recheck")
+    if (session === "recheck" || session === "unclear")
       setSessions(({ [provider]: old, ...rest }) =>
         old === "price-gate" ? { ...rest, [provider]: old } : rest,
       );
@@ -421,13 +425,21 @@ export function StorePage({
       url: page.uri,
     });
   }
-  const [busy] = useState(
-    () => background && page.provider === "instamart" && instamartBusy(),
-  );
+  const pauses =
+    page.provider === "instamart" &&
+    page.mode !== "buy" &&
+    page.mode !== "checkout";
+  const [busy, setBusy] = useState(() => pauses && instamartBusy());
+  function pause() {
+    opened.current = false;
+    setLoaded(false);
+    setNotice("");
+    setBusy(true);
+  }
   const refuse = useEffectEvent(refused);
   useEffect(() => {
-    if (busy) refuse();
-  }, [busy]);
+    if (background && busy) refuse();
+  }, [background, busy]);
   const onTimeout = useEffectEvent(fallback);
   useEffect(() => {
     if (!background) return;
@@ -503,6 +515,8 @@ export function StorePage({
         if (state !== "connected") {
           if (background) settled.current = true;
           unverified(state, outcome);
+          if (!background && instamartRefused(provider, outcome))
+            return pause();
           setDiagnostic(state === "retry" ? outcome.diagnostic : undefined);
           setRetry(state === "retry" || state === "login");
           setNotice(
@@ -619,6 +633,8 @@ export function StorePage({
                 logSessionTrace(page.provider, state.slice(8));
                 return;
               }
+              if (state === "session:unclear")
+                return observe?.(page.provider, "unclear");
               if (state === "session:guest" || state === "session:signed-in") {
                 if (accountOnly)
                   setNotice(state === "session:guest" ? "Guest" : "Signed in");
@@ -685,18 +701,17 @@ export function StorePage({
           },
           onHttpError: ({ nativeEvent }) => {
             if (
-              !settled.current &&
-              page.provider === "instamart" &&
-              nativeEvent.url === page.uri &&
-              [403, 429].includes(nativeEvent.statusCode)
-            ) {
-              backOffInstamart();
-              setNotice(INSTAMART_BUSY);
-              if (!sync) return;
-              channel.current = "";
-              setSyncing(false);
-              refused();
-            }
+              settled.current ||
+              nativeEvent.url !== page.uri ||
+              !noteRefusal(page.provider, refusedStatus(nativeEvent.statusCode))
+            )
+              return;
+            if (!pauses) return setNotice(INSTAMART_BUSY);
+            channel.current = "";
+            refused();
+            if (background) return;
+            setSyncing(false);
+            pause();
           },
           onLoad: (event) => {
             if (settled.current) return;
@@ -784,7 +799,8 @@ export function StorePage({
       </View>
     </>
   );
-  if (busy || (lookup && point === undefined)) return null;
+  if (background && busy) return null;
+  if (!busy && lookup && point === undefined) return null;
   if (background && jobs.length) return verificationPages;
   if (background)
     return (
@@ -881,7 +897,31 @@ export function StorePage({
           )}
           {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>
-        {browser}
+        {busy ? (
+          <View style={s.instructions}>
+            <Text accessibilityLiveRegion="polite" style={[s.note, s.warn]}>
+              {INSTAMART_BUSY}.
+            </Text>
+            <Button
+              accessibilityLabel="Retry Instamart"
+              style={s.done}
+              onPress={() => {
+                settled.current = false;
+                setBusy(instamartBusy());
+              }}
+            >
+              <Text style={s.doneLabel}>Retry</Text>
+            </Button>
+            <Button
+              accessibilityLabel="Open Instamart outside thriftto"
+              onPress={() => confirmExternal(page.uri)}
+            >
+              <Text style={s.action}>Open Instamart</Text>
+            </Button>
+          </View>
+        ) : (
+          browser
+        )}
         {reconcile && (
           <Button
             accessibilityLabel={`I checked my cart on ${name}`}
@@ -1202,36 +1242,30 @@ function JobPage({
         url: job.url,
         ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
       };
-      if (job.provider === "instamart" && data.includes('"blocked"')) {
-        if (job.kind === "search") {
-          const capture = acceptCapture(data, job.provider, new Date());
-          if ("page" in capture && capture.page === "blocked")
-            backOffInstamart();
-        } else {
-          const result = settleAdd(job, event);
-          if (result?.status === "attention" && result.reason === "blocked")
-            backOffInstamart();
-        }
+      if (data.includes('"blocked"')) {
+        const capture = acceptCapture(data, job.provider, new Date());
+        const add = settleAdd(job, event);
+        noteRefusal(
+          job.provider,
+          job.kind === "search"
+            ? "page" in capture && capture.page === "blocked"
+            : add?.status === "attention" && add.reason === "blocked",
+        );
       }
       report(job.id, event);
     },
     onHttpError: ({ nativeEvent }) => {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
         return;
-      if (
-        job.provider === "instamart" &&
-        [403, 429].includes(nativeEvent.statusCode)
-      )
-        backOffInstamart();
+      const refused = refusedStatus(nativeEvent.statusCode);
+      noteRefusal(job.provider, refused);
       diagnostic?.finish("uncertain", "http_error");
       channel.invalidate();
       report(job.id, {
         type: "error",
         url: job.url,
         statusCode: nativeEvent.statusCode,
-        ...([403, 429].includes(nativeEvent.statusCode)
-          ? { reason: "blocked" as const }
-          : {}),
+        ...(refused ? { reason: "blocked" as const } : {}),
       });
     },
     onError: () => {
@@ -1625,10 +1659,7 @@ export function Results({
   const issues = providers.flatMap((provider) => {
     const result = results[provider];
     if (typeof result !== "object" || !("url" in result)) return [];
-    const blocked =
-      provider === "instamart" &&
-      result.status === "attention" &&
-      result.reason === "blocked";
+    const blocked = instamartRefused(provider, result);
     const address = blocked
       ? INSTAMART_BUSY
       : connectionState(result) === "address"

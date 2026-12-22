@@ -165,6 +165,7 @@ function renderScreen(
   runInNewContext(code, {
     __DEV__: dev,
     AbortController,
+    Date,
     setTimeout,
     clearTimeout,
     URL,
@@ -1053,6 +1054,60 @@ test("Instamart refuses sync without starting a second listing request", () => {
   act(() => renderer.unmount());
 });
 
+test("Instamart setup stays closed while the store is busy, then Retry opens it", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const unverified = t.mock.fn();
+  const page = require("../search.ts").setupPage("instamart", "address");
+  const { renderer, find, press } = renderScreen(
+    "Stores",
+    {
+      page,
+      locality: "Sample Area",
+      pin: "400001",
+      displayArea: { pin: "400001", point: { latitude: 19, longitude: 72 } },
+      unverified,
+    },
+    {},
+    "StorePage",
+    false,
+    { injectJavaScript() {} },
+  );
+  const webs = () =>
+    renderer.root.findAll((node) => String(node.type) === "web").length;
+  const text = () => JSON.stringify(renderer.toJSON());
+  const reopen = (key: string) =>
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { ...renderer.root.props, key },
+        ),
+      ),
+    );
+  act(() =>
+    find("web").props.onHttpError({
+      nativeEvent: { url: page.uri, statusCode: 429 },
+    }),
+  );
+  assert.equal(unverified.mock.calls[0]?.arguments[1].reason, "blocked");
+  assert.equal(webs(), 0);
+  t.mock.timers.tick(59_999);
+  press("Retry Instamart");
+  reopen("from the store list");
+  assert.equal(webs(), 0);
+  assert.match(text(), /Instamart is busy/);
+  assert.ok(
+    renderer.root.findByProps({ accessibilityLabel: "Close Instamart" }),
+  );
+  t.mock.timers.tick(1);
+  press("Retry Instamart");
+  assert.equal(webs(), 1);
+  assert.doesNotMatch(text(), /Instamart is busy/);
+  act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+  assert.match(text(), /Checking Sample Area on Instamart/);
+  act(() => renderer.unmount());
+});
+
 test("parallel lazy listings each have space to render offscreen product photos", () => {
   const jobs = [
     { provider: "blinkit", url: "https://blinkit.com/s/?q=milk" },
@@ -1479,7 +1534,7 @@ test("JioMart explains unconfirmed quick delivery, and says no matches only when
   const url = searchUrl("jiomart", "milk");
   for (const [cards, reason, expected] of [
     [14, "quickServiceUnknown", /quick delivery wasn’t confirmed/],
-    [0, "none", /No matches/],
+    [0, "none", /"JioMart: No matches"/],
   ] as const) {
     const result = settleSearch(
       { id: "jiomart", kind: "search", provider: "jiomart", url },
