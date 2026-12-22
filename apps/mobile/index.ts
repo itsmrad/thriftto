@@ -1,5 +1,5 @@
 import { registerRootComponent } from "expo";
 
-import App from "./App";
+import LoginCheck from "./LoginCheck";
 
-registerRootComponent(App);
+registerRootComponent(LoginCheck);
