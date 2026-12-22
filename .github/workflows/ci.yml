@@ -42,7 +42,8 @@ jobs:
       - name: Image matches the installed Playwright
         run: |
           node -e '
-            const image = require("/ms-playwright/.docker-info").driverVersion;
+            const info = require("node:fs").readFileSync("/ms-playwright/.docker-info", "utf8");
+            const image = JSON.parse(info).driverVersion;
             const installed = require("playwright/package.json").version;
             if (image !== installed) {
               console.error(`::error::Image has Playwright ${image}, the lockfile has ${installed}. Update the image tag and digest.`);
