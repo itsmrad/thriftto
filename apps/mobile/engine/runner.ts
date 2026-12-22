@@ -33,7 +33,9 @@ export type PageJob<T> = PageRequest & {
 
 /**
  * - `accepted`: the page took the command. That is not yet an order: read the page to know.
- * - `refused`: nothing was pressed, always. Also while the app isn't in front.
+ * - `refused`: nothing was pressed, always, and this id never will be. The app isn't in front, or the page
+ *   isn't the one that gave the result any more. Close it, open it again, and let the user confirm what
+ *   the fresh read says. That press needs a new id.
  * - `unknown`: it may have been pressed, for example because the app left the screen meanwhile. Never press again; look at the page or the orders.
  * - `behind-rides`: nothing was pressed, because ride pages hold the slots. The same id may be used again
  *   once one of them ends. Only the user ends a ride.
@@ -81,6 +83,8 @@ type Run = {
   key?: string | undefined;
   /** The document we listen to, once it has answered `ask`. */
   doc?: string | undefined;
+  /** The document whose answer the caller has. Only that one may be pressed. */
+  read?: string | undefined;
   ask?: string | undefined;
   token: string;
   mountedAt: number;
@@ -493,6 +497,12 @@ export function createEngine(options: {
         advance();
         return true;
       }
+      /** A tap that was refused must not press later, when the user has moved on. */
+      function refuseId(id: string) {
+        const refused = Promise.resolve<CommandResult>("refused");
+        run.results.set(id, refused);
+        return refused;
+      }
       return {
         become,
         behindRides: () => !!run.slot?.behindRides(),
@@ -503,9 +513,9 @@ export function createEngine(options: {
           const before = run.results.get(id);
           if (before) return before;
           const { doc } = run;
-          if (!doc || !active) return "refused";
+          if (!active || !doc || doc !== run.read) return refuseId(id);
           if (!run.locked && !become("locked"))
-            return run.slot?.behindRides() ? "behind-rides" : "refused";
+            return run.slot?.behindRides() ? "behind-rides" : refuseId(id);
           run.pressed = true;
           const result = new Promise<CommandResult>((resolve) => {
             const timer = timers.set(() => settle("unknown"), COMMAND_MS);
@@ -651,7 +661,10 @@ export function createEngine(options: {
         return;
       }
       if (message.doc !== run.doc) return;
-      if ("answer" in message && !run.answered) answer(run, message.answer);
+      if ("answer" in message && !run.answered) {
+        run.read = message.doc;
+        answer(run, message.answer);
+      }
     },
     httpError(key: string, url: string, status: number) {
       const run = byKey(key);

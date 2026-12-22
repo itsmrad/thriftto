@@ -725,6 +725,72 @@ test("a press meant for one document does nothing in the next", async () => {
   assert.equal(p.booked(), 0);
 });
 
+test("a press goes only to the document whose answer the user saw", async () => {
+  const DEARER = `${HEADER}<div class="card" data-paise="6000">Milk</div><button id="book">Book</button>`;
+  // Before and after the new document has said who it is.
+  for (const android of [false, true])
+    for (const wait of [0, 7, 30, 3_000]) {
+      const label = `${android ? "Android" : "iOS"} ${wait}`;
+      const p = await phone({ android });
+      const page = p.open("uber", { keep: "held" });
+      p.time.advance(3_000);
+      const key = p.viewOf("uber") as string;
+      p.load(key, DEARER);
+      p.time.advance(wait);
+      const result = page.run({ id: "a", name: "book" });
+      await tick();
+      p.time.advance(COMMAND_MS);
+      assert.ok(["refused", "unknown"].includes(await result), label);
+      if (wait >= 30) assert.equal(await result, "refused", label);
+      assert.equal(p.booked(), 0, label);
+      // The caller reads again, and that answer may be pressed.
+      page.close();
+      p.sites.uber = DEARER;
+      const again: Read<number[]>[] = [];
+      const fresh = p.engine.open<number[]>(
+        {
+          source: "uber",
+          url: urlOf("uber"),
+          keep: "held",
+          timeoutMs: 15_000,
+          answer,
+        },
+        (read) => again.push(read),
+      );
+      p.time.advance(3_000);
+      assert.deepEqual(again[0]?.state === "ok" && again[0].data, [6000]);
+      assert.equal(await p.press(fresh, "b"), "accepted", label);
+      assert.equal(p.booked(), 1, label);
+    }
+});
+
+test("an id that was refused once never presses, but one behind rides may", async () => {
+  const p = await phone({ android: true });
+  const page = p.open("uber", { keep: "held" });
+  p.time.advance(3_000);
+  // The page changes its own address, and hasn't said yet that it is still there.
+  p.engine.started(p.viewOf("uber") as string, urlOf("uber"));
+  assert.equal(await p.press(page, "a"), "refused");
+  assert.equal(await p.press(page, "b"), "accepted");
+  assert.equal(await p.press(page, "a"), "refused");
+  assert.equal(p.booked(), 1);
+
+  // Refused because another page of the company is locked.
+  const q = await phone();
+  const first = q.open("uber", { keep: "held" });
+  q.time.advance(3_000);
+  first.show();
+  const log: string[] = [];
+  const second = listen(q, "uber", log);
+  q.time.advance(3_000);
+  assert.equal(second.become("locked"), true);
+  assert.equal(await q.press(first, "a"), "refused");
+  second.close();
+  assert.equal(await q.press(first, "a"), "refused");
+  assert.equal(q.booked(), 0);
+  assert.equal(await q.press(first, "b"), "accepted");
+});
+
 test("a slow page that isn't understood says so, and a slow good one still counts", async () => {
   for (const loadMs of [500, 1_500, 3_000, 13_200]) {
     const p = await phone({
