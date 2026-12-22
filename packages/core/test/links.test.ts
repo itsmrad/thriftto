@@ -365,3 +365,86 @@ test("a long paste of urls stays bounded", () => {
   assert.equal(text.length, SHOP_LINK_TEXT_MAX);
   assert.deepEqual(readShopLink(text), { status: "unsupported" });
 });
+
+const item =
+  "https://www.flipkart.com/x/p/itm944ef0ae9d17a?pid=ACCH85X8SABT94JF";
+const dl =
+  "https://dl.flipkart.com/dl/x/p/itm944ef0ae9d17a?pid=ACCH85X8SABT94JF";
+
+test("session ids, language prefixes and the reader's own address read", () => {
+  const rows: [string, ShopLinkRead][] = [
+    [
+      "https://www.amazon.in/boAt-Rockerz/dp/B08TV2P1N8/ref=sr_1_3/262-4543210-1234567?keywords=x",
+      amazon,
+    ],
+    [
+      "https://www.amazon.in/dp/B08TV2P1N8/ref=pd_bxgy_d_sccl_1/257-1234567-7654321?psc=1",
+      amazon,
+    ],
+    [
+      "https://www.amazon.in/gp/product/B08TV2P1N8/ref=ox_sc_act_title_1/257-1234567-7654321",
+      amazon,
+    ],
+    ["https://www.amazon.in/-/hi/dp/B08TV2P1N8", amazon],
+    [
+      "https://www.amazon.in/-/en/boAt-Rockerz/dp/B08TV2P1N8/ref=sr_1_1",
+      amazon,
+    ],
+    [flipkart.url, flipkart],
+    [
+      "https://dl.flipkart.com/dl/product/p/itme?pid=ACCH85X8SABT94JF",
+      flipkart,
+    ],
+    ["see http://example.com and https://www.amazon.in/dp/B08TV2P1N8", amazon],
+    [
+      "Box File: A4 https://amzn.in/d/abc123",
+      {
+        status: "needs-opening",
+        store: "amazon",
+        url: "https://amzn.in/d/abc123",
+      },
+    ],
+    [
+      "https://www.amazon.in/dp/B08TV2P1N8 file: https://www.amazon.in/dp/B09V3KXJPB",
+      { status: "multiple" },
+    ],
+    // İ grows when lowercased; both links must still be seen.
+    [
+      `${"İ".repeat(4)} https://www.amazon.in/dp/B08TV2P1N8 https://www.myntra.com/12904100`,
+      { status: "multiple" },
+    ],
+  ];
+  for (const [text, want] of rows) {
+    assert.deepEqual(readShopLink(text), want, text);
+  }
+});
+
+test("links that may open another store or product are refused", () => {
+  const refused = [
+    `${dl}&marketplace=HYPERLOCAL`,
+    `${dl}&pid=ACCH85X8SABT94JG`,
+    `${dl}&marketplace=FLIPKART&marketplace=HYPERLOCAL`,
+    "https://dl.flipkart.com/s/abc123?marketplace=HYPERLOCAL",
+    "https://fkrt.it/abcdEF?Marketplace=HYPERLOCAL",
+    `${item}&otracker=a|b&marketplace=HYPERLOCAL`,
+    `${item}\\&marketplace=HYPERLOCAL`,
+    `${item}&Marketplace=HYPERLOCAL`,
+    `${item}&amp;marketplace=HYPERLOCAL`,
+    `${item}&amp;pid=ACCH85X8SABT94JG`,
+    "https://www.amazon.in/dp/B08TV2P1N8\\..\\..\\dp\\B09V3KXJPB",
+    "https://www.amazon.in/dp/B08TV2P1N8?almBrandId=ctnow&fpw=alm",
+    "https://www.amazon.in/dp/B08TV2P1N8?ALMBRANDID=x",
+    "https://www.amazon.in/dp/B08TV2P1N8?fpw=ALM",
+    "https://www.amazon.in/dp/B08TV2P1N8?i=nowstore",
+    "https://amzn.in/d/abc123?almBrandId=x",
+    "https://www.amazon.in/alm/dp/B08TV2P1N8",
+    "https://www.amazon.in/%66resh/dp/B08TV2P1N8",
+    "https://www.amazon.in/x%2Ffresh/dp/B08TV2P1N8",
+    "https://www.amazon.in/-/hi/fresh/dp/B08TV2P1N8",
+    "https://www.amazon.in/Great..Deal/dp/B08TV2P1N8",
+    "https://www.amazon.in/dp/B08TV2P1N8/ref=x/262-4543210-1234567/dp",
+  ];
+  for (const text of refused) {
+    assert.deepEqual(readShopLink(text), { status: "unsupported" }, text);
+  }
+});

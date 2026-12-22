@@ -58,7 +58,10 @@ const ITM = /^itm[0-9a-f]{13}$/;
 const MEESHO_ID = /^[a-z0-9]{4,20}$/;
 const MYNTRA_ID = /^[1-9][0-9]{4,9}$/;
 const SHORT_TOKEN = /^[A-Za-z0-9_-]{2,64}$/;
+const FLIPKART_OWN_PATH = /^(dl\/)?product\/p\/itme?$/i;
+const AMAZON_SESSION = /^\d{3}-\d{7}-\d{7}$/;
 const AMAZON_GROCERY = new Set([
+  "alm",
   "fresh",
   "amazon-fresh",
   "prime-now",
@@ -94,19 +97,47 @@ function oneParam(url: URL, name: string): string | undefined {
   return values.length === 1 ? values[0] : undefined;
 }
 
+/** Query values of `name` in any letter case, after an HTML `&amp;` too. */
+function params(url: URL, name: string): string[] {
+  return [...url.searchParams]
+    .filter(([key]) => key.toLowerCase().replace(/^(amp;)+/, "") === name)
+    .map(([, value]) => value);
+}
+
+/** Probably a grocery page, which has its own stock and price. */
+function amazonGroceryQuery(url: URL): boolean {
+  return (
+    params(url, "almbrandid").length > 0 ||
+    params(url, "fpw").some((value) => value.toLowerCase() === "alm") ||
+    params(url, "i").some((value) => /^(nowstore|amazonfresh)$/i.test(value))
+  );
+}
+
 function asinAt(parts: string[], index: number): string | undefined {
   const id = parts[index]?.toUpperCase();
   return id && ASIN.test(id) ? id : undefined;
 }
 
 function amazonTailOk(parts: string[], afterId: number): boolean {
-  if (afterId === parts.length) return true;
-  const tail = parts[afterId]?.toLowerCase() ?? "";
-  return afterId === parts.length - 1 && tail.startsWith("ref=");
+  const [ref, session, extra] = parts.slice(afterId);
+  if (ref === undefined) return true;
+  if (!ref.toLowerCase().startsWith("ref=") || extra !== undefined) {
+    return false;
+  }
+  return session === undefined || AMAZON_SESSION.test(session);
 }
 
-function amazonId(parts: string[]): string | undefined {
-  if (parts.some((part) => AMAZON_GROCERY.has(part.toLowerCase()))) return;
+function amazonId(path: string[]): string | undefined {
+  // Decoded for this check only, so `/%66resh/` is seen as `/fresh/`.
+  const plain = path
+    .join("/")
+    .replace(/%([0-9a-f]{2})/gi, (_, hex) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    );
+  const names = plain.toLowerCase().split("/");
+  if (names.some((name) => AMAZON_GROCERY.has(name))) return;
+  const language = path[0] === "-" && /^(hi|en)$/i.test(path[1] ?? "");
+  const parts = language ? path.slice(2) : path;
   const head = parts[0]?.toLowerCase();
   if (head === "dp") {
     const id = asinAt(parts, 1);
@@ -132,12 +163,15 @@ function amazonId(parts: string[]): string | undefined {
 
 function flipkartId(url: URL, parts: string[]): string | undefined {
   if (parts.length < 3) return;
-  const markets = url.searchParams.getAll("marketplace");
+  const markets = params(url, "marketplace");
   if (markets.length > 1) return;
   if (markets.length === 1 && markets[0]?.toUpperCase() !== "FLIPKART") return;
   const itm = parts[parts.length - 1]?.toLowerCase();
   const marker = parts[parts.length - 2]?.toLowerCase();
-  if (marker !== "p" || !itm || !ITM.test(itm)) return;
+  const listed = marker === "p" && !!itm && ITM.test(itm);
+  // Or the address this reader returns, and its dl.flipkart.com form.
+  if (!listed && !FLIPKART_OWN_PATH.test(parts.join("/"))) return;
+  if (params(url, "pid").length > 1) return;
   const pid = oneParam(url, "pid")?.toUpperCase();
   if (!pid || !PID.test(pid)) return;
   return pid;
@@ -238,6 +272,8 @@ function classify(raw: string): Hit | undefined {
   const parts = segments(url.pathname);
   if (!parts) return;
   const store = PRODUCT_HOSTS[host];
+  const shortStore = SHORT_HOSTS[host];
+  if ((store ?? shortStore) === "amazon" && amazonGroceryQuery(url)) return;
   if (store === "amazon") {
     const productId = amazonId(parts);
     if (productId) {
@@ -279,8 +315,14 @@ function classify(raw: string): Hit | undefined {
       };
     }
   }
-  const shortStore = SHORT_HOSTS[host];
   if (!shortStore) return;
+  // The query is dropped below: never drop one that names a product or store.
+  if (
+    shortStore === "flipkart" &&
+    (params(url, "pid").length || params(url, "marketplace").length)
+  ) {
+    return;
+  }
   const rebuilt = shortUrl(host, parts);
   if (!rebuilt) return;
   return { kind: "short", store: shortStore, url: rebuilt };
@@ -311,7 +353,10 @@ function trimUrl(raw: string): string {
 
 function atUrlStart(text: string, start: number): boolean {
   if (start === 0) return true;
-  if (OTHER_SCHEME.test(text.slice(0, start))) return false;
+  // Only what is glued to the address can be its scheme.
+  let glued = start;
+  while (glued > 0 && text.charCodeAt(glued - 1) > 32) glued--;
+  if (OTHER_SCHEME.test(text.slice(glued, start))) return false;
   const code = text.charCodeAt(start - 1);
   return (
     code <= 32 ||
@@ -326,7 +371,8 @@ function atUrlStart(text: string, start: number): boolean {
 
 function httpsUrls(text: string): string[] {
   const found: string[] = [];
-  const lower = text.toLowerCase();
+  // ASCII only: `toLowerCase` can lengthen text (İ) and shift every index.
+  const lower = text.replace(/[A-Z]+/g, (run) => run.toLowerCase());
   let from = 0;
   while (from < text.length) {
     const start = lower.indexOf("https://", from);
@@ -339,9 +385,7 @@ function httpsUrls(text: string): string[] {
         code === 34 ||
         code === 39 ||
         code === 60 ||
-        code === 62 ||
-        code === 92 ||
-        code === 124
+        code === 62
       ) {
         break;
       }
