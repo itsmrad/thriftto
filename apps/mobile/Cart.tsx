@@ -39,6 +39,7 @@ import {
   INSTAMART_BUSY,
   type Job,
   PRODUCTION_PARALLEL,
+  type StoreResult,
 } from "./search";
 import {
   basketAdvice,
@@ -145,7 +146,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
       return `Price changed from ${price(paise(item.priceInr))} to ${price(paise(result.priceInr))}.`;
     case "attention":
       if (item.provider === "instamart" && result.reason === "blocked")
-        return INSTAMART_BUSY;
+        return "Instamart is busy. Check your cart there before adding again.";
       if (result.reason === "login")
         return `You'll sign in on ${STORES[item.provider].name} to check out.`;
       if (result.reason === "location")
@@ -184,6 +185,7 @@ export function CartSheet({
   orders,
   setOrders,
   cart,
+  answered,
   update,
   connected,
   open,
@@ -201,6 +203,7 @@ export function CartSheet({
   setOffers: (next: ReviewItem[]) => void;
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
+  answered?: (provider: Provider, outcome: StoreResult) => void;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
   open: (page: Visible) => void;
@@ -309,6 +312,7 @@ export function CartSheet({
       mount: setJobs,
       update: (job, result) => {
         completed.add(job.id);
+        answered?.(job.provider, result);
         if (result.status === "found") partial.push(...result.items);
         setProgress({ done: completed.size, total: batch.length });
       },

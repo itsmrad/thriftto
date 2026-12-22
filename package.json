@@ -11,7 +11,7 @@
     "test:coverage": "node scripts/coverage.mjs",
     "e2e:ios": "bash scripts/e2e-ios.sh",
     "build": "corepack pnpm -r run build",
-    "build:comparison": "corepack pnpm --filter @thriftto/comparison --fail-if-no-match run build",
+    "build:comparison": "corepack pnpm --filter @thriftto/comparison... --fail-if-no-match run build",
     "catalog:import": "corepack pnpm build:comparison && node packages/comparison/dist/import.js",
     "typecheck": "corepack pnpm -r run typecheck",
     "lint": "biome lint .",
