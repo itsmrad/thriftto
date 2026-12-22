@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { basket, parseLines } from "../src/app/list/basket.ts";
+import { basket, parseLines } from "../src/app/(old)/list/basket.ts";
 import { changeList } from "../src/app/list.ts";
 import {
   comparablePacks,

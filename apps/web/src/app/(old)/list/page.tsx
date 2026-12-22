@@ -2,10 +2,10 @@
 
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { stores } from "../../stores";
+import { money, unitPrice } from "../../units";
 import { Store } from "../icons";
 import { useListPin } from "../shopping";
-import { stores } from "../stores";
-import { money, unitPrice } from "../units";
 import { checkItems } from "./actions";
 import {
   basket,

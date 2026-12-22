@@ -1,5 +1,5 @@
-import type { Group } from "../prices";
-import { type Provider, stores } from "../stores.ts";
+import type { Group } from "../../prices";
+import { type Provider, stores } from "../../stores.ts";
 
 export type Line = { id: string; query: string; quantity: number };
 export type Match = {
