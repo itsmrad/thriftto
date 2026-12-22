@@ -1,0 +1,304 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { buildSync } from "esbuild";
+import { createElement as h } from "react";
+import { act, create } from "react-test-renderer";
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const require = createRequire(import.meta.url);
+const code = buildSync({
+  entryPoints: [require.resolve("../App.tsx")],
+  resolveExtensions: [".ts", ".tsx", ".js"],
+  loader: { ".png": "empty" },
+  bundle: true,
+  write: false,
+  packages: "external",
+  platform: "node",
+  format: "cjs",
+  jsx: "automatic",
+  define: {
+    __DEV__: "false",
+    "process.env.EXPO_PUBLIC_PRICES_ENDPOINT": '"https://example.invalid"',
+  },
+}).outputFiles[0].text;
+const noop = () => {};
+const subscribe = () => ({ remove: noop });
+const native = {
+  Platform: { OS: "ios" },
+  Easing: { out: noop },
+  Appearance: { getColorScheme: () => "light" },
+  AccessibilityInfo: {
+    announceForAccessibility: noop,
+    isReduceMotionEnabled: async () => true,
+    addEventListener: subscribe,
+  },
+  AppState: { addEventListener: subscribe },
+  Keyboard: { dismiss: noop },
+  StyleSheet: { create: (x) => x, hairlineWidth: 1 },
+  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+  Animated: {
+    Value: class {
+      setValue() {}
+      interpolate() {
+        return 0;
+      }
+    },
+    View: "View",
+  },
+  FlatList: ({
+    ListHeaderComponent,
+    ListFooterComponent,
+    data,
+    renderItem,
+    keyExtractor,
+  }) =>
+    h(
+      "List",
+      null,
+      ListHeaderComponent,
+      ...data.map((item, index) =>
+        h(
+          "Row",
+          { key: keyExtractor(item, index) },
+          renderItem({ item, index }),
+        ),
+      ),
+      ListFooterComponent,
+    ),
+};
+for (const name of [
+  "Pressable",
+  "TextInput",
+  "ScrollView",
+  "Modal",
+  "KeyboardAvoidingView",
+  "StatusBar",
+  "View",
+  "Text",
+  "Image",
+  "ActivityIndicator",
+  "Switch",
+])
+  native[name] = name;
+
+export async function launch(
+  t,
+  first = false,
+  stores = ["blinkit", "zepto"],
+  replay,
+) {
+  if (!replay)
+    t.mock.timers.enable({
+      apis: ["setTimeout", "setInterval", "Date"],
+      now: Date.parse("2026-01-01T09:00:00Z"),
+    });
+  const saved = new Map();
+  const scope = randomUUID();
+  if (!first) {
+    saved.set(
+      "thriftto.confirmedPin",
+      JSON.stringify({ pin: "560001", locality: "Test City", scope }),
+    );
+    saved.set(
+      "thriftto.storeAccess",
+      JSON.stringify({
+        scope,
+        ...Object.fromEntries(stores.map((store) => [store, "connected"])),
+      }),
+    );
+  }
+  const storage = {
+    getItem: async (k) => saved.get(k) ?? null,
+    setItem: async (k, v) => {
+      saved.set(k, v);
+    },
+    removeItem: async (k) => saved.delete(k),
+    multiGet: async (keys) => keys.map((k) => [k, saved.get(k) ?? null]),
+  };
+  const alerts = [],
+    requests = [];
+  const deps = {
+    "react-native": {
+      ...native,
+      FlatList: (props) => {
+        replay?.list(props.data);
+        return native.FlatList(props);
+      },
+      Alert: {
+        alert: (title, note, buttons) => alerts.push({ title, note, buttons }),
+      },
+    },
+    "react-native-safe-area-context": {
+      SafeAreaProvider: "Provider",
+      SafeAreaView: "Safe",
+    },
+    "react-native-webview": { WebView: replay?.WebView ?? "Web" },
+    "react-native-svg": Object.assign(() => null, {
+      Path: "Path",
+      Defs: "Defs",
+      RadialGradient: "RadialGradient",
+      Rect: "Rect",
+      Stop: "Stop",
+    }),
+    "@react-native-async-storage/async-storage": storage,
+    "expo-secure-store": {
+      getItemAsync: storage.getItem,
+      setItemAsync: storage.setItem,
+    },
+    "expo-crypto": { randomUUID },
+    "expo-glass-effect": {
+      isGlassEffectAPIAvailable: () => false,
+      isLiquidGlassAvailable: () => false,
+    },
+    "expo-haptics": {
+      selectionAsync: async () => {},
+      notificationAsync: async () => {},
+      NotificationFeedbackType: { Success: "success" },
+    },
+    "expo-location": {},
+    "expo-system-ui": {},
+    "expo/fetch": {
+      fetch: async (url, options) => {
+        if (String(url).endsWith("/assist")) {
+          const body = JSON.parse(options.body);
+          if (body.task === "status") return Response.json({ available: true });
+          requests.push(body);
+          return Response.json(
+            { error: "assistant budget reached" },
+            { status: 503 },
+          );
+        }
+        if (String(url).includes("reverse"))
+          return Response.json({
+            lat: 12,
+            lon: 77,
+            address: {
+              country_code: "in",
+              city: "Test City",
+              postcode: "560002",
+            },
+          });
+        return new Response(null, { status: 404 });
+      },
+    },
+  };
+  const module = { exports: {} };
+  new Function("module", "require", code)(
+    module,
+    (id) => deps[id] ?? require(id),
+  );
+  let app;
+  const scripts = new Map();
+  await act(async () => {
+    app = create(h(module.exports.default), {
+      createNodeMock: ({ type, props }) =>
+        type === "Web"
+          ? { injectJavaScript: (s) => scripts.set(props.source.uri, s) }
+          : { scrollToOffset: noop, focus: noop },
+    });
+  });
+  t.after(async () => act(async () => app.unmount()));
+  const hosts = () => app.root.findAll((n) => typeof n.type === "string");
+  const labels = () =>
+    hosts()
+      .map((n) => n.props.accessibilityLabel)
+      .filter(Boolean);
+  const label = (pattern) => {
+    const node = hosts().find((n) =>
+      typeof pattern === "string"
+        ? n.props.accessibilityLabel === pattern
+        : pattern.test(n.props.accessibilityLabel ?? ""),
+    );
+    assert.ok(node, `${pattern} missing: ${labels().join(" | ")}`);
+    return node.props;
+  };
+  const press = async (pattern) => {
+    const btn = label(pattern);
+    assert.ok(!btn.disabled, String(pattern));
+    await act(async () => {
+      btn.onPress();
+    });
+  };
+  const change = async (name, value) =>
+    act(async () => label(name).onChangeText(value));
+  const tick = async (ms) => act(async () => t.mock.timers.tick(ms));
+  const webs = () =>
+    hosts()
+      .filter((n) => n.type === "Web")
+      .map((n) => n.props);
+  async function load(web) {
+    const url = web.source.uri;
+    const event = { nativeEvent: { url } };
+    await act(async () => {
+      web.onLoadStart?.(event);
+      web.onLoad?.(event);
+    });
+    return scripts.get(url) ?? web.injectedJavaScript;
+  }
+  const send = async (web, data) =>
+    act(async () =>
+      web.onMessage({
+        nativeEvent: { url: web.source.uri ?? web.source.baseUrl, data },
+      }),
+    );
+  async function capture(store, candidates = [], page = "ok", session) {
+    const web = webs().find(
+      (w) => w.source.uri.includes(store) && w.source.uri.includes("?"),
+    );
+    assert.ok(
+      web,
+      webs()
+        .map((w) => w.source.uri)
+        .join(","),
+    );
+    const script = await load(web);
+    const context = JSON.parse(
+      /const context=(.*?);/.exec(script)?.[1] ?? "null",
+    );
+    assert.ok(context, "missing capture channel");
+    await send(
+      web,
+      JSON.stringify({
+        ...context,
+        data: JSON.stringify({
+          type: "thriftto-capture",
+          page,
+          candidates,
+          session,
+        }),
+      }),
+    );
+  }
+  async function search() {
+    await change("Search groceries", "milk");
+    await press("Compare prices");
+  }
+  return {
+    alerts,
+    requests,
+    search,
+    labels,
+    label,
+    press,
+    change,
+    tick,
+    webs,
+    load,
+    send,
+    capture,
+    hasPriceTile: () =>
+      app.root
+        .findAllByType("Row")
+        .some((row) =>
+          row
+            .findAllByType("Text")
+            .some((text) => /^₹\d/.test(text.props.children)),
+        ),
+    text: () =>
+      hosts()
+        .filter((n) => n.type === "Text")
+        .map((n) => [n.props.children].flat().join(""))
+        .join(" | "),
+  };
+}

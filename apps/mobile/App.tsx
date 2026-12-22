@@ -77,6 +77,7 @@ import {
 import { SwitchPin } from "./SwitchPin";
 import {
   ADDRESS_PAGES,
+  activeSyncStores,
   connectionState,
   instamartRefused,
   type Job,
@@ -452,16 +453,7 @@ function Compare() {
   const [queue, setQueue] = useState<Provider[]>([]);
   const syncRun = useRef(0);
   const [retried, setRetried] = useState<Provider[]>([]);
-  const activeSync = queue.slice(0, PRODUCTION_PARALLEL);
-  if (
-    activeSync.some(
-      (store) =>
-        store === "bigbasket" ||
-        store === "jiomart" ||
-        store === "flipkart-minutes",
-    )
-  )
-    activeSync.length = 1;
+  const activeSync = activeSyncStores(queue);
   const [synced, setSynced] = useState<Provider[]>([]);
   const [debug, setDebug] = useState(false);
   const [sku, setSku] = useState<string>();
