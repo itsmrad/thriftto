@@ -535,8 +535,9 @@ export function createEngine(options: {
           kind === "held" && run.shown
             ? run.slot?.become("user", true)
             : run.slot?.become(kind);
-        // Keeping it can end a ride search, and the limiter then takes this very page down.
-        if (!done || !run.key) return false;
+        if (!done) return false;
+        // Letting go can close this very page in the same call. Its owner has heard `gone` by now.
+        if (!run.key) return true;
         run.locked = kind !== "held";
         deadline(run);
         changed();

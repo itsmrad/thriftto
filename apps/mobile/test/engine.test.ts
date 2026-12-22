@@ -1236,7 +1236,8 @@ test("a page that has ended is taken down, whoever ended it", async () => {
     const first = q.open("blinkit");
     const second = listen(q, "blinkit", log, "once");
     assert.equal(first.become("locked"), true);
-    assert.equal(first.become("held"), false);
+    assert.equal(first.become("held"), true);
+    assert.deepEqual(q.gone, ["blinkit"]);
     assert.equal(state(q.reads.blinkit), "timeout");
     assert.equal(q.engine.pages().length, 1);
     q.time.advance(3_000);
