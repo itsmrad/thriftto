@@ -136,18 +136,24 @@ function renderScreen(
       useWindowDimensions: () => ({ width: 360, height: 720 }),
       Keyboard: { dismiss() {} },
       AccessibilityInfo: { announceForAccessibility() {} },
+      Alert: { alert: overrides.alert ?? (() => {}) },
       FlatList: ({
         ListHeaderComponent,
         ListFooterComponent,
         data,
+        renderItem,
       }: {
         ListHeaderComponent: ReactNode;
         ListFooterComponent: ReactNode;
         data: unknown[];
+        renderItem: (row: { item: unknown }) => ReactNode;
       }) =>
         createElement(
           "list",
-          { count: data.length },
+          {
+            count: data.length,
+            tile: (index: number) => renderItem({ item: data[index] }),
+          },
           ListHeaderComponent,
           ListFooterComponent,
         ),
@@ -3182,8 +3188,14 @@ test("prices read before a store's area was confirmed are dropped once it is che
   act(() => renderer.unmount());
 });
 
-/** App with a live cart, and the real switch dialog once another PIN is chosen. */
-function switchPin(start: typeof lines, before?: (app: Screen) => void) {
+type Screen = ReturnType<typeof renderScreen>;
+
+/** App with a live cart that records each write. */
+function liveApp(
+  start: typeof lines,
+  unshown: string[] = [],
+  overrides: Record<string, unknown> = {},
+) {
   let current = start;
   const writes: { cart?: typeof lines; area?: object }[] = [];
   const { useState } = require("react") as typeof import("react");
@@ -3222,6 +3234,7 @@ function switchPin(start: typeof lines, before?: (app: Screen) => void) {
         useConnected: () => ({
           connected: stores,
           states: {},
+          unshown,
           record() {},
           reset() {},
           connect() {},
@@ -3231,8 +3244,15 @@ function switchPin(start: typeof lines, before?: (app: Screen) => void) {
         Results: "results",
         StorePage: "page",
       },
+      ...overrides,
     },
   );
+  return { app, writes, cart: () => current };
+}
+
+/** The real switch dialog, open for another PIN. */
+function switchPin(start: typeof lines, before?: (app: Screen) => void) {
+  const { app, writes, cart } = liveApp(start);
   before?.(app);
   app.press("Delivery PIN 110001. Change PIN");
   act(() =>
@@ -3246,9 +3266,8 @@ function switchPin(start: typeof lines, before?: (app: Screen) => void) {
     {},
     "SwitchPin",
   );
-  return { app, dialog, writes, cart: () => current };
+  return { app, dialog, writes, cart };
 }
-type Screen = ReturnType<typeof renderScreen>;
 
 /** What a store page still set to the old area answers. */
 const oldAnswer = JSON.stringify({
@@ -3481,4 +3500,163 @@ test("an add to the Instamart cart clears an old refusal only with a real answer
       app.renderer.unmount();
     });
   }
+});
+
+const zeptoLine = {
+  ...offer,
+  provider: "zepto" as const,
+  label: "Bread",
+  productId: "2a231315-2b07-4de0-af4a-3a4f9c48ad0c",
+  productUrl:
+    "https://www.zepto.com/pn/bread/pvid/2a231315-2b07-4de0-af4a-3a4f9c48ad0c",
+};
+
+test("a cart line's old price stops counting once its store's area is confirmed", () => {
+  const start = cart.addToCart(lines, zeptoLine);
+  const alert = test.mock.fn();
+  let search!: Parameters<typeof startSearch>[0];
+  const { app, cart: saved } = liveApp(start, ["blinkit"], {
+    alert,
+    "./search": {
+      ...require("../search.ts"),
+      startSearch: (options: typeof search) => {
+        search = options;
+        return { cancel() {} };
+      },
+    },
+  });
+  act(() => app.find("TextInput").props.onChangeText("milk"));
+  app.press("Compare prices");
+  act(() => search.update("blinkit", { status: "found", items: [offer] }));
+  act(() => app.find("list").props.tile(0).props.open());
+
+  act(() =>
+    app.find("results").props.fix("blinkit", "https://blinkit.com/", "address"),
+  );
+  act(() => app.find("page").props.done());
+  assert.deepEqual(
+    saved().map((line) => [line.provider, !!line.observedAt]),
+    [
+      ["blinkit", false],
+      ["blinkit", false],
+      ["zepto", true],
+    ],
+  );
+  assert.ok(saved()[2] === start[2]);
+  // The sheet opened before that still holds the old price.
+  act(() => app.find("add-sheet").props.add(offer, 1, false));
+  assert.equal(alert.mock.callCount(), 1);
+  assert.equal(saved()[0]?.observedAt, undefined);
+
+  const sheet = renderScreen("Cart", {
+    cart: saved(),
+    offers: [],
+    connected: stores,
+  });
+  assert.ok(
+    sheet.renderer.root.findByProps({ children: "Refresh stale prices" }),
+  );
+  assert.ok(
+    sheet.renderer.root.findByProps({
+      children: "Some prices need refreshing",
+    }),
+  );
+  act(() => {
+    sheet.renderer.unmount();
+    app.renderer.unmount();
+  });
+});
+
+test("a confirmed store keeps its lines when checked again; another locality at the same PIN does not", () => {
+  const { app, cart: saved } = liveApp(lines);
+  app.press("Delivery PIN 110001. Change PIN");
+  const choose = (locality: string) =>
+    act(() => app.find("map-picker").props.select({ pin: "110001", locality }));
+  choose("Old Area");
+  assert.ok(saved() === lines);
+  app.press("Delivery PIN 110001. Change PIN");
+  choose("Another Area");
+  assert.ok(saved().every((line) => line.pin === "110001" && !line.observedAt));
+  act(() => app.renderer.unmount());
+
+  const again = liveApp(lines);
+  const page = { provider: "blinkit", uri: "https://blinkit.com/" };
+  again.app.press("Connect your stores. 2 of 7 connected");
+  act(() => again.app.find("chooser").props.open({ ...page, mode: "address" }));
+  act(() => again.app.find("page").props.done());
+  assert.ok(again.cart() === lines);
+  act(() => again.app.renderer.unmount());
+});
+
+test("a refresh that was running when a store's area was confirmed saves nothing", () => {
+  let run!: Parameters<typeof import("../basket/index.ts").startRecheck>[0];
+  const cancel = test.mock.fn();
+  const saved = test.mock.fn();
+  const { renderer, find, press } = renderScreen(
+    "Cart",
+    {
+      cart: lines,
+      offers: [],
+      connected: stores,
+      unconfirmed: ["zepto"],
+      update: saved,
+      setOffers: saved,
+    },
+    {
+      "./basket": {
+        startRecheck: (options: typeof run) => {
+          run = options;
+          return { cancel };
+        },
+      },
+    },
+  );
+  press("Refresh cart prices");
+  act(() => find("approval").props.onConfirm());
+  const first = run.jobs?.[0];
+  assert.ok(first);
+  act(() => run.update(first, { status: "found", items: [offer] }));
+  const { type, props } = renderer.root;
+  act(() =>
+    renderer.update(createElement(type, { ...props, unconfirmed: [] })),
+  );
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.equal(saved.mock.callCount(), 0);
+  renderer.root.findByProps({ accessibilityLabel: "Refresh cart prices" });
+  act(() => renderer.unmount());
+});
+
+test("an add still counts when its store's area is confirmed meanwhile", async () => {
+  let current = lines;
+  const { renderer, find, press } = renderScreen("Cart", {
+    cart: current,
+    connected: stores,
+    offers: [],
+    update: async (change: (previous: typeof lines) => typeof lines) => {
+      current = change(current);
+      return true;
+    },
+  });
+  press("Checkout on Blinkit");
+  await act(async () => find("approval").props.onConfirm());
+  const { jobs, report } = find("sheet").props.background.props;
+  current = cart.unconfirmPrices(current, { provider: "blinkit" });
+  await act(async () =>
+    report(jobs[0].id, {
+      type: "message",
+      url: jobs[0].url,
+      readback: true,
+      data: JSON.stringify({
+        type: "thriftto-cart",
+        status: "added",
+        added: 1,
+        priceInr: "30",
+      }),
+    }),
+  );
+  assert.deepEqual(
+    [current[0]?.added, current[0]?.uncertain, current[0]?.observedAt],
+    [1, undefined, undefined],
+  );
+  act(() => renderer.unmount());
 });

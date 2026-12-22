@@ -102,14 +102,18 @@ function preview(t: TestContext) {
     return mod.exports;
   }
   const { Assistant } = load("Assistant") as typeof import("../Assistant");
-  function render(pin: string, connected: Provider[]) {
+  function render(
+    pin: string,
+    connected: Provider[],
+    unconfirmed: Provider[] = [],
+  ) {
     flushSync(() =>
       root.render(
         createElement(Assistant, {
           ask: undefined,
           cart: [],
           connected,
-          unconfirmed: [],
+          unconfirmed,
           pin,
           reduced: true,
           searching: false,
@@ -184,6 +188,8 @@ test("H5: changing the PIN or connected stores invalidates list confirmation", (
     ui.jobs().map((job) => job.provider),
     ["blinkit"],
   );
+  ui.render("110001", ["blinkit"], ["blinkit"]);
+  assert.equal(ui.jobs().length, 0, "read before the area was confirmed");
   ui.render("110001", []);
   assert.equal(ui.disabled(action), true);
   assert.equal(ui.jobs().length, 0);

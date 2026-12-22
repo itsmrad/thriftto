@@ -864,6 +864,14 @@ function Compare() {
     );
     return saved;
   }
+  function addFound(item: ReviewItem, quantity: number, pinned = false) {
+    // A sheet can outlive its prices: they leave `found` once the store's area is confirmed.
+    const error = found.includes(item)
+      ? addError(cart, item, area?.pin, new Date())
+      : "That price has expired. Search again to add this item.";
+    if (error) return Alert.alert("Couldn’t add item", error);
+    void addItem(item, quantity, pinned);
+  }
   const [testAdd, setTestAdd] = useState<TestAdd>();
   const adding = useRef(false);
   const lastSearch = useRef<ReviewItem[]>([]);
@@ -981,7 +989,9 @@ function Compare() {
 
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
-    if (unshown.includes(provider)) {
+    if (unshown.includes(provider) || !connected.includes(provider)) {
+      if (cart.some((item) => item.provider === provider))
+        void updateCart((current) => unconfirmPrices(current, { provider }));
       const others = (item: ReviewItem) => item.provider !== provider;
       setFound((items) => items.filter(others));
       setBasketOffers((items) => items.filter(others));
@@ -1319,11 +1329,7 @@ function Compare() {
           now={now}
           reduced={reduced}
           close={() => setAddFor(undefined)}
-          add={(item, quantity, pinned) => {
-            const error = addError(cart, item, area?.pin, new Date());
-            if (error) return Alert.alert("Couldn’t add item", error);
-            void addItem(item, quantity, pinned);
-          }}
+          add={addFound}
         />
       )}
       {brandsOpen && (
@@ -1352,11 +1358,7 @@ function Compare() {
               mode: "buy",
             })
           }
-          add={(item, quantity) => {
-            const error = addError(cart, item, area?.pin, new Date());
-            if (error) return Alert.alert("Couldn’t add item", error);
-            void addItem(item, quantity, true);
-          }}
+          add={(item, quantity) => addFound(item, quantity, true)}
         />
       )}
       {area?.locality &&

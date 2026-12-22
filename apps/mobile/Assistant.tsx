@@ -70,7 +70,7 @@ export function Assistant({
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const run = useRef<ReturnType<typeof startSearch>>(undefined);
   const pending = useRef<AbortController>(undefined);
-  const scope = `${pin}:${connected.join(",")}`;
+  const scope = `${pin}:${connected.join(",")}:${unconfirmed.join(",")}`;
   const activeScope = useRef(scope);
   useLayoutEffect(() => {
     if (activeScope.current === scope) return;

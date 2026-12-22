@@ -260,6 +260,21 @@ export function CartSheet({
       ? `Order ${orders.index + 1} of ${orders.providers.length}: ${STORES[active].name}`
       : undefined;
   useEffect(() => () => run.current?.cancel(), []);
+  // A store was connected or its area confirmed meanwhile, so what this refresh has read may be for another area.
+  const areas = JSON.stringify([connected, unconfirmed]);
+  const lastAreas = useRef(areas);
+  const dropRefresh = useEffectEvent(() => {
+    if (!stopRefresh.current) return;
+    run.current?.cancel();
+    run.current = undefined;
+    stopRefresh.current = undefined;
+    setProgress(undefined);
+  });
+  useEffect(() => {
+    if (lastAreas.current === areas) return;
+    lastAreas.current = areas;
+    dropRefresh();
+  }, [areas]);
 
   function refresh(queue: RecheckJob[]) {
     if (run.current || !queue.length || !pin) return;
@@ -430,7 +445,8 @@ export function CartSheet({
         ) {
           void update((current) =>
             current.map((entry) => {
-              if (entry !== reservation) return entry;
+              // By key: a late area confirmation replaces the line while the store takes the add.
+              if (entry.key !== first.key || !entry.uncertain) return entry;
               const { uncertain: _, ...confirmed } = entry;
               return { ...confirmed, added: entry.quantity };
             }),
