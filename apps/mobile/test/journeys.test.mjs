@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { searchIdentity } from "@thriftto/capture";
+import { parseHTML } from "linkedom";
 import { act } from "react-test-renderer";
+import { observeSession } from "../session.ts";
 import { launch } from "./journey.mjs";
 
 test("onboarding picks a map location and begins store sync", async (t) => {
@@ -609,6 +611,25 @@ test("a page that shows both sign-in and account clears only its own store's lab
   await ui.press(/^Connect your stores/);
   assert.ok(!ui.labels().some((l) => /^Instamart, .*Signed in/.test(l)));
   ui.label(/^Zepto, Connected. Guest/);
+});
+test("a guest who signs in is not left as Guest by an account button", async (t) => {
+  // Constructed header: an account button and nothing that proves a sign-in.
+  const { document } = parseHTML(
+    '<header><button data-testid="account-btn">My account</button></header>',
+  );
+  for (const node of document.querySelectorAll("*"))
+    node.getBoundingClientRect = () => ({ width: 20, height: 20 });
+  const ui = await launch(t, false, ["zepto"]);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 30)], "ok", "guest");
+  await ui.press(/^Connect your stores/);
+  ui.label(/^Zepto, Connected. Guest/);
+  await ui.press("Close store list");
+  await ui.press("Compare prices");
+  const read = observeSession(document, "zepto");
+  await ui.capture("zepto", [milk("zepto", 0, 30)], "ok", read);
+  await ui.press(/^Connect your stores/);
+  assert.ok(!ui.labels().some((l) => /^Zepto, .*Guest/.test(l)));
 });
 test("timeouts show retry", async (t) => {
   const ui = await results(t);
