@@ -15,6 +15,7 @@ import {
 import {
   ActivityIndicator,
   Modal,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Switch,
@@ -1701,26 +1702,95 @@ export function Results({
       },
     ];
   });
-  return (
-    <View style={s.results}>
-      <Text accessibilityRole="header" style={s.title}>
-        Your stores
+  const accessOf = (provider: Provider) => {
+    const on = connected.includes(provider);
+    return states[provider] ?? (on ? "connected" : initialConnection(provider));
+  };
+  const openStore = (provider: Provider) => {
+    const on = connected.includes(provider);
+    const issue = issues.find((entry) => entry.provider === provider);
+    const access = accessOf(provider);
+    if (typeof access === "object") return;
+    const retrySetup = !on && !issue && access === "retry";
+    const address = issue?.address || access === "address" || retrySetup;
+    fix(
+      provider,
+      (provider === "flipkart-minutes" && access === "login"
+        ? minutesLogin
+        : issue?.url) ??
+        (address ? ADDRESS_PAGES[provider] : undefined) ??
+        STORES[provider].start,
+      address ? "address" : "fix",
+    );
+  };
+  const needsUser = providers.filter((provider) => {
+    const access = accessOf(provider);
+    if (typeof access === "object") return false;
+    return (
+      issues.some((entry) => entry.provider === provider) ||
+      !connected.includes(provider)
+    );
+  });
+  const firstNeed = needsUser[0];
+  const secondNeed = needsUser[1];
+  const attention = !firstNeed
+    ? undefined
+    : needsUser.length === 1
+      ? `${STORES[firstNeed].name} needs attention`
+      : needsUser.length === 2 && secondNeed
+        ? `${STORES[firstNeed].name} and ${STORES[secondNeed].name} need attention`
+        : `${needsUser.length} stores need attention`;
+  const heldSlot = useRef(false);
+  if (!hasProducts) heldSlot.current = false;
+  else if (searching) heldSlot.current = true;
+  const reserveAttention =
+    hasProducts && (Boolean(attention) || searching || heldSlot.current);
+  const details = issues.map(({ provider, hint, diagnostic, address }) => (
+    <View key={provider} style={s.detail}>
+      <Text style={[s.note, s.warn]}>
+        {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
       </Text>
-      {skipped > 0 && (
+      {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
+      {provider === "flipkart-minutes" &&
+        address &&
+        !connected.includes(provider) && (
+          <Button
+            accessibilityLabel={minutesSignIn}
+            onPress={() => fix(provider, minutesLogin, "fix")}
+          >
+            <Text style={s.action}>{minutesSignIn}</Text>
+          </Button>
+        )}
+    </View>
+  ));
+  return (
+    <View style={hasProducts ? s.compactResults : s.results}>
+      {!hasProducts && (
+        <Text accessibilityRole="header" style={s.title}>
+          Your stores
+        </Text>
+      )}
+      {hasProducts && (
+        <Text accessibilityRole="header" style={s.name}>
+          {attention ?? "Your stores"}
+        </Text>
+      )}
+      {!hasProducts && skipped > 0 && (
         <Text style={s.note}>
           {skipped} {skipped === 1 ? "store needs" : "stores need"} setup. Tap a
           highlighted store to fix it.
         </Text>
       )}
-      <View style={s.chips}>
+      <ScrollView
+        horizontal={hasProducts}
+        contentContainerStyle={[s.chips, !hasProducts && s.wrap]}
+      >
         {providers.map((provider) => {
           const name = STORES[provider].name;
           const on = connected.includes(provider);
           const result = results[provider];
           const issue = issues.find((entry) => entry.provider === provider);
-          const access =
-            states[provider] ??
-            (on ? "connected" : initialConnection(provider));
+          const access = accessOf(provider);
           if (typeof access === "object")
             return (
               <View key={provider} style={s.chip}>
@@ -1731,7 +1801,6 @@ export function Results({
               </View>
             );
           const retrySetup = !on && !issue && access === "retry";
-          const address = issue?.address || access === "address" || retrySetup;
           const state =
             result === "loading"
               ? STATUS_TEXT.loading
@@ -1778,17 +1847,7 @@ export function Results({
                 (access === "retry" && !retrySetup ? `Retry ${name}` : state)
               }
               style={[s.chip, s.issue]}
-              onPress={() =>
-                fix(
-                  provider,
-                  (provider === "flipkart-minutes" && access === "login"
-                    ? minutesLogin
-                    : issue?.url) ??
-                    (address ? ADDRESS_PAGES[provider] : undefined) ??
-                    STORES[provider].start,
-                  address ? "address" : "fix",
-                )
-              }
+              onPress={() => openStore(provider)}
             >
               {content}
             </Button>
@@ -1803,29 +1862,22 @@ export function Results({
             </View>
           );
         })}
-      </View>
-      {issues.map(({ provider, hint, diagnostic, address }) => (
-        <View key={provider} style={s.detail}>
-          <Text style={[s.note, s.warn]}>
-            {hint === INSTAMART_BUSY
-              ? hint
-              : `${STORES[provider].name}: ${hint}`}
-            .
-          </Text>
-          {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
-          {provider === "flipkart-minutes" &&
-            address &&
-            !connected.includes(provider) && (
-              <Button
-                accessibilityLabel={minutesSignIn}
-                onPress={() => fix(provider, minutesLogin, "fix")}
-              >
-                <Text style={s.action}>{minutesSignIn}</Text>
-              </Button>
-            )}
-        </View>
-      ))}
-      {searching ? (
+      </ScrollView>
+      {reserveAttention &&
+        (attention && firstNeed ? (
+          <Button
+            accessibilityLabel={attention}
+            style={s.attention}
+            onPress={() => openStore(firstNeed)}
+          >
+            <Text style={[s.note, s.warn, s.grow]}>{attention}</Text>
+            <Icon name="next" size={16} color={c.warning} />
+          </Button>
+        ) : (
+          <View style={s.attention} />
+        ))}
+      {details}
+      {searching && !hasProducts ? (
         <View
           accessible
           accessibilityLabel="Searching your stores"
@@ -1936,7 +1988,16 @@ const s = StyleSheet.create({
   },
   name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
   results: { marginTop: 24, gap: 12 },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  compactResults: { marginTop: space.s, gap: space.s },
+  chips: { flexDirection: "row", alignItems: "center", gap: 8 },
+  wrap: { flexWrap: "wrap" },
+  attention: {
+    minHeight: design.target,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 8,
+  },
   chip: {
     minHeight: design.target,
     flexDirection: "row",
