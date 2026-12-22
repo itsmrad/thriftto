@@ -133,10 +133,13 @@ function solve(
     (a, b) => a.lower - b.lower,
   )) {
     if (lower >= limit) break;
-    const remaining = stores.map(() => 0);
-    for (const row of options)
-      for (const c of row)
-        remaining[c.store] = (remaining[c.store] ?? 0) + c.cost;
+    // The most each line can add to each store. Rows are sorted by cost, so the last one wins.
+    const most = options.map(
+      (row) => new Map(row.map((c) => [c.store, c.cost])),
+    );
+    const remaining = stores.map((_, s) =>
+      most.reduce((sum, row) => sum + (row.get(s) ?? 0), 0),
+    );
     function search(i: number, floor: number) {
       if (floor >= limit || !exact) return;
       if (--budget < 0) {
@@ -176,16 +179,15 @@ function solve(
         }
         return;
       }
-      for (const c of row)
-        remaining[c.store] = (remaining[c.store] ?? 0) - c.cost;
+      const costs = most[i] ?? [];
+      for (const [s, cost] of costs) remaining[s] = (remaining[s] ?? 0) - cost;
       for (const c of row) {
         path[i] = c;
         sums[c.store] = (sums[c.store] ?? 0) + c.cost;
         search(i + 1, floor + c.cost - (row[0] as Choice).cost);
         sums[c.store] = (sums[c.store] ?? 0) - c.cost;
       }
-      for (const c of row)
-        remaining[c.store] = (remaining[c.store] ?? 0) + c.cost;
+      for (const [s, cost] of costs) remaining[s] = (remaining[s] ?? 0) + cost;
     }
     search(0, lower);
   }
@@ -244,7 +246,7 @@ export function optimizeBasket({
       stale.push(item.key);
       return [];
     }
-    const row = new Map<number, Choice>();
+    const row = new Map<string, Choice>();
     if (
       !Number.isInteger(item.quantity) ||
       item.quantity < 1 ||
@@ -281,13 +283,10 @@ export function optimizeBasket({
       if (!cost) continue;
       const c = { item, offer, cost, store };
       if (original === offer) currentChoices.push(c);
-      const prior = row.get(store);
-      if (
-        !prior ||
-        cost < prior.cost ||
-        (cost === prior.cost && offer.productId < prior.offer.productId)
-      )
-        row.set(store, c);
+      // A dearer offer of the same store may lift its order to free delivery, so each price stays.
+      const key = `${store}:${cost}`;
+      const prior = row.get(key);
+      if (!prior || offer.productId < prior.offer.productId) row.set(key, c);
     }
     return [...row.values()].sort(
       (a, b) => a.cost - b.cost || a.store - b.store,

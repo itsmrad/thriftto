@@ -303,6 +303,75 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
   }
 });
 
+test("a dearer offer of the same store wins when it reaches free delivery", () => {
+  const jiomart = offer("jiomart", 210);
+  const cheap = offer("zepto", 198);
+  const dear = {
+    ...cheap,
+    id: "zepto:dear",
+    productId: "dear",
+    priceInr: "199",
+  };
+  const best = (offers: ReviewItem[]) => {
+    const { best, exact } = optimizeBasket({
+      cart: [line(jiomart)],
+      offers: [jiomart, ...offers],
+      connected,
+      unconfirmed: [],
+      now,
+    });
+    return [best?.assignments[0]?.offer.productId, best?.totalPaise, exact];
+  };
+  assert.deepEqual(best([cheap, dear]), ["dear", 19900, true]);
+  assert.deepEqual(best([dear, cheap]), ["dear", 19900, true]);
+  assert.deepEqual(best([cheap]), ["Milk", 21000, true]);
+});
+
+test("pruned search agrees with every assignment when a store sells a line at two prices", () => {
+  for (let seed = 1; seed <= 24; seed++) {
+    const items = Array.from({ length: 5 }, (_, i) =>
+      (["zepto", "bigbasket"] as const).flatMap((provider, j) =>
+        [0, 1].map((k) => ({
+          ...offer(
+            provider,
+            20 + ((seed * 13 + i * 29 + j * 31 + k * 11 * seed) % 60),
+            `Item ${i}`,
+          ),
+          productId: `${i}-${k}`,
+        })),
+      ),
+    );
+    const start = Array.from({ length: 5 }, (_, i) =>
+      offer("jiomart", 95, `Item ${i}`),
+    );
+    let lowest = Infinity;
+    for (let code = 0; code < 5 ** items.length; code++) {
+      const totals = new Map<Provider, number>();
+      items.forEach((row, i) => {
+        const o = row[Math.floor(code / 5 ** i) % 5] ?? start[i];
+        if (o)
+          totals.set(
+            o.provider,
+            (totals.get(o.provider) ?? 0) + Number(o.priceInr) * 100,
+          );
+      });
+      let total = 0;
+      for (const [p, subtotal] of totals)
+        total +=
+          subtotal + (feesFor(FEE_CONFIG.stores[p], subtotal) ?? Infinity);
+      lowest = Math.min(lowest, total);
+    }
+    const { best, exact } = optimizeBasket({
+      cart: start.map((o) => line(o)),
+      offers: [...start, ...items.flat()],
+      connected,
+      unconfirmed: [],
+      now,
+    });
+    assert.deepEqual([best?.totalPaise, exact], [lowest, true], `seed ${seed}`);
+  }
+});
+
 test("30 lines across seven stores choose three cheapest stores deterministically", () => {
   const cart = Array.from({ length: 30 }, (_, i) =>
     line(offer("blinkit", 60, `Item ${i}`)),
