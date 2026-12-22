@@ -25,6 +25,7 @@ import { quoteAge } from "./quotes";
 import {
   availableQuantity,
   noneConfirmed,
+  notCompared,
   type ProductPacks,
   UNCONFIRMED,
 } from "./shopping";
@@ -246,6 +247,7 @@ export function ProductTile({
   cart,
   connected,
   unconfirmed,
+  missing,
   now,
   width,
   open,
@@ -257,6 +259,7 @@ export function ProductTile({
   cart: readonly CartItem[];
   connected: readonly Provider[];
   unconfirmed: readonly Provider[];
+  missing: readonly Provider[];
   now: Date;
   width: number;
   open: () => void;
@@ -285,7 +288,7 @@ export function ProductTile({
     ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
     : "";
   const summary = low
-    ? `${price(low.pricePaise)}, ${unsure ? "" : "lowest "}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
+    ? `${price(low.pricePaise)}, ${unsure || missing.length ? "" : "lowest "}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
     : stale
       ? "price outdated"
       : "out of stock";
@@ -441,6 +444,7 @@ export function AddSheet({
   cart,
   connected,
   unconfirmed,
+  missing,
   now,
   reduced,
   close,
@@ -450,6 +454,7 @@ export function AddSheet({
   cart: readonly CartItem[];
   connected: readonly Provider[];
   unconfirmed: readonly Provider[];
+  missing: readonly Provider[];
   now: Date;
   reduced: boolean;
   close: () => void;
@@ -553,6 +558,9 @@ export function AddSheet({
             <Text style={s.heroPrice}>From {price(low.pricePaise)}</Text>
           ) : null}
           {unsure && <Text style={s.metaBody}>{UNCONFIRMED}</Text>}
+          {!!missing.length && (
+            <Text style={s.metaBody}>{notCompared(missing)}</Text>
+          )}
         </View>
       </View>
       {product.packs.length > 1 && (
@@ -621,8 +629,10 @@ export function AddSheet({
             </View>
           </Button>
         )}
-        {options.map(({ provider, item, deltaPaise, reason }) => {
+        {options.map(({ provider, item, deltaPaise, reason: why }) => {
           const store = STORES[provider].name;
+          const reason =
+            !item && missing.includes(provider) ? "Not compared" : why;
           const on = choice === provider;
           const age = item && quoteAge(item.observedAt, now);
           const unchecked = unconfirmed.includes(provider);

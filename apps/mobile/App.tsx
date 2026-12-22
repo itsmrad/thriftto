@@ -87,6 +87,7 @@ import {
   connectionState,
   instamartRefused,
   type Job,
+  missingStores,
   openStoreCount,
   PRODUCTION_PARALLEL,
   type StoreResult,
@@ -571,6 +572,8 @@ function Compare() {
     !!query.trim() &&
     (Object.keys(storeResults).length > 0 || !connected.length);
 
+  const missing = missingStores(storeResults, connected, states);
+
   const now = useQuoteTime();
   const matches = useProducts(
     found,
@@ -618,7 +621,7 @@ function Compare() {
   function searchStores(
     next: string,
     pin: string | undefined,
-    providers = connected,
+    providers: readonly Provider[] = connected,
     report?: (result: StoreResult) => void,
     verify = false,
   ) {
@@ -676,7 +679,7 @@ function Compare() {
     run.current = current;
   }
 
-  function submit(next: string, location = area) {
+  function submit(next: string, location = area, providers = connected) {
     if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
@@ -696,16 +699,20 @@ function Compare() {
       setResult("Enter a grocery to compare.");
       return;
     }
-    if (!connected.length && !live) return;
+    if (!providers.length && !live) return;
     if (!location || cart.some((item) => item.pin !== location.pin)) {
       setPendingQuery(next);
       setPicker(true);
       return;
     }
-    beginSearch(next, location.pin);
+    beginSearch(next, location.pin, providers);
   }
-  function beginSearch(next: string, pin: string) {
-    searchStores(next, pin);
+  function beginSearch(
+    next: string,
+    pin: string,
+    providers: readonly Provider[],
+  ) {
+    searchStores(next, pin, providers);
     scroll.current?.scrollToOffset({ offset: 0, animated: !reduced });
     if (!live) return;
     const controller = new AbortController();
@@ -1016,13 +1023,23 @@ function Compare() {
     if (page && page.mode !== "buy") {
       if (page.provider === "instamart") setRefusal(undefined);
       connectStore(page.provider, pinNotShown);
-      setStoreResults((all) => {
-        const { [page.provider]: _, ...rest } = all;
-        return rest;
-      });
-      // Its prices just went, so the others can't be called lowest until it is read again.
-      if (unshown.includes(page.provider) && showing && query.trim())
-        submit(query);
+      if (!showing || queue.length) {
+        // No search now, so old results without this store must not come back.
+        setStoreResults({});
+        setFound([]);
+      } else if (
+        query.trim() &&
+        (unshown.includes(page.provider) || storeResults[page.provider])
+      )
+        // A failed check may have disconnected it, and this render doesn't know it is back.
+        submit(
+          query,
+          area,
+          PROVIDERS.filter(
+            (provider) =>
+              provider === page.provider || connected.includes(provider),
+          ),
+        );
     }
     setPage(undefined);
   }
@@ -1099,6 +1116,7 @@ function Compare() {
             cart={cart}
             connected={connected}
             unconfirmed={unshown}
+            missing={missing}
             now={now}
             width={tileWidth}
             open={() => {
@@ -1333,6 +1351,7 @@ function Compare() {
           cart={cart}
           connected={connected}
           unconfirmed={unshown}
+          missing={missing}
           now={now}
           reduced={reduced}
           close={() => setAddFor(undefined)}
@@ -1355,6 +1374,7 @@ function Compare() {
           now={now}
           cart={cart}
           unconfirmed={unshown}
+          missing={missing}
           reduced={reduced}
           refresh={() => submit(query)}
           close={() => setDetails(undefined)}

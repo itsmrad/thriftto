@@ -292,7 +292,10 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     },
     disconnect: (provider: Provider) => {
       setSessions(({ [provider]: _, ...rest }) => rest);
-      record(provider, initialConnection(provider));
+      setStates((previous) => {
+        const { [provider]: _, ...rest } = previous ?? {};
+        return rest;
+      });
     },
   };
 }

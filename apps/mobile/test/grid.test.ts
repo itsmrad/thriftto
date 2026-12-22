@@ -227,7 +227,7 @@ function render(component: string, props: Record<string, unknown>) {
   });
   const Component = module.exports[component];
   assert.ok(Component);
-  props = { connected: [], unconfirmed: [], ...props };
+  props = { connected: [], unconfirmed: [], missing: [], ...props };
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(createElement(Component, props));
@@ -410,6 +410,32 @@ test("auto-adjust promises nothing when the cheapest store is unsure or its fees
     assert.ok(!texts().some((text) => /Recommended|Cheapest/.test(text)));
     act(() => renderer.unmount());
   }
+});
+
+test("a store that wasn't compared is named beside the lowest price", () => {
+  const props = {
+    product: product([quote("zepto", "30"), quote("jiomart", "35")]),
+    cart: [],
+    connected: ["zepto", "jiomart", "blinkit"],
+    missing: ["blinkit"],
+    now,
+    reduced: true,
+    initial: 0,
+    width: 160,
+  };
+  for (const component of ["AddSheet", "ProductSheet"]) {
+    const { renderer, texts } = render(component, props);
+    assert.ok(texts().includes("Lowest"));
+    assert.ok(texts().includes("Not compared: Blinkit."), component);
+    assert.ok(!texts().includes("Not found for this pack"));
+    act(() => renderer.unmount());
+    const all = render(component, { ...props, missing: [] });
+    assert.ok(!all.texts().some((text) => /Not compared/.test(text)));
+    act(() => all.renderer.unmount());
+  }
+  const tile = render("ProductTile", props);
+  tile.label(/, ₹30, on Zepto, 1 more store/);
+  act(() => tile.renderer.unmount());
 });
 
 test("a product sold by one store hides auto-adjust and names the store", () => {

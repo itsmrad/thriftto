@@ -260,6 +260,13 @@ export function noneConfirmed(
   return !!connected.length && connected.every((p) => unconfirmed.includes(p));
 }
 
+/** Shown where a sheet names the lowest price, so it never leaves a store out silently. */
+export function notCompared(missing: readonly Provider[]) {
+  return missing.length
+    ? `Not compared: ${missing.map((p) => STORES[p].name).join(", ")}.`
+    : undefined;
+}
+
 /** Shown beside a cart total that includes prices which may be for another area. */
 export function totalNote(
   cart: readonly Pick<CartItem, "provider">[],

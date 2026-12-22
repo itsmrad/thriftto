@@ -7,7 +7,12 @@ import { current, lowest } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
-import { availableQuantity, type ProductPacks, UNCONFIRMED } from "./shopping";
+import {
+  availableQuantity,
+  notCompared,
+  type ProductPacks,
+  UNCONFIRMED,
+} from "./shopping";
 import { numerals, radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, StoreMark } from "./ui";
 
@@ -17,6 +22,7 @@ type Props = {
   product: ProductPacks;
   cart: readonly CartItem[];
   unconfirmed: readonly Provider[];
+  missing: readonly Provider[];
   reduced: boolean;
   buy: (item: ReviewItem) => void;
   add: (item: ReviewItem, count: number) => void;
@@ -29,6 +35,7 @@ export function ProductSheet({
   product,
   cart,
   unconfirmed,
+  missing,
   reduced,
   buy,
   add,
@@ -200,6 +207,9 @@ export function ProductSheet({
             <Text accessibilityRole="header" style={s.heading}>
               Prices at your stores
             </Text>
+            {!!missing.length && (
+              <Text style={s.meta}>{notCompared(missing)}</Text>
+            )}
             <View
               accessibilityRole="radiogroup"
               accessibilityLabel="Choose a store"

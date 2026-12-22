@@ -3215,80 +3215,209 @@ test("prices read before a store's area was confirmed are dropped once it is che
   act(() => renderer.unmount());
 });
 
-test("checking an unconfirmed store searches again, so the lowest price is right either way", () => {
+/** App with stores that connect and disconnect like the real ones, and its searches. */
+function storeApp(online: readonly string[], unconfirmed: string[]) {
   const { useState } = require("react") as typeof import("react");
-  for (const missing of [false, true]) {
-    const searches: Parameters<typeof startSearch>[0][] = [];
-    const { renderer, find, press } = renderScreen(
-      "App",
-      {},
-      {
-        "./Stores": {
-          useConnected: () => {
-            const [unshown, setUnshown] = useState(["blinkit"]);
-            return {
-              connected: stores,
-              states: {},
-              record() {},
-              unshown,
-              connect: (provider: string, still: boolean) =>
-                setUnshown(still ? [provider] : []),
-            };
-          },
-          HiddenPages: "jobs",
-          Results: "results",
-          StorePage: "page",
+  const searches: Parameters<typeof startSearch>[0][] = [];
+  const screen = renderScreen(
+    "App",
+    {},
+    {
+      "./Stores": {
+        useConnected: () => {
+          const [unshown, setUnshown] = useState(unconfirmed);
+          const [states, setStates] = useState<Record<string, string>>(
+            Object.fromEntries(online.map((p) => [p, "connected"])),
+          );
+          const record = (provider: string, state: string) =>
+            setStates((old) => ({ ...old, [provider]: state }));
+          return {
+            connected: stores.filter((p) => states[p] === "connected"),
+            states,
+            record,
+            unshown,
+            connect: (provider: string, still: boolean) => {
+              setUnshown(still ? [provider] : []);
+              record(provider, "connected");
+            },
+          };
         },
-        "./useAssistant": {
-          useAssistant: () => undefined,
-          useProducts: (items: ReviewItem[]) => ({
-            products: items.length
-              ? [
-                  {
-                    key: "milk",
-                    packs: require("../search.ts").groupByPack(items, []),
-                  },
-                ]
-              : [],
-          }),
-        },
-        "./search": {
-          ...require("../search.ts"),
-          startSearch: (options: Parameters<typeof startSearch>[0]) => {
-            searches.push(options);
-            return { cancel() {} };
-          },
+        ConnectStores: "chooser",
+        HiddenPages: "jobs",
+        Results: "results",
+        StorePage: "page",
+      },
+      "./useAssistant": {
+        useAssistant: () => undefined,
+        useProducts: (items: ReviewItem[]) => ({
+          products: items.length
+            ? [
+                {
+                  key: "milk",
+                  packs: require("../search.ts").groupByPack(items, []),
+                },
+              ]
+            : [],
+        }),
+      },
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: Parameters<typeof startSearch>[0]) => {
+          searches.push(options);
+          return { cancel() {} };
         },
       },
-    );
-    const answer = () => {
+    },
+  );
+  const { find, press } = screen;
+  const prices: Record<string, string> = { blinkit: "28", zepto: "30" };
+  return {
+    ...screen,
+    searches,
+    asked: () => [...(searches.at(-1)?.connected ?? [])],
+    type: (text: string) =>
+      act(() => find("TextInput").props.onChangeText(text)),
+    search() {
+      this.type("milk");
+      press("Compare prices");
+    },
+    /** Every store in the last search answers. */
+    answer() {
       const search = searches.at(-1);
       act(() => {
-        for (const [provider, priceInr] of [
-          ["blinkit", "28"],
-          ["zepto", "30"],
-        ] as const)
+        for (const provider of search?.connected ?? [])
           search?.update(provider, {
             status: "found",
-            items: [{ ...offer, id: provider, provider, priceInr }],
+            items: [
+              {
+                ...offer,
+                id: provider,
+                provider,
+                priceInr: prices[provider] ?? "",
+              },
+            ],
           });
       });
-      const { product, unconfirmed } = find("list").props.tile(0).props;
-      const best = lowest(product.packs[0], new Date(), unconfirmed);
-      return [best?.item.provider, product.packs[0].items.length];
-    };
-    act(() => find("TextInput").props.onChangeText("milk"));
-    press("Compare prices");
-    assert.deepEqual(answer(), ["zepto", 2]);
-    act(() =>
-      find("results").props.fix("blinkit", "https://blinkit.com/", "address"),
+    },
+    /** The store called lowest, and the stores named as not compared. */
+    low() {
+      const { product, unconfirmed, missing } =
+        find("list").props.tile(0).props;
+      return [
+        lowest(product.packs[0], new Date(), unconfirmed)?.item.provider,
+        ...missing,
+      ];
+    },
+    check: () =>
+      act(() =>
+        find("results").props.fix("blinkit", "https://blinkit.com/", "address"),
+      ),
+    fail: () =>
+      act(() =>
+        find("page").props.unverified("login", {
+          status: "attention",
+          reason: "login",
+          url: "https://blinkit.com/",
+        }),
+      ),
+    done: (missing: boolean) => act(() => find("page").props.done(missing)),
+  };
+}
+
+test("checking a store searches again with that store, so the lowest price is right either way", () => {
+  for (const online of [["blinkit", "zepto"], ["blinkit"]])
+    for (const failed of [false, true])
+      for (const missing of [false, true]) {
+        const app = storeApp(online, ["blinkit"]);
+        const others = online.filter((p) => p !== "blinkit");
+        app.search();
+        app.answer();
+        assert.deepEqual(app.low(), [others[0]]);
+        app.check();
+        if (failed) app.fail();
+        app.done(missing);
+        assert.equal(app.searches.length, 2);
+        assert.deepEqual(app.asked(), online);
+        app.answer();
+        assert.deepEqual(app.low(), [missing ? others[0] : "blinkit"]);
+        act(() => app.renderer.unmount());
+      }
+});
+
+test("the lowest price names a store that is still loading or whose check failed", () => {
+  const app = storeApp(["blinkit", "zepto"], []);
+  app.search();
+  act(() =>
+    app.searches[0]?.update("zepto", {
+      status: "found",
+      items: [{ ...offer, provider: "zepto", priceInr: "30" }],
+    }),
+  );
+  assert.deepEqual(app.low(), ["zepto", "blinkit"]);
+  app.check();
+  app.fail();
+  act(() => app.find("page").props.close());
+  assert.deepEqual(app.low(), ["zepto", "blinkit"]);
+  // The next search doesn't ask it, and still says so.
+  app.press("Compare prices");
+  assert.deepEqual(app.asked(), ["zepto"]);
+  app.answer();
+  assert.deepEqual(app.low(), ["zepto", "blinkit"]);
+  act(() => app.renderer.unmount());
+});
+
+test("results hidden by typing don't come back without a store checked meanwhile", () => {
+  const app = storeApp(["blinkit", "zepto"], ["blinkit"]);
+  app.search();
+  app.answer();
+  app.type("milky");
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() =>
+    app.find("chooser").props.open({
+      provider: "blinkit",
+      uri: "https://blinkit.com/",
+      mode: "address",
+    }),
+  );
+  app.done(false);
+  app.type("milk");
+  assert.equal(app.searches.length, 1);
+  assert.equal(app.find("list").props.count, 0);
+  act(() => app.renderer.unmount());
+});
+
+test("every store without an answer is missing from a comparison, except one switched off", () => {
+  const { missingStores } =
+    require("../search.ts") as typeof import("../search.ts");
+  const url = "https://blinkit.com/";
+  const found: import("../search.ts").StoreResult = {
+    status: "found",
+    items: [offer],
+  };
+  const missing = (
+    results: Parameters<typeof missingStores>[0],
+    connected: Parameters<typeof missingStores>[1],
+    states: Parameters<typeof missingStores>[2],
+  ) => [...missingStores({ zepto: found, ...results }, connected, states)];
+  // Answered, with or without a match.
+  assert.deepEqual(
+    missing({ blinkit: { status: "no_results" } }, ["blinkit", "zepto"], {}),
+    [],
+  );
+  for (const result of [
+    "loading",
+    { status: "timed_out", url },
+    { status: "attention", reason: "location", url },
+    undefined,
+  ] as const)
+    assert.deepEqual(
+      missing(result ? { blinkit: result } : {}, ["blinkit", "zepto"], {}),
+      ["blinkit"],
     );
-    act(() => find("page").props.done(missing));
-    assert.equal(searches.length, 2);
-    assert.deepEqual([...(searches[1]?.connected ?? [])], stores);
-    assert.deepEqual(answer(), [missing ? "zepto" : "blinkit", 2]);
-    act(() => renderer.unmount());
-  }
+  // Its check failed earlier, so this search never asked it.
+  for (const state of ["address", "login", "retry"] as const)
+    assert.deepEqual(missing({}, ["zepto"], { blinkit: state }), ["blinkit"]);
+  assert.deepEqual(missing({}, ["zepto"], {}), []);
 });
 
 test("a store that stays unconfirmed keeps its place in the list", async () => {
@@ -3313,6 +3442,9 @@ test("a store that stays unconfirmed keeps its place in the list", async () => {
   assert.deepEqual(unshown(), ["blinkit", "zepto"]);
   connect("blinkit", false);
   assert.deepEqual(unshown(), ["zepto"]);
+  // Switched off on purpose reads like never set up, not like a failed check.
+  act(() => find("store-state").props.disconnect("blinkit"));
+  assert.deepEqual(Object.keys(find("store-state").props.states), ["zepto"]);
   act(() => renderer.unmount());
 });
 
