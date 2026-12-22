@@ -391,8 +391,16 @@ export function Assistant({
                       ? ""
                       : " · estimated"}
                   </Text>
-                  {(plan.lowest ?? plan.uncompared) && (
-                    <Text style={s.note}>{plan.lowest ?? plan.uncompared}</Text>
+                  {[
+                    plan.lowest ?? plan.uncompared,
+                    ...plan.best.orders.map((o) => o.minimumNote),
+                  ].map(
+                    (note) =>
+                      note && (
+                        <Text key={note} style={s.note}>
+                          {note}
+                        </Text>
+                      ),
                   )}
                   {plan.best.assignments.map(({ item, offer }) => (
                     <Text key={item.key} style={s.body}>

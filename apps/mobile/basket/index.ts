@@ -14,6 +14,7 @@ import {
   feeState,
   feesFor,
   freeAt,
+  minimumNote,
   rupees,
   type StoreFees,
 } from "./fees.ts";
@@ -39,6 +40,8 @@ export type BasketPlan = {
     feesPaise: number | null;
     feeState: FeeState;
     freeAtPaise: number | null;
+    /** Below a minimum order the store has named. */
+    minimumNote: string | undefined;
   }[];
   totalPaise: number | null;
 };
@@ -77,6 +80,11 @@ function plan(choices: readonly Choice[], rules: Rules): BasketPlan {
     feesPaise: feesFor(rules[provider], itemsPaise),
     feeState: feeState(rules[provider], itemsPaise),
     freeAtPaise: freeAt(rules[provider], itemsPaise),
+    minimumNote: minimumNote(
+      STORES[provider].name,
+      rules[provider].bill?.minimum,
+      itemsPaise,
+    ),
   }));
   return {
     assignments: choices.map(({ item, offer }) => ({ item, offer })),

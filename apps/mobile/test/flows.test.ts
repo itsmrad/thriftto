@@ -2001,14 +2001,13 @@ test("the cart names each fee as read, estimated or unknown", () => {
   assert.doesNotMatch(read, /minimum|takes orders/);
   assert.match(
     withBill(0, { state: "unclear", paise: 19900 }),
-    /Blinkit mentions a minimum order of 19900\. It may refuse a smaller one\./,
+    /Blinkit mentions a minimum order of ₹199\. It may refuse a smaller one\./,
   );
   const known = (paise: number) => withBill(0, { state: "known", paise });
-  assert.match(
-    known(19900),
-    /Blinkit takes orders from 19900\. Add 13900 more/,
-  );
-  assert.doesNotMatch(known(6000), /takes orders/);
+  assert.match(known(19900), /Blinkit takes orders from ₹199\. Add ₹139 more/);
+  assert.match(known(19900), /Subtotal \| 8700 \|.*Subtotal \| 8700/);
+  assert.doesNotMatch(known(19900), /Total with|Store total/);
+  assert.doesNotMatch(known(6000), /takes orders|Subtotal/);
   const partly = withBill(null);
   assert.match(partly, /Incomplete total \| From 8700/);
   assert.match(partly, /Store total \| From 8700 · fees not known/);
@@ -2795,6 +2794,25 @@ test("the cart shows what auto-adjust saves against one store, applies the split
   );
   assert.ok(current.every((item) => !item.pinned));
   act(() => renderer.unmount());
+  const { zepto } = basket.FEE_CONFIG.stores;
+  Object.assign(zepto, {
+    bill: { itemsPaise: null, minimum: { state: "unclear", paise: 29900 } },
+  });
+  current = current.map((item) => ({ ...item, pinned: true }));
+  const warned = open();
+  delete (zepto as basket.StoreFees).bill;
+  assert.equal(
+    warned.renderer.root.findAll(
+      (node) =>
+        String(node.type) === "Text" &&
+        node.props.children ===
+          "Zepto mentions a minimum order of ₹299. It may refuse a smaller one.",
+    ).length,
+    2,
+    "in the plan and at the store",
+  );
+  act(() => warned.renderer.unmount());
+  current = current.map(({ pinned: _, ...item }) => item);
   const after = open();
   after.press("Oil, 500 ml, auto-adjust. Pin to Flipkart Minutes");
   assert.equal(current.find((item) => item.label === "Oil")?.pinned, true);

@@ -180,6 +180,18 @@ export const freeAt = (rule: StoreFees, subtotal: number) =>
 export const belowMinimum = (rule: StoreFees, subtotal: number) =>
   rule.bill?.minimum.state === "known" && subtotal < rule.bill.minimum.paise;
 
+export function minimumNote(
+  name: string,
+  minimum: Minimum | undefined,
+  subtotal: number,
+) {
+  if (!minimum || minimum.state === "unknown" || subtotal >= minimum.paise)
+    return;
+  return minimum.state === "known"
+    ? `${name} takes orders from ${rupees(minimum.paise)}. Add ${rupees(minimum.paise - subtotal)} more.`
+    : `${name} mentions a minimum order of ${rupees(minimum.paise)}. It may refuse a smaller one.`;
+}
+
 export function feeNote(lines: readonly FeeLine[]) {
   if (lines.some((line) => line.state === "estimated"))
     return `Nov 2026 fee estimates; other fees unknown. ${FEE_NOTICE}`;

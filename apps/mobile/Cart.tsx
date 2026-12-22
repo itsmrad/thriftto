@@ -67,6 +67,7 @@ import {
 import { type Ask, useExplanation } from "./useAssistant";
 
 const TOTAL = {
+  short: "Subtotal",
   read: "Total with store fees",
   estimated: "Estimated total",
   unknown: "Incomplete total",
@@ -258,7 +259,8 @@ export function CartSheet({
   const oldest = cart
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
-  const { stores, items: itemsTotal, fees, state, from } = cartSummary(cart);
+  const summary = cartSummary(cart);
+  const { stores, items: itemsTotal, fees, state, from } = summary;
   const note = totalNote(cart, unconfirmed);
   const { suggestion, stale, plan } =
     busy || orders || review || expired
@@ -747,7 +749,9 @@ export function CartSheet({
         <View style={s.panel}>
           <View style={s.summary}>
             <Text style={s.name}>
-              {expired ? "Refresh stale prices" : TOTAL[state]}
+              {expired
+                ? "Refresh stale prices"
+                : TOTAL[summary.short ? "short" : state]}
             </Text>
             <Text style={s.amount}>
               {expired ? "—" : fromPrice(from, state)}
@@ -812,6 +816,14 @@ export function CartSheet({
               </View>
             ))}
           </View>
+          {plan.split.orders.map(
+            ({ provider, minimumNote }) =>
+              minimumNote && (
+                <Text key={provider} style={s.note}>
+                  {minimumNote}
+                </Text>
+              ),
+          )}
           {explanation.value ? (
             <Text style={s.explanation}>{explanation.value}</Text>
           ) : (
@@ -939,8 +951,7 @@ export function CartSheet({
       {stores
         .filter((store) => !active || active === store.provider)
         .map((store) => {
-          const { provider, items, subtotalPaise, lines, threshold, minimum } =
-            store;
+          const { provider, items, subtotalPaise, lines, threshold } = store;
           const read = Object.values(lines).find((fee) => fee.state === "read");
           const name = STORES[provider].name;
           const pending = items.filter((item) => !needsReview(item));
@@ -1116,9 +1127,11 @@ export function CartSheet({
                   ))}
                   <View style={s.summary}>
                     <Text style={s.name}>
-                      {store.state === "estimated"
-                        ? "Store estimate"
-                        : "Store total"}
+                      {store.short
+                        ? "Subtotal"
+                        : store.state === "estimated"
+                          ? "Store estimate"
+                          : "Store total"}
                     </Text>
                     <Text style={s.name}>
                       {fromPrice(store.from, store.state)}
@@ -1132,16 +1145,9 @@ export function CartSheet({
                   )}
                 </>
               )}
-              {!outdated &&
-                minimum &&
-                minimum.state !== "unknown" &&
-                subtotalPaise < minimum.paise && (
-                  <Text style={s.note}>
-                    {minimum.state === "known"
-                      ? `${name} takes orders from ${price(minimum.paise)}. Add ${price(minimum.paise - subtotalPaise)} more.`
-                      : `${name} mentions a minimum order of ${price(minimum.paise)}. It may refuse a smaller one.`}
-                  </Text>
-                )}
+              {!outdated && store.minimumNote && (
+                <Text style={s.note}>{store.minimumNote}</Text>
+              )}
               {!outdated && threshold !== null && threshold > 0 && (
                 <View style={s.delivery}>
                   <Text style={s.note}>

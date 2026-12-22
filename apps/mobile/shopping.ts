@@ -1,4 +1,11 @@
-import { feeLines, feeState, freeAt, rupees } from "./basket/fees.ts";
+import {
+  belowMinimum,
+  feeLines,
+  feeState,
+  freeAt,
+  minimumNote,
+  rupees,
+} from "./basket/fees.ts";
 import {
   claim,
   FEE_CONFIG,
@@ -299,7 +306,13 @@ export function cartSummary(
       fee: feesFor(rule, store.subtotalPaise),
       state,
       threshold: freeAt(rule, store.subtotalPaise),
-      minimum: rule.bill?.minimum,
+      /** The store takes no order this small, so there is no total yet. */
+      short: belowMinimum(rule, store.subtotalPaise),
+      minimumNote: minimumNote(
+        STORES[store.provider].name,
+        rule.bill?.minimum,
+        store.subtotalPaise,
+      ),
     };
   });
   const items = stores.reduce((sum, store) => sum + store.subtotalPaise, 0);
@@ -308,10 +321,12 @@ export function cartSummary(
       sum === null || store.fee === null ? null : sum + store.fee,
     0,
   );
+  const short = stores.some((store) => store.short);
   return {
     stores,
     items,
     fees,
+    short,
     state:
       fees === null
         ? ("unknown" as const)
@@ -322,7 +337,7 @@ export function cartSummary(
       fees === null
         ? stores.reduce((sum, store) => sum + store.floor, 0)
         : items + fees,
-    total: fees === null ? null : items + fees,
+    total: fees === null || short ? null : items + fees,
   };
 }
 

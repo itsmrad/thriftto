@@ -237,6 +237,31 @@ test("a store with unknown fees that could be lower takes the lowest claim away 
   assert.deepEqual(plan("90"), [true, undefined]);
 });
 
+test("below a known minimum there is a subtotal, no total, and a proposed store keeps its unclear warning", () => {
+  const known = { state: "known", paise: 19900 } as const;
+  const { short, total, from } = cartSummary(
+    [line(at("blinkit", "86"))],
+    rules("blinkit", bill({ minimum: known })),
+  );
+  assert.deepEqual([short, total, from], [true, null, 11300]);
+  const zepto = at("zepto", "60");
+  const { split } = autoAdjust(
+    [line(zepto)],
+    [zepto, at("jiomart", "36")],
+    ["jiomart", "zepto"],
+    [],
+    now,
+    rules(
+      "jiomart",
+      bill({ itemsPaise: null, minimum: { state: "unclear", paise: 19900 } }),
+    ),
+  );
+  assert.equal(
+    split?.orders[0]?.minimumNote,
+    "JioMart mentions a minimum order of ₹199. It may refuse a smaller one.",
+  );
+});
+
 test("a total starts with only what is certain when one store's fees are unknown", () => {
   const { from, total } = cartSummary([
     line(at("blinkit", "45")),
