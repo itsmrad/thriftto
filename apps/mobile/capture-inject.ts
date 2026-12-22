@@ -18,13 +18,23 @@ import { readerFor } from "./store-parser";
 type CaptureWindow = Window & {
   ReactNativeWebView?: { postMessage: (message: string) => void };
   __thrifttoSettle?: unknown;
+  __thrifttoEnds?: unknown;
   __thrifttoQuery?: unknown;
 };
 
 const view = window as CaptureWindow;
 const settle = view.__thrifttoSettle;
-const wait = typeof settle === "number" && settle > 0 ? settle : 0;
+const full = typeof settle === "number" && settle > 0 ? settle : 0;
 const started = Date.now();
+const STABLE_MS = 1_200;
+const left =
+  typeof view.__thrifttoEnds === "number"
+    ? view.__thrifttoEnds - started
+    : Infinity;
+/** The whole wait would run past the app's limit. */
+const cut = full > left;
+// Cards first seen later than this couldn't hold steady before the limit anyway.
+const wait = full && (cut ? Math.max(1, left - STABLE_MS) : full);
 const href = location.href;
 const initialDocument = document;
 const nowUrls =
@@ -40,7 +50,6 @@ let submit =
     ? nowSearch(view.__thrifttoQuery)
     : undefined;
 
-const STABLE_MS = 1_200;
 let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
@@ -53,6 +62,11 @@ function current() {
 function post(message: string) {
   observer?.disconnect();
   view.ReactNativeWebView?.postMessage(message);
+}
+
+function later(ms: number) {
+  const rest = started + wait - Date.now();
+  setTimeout(run, cut ? Math.max(1, Math.min(ms, rest)) : ms);
 }
 
 function hold(cards: typeof steady & object) {
@@ -70,7 +84,7 @@ function hold(cards: typeof steady & object) {
       attributes: true,
     });
   }
-  setTimeout(poll, 250);
+  later(250);
 }
 
 function poll() {
@@ -103,8 +117,8 @@ function poll() {
       );
       return;
     }
-    if (elapsed < 1000 || (!results && !submit())) {
-      setTimeout(poll, 250);
+    if (elapsed < Math.min(1000, wait) || (!results && !submit())) {
+      later(250);
       return;
     }
     if (!current() || needsNowLocation()) return;
@@ -140,7 +154,11 @@ function poll() {
   const elapsed = Date.now() - started;
   const page =
     state ??
-    pageState(Math.max(rows.length, report?.cardsSeen ?? 0), elapsed >= wait);
+    pageState(
+      Math.max(rows.length, report?.cardsSeen ?? 0),
+      elapsed >= full,
+      elapsed >= wait,
+    );
   if (!current()) return;
   const blinkit =
     url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
@@ -156,7 +174,7 @@ function poll() {
     report &&
     !report.cardsSeen &&
     !rows.length &&
-    elapsed >= wait &&
+    elapsed >= full &&
     report.flags.every((flag) => flag.code === "notProduct") &&
     !/₹|no results|nothing found|out of stock/i.test(rendered())
   ) {
@@ -177,13 +195,18 @@ function poll() {
       !rows.some((row) => row.quickService === true));
   if (waitingForCards) steady = undefined;
   if (waitingForCards && pending && elapsed < wait) {
-    setTimeout(poll, 500);
+    later(500);
     return;
   }
+  const seen = report?.cardsSeen ?? rows.length;
+  // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
+  const unfinished = !!report && !seen && pending && elapsed < full;
   const reason = !report
     ? "parserError"
-    : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
-      "none");
+    : unfinished
+      ? "searchIncomplete"
+      : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
+        "none");
   const provider = blinkit ? "blinkit" : storeHost(url.hostname);
   const message = JSON.stringify({
     type: "thriftto-capture",
@@ -195,9 +218,17 @@ function poll() {
               candidate,
           )
         : [],
-    page,
+    page: unfinished ? "ok" : page,
     ...(wait
-      ? { diagnostic: { cards: report?.cardsSeen ?? rows.length, reason } }
+      ? {
+          diagnostic: {
+            cards: seen,
+            reason,
+            ...(page === "ok" &&
+              !seen &&
+              rendered().includes("₹") && { unread: true }),
+          },
+        }
       : {}),
   });
   if (!rows.length || !wait) return post(message);
@@ -207,5 +238,20 @@ function poll() {
   hold(steady);
 }
 
+function run() {
+  try {
+    poll();
+  } catch {
+    post(
+      JSON.stringify({
+        type: "thriftto-capture",
+        page: "ok",
+        candidates: [],
+        diagnostic: { cards: 0, reason: "parserError" },
+      }),
+    );
+  }
+}
+
 let enteredSearch = false;
-if (submit || capturePath(href)) poll();
+if (submit || capturePath(href)) run();
