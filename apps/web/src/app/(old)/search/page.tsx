@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { Suspense } from "react";
 import {
   comparablePacks,
   type Group,
@@ -9,12 +10,14 @@ import {
   snapshotExpiry,
   statuses,
   stores,
+  unavailable,
 } from "../../prices";
 import type { Provider } from "../../stores";
 import { money, unitPrice } from "../../units";
 import { Icon, Store } from "../icons";
 import { AddChoice, type Choice, Shortcut } from "../shopping";
-import { Snapshot } from "../snapshot";
+import { Retry, Snapshot } from "../snapshot";
+import { Checking } from "./loading";
 
 const categories = [
   { name: "Milk", query: "milk", image: "milk" },
@@ -353,6 +356,7 @@ async function Results({
       <section className="empty">
         <Icon name="search" size={28} />
         <h1>{result}</h1>
+        {result === unavailable && <Retry />}
       </section>
     );
   const search = `/search?${new URLSearchParams({ pin, q: query })}`;
@@ -452,10 +456,13 @@ export default async function Page({ searchParams }: PageProps<"/search">) {
   const sku = typeof params.sku === "string" ? params.sku : "";
   return (
     <main id="content" className="wrap">
+      {/* A new key for every request: the last search's prices never stay up. */}
       {params.pin === undefined && params.q === undefined ? (
         <Home />
       ) : (
-        <Results pin={pin} query={query} sku={sku} />
+        <Suspense key={Date.now()} fallback={<Checking />}>
+          <Results pin={pin} query={query} sku={sku} />
+        </Suspense>
       )}
     </main>
   );

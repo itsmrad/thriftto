@@ -86,6 +86,7 @@ export function storePositionScript(url: string, value: Coordinates) {
     ![
       "https://www.bigbasket.com/",
       "https://www.jiomart.com/",
+      "https://www.swiggy.com/instamart",
       minutesAddressMap,
     ].includes(url)
   )

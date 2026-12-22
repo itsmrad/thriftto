@@ -1,4 +1,5 @@
 import type { Provider } from "./capture";
+import { indianPin } from "./location";
 import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
 import { accountPages, observeSession } from "./session";
@@ -12,6 +13,7 @@ type Target = {
   token: string;
   check: boolean;
   hasPoint?: boolean;
+  shared?: string;
   accountOnly?: boolean;
 };
 declare const target: Target;
@@ -61,11 +63,176 @@ function words(value: string) {
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 }
+/** Stores still use the older names of these cities. */
+function sameCity(value: string) {
+  return value
+    .replace(/\bbangalore\b/g, "bengaluru")
+    .replace(/\bgurgaon\b/g, "gurugram")
+    .replace(/\bnew delhi\b/g, "delhi");
+}
 function label(el: HTMLElement) {
   // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
   return `${el.innerText ?? ""} ${el.getAttribute("aria-label") ?? ""}`
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// India Post, PA Induction Ready Reckoner, Annexure X, and All India Pincode Directory.
+// Multiple states can share a postal circle and even the same two digits.
+const statePrefixes: Record<string, number[]> = {
+  delhi: [11],
+  haryana: [12, 13],
+  punjab: [14, 15, 16],
+  chandigarh: [16],
+  "himachal pradesh": [17],
+  "jammu kashmir": [18, 19],
+  ladakh: [19],
+  "uttar pradesh": [20, 21, 22, 23, 24, 25, 26, 27, 28],
+  uttarakhand: [24, 26],
+  rajasthan: [30, 31, 32, 33, 34],
+  gujarat: [36, 37, 38, 39],
+  "dadra nagar haveli": [39],
+  "daman diu": [36, 39],
+  "dadra nagar haveli daman diu": [36, 39],
+  maharashtra: [40, 41, 42, 43, 44],
+  goa: [40],
+  "madhya pradesh": [45, 46, 47, 48],
+  chhattisgarh: [49],
+  telangana: [50],
+  "andhra pradesh": [51, 52, 53],
+  karnataka: [56, 57, 58, 59],
+  "tamil nadu": [60, 61, 62, 63, 64],
+  puducherry: [53, 60, 67],
+  kerala: [67, 68, 69],
+  lakshadweep: [68],
+  "west bengal": [70, 71, 72, 73, 74],
+  sikkim: [73],
+  "andaman nicobar islands": [74],
+  odisha: [75, 76, 77],
+  assam: [78],
+  meghalaya: [78, 79],
+  "arunachal pradesh": [79],
+  manipur: [79],
+  mizoram: [79],
+  nagaland: [79],
+  tripura: [79],
+  bihar: [80, 81, 82, 84, 85],
+  jharkhand: [81, 82, 83],
+};
+const region = /^(?:india|bharat|ncr|delhi ncr)$/;
+const alsoCity = /^(?:delhi|chandigarh|puducherry)$/;
+function stateName(part: string) {
+  const name = part
+    .replace(/^orissa$/, "odisha")
+    .replace(/^(jammu|andaman|dadra|daman) and /, "$1 ")
+    .replace(
+      /^dadra nagar haveli (?:and )?daman (?:and )?diu$/,
+      "dadra nagar haveli daman diu",
+    );
+  return Object.hasOwn(statePrefixes, name) ? name : "";
+}
+
+// shortcut: reject ambiguous city labels until the picker supplies a separate city field.
+function plausibleCity(part: string) {
+  return (
+    part.replaceAll(" ", "").length > 3 &&
+    !/^dadra (?:and )?nagar haveli|^d n h d d$/.test(part) &&
+    !/[^a-z ]|\b(?:block|sector|phase|stage|pocket|tower|road|street|near|home|north|south|east|west|india|bharath?|ncr|nct|dnhdd|rd|lane|market|floor|opposite|opp|behind|state|uttaranchal|uttrakhand|tamilnadu|chh?att?isgarh|telengana|maharastra|andaman)\b/.test(
+      part,
+    )
+  );
+}
+
+function chosenPlace() {
+  const [area = "", second = "", ...more] = target.locality
+    .split(",")
+    .map(words);
+  const city =
+    region.test(second) || (stateName(second) && !alsoCity.test(second))
+      ? ""
+      : second;
+  const states = (city ? more : [second, ...more]).filter(Boolean);
+  return { area, city, states };
+}
+
+/** Instamart's header as whole lines and comma parts. */
+function placeParts(el: HTMLElement) {
+  // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
+  return `${el.innerText ?? ""}\n${el.getAttribute("aria-label") ?? ""}`
+    .split(/[\n,⌄|•·]/)
+    .map(words)
+    .filter(Boolean);
+}
+/** The header shows the chosen PIN, or no PIN and the chosen area: usable, not yet proof. */
+function namesChosen(el: HTMLElement) {
+  const pins = label(el).match(/\b\d{6}\b/g);
+  return pins
+    ? pins.every((pin) => pin === target.pin)
+    : placeParts(el).map(sameCity).includes(sameCity(chosenPlace().area));
+}
+
+/** Aliases apply to a whole city only, never to words inside the area. */
+function cityName(value: string) {
+  return /^(?:bangalore|gurgaon|new delhi)$/.test(value)
+    ? sameCity(value)
+    : value;
+}
+/** After the area and city, only an optional state and country may remain. */
+function stateSuffix(parts: string[]) {
+  if (/^(?:india|bharat)$/.test(parts.at(-1) ?? "")) parts.pop();
+  if (!parts.length) return "";
+  if (parts.length !== 1) return undefined;
+  return stateName(parts[0] ?? "") || undefined;
+}
+
+function provesChosen(el: HTMLElement) {
+  const { area, city, states } = chosenPlace();
+  const header = placeParts(el);
+  while (/^(?:home|\d+ ?min(?:s|utes?)?)$/.test(header[0] ?? ""))
+    header.shift();
+
+  // A PIN can follow a name or stand alone, never split a name in two.
+  const validPin = indianPin.test(target.pin);
+  const pins = words(label(el))
+    .split(" ")
+    .filter((word) => /^\d{6}$/.test(word));
+  if (
+    pins.length &&
+    (!validPin ||
+      pins.length !== 1 ||
+      pins[0] !== target.pin ||
+      header[0] === target.pin)
+  )
+    return false;
+  const parts = pins.length
+    ? header
+        .map((part) =>
+          part.endsWith(` ${target.pin}`) ? part.slice(0, -7) : part,
+        )
+        .filter((part) => part !== target.pin)
+    : header;
+  if (!area || parts.shift() !== area || sameCity(area) === sameCity(city))
+    return false;
+  const hasCity = !!city && cityName(parts[0] ?? "") === cityName(city);
+  if (hasCity) parts.shift();
+
+  const typed = stateSuffix(states);
+  const shown = stateSuffix(parts);
+  if (typed === undefined || shown === undefined) return false;
+  if (typed && shown && typed !== shown) return false;
+  // Delhi, Chandigarh and Puducherry can be cities. Never ignore an extra city.
+  if (alsoCity.test(shown) && !typed && shown !== cityName(city)) return false;
+  const state = typed || shown;
+  if (
+    state &&
+    (!validPin ||
+      !statePrefixes[state]?.includes(Number(target.pin.slice(0, 2))))
+  )
+    return false;
+  return (
+    pins.length === 1 ||
+    (hasCity && plausibleCity(city) && (!alsoCity.test(typed) || !!shown))
+  );
 }
 
 function matches(el: HTMLElement, saved = false, deliveryChip = false) {
@@ -83,12 +250,10 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
         .map((node) => node.innerText),
     ].join(" "),
   );
+  if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
-  if (
-    deliveryChip &&
-    (target.provider === "zepto" || target.provider === "flipkart-minutes")
-  ) {
+  if (deliveryChip && ["zepto", "flipkart-minutes"].includes(target.provider)) {
     const locality = words(target.locality.split(",")[0] ?? "");
     if (target.provider === "flipkart-minutes") {
       const parts = /^(.{4,}) ([a-z0-9]+ block)$/.exec(locality);
@@ -110,6 +275,116 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
     !saved &&
     !!words(target.locality) &&
     ` ${text} `.includes(` ${words(target.locality)} `)
+  );
+}
+
+/** Instamart's address has no marker of its own; it sits on the account icon's line. */
+function instamartAddress(icon: Element | null | undefined) {
+  const line = icon?.getBoundingClientRect();
+  let inner = icon;
+  for (let i = 0; line && inner && i < 4; i++) {
+    const row: Element | null = inner.parentElement;
+    if (!row || row.matches("body,main")) break;
+    const beside = Array.from(row.children).filter((el): el is HTMLElement => {
+      const box = el.getBoundingClientRect();
+      return (
+        el !== inner &&
+        /\p{L}/u.test(label(el as HTMLElement)) &&
+        box.top < line.top + line.height &&
+        box.top + box.height > line.top
+      );
+    });
+    if (beside.length) {
+      // A cart, sign-in or app button there is not an address, and must not be pressed.
+      const address = beside.filter(
+        (el) =>
+          !el.matches("button,a,input,[role=button]") &&
+          !el.querySelector("button,a,input,[role=button]"),
+      );
+      return address.length === 1 &&
+        label(address[0] as HTMLElement).length < 200
+        ? address[0]
+        : undefined;
+    }
+    inner = row;
+  }
+}
+/** Read from the page itself, because the sheet covers the header. */
+function headerLines() {
+  const lines = (node: Node): string[] =>
+    node.nodeType === 3
+      ? (node.textContent ?? "").split("\n")
+      : Array.from(node.childNodes).flatMap(lines);
+  const address = instamartAddress(
+    document.querySelector('[data-testid="user-account-icon"]'),
+  );
+  return address ? lines(address) : [];
+}
+// shortcut: loading and error headers are known only by their words, as no markup for
+// them has been seen; add to the list what the live page turns out to say. An old area
+// with its delivery time in one text node also reads as a new line.
+const unsettled =
+  /\b(?:loading|fetching|detecting|locating|please wait|something went wrong|try again|retry|unserviceable|not serviceable|not here yet|coming soon)\b/i;
+/** One fingerprint per address line, so the text never leaves the page; none until the header settles. */
+function headerParts() {
+  const lines = headerLines();
+  if (unsettled.test(lines.join(" "))) return [];
+  const { city } = chosenPlace();
+  return lines
+    .filter((line) => {
+      const part = sameCity(words(line));
+      return (
+        part !== sameCity(city) &&
+        !region.test(part) &&
+        (!stateName(part) || alsoCity.test(part))
+      );
+    })
+    .map((line) =>
+      // A delivery time changes without the address changing.
+      line
+        .toLowerCase()
+        .replace(/\d+/g, " ")
+        .replace(/\bmin(?:s|utes?)?\b|\s+/g, ""),
+    )
+    .filter((line) => /\p{L}/u.test(line))
+    .slice(0, 12)
+    .map(fingerprint);
+}
+function shareButtons() {
+  const share = visible(
+    'button,[role=button],[data-testid="set-gps-button"]',
+  ).filter(
+    (el) =>
+      /^(?:share(?: your)?|use (?:my )?current) location$/i.test(label(el)) &&
+      !el.closest("a,form"),
+  );
+  return share.filter(
+    (el) => !share.some((child) => child !== el && el.contains(child)),
+  );
+}
+function fingerprint(text: string) {
+  let hash = 0;
+  for (const char of text) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) | 0;
+  return `${hash}`;
+}
+/** The header's fingerprints when "Share location" was first pressed; the app hands it back after a reload. */
+const page = window as Window & { __thrifttoShared?: string };
+function sharedHeader() {
+  return page.__thrifttoShared ?? target.shared;
+}
+/** The store took the shared point but calls the place something else: usable, not confirmed. */
+// "0" means no settled address at the press: nothing to compare, so only a name match finishes.
+function movedAfterShare() {
+  const from = sharedHeader();
+  const now = headerParts();
+  return (
+    from !== undefined &&
+    from !== "0" &&
+    now.length > 0 &&
+    !from.split(".").some((part) => now.includes(part)) &&
+    !/\b(?:location|deliver here|near you|sorry|oops|not there yet)\b/i.test(
+      headerLines().join(" "),
+    )
   );
 }
 
@@ -140,6 +415,12 @@ function deliveryChips(selector: string) {
       el.matches('[data-testid="user-address"]'),
     );
     if (addresses.length) return addresses;
+  }
+  if (target.provider === "instamart" && !chips.length) {
+    const address = instamartAddress(
+      visible('[data-testid="user-account-icon"]')[0],
+    );
+    return address ? [address] : [];
   }
   if (
     !["amazon-now", "flipkart-minutes", "bigbasket", "zepto"].includes(
@@ -234,8 +515,13 @@ function sync() {
   let before: string[] = [];
   let changed = "";
   let confirmed = false;
-  let detected = false;
+  // One press per sync: after a reload the sheet is not opened or answered again.
+  let detected =
+    target.provider === "instamart" &&
+    !target.check &&
+    sharedHeader() !== undefined;
   let allowed = false;
+  let headerWaits = 0;
   let stable: HTMLElement | undefined;
   let interrupted = false;
   document.addEventListener(
@@ -285,8 +571,35 @@ function sync() {
     checkAccount();
     return;
   }
+  function noteShare() {
+    if (sharedHeader() !== undefined) return;
+    page.__thrifttoShared = headerParts().join(".") || "0";
+    post(`shared:${page.__thrifttoShared}`);
+  }
+  if (target.provider === "instamart" && target.hasPoint)
+    document.addEventListener(
+      "click",
+      ({ target: el }) => {
+        const tapped = (el as Element).closest(
+          'button,[role=button],[data-testid="set-gps-button"]',
+        );
+        if (
+          shareButtons().some(
+            (share) => share.contains(tapped) || tapped?.contains(share),
+          )
+        )
+          noteShare();
+      },
+      true,
+    );
   function finish(state: string) {
-    if (target.hasPoint)
+    // A tap on Instamart's own "Share location" must still get the chosen point.
+    const tappable =
+      target.provider === "instamart" &&
+      !!target.hasPoint &&
+      state === "manual";
+    if (tappable && shareButtons().length) state = "tap-share";
+    if (target.hasPoint && !tappable)
       window.dispatchEvent?.(new Event("thriftto-location-finished"));
     if (__DEV__) trace(state);
     reportSession();
@@ -390,6 +703,24 @@ function sync() {
           allowed = detected = true;
           buttons[0].click();
         }
+        return setTimeout(step, 300);
+      }
+    }
+    if (
+      target.provider === "instamart" &&
+      target.hasPoint &&
+      !target.check &&
+      !detected
+    ) {
+      const leaf = shareButtons();
+      if (leaf.length === 1 && leaf[0]) {
+        // The header can render after the sheet: wait about 2 s to know the old address.
+        if (!headerParts().length && headerWaits++ < 6)
+          return setTimeout(step, 300);
+        noteShare();
+        detected = true;
+        if (__DEV__) trace("detect");
+        leaf[0].click();
         return setTimeout(step, 300);
       }
     }
@@ -672,13 +1003,28 @@ function sync() {
       ticks < 32
     )
       return setTimeout(step, 300);
-    if (target.check || (closed && ticks > 32))
-      return finish(closed && !pinShown ? "unknown" : "manual");
+    if (target.check || (closed && ticks > 32)) {
+      const usable =
+        target.provider === "instamart"
+          ? // Also with a picker still open, unless Share is there to tap.
+            (!!chip &&
+              namesChosen(chip) &&
+              (closed || !(target.hasPoint && shareButtons().length))) ||
+            (closed && !pinShown && movedAfterShare())
+          : closed && !pinShown;
+      return finish(usable ? "unknown" : "manual");
+    }
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
       opened = false;
       retried = true;
     }
-    if (!opened && closed && !selected && !typed) {
+    if (
+      !opened &&
+      closed &&
+      !selected &&
+      !typed &&
+      !(target.provider === "instamart" && detected)
+    ) {
       const controls =
         chip &&
         !chip.closest(

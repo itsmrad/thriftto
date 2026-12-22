@@ -110,6 +110,7 @@ export async function launch(
     );
   }
   const storage = {
+    getAllKeys: async () => [...saved.keys()],
     getItem: async (k) => saved.get(k) ?? null,
     setItem: async (k, v) => {
       saved.set(k, v);
@@ -146,6 +147,7 @@ export async function launch(
     "expo-secure-store": {
       getItemAsync: storage.getItem,
       setItemAsync: storage.setItem,
+      deleteItemAsync: storage.removeItem,
     },
     "expo-crypto": { randomUUID },
     "expo-glass-effect": {
@@ -277,6 +279,7 @@ export async function launch(
   }
   return {
     alerts,
+    storage,
     requests,
     search,
     labels,

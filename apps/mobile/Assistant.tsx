@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 import { type Provider, STORES } from "./capture";
 import { type CartItem, paise } from "./cart";
@@ -96,6 +96,8 @@ export function Assistant({
   const unsure = (provider: Provider) =>
     !none && unconfirmed.includes(provider);
   const current = latestLines(lines);
+  // compareList() lists the complete stores first.
+  const partial = stores.findIndex((store) => store.missing.length);
   const matched = current.filter((line) => line.chosen);
   const valid = selection(matched, cart, pin, now);
   const ready = matched.length > 0;
@@ -361,27 +363,37 @@ export function Assistant({
                 use the packs you choose and include estimated fees, before
                 unknown charges. The store confirms the final price.
               </Text>
-              {stores.map(({ provider, missing, total }) => (
-                <View key={provider} style={s.card}>
-                  <Text style={s.body}>
-                    {STORES[provider].name} · {lines.length - missing.length}/
-                    {lines.length} available
-                    {total !== null
-                      ? ` · ${price(total)}`
-                      : missing.length
-                        ? ""
-                        : " · fees not known"}
-                  </Text>
-                  {unsure(provider) && (
-                    <Text style={s.note}>{UNCONFIRMED}</Text>
+              {partial === 0 && current.every((line) => line.items) && (
+                <Text style={s.note}>No store has all your items yet.</Text>
+              )}
+              {stores.map(({ provider, missing, total }, index) => (
+                <Fragment key={provider}>
+                  {index === partial && (
+                    <Text style={s.title}>Stores missing items</Text>
                   )}
-                  {!!missing.length && (
-                    <Text style={s.note}>
-                      Missing or not checked at the same branch:{" "}
-                      {missing.join(", ")}
+                  <View style={s.card}>
+                    <Text style={s.body}>
+                      {STORES[provider].name} ·{" "}
+                      {missing.length
+                        ? `${lines.length - missing.length} of ${lines.length} ${lines.length === 1 ? "item" : "items"}`
+                        : `${lines.length}/${lines.length} available`}
+                      {total !== null
+                        ? ` · ${price(total)}`
+                        : missing.length
+                          ? ""
+                          : " · fees not known"}
                     </Text>
-                  )}
-                </View>
+                    {unsure(provider) && (
+                      <Text style={s.note}>{UNCONFIRMED}</Text>
+                    )}
+                    {!!missing.length && (
+                      <Text style={s.note}>
+                        Missing or not checked at the same branch:{" "}
+                        {missing.join(", ")}
+                      </Text>
+                    )}
+                  </View>
+                </Fragment>
               ))}
               {plan?.best && plan.best.totalPaise !== null && (
                 <View style={s.card}>

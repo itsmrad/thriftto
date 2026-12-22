@@ -237,6 +237,14 @@ test("today's search and list work at their addresses", async () => {
   }
 });
 
+test("a failed price search offers another try; a refused one doesn't", async () => {
+  const offers = async (path: string) =>
+    /<button[^>]*>Try again<\/button>/.test((await get(path)).html);
+  assert.equal(await offers("/search?pin=560001&q=milk"), true);
+  assert.equal(await offers("/search?pin=560001&q=milk&sku=a"), true);
+  assert.equal(await offers("/search?pin=000000&q=milk"), false);
+});
+
 test("the preview remembers a theme; the site ignores it", async () => {
   const picked = await get(`/help?theme=${defaultTheme}`, preview);
   assert.match(

@@ -11,7 +11,7 @@ import {
   snapshotExpiry,
   stores,
 } from "../src/app/prices.ts";
-import { unitPrice } from "../src/app/units.ts";
+import { priceAge, unitPrice } from "../src/app/units.ts";
 
 const now = Date.now();
 const observedAt = new Date(now - 12 * 60_000).toISOString();
@@ -297,4 +297,38 @@ test("search sends only PIN and query to the local prices route and fails closed
   ]) {
     assert.match(String(await prices(pin, query)), /unavailable/);
   }
+});
+
+test("a shopping list price says it is old 1 ms after its fifteenth minute", () => {
+  const at = Date.parse(observedAt);
+  assert.equal(priceAge(observedAt, at + 900_000), "Seen 15 min ago");
+  assert.equal(
+    priceAge(observedAt, at + 900_001),
+    "Price is old, seen 15 min ago",
+  );
+  assert.equal(priceAge(observedAt, at, false), "Price is old, seen just now");
+});
+
+test("a store with an old or sold-out offer is not missing the item, and gets no total", () => {
+  const old = new Date(now - 3 * 86_400_000).toISOString();
+  const offers: Group["offers"] = [
+    offer,
+    { ...offer, provider: "zepto", observedAt: old, fresh: false },
+    { ...offer, provider: "instamart", available: false },
+  ];
+  const line = { id: "a", query: "milk", quantity: 1, pin };
+  const rows = basket(pin, [{ ...line, group: { ...group, offers } }], now);
+  const row = (provider: string) => rows.find((r) => r.provider === provider);
+  assert.deepEqual(row("zepto")?.notes, [{ old }]);
+  assert.equal(row("zepto")?.total, null);
+  assert.deepEqual(row("instamart")?.notes, ["out"]);
+  assert.deepEqual(row("jiomart")?.notes, [undefined]);
+  // A price that ages while the page is open turns old too.
+  const blinkit = basket(
+    pin,
+    [{ ...line, group: { ...group, offers: [offer] } }],
+    now + 4 * 60_000,
+  ).find((r) => r.provider === "blinkit");
+  assert.equal(blinkit?.total, null);
+  assert.deepEqual(blinkit?.notes, [{ old: observedAt }]);
 });
