@@ -3,7 +3,12 @@ import { capturePath } from "./paths";
 
 export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
 
-export function pageState(found: number, settled = false): Page {
+/** `settled`: the whole wait passed. `ended`: this is the last look, even if the wait was cut short. */
+export function pageState(
+  found: number,
+  settled = false,
+  ended = settled,
+): Page {
   if (
     /^\/(?:login|signin|sign-in|ap\/signin|account\/login)\/?$/i.test(
       location.pathname,
@@ -48,6 +53,14 @@ export function pageState(found: number, settled = false): Page {
     /\blog in\b[\s\S]*\blog in\b/.test(text)
   )
     return "login";
+  // Instamart wants its address looked at again before it shows products.
+  if (
+    !found &&
+    ended &&
+    location.pathname === "/instamart/search" &&
+    /\bre-?check your (?:delivery )?address\b[^.]{0,30}\bdeliver/.test(text)
+  )
+    return "location";
   if (
     !found &&
     /(?:select|enter|detect|choose|set|add) (?:your )?(?:delivery )?(?:location|address|pincode)/.test(

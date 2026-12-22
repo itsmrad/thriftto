@@ -106,7 +106,12 @@ const REASONS = [
   "quickServiceUnknown",
   "packUnknown",
 ] as const;
-type ParserDiagnostic = { cards: number; reason: (typeof REASONS)[number] };
+type ParserDiagnostic = {
+  cards: number;
+  reason: (typeof REASONS)[number];
+  /** No card was read, though the page shows prices. */
+  unread?: true;
+};
 
 function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
   if (!value || typeof value !== "object") return;
@@ -119,9 +124,9 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
     Number.isInteger(cards) &&
     cards >= 0 &&
     cards <= 400 &&
-    Object.keys(record).length === 2
+    Object.keys(record).length === (record.unread === true ? 3 : 2)
   )
-    return { cards, reason };
+    return { cards, reason, ...(record.unread === true && { unread: true }) };
 }
 const PRICE = /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/;
 const PIN = /^[1-9][0-9]{5}$/;
