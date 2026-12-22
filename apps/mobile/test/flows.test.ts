@@ -3742,6 +3742,8 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     ],
     ["timed_out", false, "Quantity not confirmed."],
     ["not_confirmed", false, "Quantity not confirmed."],
+    ["quantity_limit", false, "Blinkit: quantity limit reached."],
+    ["not_deliverable", false, "Blinkit: not deliverable to this location."],
   ] as const) {
     let current = lines;
     let options!: Parameters<typeof cart.startCheckout>[0];

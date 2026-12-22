@@ -502,6 +502,31 @@ test("ten increments have time to settle and a stopped partial line stays blocke
   assert.equal(fakeCheckout(stopped).loads.length, 0);
 });
 
+test("a store's refusal keeps its reason, and one after the first unit ends the add at once and keeps that unit", () => {
+  const key = `zepto:${pvid}`;
+  const cart = setQuantity(addToCart([], review(pvid)), key, 2);
+  for (const reason of ["quantity_limit", "not_deliverable"]) {
+    const none = fakeCheckout(cart);
+    none.reply(key, { status: "failed", reason, added: 0 });
+    assert.deepEqual(none.outcomes()?.[0]?.result, {
+      status: "failed",
+      added: 0,
+      reason,
+    });
+    const one = fakeCheckout(cart);
+    one.reply(key, { status: "progress", added: 1, priceInr: "27" });
+    one.reply(key, { status: "failed", reason, added: 1 });
+    assert.deepEqual(one.outcomes()?.[0]?.result, {
+      status: "failed",
+      added: 1,
+      reason: "not_confirmed",
+    });
+  }
+  const unknown = fakeCheckout(cart);
+  unknown.reply(key, { status: "failed", reason: "Sorry, friend!", added: 0 });
+  assert.equal(unknown.outcomes(), undefined);
+});
+
 function productPage(clicks: { count: number }, price = "27") {
   const { document, window } = parseHTML(`<html><body>
     <script type="application/ld+json">${JSON.stringify({
@@ -1126,7 +1151,10 @@ test("an exact cart total never confirms an item that became unavailable", async
 test("a refusal shown after the tap beats a drawn stepper on every store", async () => {
   for (const [before, after, expected] of [
     ["", "Unable to add", "not_confirmed"],
-    ["", "Maximum quantity reached", "not_confirmed"],
+    ["", "Maximum quantity reached", "quantity_limit"],
+    ["", "Only 2 units allowed", "quantity_limit"],
+    ["", "We can’t deliver this item here", "not_deliverable"],
+    ["", "Please confirm your delivery address", "not_confirmed"],
     ["Try again", "Try again", "added"],
     ["", "Item added", "added"],
   ] as const) {

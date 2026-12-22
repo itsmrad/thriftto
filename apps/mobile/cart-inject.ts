@@ -813,7 +813,12 @@ async function tap(
     const fresh = lines.filter((el) => old.get(el) !== el.textContent);
     const reason = rejection(minutes ? lines : fresh, card);
     if (reason)
-      return { reason: minutes ? reason : ("not_confirmed" as const) };
+      return {
+        reason:
+          reason === "location" && !minutes
+            ? ("not_confirmed" as const)
+            : reason,
+      };
     // A message in words we don't know may still be a rejection, so the quantity must outlast the full wait.
     messaged ||= fresh.some((el) => !card.contains(el));
     const next = target(id, readback);
