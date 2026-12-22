@@ -448,18 +448,11 @@ export function StorePage({
     setNotice("");
     observe?.(page.provider, "recheck");
   }
-  const sentToSignIn = useRef(false);
-  // A store that sends the page to its sign-in form has ended any "Signed in".
+  // A store that sends the page to its sign-in form may only want the password again, so neither "Signed in" nor "Guest" is claimed.
   function noteSignIn(url: string) {
     // Not when the user opened the sign-in page themselves.
     const sent = url !== page.uri && signInRedirect(page.uri, url);
-    if (sent) {
-      observe?.(page.provider, "guest");
-      if (accountOnly) setNotice("Guest");
-    }
-    // Past the sign-in page: nothing says yet how that went.
-    else if (sentToSignIn.current) observe?.(page.provider, "recheck");
-    sentToSignIn.current = sent;
+    if (sent) observe?.(page.provider, "recheck");
     return sent;
   }
   const pressed = useRef<string>(undefined);
@@ -677,7 +670,6 @@ export function StorePage({
               if (url !== ownAddress.current) {
                 ownAddress.current = url;
                 dropSignIn();
-                noteSignIn(url);
               }
               if (mapPoint && url.split("?")[0] === minutesAddressMap)
                 storefront.current?.injectJavaScript(
@@ -892,7 +884,7 @@ export function StorePage({
               signInRedirect(page.uri, request.url)
             ) {
               opened.current = false;
-              observe?.(page.provider, "guest");
+              observe?.(page.provider, "recheck");
               setUri("https://www.amazon.in/");
               return false;
             }

@@ -1136,7 +1136,7 @@ for (const [name, account, signIn] of [
     "https://www.amazon.in/ax/claim?arb=1",
   ],
 ])
-  test(`${name} sending a signed-in user to its sign-in page ends "Signed in"`, async (t) => {
+  test(`${name} sending a signed-in user to its sign-in page leaves sign-in unknown`, async (t) => {
     const store = name === "Zepto" ? "zepto" : "amazon-now";
     const ui = await launch(t, false, [store]);
     await openStores(ui);
@@ -1146,35 +1146,41 @@ for (const [name, account, signIn] of [
     const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
     await ui.send(web(), `thriftto-location:${token}:session:signed-in`);
     const page = web();
-    const go = (url) =>
-      act(async () => {
-        page.onNavigationStateChange({ url });
-        page.onLoad({ nativeEvent: { url } });
-      });
-    await go(signIn);
-    assert.match(ui.text(), /Guest/);
+    await act(async () => {
+      page.onNavigationStateChange({ url: signIn });
+      page.onLoad({ nativeEvent: { url: signIn } });
+    });
+    assert.doesNotMatch(ui.text(), /Guest|Signed in/);
     await ui.press(`Close ${name}`);
-    ui.label(new RegExp(`^${name}, Connected. Guest`));
+    const row = ui.label(new RegExp(`^${name}, Connected`));
+    assert.equal(row.accessibilityValue.text, "Sign-in status unknown");
   });
 
-test("past a sign-in page nothing is claimed until the store is read again", async (t) => {
-  const ui = await launch(t, false, ["zepto"]);
+test("a signed-in user asked for the password again at checkout is not called a guest", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^View cart/);
+  await ui.press(/^Checkout on/);
+  await ui.press(/^Review on/);
+  const [job] = ui.webs();
+  await act(async () => job.onError({ nativeEvent: { url: job.source.uri } }));
+  await ui.press(/^Continue to/);
+  const [page] = ui.webs();
+  assert.equal(page.source.uri, "https://blinkit.com/");
+  await act(async () =>
+    page.onLoad({ nativeEvent: { url: "https://blinkit.com/login" } }),
+  );
+  assert.match(ui.text(), /You'll sign in on Blinkit to check out/);
+  await ui.press("Close Blinkit");
+  await ui.press("Close cart");
   await openStores(ui);
-  await ui.press("Check sign-in on Zepto");
-  const page = ui.webs()[0];
-  for (const url of [
-    "https://www.zepto.com/login",
-    "https://www.zepto.com/cart",
-  ])
-    await act(async () => {
-      page.onNavigationStateChange({ url });
-      page.onLoad({ nativeEvent: { url } });
-    });
-  await ui.press("Close Zepto");
-  assert.ok(!ui.labels().some((l) => /^Zepto, .*(Guest|Signed in)/.test(l)));
+  const row = ui.label(/^Blinkit, /);
+  assert.doesNotMatch(row.accessibilityLabel, /Guest|Signed in/);
+  assert.equal(row.accessibilityValue.text, "Sign-in status unknown");
 });
 
-test("a background sync sent to the sign-in page ends Signed in", async (t) => {
+test("a background sync sent to the sign-in page leaves sign-in unknown", async (t) => {
   const ui = await launch(t, false, ["zepto"]);
   await ui.search();
   await ui.capture("zepto", [milk("zepto", 0, 30)], "ok", "signed-in");
@@ -1187,5 +1193,5 @@ test("a background sync sent to the sign-in page ends Signed in", async (t) => {
       isTopFrame: true,
     });
   });
-  ui.label(/^Zepto, .*Guest/);
+  assert.ok(!ui.labels().some((l) => /^Zepto, .*(Guest|Signed in)/.test(l)));
 });
