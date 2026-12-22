@@ -234,18 +234,39 @@ for (const [name, opener] of [
     await ui.capture("blinkit", [milk("blinkit", 0, 28)]);
     assert.doesNotMatch(ui.text(), /Not compared/);
     ui.label(
-      name === "add"
-        ? /^Blinkit, ₹28, lowest price/
-        : /^Blinkit, ₹28.*, cheapest/,
+      name === "add" ? /^Blinkit, ₹28, lowest, / : /^Blinkit, ₹28.*, lowest/,
     );
     ui.label(name === "add" ? /^Zepto, ₹30, \+₹2/ : /^Zepto, ₹30/);
-    assert.equal(ui.text().match(/\bLowest\b/g)?.length, 1);
+    // The tile behind the sheet and one row in it.
+    assert.equal(ui.text().match(/\bLowest\b/g)?.length, 2);
+    assert.doesNotMatch(ui.text(), /Lowest of/);
     // What the user had open stays chosen.
     if (name === "product") {
       assert.equal(ui.label(/^Zepto, ₹30/).accessibilityState.checked, true);
       ui.label(/^2 items · ₹60 .* from Zepto/);
     }
   });
+test("a late store turns the lowest of two into the lowest of three", async (t) => {
+  const ui = await launch(t, false, [
+    "blinkit",
+    "zepto",
+    "instamart",
+    "jiomart",
+  ]);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 31)]);
+  assert.doesNotMatch(ui.text(), /Lowest/);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  assert.match(ui.text(), /Lowest of 2/);
+  await ui.press(/^Add Amul/);
+  assert.match(ui.text(), /Lowest of the 2 stores checked/);
+  ui.label(/^Zepto, ₹30, lowest of the 2 stores checked/);
+  await ui.capture("swiggy", [instamartMilk]);
+  assert.match(ui.text(), /Lowest of 3/);
+  assert.match(ui.text(), /Not compared: JioMart\./);
+  ui.label(/^Instamart, ₹29, lowest of the 3 stores checked/);
+  ui.label(/^Zepto, ₹30, \+₹1 more than Instamart/);
+});
 test("Minutes stays a known store after it opens again", async (t) => {
   const ui = await launch(t, false, ["blinkit", "flipkart-minutes"]);
   await ui.search();

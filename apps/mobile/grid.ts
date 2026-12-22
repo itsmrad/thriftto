@@ -23,14 +23,6 @@ export function current(item: ReviewItem, now: Date) {
   );
 }
 
-/** The one rule for calling a price lowest: every store in play has answered, for a confirmed area. */
-export function canSayLowest(
-  missing: readonly Provider[],
-  unconfirmed: readonly Provider[],
-) {
-  return !missing.length && !unconfirmed.length;
-}
-
 /** Lowest confirmed price; `unconfirmed` stores may serve another area. Pass none to read a price for display only. */
 export function lowest(
   pack: PackGroup,
@@ -57,6 +49,30 @@ export function lowest(
     unit: unitPrice(pack.pack, value),
     others: new Set(offers.map((offer) => offer.provider)).size - 1,
   };
+}
+
+/**
+ * The one rule for calling a pack's lowest price "Lowest": plainly if every store in play has answered for a confirmed
+ * area, with the number of stores compared if some are left out, and not at all if fewer than two could be compared.
+ */
+export function lowestClaim(
+  pack: PackGroup,
+  now: Date,
+  missing: readonly Provider[],
+  unconfirmed: readonly Provider[],
+) {
+  const low = lowest(pack, now, unconfirmed);
+  if (!low) return undefined;
+  if (!missing.length && !unconfirmed.length)
+    return { all: true, label: "Lowest", short: "Lowest" };
+  const count = low.others + 1;
+  return count < 2
+    ? undefined
+    : {
+        all: false,
+        label: `Lowest of the ${count} stores checked`,
+        short: `Lowest of ${count}`,
+      };
 }
 
 export function sortProducts(

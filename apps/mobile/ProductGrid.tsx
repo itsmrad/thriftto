@@ -12,9 +12,9 @@ import { FEE_CONFIG, feesFor } from "./basket";
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import {
-  canSayLowest,
   cartLines,
   lowest,
+  lowestClaim,
   SORTS,
   type Sort,
   type Suggestion,
@@ -276,6 +276,7 @@ export function ProductTile({
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
+  const claim = lowestClaim(pack, now, missing, unconfirmed);
   const shown = low?.item ?? first;
   const lines = productLines(cart, product);
   const last = lines.at(-1);
@@ -289,7 +290,7 @@ export function ProductTile({
     ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
     : "";
   const summary = low
-    ? `${price(low.pricePaise)}, ${canSayLowest(missing, unconfirmed) ? "lowest " : ""}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
+    ? `${price(low.pricePaise)}, ${claim ? `${claim.label.toLowerCase()} ` : ""}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
     : stale
       ? "price outdated"
       : "out of stock";
@@ -429,9 +430,19 @@ export function ProductTile({
           {store ?? ""}
         </Text>
       </View>
-      {unsure && !noneConfirmed(connected, unconfirmed) && (
+      {unsure && !noneConfirmed(connected, unconfirmed) ? (
         <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.meta}>
           {UNCONFIRMED}
+        </Text>
+      ) : (
+        // Always takes its line, so the grid stays put while stores answer.
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={GRID_TEXT_SCALE}
+          accessibilityLabel={claim?.label}
+          style={[s.meta, s.lowest, fixed(t.caption.lineHeight)]}
+        >
+          {claim?.short ?? ""}
         </Text>
       )}
     </View>
@@ -471,10 +482,10 @@ export function AddSheet({
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
-  const sayLowest = canSayLowest(missing, unconfirmed);
+  const claim = lowestClaim(pack, now, missing, unconfirmed);
   const recommended =
     !!best &&
-    sayLowest &&
+    claim?.all &&
     feesFor(FEE_CONFIG.stores[best.item.provider], best.pricePaise) !== null;
   const labelled = !noneConfirmed(connected, unconfirmed);
   const options = storeOptions(pack, connected, unconfirmed, cart, now);
@@ -557,7 +568,7 @@ export function AddSheet({
             {name}
           </Text>
           <Text style={s.metaBody}>{pack.pack}</Text>
-          {only && sayLowest ? (
+          {only && claim?.all ? (
             <Text style={s.heroPrice}>Only on {STORES[only].name}</Text>
           ) : low ? (
             <Text style={s.heroPrice}>From {price(low.pricePaise)}</Text>
@@ -646,16 +657,15 @@ export function AddSheet({
             deltaPaise === undefined
               ? ""
               : deltaPaise === 0
-                ? sayLowest
-                  ? "Lowest"
-                  : ""
+                ? ""
                 : `+${price(deltaPaise)}`;
+          const lead = deltaPaise === 0 ? claim : undefined;
           return (
             <Button
               key={provider}
               accessibilityRole="radio"
               accessibilityState={{ checked: on, disabled: !!reason }}
-              accessibilityLabel={`${store}, ${reason ?? `${amount}, ${unchecked ? `${UNCONFIRMED}, ` : sayLowest && !deltaPaise ? "lowest price, " : deltaPaise && best ? `${delta} more than ${STORES[best.item.provider].name}, ` : ""}in stock, ${age?.label}`}`}
+              accessibilityLabel={`${store}, ${reason ?? `${amount}, ${unchecked ? `${UNCONFIRMED}, ` : lead ? `${lead.label.toLowerCase()}, ` : deltaPaise && best ? `${delta} more than ${STORES[best.item.provider].name}, ` : ""}in stock, ${age?.label}`}`}
               disabled={!!reason}
               onPress={() => setChoice(provider)}
               style={[s.option, on && s.optionOn]}
@@ -675,12 +685,15 @@ export function AddSheet({
                 {item && unchecked && labelled && (
                   <Text style={s.meta}>{UNCONFIRMED}</Text>
                 )}
+                {lead && !lead.all && (
+                  <Text style={[s.meta, s.lowest]}>{lead.label}</Text>
+                )}
               </View>
               {!reason && (
                 <View style={s.end}>
                   <Text style={s.optionPrice}>{amount}</Text>
-                  <Text style={[s.meta, delta === "Lowest" && s.lowest]}>
-                    {delta}
+                  <Text style={[s.meta, lead && s.lowest]}>
+                    {lead?.all ? lead.label : delta}
                   </Text>
                 </View>
               )}

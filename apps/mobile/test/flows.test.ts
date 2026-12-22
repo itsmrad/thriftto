@@ -3679,9 +3679,11 @@ test("a store that stays unconfirmed keeps its place in the list", async () => {
   assert.deepEqual(unshown(), ["blinkit", "zepto"]);
   connect("blinkit", false);
   assert.deepEqual(unshown(), ["zepto"]);
+  connect("blinkit", true);
   // Switched off on purpose reads like never set up, not like a failed check.
   act(() => find("store-state").props.disconnect("blinkit"));
   assert.deepEqual(Object.keys(find("store-state").props.states), ["zepto"]);
+  assert.deepEqual(unshown(), ["zepto"]);
   // A new area keeps the store known; forgetting the location doesn't.
   const states = () => Object.entries(find("store-state").props.states);
   act(() => find("store-state").props.reset());
