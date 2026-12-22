@@ -342,7 +342,8 @@ test("location migrates to device-only storage before plaintext removal and can 
 async function launch(
   disk: Map<string, string>,
   keychain: Map<string, string>,
-  broken: "keys" | "delete" | undefined = undefined,
+  broken?: "keys" | "delete" | "delete and save",
+  save?: object,
 ) {
   const calls: string[] = [];
   const { renderer, find } = renderScreen(
@@ -367,9 +368,13 @@ async function launch(
           calls.push(`read ${key}`);
           return keychain.get(key) ?? null;
         },
+        setItemAsync: async (key: string, value: string) => {
+          if (broken === "delete and save") throw new Error("locked");
+          keychain.set(key, value);
+        },
         deleteItemAsync: async (key: string) => {
           calls.push(`delete ${key}`);
-          if (broken === "delete") throw new Error("locked");
+          if (broken?.startsWith("delete")) throw new Error("locked");
           keychain.delete(key);
         },
       },
@@ -378,6 +383,10 @@ async function launch(
   );
   await act(async () => {});
   const area = find("cart-state").props.savedArea;
+  if (save)
+    await act(async () => {
+      await find("cart-state").props.savePin(save);
+    });
   act(() => renderer.unmount());
   return { area, calls };
 }
@@ -452,6 +461,26 @@ test("a delete that fails hides the old address and is tried again", async () =>
   assert.equal(next.area, undefined);
   assert.equal(keychain.size, 0);
   assert.ok(disk.has("thriftto.installed"));
+});
+
+test("an address saved after a failed delete survives the next start", async () => {
+  const newArea = { pin: "400002", locality: "Test City", unit: "Flat 1" };
+  const disk = new Map<string, string>();
+  const keychain = oldKeychain();
+  await launch(disk, keychain, "delete", newArea);
+  const next = await launch(disk, keychain);
+  assert.deepEqual(next.area, newArea);
+  assert.ok(disk.has("thriftto.installed"));
+  assert.ok(!disk.has("thriftto.eraseEarlierInstall"));
+});
+
+test("a save that fails leaves the old address still to be deleted", async () => {
+  const disk = new Map<string, string>();
+  const keychain = oldKeychain();
+  await launch(disk, keychain, "delete and save", { pin: "400002" });
+  const next = await launch(disk, keychain);
+  assert.equal(next.area, undefined);
+  assert.equal(keychain.size, 0);
 });
 
 test("map opens on first run, accepts a corrected PIN, and saves the settled point before sync", async () => {

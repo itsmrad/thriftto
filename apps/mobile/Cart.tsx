@@ -104,6 +104,12 @@ async function forgetEarlierInstall() {
   await AsyncStorage.setItem(INSTALLED_KEY, "1").catch(() => {});
 }
 
+// A newly saved address has replaced the old one: a pending erase would take it.
+async function keepSavedArea() {
+  await AsyncStorage.setItem(INSTALLED_KEY, "1").catch(() => {});
+  await AsyncStorage.removeItem(ERASE_KEY).catch(() => {});
+}
+
 async function readArea() {
   await forgetEarlierInstall();
   const secure = await SecureStore.getItemAsync(PIN_KEY);
@@ -152,7 +158,11 @@ export function useCart() {
     if (area) setSavedArea(area);
     writes.current = writes.current.then(() =>
       (area
-        ? SecureStore.setItemAsync(PIN_KEY, JSON.stringify(area), protectedArea)
+        ? SecureStore.setItemAsync(
+            PIN_KEY,
+            JSON.stringify(area),
+            protectedArea,
+          ).then(keepSavedArea)
         : AsyncStorage.removeItem(PIN_KEY)
             .then(() => SecureStore.deleteItemAsync(PIN_KEY))
             .then(() => setSavedArea(undefined))
