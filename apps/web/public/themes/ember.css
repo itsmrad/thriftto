@@ -1,0 +1,71 @@
+/* Generated, don't edit. Run: node packages/core/scripts/themes.ts */
+:root {
+  color-scheme: light dark;
+  --bg: #FAF6EE;
+  --card: #FFFEFC;
+  --tile: #F4EEE2;
+  --press: #EAE3D5;
+  --line: #E4DDD0;
+  --ctl: #77818F;
+  --ink: #101F32;
+  --ink2: #49586B;
+  --brand: #AF3B01;
+  --onbrand: #FFFFFF;
+  --soft: #FDE6D5;
+  --warn: #68570B;
+  --warnbg: #F7ECBD;
+  --bad: #880130;
+  --badbg: #FEE3E8;
+  --tint1: #F9C697;
+  --tint2: #E9E3D8;
+  --tint3: #CDDAE6;
+  --tint4: #EEDDC8;
+  --scrim: rgba(25,22,14,.44);
+  --shade: rgba(21,42,67,.07);
+  --shade2: rgba(21,42,67,.10);
+  --land: #F4EFE4;
+  --block: #ECE6D9;
+  --road: #FFFEFC;
+  --main: #FFFFFF;
+  --case: #DAD2C2;
+  --park: #D0E2C3;
+  --water: #BCD8E5;
+  --maptext: #4B5B6F;
+  --lift: 0px 1px 2px rgba(21,42,67,.07), 0px 6px 20px rgba(21,42,67,.10);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0F1115;
+    --card: #191B1F;
+    --tile: #222529;
+    --press: #2E3136;
+    --line: #2C2E33;
+    --ctl: #797C82;
+    --ink: #EEF0F3;
+    --ink2: #A9ACB2;
+    --brand: #F98E52;
+    --onbrand: #280D04;
+    --soft: #4C2816;
+    --warn: #E9D66F;
+    --warnbg: #373014;
+    --bad: #F38EA6;
+    --badbg: #472028;
+    --tint1: #603419;
+    --tint2: #373028;
+    --tint3: #2A3744;
+    --tint4: #3E3126;
+    --scrim: rgba(0,0,0,.62);
+    --shade: rgba(0,0,0,.38);
+    --shade2: rgba(0,0,0,.42);
+    --land: #1C1E22;
+    --block: #212428;
+    --road: #37393E;
+    --main: #4A4D53;
+    --case: #131518;
+    --park: #263627;
+    --water: #1B3743;
+    --maptext: #9FA2A7;
+    --lift: 0px 1px 2px rgba(0,0,0,.38), 0px 6px 20px rgba(0,0,0,.42);
+  }
+}

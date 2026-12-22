@@ -35,8 +35,9 @@ export const PUBLIC_DIR = "apps/web/public/themes";
 
 const HEADER =
   "Generated, don't edit. Run: node packages/core/scripts/themes.ts";
-const COLOUR =
-  "(#[0-9a-fA-F]{6}|rgba\\(\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*,\\s*(?:0|1|0?\\.\\d+)\\s*\\))";
+// Channels 0 to 255, alpha 0 to 1.
+const CHANNEL = "(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)";
+const COLOUR = `(#[0-9a-fA-F]{6}|rgba\\(\\s*${CHANNEL}\\s*,\\s*${CHANNEL}\\s*,\\s*${CHANNEL}\\s*,\\s*(?:0|1|0?\\.\\d+)\\s*\\))`;
 const DECLARATION = new RegExp(
   `^--([a-z0-9]+)\\s*:\\s*light-dark\\(\\s*${COLOUR}\\s*,\\s*${COLOUR}\\s*\\)$`,
 );
