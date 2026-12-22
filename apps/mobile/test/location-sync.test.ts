@@ -7,6 +7,7 @@ import { PROVIDERS, type Provider } from "../capture.ts";
 import { restoreArea } from "../location.ts";
 import { redact } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
+import { accountPages } from "../session.ts";
 
 const headers: Record<Provider, string> = {
   blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
@@ -27,6 +28,18 @@ function run(provider: Provider, mode = "match") {
   const chip = document.querySelector("div");
   assert.ok(chip);
   const actions: string[] = [];
+  if (mode === "signed-in") {
+    chip.textContent = area.pin;
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<header><div>REDACTED</div><ul hidden><a href="/account/?ref=test">My Profile</a></ul></header>',
+    );
+    const profile = document.querySelector("header div");
+    assert.ok(profile);
+    Object.assign(profile, {
+      checkVisibility: () => true,
+    });
+  }
   if (mode === "jiomart-prompt") {
     document.body.insertAdjacentHTML(
       "beforeend",
@@ -43,6 +56,28 @@ function run(provider: Provider, mode = "match") {
     });
   }
   if (mode === "locality") chip.textContent = `Deliver to ${area.locality}`;
+  if (mode.startsWith("minutes-chip")) {
+    const title = mode.endsWith("mismatch")
+      ? "Other Area"
+      : mode.endsWith("block")
+        ? `B Block Road, ${area.locality}`
+        : area.locality;
+    const link = mode.endsWith("product") ? 'href="/product"' : "";
+    const eta = mode.endsWith("clickable") ? "" : "In 8 mins";
+    const parent = chip.parentElement;
+    chip.outerHTML = `<a ${link}><svg></svg><span>${eta}</span><div>Home · ${title}</div></a>`;
+    const anchor = parent?.querySelector("a");
+    if (!eta && anchor) anchor.onclick = () => {};
+  }
+  if (mode.startsWith("zepto-header")) {
+    const address = mode === "zepto-header-conflict" ? "560001" : area.locality;
+    chip.innerHTML = `<h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address">Home · ${address}</h3></button>`;
+    if (mode === "zepto-header-missing") chip.querySelector("h3")?.remove();
+  }
+  if (mode === "confirm-location") {
+    chip.removeAttribute("class");
+    chip.setAttribute("role", "button");
+  }
   const listing = (ids: string[]) =>
     ids.map((id) => `<a href="/sample/p/itm?pid=${id}">Sample</a>`).join("");
   if (mode.startsWith("listing"))
@@ -130,10 +165,15 @@ function run(provider: Provider, mode = "match") {
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
         </div>`
         : `<div role="option">${area.locality}, ${area.pin}</div>`;
-  const url =
-    mode === "guest-pin"
+  const accountOnly = mode.startsWith("account-");
+  const url = accountOnly
+    ? accountPages[provider]
+    : mode.startsWith("guest-pin")
       ? "https://www.amazon.in/"
       : setupPage(provider, "address").uri;
+  assert.ok(url);
+  if (mode === "account-login")
+    chip.innerHTML = '<input type="tel"><span>Log out</span>';
   const location = {
     href: url,
     pathname: mode.startsWith("preview") ? "/hyperlocal-preview-page" : "/",
@@ -169,11 +209,10 @@ function run(provider: Provider, mode = "match") {
     );
     const section = document.querySelector("section");
     assert.ok(section);
-    if (mode === "guest-pin") {
+    if (mode.startsWith("guest-pin")) {
       section.innerHTML =
         '<div id="GLUXMobilePostalCodeLink"><a>Enter PIN</a></div><button>Sign in</button>';
-      section.querySelector("a")?.addEventListener("click", () => {
-        actions.push("postal");
+      const showInput = () => {
         section.innerHTML =
           '<input id="GLUXZipUpdateInput"><div class="GLUX_Full_Width_Mobile_Zip"><input type="submit"></div>';
         section
@@ -183,7 +222,23 @@ function run(provider: Provider, mode = "match") {
             chip.textContent = area.pin;
             section.remove();
           });
-      });
+      };
+      if (mode === "guest-pin-open") {
+        showInput();
+        section.insertAdjacentHTML(
+          "beforeend",
+          '<a id="GLUXMobilePostalCodeLink">PIN</a>',
+        );
+        section
+          .querySelector("a")
+          ?.addEventListener("click", () =>
+            assert.fail("already editing the PIN"),
+          );
+      } else
+        section.querySelector("a")?.addEventListener("click", () => {
+          actions.push("postal");
+          showInput();
+        });
     }
     if (mode === "basket-picker") section.className = "chakra-modal__content";
     if (mode === "apply") {
@@ -209,6 +264,17 @@ function run(provider: Provider, mode = "match") {
       )
       ?.addEventListener("click", () => {
         actions.push("pick");
+        if (mode === "confirm-location") {
+          section.innerHTML =
+            '<button type="button">Use this location</button>';
+          section.querySelector("button")?.addEventListener("click", () => {
+            actions.push("confirm");
+            chip.setAttribute("data-testid", "user-address");
+            chip.textContent = area.pin;
+            section.remove();
+          });
+          return;
+        }
         if (mode === "point-map") {
           section.innerHTML = `<div class="gm-style"></div><button type="button">Current location</button><p>${area.pin}</p><button type="button">Confirm Location</button>`;
           section
@@ -273,10 +339,17 @@ function run(provider: Provider, mode = "match") {
       ...((mode === "jiomart" || mode === "locality") && {
         locality: "Sample Area, Sample City",
       }),
+      ...(mode.endsWith("block") && {
+        locality: `${area.locality} ${mode.includes("other") ? "A" : "B"} Block`,
+      }),
       provider,
       url,
       token: "test",
-      check: mode === "unknown",
+      accountOnly,
+      check:
+        mode === "unknown" ||
+        mode.startsWith("zepto-header-") ||
+        mode.startsWith("minutes-chip"),
     },
     Event: dom.Event,
     ...(mode === "hydrate" && {
@@ -294,10 +367,23 @@ function run(provider: Provider, mode = "match") {
       },
     }),
     HTMLInputElement: dom.HTMLInputElement,
-    setTimeout: (fn: () => void) => fn(),
+    setTimeout: (fn: () => void) => {
+      if (mode === "account-delayed")
+        chip.innerHTML = "<div><svg></svg>Log out</div>";
+      if (mode === "interrupted")
+        document.dispatchEvent(new dom.Event("pointerdown"));
+      fn();
+    },
   });
   return actions;
 }
+
+test("Minutes sync posts session state before completion without profile text", () => {
+  assert.deepEqual(run("flipkart-minutes", "signed-in"), [
+    "thriftto-location:test:session:signed-in",
+    "thriftto-location:test:synced",
+  ]);
+});
 
 test("Minutes hours take precedence over a location picker", () => {
   assert.deepEqual(run("flipkart-minutes", "closed"), [
@@ -333,6 +419,13 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
   assert.deepEqual(run("amazon-now", "guest-pin"), [
     "open",
     "postal",
+    area.pin,
+    "apply",
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("amazon-now", "guest-pin-open"), [
+    "open",
+    area.pin,
     area.pin,
     "apply",
     "thriftto-location:test:synced",
@@ -426,6 +519,63 @@ test("BigBasket continues on web; JioMart recognizes its mobile result buttons",
     "pick",
     "thriftto-location:test:synced",
   ]);
+});
+
+test("Minutes recognizes a matching ETA address control, not a product link or another area", () => {
+  assert.deepEqual(run("flipkart-minutes", "minutes-chip"), [
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("flipkart-minutes", "minutes-chip-block"), [
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("flipkart-minutes", "minutes-chip-clickable"), [
+    "thriftto-location:test:synced",
+  ]);
+  for (const mode of [
+    "minutes-chip-product",
+    "minutes-chip-mismatch",
+    "minutes-chip-other-block",
+  ])
+    assert.deepEqual(run("flipkart-minutes", mode), [
+      "thriftto-location:test:unknown",
+    ]);
+});
+
+test("Zepto checks the user address rather than the adjacent delivery time", () => {
+  assert.deepEqual(run("zepto", "zepto-header"), [
+    "thriftto-location:test:synced",
+  ]);
+  assert.deepEqual(run("zepto", "zepto-header-conflict"), [
+    "thriftto-location:test:manual",
+  ]);
+  assert.deepEqual(run("zepto", "zepto-header-missing"), [
+    "thriftto-location:test:unknown",
+  ]);
+});
+
+test("Zepto falls back to a location control and verifies the chip after confirmation", () => {
+  assert.deepEqual(run("zepto", "confirm-location"), [
+    "open",
+    area.locality,
+    "pick",
+    "confirm",
+    "thriftto-location:test:synced",
+  ]);
+});
+
+test("a user interaction stops the picker before it selects a location", () => {
+  assert.deepEqual(run("zepto", "interrupted"), [
+    "open",
+    "thriftto-location:test:manual",
+  ]);
+});
+
+test("account checks wait for visible session evidence but ignore phone login pages", () => {
+  assert.deepEqual(run("jiomart", "account-delayed"), [
+    "thriftto-location:test:session:signed-in",
+  ]);
+  assert.deepEqual(run("jiomart", "account-login"), []);
+  assert.deepEqual(run("jiomart", "account-unknown"), []);
 });
 
 test("Zepto and Minutes accept a locality chip without a PIN and never infer sync from reordered cards", () => {

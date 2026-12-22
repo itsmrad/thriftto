@@ -1,0 +1,23 @@
+appId: host.exp.Exponent
+---
+- tapOn:
+    text: "Open"
+    optional: true
+- extendedWaitUntil:
+    visible: "Continue|Search for an area or city"
+    timeout: 90000
+- runFlow:
+    when:
+      visible: "Continue"
+    commands:
+      - tapOn:
+          point: "50%,20%"
+- tapOn: "Search for an area or city"
+- setClipboard: "Example"
+- pasteText
+- tapOn: "Example Park · 500001"
+- extendedWaitUntil:
+    visible: "Deliver to: Example Park 500001"
+    timeout: 15000
+- tapOn: "Confirm location"
+- runFlow: shopping.yaml

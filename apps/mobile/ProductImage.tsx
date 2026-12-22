@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Image, StyleSheet, View } from "react-native";
 import { mediaUrl, type Provider } from "./capture";
+import { mock } from "./mock-origin";
 import { radius, space } from "./tokens";
 import { palette as c, Icon } from "./ui";
 
@@ -31,7 +32,7 @@ export function ProductImage({
       {uri && (
         <Image
           key={uri}
-          source={{ uri }}
+          source={{ uri: mock ? `${mock}/photo` : uri }}
           style={[
             large ? styles.inset : StyleSheet.absoluteFill,
             !ready && styles.loading,

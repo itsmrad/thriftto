@@ -119,7 +119,9 @@ export function MapPicker({
     };
   }, [query, submitted, searching]);
 
-  function move(target: Coordinates) {
+  const selection = useRef<Place | undefined>(undefined);
+  function move(target: Coordinates, place?: Place) {
+    selection.current = place;
     Keyboard.dismiss();
     setQuery("");
     setChoices([]);
@@ -152,7 +154,13 @@ export function MapPicker({
     }
     const controller = new AbortController();
     const timer = setTimeout(async () => {
-      const [found] = await geocode(point, controller.signal, fetch);
+      const [found] = await geocode(
+        point,
+        controller.signal,
+        fetch,
+        false,
+        selection.current,
+      );
       if (controller.signal.aborted) return;
       setBusy(false);
       setLocality(found?.locality ?? "");
@@ -320,7 +328,7 @@ export function MapPicker({
                       key={text}
                       accessibilityLabel={text}
                       style={s.choice}
-                      onPress={() => move(place.point)}
+                      onPress={() => move(place.point, place)}
                     >
                       <Icon name="pin" size={18} />
                       <Text style={s.place}>{text}</Text>

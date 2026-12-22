@@ -1,0 +1,129 @@
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { PROVIDERS, STORES } from "../apps/mobile/capture.ts";
+import { fixtures, zeptoId } from "../apps/mobile/test/listing-fixtures.ts";
+
+const chips = {
+  blinkit: 'class="LocationBar__Container"',
+  zepto: 'data-testid="user-address"',
+  instamart: 'data-testid="address-bar"',
+  bigbasket: 'data-testid="addressDropdown"',
+  jiomart: 'class="DeliverySection__addressCntAndDropdown"',
+  "amazon-now": 'data-testid="delivery-address"',
+  "flipkart-minutes": 'data-testid="delivery-pincode"',
+};
+const listings = {
+  "amazon-now": "amazon-now-results",
+  "flipkart-minutes": "flipkart-minutes-search",
+  instamart: "live-instamart-search",
+  jiomart: "live-jiomart-search",
+};
+function fixture(name) {
+  return readFileSync(
+    new URL(`../packages/capture/test/fixtures/${name}.html`, import.meta.url),
+    "utf8",
+  ).match(/<body>([\s\S]+)<\/body>/i)[1];
+}
+function listing(store, q) {
+  if (store in listings) return fixture(listings[store]);
+  if (store === "bigbasket")
+    return `<ul><li><a href="/pd/12345/amul-gold/"><img src="https://www.bbassets.com/gold.jpg"></a>
+  <h3><a href="/pd/12345/amul-gold/"><div><div>Amul</div><div>10 mins</div></div><div>Amul Gold Milk</div></a><div><p>1 L</p></div></h3>
+  <div><span>₹83</span><s>₹86</s></div><div role="group"><button>Add</button></div></li></ul>`;
+  const blink = store === "blinkit";
+  const data = structuredClone(fixtures[store]);
+  if (blink) data.response.snippets[0].data.normal_price.text = "₹31";
+  const fresh = q === "fresh milk";
+  const name = fresh ? "Sample Fresh Milk" : "Sample Milk";
+  const id = fresh ? "124" : "123";
+  const variant = fresh ? zeptoId.replace(/.$/, "1") : zeptoId;
+  if (blink) {
+    data.response.snippets[0].data.name.text = name;
+    data.response.snippets[0].data.product_id = id;
+  } else {
+    const item = data.layout[0].data.resolver.data.items[0].productResponse;
+    item.product.name = name;
+    item.productVariant.id = variant;
+  }
+  const href = blink
+    ? `https://blinkit.com/prn/item/prid/${id}`
+    : `https://www.zepto.com/pn/item/pvid/${variant}`;
+  return `<script type="application/json">${JSON.stringify(data)}</script>
+    <a data-testid="product-card" href="${href}"><div><span>${name}</span> <span>500 ml</span> <span>₹${blink ? 31 : 32}</span><button>ADD</button></div></a>`;
+}
+function product(url, store) {
+  const fresh = url.pathname.endsWith("/124");
+  const id = store === "zepto" ? zeptoId : fresh ? "124" : "123";
+  const price = store === "blinkit" ? "31" : "32";
+  const data = {
+    "@type": "Product",
+    name: fresh ? "Sample Fresh Milk" : "Sample Milk",
+    size: "500 ml",
+    url: url.href,
+    offers: {
+      "@type": "Offer",
+      priceCurrency: "INR",
+      price,
+      availability: "https://schema.org/InStock",
+    },
+  };
+  return `<script type="application/ld+json">${JSON.stringify(data).replaceAll("<", "\\u003c")}</script><section data-product-id="${id}"><span>${data.name}</span> <span>500 ml</span> <span>₹${price}</span><div><button>ADD</button></div></section>`;
+}
+export function page(url, store) {
+  const q = url.searchParams.get("q") ?? url.searchParams.get("query");
+  if (url.pathname === "/login" || (q === "login" && store === "blinkit"))
+    return '<input type="password">';
+  if (url.pathname === "/refusal" || (q === "refusal" && store === "instamart"))
+    return "<h1>Access denied</h1>";
+  const chip = `<button ${chips[store]} onclick="document.querySelector('dialog').showModal()">Example Park 500001</button>
+  <dialog><input placeholder="Search locality"><button data-testid="location-suggestion" onclick="this.parentNode.close()">Example Park 500001</button></dialog>`;
+  const body = /\/(cart|viewcart|basket)\/?$/.test(url.pathname)
+    ? "<h1>Mock cart</h1>"
+    : /\/(prn|pn|product|pd|dp|p)\//.test(url.pathname)
+      ? product(url, store)
+      : listing(store, q);
+  const search =
+    store === "amazon-now"
+      ? '<form><input data-testid="search-input"><button type="button" aria-label="Search">Search</button></form>'
+      : "";
+  return `${search}${chip}${body}<script>
+  document.addEventListener("click", event=>{
+    const el=event.target;
+    if(!el.matches('button')||!/^add$/i.test(el.textContent.trim())&&!el.matches('[aria-label^="Add"]'))return;
+    event.preventDefault();
+    el.outerHTML='<div><button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button></div>';
+  });
+  </script>`;
+}
+export function mockServer() {
+  const photo = readFileSync(
+    new URL("../apps/mobile/assets/products/milk.png", import.meta.url),
+  );
+  return createServer(({ url }, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (url === "/photo")
+      return res.writeHead(200, { "Content-Type": "image/png" }).end(photo);
+    if (url.startsWith("/tile/"))
+      return res
+        .writeHead(200, { "Content-Type": "image/svg+xml" })
+        .end(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#dbe7d5"/><path stroke="white" stroke-width="10" d="M0 80H256 M120 0V256"/><text x="125" y="65">Example Park</text></svg>',
+        );
+    let target;
+    try {
+      if (url.startsWith("/store/"))
+        target = URL.parse(decodeURIComponent(url.slice(7)));
+    } catch {}
+    const store = PROVIDERS.find((id) => STORES[id].host === target?.host);
+    if (!store || target.protocol !== "https:") return res.writeHead(404).end();
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy":
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'",
+    });
+    res.end(
+      `<!doctype html><meta name="viewport" content="width=device-width"><body>${page(target, store)}</body>`,
+    );
+  });
+}
+if (import.meta.main) mockServer().listen(9089, "127.0.0.1");
