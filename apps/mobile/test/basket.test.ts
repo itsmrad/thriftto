@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./known-fees.ts";
 import test from "node:test";
 import { splitRequest } from "../assist.ts";
 import {
@@ -59,6 +60,7 @@ test("a higher observed item price can reduce the total at exactly free delivery
     cart: [line(milk, 2), line(bread), line(flour)],
     offers: [milk, offer("zepto", 15), bread, flour],
     connected,
+    unconfirmed: [],
     now,
   });
   assert.equal(result.current?.totalPaise, 48200);
@@ -79,6 +81,7 @@ test("two moves share a single fee saving, never a per-line promise", () => {
     cart: [a, b, c, d].map((o) => line(o)),
     offers: [a, b, c, d, offer("zepto", 30), offer("zepto", 30, "Bread")],
     connected,
+    unconfirmed: [],
     now,
   });
   assert.equal(result.savingsPaise, 2000);
@@ -90,7 +93,7 @@ test("two moves share a single fee saving, never a per-line promise", () => {
 test("only fresh, connected, in-stock, exact product and pack offers qualify", () => {
   const milk = offer("blinkit", 250);
   const other = offer("zepto", 210);
-  const input = { cart: [line(milk)], connected, now };
+  const input = { cart: [line(milk)], connected, unconfirmed: [], now };
   for (const invalid of [
     { available: false },
     { pack: "1 l" },
@@ -134,7 +137,7 @@ test("only fresh, connected, in-stock, exact product and pack offers qualify", (
 
 test("stale baseline or newer sold-out observation cannot generate savings", () => {
   const milk = offer("blinkit", 300);
-  const input = { cart: [line(milk)], connected, now };
+  const input = { cart: [line(milk)], connected, unconfirmed: [], now };
   const stale = { ...milk, observedAt: "2026-12-15T08:00:00Z" };
   const result = optimizeBasket({
     ...input,
@@ -156,7 +159,13 @@ test("unknown fees are not free and do not produce invented savings", () => {
     ...FEE_CONFIG.stores,
     blinkit: { ...FEE_CONFIG.stores.blinkit, handlingPaise: null },
   };
-  const input = { cart: [line(milk)], connected, now, fees };
+  const input = {
+    cart: [line(milk)],
+    connected,
+    unconfirmed: [],
+    now,
+    fees,
+  };
   const result = optimizeBasket({
     ...input,
     offers: [milk, offer("zepto", 240)],
@@ -176,6 +185,7 @@ test("ties keep current store; single-store nudges require a strict net benefit"
     optimizeBasket({
       cart: [line(milk)],
       connected,
+      unconfirmed: [],
       now,
       offers: [offer("jiomart", 199), milk],
     }).best?.orders[0]?.provider,
@@ -187,6 +197,7 @@ test("ties keep current store; single-store nudges require a strict net benefit"
       optimizeBasket({
         cart: [line(o)],
         connected: ["zepto"],
+        unconfirmed: [],
         now,
         offers: [o],
       }).nudges,
@@ -199,7 +210,13 @@ test("ties keep current store; single-store nudges require a strict net benefit"
 
 test("default three orders; no partial plan if impossible", () => {
   const offers = connected.slice(0, 4).map((p) => offer(p, 300, p));
-  const input = { cart: offers.map((o) => line(o)), connected, now, offers };
+  const input = {
+    cart: offers.map((o) => line(o)),
+    connected,
+    unconfirmed: [],
+    now,
+    offers,
+  };
   assert.equal(optimizeBasket(input).best, null);
   assert.equal(
     optimizeBasket({ ...input, maxOrders: 4 }).best?.orders.length,
@@ -251,6 +268,7 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
       cart,
       offers: rows.flat(),
       connected: stores,
+      unconfirmed: [],
       now,
       maxOrders,
     });
@@ -266,11 +284,23 @@ test("30 lines across seven stores choose three cheapest stores deterministicall
   const offers = cart.flatMap((item, i) =>
     connected.map((p, j) => offer(p, j === 1 + (i % 3) ? 50 : 60, item.label)),
   );
-  const result = optimizeBasket({ cart, offers, connected, now });
+  const result = optimizeBasket({
+    cart,
+    offers,
+    connected,
+    unconfirmed: [],
+    now,
+  });
   assert.equal(result.best?.totalPaise, 152216);
   assert.equal(result.exact, true);
   assert.deepEqual(
-    optimizeBasket({ cart, offers: offers.reverse(), connected, now }),
+    optimizeBasket({
+      cart,
+      offers: offers.reverse(),
+      connected,
+      unconfirmed: [],
+      now,
+    }),
     result,
   );
 });
@@ -341,7 +371,7 @@ const autoCart = () =>
   );
 
 test("Ask thriftto serializes actual split assignments, delivery and cheapest complete baseline only", () => {
-  const plan = autoAdjust(autoCart(), split, connected, now);
+  const plan = autoAdjust(autoCart(), split, connected, [], now);
   const payload = splitRequest(plan);
   assert.ok(payload);
   assert.deepEqual(payload.single, plan.single);
@@ -365,7 +395,7 @@ test("Ask thriftto serializes actual split assignments, delivery and cheapest co
 });
 
 test("a ₹500 cart split across Zepto, Blinkit and Flipkart Minutes beats the cheapest single store", () => {
-  const plan = autoAdjust(autoCart(), split, connected, now);
+  const plan = autoAdjust(autoCart(), split, connected, [], now);
   assert.deepEqual(plan.single, {
     provider: "flipkart-minutes",
     totalPaise: 56900,
@@ -387,7 +417,13 @@ test("pinned lines stay put while auto lines move around them", () => {
   const cart = autoCart().map((item) =>
     item.label === "Oil" ? { ...item, pinned: true as const } : item,
   );
-  const result = optimizeBasket({ cart, offers: split, connected, now });
+  const result = optimizeBasket({
+    cart,
+    offers: split,
+    connected,
+    unconfirmed: [],
+    now,
+  });
   const where = Object.fromEntries(
     result.best?.assignments.map(({ item, offer }) => [
       item.label,
@@ -405,6 +441,7 @@ test("pinned lines stay put while auto lines move around them", () => {
     cart: allPinned,
     offers: split,
     connected,
+    unconfirmed: [],
     now,
   });
   assert.equal(fixed.savingsPaise, 0);
@@ -412,7 +449,7 @@ test("pinned lines stay put while auto lines move around them", () => {
     fixed.best?.assignments.every(({ offer }) => offer.provider === "blinkit"),
   );
   assert.equal(
-    autoAdjust(allPinned, split, connected, now).single?.provider,
+    autoAdjust(allPinned, split, connected, [], now).single?.provider,
     "flipkart-minutes",
   );
 });
@@ -424,20 +461,41 @@ test("stores missing an item or holding stale prices never win the split", () =>
     .map((o) =>
       o.provider === "flipkart-minutes" ? { ...o, observedAt: old } : o,
     );
-  const plan = autoAdjust(autoCart(), offers, connected, now);
+  const plan = autoAdjust(autoCart(), offers, connected, [], now);
   assert.equal(plan.single?.provider, "blinkit");
   assert.ok(plan.split);
   assert.ok(plan.split.orders.every((o) => o.provider !== "flipkart-minutes"));
-  const only = autoAdjust(autoCart(), offers, ["zepto"], now);
+  const only = autoAdjust(autoCart(), offers, ["zepto"], [], now);
   assert.equal(only.single, undefined);
   assert.equal(only.split, undefined);
 });
 
 test("a nudge names the store and the amount to reach free delivery", () => {
   const curd = offer("zepto", 180, "Curd");
-  const plan = autoAdjust([line(curd)], [curd], ["zepto"], now);
+  const plan = autoAdjust([line(curd)], [curd], ["zepto"], [], now);
   assert.deepEqual(plan.nudges, [
     "Add ₹19 more on Zepto to get free delivery.",
   ]);
   assert.equal(plan.split?.totalPaise, 21000);
+});
+
+test("a price from an unconfirmed store never decides the cheapest basket or its savings", () => {
+  const dear = offer("zepto", 250);
+  const cheap = offer("blinkit", 200);
+  const offers = [dear, cheap];
+  const plan = (unconfirmed: Provider[], cart = [line(dear)]) =>
+    optimizeBasket({ cart, offers, connected, unconfirmed, now });
+  assert.equal(plan(["blinkit"]).best?.orders[0]?.provider, "zepto");
+  assert.equal(plan(["blinkit"]).savingsPaise, 0);
+  assert.equal(plan([]).best?.orders[0]?.provider, "blinkit");
+  assert.ok((plan([]).savingsPaise ?? 0) > 0);
+  assert.equal(plan([...PROVIDERS]).best, null);
+  assert.equal(plan(["blinkit"], [line(cheap)]).savingsPaise, null);
+  const adjust = (unconfirmed: Provider[]) =>
+    autoAdjust([line(dear)], offers, connected, unconfirmed, now);
+  assert.equal(adjust(["blinkit"]).single?.provider, "zepto");
+  assert.equal(splitRequest(adjust(["blinkit"]))?.split[0]?.provider, "zepto");
+  assert.equal(splitRequest(adjust([]))?.split[0]?.provider, "blinkit");
+  assert.equal(adjust([...PROVIDERS]).single, undefined);
+  assert.equal(splitRequest(adjust([...PROVIDERS])), undefined);
 });

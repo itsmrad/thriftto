@@ -584,38 +584,42 @@ test("pack thumbnails prefer the best offer and fall back within the same pack",
     item({ priceInr: "32", imageUrl: other }),
     item({ priceInr: "30", imageUrl: best }),
   ];
-  assert.equal(groupByPack(offers)[0]?.imageUrl, best);
+  assert.equal(groupByPack(offers, [])[0]?.imageUrl, best);
   assert.equal(
-    groupByPack([item({ priceInr: "25" }), ...offers])[0]?.imageUrl,
+    groupByPack([item({ priceInr: "25" }), ...offers], [])[0]?.imageUrl,
     best,
   );
 });
 
-test("results group by exact pack and highlight the cheapest in-stock offer", () => {
-  const groups = groupByPack([
-    item({ id: "a", provider: "zepto", priceInr: "27" }),
-    item({ id: "b", provider: "blinkit", priceInr: "25", available: false }),
-    item({ id: "c", provider: "instamart", priceInr: "26.5", pack: "500  ML" }),
-    item({ id: "d", provider: "bigbasket", priceInr: "26.50" }),
-    item({ id: "e", provider: "jiomart", priceInr: "50", pack: "1 l" }),
-    item({
-      id: "f",
-      provider: "blinkit",
-      priceInr: "20",
-      pack: "200 ml",
-      available: false,
-    }),
-  ]);
-  assert.deepEqual(
-    groups.map((group) => [
-      group.pack,
-      group.items.map((row) => row.id),
-      [...group.best],
-    ]),
+test("results group by exact pack with the cheapest in-stock offer first", () => {
+  const groups = groupByPack(
     [
-      ["500 ml", ["c", "d", "a", "b"], ["c", "d"]],
-      ["1 l", ["e"], ["e"]],
-      ["200 ml", ["f"], []],
+      item({ id: "a", provider: "zepto", priceInr: "27" }),
+      item({ id: "b", provider: "blinkit", priceInr: "25", available: false }),
+      item({
+        id: "c",
+        provider: "instamart",
+        priceInr: "26.5",
+        pack: "500  ML",
+      }),
+      item({ id: "d", provider: "bigbasket", priceInr: "26.50" }),
+      item({ id: "e", provider: "jiomart", priceInr: "50", pack: "1 l" }),
+      item({
+        id: "f",
+        provider: "blinkit",
+        priceInr: "20",
+        pack: "200 ml",
+        available: false,
+      }),
+    ],
+    [],
+  );
+  assert.deepEqual(
+    groups.map((group) => [group.pack, group.items.map((row) => row.id)]),
+    [
+      ["500 ml", ["c", "d", "a", "b"]],
+      ["1 l", ["e"]],
+      ["200 ml", ["f"]],
     ],
   );
 });

@@ -8,6 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { FEE_CONFIG, feesFor } from "./basket";
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import {
@@ -21,7 +22,13 @@ import {
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { quoteAge } from "./quotes";
-import { availableQuantity, type ProductPacks } from "./shopping";
+import {
+  availableQuantity,
+  noneConfirmed,
+  notCompared,
+  type ProductPacks,
+  UNCONFIRMED,
+} from "./shopping";
 import { GRID_TEXT_SCALE, numerals, radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, Sheet, StoreDot, StoreMark } from "./ui";
 
@@ -238,6 +245,9 @@ function productLines(cart: readonly CartItem[], product: ProductPacks) {
 export function ProductTile({
   product,
   cart,
+  connected,
+  unconfirmed,
+  missing,
   now,
   width,
   open,
@@ -247,6 +257,9 @@ export function ProductTile({
 }: {
   product: ProductPacks;
   cart: readonly CartItem[];
+  connected: readonly Provider[];
+  unconfirmed: readonly Provider[];
+  missing: readonly Provider[];
   now: Date;
   width: number;
   open: () => void;
@@ -259,7 +272,9 @@ export function ProductTile({
   const pack = product.packs[0];
   const first = pack?.items[0];
   if (!pack || !first) return null;
-  const low = lowest(pack, now);
+  const best = lowest(pack, now, unconfirmed);
+  const low = best ?? lowest(pack, now, []);
+  const unsure = !!low && !best;
   const shown = low?.item ?? first;
   const lines = productLines(cart, product);
   const last = lines.at(-1);
@@ -273,7 +288,7 @@ export function ProductTile({
     ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
     : "";
   const summary = low
-    ? `${price(low.pricePaise)}, lowest on ${store}${others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
+    ? `${price(low.pricePaise)}, ${unsure || missing.length ? "" : "lowest "}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
     : stale
       ? "price outdated"
       : "out of stock";
@@ -413,6 +428,11 @@ export function ProductTile({
           {store ?? ""}
         </Text>
       </View>
+      {unsure && !noneConfirmed(connected, unconfirmed) && (
+        <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.meta}>
+          {UNCONFIRMED}
+        </Text>
+      )}
     </View>
   );
 }
@@ -423,6 +443,8 @@ export function AddSheet({
   product,
   cart,
   connected,
+  unconfirmed,
+  missing,
   now,
   reduced,
   close,
@@ -431,6 +453,8 @@ export function AddSheet({
   product: ProductPacks;
   cart: readonly CartItem[];
   connected: readonly Provider[];
+  unconfirmed: readonly Provider[];
+  missing: readonly Provider[];
   now: Date;
   reduced: boolean;
   close: () => void;
@@ -440,9 +464,15 @@ export function AddSheet({
   const [chosen, setChoice] = useState<Choice>("auto");
   const [quantity, setQuantity] = useState(1);
   const pack = product.packs[packIndex] ?? product.packs[0];
-  const low = pack && lowest(pack, now);
   if (!pack) return null;
-  const options = storeOptions(pack, connected, cart, now);
+  const best = lowest(pack, now, unconfirmed);
+  const low = best ?? lowest(pack, now, []);
+  const unsure = !!low && !best;
+  const recommended =
+    !!best &&
+    feesFor(FEE_CONFIG.stores[best.item.provider], best.pricePaise) !== null;
+  const labelled = !noneConfirmed(connected, unconfirmed);
+  const options = storeOptions(pack, connected, unconfirmed, cart, now);
   const selectable = options.filter((o) => !o.reason);
   const only = selectable.length === 1 ? selectable[0]?.provider : undefined;
   const choice: Choice = only ?? chosen;
@@ -527,6 +557,10 @@ export function AddSheet({
           ) : low ? (
             <Text style={s.heroPrice}>From {price(low.pricePaise)}</Text>
           ) : null}
+          {unsure && <Text style={s.metaBody}>{UNCONFIRMED}</Text>}
+          {!!missing.length && (
+            <Text style={s.metaBody}>{notCompared(missing)}</Text>
+          )}
         </View>
       </View>
       {product.packs.length > 1 && (
@@ -565,7 +599,7 @@ export function AddSheet({
           <Button
             accessibilityRole="radio"
             accessibilityState={{ checked: choice === "auto", disabled: !low }}
-            accessibilityLabel={`Auto-adjust, recommended${low ? `, from ${price(low.pricePaise)}` : ""}. Cheapest store for your whole cart, picked at checkout`}
+            accessibilityLabel={`Auto-adjust${recommended ? ", recommended" : ""}${low ? `, from ${price(low.pricePaise)}` : ""}${recommended ? ". Cheapest store for your whole cart, picked at checkout" : ""}`}
             disabled={!low}
             onPress={() => setChoice("auto")}
             style={[s.option, choice === "auto" && s.optionOn]}
@@ -579,22 +613,29 @@ export function AddSheet({
               <Text numberOfLines={1} style={s.optionTitle}>
                 Auto-adjust
               </Text>
-              <Text numberOfLines={2} style={s.meta}>
-                Cheapest store for your whole cart
-              </Text>
+              {recommended && (
+                <Text numberOfLines={2} style={s.meta}>
+                  Cheapest store for your whole cart
+                </Text>
+              )}
             </View>
             <View style={s.end}>
               <Text style={s.optionPrice}>
                 {low ? price(low.pricePaise) : "—"}
               </Text>
-              <Text style={[s.meta, s.lowest]}>Recommended</Text>
+              {recommended && (
+                <Text style={[s.meta, s.lowest]}>Recommended</Text>
+              )}
             </View>
           </Button>
         )}
-        {options.map(({ provider, item, deltaPaise, reason }) => {
+        {options.map(({ provider, item, deltaPaise, reason: why }) => {
           const store = STORES[provider].name;
+          const reason =
+            !item && missing.includes(provider) ? "Not compared" : why;
           const on = choice === provider;
           const age = item && quoteAge(item.observedAt, now);
+          const unchecked = unconfirmed.includes(provider);
           const amount = item && price(paise(item.priceInr));
           const delta =
             deltaPaise === undefined
@@ -607,7 +648,7 @@ export function AddSheet({
               key={provider}
               accessibilityRole="radio"
               accessibilityState={{ checked: on, disabled: !!reason }}
-              accessibilityLabel={`${store}, ${reason ?? `${amount}, ${delta === "Lowest" ? "lowest price" : `${delta} more than lowest`}, in stock, ${age?.label}`}`}
+              accessibilityLabel={`${store}, ${reason ?? `${amount}, ${unchecked ? UNCONFIRMED : delta === "Lowest" ? "lowest price" : `${delta} more than lowest`}, in stock, ${age?.label}`}`}
               disabled={!!reason}
               onPress={() => setChoice(provider)}
               style={[s.option, on && s.optionOn]}
@@ -624,6 +665,9 @@ export function AddSheet({
                   {reason ??
                     `In stock · ${age?.label.replace("Seen ", "") ?? ""}`}
                 </Text>
+                {item && unchecked && labelled && (
+                  <Text style={s.meta}>{UNCONFIRMED}</Text>
+                )}
               </View>
               {!reason && (
                 <View style={s.end}>
