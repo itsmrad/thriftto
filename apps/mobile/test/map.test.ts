@@ -84,3 +84,77 @@ test("autocomplete never hits Nominatim, explicit fallback is identified and can
   assert.deepEqual(await geocode(point, controller.signal, request), []);
   assert.equal(calls.length, 3);
 });
+
+test("numbered phase searches and the selected map pin reject other phases or sector-only results", async () => {
+  const query = "Sample Phase 1, Sample City";
+  const selected = { ...expected, locality: query };
+  const request: typeof fetch = async (url) => {
+    const { hostname, pathname } = new URL(String(url));
+    if (hostname === "photon.komoot.io") {
+      const district = pathname.includes("reverse")
+        ? "Sector 28"
+        : "Sample Phase 3";
+      return Response.json({
+        features: [{ ...feature, properties: { ...properties, district } }],
+      });
+    }
+    return Response.json([
+      { ...fallback, address: { ...address, neighbourhood: "Sample Phase 1" } },
+    ]);
+  };
+  const { signal } = new AbortController();
+  assert.deepEqual(await geocode(query, signal, request), []);
+  assert.deepEqual(await geocode(query, signal, request, true), [selected]);
+  assert.deepEqual(await geocode(point, signal, request, false, selected), [
+    selected,
+  ]);
+  assert.deepEqual(
+    places(
+      {
+        ...fallback,
+        address: { ...address, neighbourhood: "Sample Phase 11" },
+      },
+      query,
+    ),
+    [],
+  );
+  assert.equal(
+    (
+      await geocode(
+        { ...point, latitude: 21 },
+        signal,
+        request,
+        false,
+        selected,
+      )
+    )[0]?.locality,
+    "Sector 28, Sample City",
+  );
+});
+
+test("a phase matches by number in any wording, and a picked place survives sector-only lookups", async () => {
+  const at = (district: string) => ({
+    features: [{ ...feature, properties: { ...properties, district } }],
+  });
+  for (const query of [
+    "DLF Phase 3",
+    "Phase 3 DLF",
+    "near DLF Phase 3",
+    "U Block DLF Phase-3",
+    "DLF City Phase 3",
+  ]) {
+    assert.equal(places(at("DLF Phase 3"), query).length, 1, query);
+    assert.equal(places(at("DLF Phase 2"), query).length, 0, query);
+  }
+  const picked = { ...expected, locality: "DLF Phase 3, Sample City" };
+  const request: typeof fetch = async (url) =>
+    Response.json(
+      new URL(String(url)).hostname === "photon.komoot.io"
+        ? at("Sector 24")
+        : { ...fallback, address: { ...address, neighbourhood: "Sector 24" } },
+    );
+  const { signal } = new AbortController();
+  assert.deepEqual(await geocode(point, signal, request, false, picked), [
+    picked,
+  ]);
+});

@@ -7,13 +7,16 @@
     "node": "24.x"
   },
   "scripts": {
+    "test:integration": "node --test scripts/mock-stores.test.mjs",
+    "test:coverage": "node scripts/coverage.mjs",
+    "e2e:ios": "bash scripts/e2e-ios.sh",
     "build": "corepack pnpm -r run build",
     "build:comparison": "corepack pnpm --filter @thriftto/comparison... --fail-if-no-match run build",
     "catalog:import": "corepack pnpm build:comparison && node packages/comparison/dist/import.js",
     "typecheck": "corepack pnpm -r run typecheck",
     "lint": "biome lint .",
     "format": "biome format --write .",
-    "test": "corepack pnpm -r run test",
+    "test": "corepack pnpm -r run test && node --test scripts/mocks/ride.test.mjs",
     "test:replay": "corepack pnpm --filter @thriftto/capture... build && corepack pnpm --filter @thriftto/mobile bundle:capture && node --test apps/mobile/test/replay.mjs",
     "check": "biome ci . && corepack pnpm build && corepack pnpm typecheck && corepack pnpm test"
   },

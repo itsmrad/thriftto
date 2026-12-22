@@ -3,7 +3,11 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { minutesAddressSwitch } from "../bridge.ts";
 import { restoreArea, sameDeliveryArea } from "../location.ts";
-import { storePoint, storePositionScript } from "../store-point.ts";
+import {
+  minutesAddressMap,
+  storePoint,
+  storePositionScript,
+} from "../store-point.ts";
 
 const point = { latitude: 19, longitude: 73 };
 const area = { pin: "400001", locality: "Sample Area", unit: "Private Unit" };
@@ -106,6 +110,57 @@ test("only the intended store origin can read the selected point", async () => {
   assert.equal(navigator.geolocation, undefined);
   assert.equal(storePositionScript("https://example.org/", point), "");
   assert.equal(storePositionScript(origin, { ...point, longitude: NaN }), "");
+});
+
+test("only the top-level Flipkart Add New map receives the confirmed delivery point", async () => {
+  const script = storePositionScript(minutesAddressMap, point);
+  const window = new EventTarget();
+  const original = {
+    getCurrentPosition: test.mock.fn(),
+    watchPosition: () => 0,
+    clearWatch: () => {},
+  };
+  const navigator: Pick<Navigator, "geolocation"> = { geolocation: original };
+  const location = new URL(minutesAddressMap);
+  function load(href: string, top = window) {
+    location.href = href;
+    runInNewContext(script, {
+      window,
+      top,
+      navigator,
+      location,
+      Event,
+      setTimeout,
+      clearTimeout,
+    });
+  }
+  for (const url of [
+    "https://www.flipkart.com/my-account",
+    "https://www.flipkart.com/account/addresses",
+    minutesAddressMap.replace(/\/add$/, "/edit"),
+    `${minutesAddressMap}itional`,
+    minutesAddressMap.replace("www.flipkart.com", "example.org"),
+  ]) {
+    load(url);
+    load(url);
+    assert.equal(navigator.geolocation, original);
+  }
+  load(minutesAddressMap, new EventTarget());
+  assert.equal(navigator.geolocation, original);
+  for (const url of [
+    minutesAddressMap,
+    `${minutesAddressMap}?source=account`,
+  ]) {
+    load(url);
+    const position = await new Promise<GeolocationPosition>((resolve) =>
+      navigator.geolocation.getCurrentPosition(resolve),
+    );
+    assert.equal(position.coords.latitude, point.latitude);
+    assert.equal(position.coords.longitude, point.longitude);
+    window.dispatchEvent(new Event("pagehide"));
+    assert.equal(navigator.geolocation, original);
+  }
+  assert.equal(original.getCurrentPosition.mock.callCount(), 0);
 });
 
 test("Minutes only follows an address switch back to the requested search", () => {

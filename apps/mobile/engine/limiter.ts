@@ -1,3 +1,9 @@
+// For callers: a second page from `nested` is always a `read`, also under a cart job or a held ride. A user
+// page or the 150 s timer can close it, and under a held ride it counts as a ride search while it is there, so
+// keep it short. `become("held")` can close the page in the same call, for example when that ends a ride
+// search: `stop` counts, not the `true`. Text a page gives, such as `opensAt`, is a store's own words: show
+// it, but never act on it.
+
 // shortcut: relative type import, until the app's package.json lists @thriftto/core.
 import type { Adapter, Site } from "../../../packages/core/src/source.ts";
 
@@ -93,6 +99,8 @@ export function createLimiter(options: {
   const waiting: Ticket[] = [];
   const calls: (() => void)[] = [];
   const pauses = new Map<string, Pause>();
+  /** Good reads from before the saved pauses were there. They end those too. */
+  const early = new Set<string>();
   let orders = 0;
   let calling = false;
   let loaded = false;
@@ -198,7 +206,9 @@ export function createLimiter(options: {
       const victim =
         others.find((ticket) => ticket.kind === "held") ??
         others.findLast((ticket) => ticket.kind === "read") ??
-        others.find((ticket) => ticket.kind === "user");
+        others
+          .filter((ticket) => ticket.kind === "user")
+          .sort((a, b) => a.order - b.order)[0];
       if (!victim) return;
       evict(victim);
     }
@@ -263,19 +273,26 @@ export function createLimiter(options: {
     return pause.until > now() ? pause.until : undefined;
   }
 
+  /** Nobody waits for a paused site, also not a read that was just put back in line. */
+  function refuse() {
+    let refused = false;
+    for (const ticket of loaded ? [...waiting] : []) {
+      const until = pausedUntil(ticket.source.site);
+      if (!until) continue;
+      refused = true;
+      remove(ticket);
+      calls.push(() => {
+        if (!ticket.quit) ticket.owner.refused(until);
+      });
+    }
+    return refused;
+  }
+
   /** All state changes come first and owners hear about them after, so an owner may call back in. */
   function settle() {
-    if (loaded)
-      for (const ticket of [...waiting]) {
-        const until = pausedUntil(ticket.source.site);
-        if (!until) continue;
-        remove(ticket);
-        calls.push(() => {
-          if (!ticket.quit) ticket.owner.refused(until);
-        });
-      }
-    trim();
-    if (loaded && online && active) while (startNext());
+    // Each step can change the limit or put a read back in line, so all three run until nothing changes.
+    do trim();
+    while (refuse() || (loaded && online && active && startNext()));
     if (calling) return;
     calling = true;
     for (let call = calls.shift(); call; call = calls.shift())
@@ -321,6 +338,8 @@ export function createLimiter(options: {
           if (rival && (!locks || isLocked(rival))) return false;
           if (rival) evict(rival);
           ticket.kind = next;
+          // Now it is the user's newest page, so an older one makes room first.
+          if (next === "user") ticket.order = orders++;
           watch(ticket);
           settle();
           return true;
@@ -348,9 +367,14 @@ export function createLimiter(options: {
   let saving: Promise<unknown> = options.storage
     .read()
     .then((raw) => {
-      for (const [site, pause] of parsePauses(raw))
-        if (pause.until > (pauses.get(site)?.until ?? 0))
-          pauses.set(site, pause);
+      for (const [site, saved] of parsePauses(raw)) {
+        if (early.has(site)) continue;
+        const { until, step } = pauses.get(site) ?? saved;
+        pauses.set(site, {
+          until: Math.max(until, saved.until),
+          step: Math.max(step, saved.step),
+        });
+      }
     })
     .catch(() => {})
     .then(() => {
@@ -379,7 +403,8 @@ export function createLimiter(options: {
     },
     /** A good read ends the pause and starts the next one at the shortest step. */
     good(site: Site) {
-      if (pauses.delete(site)) save();
+      if (!loaded) early.add(site);
+      if (pauses.delete(site) || !loaded) save();
     },
     pausedUntil: (site: Site) => pausedUntil(site),
     /** Offline or in the background, nothing starts except a page the user opens. */

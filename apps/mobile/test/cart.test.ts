@@ -170,8 +170,14 @@ test("payment handoffs use cart routes or a single visible storefront control", 
       provider === "blinkit"
         ? '<div class="CartButton__Button-sc-1fuy2nj-5">My Cart</div>'
         : '<button aria-label="Go to cart">Cart</button>';
+    const nowDrawer =
+      '<div role="button" aria-label="Click to open bottomsheet to view shopping cart with 2 items and total payable ₹62">₹62 2 items</div>';
     for (const [html, url, expected] of [
       [control, href, 1],
+      [nowDrawer, href, provider === "amazon-now" ? 1 : 0],
+      [control + nowDrawer, href, provider === "amazon-now" ? 0 : 1],
+      [nowDrawer.replace("₹62 2 items", "Pay now"), href, 0],
+      [nowDrawer.replace("view shopping cart", "checkout"), href, 0],
       [
         '<button aria-label="View cart">2 items</button>',
         href,
@@ -325,7 +331,7 @@ test("items are added one at a time, once each, for the remaining quantity", () 
     web.mounted().map((job) => [job.id, job.kind === "cart" && job.quantity]),
     [[`zepto:${pvid}`, 2]],
   );
-  assert.equal(web.timers[0]?.ms, 30_000);
+  assert.equal(web.timers[0]?.ms, 36_000);
   web.reply(`zepto:${pvid}`, { status: "added", added: 2, priceInr: "27" });
   web.reply(`zepto:${pvid}`, { status: "added", added: 2, priceInr: "27" });
   assert.deepEqual(
@@ -725,6 +731,236 @@ test("Minutes waits for a settled stepper and surfaces store rejections instead 
   }
 });
 
+/** One ready listing or product page per store. Every one of them confirms its adds in tap(). */
+function storePages() {
+  const milk = searchIdentity(
+    "instamart",
+    "Nandini GoodLife Toned Milk",
+    "1 l",
+  );
+  assert.ok(milk);
+  const blinkit = blinkitPage();
+  return [
+    [
+      "instamart",
+      readFileSync(
+        new URL(
+          "../../../packages/capture/test/fixtures/live-instamart-search.html",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+      milk.productUrl,
+      {
+        productId: milk.productId,
+        pack: "1 l",
+        priceInr: "80",
+        searchOnly: true,
+      },
+    ],
+    ["blinkit", blinkit.document.toString(), blinkit.href, blinkit.params],
+    [
+      "zepto",
+      `<a data-testid="product-card" href="${url(pvid)}"><div><span>Milk</span><span>500 ml</span><span>₹27</span><button>ADD</button></div></a>`,
+      "https://www.zepto.com/search?query=milk",
+      { ...target, label: "Milk" },
+    ],
+    [
+      "bigbasket",
+      '<li><a href="/pd/123/milk/">Milk</a><span>500 ml</span><span>₹27</span><button>Add</button></li>',
+      "https://www.bigbasket.com/ps/?q=milk",
+      { ...target, productId: "123", label: "Milk" },
+    ],
+    [
+      "jiomart",
+      '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><h3>Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><button>Add</button></div></div>',
+      "https://www.jiomart.com/products?q=milk",
+      { ...target, productId: "123", label: "Milk" },
+    ],
+    [
+      "amazon-now",
+      '<div data-csa-c-search-result-count="1"><div role="button"><img alt="Milk"><p>500 ml</p><p>₹<span>27</span></p><button data-csa-c-content-id="AsinFaceout-AddToCart-SAMPLE1234">Add</button></div></div>',
+      nowListing("milk"),
+      { ...target, productId: "SAMPLE1234", label: "Milk" },
+    ],
+    [
+      "flipkart-minutes",
+      '<a href="/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890"><span>Milk</span><span>500 ml</span><span>₹27</span><div id="add">ADD</div></a>',
+      "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
+      { ...target, productId: "SAMPLE1234567890", label: "Milk" },
+    ],
+  ] as const;
+}
+
+/** Taps Add once. The store draws its stepper `shown` ms later, takes it back at `undone` and shows `message` at 1.5 s. */
+async function drawnAdd(
+  [name, html, href, params]: ReturnType<typeof storePages>[number],
+  shown: number,
+  undone: number,
+  message = "",
+): Promise<Record<string, unknown> & { waited: number }> {
+  const { document } = parseHTML(
+    /<html/i.test(html) ? html : `<html><body>${html}</body></html>`,
+  );
+  for (const el of [
+    ...document.querySelectorAll("*"),
+    ...["div", "span", "button", "b"].map((tag) => document.createElement(tag)),
+    document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+  ])
+    Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+      width: 40,
+      height: 20,
+    });
+  const add = document.querySelector<HTMLElement>(
+    '#add,button,[role="button"]:not(:has(button))',
+  );
+  const alert = document.createElement("div");
+  alert.setAttribute("role", "alert");
+  const slot = document.createElement("div");
+  assert.ok(add);
+  document.body.append(alert);
+  add.replaceWith(slot);
+  slot.append(add);
+  let clicks = 0;
+  let clicked: number | undefined;
+  let now = 0;
+  const draw = () => {
+    if (clicked === undefined) return;
+    if (now - clicked >= 1500 && !alert.innerHTML) alert.innerHTML = message;
+    const stepper = now - clicked >= shown && now - clicked < undone;
+    if (stepper === !add.isConnected) return;
+    if (!stepper) slot.replaceChildren(add);
+    else if (name === "flipkart-minutes")
+      slot.innerHTML =
+        "<svg></svg><div><div><div>1</div></div></div><svg></svg>";
+    else
+      slot.innerHTML =
+        '<button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button>';
+  };
+  add.addEventListener("click", () => {
+    clicks++;
+    clicked = now;
+    draw();
+  });
+  const result = await runCart(
+    document,
+    href,
+    { ...params, quantity: 1 },
+    [],
+    undefined,
+    (elapsed) => {
+      now = elapsed;
+      draw();
+    },
+  );
+  assert.equal(clicks, 1, name);
+  return { ...result, waited: now - (clicked ?? 0) };
+}
+
+test("an add the store takes back is never confirmed or tapped again on any store path", async () => {
+  for (const store of storePages())
+    for (const [shown, undone, expected] of [
+      [0, Infinity, "added"],
+      [1000, Infinity, "added"],
+      [0, 500, "failed"],
+      [0, 2250, "failed"],
+      [1500, 2750, "failed"],
+    ] as const) {
+      const result = await drawnAdd(store, shown, undone);
+      const at = `${store[0]}: shown ${shown}, undone ${undone}`;
+      assert.equal(result.status, expected, at);
+      if (expected === "added") assert.ok(result.waited >= 2500, at);
+      else assert.equal(result.added, 0, at);
+    }
+});
+
+test("no store confirms an add its message rejects, in any wording", async () => {
+  // Rejected with the stepper still drawn, then with the usual late rollback.
+  for (const message of [
+    "Unable to add",
+    "Couldn’t add item",
+    "Couldn't add item",
+    "Couldnt add item",
+    "Could not add item",
+    "Can’t add this item",
+    "Item can't be added",
+    "Item wasn’t added",
+    "Item not added",
+    "<svg></svg>Unable to add item",
+    "Unable to add <b>milk</b>",
+    "We were <b>unable</b> to add milk",
+    "Failed to add item",
+    "Add to cart failed",
+    "Error adding item",
+    "Couldn’t update your cart",
+    "Something went wrong. Please confirm your delivery address.",
+    "Please confirm your delivery address",
+    "We can't deliver this item here",
+    "<svg></svg>Maximum quantity reached",
+  ])
+    for (const store of storePages())
+      for (const undone of [Infinity, 3000]) {
+        const result = await drawnAdd(store, 0, undone, message);
+        assert.notEqual(result.status, "added", `${store[0]}: ${message}`);
+        assert.equal(result.added, 0);
+      }
+});
+
+test("a message in unknown words confirms only a quantity that outlasts the full wait", async () => {
+  for (const message of ["Oh no, that didn’t work", "Item added"])
+    for (const store of storePages()) {
+      const back = await drawnAdd(store, 0, 3000, message);
+      assert.equal(back.status, "failed", `${store[0]}: ${message}`);
+      assert.equal(back.reason, "not_confirmed");
+      const held = await drawnAdd(store, 0, Infinity, message);
+      assert.equal(held.status, "added", `${store[0]}: ${message}`);
+      assert.ok(held.waited >= 6000);
+    }
+});
+
+test("another product that is sold out does not fail a real add", async () => {
+  for (const store of storePages()) {
+    const result = await drawnAdd(
+      store,
+      0,
+      Infinity,
+      "<div>You may also like</div><div>Curd</div><div>Sold out</div>",
+    );
+    assert.equal(result.status, "added", store[0]);
+  }
+});
+
+test("a Blinkit spinner that turns back into Add beats an out-of-date cart total", async () => {
+  for (const back of [500, 3000, 5000]) {
+    const { document, href, add, bar, params } = blinkitPage();
+    const fresh = add.cloneNode(true);
+    const spinner = document.createElement("div");
+    let clicks = 0;
+    let clicked = Infinity;
+    let now = 0;
+    add.onclick = () => {
+      clicks++;
+      clicked = now;
+      add.replaceWith(spinner);
+      bar.textContent = "View cart · 3 items · ₹151";
+    };
+    const result = await runCart(
+      document,
+      href,
+      params,
+      [],
+      undefined,
+      (ms) => {
+        now = ms;
+        if (ms - clicked >= back) spinner.replaceWith(fresh);
+      },
+    );
+    assert.equal(clicks, 1);
+    assert.equal(result.reason, "not_confirmed");
+    assert.equal(result.added, 0);
+  }
+});
+
 function blinkitPage() {
   const fixture = readFileSync(
     new URL(
@@ -822,6 +1058,112 @@ test("Blinkit selected pack confirms a nested stepper or an exact cart delta, ne
     );
     assert.equal(corrections, mode === "overshoot" ? 1 : 0);
   }
+});
+
+test("a stale cart total never confirms an item the card has rolled back", async () => {
+  const { document, href, add, bar, params } = blinkitPage();
+  const slot = add.parentElement;
+  const fresh = add.cloneNode(true);
+  assert.ok(slot);
+  const stepper = document.createElement("div");
+  stepper.innerHTML = "<button>−</button><span>1</span><button>+</button>";
+  add.onclick = () => {
+    add.replaceWith(stepper);
+    bar.textContent = "View cart · 3 items · ₹151";
+  };
+  const result = await runCart(document, href, params, [], undefined, (ms) => {
+    if (ms === 500) stepper.replaceWith(fresh);
+  });
+  assert.equal(result.reason, "not_confirmed");
+  assert.equal(result.added, 0);
+});
+
+test("an exact cart total never confirms an item that became unavailable", async () => {
+  for (const [label, expected] of [
+    ["Notify me", "not_confirmed"],
+    ["Sold out", "not_confirmed"],
+    ["", "added"],
+  ]) {
+    const { document, href, add, bar, params } = blinkitPage();
+    add.onclick = () => {
+      add.outerHTML = `<div role="button"><div>${label}</div></div>`;
+      bar.textContent = "View cart · 3 items · ₹151";
+    };
+    const result = await runCart(document, href, params);
+    assert.equal(result.reason ?? result.status, expected, label);
+  }
+});
+
+test("a refusal shown after the tap beats a drawn stepper on every store", async () => {
+  for (const [before, after, expected] of [
+    ["", "Unable to add", "not_confirmed"],
+    ["", "Maximum quantity reached", "not_confirmed"],
+    ["Try again", "Try again", "added"],
+    ["", "Item added", "added"],
+  ] as const) {
+    const { document, href, add, params } = blinkitPage();
+    const alert = document.createElement("div");
+    alert.setAttribute("role", "alert");
+    alert.textContent = before;
+    document.body.append(alert);
+    let clicks = 0;
+    add.onclick = () => {
+      clicks++;
+      add.outerHTML =
+        "<div><button>−</button><span>1</span><button>+</button></div>";
+    };
+    const result = await runCart(
+      document,
+      href,
+      params,
+      [],
+      undefined,
+      (ms) => {
+        if (ms === 2000) alert.textContent = after;
+      },
+    );
+    assert.equal(clicks, 1);
+    assert.equal(result.reason ?? result.status, expected, after);
+  }
+});
+
+test("a refusal page after the tap is reported as blocked, never as added", async () => {
+  const milk = searchIdentity(
+    "instamart",
+    "Nandini GoodLife Toned Milk",
+    "1 l",
+  );
+  assert.ok(milk);
+  const { document } = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-instamart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const tag of ["a", "span", "div", "button", "img"])
+    Object.getPrototypeOf(document.createElement(tag)).getBoundingClientRect =
+      () => ({ width: 40, height: 20 });
+  const add = document.querySelector<HTMLElement>('button,[role="button"]');
+  assert.ok(add);
+  let clicks = 0;
+  add.onclick = () => {
+    clicks++;
+    document.body.innerHTML = "<p>We'll be back shortly</p>";
+  };
+  const result = await runCart(document, milk.productUrl, {
+    productId: milk.productId,
+    pack: "1 l",
+    priceInr: "80",
+    quantity: 1,
+    searchOnly: true,
+  });
+  assert.equal(clicks, 1);
+  assert.equal(result.status, "attention");
+  assert.equal(result.page, "blocked");
+  assert.equal(result.added, 0);
 });
 
 test("scoped post-add steppers require an exact visible quantity, never a lone Remove", async () => {
@@ -980,6 +1322,7 @@ test("only a visible stepper readback releases the completion receipt", async ()
   };
   const channel = bridge("one", href, params.productId);
   assert.ok(channel.commit(href));
+  let now = 0;
   runInNewContext(
     channel.script(
       `window.__thrifttoCart=${JSON.stringify(params)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage("receipt");${cartScript}`,
@@ -993,7 +1336,11 @@ test("only a visible stepper readback releases the completion receipt", async ()
       location: { href, pathname: new URL(href).pathname },
       getComputedStyle: () => ({ visibility: "visible", display: "block" }),
       addEventListener: (_: string, start: () => void) => start(),
-      setTimeout,
+      Date: { now: () => now },
+      setTimeout: (fn: () => void, ms: number) => {
+        now += ms;
+        queueMicrotask(fn);
+      },
     },
   );
   await new Promise((resolve) => setImmediate(resolve));

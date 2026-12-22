@@ -68,6 +68,7 @@ import {
   ConnectStores,
   connectionLabel,
   HiddenPages,
+  type ListingAdd,
   Results,
   StorePage,
   useConnected,
@@ -77,6 +78,7 @@ import { SwitchPin } from "./SwitchPin";
 import {
   ADDRESS_PAGES,
   connectionState,
+  instamartRefused,
   type Job,
   openStoreCount,
   PRODUCTION_PARALLEL,
@@ -434,9 +436,12 @@ function Compare() {
   const request = useRef<AbortController | null>(null);
   const run = useRef<ReturnType<typeof startSearch> | null>(null);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
+  const listingAdd = useRef<ListingAdd>(undefined);
   const [storeResults, setStoreResults] = useState<
     Partial<Record<Provider, StoreResult | "loading">>
   >({});
+  /** An Instamart refusal, or the newer reason that replaced it, kept apart from search results. */
+  const [refusal, setRefusal] = useState<StoreResult>();
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
 
@@ -478,6 +483,8 @@ function Compare() {
   const {
     connected,
     states = {},
+    sessions,
+    observe,
     record,
     connect,
     disconnect,
@@ -510,7 +517,7 @@ function Compare() {
       if (!savedArea) setPicker(true);
     }
   }, [firstRun, ready, savedArea]);
-  const ask = useAssistant();
+  const { ask, consent } = useAssistant() ?? {};
   const cartPin = cart[0]?.pin;
   useEffect(() => {
     if (savedArea) setArea(savedArea);
@@ -521,6 +528,33 @@ function Compare() {
   const [handoff, setHandoff] = useState<Provider>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const reduced = useReducedMotion();
+  const consentSheet = consent && (
+    <Sheet
+      title="Use AI for this session?"
+      closeLabel="Cancel AI request"
+      close={() => consent.answer(false)}
+      reduced={reduced}
+    >
+      <Text style={s.disclosure}>
+        When you tap Ask thriftto, thriftto sends the selected line or product
+        descriptions to Anthropic. Plan explanations send only stores, counts
+        and amounts to Anthropic; names stay on our server. Our API uses a
+        random installation ID for rate limits. Don’t include personal details.
+      </Text>
+      <Button
+        accessibilityLabel="Allow AI for this session"
+        onPress={() => consent.answer(true)}
+      >
+        <Text style={s.action}>Allow AI for this session</Text>
+      </Button>
+      <Button
+        accessibilityLabel="Not now"
+        onPress={() => consent.answer(false)}
+      >
+        <Text style={s.action}>Not now</Text>
+      </Button>
+    </Sheet>
+  );
   const favorites = useFavorites();
   const scroll = useRef<FlatList<ProductPacks>>(null);
   useEffect(
@@ -536,8 +570,8 @@ function Compare() {
     : undefined;
   const showing = !browsing && draft === query;
   const searched =
-    Object.keys(storeResults).length > 0 ||
-    (!connected.length && !!query.trim());
+    !!query.trim() &&
+    (Object.keys(storeResults).length > 0 || !connected.length);
 
   const now = useQuoteTime();
   const matches = useProducts(
@@ -564,6 +598,8 @@ function Compare() {
       ])
     : [];
   const loading = Object.values(storeResults).includes("loading");
+  const refused =
+    !!refusal || instamartRefused("instamart", storeResults.instamart);
   function cancel() {
     syncRun.current++;
     setQueue([]);
@@ -588,6 +624,7 @@ function Compare() {
   ) {
     if (!providers.length) return;
     const score = relevance(next);
+    if (providers.includes("instamart")) setRefusal(undefined);
     setStoreResults(
       Object.fromEntries(providers.map((provider) => [provider, "loading"])),
     );
@@ -600,8 +637,16 @@ function Compare() {
       connected: providers,
       mount: setJobs,
       update: (provider, outcome) => {
-        if (verify || outcome.status !== "no_results")
-          record(provider, connectionState(outcome));
+        const state = connectionState(outcome);
+        observe?.(provider, state === "login" ? "price-gate" : outcome.session);
+        const inconclusive =
+          outcome.status === "no_results" ||
+          outcome.status === "timed_out" ||
+          (outcome.status === "attention" &&
+            (outcome.reason === "error" ||
+              outcome.reason === "quickService" ||
+              instamartRefused(provider, outcome)));
+        if (verify || !inconclusive) record(provider, state);
         let result = outcome;
         if (outcome.status === "found") {
           const items = verify ? outcome.items : outcome.items.filter(score);
@@ -682,11 +727,25 @@ function Compare() {
     );
   }
 
+  /** An Instamart answer from outside the main search replaces an old refusal. */
+  function answered(provider: Provider, outcome?: StoreResult) {
+    if (provider !== "instamart") return;
+    const reason = outcome && "url" in outcome ? outcome : undefined;
+    setRefusal((old) =>
+      old || refused || instamartRefused(provider, outcome) ? reason : old,
+    );
+    setStoreResults((all) => {
+      const { instamart, ...rest } = all;
+      return instamartRefused(provider, instamart) ? rest : all;
+    });
+  }
+
   function resetArea() {
     cancel();
     reset();
     setSynced([]);
     setLastStore(undefined);
+    setRefusal(undefined);
     setStoreResults({});
     setFound([]);
     setBasketOffers([]);
@@ -712,8 +771,15 @@ function Compare() {
     resetArea();
     if (next.locality || area?.locality) setStoresOpen(true);
   }
+  function markSynced(provider: Provider) {
+    setSynced((previous) =>
+      previous.includes(provider) ? previous : [...previous, provider],
+    );
+  }
   function syncStores(first?: Visible) {
     cancel();
+    setSynced([]);
+    setRefusal(undefined);
     setStoreResults({});
     setFound([]);
     const visibleInstamart = firstRun && !connected.includes("instamart");
@@ -752,6 +818,7 @@ function Compare() {
   function removeStore(provider: Provider) {
     if (!connected.includes(provider)) return;
     disconnect(provider);
+    if (provider === "instamart") setRefusal(undefined);
     setSynced((previous) => previous.filter((store) => store !== provider));
     setFound([]);
     setStoreResults({});
@@ -917,6 +984,7 @@ function Compare() {
       }
     }
     if (page && page.mode !== "buy") {
+      if (page.provider === "instamart") setRefusal(undefined);
       connect(page.provider, pinNotShown);
       setStoreResults((all) => {
         const { [page.provider]: _, ...rest } = all;
@@ -928,6 +996,7 @@ function Compare() {
 
   return (
     <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
+      {consent?.task === "match" && consentSheet}
       <StatusBar
         barStyle={scheme === "light" ? "dark-content" : "light-content"}
       />
@@ -1137,12 +1206,14 @@ function Compare() {
               </>
             )}
             <Assistant
+              consent={consent?.task === "basket" && consentSheet}
               pin={ready ? area?.pin : undefined}
               ask={ask}
               cart={cart}
               connected={connected}
               reduced={reduced}
               searching={jobs.length > 0}
+              answered={answered}
               add={(lines) => {
                 const next = selection(lines, cart, area?.pin, new Date());
                 if (!next) {
@@ -1211,7 +1282,15 @@ function Compare() {
           </Button>
         </SafeAreaView>
       )}
-      <HiddenPages jobs={jobs} report={run.current?.event} />
+      <HiddenPages
+        jobs={jobs}
+        report={run.current?.event}
+        listingAdd={listingAdd}
+        retainListing={
+          !page &&
+          found.some((item) => item.provider === "instamart" && item.searchOnly)
+        }
+      />
       {addFor && (
         <AddSheet
           product={addFor}
@@ -1273,6 +1352,10 @@ function Compare() {
           };
           return (
             <StorePage
+              observe={observe}
+              synced={() => {
+                if (syncRun.current === runId) markSynced(provider);
+              }}
               key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}`}
               background
               displayArea={area}
@@ -1297,7 +1380,8 @@ function Compare() {
                       outcome.reason === "error"))
                 )
                   return complete(true);
-                record(provider, state);
+                if (instamartRefused(provider, outcome)) setRefusal(outcome);
+                else record(provider, state);
                 complete();
               }}
             />
@@ -1305,6 +1389,7 @@ function Compare() {
         })}
       {storesOpen && !page && !picker && !switchTo && !cartOpen && (
         <ConnectStores
+          sessions={sessions}
           pending={queue}
           syncAll={() => syncStores()}
           unshown={unshown}
@@ -1314,7 +1399,9 @@ function Compare() {
           after={lastStore}
           states={states}
           connected={connected}
-          results={storeResults}
+          results={
+            refusal ? { ...storeResults, instamart: refusal } : storeResults
+          }
           open={(next) => {
             cancel();
             if (!area?.locality && !cartPin) {
@@ -1340,6 +1427,8 @@ function Compare() {
       )}
       {cartOpen && (
         <CartSheet
+          consent={consent?.task === "savings" && consentSheet}
+          listingAdd={listingAdd}
           testAdd={testAdd}
           ask={ask}
           handoff={handoff}
@@ -1354,6 +1443,7 @@ function Compare() {
           setOrders={setOrders}
           cart={cart}
           update={updateCart}
+          answered={answered}
           connected={connected}
           open={(next) => {
             setCartOpen(false);
@@ -1370,14 +1460,9 @@ function Compare() {
       )}
       {page && (
         <StorePage
+          observe={observe}
           displayArea={area}
-          synced={() =>
-            setSynced((previous) =>
-              previous.includes(page.provider)
-                ? previous
-                : [...previous, page.provider],
-            )
-          }
+          synced={() => markSynced(page.provider)}
           pin={area?.pin}
           locality={area?.locality}
           reconcile={
@@ -1416,8 +1501,16 @@ function Compare() {
           key={`${page.provider}:${page.mode}:${page.uri}`}
           page={page}
           done={finishPage}
+          dropRefusal={
+            page.provider === "instamart" && refused
+              ? () => answered(page.provider)
+              : undefined
+          }
           unverified={(state, outcome) => {
-            if (state === "address" || state === "login")
+            if (instamartRefused(page.provider, outcome))
+              return setRefusal(outcome);
+            if (page.provider === "instamart") setRefusal(undefined);
+            if (state === "address")
               setSynced((previous) =>
                 previous.filter((store) => store !== page.provider),
               );
@@ -1539,6 +1632,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  disclosure: { ...type.body, color: c.ivory },
   gridRow: { gap: space.m, marginBottom: space.xl },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
