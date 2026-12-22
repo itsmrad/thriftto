@@ -10,10 +10,10 @@ export type FareQuote = {
     | { kind: "range"; from: number; to: number }
     | null;
   etaMin: number | null;
-  bookable: boolean;
 };
 
-export type RapidoTrip = { pickup: string; drop: string };
+export type RapidoPlace = { name: string; city: string };
+export type RapidoTrip = { pickup: RapidoPlace; drop: RapidoPlace };
 
 export type RapidoPage = {
   pickup: string;
@@ -36,45 +36,52 @@ const PICKUP = 'input[name="pickup"][placeholder="Enter your pickup"]';
 const DROP = 'input[name="drop"][placeholder="Where are you going?"]';
 const MIN_PAISE = 1_000;
 const MAX_PAISE = 2_000_000;
-const RANGE = /₹\s*([\d,]+)\s*[-–]\s*₹\s*([\d,]+)/;
-const EXACT = /₹\s*([\d,]+)/;
+const RANGE = /^₹\s*([\d,]+)\s*[-–]\s*₹\s*([\d,]+)$/;
+const EXACT = /^₹\s*([\d,]+)$/;
 const ETA = /\b(\d{1,2})\s*mins?\b/i;
 const PROMO = /save\s+up\s+to|\/\s*km|per\s*km/i;
 const NO_SERVICE =
   "Fare could not be calculated as no services are found for this route or location.";
 
-function clean(value: unknown): string | null {
+/** Official renamings only. */
+const CITY_SPELLINGS: readonly (readonly string[])[] = [
+  ["bengaluru", "bangalore"],
+  ["mumbai", "bombay"],
+  ["kolkata", "calcutta"],
+  ["chennai", "madras"],
+  ["puducherry", "pondicherry"],
+  ["kochi", "cochin"],
+  ["vadodara", "baroda"],
+  ["thiruvananthapuram", "trivandrum"],
+  ["gurugram", "gurgaon"],
+  ["mysuru", "mysore"],
+  ["mangaluru", "mangalore"],
+  ["belagavi", "belgaum"],
+  ["hubballi", "hubli"],
+  ["prayagraj", "allahabad"],
+];
+
+function norm(value: unknown, max = 160): string | null {
   if (typeof value !== "string") return null;
   const text = value
     .replace(/[\p{Cc}\p{Bidi_Control}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return text && text.length <= 160 ? text : null;
+  if (!text) return null;
+  return max > 0 && text.length > max ? null : text;
 }
 
 function pageText(doc: Document): string {
-  const raw = doc.body?.textContent;
-  if (typeof raw !== "string") return "";
-  return raw
-    .replace(/[\p{Cc}\p{Bidi_Control}]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return norm(doc.body?.textContent, 0) ?? "";
 }
 
 function struck(node: Element): boolean {
-  const tag = node.tagName.toLowerCase();
-  if (tag === "s" || tag === "del" || tag === "strike") return true;
-  const style = node.getAttribute("style") ?? "";
-  return /line-through/i.test(style);
-}
-
-/** Visible text of a node, without struck-out prices. */
-function shown(root: Element): string {
-  const copy = root.cloneNode(true) as Element;
-  for (const node of [...copy.querySelectorAll("s, del, strike, [style]")]) {
-    if (struck(node)) node.remove();
+  for (let el: Element | null = node; el; el = el.parentElement) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === "s" || tag === "del" || tag === "strike") return true;
+    if (/line-through/i.test(el.getAttribute("style") ?? "")) return true;
   }
-  return clean(copy.textContent) ?? "";
+  return false;
 }
 
 function paiseOf(raw: string): number | null {
@@ -85,7 +92,6 @@ function paiseOf(raw: string): number | null {
 }
 
 function fareOf(text: string): FareQuote["fare"] {
-  if (PROMO.test(text)) return null;
   const range = RANGE.exec(text);
   if (range?.[1] && range[2]) {
     const from = paiseOf(range[1]);
@@ -95,23 +101,49 @@ function fareOf(text: string): FareQuote["fare"] {
       ? { kind: "exact", paise: from }
       : { kind: "range", from, to };
   }
-  const amounts = [...text.matchAll(new RegExp(EXACT, "g"))];
-  if (amounts.length !== 1 || !amounts[0]?.[1]) return null;
-  const paise = paiseOf(amounts[0][1]);
+  const exact = EXACT.exec(text);
+  if (!exact?.[1]) return null;
+  const paise = paiseOf(exact[1]);
   return paise === null ? null : { kind: "exact", paise };
 }
 
-function placeOf(input: Element | null): string | null {
-  if (!input) return null;
-  const value =
-    "value" in input && typeof input.value === "string" ? input.value : "";
-  return clean(value) ?? clean(input.getAttribute("value"));
+function fareFromCard(card: Element): FareQuote["fare"] {
+  const leaves = [...card.querySelectorAll("*")].filter(
+    (el) =>
+      el.children.length === 0 &&
+      (el.textContent ?? "").includes("₹") &&
+      !struck(el),
+  );
+  if (leaves.length !== 1) return null;
+  const text = norm(leaves[0]?.textContent);
+  return text ? fareOf(text) : null;
 }
 
-function samePlace(page: string, ours: string): boolean {
-  const a = page.toLowerCase();
-  const b = ours.toLowerCase();
-  return a === b || a.startsWith(`${b},`) || b.startsWith(`${a},`);
+function placeOf(input: Element | null): string | null {
+  if (!input || !("value" in input) || typeof input.value !== "string")
+    return null;
+  return norm(input.value);
+}
+
+function citySpellings(city: string): Set<string> {
+  const key = city.toLowerCase();
+  for (const group of CITY_SPELLINGS) {
+    if (group.includes(key)) return new Set(group);
+  }
+  return new Set([key]);
+}
+
+function samePlace(page: string, ours: RapidoPlace): boolean {
+  const name = norm(ours.name);
+  const city = norm(ours.city);
+  if (!name || !city) return false;
+  const parts = page
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+  if (parts.length < 2 || parts[0] !== name.toLowerCase()) return false;
+  const cities = citySpellings(city);
+  return parts.slice(1).some((part) => cities.has(part));
 }
 
 function slug(name: string): string {
@@ -122,11 +154,11 @@ function slug(name: string): string {
     .slice(0, 64);
 }
 
-function signedInPage(text: string): boolean {
+function loginShown(text: string): boolean {
+  if (/enter verification code/i.test(text)) return true;
+  if (/enter your mobile number/i.test(text)) return true;
   return (
-    /log in to rapido/i.test(text) &&
-    (/enter your phone number/i.test(text) ||
-      /enter your mobile number/i.test(text))
+    /log in to rapido/i.test(text) && /enter your phone number/i.test(text)
   );
 }
 
@@ -135,24 +167,19 @@ function vehiclesOf(doc: Document): FareQuote[] | null {
   if (!rows.length) return null;
   const out: FareQuote[] = [];
   for (const row of rows) {
-    const text = shown(row);
-    if (!text) continue;
-    const fare = fareOf(text);
-    const name = clean(row.querySelector(".card-content")?.textContent);
-    if (name && PROMO.test(name) && !fare) continue;
-    if (!name) continue;
+    const name = norm(row.querySelector(".card-content")?.textContent);
+    if (!name || (PROMO.test(name) && !fareFromCard(row))) continue;
     const id = slug(name);
     if (!id) continue;
-    const eta = ETA.exec(text);
+    const eta = ETA.exec(norm(row.textContent, 0) ?? "");
     const etaMin = eta ? Number(eta[1]) : null;
     out.push({
       company: "rapido",
       productId: id,
       vehicle: id,
       name,
-      fare,
+      fare: fareFromCard(row),
       etaMin: etaMin && etaMin > 0 ? etaMin : null,
-      bookable: !/\bvia app\b/i.test(text),
     });
   }
   return out.length ? out : null;
@@ -161,9 +188,10 @@ function vehiclesOf(doc: Document): FareQuote[] | null {
 /** Reads the fare page. Wrong places still come back as ok; the parser drops the fare. */
 export function readRapidoPage(doc: Document): RapidoAnswer {
   const text = pageText(doc);
-  if (signedInPage(text)) return { state: "needs-user", why: "sign-in" };
+  if (loginShown(text)) return { state: "needs-user", why: "sign-in" };
+  // The same popup also appears when the page's own fare request fails.
   if (text.includes("Service unavailable") && text.includes(NO_SERVICE))
-    return { state: "closed", opensAt: null };
+    return { state: "changed", code: "noService" };
 
   const pickupInput = doc.querySelector(PICKUP);
   const dropInput = doc.querySelector(DROP);
@@ -193,10 +221,7 @@ export function rapidoQuotes(
   trip: RapidoTrip,
 ): FareQuote[] {
   if (answer.state !== "ok") return [];
-  const pickup = clean(trip.pickup);
-  const drop = clean(trip.drop);
-  if (!pickup || !drop) return [];
-  if (!samePlace(answer.data.pickup, pickup)) return [];
-  if (!samePlace(answer.data.drop, drop)) return [];
+  if (!samePlace(answer.data.pickup, trip.pickup)) return [];
+  if (!samePlace(answer.data.drop, trip.drop)) return [];
   return answer.data.vehicles.filter((row) => row.fare);
 }

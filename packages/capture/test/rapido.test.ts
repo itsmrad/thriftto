@@ -4,11 +4,15 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import {
   type RapidoAnswer,
+  type RapidoTrip,
   rapidoQuotes,
   readRapidoPage,
 } from "../dist/rides/rapido.js";
 
-const trip = { pickup: "Koramangala", drop: "Indiranagar" };
+const trip: RapidoTrip = {
+  pickup: { name: "Koramangala", city: "Bengaluru" },
+  drop: { name: "Indiranagar", city: "Bengaluru" },
+};
 const file = (name: string) =>
   readFileSync(
     new URL(`./fixtures/rapido-${name}.html`, import.meta.url),
@@ -23,33 +27,52 @@ function ok(answer: RapidoAnswer) {
   return answer.data;
 }
 
+function card(inner: string) {
+  return file("fares").replace(
+    '<div class="card-wrap selected"><div class="card-header-wrap"><div class="card-content item-selected">Bike Direct</div></div><div>₹ 77 - ₹ 90</div></div>',
+    `<div class="card-wrap selected"><div class="card-header-wrap"><div class="card-content item-selected">Bike Direct</div></div>${inner}</div>`,
+  );
+}
+
 test("saved fare page: ranges, places, Logout is not a login", () => {
   const data = ok(read(file("fares")));
   assert.equal(data.pickup, "Koramangala, Bengaluru, Karnataka, India");
   assert.equal(data.drop, "Indiranagar, Bengaluru, Karnataka, India");
   assert.deepEqual(
-    data.vehicles.map((row) => [row.name, row.fare, row.etaMin, row.bookable]),
+    data.vehicles.map((row) => [row.name, row.fare, row.etaMin]),
     [
-      ["Cab XL", { kind: "range", from: 19700, to: 24000 }, null, true],
-      ["Bike Direct", { kind: "range", from: 7700, to: 9000 }, null, true],
-      ["Auto", { kind: "range", from: 15700, to: 17800 }, null, true],
-      ["Cab Non AC", { kind: "range", from: 12600, to: 15300 }, null, true],
-      ["Cab Premium", { kind: "range", from: 16400, to: 20100 }, null, true],
+      ["Cab XL", { kind: "range", from: 19700, to: 24000 }, null],
+      ["Bike Direct", { kind: "range", from: 7700, to: 9000 }, null],
+      ["Auto", { kind: "range", from: 15700, to: 17800 }, null],
+      ["Cab Non AC", { kind: "range", from: 12600, to: 15300 }, null],
+      ["Cab Premium", { kind: "range", from: 16400, to: 20100 }, null],
     ],
   );
   assert.equal(rapidoQuotes(read(file("fares")), trip).length, 5);
+  assert.equal("bookable" in (data.vehicles[0] ?? {}), false);
 });
 
-test("no service is closed, and Logout still is not a login", () => {
-  assert.deepEqual(read(file("closed")), { state: "closed", opensAt: null });
+test("service unavailable is changed, not closed", () => {
+  assert.deepEqual(read(file("closed")), {
+    state: "changed",
+    code: "noService",
+  });
   assert.deepEqual(rapidoQuotes(read(file("closed")), trip), []);
 });
 
-test("sign-in sheet asks the user; menu words alone do not", () => {
+test("sign-in, mobile number and code pages ask the user; menu words do not", () => {
   assert.deepEqual(read(file("signin")), {
     state: "needs-user",
     why: "sign-in",
   });
+  assert.deepEqual(read("<html><body>Enter your mobile number</body></html>"), {
+    state: "needs-user",
+    why: "sign-in",
+  });
+  assert.deepEqual(
+    read("<html><body>Log in to Rapido Enter verification code</body></html>"),
+    { state: "needs-user", why: "sign-in" },
+  );
   const menu = file("fares");
   assert.match(menu, /Logout/);
   assert.match(menu, /My Rides/);
@@ -68,6 +91,54 @@ test("changed page and a wrong trip give no fare", () => {
   const answer = read(other);
   assert.equal(answer.state, "ok");
   assert.deepEqual(rapidoQuotes(answer, trip), []);
+});
+
+test("place match needs the same name and city", () => {
+  const fares = file("fares");
+  const quotes = (html: string, next: RapidoTrip = trip) =>
+    rapidoQuotes(read(html), next);
+
+  const otherCity = fares
+    .replaceAll("Bengaluru", "Kochi")
+    .replaceAll("Karnataka", "Kerala");
+  assert.equal(read(otherCity).state, "ok");
+  assert.deepEqual(quotes(otherCity), []);
+
+  const short = fares
+    .replace(
+      'value="Koramangala, Bengaluru, Karnataka, India"',
+      'value="Koramangala"',
+    )
+    .replace(
+      'value="Indiranagar, Bengaluru, Karnataka, India"',
+      'value="Indiranagar"',
+    );
+  assert.equal(read(short).state, "ok");
+  assert.deepEqual(quotes(short), []);
+
+  assert.equal(
+    quotes(fares, {
+      pickup: { name: "Koramangala", city: "Bangalore" },
+      drop: { name: "Indiranagar", city: "Bangalore" },
+    }).length,
+    5,
+  );
+
+  assert.deepEqual(
+    quotes(fares, {
+      pickup: { name: "Indiranagar", city: "Bengaluru" },
+      drop: { name: "Koramangala", city: "Bengaluru" },
+    }),
+    [],
+  );
+
+  assert.deepEqual(
+    quotes(fares, {
+      pickup: { name: "Koramangala Village", city: "Bengaluru" },
+      drop: { name: "Indiranagar", city: "Bengaluru" },
+    }),
+    [],
+  );
 });
 
 test("remove or rename each marker: no price", () => {
@@ -103,49 +174,68 @@ test("remove or rename each marker: no price", () => {
   }
 });
 
-test("struck-out prices, promos and per-km rates are never fares", () => {
-  const full = file("fares");
-  const struck = full.replace(
-    "<div>₹ 77 - ₹ 90</div>",
-    "<div><s>₹ 77 - ₹ 90</s></div>",
-  );
-  const struckAnswer = read(struck);
-  assert.equal(struckAnswer.state, "ok");
-  if (struckAnswer.state === "ok") {
-    const bike = struckAnswer.data.vehicles.find(
-      (row) => row.name === "Bike Direct",
-    );
-    assert.equal(bike?.fare, null);
+test("an emptied live field does not fall back to the value attribute", () => {
+  const doc = parse(file("fares"));
+  const pickup = doc.querySelector('input[name="pickup"]') as HTMLInputElement;
+  pickup.setAttribute("value", "Koramangala, Bengaluru, Karnataka, India");
+  Object.defineProperty(pickup, "value", {
+    configurable: true,
+    get: () => "",
+  });
+  assert.deepEqual(readRapidoPage(doc), {
+    state: "changed",
+    code: "emptyPlaces",
+  });
+});
+
+test("half ranges, glued card text, promos and split amounts give no fare", () => {
+  const cases: [string, FareQuoteFare][] = [
+    ["<div>₹ 77 - ₹ </div>", null],
+    ["<div>₹ 77 - 90</div>", null],
+    ['<div class="old">₹ 97 - ₹ 120</div><div>₹ 77 - ₹ 90</div>', null],
+    [
+      "<div>₹ 77 - ₹ 90</div><div>5 mins</div>",
+      { kind: "range", from: 7700, to: 9000 },
+    ],
+    ["<div>₹ 77</div><div>4 mins</div>", { kind: "exact", paise: 7700 }],
+    ["<div>₹ 20 off</div>", null],
+    ["<div>₹ 77.90</div>", null],
+    ["<div><s>₹ 77 - ₹ 90</s></div>", null],
+    ["<div>₹ 12/km</div>", null],
+  ];
+  for (const [inner, fare] of cases) {
+    const answer = read(card(inner));
+    if (fare) {
+      const bike = ok(answer).vehicles.find(
+        (row) => row.name === "Bike Direct",
+      );
+      assert.deepEqual(bike?.fare, fare, inner);
+    } else {
+      assert.equal(answer.state, "ok", inner);
+      if (answer.state === "ok") {
+        const bike = answer.data.vehicles.find(
+          (row) => row.name === "Bike Direct",
+        );
+        assert.equal(bike?.fare, null, inner);
+        assert.equal(
+          rapidoQuotes(answer, trip).some((row) => row.name === "Bike Direct"),
+          false,
+          inner,
+        );
+      }
+    }
   }
-  const promo = full.replace(
+  const promo = file("fares").replace(
     '<div class="cash-payment">Cash</div>',
     '<div class="card-wrap"><div class="card-content">Save up to ₹50</div></div><div class="cash-payment">Cash</div>',
   );
   assert.equal(ok(read(promo)).vehicles.length, 5);
-  const perKm = full.replace("<div>₹ 77 - ₹ 90</div>", "<div>₹ 12/km</div>");
-  const perKmAnswer = read(perKm);
-  assert.equal(perKmAnswer.state, "ok");
-  if (perKmAnswer.state === "ok") {
-    const bike = perKmAnswer.data.vehicles.find(
-      (row) => row.name === "Bike Direct",
-    );
-    assert.equal(bike?.fare, null);
-    assert.equal(
-      rapidoQuotes(perKmAnswer, trip).some((row) => row.name === "Bike Direct"),
-      false,
-    );
-  }
 });
 
-test("via app keeps the fare and is not bookable here", () => {
-  const html = file("fares").replace(
-    "<div>₹ 197 - ₹ 240</div>",
-    "<div>₹ 197 - ₹ 240 via app</div>",
-  );
-  const cab = ok(read(html)).vehicles.find((row) => row.name === "Cab XL");
-  assert.deepEqual(cab?.fare, { kind: "range", from: 19700, to: 24000 });
-  assert.equal(cab?.bookable, false);
-});
+type FareQuoteFare =
+  | { kind: "exact"; paise: number }
+  | { kind: "range"; from: number; to: number }
+  | null;
 
 test("fixtures hold no leftover ids, tokens, cookies, coordinates or personal data", () => {
   const dir = new URL("./fixtures/", import.meta.url);
