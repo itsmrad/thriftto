@@ -28,6 +28,10 @@ infisical run --path=/ --path=/api -- env THRIFTTO_API_PORT=3001 corepack pnpm -
 infisical run -- env THRIFTTO_API_PORT=3001 corepack pnpm --filter @thriftto/web dev
 ```
 
+The mobile app still uses port 3000: after moving the API, set
+`EXPO_PUBLIC_INGEST_ENDPOINT` (and `EXPO_PUBLIC_PRICES_ENDPOINT` if used) to
+the new port, and use the same port in `adb reverse`.
+
 Machine-specific paths are not stored; set them in your shell:
 
 ```sh
