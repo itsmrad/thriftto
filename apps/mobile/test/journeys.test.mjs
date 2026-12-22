@@ -531,6 +531,31 @@ test("the cart counts the stores it compared and gives the reason for each other
   assert.match(ui.text(), /Your plan/);
   assert.doesNotMatch(ui.text(), /Lowest[^|]* on items/);
 });
+test("a store that timed out on one item's search is not compared, whatever it said about another", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Blinkit, ₹29/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 1, 45)]);
+  await ui.tick(120_000);
+  assert.match(ui.text(), /Didn’t load in time/);
+  await ui.press(/^Add Nandini/);
+  await ui.press(/^Add 1 Nandini/);
+  await ui.press(/^View cart/);
+  assert.match(ui.text(), /Not compared: Zepto, Instamart, BigBasket/);
+  assert.doesNotMatch(ui.text(), /Zepto \(\d of 2 items\)/);
+  // A refresh asks again. Now Zepto answers for both, and has only one.
+  await ui.press("Refresh cart prices");
+  await ui.press(/^Refresh prices/);
+  for (let web = ui.webs()[0]; web; web = ui.webs()[0]) {
+    const index = /Nandini/.test(decodeURIComponent(web.source.uri)) ? 1 : 0;
+    const store = web.source.uri.includes("zepto") ? "zepto" : "blinkit";
+    const found = store === "zepto" && index ? [] : [milk(store, index, 40)];
+    await ui.capture(store, found);
+  }
+  assert.match(ui.text(), /Left out: Zepto \(1 of 2 items\)\. Not compared/);
+});
 test("with the real fee settings a Blinkit cart shows no full total, saving or plan", async (t) => {
   const ui = await results(t, null);
   await ui.press(/^Add Nandini/);

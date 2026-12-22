@@ -46,8 +46,8 @@ export type BasketPlan = {
   totalPaise: number | null;
 };
 
-/** A store that is not in the number of stores compared, and why. Without a price it may not have answered at all. */
-export type LeftOut = { provider: Provider; reason: string; priced: boolean };
+/** A store that is not in the number of stores compared, and why. Unless `sure`, it may just not have answered. */
+export type LeftOut = { provider: Provider; reason: string; sure: boolean };
 
 const normalize = (s: string) => s.toLowerCase().trim().replace(/\s+/g, " ");
 const pack = (s: string) => normalize(s).replace(/(\d) (kg|g|ml|l)\b/g, "$1$2");
@@ -328,6 +328,7 @@ export function optimizeBasket({
     const store = stores.indexOf(provider);
     const { items, paise } = alone.get(store) ?? { items: 0, paise: 0 };
     const state = feeState(fees[provider], paise);
+    const count = `${items} of ${cart.length} ${cart.length === 1 ? "item" : "items"}`;
     const reason = unconfirmed.includes(provider)
       ? "location not confirmed"
       : clash.has(provider)
@@ -335,7 +336,7 @@ export function optimizeBasket({
         : items < cart.length
           ? old.has(store)
             ? "prices out of date"
-            : `${items} of ${cart.length} ${cart.length === 1 ? "item" : "items"}`
+            : count
           : state === "unknown"
             ? "fees not known"
             : belowMinimum(fees[provider], paise)
@@ -346,7 +347,8 @@ export function optimizeBasket({
       left.push({
         provider,
         reason,
-        priced:
+        sure:
+          reason !== count &&
           connected.includes(provider) &&
           quotes.some((offer) => offer.provider === provider),
       });

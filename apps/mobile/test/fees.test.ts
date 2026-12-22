@@ -278,9 +278,18 @@ test("a store without every item is left out of the number and says how many it 
     ...breads.filter(({ provider }) => provider !== "bigbasket"),
     out,
   ];
-  assert.deepEqual(verdict(offers, { cart }), [
-    `Lowest of the 4 stores checked, ${LIMIT}`,
-    "Left out: Blinkit (fees not known), BigBasket (1 of 2 items), JioMart (1 of 2 items).",
+  const claimed = `Lowest of the 4 stores checked, ${LIMIT}`;
+  assert.deepEqual(
+    verdict(offers, { cart, answered: ["bigbasket", "jiomart"] }),
+    [
+      claimed,
+      "Left out: Blinkit (fees not known), BigBasket (1 of 2 items), JioMart (1 of 2 items).",
+    ],
+  );
+  // JioMart gave a price for the milk, but no answer about the bread: that is no missing item.
+  assert.deepEqual(verdict(offers, { cart, answered: ["bigbasket"] }), [
+    claimed,
+    "Left out: Blinkit (fees not known), BigBasket (1 of 2 items). Not compared: JioMart.",
   ]);
 });
 

@@ -51,9 +51,11 @@ import {
   setupPage,
 } from "./search";
 import {
+  answeredAll,
   basketAdvice,
   cartSummary,
   currentPrice,
+  type Hear,
   leftOut,
   nextOrder,
   type OrderSession,
@@ -264,9 +266,9 @@ export function CartSheet({
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
   answered?: (provider: Provider, outcome?: StoreResult) => void;
-  /** The stores that answered a search for something in this cart. */
-  heard: readonly Provider[];
-  hear: (stores: readonly Provider[]) => void;
+  /** Which store answered the last search for which item. */
+  heard: readonly string[];
+  hear: Hear;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
   unconfirmed: readonly Provider[];
@@ -406,7 +408,10 @@ export function CartSheet({
       update: (job, result) => {
         completed.add(job.id);
         answered?.(job.provider, result);
-        if (replied(result)) hear([job.provider]);
+        const keys = batch.find(({ id }) => id === job.id)?.keys;
+        for (const item of cart)
+          if (keys?.includes(item.key))
+            hear(item, replied(result) ? [job.provider] : [], [job.provider]);
         if (result.status === "found") partial.push(...result.items);
         setProgress({ done: completed.size, total: batch.length });
       },
@@ -854,7 +859,9 @@ export function CartSheet({
               : (plan.pinned ?? plan.lowest)) ?? "Your plan"}
           </Text>
           {!!plan.left.length && (
-            <Text style={s.note}>{leftOut(plan.left, heard)}</Text>
+            <Text style={s.note}>
+              {leftOut(plan.left, answeredAll(heard, cart))}
+            </Text>
           )}
           <Text style={s.note}>
             {plan.single

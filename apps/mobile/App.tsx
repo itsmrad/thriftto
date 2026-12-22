@@ -98,6 +98,8 @@ import {
 import {
   addError,
   addSelection,
+  type Hear,
+  heardKey,
   nextOrder,
   type OrderSession,
   type ProductPacks,
@@ -453,16 +455,22 @@ function Compare() {
   const [refusal, setRefusal] = useState<StoreResult>();
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
-  const [basketHeard, setBasketHeard] = useState<readonly Provider[]>([]);
-  const hear = (stores: readonly Provider[]) =>
-    setBasketHeard((previous) => [
-      ...new Set(cart.length ? [...previous, ...stores] : stores),
-    ]);
+  const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
+  const hear: Hear = (item, answered, asked = PROVIDERS) =>
+    setBasketHeard((previous) => {
+      const old = asked.map((provider) => heardKey(provider, item));
+      return [
+        ...previous.filter((key) => !old.includes(key)),
+        ...answered.map((provider) => heardKey(provider, item)),
+      ];
+    });
   const dropOffers = (provider: Provider) => {
     setBasketOffers((items) =>
       items.filter((item) => item.provider !== provider),
     );
-    setBasketHeard((stores) => stores.filter((store) => store !== provider));
+    setBasketHeard((keys) =>
+      keys.filter((key) => !key.startsWith(`${provider}:`)),
+    );
   };
 
   const [page, setPage] = useState<Visible>();
@@ -873,7 +881,10 @@ function Compare() {
       }
       return [...offers.values()];
     });
-    hear(PROVIDERS.filter((provider) => !missing.includes(provider)));
+    hear(
+      item,
+      PROVIDERS.filter((provider) => !missing.includes(provider)),
+    );
     recentItems.remember({
       provider: item.provider,
       label: item.label,
@@ -1303,7 +1314,8 @@ function Compare() {
                   ...previous,
                   ...lines.flatMap((line) => line.items ?? []),
                 ]);
-                hear(lines.flatMap((line) => line.answered ?? []));
+                for (const { chosen, answered } of lines)
+                  if (chosen) hear(chosen, answered ?? []);
                 updateCart(() => next);
                 setCartOpen(true);
                 return true;

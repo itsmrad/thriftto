@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
-import { type Provider, STORES } from "./capture";
+import { PROVIDERS, type Provider, STORES } from "./capture";
 import { type CartItem, paise } from "./cart";
 import {
   compareList,
@@ -423,7 +423,11 @@ export function Assistant({
                     plan.lowest,
                     leftOut(
                       plan.left,
-                      lines.flatMap((line) => line.answered ?? []),
+                      PROVIDERS.filter((provider) =>
+                        lines.every((line) =>
+                          line.answered?.includes(provider),
+                        ),
+                      ),
                     ),
                     ...plan.best.orders.map((o) => o.minimumNote),
                   ].map(

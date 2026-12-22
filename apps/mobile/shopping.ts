@@ -25,6 +25,7 @@ export {
 
 import {
   confirmPin,
+  PROVIDERS,
   type Provider,
   type ReviewItem,
   STORES,
@@ -278,13 +279,31 @@ export function notCompared(missing: readonly Provider[], short = false) {
   return `Not compared: ${missing.length > 2 ? `${missing.length} stores` : names}`;
 }
 
-/** Names every store outside a basket's comparison: "Not compared" only if it gave no answer, else the true reason. */
+/** Records which of the asked stores (all by default) answered the last search for an item. */
+export type Hear = (
+  item: Pick<CartItem, "label" | "pack">,
+  answered: readonly Provider[],
+  asked?: readonly Provider[],
+) => void;
+export const heardKey = (provider: Provider, item: Parameters<Hear>[0]) =>
+  `${provider}:${item.label} ${item.pack}`.toLowerCase().replace(/\s+/g, "");
+
+/** Only a store that answered for every item can be said to lack one. */
+export const answeredAll = (
+  heard: readonly string[],
+  cart: readonly CartItem[],
+) =>
+  PROVIDERS.filter((provider) =>
+    cart.every((item) => heard.includes(heardKey(provider, item))),
+  );
+
+/** Names every store outside a basket's comparison: "Not compared" if it left a search unanswered, else the reason. */
 export function leftOut(
   left: readonly LeftOut[],
   answered: readonly Provider[],
 ) {
   const silent = (store: LeftOut) =>
-    !store.priced && !answered.includes(store.provider);
+    !store.sure && !answered.includes(store.provider);
   const known = left
     .filter((store) => !silent(store))
     .map(({ provider, reason }) => `${STORES[provider].name} (${reason})`);
