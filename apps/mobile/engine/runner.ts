@@ -13,8 +13,12 @@ const MAX_MESSAGE = 2_000_000;
 export const COMMAND_MS = 10_000;
 /** After a load failed without a network, the next one waits this long. */
 export const OFFLINE_MS = 5_000;
-/** iOS "not connected" and Android "host lookup failed". */
-const OFFLINE_CODES = [-1009, -2];
+/** iOS says a load started before there is a new document. If none has spoken by then, the old one is asked. */
+export const ASK_AGAIN_MS = 2_000;
+/** iOS "not connected". */
+const NOT_CONNECTED = -1009;
+/** Android "host not found": no network, or only this address is dead or blocked. */
+const NOT_FOUND = -2;
 
 export type PageJob<T> = PageRequest & {
   /** Usually `pageAnswerSchema(...)` from core. An answer that doesn't fit is `changed`. */
@@ -28,13 +32,16 @@ export type PageJob<T> = PageRequest & {
 };
 
 /**
- * `behind-rides`: nothing was pressed, because ride pages hold the slots. The same id may be used again
- * once one of them ends. Only the user ends a ride.
+ * - `accepted`: the page took the command. That is not yet an order: read the page to know.
+ * - `refused`: nothing was pressed, always.
+ * - `unknown`: it may have been pressed. Never press again; look at the page or the orders.
+ * - `behind-rides`: nothing was pressed, because ride pages hold the slots. The same id may be used again
+ *   once one of them ends. Only the user ends a ride.
  */
 export type CommandResult = "accepted" | "refused" | "unknown" | "behind-rides";
 
 export type OpenPage = {
-  /** Presses one of the page's named buttons, once per id. It is never repeated. */
+  /** Presses one of the page's named buttons, once per id. The same id again gives the same result again. */
   run: (command: { id: string; name: string }) => Promise<CommandResult>;
   /** Raises this same page for the user, or loads it again if it is gone. `false` hides it. */
   show: (visible?: boolean) => void;
@@ -69,6 +76,8 @@ type Run = {
   ask?: string | undefined;
   token: string;
   mountedAt: number;
+  /** When the page itself must have answered, a second before our deadline. */
+  until: number;
   timer?: unknown;
   answered: boolean;
   closed: boolean;
@@ -76,7 +85,8 @@ type Run = {
   locked: boolean;
   pressed: boolean;
   reloaded: boolean;
-  seen: string[];
+  /** Every press, by id. */
+  results: Map<string, Promise<CommandResult>>;
   pending: Map<
     string,
     { doc: string; settle: (result: CommandResult) => void }
@@ -127,14 +137,17 @@ export function createEngine(options: {
   /** After all pages crashed: reads come back one at a time. */
   let recovery: { line: Run[]; current?: Run | undefined } | undefined;
 
+  /** Runs while a failed load says there is no network. */
+  let offline: unknown;
+
   const iso = () => new Date(now()).toISOString();
 
   function changed() {
     snapshot = mounted.map((run) => {
       const setup: PageSetup = {
         token: run.token,
-        waitMs: Math.max(1_000, run.job.timeoutMs - 1_000),
-        seen: run.seen,
+        until: run.until,
+        seen: [...run.results.keys()],
         context: {
           place: run.job.place
             ? { pin: run.job.place.pin, storeId: run.job.place.storeId }
@@ -167,6 +180,25 @@ export function createEngine(options: {
     run.doc = undefined;
     run.ask = options.id();
     sendTo(run, { ask: run.ask });
+  }
+
+  function setOnline(online: boolean) {
+    timers.clear(offline);
+    offline = online
+      ? undefined
+      : timers.set(() => setOnline(true), OFFLINE_MS);
+    limiter.set({ online });
+  }
+
+  /** A page nobody looks at and that isn't locked must answer in time. */
+  function deadline(run: Run) {
+    timers.clear(run.timer);
+    run.until = now() + run.job.timeoutMs - 1_000;
+    if (!run.shown && !run.locked && !run.answered)
+      run.timer = timers.set(
+        () => finish(run, { state: "timeout" }),
+        run.job.timeoutMs,
+      );
   }
 
   function tell(fn: () => void) {
@@ -210,11 +242,7 @@ export function createEngine(options: {
     run.token = options.id();
     run.mountedAt = now();
     mounted.push(run);
-    if (!run.shown && !run.answered)
-      run.timer = timers.set(
-        () => finish(run, { state: "timeout" }),
-        run.job.timeoutMs,
-      );
+    deadline(run);
     changed();
   }
 
@@ -249,10 +277,11 @@ export function createEngine(options: {
     notify();
   }
 
-  /** A page that already gave its result is gone, and nobody asked for that. */
+  /** A page that was kept, shown or pressed is gone, and nobody asked for that. */
   function lose(run: Run) {
     release(run);
-    if (run.gone) tell(run.gone);
+    finish(run, { state: "timeout" });
+    if (run.gone && !run.closed) tell(run.gone);
     advance();
   }
 
@@ -262,14 +291,20 @@ export function createEngine(options: {
     timers.clear(run.timer);
     if (read.state === "ok" || read.state === "empty")
       limiter.good(run.adapter.site);
+    // Keeping the page can close it in the same call. The caller hears the result first.
+    const { gone } = run;
+    run.gone = undefined;
     const useful = ["ok", "empty", "needs-user"].includes(read.state);
     const stays =
       run.key &&
       (run.shown ||
         run.locked ||
         (useful && run.job.keep !== "once" && run.slot?.become("held")));
+    run.gone = gone;
+    const lost = stays && !run.key;
     if (!stays) release(run);
     tell(() => run.on(read));
+    if (lost && gone && !run.closed) tell(gone);
     advance();
   }
 
@@ -282,7 +317,14 @@ export function createEngine(options: {
   function advance() {
     if (!recovery) return;
     const { current, line } = recovery;
-    if (current?.owner && !current.answered) return;
+    // A page the user looks at, or a ride, can take for ever. The other stores don't wait for it.
+    if (
+      current?.owner &&
+      !current.answered &&
+      !current.shown &&
+      !current.locked
+    )
+      return;
     recovery.current = line.shift();
     if (recovery.current) acquire(recovery.current, "read");
     else recovery = undefined;
@@ -301,7 +343,7 @@ export function createEngine(options: {
     if (run.answered) return lose(run);
     release(run);
     finish(run, { state: "changed", code: "page-crashed" });
-    if (run.pressed && run.gone) tell(run.gone);
+    if (run.pressed && run.gone && !run.closed) tell(run.gone);
   }
 
   function crashAll() {
@@ -396,24 +438,31 @@ export function createEngine(options: {
         gone,
         token: "",
         mountedAt: 0,
+        until: 0,
         answered: false,
         closed: false,
         shown: false,
         locked: false,
         pressed: false,
         reloaded: false,
-        seen: [],
+        results: new Map(),
         pending: new Map(),
       };
       if (onHost(job.url, adapter.hosts)) queue(run);
       else finish(run, { state: "changed", code: "wrong-address" });
 
       function become(kind: "held" | "locked" | "searching") {
-        if (!run.key || !run.slot?.become(kind)) return false;
+        if (!run.key) return false;
+        // A page the user looks at goes back to being the user's, or a background page could close it.
+        const done =
+          kind === "held" && run.shown
+            ? run.slot?.become("user", true)
+            : run.slot?.become(kind);
+        if (!done) return false;
         run.locked = kind !== "held";
-        // A locked page has no deadline: a ride can take long.
-        if (run.locked) timers.clear(run.timer);
-        notify();
+        deadline(run);
+        changed();
+        advance();
         return true;
       }
       return {
@@ -423,13 +472,14 @@ export function createEngine(options: {
           // The caller may be inside one of our callbacks. Only after it has every page that must close
           // for this one been told, so nothing is pressed before that.
           await undefined;
+          const before = run.results.get(id);
+          if (before) return before;
           const { doc } = run;
-          if (!doc || run.seen.includes(id)) return "refused";
+          if (!doc) return "refused";
           if (!run.locked && !become("locked"))
             return run.slot?.behindRides() ? "behind-rides" : "refused";
-          run.seen = [...run.seen, id];
           run.pressed = true;
-          return new Promise((resolve) => {
+          const result = new Promise<CommandResult>((resolve) => {
             const timer = timers.set(() => settle("unknown"), COMMAND_MS);
             const settle = (result: CommandResult) => {
               timers.clear(timer);
@@ -437,22 +487,27 @@ export function createEngine(options: {
               resolve(result);
             };
             run.pending.set(id, { doc, settle });
-            // A page that loads again must know this id too.
-            changed();
-            sendTo(run, { id, name });
           });
+          run.results.set(id, result);
+          // A page that loads again must know this id too.
+          changed();
+          sendTo(run, { id, name, doc });
+          return result;
         },
         show(visible = true) {
           if (run.closed || visible === run.shown) return;
+          if (!onHost(job.url, adapter.hosts)) return;
           if (!visible) {
             if (!run.locked && !run.slot?.become("held")) return lose(run);
             run.shown = false;
+            deadline(run);
             return changed();
           }
           if (run.key && run.slot?.become("user")) {
-            timers.clear(run.timer);
             run.shown = true;
-            return changed();
+            deadline(run);
+            changed();
+            return advance();
           }
           release(run);
           if (recovery)
@@ -460,6 +515,7 @@ export function createEngine(options: {
           run.shown = true;
           run.reloaded = false;
           acquire(run, "user");
+          advance();
         },
         close() {
           if (run.closed) return;
@@ -497,10 +553,18 @@ export function createEngine(options: {
     started(key: string) {
       const run = byKey(key);
       if (!run) return;
+      // Without a deadline of ours, each new page gets the full time.
+      if ((run.shown || run.locked) && !run.answered) {
+        deadline(run);
+        changed();
+      }
       if (options.android) return identify(run);
-      // iOS says it while the old document still runs, so that one isn't asked.
+      // iOS says it while the old document still runs, so that one isn't asked yet.
       run.doc = undefined;
       run.ask = undefined;
+      timers.set(() => {
+        if (run.key === key && !run.doc) identify(run);
+      }, ASK_AGAIN_MS);
     },
     message(key: string, sender: string, data: string) {
       const run = byKey(key);
@@ -517,7 +581,11 @@ export function createEngine(options: {
         if (run.ask && message.hello === run.ask) {
           run.doc = message.doc;
           run.ask = undefined;
-        } else if (message.doc !== run.doc) identify(run);
+          // A page that speaks came over the network.
+          if (offline !== undefined) setOnline(true);
+        } else if (message.hello === true && message.doc !== run.doc)
+          // Only a real hello. Asking again for a late answer would go round for ever.
+          identify(run);
         return;
       }
       if (typeof message.command === "string") {
@@ -543,10 +611,10 @@ export function createEngine(options: {
     loadError(key: string, code: number) {
       const run = byKey(key);
       if (!run) return;
-      if (!OFFLINE_CODES.includes(code))
+      const others = mounted.some((other) => other !== run && other.doc);
+      if (code !== NOT_CONNECTED && (code !== NOT_FOUND || others))
         return finish(run, { state: "changed", code: "load-failed" });
-      limiter.set({ online: false });
-      timers.set(() => limiter.set({ online: true }), OFFLINE_MS);
+      setOnline(false);
       finish(run, { state: "offline" });
     },
     crashed(key: string) {

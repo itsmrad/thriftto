@@ -16,7 +16,8 @@ export type PageContext = {
 /** What the engine hands to a page script, as an argument around its code. */
 export type PageSetup = {
   token: string;
-  waitMs: number;
+  /** When a page that isn't understood must say so, just before the engine's own deadline. */
+  until: number;
   seen: string[];
   context: PageContext;
 };
@@ -47,7 +48,7 @@ export function answerPage<T>(
   read: (context: PageContext) => PageAnswer<T>,
   commands: Record<string, () => void> = {},
 ) {
-  const { token, waitMs, seen, context } = thrifttoPage;
+  const { token, until, seen, context } = thrifttoPage;
   // Android can inject the script twice into one document. Two listeners would press twice.
   const mark = `thriftto-page-${token}`;
   if (mark in window) return;
@@ -68,8 +69,18 @@ export function answerPage<T>(
     send(final);
   };
   window.addEventListener(`thriftto-run-${token}`, (event) => {
-    const { id, name, ask } = (
-      event as CustomEvent<{ id: string; name: string; ask?: string }>
+    const {
+      id,
+      name,
+      ask,
+      doc: wanted,
+    } = (
+      event as CustomEvent<{
+        id: string;
+        name: string;
+        ask?: string;
+        doc?: string;
+      }>
     ).detail;
     if (ask) {
       send({ hello: ask });
@@ -77,6 +88,8 @@ export function answerPage<T>(
       if (final) send(final);
       return;
     }
+    // Meant for the page that was here before.
+    if (wanted !== doc) return;
     if (used.has(id) || !Object.hasOwn(commands, name))
       return send({ command: id, result: "refused" });
     used.add(id);
@@ -89,6 +102,9 @@ export function answerPage<T>(
   window.addEventListener("pageshow", ({ persisted }) => {
     if (persisted) send({ hello: true });
   });
+  // iOS can say "load started" for a jump inside this page. The engine then waits for a word from it.
+  for (const moved of ["hashchange", "popstate"])
+    window.addEventListener(moved, () => send({ hello: true }));
 
   const started = Date.now();
   let last = "";
@@ -106,7 +122,7 @@ export function answerPage<T>(
       last = text;
       since = now;
     }
-    const late = now - started >= waitMs;
+    const late = now >= Math.max(until, started + SETTLE_MS);
     const settled = now - since >= SETTLE_MS;
     // A page that isn't understood yet may still be loading.
     if (settled && (answer.state !== "changed" || late)) return finish(answer);

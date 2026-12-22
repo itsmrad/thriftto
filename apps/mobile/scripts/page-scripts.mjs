@@ -10,6 +10,7 @@ export function checkScript(entry, code, marker, listing = false) {
     /(?:\.\s*|\[\s*["'`])cookie\b|localStorage|sessionStorage|indexedDB|\bfetch\s*\(|\beval\s*\(/i.test(
       code,
     ) ||
+    /\{[^{}]*\bcookie\b[^{}]*\}\s*=[^=>]/.test(code) ||
     /\b(?:sendBeacon|WebSocket|EventSource|cookieStore|Function)\b|\bimport\s*\(/.test(
       code,
     ) ||
@@ -39,7 +40,11 @@ function find(app, kind) {
     for (const file of readdirSync(path).sort()) {
       const entry = `${folder}/${file}`;
       if (!file.endsWith(`-${kind}.ts`)) {
-        if (new RegExp(`[-_.]${kind}\\.\\w+$`, "i").test(file))
+        const Kind = kind[0].toUpperCase() + kind.slice(1);
+        if (
+          new RegExp(`[-_.]${kind}\\.\\w+$`, "i").test(file) ||
+          new RegExp(`${Kind}\\.\\w+$`).test(file)
+        )
           throw new Error(`${entry}: the name must end in -${kind}.ts`);
         continue;
       }

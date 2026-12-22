@@ -13,9 +13,11 @@ import { pageScripts } from "../capture.bundle.ts";
 import { createLimiter } from "../engine/limiter.ts";
 import { embeddedCounts } from "../engine/page.ts";
 import {
+  ASK_AGAIN_MS,
   COMMAND_MS,
   createEngine,
   OFFLINE_MS,
+  type OpenPage,
   type PageJob,
 } from "../engine/runner.ts";
 import { sources } from "../sources.bundle.ts";
@@ -55,11 +57,24 @@ const answer: PageJob<number[]>["answer"] = {
 };
 
 type Behaviour =
-  string | "hang" | "crash" | "rubbish" | "403" | "offline" | "elsewhere";
+  | string
+  | "hang"
+  | "crash"
+  | "rubbish"
+  | "403"
+  | "offline"
+  | "dead"
+  | "elsewhere";
+
+const DELAY_MS = 5;
 
 /** A phone with virtual time: it mounts what the engine asks for and runs the real page script. */
 async function phone(
-  options: { android?: boolean; sites?: Record<string, Behaviour> } = {},
+  options: {
+    android?: boolean;
+    sites?: Record<string, Behaviour>;
+    loadMs?: number;
+  } = {},
 ) {
   const time: Clock = clock();
   let ids = 0;
@@ -87,6 +102,9 @@ async function phone(
   const messages: { key: string; data: string }[] = [];
   let most = 0;
   let booked = 0;
+  let sent = 0;
+  /** Everything between the app and a page takes a moment, so more than one thing can be on its way. */
+  const later = (fn: () => void) => void time.timers.set(fn, DELAY_MS);
 
   function crash(key: string) {
     const dead = options.android ? [...views.keys()] : [key];
@@ -110,13 +128,15 @@ async function phone(
       (data) => {
         messages.push({ key, data });
         // Android gives the origin only, iOS the full address.
-        engine.message(key, options.android ? origin : page.url, data);
+        later(() =>
+          engine.message(key, options.android ? origin : page.url, data),
+        );
       },
     );
     view.doc.document
       .querySelector("#book")
       ?.addEventListener("click", () => booked++);
-    if (options.android) engine.started(key);
+    if (options.android) later(() => engine.started(key));
     finished(key);
   }
   /** The page has loaded, so the script goes in. Android also says this for a jump inside a page. */
@@ -137,29 +157,37 @@ async function phone(
       const source = new URL(url).hostname.replace(".example", "");
       views.set(key, { source });
       loads.push(source);
-      engine.attach(key, (code) => views.get(key)?.doc?.run(code));
-      time.timers.set(() => {
-        if (!views.has(key)) return;
-        const what = sites[source] ?? OK;
-        if (what === "hang") return;
-        if (what === "crash") return crash(key);
-        if (what === "403") return engine.httpError(key, url, 403);
-        if (what === "offline") return engine.loadError(key, -1009);
-        if (what === "elsewhere")
-          return void engine.allow(key, "https://other.example/", true);
-        if (what === "rubbish") {
-          for (const data of [
-            "",
-            "{",
-            "null",
-            "[]",
-            '{"type":"thriftto-page"}',
-          ])
-            engine.message(key, url, data);
-          return;
-        }
-        load(key, what);
-      }, 500);
+      engine.attach(key, (code) => {
+        sent++;
+        // It runs in whatever document is there when it arrives.
+        later(() => views.get(key)?.doc?.run(code));
+      });
+      time.timers.set(
+        () => {
+          if (!views.has(key)) return;
+          const what = sites[source] ?? OK;
+          if (what === "hang") return;
+          if (what === "crash") return crash(key);
+          if (what === "403") return engine.httpError(key, url, 403);
+          if (what === "offline") return engine.loadError(key, -1009);
+          if (what === "dead") return engine.loadError(key, -2);
+          if (what === "elsewhere")
+            return void engine.allow(key, "https://other.example/", true);
+          if (what === "rubbish") {
+            for (const data of [
+              "",
+              "{",
+              "null",
+              "[]",
+              '{"type":"thriftto-page"}',
+            ])
+              engine.message(key, url, data);
+            return;
+          }
+          load(key, what);
+        },
+        sites[source] === "dead" ? 100 : (options.loadMs ?? 500),
+      );
     }
   });
 
@@ -215,9 +243,17 @@ async function phone(
         ),
     most: () => most,
     booked: () => booked,
+    sent: () => sent,
+    async press(page: OpenPage, id: string, name = "book") {
+      const result = page.run({ id, name });
+      await tick();
+      time.advance(50);
+      return result;
+    },
   };
 }
 
+type Phone = Awaited<ReturnType<typeof phone>>;
 const state = (read: Read<unknown> | undefined) =>
   read && ("code" in read ? `${read.state}:${read.code}` : read.state);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -231,8 +267,8 @@ test("each result arrives by itself, with its time, and its page goes", async ()
   assert.deepEqual(p.reads.blinkit, {
     state: "ok",
     data: [3000],
-    // Half a second to load, and 1.2 s in which the answer didn't change.
-    at: "2026-12-22T10:00:01.700Z",
+    // Half a second to load, 1.2 s in which the answer didn't change, and its way to us.
+    at: "2026-12-22T10:00:01.705Z",
   });
   assert.equal(p.reads.zepto?.state, "empty");
   assert.deepEqual(p.engine.pages(), []);
@@ -353,6 +389,8 @@ test("nothing is pressed before the other page on the site has closed", async ()
     stop() {},
     refused() {},
   });
+  await tick();
+  p.time.advance(50);
   assert.equal(await pressed, "accepted");
   assert.equal(pagesAtPress, 1);
   assert.equal(p.booked(), 1);
@@ -431,28 +469,29 @@ test("a press happens once, and never again after a crash or a new load", async 
   for (const android of [false, true]) {
     const p = await phone({ android });
     const page = p.open("uber", { keep: "held" });
-    assert.equal(await page.run({ id: "early", name: "book" }), "refused");
+    assert.equal(await p.press(page, "early"), "refused");
     p.time.advance(3_000);
     assert.equal(p.reads.uber?.state, "ok");
-    assert.equal(await page.run({ id: "a", name: "book" }), "accepted");
+    assert.equal(await p.press(page, "a"), "accepted");
     assert.equal(p.booked(), 1);
-    assert.equal(await page.run({ id: "a", name: "book" }), "refused");
-    assert.equal(await page.run({ id: "b", name: "constructor" }), "refused");
+    // The same press again gives the same result again.
+    assert.equal(await p.press(page, "a"), "accepted");
+    assert.equal(await p.press(page, "b", "constructor"), "refused");
     assert.equal(p.booked(), 1);
     // The store loads its page again. Our script starts over and still knows the id.
     const key = p.viewOf("uber") as string;
     p.load(key, OK);
     const token = p.engine.pages()[0]?.script.match(/"token":"(\w+)"/)?.[1];
-    const again = { detail: { id: "a", name: "book" } };
+    const { doc } = JSON.parse(p.messages.at(-1)?.data ?? "");
     const view = p.messages.length;
     p.engine.attach(key, () => {});
-    p.run(key, token as string, again.detail);
+    p.run(key, token as string, { id: "a", name: "book", doc });
     assert.match(p.messages[view]?.data ?? "", /"refused"/);
     assert.equal(p.booked(), 1);
     p.crash(key);
     assert.deepEqual(p.gone, ["uber"]);
     assert.equal(p.loads.length, 1);
-    assert.equal(await page.run({ id: "c", name: "book" }), "refused");
+    assert.equal(await p.press(page, "c"), "refused");
   }
 });
 
@@ -466,8 +505,8 @@ test("a press nobody answers is unknown, and a late answer changes nothing", asy
   await tick();
   lost.time.advance(COMMAND_MS);
   assert.equal(await silent, "unknown");
-  // The same press again isn't even sent.
-  assert.equal(await page.run({ id: "a", name: "book" }), "refused");
+  // The same press again isn't sent, and doesn't sound as if nothing had happened.
+  assert.equal(await page.run({ id: "a", name: "book" }), "unknown");
   const moved = page.run({ id: "b", name: "book" });
   await tick();
   lost.crash(key);
@@ -496,15 +535,18 @@ test("Android: a page that changes its own address keeps its job and its code", 
   }
   p.time.advance(1_000);
   assert.equal(p.reads.uber?.state, "ok");
-  assert.equal(p.at.uber, 1_700);
+  assert.equal(p.at.uber, 1_705);
   assert.equal(p.loads.length, 1);
   p.engine.started(key);
   p.finished(key);
-  assert.equal(await page.run({ id: "a", name: "book" }), "accepted");
+  p.time.advance(50);
+  assert.equal(await p.press(page, "a"), "accepted");
   assert.equal(p.booked(), 1);
   p.engine.started(key);
-  assert.equal(await page.run({ id: "a", name: "book" }), "refused");
-  assert.equal(await page.run({ id: "b", name: "book" }), "accepted");
+  p.time.advance(50);
+  assert.equal(await p.press(page, "a"), "accepted");
+  assert.equal(p.booked(), 1);
+  assert.equal(await p.press(page, "b"), "accepted");
   assert.equal(p.booked(), 2);
 });
 
@@ -523,6 +565,7 @@ test("Android: an answer given while the address changes is not lost", async () 
   p.time.advance(3_000);
   assert.equal(state(p.reads.blinkit), undefined);
   late?.();
+  p.time.advance(50);
   assert.equal(p.reads.blinkit?.state, "ok");
 });
 
@@ -553,7 +596,7 @@ test("a shown page that pressed something is never loaded again by itself", asyn
       const page = p.open("uber", { keep: "held" });
       p.time.advance(3_000);
       page.show();
-      if (pressed) await page.run({ id: "a", name: "book" });
+      if (pressed) await p.press(page, "a");
       p.crash(p.viewOf("uber") as string);
       assert.equal(p.loads.length, pressed ? 1 : 2);
       assert.deepEqual(p.gone, pressed ? ["uber"] : []);
@@ -595,7 +638,7 @@ test("whoever waits behind rides can say so, and nothing is pressed or closed", 
   assert.equal(fares.become("locked"), true);
   assert.equal(second.become("locked"), true);
   assert.equal(read.behindRides(), true);
-  assert.equal(await read.run({ id: "a", name: "book" }), "behind-rides");
+  assert.equal(await p.press(read, "a"), "behind-rides");
   assert.equal(p.booked(), 0);
   assert.deepEqual(p.gone, []);
   // The user ends a ride. The same press may go now.
@@ -603,8 +646,214 @@ test("whoever waits behind rides can say so, and nothing is pressed or closed", 
   second.close();
   assert.ok(told);
   assert.equal(read.behindRides(), false);
-  assert.equal(await read.run({ id: "a", name: "book" }), "accepted");
+  assert.equal(await p.press(read, "a"), "accepted");
   assert.equal(p.booked(), 1);
+});
+
+/** A second page of a source, with everything its caller hears in order. */
+function listen(p: Phone, source: SourceId, log: string[], keep = "held") {
+  return p.engine.open<number[]>(
+    {
+      source,
+      url: `https://${source}.example/s?q=tea`,
+      keep: keep as "held",
+      timeoutMs: 15_000,
+      answer,
+    },
+    (read) => log.push(`${source} ${state(read)}`),
+    () => log.push(`${source} gone`),
+  );
+}
+
+test("Android: two quick address changes don't leave a page unknown for good", async () => {
+  const p = await phone({ android: true });
+  const page = p.open("uber", { keep: "held" });
+  p.time.advance(600);
+  const key = p.viewOf("uber") as string;
+  p.engine.started(key);
+  p.engine.started(key);
+  p.time.advance(20_000);
+  assert.equal(p.reads.uber?.state, "ok");
+  assert.equal(p.at.uber, 1_705);
+  assert.ok(p.sent() < 10, `${p.sent()} scripts sent`);
+  assert.equal(await p.press(page, "a"), "accepted");
+});
+
+test("a press meant for one document does nothing in the next", async () => {
+  const p = await phone({ android: true });
+  const page = p.open("uber", { keep: "held" });
+  p.time.advance(3_000);
+  // The page has loaded again, and the engine doesn't know yet.
+  p.load(p.viewOf("uber") as string, OK);
+  const result = page.run({ id: "a", name: "book" });
+  await tick();
+  p.time.advance(COMMAND_MS);
+  assert.equal(await result, "unknown");
+  assert.equal(p.booked(), 0);
+});
+
+test("a slow page that isn't understood says so, and a slow good one still counts", async () => {
+  for (const loadMs of [500, 1_500, 3_000, 13_200]) {
+    const p = await phone({
+      loadMs,
+      sites: { blinkit: `${HEADER}<p>Something new</p>` },
+    });
+    p.open("blinkit");
+    p.open("zepto");
+    p.time.advance(15_000);
+    assert.equal(state(p.reads.blinkit), "changed:no-cards", `${loadMs}`);
+    assert.equal(p.reads.zepto?.state, "ok", `${loadMs}`);
+  }
+});
+
+test("a page that was shown always ends with a result", async () => {
+  const p = await phone({ sites: { blinkit: "hang", uber: "hang" } });
+  const page = p.open("blinkit");
+  p.time.advance(1_000);
+  page.show();
+  p.time.advance(3_600_000);
+  assert.equal(state(p.reads.blinkit), undefined);
+  page.show(false);
+  p.time.advance(15_000);
+  assert.equal(state(p.reads.blinkit), "timeout");
+  assert.deepEqual(p.engine.pages(), []);
+
+  // It can't go back to the background while another page of its site is there.
+  const log: string[] = [];
+  const shown = listen(p, "uber", log);
+  shown.show();
+  p.open("uber");
+  assert.equal(p.engine.pages().length, 2);
+  shown.show(false);
+  assert.deepEqual(log, ["uber timeout", "uber gone"]);
+
+  // A ride that is let go again has a deadline too.
+  const ride = await phone({ sites: { ola: "hang" } });
+  const held = ride.open("ola", { keep: "held" });
+  assert.equal(held.become("locked"), true);
+  ride.time.advance(60_000);
+  assert.equal(state(ride.reads.ola), undefined);
+  assert.equal(held.become("held"), true);
+  ride.time.advance(15_000);
+  assert.equal(state(ride.reads.ola), "timeout");
+});
+
+test("Android: after a shared crash, nobody waits for a page the user has open", async () => {
+  const p = await phone({ android: true, sites: { blinkit: "hang" } });
+  const page = p.open("blinkit");
+  p.open("zepto");
+  p.open("jiomart");
+  p.time.advance(100);
+  p.crash(p.viewOf("jiomart") as string);
+  p.time.advance(100);
+  page.show();
+  p.time.advance(10_000);
+  assert.equal(p.reads.zepto?.state, "ok");
+  assert.equal(p.reads.jiomart?.state, "ok");
+  assert.equal(p.engine.pages()[0]?.shown, true);
+});
+
+test("one dead address holds up no other store", async () => {
+  const healthy = await phone({ android: true });
+  const p = await phone({ android: true, sites: { blinkit: "dead" } });
+  for (const id of STORES) {
+    healthy.open(id);
+    p.open(id);
+  }
+  healthy.time.advance(20_000);
+  p.time.advance(20_000);
+  for (const id of STORES.slice(1)) {
+    const late = (p.at[id] ?? Number.NaN) - (healthy.at[id] ?? 0);
+    assert.ok(late <= 1_000, `${id} is ${late} ms late`);
+  }
+  // Once another page has spoken, the network works, so it is that store's own fault.
+  const later = await phone({ android: true, sites: { zepto: "dead" } });
+  later.open("blinkit");
+  later.time.advance(600);
+  later.open("zepto");
+  later.time.advance(200);
+  assert.equal(state(later.reads.zepto), "changed:load-failed");
+});
+
+test("the wait after a failed load starts again with each failure", async () => {
+  const p = await phone({ sites: { blinkit: "offline", zepto: "offline" } });
+  p.open("blinkit");
+  p.time.advance(3_000);
+  p.open("zepto").show();
+  p.open("jiomart");
+  p.time.advance(500 + OFFLINE_MS - 100);
+  assert.deepEqual(p.loads, ["blinkit", "zepto"]);
+  p.time.advance(200);
+  assert.deepEqual(p.loads, ["blinkit", "zepto", "jiomart"]);
+});
+
+test("no background read closes the page the user looks at", async () => {
+  const p = await phone();
+  const page = p.open("uber", { keep: "held" });
+  p.time.advance(3_000);
+  page.show();
+  assert.equal(page.become("locked"), true);
+  const log: string[] = [];
+  listen(p, "uber", log);
+  // The ride has ended. A read that waited for it starts, and later ones too.
+  assert.equal(page.become("held"), true);
+  p.time.advance(3_000);
+  for (const id of STORES) p.open(id);
+  p.time.advance(10_000);
+  assert.deepEqual(p.gone, []);
+  assert.equal(p.engine.pages()[0]?.shown, true);
+  assert.equal(log[0], "uber ok");
+});
+
+test("iOS: a load that brings no new page doesn't silence the one that is there", async () => {
+  const p = await phone();
+  const page = p.open("uber", { keep: "held" });
+  p.time.advance(3_000);
+  const key = p.viewOf("uber") as string;
+  p.engine.started(key);
+  assert.equal(await p.press(page, "early"), "refused");
+  // A jump inside the page.
+  p.runIn(key)('window.dispatchEvent(new CustomEvent("hashchange"))');
+  p.time.advance(50);
+  assert.equal(await p.press(page, "a"), "accepted");
+  // A download, or an empty reply.
+  p.engine.started(key);
+  p.time.advance(ASK_AGAIN_MS + 50);
+  assert.equal(await p.press(page, "b"), "accepted");
+  assert.equal(p.booked(), 2);
+});
+
+test("a caller hears its result before the end, and nothing after it closed the page", async () => {
+  const p = await phone({ android: true });
+  const log: string[] = [];
+  const second: { page?: OpenPage } = {};
+  p.engine.open<number[]>(
+    {
+      source: "zepto",
+      url: "https://zepto.example/",
+      keep: "held",
+      timeoutMs: 15_000,
+      answer,
+    },
+    () => {},
+    () => {
+      log.push("zepto gone");
+      second.page?.close();
+    },
+  );
+  second.page = listen(p, "blinkit", log);
+  p.time.advance(3_000);
+  p.crash(p.viewOf("zepto") as string);
+  assert.deepEqual(log, ["blinkit ok", "zepto gone"]);
+
+  // Keeping the fares ends the ride search, and with it the fourth slot.
+  const full = await phone();
+  log.length = 0;
+  for (const id of ["blinkit", "zepto", "jiomart"] as const)
+    full.open(id, { keep: "held" }).show();
+  listen(full, "uber", log);
+  full.time.advance(3_000);
+  assert.deepEqual(log, ["uber ok", "uber gone"]);
 });
 
 test("a page that pressed something can't be closed to make room", async () => {
@@ -711,8 +960,10 @@ test("a page can go only to its own hosts", async () => {
   assert.equal(allow(key, "https://frames.example/x", true), false);
   assert.equal(state(p.reads.blinkit), "changed:other-site");
   const wrong = await phone();
-  wrong.open("blinkit", { url: "https://evil.example/" });
+  const bad = wrong.open("blinkit", { url: "https://evil.example/" });
   assert.equal(state(wrong.reads.blinkit), "changed:wrong-address");
+  bad.show();
+  wrong.time.advance(1_000);
   assert.deepEqual(wrong.loads, []);
 });
 

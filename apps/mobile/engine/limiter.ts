@@ -48,9 +48,10 @@ export type Page = {
    * `locked` and `searching` close an idle or reading page on the same site first. They are refused
    * beside a locked one there, and when every slot but one is locked: tell the user, and start nothing.
    * Called inside a callback, that other page hears its `stop` only after the callback: press nothing until then.
-   * A locked or searching page asked to be `user` stays as it is, which protects it more: true.
+   * A locked or searching page asked to be `user` stays as it is, which protects it more: true. With
+   * `unlock` it does become `user`, in one step, so nothing can close it in between.
    */
-  become: (kind: Exclude<PageKind, "read">) => boolean;
+  become: (kind: Exclude<PageKind, "read">, unlock?: boolean) => boolean;
   /** It waits for ride pages. Once mounted: it can't be locked now, because of them. */
   behindRides: () => boolean;
   /** A second page this one needs, on the same site. It ends with this page and can't have its own. */
@@ -381,13 +382,13 @@ export function createLimiter(options: {
           remove(ticket);
           settle();
         },
-        become(next) {
+        become(next, unlock = false) {
           // A nested page ends with its parent, so it can't promise to stay.
           // An owner still to be told `stop` and then `start` has nothing to keep.
           if (!mounted.includes(ticket) || !ticket.told || ticket.parent)
             return false;
           // A cart job or ride the user looks at stays locked.
-          if (isLocked(ticket) && next === "user") return true;
+          if (isLocked(ticket) && next === "user" && !unlock) return true;
           if (next === "searching" && !isRide(ticket)) return false;
           const locks = next === "locked" || next === "searching";
           if (locks && !mayLock(ticket)) return false;
