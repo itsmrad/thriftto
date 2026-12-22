@@ -40,9 +40,9 @@
 
 The same milk has a different price in every quick-delivery app, and each app shows only its own. thriftto opens the stores on your phone, reads their prices for your delivery area, and puts equal packs side by side. You order and pay at the store.
 
-It is in development. It isn't in the App Store or Google Play, and it hasn't been tried on an Android device.
+**Groceries are in the app and still being tested.** Nothing here is a finished feature yet. The app isn't in the App Store or Google Play, and it hasn't been tried on an Android device.
 
-### What it does today
+### What is in the app today
 
 - **Compares seven stores:** Blinkit, Zepto, Instamart, BigBasket, Amazon Now, Flipkart Minutes and JioMart. Prices appear as each store answers, and one store that fails doesn't take the others with it. [`search.ts`](apps/mobile/search.ts)
 - **Compares equal packs only,** with unit prices, sorting and a brand filter. Sponsored results are left out. [`shopping.ts`](apps/mobile/shopping.ts), [`grid.ts`](apps/mobile/grid.ts)
@@ -54,8 +54,9 @@ It is in development. It isn't in the App Store or Google Play, and it hasn't be
 
 ### What is being built
 
-None of this works yet, even where a part of it is already in the code.
+None of this can be used yet, even where a part of it is already in the code.
 
+- "Lowest" always says which store is missing. Today it can still leave out a store that answers late.
 - One engine for all store pages. Its [limiter](apps/mobile/engine/limiter.ts) is tested; no screen uses it.
 - Amazon search in a second tab. A [reader](packages/capture/src/parsers/shop-amazon.ts) exists; no screen uses it.
 - Ride fares from Rapido, Ola and Uber, then booking inside thriftto.
@@ -195,11 +196,12 @@ sequenceDiagram
 flowchart LR
   subgraph phone["Your phone"]
     area["Delivery area<br/>point, place, PIN"]
+    flat["House or flat number<br/>stays here"]
     words["Search words"]
     items["Cart"]
     secret["Password, code, card<br/>typed on a store's page"]
   end
-  area -- "PIN or place" --> all["All seven stores"]
+  area -- "PIN and area" --> all["All seven stores,<br/>connected or not"]
   area -- "exact point" --> three["BigBasket, JioMart,<br/>Flipkart Minutes"]
   area -- "typed place, exact point,<br/>map area" --> geo["Map and address services"]
   words --> connected["Stores you connected"]
@@ -249,8 +251,8 @@ Replay means the app's own code against saved or made-up store pages, in Chromiu
 
 ## Privacy and security
 
-- **Your delivery area is sent out.** Stores can't show prices without it. The PIN or place goes to all seven stores when you set the area, and the exact point to BigBasket, JioMart and Flipkart Minutes. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
-- **On the phone,** the area is saved in secure storage and the cart in ordinary app storage.
+- **Your delivery area is sent out.** Stores can't show prices without it. Setting it opens the pages of all seven stores, also those you never connected, and gives them your area and PIN. BigBasket, JioMart and Flipkart Minutes also get the exact point. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
+- **On the phone,** the area is saved in secure storage and the cart in ordinary app storage. A house or flat number, if you type one, is saved with the area and only shown to you.
 - **Permissions:** Android asks for approximate location only; iOS starts with reduced accuracy. You can type an address without giving either.
 - **You sign in on the store's page.** A build check refuses page scripts that use cookies, page storage or network calls.
 - **AI helpers are off** unless a build sets an API address and that API has a key. They ask before the first use in a session.
