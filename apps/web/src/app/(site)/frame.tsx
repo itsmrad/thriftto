@@ -33,6 +33,7 @@ export async function Frame({ children }: { children: ReactNode }) {
               thriftto
             </Link>
             <nav aria-label="Main">
+              <NavLink href="/app">The app</NavLink>
               <NavLink href="/help">Help</NavLink>
             </nav>
           </div>
@@ -42,6 +43,7 @@ export async function Frame({ children }: { children: ReactNode }) {
           <div className="wrap">
             <p>thriftto doesn’t sell anything.</p>
             <nav aria-label="Footer">
+              <Link href="/app">The app</Link>
               <Link href="/help">Help</Link>
               <Link href="/privacy">Privacy</Link>
             </nav>

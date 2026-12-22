@@ -1,0 +1,616 @@
+/* Home and /app. Colours come from the theme; sizes from ../tokens.css and site.css. */
+
+/* The sections run the full width, unlike the reading pages in site.css. */
+.landing {
+  container-type: inline-size;
+  padding-top: 0;
+}
+main.landing section {
+  max-width: none;
+  margin-top: 0;
+}
+main.landing section > * + * {
+  margin-top: 0;
+}
+.landing :is(figure, dl, dd, h4) {
+  margin: 0;
+  padding: 0;
+}
+.landing section.sec {
+  padding-top: var(--gap);
+}
+.groceries {
+  --tint: var(--tint1);
+}
+.shopping {
+  --tint: var(--tint2);
+}
+.rides,
+.history,
+.compare {
+  --tint: var(--tint3);
+}
+.food {
+  --tint: var(--tint4);
+}
+.art {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.landing .hd {
+  max-width: 46rem;
+  margin-bottom: clamp(20px, 2.4vw, 32px);
+}
+:is(.hd, .get) h2 {
+  font: var(--headline);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.hd p {
+  margin-top: var(--s2);
+  color: var(--ink2);
+  font: var(--lead);
+}
+.more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font: var(--label);
+}
+.landing .more {
+  margin-top: var(--s4);
+}
+.soon {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s5);
+  margin-bottom: 22px;
+  font: var(--strong);
+}
+.soon li {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.soon li::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--brand);
+}
+
+/* Phones. --v: how much of a picture shows, as a share of its width, chosen so no label is cut in half. */
+.shot {
+  --w: clamp(230px, 24vw, 310px);
+  flex: none;
+  width: var(--w);
+}
+.shot figcaption {
+  margin-bottom: var(--s2);
+  color: var(--ink2);
+  font: var(--micro);
+  text-align: center;
+}
+.phone {
+  aspect-ratio: 390 / 844;
+  padding: 8px;
+  border-radius: 44px;
+  background: var(--ink);
+  box-shadow: 0 24px 60px var(--shade2);
+}
+.phone img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 36px;
+  background: var(--tile);
+  object-fit: cover;
+}
+@media (prefers-color-scheme: dark) {
+  .phone {
+    background: var(--press);
+    box-shadow:
+      0 0 0 1px var(--ctl),
+      0 24px 60px var(--shade2);
+  }
+}
+/* Cut off by the bottom of its band */
+.rides.shot {
+  --v: 1.425;
+}
+.compare.shot {
+  --v: 1.38;
+}
+.groceries.shot {
+  --v: 1.37;
+}
+.history.shot {
+  --v: 1.46;
+}
+:is(.get, .mode) .phone {
+  margin-bottom: calc(var(--w) * (var(--v) - 2.164));
+}
+
+/* Home: opening and the four modes */
+.open {
+  overflow: clip;
+}
+.open .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: var(--s5) clamp(32px, 5vw, 88px);
+  align-items: end;
+  padding-block: clamp(36px, 5vw, 76px) clamp(32px, 3.6vw, 56px);
+}
+main.landing h1 {
+  max-width: 24ch;
+  font: var(--hero);
+  letter-spacing: -0.035em;
+}
+.open .lead {
+  margin-top: 0;
+}
+.band {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.band a {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: clamp(230px, 20.5vw, 320px);
+  padding: 22px var(--gut) 0;
+  background: var(--tint);
+  box-shadow: inset 0 -22px 0 color-mix(in srgb, var(--ink) 9%, transparent);
+  text-decoration: none;
+}
+.band a:focus-visible {
+  outline-offset: -4px;
+}
+.band b {
+  display: block;
+  font: var(--title);
+}
+.band small {
+  font: var(--small);
+}
+.band .art {
+  align-self: center;
+  max-width: 25rem;
+  aspect-ratio: 320 / 176;
+  margin-bottom: 12px;
+  object-fit: cover;
+  object-position: bottom;
+  transform-origin: 50% 95%;
+  transition: transform var(--slow) var(--out);
+}
+@media (hover: hover) {
+  .band a:hover .art {
+    transform: scale(1.045);
+  }
+  .band a:hover b {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+}
+
+/* Home: the app */
+.get {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s6);
+  align-items: center;
+  overflow: clip;
+  padding: 0 clamp(20px, 5vw, 80px);
+  border-radius: clamp(24px, 3vw, 40px);
+  background: var(--soft);
+}
+.get > div:first-child {
+  padding-block: clamp(32px, 5vw, 72px);
+}
+.get > div > p {
+  max-width: 34rem;
+  margin: 10px 0 18px;
+  font: var(--lead);
+}
+.get .shot {
+  align-self: end;
+  padding-top: var(--s5);
+}
+.get figcaption {
+  color: var(--ink);
+}
+
+/* Home: how to read a price */
+.how {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+  gap: 28px clamp(32px, 4vw, 64px);
+  align-items: center;
+}
+.how dl > div {
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+}
+.how dl > div:first-child {
+  border: 0;
+}
+.how dt {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  font: var(--strong);
+}
+.how dd {
+  margin-top: 2px;
+  padding-left: 30px;
+  color: var(--ink2);
+  font: var(--small);
+}
+.key {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 4px solid var(--bg);
+  border-radius: 50%;
+  background: var(--brand);
+}
+.key.once {
+  width: 12px;
+  height: 12px;
+  margin-inline: 3px;
+  border: 2px solid var(--ink2);
+  background: none;
+}
+.key.gap {
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--ink2);
+}
+.key.low {
+  border: 3px solid var(--bg);
+  box-shadow: 0 0 0 2px var(--brand);
+}
+
+.plot {
+  position: relative;
+  margin-top: 1.5rem;
+  font: var(--micro);
+}
+.plot svg {
+  display: block;
+  width: 100%;
+  height: clamp(14rem, 26cqw, 21rem);
+  overflow: visible;
+}
+.plot path {
+  fill: none;
+  stroke: var(--brand);
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.plot .grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.plot .unseen {
+  stroke: var(--ink2);
+  stroke-width: 4;
+}
+.plot .line {
+  stroke-width: 2.5;
+}
+.plot .dots {
+  stroke-width: 8;
+}
+.plot .ring {
+  stroke-width: 20;
+}
+.plot .hole {
+  stroke: var(--bg);
+  stroke-width: 16;
+}
+.plot span {
+  position: absolute;
+  white-space: nowrap;
+}
+.plot .above {
+  color: var(--ink2);
+  transform: translate(-50%, calc(-100% - 2px));
+}
+.plot .below {
+  color: var(--ink);
+  font-weight: 700;
+  transform: translate(-50%, 12px);
+}
+.axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink2);
+  font: var(--micro);
+}
+.drawing figcaption {
+  margin-top: 6px;
+  color: var(--ink2);
+  font: var(--small);
+}
+
+/* Home: what you can compare */
+.modes > li {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.05fr) minmax(0, 1.15fr) minmax(0, 1.1fr)
+    minmax(0, 1.25fr);
+  gap: var(--s3) clamp(20px, 3vw, 48px);
+  padding-block: 20px;
+  border-top: 1px solid var(--line);
+}
+.modes > li > div:not(.tile) {
+  padding-top: 18px;
+}
+.modes .tile {
+  align-self: center;
+  overflow: hidden;
+  padding: 16px 14px 8px;
+  border-radius: var(--r3);
+  background: var(--tint);
+}
+.modes h3 {
+  font: var(--title);
+}
+.modes h3 a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block: -8px;
+}
+.modes h4 {
+  margin-bottom: var(--s1);
+  font: var(--label);
+}
+.modes p {
+  color: var(--ink2);
+}
+
+/* /app */
+.apptop {
+  overflow: clip;
+  background: var(--soft);
+}
+.apptop .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 40px;
+  align-items: start;
+}
+.apptop .wrap > div {
+  padding-block: clamp(36px, 6vw, 96px);
+}
+main.landing .apptop h1 {
+  max-width: 11ch;
+}
+.apptop p {
+  max-width: 36rem;
+  margin: var(--s4) 0 20px;
+  font: var(--lead);
+}
+/* The top of the home picture hangs off the band, so its caption goes under it. */
+.apptop .shot {
+  display: flex;
+  flex-direction: column-reverse;
+  --w: clamp(240px, 27vw, 350px);
+  margin: 0 clamp(0px, 6vw, 96px) clamp(32px, 4vw, 56px) 0;
+}
+.apptop .phone {
+  margin-top: calc(-0.875 * var(--w));
+}
+.apptop figcaption {
+  margin: var(--s3) 0 0;
+  color: var(--ink);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.chips a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: var(--s1) var(--s4);
+  border-radius: var(--pill);
+  background: var(--card);
+  font: var(--label);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.chips a:hover {
+  text-decoration: underline;
+}
+
+.mode {
+  overflow: clip;
+  background: var(--tint);
+}
+.mode .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: var(--s5) clamp(32px, 6vw, 96px);
+  align-items: center;
+  padding-top: clamp(48px, 7vw, 104px);
+}
+.mode h2 {
+  font: var(--headline);
+  font-size: clamp(1.75rem, 1.2rem + 2.2vw, 3rem);
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.mode h2:focus-visible {
+  outline-offset: 4px;
+}
+.mode .tx {
+  padding-bottom: clamp(32px, 6vw, 96px);
+}
+.mode .tx > .tag {
+  margin-top: var(--s3);
+  background: var(--card);
+}
+.mode .tx > p:not(.tag) {
+  margin: var(--s3) 0 18px;
+  font: var(--lead);
+}
+.mode .tx li {
+  padding-block: 11px;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  font: var(--strong);
+}
+.mode .shots {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: end;
+  justify-content: center;
+  align-items: flex-end;
+  gap: clamp(20px, 2.4vw, 36px);
+}
+.mode > .wrap > .art {
+  max-width: 34rem;
+  align-self: end;
+  justify-self: center;
+}
+/* Every other band has its picture on the left. */
+.mode.groceries .shots,
+.mode.rides .shots {
+  order: -1;
+}
+.mode.shopping .shot {
+  --w: clamp(220px, 21vw, 290px);
+}
+
+.qa dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(32px, 5vw, 80px);
+}
+.qa dl > div {
+  padding-block: 18px;
+  border-top: 1px solid var(--line);
+}
+.qa dt {
+  font: var(--head);
+}
+.qa dd {
+  max-width: 36rem;
+  margin-top: var(--s1);
+  color: var(--ink2);
+}
+
+/* Breakpoints follow the text size, so large text gets the narrow layout. */
+@container (max-width: 62em) {
+  .how {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .modes > li {
+    grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .modes .tile {
+    grid-row: span 2;
+  }
+  .modes .name {
+    grid-column: 2 / -1;
+  }
+  .modes > li > div:not(.tile) {
+    padding-top: 0;
+  }
+  .apptop .wrap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .apptop .shot {
+    display: none;
+  }
+  .mode .wrap {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .mode .shots {
+    flex-direction: column;
+    align-items: center;
+    order: 0;
+  }
+  .mode .shots .shot {
+    order: 0;
+  }
+  /* Two phones one above the other: the upper one shows whole, so they never touch. */
+  .mode.shopping .shot:first-child .phone {
+    margin-bottom: 0;
+  }
+}
+@container (max-width: 47em) {
+  .open .wrap,
+  .get,
+  .mode .wrap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .open .wrap {
+    gap: 14px;
+  }
+  .band {
+    grid-template-columns: 1fr 1fr;
+  }
+  .band a {
+    min-height: 0;
+    gap: var(--s1);
+    padding: 14px 14px 0;
+    box-shadow: inset 0 -14px 0 color-mix(in srgb, var(--ink) 9%, transparent);
+  }
+  .band b {
+    font: var(--head);
+  }
+  .band .art {
+    margin-bottom: 8px;
+  }
+  .modes > li {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: 0 0 28px;
+    border: 0;
+  }
+  .modes .tile,
+  .modes .name {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+  .modes .art {
+    max-width: 17rem;
+    margin: auto;
+  }
+  .get > div:first-child {
+    padding-bottom: 0;
+  }
+  .get .shot {
+    justify-self: center;
+    padding-top: 0;
+  }
+  .mode .tx {
+    padding-bottom: var(--s2);
+  }
+  .mode .shots {
+    justify-self: center;
+  }
+  .qa dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 21em) {
+  .modes > li,
+  .band {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .band .art {
+    transition: none;
+  }
+}

@@ -8,7 +8,7 @@ export function NavLink({
   href,
   children,
 }: {
-  href: "/help";
+  href: "/app" | "/help";
   children: string;
 }) {
   return (
