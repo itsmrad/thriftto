@@ -710,6 +710,8 @@ export function StorePage({
             channel.current = "";
             refused();
             if (background) return;
+            verification.current?.cancel();
+            verification.current = undefined;
             setSyncing(false);
             pause();
           },
@@ -800,7 +802,7 @@ export function StorePage({
     </>
   );
   if (background && busy) return null;
-  if (!busy && lookup && point === undefined) return null;
+  if (lookup && point === undefined) return null;
   if (background && jobs.length) return verificationPages;
   if (background)
     return (

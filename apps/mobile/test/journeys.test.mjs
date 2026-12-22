@@ -529,19 +529,22 @@ test("a refused Instamart sync keeps the store connected and says it is busy", a
   await ui.press(/^Connect your stores/);
   assert.doesNotMatch(ui.text(), /Instamart is busy/);
 });
-test("a later Instamart answer replaces an old refusal", async (t) => {
+const instamart = "https://www.swiggy.com/instamart";
+/** A refused sync, then the store list's Instamart row, opened and retried after the pause. */
+async function retriedInstamart(t) {
   const ui = await launch(t, false, ["instamart"]);
   await ui.press(/^Connect your stores/);
   await ui.press("Sync location to all stores");
-  const start = "https://www.swiggy.com/instamart";
-  const page = () => ui.webs().find((w) => w.source.uri === start);
+  const page = () => ui.webs().find((w) => w.source.uri === instamart);
   while (!page()) {
     const [web] = ui.webs();
     await act(async () => web.onError({ nativeEvent: { url: "" } }));
   }
-  await act(async () =>
-    page().onHttpError({ nativeEvent: { url: start, statusCode: 403 } }),
-  );
+  const refuse = async () =>
+    act(async () =>
+      page().onHttpError({ nativeEvent: { url: instamart, statusCode: 403 } }),
+    );
+  await refuse();
   assert.match(ui.text(), /Instamart is busy/);
   await ui.press(/^Instamart, Connected/);
   await ui.tick(60_000);
@@ -549,12 +552,27 @@ test("a later Instamart answer replaces an old refusal", async (t) => {
   const script = await ui.load(page());
   const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
   await ui.send(page(), `thriftto-location:${token}:synced`);
+  const closed = async () => {
+    await ui.press("Close Instamart");
+    if (!ui.labels().includes("Close store list"))
+      await ui.press(/^Connect your stores/);
+  };
+  return { ui, refuse, closed };
+}
+test("a later Instamart answer replaces an old refusal", async (t) => {
+  const { ui, closed } = await retriedInstamart(t);
   await ui.capture("swiggy", [], "login");
-  await ui.press("Close Instamart");
-  if (!ui.labels().includes("Close store list"))
-    await ui.press(/^Connect your stores/);
+  await closed();
   assert.doesNotMatch(ui.text(), /Instamart is busy/);
   ui.label(/^Instamart, Sign in/);
+});
+test("a refused Instamart page stops the price check it was running", async (t) => {
+  const { ui, refuse, closed } = await retriedInstamart(t);
+  await refuse();
+  await ui.tick(59_000);
+  await closed();
+  assert.match(ui.text(), /Instamart is busy/);
+  ui.label(/^Instamart, Connected/);
 });
 test("a page that shows both sign-in and account clears only its own store's label", async (t) => {
   const ui = await launch(t, false, ["instamart", "zepto"]);
