@@ -64,6 +64,10 @@ node --env-file=../../.env.local scripts/api-login.mjs > ../../.env.api
 infisical secrets set --env=dev --path=/api --file=../../.env.api && rm ../../.env.api
 ```
 
+Undoing the first migration (`down`) deletes all shared prices, devices and
+reports, and leaves the `thriftto_api` login behind. Never run it where real
+prices are kept.
+
 A new Neon branch copies its parent's passwords, so reset the owner's password
 on it and run `api-login.mjs` before use. Then start the price-sharing API:
 

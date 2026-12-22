@@ -5,11 +5,18 @@ import pg from "pg";
 export function createPool(connectionString: string) {
   const url = new URL(connectionString);
   const local = ["localhost", "127.0.0.1"].includes(url.hostname);
-  if (!local && url.searchParams.get("sslmode") !== "verify-full") {
+  const query = url.searchParams;
+  const modes = query.getAll("sslmode").join();
+  if (query.has("host") || (!local && modes !== "verify-full")) {
     throw new Error("The database address must use sslmode=verify-full");
   }
+  // pg lets the query change the host and TLS, so only `options` is passed on.
+  const options = query.get("options");
+  url.search = "";
   const pool = new pg.Pool({
-    connectionString,
+    connectionString: url.href,
+    ssl: local ? false : { rejectUnauthorized: true },
+    ...(options && { options }),
     max: 5,
     connectionTimeoutMillis: 3_000,
     query_timeout: 5_000,

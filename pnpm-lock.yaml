@@ -192,9 +192,6 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.11
         version: 2.6.11
-      '@neon/config':
-        specifier: 1.18.1
-        version: 1.18.1
       playwright:
         specifier: 1.66.0
         version: 1.66.0
@@ -1623,14 +1620,6 @@ packages:
   '@modelcontextprotocol/server@2.5.0':
     resolution: {integrity: sha512-+dFfxiExDbgLF9rvHgEHbgXUwtl2aGjHNcnPZpnlakm8CSqGj6a47tOJhHAvyk2dwiwZurvtszEtmfrfn3iI5g==}
     engines: {node: '>=20'}
-
-  '@neon/config@1.18.1':
-    resolution: {integrity: sha512-B9+e1KgLIeOEcxeoZ0tXMNn0FGMIp7bHvLvqkNW0xq2FL7tCuM3R/4HiUTa1BHpDgw5j2i9n19pd5cMZh6qJDA==}
-    engines: {node: '>=20.19.0'}
-
-  '@neon/sdk@8.0.0':
-    resolution: {integrity: sha512-u2ujF4Xfvl4rQZ2LceU6TxiEirxQXrLx9BS07i4PmYij0IrQ3mPF8aWlxn1rrN+vHixQw5KeY1y+9S623/U0WQ==}
-    engines: {node: '>=20.19.0'}
 
   '@next/env@16.5.1':
     resolution: {integrity: sha512-D1m3eyvnEKz7i2HtYrcghprEvR5WGLI1AfVaWRmJzdWy2glqibp9r03UGhdqyR5XVKmLVvn7eABIvDDe622CgA==}
@@ -5083,14 +5072,6 @@ snapshots:
       '@modelcontextprotocol/core': 2.5.0
       '@opentelemetry/api': 1.9.1
       zod: 4.6.7
-
-  '@neon/config@1.18.1':
-    dependencies:
-      '@neon/sdk': 8.0.0
-      jiti: 2.7.0
-      zod: 4.6.7
-
-  '@neon/sdk@8.0.0': {}
 
   '@next/env@16.5.1': {}
 

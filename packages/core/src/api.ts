@@ -41,11 +41,17 @@ export const observationSchema = sharedObservationSchema
   })
   .refine(({ key, image }) => {
     if (image === null) return true;
+    // This also runs on an image the shared check has refused.
+    if (!URL.canParse(image)) return false;
     const url = new URL(image);
     return (
       IMAGE_HOSTS[key.store].includes(url.hostname) && !url.search && !url.hash
     );
-  }, "image");
+  }, "image")
+  .refine(
+    ({ pricePaise, mrpPaise }) => mrpPaise === null || mrpPaise >= pricePaise,
+    "mrp",
+  );
 
 export const observationsRequestSchema = z.strictObject({
   observations: z.array(observationSchema).min(1).max(100),

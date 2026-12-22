@@ -76,27 +76,29 @@ function addRoutes(app: FastifyInstance, pool: Pool) {
   const deviceLimit = app.createRateLimit({
     max: 60,
     timeWindow: HOUR / 60,
-    keyGenerator: (req) => req.deviceId,
+    keyGenerator: (req) =>
+      hash(req.headers.authorization ?? "").toString("hex"),
   });
 
   app.decorateRequest("deviceId", "");
+  // Used as preParsing: after the limit per address, which the plugin adds
+  // behind a route's own onRequest, and before the body is read.
   async function signedIn(req: FastifyRequest, reply: FastifyReply) {
-    const key = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? "");
-    const found =
-      key?.[1] &&
-      (await pool.query<{ id: string }>(
-        `UPDATE devices SET last_active_on = current_date
-         WHERE key_hash = $1 AND blocked_at IS NULL RETURNING id`,
-        [hash(key[1])],
-      ));
-    const id = found ? found.rows[0]?.id : undefined;
-    if (!id) throw failure(401, "Unknown device");
-    req.deviceId = id;
+    const [, key] =
+      /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? "") ?? [];
+    if (!key) throw failure(401, "Unknown device");
     const limit = await deviceLimit(req);
     if (!limit.isAllowed && limit.isExceeded) {
       reply.header("Retry-After", String(limit.ttlInSeconds));
       throw failure(429, "Too many requests");
     }
+    const { rows } = await pool.query<{ id: string }>(
+      `UPDATE devices SET last_active_on = current_date
+       WHERE key_hash = $1 AND blocked_at IS NULL RETURNING id`,
+      [hash(key)],
+    );
+    if (!rows[0]) throw failure(401, "Unknown device");
+    req.deviceId = rows[0].id;
   }
 
   app.post(
@@ -111,13 +113,13 @@ function addRoutes(app: FastifyInstance, pool: Pool) {
     },
   );
 
-  app.delete("/devices/me", { onRequest: signedIn }, async (req, reply) => {
+  app.delete("/devices/me", { preParsing: signedIn }, async (req, reply) => {
     // Its observations and reports go with it. Daily prices name no device.
     await pool.query("DELETE FROM devices WHERE id = $1", [req.deviceId]);
     return reply.code(204).send();
   });
 
-  app.post("/observations", { onRequest: signedIn }, async (req) => {
+  app.post("/observations", { preParsing: signedIn }, async (req) => {
     const { observations } = observationsRequestSchema.parse(req.body);
     const now = Date.now();
     for (const { seen } of observations) {
@@ -131,7 +133,7 @@ function addRoutes(app: FastifyInstance, pool: Pool) {
     };
   });
 
-  app.post("/price-reports", { onRequest: signedIn }, async (req) => {
+  app.post("/price-reports", { preParsing: signedIn }, async (req) => {
     const report: PriceReport = priceReportSchema.parse(req.body);
     const { rowCount } = await pool.query(
       `INSERT INTO price_reports (id, product_id, device_id, shown_paise, actual_paise)

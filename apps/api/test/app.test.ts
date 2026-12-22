@@ -40,12 +40,71 @@ test("a database that never answers gives 503, not a hang", async (t) => {
 });
 
 test("a remote database without checked TLS is refused", () => {
-  for (const mode of ["", "?sslmode=require", "?sslmode=disable"]) {
+  for (const address of [
+    "db.example.com/x",
+    "db.example.com/x?sslmode=require",
+    "db.example.com/x?sslmode=disable",
+    "db.example.com/x?sslmode=verify-full&sslmode=disable",
+    "db.example.com/x?sslmode=verify-full&sslmode=no-verify",
+    "localhost/x?host=db.example.com",
+  ]) {
     assert.throws(
-      () => createPool(`postgres://a:b@db.example.com/x${mode}`),
+      () => createPool(`postgres://a:b@${address}`),
       /verify-full/,
+      address,
     );
   }
+  const { options } = createPool(
+    "postgres://a:b@db.example.com/x?sslmode=verify-full&ssl=0&port=1",
+  );
+  const client = new pg.Client(options);
+  assert.equal(client.host, "db.example.com");
+  assert.equal(client.port, 5432);
+  assert.deepEqual(client.ssl, { rejectUnauthorized: true });
+});
+
+test("refused calls count against the address, and then skip the key check", async (t) => {
+  let checks = 0;
+  const query = async () => {
+    checks++;
+    return { rows: [], rowCount: 0 };
+  };
+  const calls = async (keys: (string | undefined)[]) => {
+    const app = createApp({ query } as unknown as pg.Pool);
+    t.after(() => app.close());
+    checks = 0;
+    const seen: Record<number, number> = {};
+    for (const key of keys) {
+      const { statusCode } = await app.inject({
+        method: "POST",
+        url: "/app/v1/observations",
+        headers: key ? { authorization: `Bearer ${key}` } : {},
+        payload: {},
+      });
+      seen[statusCode] = (seen[statusCode] ?? 0) + 1;
+    }
+    return seen;
+  };
+  const wrong = (i: number) => String(i).padStart(43, "A");
+  assert.deepEqual(
+    await calls(Array.from({ length: 700 }, (_, i) => wrong(i))),
+    {
+      401: 600,
+      429: 100,
+    },
+  );
+  assert.equal(checks, 600);
+  assert.deepEqual(await calls(Array(700).fill(undefined)), {
+    401: 600,
+    429: 100,
+  });
+  assert.equal(checks, 0);
+  // One key over its own limit stops reaching the database too.
+  assert.deepEqual(await calls(Array(100).fill(wrong(1))), {
+    401: 60,
+    429: 40,
+  });
+  assert.equal(checks, 60);
 });
 
 describe("with Postgres", { skip: !serverUrl && "no test database" }, () => {
@@ -69,6 +128,8 @@ describe("with Postgres", { skip: !serverUrl && "no test database" }, () => {
       log: () => {},
     });
     owner = new pg.Pool({ connectionString: url.href });
+    // Dropping the database cuts a connection that is still closing.
+    owner.on("error", () => {});
     await owner.query(
       "GRANT thriftto_api TO CURRENT_USER WITH SET TRUE, INHERIT FALSE",
     );
@@ -151,6 +212,7 @@ describe("with Postgres", { skip: !serverUrl && "no test database" }, () => {
       seen: { ...seen, at: new Date(Date.now() + ms).toISOString() },
     });
     const image = "https://m.media-amazon.com/images/I/a.jpg";
+    const wrong: string[] = [];
     for (const change of [
       { audience: "member" },
       { seller: "Example Retail" },
@@ -160,16 +222,26 @@ describe("with Postgres", { skip: !serverUrl && "no test database" }, () => {
       { pricePaise: 1_000_000_001 },
       { image: "https://tracker.example.com/a.jpg" },
       { image: `${image}?user=1` },
+      { image: "nope" },
+      { image: "" },
+      { image: "//m.media-amazon.com/images/I/a.jpg" },
+      { title: "Phone case \ud83d" },
+      { brand: "Example \udc00" },
+      { key: { ...KEY, variantKey: "\ud83d" } },
+      { pricePaise: 1000, mrpPaise: 999 },
       at(10 * 60_000),
       at(-49 * 3_600_000),
     ]) {
       const response = await post("/observations", headers, {
         observations: [observation(change)],
       });
-      assert.equal(response.statusCode, 400, JSON.stringify(change));
+      if (response.statusCode !== 400) {
+        wrong.push(`${response.statusCode} ${JSON.stringify(change)}`);
+      }
     }
+    assert.deepEqual(wrong, []);
     const good = await post("/observations", headers, {
-      observations: [observation({ image })],
+      observations: [observation({ image, title: "Phone case 📱" })],
     });
     assert.deepEqual(good.json(), { accepted: 1 });
   });
