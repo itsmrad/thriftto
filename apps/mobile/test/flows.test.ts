@@ -1542,9 +1542,13 @@ test("Android adds from the kept Instamart page at the address the store moved i
     assert.ok(listingAdd.current?.(cartJob, report));
   });
   reply({ product: "search-bbbbbbbb", data: "job" });
-  assert.equal(report.mock.callCount(), 0);
+  // Only the note that the script went in, no result.
+  assert.equal(report.mock.callCount(), 1);
+  const { type, url: noted } = report.mock.calls[0]?.arguments[1] ?? {};
+  assert.deepEqual([type, noted], ["loading", moved]);
   reply({ product: cartJob.productId, data: "job" });
-  assert.equal(report.mock.calls[0]?.arguments[1].readback, true);
+  assert.equal(report.mock.callCount(), 2);
+  assert.equal(report.mock.calls[1]?.arguments[1].readback, true);
   act(() => renderer.unmount());
 });
 
