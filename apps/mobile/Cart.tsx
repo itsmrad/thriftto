@@ -39,6 +39,7 @@ import {
   INSTAMART_BUSY,
   type Job,
   PRODUCTION_PARALLEL,
+  type StoreResult,
 } from "./search";
 import {
   basketAdvice,
@@ -184,6 +185,7 @@ export function CartSheet({
   orders,
   setOrders,
   cart,
+  answered,
   update,
   connected,
   open,
@@ -201,6 +203,7 @@ export function CartSheet({
   setOffers: (next: ReviewItem[]) => void;
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
+  answered?: (provider: Provider, outcome: StoreResult) => void;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
   open: (page: Visible) => void;
@@ -309,6 +312,7 @@ export function CartSheet({
       mount: setJobs,
       update: (job, result) => {
         completed.add(job.id);
+        answered?.(job.provider, result);
         if (result.status === "found") partial.push(...result.items);
         setProgress({ done: completed.size, total: batch.length });
       },

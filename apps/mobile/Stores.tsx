@@ -1573,18 +1573,22 @@ export function ConnectStores({
                     <Text style={s.note}>
                       {instamartRefused(provider, result)
                         ? INSTAMART_BUSY
-                        : on && unshown.includes(provider)
-                          ? "Location unconfirmed"
-                          : on ||
-                              (synced.includes(provider) &&
-                                (access === "retry" ||
-                                  session === "price-gate"))
-                            ? `Location synced · ${area.locality}`
-                            : session === "price-gate"
-                              ? "Location unconfirmed"
-                              : access === "login"
-                                ? "Sign in to set location"
-                                : `Finish location on ${name}`}
+                        : on && provider === "instamart" && attention
+                          ? attention.status === "timed_out"
+                            ? STATUS_TEXT.timed_out
+                            : ATTENTION_TEXT[attention.reason]
+                          : on && unshown.includes(provider)
+                            ? "Location unconfirmed"
+                            : on ||
+                                (synced.includes(provider) &&
+                                  (access === "retry" ||
+                                    session === "price-gate"))
+                              ? `Location synced · ${area.locality}`
+                              : session === "price-gate"
+                                ? "Location unconfirmed"
+                                : access === "login"
+                                  ? "Sign in to set location"
+                                  : `Finish location on ${name}`}
                     </Text>
                   )}
                 {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}

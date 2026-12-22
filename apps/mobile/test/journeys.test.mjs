@@ -530,9 +530,10 @@ test("a refused Instamart sync keeps the store connected and says it is busy", a
   assert.doesNotMatch(ui.text(), /Instamart is busy/);
 });
 const instamart = "https://www.swiggy.com/instamart";
-/** A refused sync, then the store list's Instamart row, opened and retried after the pause. */
-async function retriedInstamart(t, answer = "synced") {
+/** A refused sync, with the store list still open. */
+async function refusedInstamart(t, before) {
   const ui = await launch(t, false, ["instamart"]);
+  await before?.(ui);
   await ui.press(/^Connect your stores/);
   await ui.press("Sync location to all stores");
   const page = () => ui.webs().find((w) => w.source.uri === instamart);
@@ -546,6 +547,11 @@ async function retriedInstamart(t, answer = "synced") {
     );
   await refuse();
   assert.match(ui.text(), /Instamart is busy/);
+  return { ui, page, refuse };
+}
+/** Then its Instamart row, opened and retried after the pause. */
+async function retriedInstamart(t, answer = "synced") {
+  const { ui, page, refuse } = await refusedInstamart(t);
   await ui.press(/^Instamart, Connected/);
   await ui.tick(60_000);
   await ui.press("Retry Instamart");
@@ -609,6 +615,57 @@ test("closing a retried Instamart page before it answers keeps the refusal", asy
   assert.match(ui.text(), /Instamart is busy/);
   ui.label(/^Instamart, Connected/);
 });
+const priceChecks = {
+  "Ask thriftto": async (t) => {
+    const { ui } = await refusedInstamart(t);
+    await ui.press("Close store list");
+    const reopen = async () => {
+      await ui.press("Ask thriftto or paste a list");
+      await ui.change("Shopping list", "500 ml milk");
+      await ui.press("Preview list");
+    };
+    const check = () => ui.press(/^Search stores for/);
+    return { ui, reopen, check, close: "Close shopping list" };
+  },
+  "the cart's price refresh": async (t) => {
+    const { ui } = await refusedInstamart(t, async (ui) => {
+      await ui.search();
+      await ui.capture("swiggy", [instamartMilk]);
+      await ui.press(/^Add Amul/);
+      await ui.press(/^Add 1 Amul/);
+    });
+    await ui.press("Close store list");
+    const reopen = () => ui.press(/^View cart/);
+    const check = async () => {
+      await ui.press("Refresh cart prices");
+      await ui.press(/^Refresh prices/);
+    };
+    return { ui, reopen, check, close: "Close cart" };
+  },
+};
+for (const [name, open] of Object.entries(priceChecks))
+  test(`an Instamart answer from ${name} replaces an old refusal`, async (t) => {
+    const { ui, reopen, check, close } = await open(t);
+    await reopen();
+    await ui.tick(60_000);
+    const answer = async (...reply) => {
+      await check();
+      await ui.capture("swiggy", ...reply);
+      await ui.press(close);
+      await ui.press(/^Connect your stores/);
+      const text = ui.text();
+      await ui.press("Close store list");
+      return text;
+    };
+    const text = await answer([], "login");
+    assert.doesNotMatch(text, /Instamart is busy/);
+    assert.match(text, /Sign in on the store/);
+    await reopen();
+    assert.match(await answer([], "blocked"), /Instamart is busy/);
+    await reopen();
+    await check();
+    assert.equal(ui.webs().length, 0, "the back-off holds");
+  });
 test("a refused Instamart page stops the price check it was running", async (t) => {
   const { ui, refuse, closed } = await retriedInstamart(t);
   await refuse();
