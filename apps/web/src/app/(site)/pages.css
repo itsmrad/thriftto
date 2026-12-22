@@ -86,6 +86,7 @@ main.landing section > * + * {
   text-align: center;
 }
 .phone {
+  position: relative;
   aspect-ratio: 390 / 844;
   padding: 8px;
   border-radius: 44px;
@@ -99,6 +100,22 @@ main.landing section > * + * {
   border-radius: 36px;
   background: var(--tile);
   object-fit: cover;
+}
+/* In every picture, where its crop still shows it. */
+.sample {
+  position: absolute;
+  top: 18px;
+  right: 16px;
+  padding: 3px 10px;
+  border-radius: var(--pill);
+  background: var(--ink);
+  color: var(--bg);
+  font: var(--micro);
+  font-weight: 700;
+}
+.apptop .sample {
+  top: auto;
+  bottom: 28%;
 }
 @media (prefers-color-scheme: dark) {
   .phone {
@@ -368,6 +385,31 @@ main.landing h1 {
 .modes p {
   color: var(--ink2);
 }
+.modes :is(.short, .status) {
+  display: none;
+}
+
+/* Home: where prices come from, joined to the footer */
+main.landing section.sources {
+  margin-top: var(--gap);
+  padding-block: clamp(40px, 5vw, 72px);
+  background: var(--ink);
+  color: var(--bg);
+}
+.sources h2 {
+  margin-bottom: var(--s4);
+  font: var(--headline);
+}
+.sources p {
+  margin-top: var(--s2);
+  font: 400 1.125rem / 1.6 var(--face);
+}
+body:has(.sources) footer {
+  margin-top: 0;
+}
+body:has(.sources) footer .wrap > p {
+  display: none;
+}
 
 /* /app */
 .apptop {
@@ -385,6 +427,10 @@ main.landing h1 {
 }
 main.landing .apptop h1 {
   max-width: 11ch;
+}
+.mode .tx > .site {
+  margin-bottom: 0;
+  font: var(--small);
 }
 .apptop p {
   max-width: 36rem;
@@ -560,20 +606,7 @@ main.landing .apptop h1 {
   .band .art {
     margin-bottom: 8px;
   }
-  .modes > li {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    padding: 0 0 28px;
-    border: 0;
-  }
-  .modes .tile,
-  .modes .name {
-    grid-column: 1 / -1;
-    grid-row: auto;
-  }
-  .modes .art {
-    max-width: 17rem;
-    margin: auto;
-  }
+
   .get > div:first-child {
     padding-bottom: 0;
   }
@@ -591,8 +624,43 @@ main.landing .apptop h1 {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* Home's modes as four short rows, each one link. */
+@container (max-width: 47.99em) {
+  .modes > li {
+    position: relative;
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: var(--s3);
+    padding-block: var(--s3);
+  }
+  .modes .tile {
+    display: flex;
+    grid-row: auto;
+    align-items: center;
+    align-self: start;
+    height: 56px;
+    padding: 2px;
+    border-radius: var(--r1);
+  }
+  .modes .name {
+    grid-column: auto;
+  }
+  .modes :is(.pair, .full) {
+    display: none;
+  }
+  .modes :is(.short, .status) {
+    display: block;
+  }
+  .modes .status {
+    color: var(--ink);
+    font: var(--label);
+  }
+  .modes h3 a::after {
+    position: absolute;
+    inset: 0;
+    content: "";
+  }
+}
 @container (max-width: 21em) {
-  .modes > li,
   .band {
     grid-template-columns: minmax(0, 1fr);
   }

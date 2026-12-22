@@ -1,13 +1,6 @@
 /* The only place that names the picture files. Drawings are in public/art, app screens in
    public/shots: replacing a file of the same name changes the picture everywhere. */
-
-export const modes = {
-  groceries: "Groceries",
-  food: "Food delivery",
-  shopping: "Shopping",
-  rides: "Rides",
-} as const;
-export type Mode = keyof typeof modes;
+import type { Mode } from "./modes";
 
 /** A mode's drawing. Always beside its name, so it says nothing on its own. */
 export function Art({ id }: { id: Mode }) {
@@ -58,6 +51,7 @@ export function Shot({
             loading={first ? "eager" : "lazy"}
           />
         </picture>
+        <span className="sample">Sample data</span>
       </div>
     </figure>
   );

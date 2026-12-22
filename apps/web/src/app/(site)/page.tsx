@@ -2,44 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "./pages.css";
 import { HistoryDrawing } from "./history-drawing";
-import { Art, type Mode, modes, Shot } from "./pictures";
+import { type Mode, modes } from "./modes";
+import { Art, Shot } from "./pictures";
 
 export const metadata: Metadata = {
   title: { absolute: "thriftto: compare before you buy, order or ride" },
   description:
-    "thriftto is a phone app that compares grocery prices across delivery stores in India. Shopping, rides and food delivery are on their way.",
+    "thriftto is a phone app for comparing grocery prices across delivery stores in India. Groceries are still being tested; shopping, rides and food delivery are on their way.",
 };
 
-const rows: Record<
-  Mode,
-  { count: string; where: string; site: string; app: string }
-> = {
-  groceries: {
-    count: "7 stores",
-    where:
-      "Blinkit, Zepto, Instamart, BigBasket, JioMart, Flipkart Minutes and Amazon Now.",
-    site: "No grocery prices yet. Totals come once people near your PIN share prices.",
-    app: "Works today. It searches the stores for your delivery location and adds items to the cart of the store you choose.",
-  },
-  food: {
-    count: "On its way",
-    where: "Swiggy, Zomato, Toing, Bistro and Swish.",
-    site: "No dish prices. They change by address and by the hour.",
-    app: "On its way: the same dish across apps, with fees and delivery time.",
-  },
-  shopping: {
-    count: "On its way",
-    where: "Amazon, Flipkart, Meesho and Myntra.",
-    site: "No prices yet. Price history comes once people share the prices they see.",
-    app: "On its way: each store’s price, delivery dates and price alerts.",
-  },
-  rides: {
-    count: "On its way",
-    where: "Uber, Ola and Rapido.",
-    site: "No fares. They change from one minute to the next.",
-    app: "On its way: fares for one trip side by side. You’ll sign in and book on the company’s own page inside thriftto.",
-  },
-};
 const ids = Object.keys(modes) as Mode[];
 
 export default function Home() {
@@ -51,8 +22,9 @@ export default function Home() {
           <div>
             <p className="lead">
               thriftto is a phone app that puts stores side by side. Groceries
-              work today. Shopping, rides and food delivery are on their way.
-              The app isn’t in the App Store or Google Play yet.
+              are in the app, still being tested. Shopping, rides and food
+              delivery are on their way. The app isn’t in the App Store or
+              Google Play yet.
             </p>
             <p className="actions">
               <Link className="btn" href="/app">
@@ -68,8 +40,8 @@ export default function Home() {
           {ids.map((id) => (
             <Link key={id} className={id} href={`/app#${id}`}>
               <span>
-                <b>{modes[id]}</b>
-                <small>{rows[id].count}</small>
+                <b>{modes[id].name}</b>
+                <small>{modes[id].count}</small>
               </span>
               <Art id={id} />
             </Link>
@@ -94,21 +66,22 @@ export default function Home() {
             </Link>
           </div>
           <Shot
-            id="rides"
-            note="A design with sample data. Rides are on their way."
-            alt="A design of the app’s rides screen: a route on a map, with bike, auto and cab being checked"
+            id="groceries"
+            note="A new design with sample data. The app looks different today."
+            alt="A design of the app’s groceries screen: rows of products with the lowest price found so far"
           />
         </div>
       </section>
 
       <section id="how" className="sec wrap">
         <div className="hd">
-          <h2>No prices have been shared yet</h2>
+          <h2>No prices here yet</h2>
           <p className="lead">
-            This website will fill up when people using the app choose to share
-            the prices they see. Each price will show how old it is, and we
-            won’t fill in the days nobody looked. This is how a price history
-            will look.
+            The plan is for people using the app to choose to share the prices
+            they see. Sharing isn’t built yet, so searching in the app sends no
+            prices here. Each price would show how old it is, and days nobody
+            looked would stay empty. This is how a price history is meant to
+            look.
           </p>
         </div>
         <div className="how">
@@ -170,21 +143,35 @@ export default function Home() {
               </div>
               <div className="name">
                 <h3>
-                  <Link href={`/app#${id}`}>{modes[id]}</Link>
+                  <Link href={`/app#${id}`}>{modes[id].name}</Link>
                 </h3>
-                <p>{rows[id].where}</p>
+                <p className="full">{modes[id].where}</p>
+                <p className="short">{modes[id].short}</p>
+                <p className="status">{modes[id].status}</p>
               </div>
-              <div>
+              <div className="pair">
                 <h4>On this website</h4>
-                <p>{rows[id].site}</p>
+                <p>{modes[id].site}</p>
               </div>
-              <div>
+              <div className="pair">
                 <h4>In the app</h4>
-                <p>{rows[id].app}</p>
+                <p>{modes[id].app}</p>
               </div>
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="sources" aria-labelledby="sources-title">
+        <div className="wrap">
+          <h2 id="sources-title">Where prices come from</h2>
+          <p>The app reads prices on the stores’ own pages, on your phone.</p>
+          <p>
+            We don’t read or keep your store passwords, one-time codes or card
+            details.
+          </p>
+          <p>thriftto doesn’t sell anything.</p>
+        </div>
       </section>
     </main>
   );

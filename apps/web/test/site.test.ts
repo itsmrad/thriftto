@@ -140,7 +140,7 @@ function assertScriptsAllowed(response: Response, html: string) {
 
 const pages = [
   ["/", 200, "Compare before you buy, order or ride."],
-  ["/app", 200, "Stores side by side. Rides next."],
+  ["/app", 200, "Stores side by side. More on the way."],
   ["/help", 200, "Help"],
   ["/privacy", 200, "Privacy"],
   ["/nothing-here", 404, "This page doesn’t exist"],
@@ -204,6 +204,22 @@ test("home and the app page show no rupee price, and every picture loads", async
     for (const [, file = ""] of files)
       assert.equal((await fetch(`${site}${file}`)).status, 200, file);
   }
+});
+
+// Nothing is proven yet, sharing isn't built, and searching in the app puts no price here.
+const untrue =
+  /live prices|after someone searches|prices appear here|get the app|will fill up|once people|works? (today|now|in the app)|rides next/i;
+
+test("no page says that the app fills this website, or that a mode works", async () => {
+  // The source covers states a test can't reach, such as a search with no result.
+  const app = join(web, "src/app");
+  for (const file of readdirSync(app, { recursive: true, encoding: "utf8" }))
+    if (/\.tsx?$/.test(file)) {
+      const text = readFileSync(join(app, file), "utf8").replace(/\s+/g, " ");
+      assert.equal(untrue.exec(text)?.[0], undefined, file);
+    }
+  for (const path of ["/", "/app", "/help", "/privacy", "/search", "/list"])
+    assert.equal(untrue.exec((await get(path)).html)?.[0], undefined, path);
 });
 
 test("today's search and list work at their addresses", async () => {

@@ -2,25 +2,25 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import "../pages.css";
-import { Art, type Mode, modes, Shot } from "../pictures";
+import { type Mode, modes } from "../modes";
+import { Art, Shot } from "../pictures";
 
 export const metadata: Metadata = {
   title: "The app",
   description:
-    "What the thriftto app does today for groceries, and what is on its way for shopping, rides and food delivery.",
+    "Groceries are in the thriftto app, still being tested. Shopping, rides and food delivery are on their way.",
 };
 
 function Section({
   id,
   title,
-  status,
   lead,
   points,
   children,
 }: {
   id: Mode;
   title: string;
-  status: "Works in the app" | "On its way";
+
   lead: string;
   points: string[];
   children: ReactNode;
@@ -30,13 +30,16 @@ function Section({
       <div className="wrap">
         <div className="tx">
           <h2 id={`${id}-title`}>{title}</h2>
-          <p className="tag">{status}</p>
+          <p className="tag">{modes[id].status}</p>
           <p>{lead}</p>
           <ul>
             {points.map((point) => (
               <li key={point}>{point}</li>
             ))}
           </ul>
+          <p className="site">
+            <b>On this website:</b> {modes[id].site}
+          </p>
         </div>
         {children}
       </div>
@@ -50,19 +53,19 @@ export default function App() {
       <section className="apptop">
         <div className="wrap">
           <div>
-            <h1>Stores side by side. Rides next.</h1>
+            <h1>Stores side by side. More on the way.</h1>
             <p>
               thriftto is a phone app that opens stores on your own phone and
               puts their prices next to each other. You sign in and pay with the
-              store, as you do today. Groceries work now. Shopping, rides and
-              food delivery are on their way.
+              store, as you do today. Groceries are in the app, still being
+              tested. Shopping, rides and food delivery are on their way.
             </p>
             <ul className="soon">
               <li>iPhone: coming</li>
               <li>Android: coming</li>
             </ul>
             <nav className="actions chips" aria-label="On this page">
-              {Object.entries(modes).map(([id, name]) => (
+              {Object.entries(modes).map(([id, { name }]) => (
                 <a key={id} href={`#${id}`}>
                   {name}
                 </a>
@@ -81,7 +84,6 @@ export default function App() {
       <Section
         id="groceries"
         title="Groceries from seven stores"
-        status="Works in the app"
         lead="Blinkit, Zepto, Instamart, BigBasket, JioMart, Flipkart Minutes and Amazon Now, searched for your delivery location."
         points={[
           "Compare packs by the price per kilo or litre",
@@ -101,7 +103,6 @@ export default function App() {
       <Section
         id="shopping"
         title="Shopping, with a memory"
-        status="On its way"
         lead="It will compare one product on Amazon, Flipkart, Meesho and Myntra, and show the prices seen before."
         points={[
           "The exact product and size, kept apart from lookalikes",
@@ -126,12 +127,11 @@ export default function App() {
       <Section
         id="rides"
         title="Rides without three apps"
-        status="On its way"
         lead="It will ask Uber, Ola and Rapido about the same trip at the same time."
         points={[
           "Bike, auto and cab fares side by side",
-          "Sign in, book, follow and cancel on the company’s own page inside thriftto",
-          "No need to install the ride apps",
+          "You’ll sign in and book on the company’s own page inside thriftto",
+          "You won’t need the ride apps installed",
         ]}
       >
         <div className="shots">
@@ -146,7 +146,6 @@ export default function App() {
       <Section
         id="food"
         title="Food delivery"
-        status="On its way"
         lead="For Swiggy, Zomato, Toing, Bistro and Swish."
         points={[
           "The same dish from the same restaurant, across apps",

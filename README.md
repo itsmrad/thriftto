@@ -57,7 +57,7 @@ The same milk has a different price in every quick-delivery app, and each app sh
 - **Suggests how to split a basket:** the best single store against up to three orders, on items and estimated fees. Other charges are not known, and Blinkit's fees aren't either, so a basket with Blinkit gets no saving. [`basket/`](apps/mobile/basket/index.ts)
 - **Fills the store's cart,** one item at a time, and says "Quantity not confirmed" when the store doesn't show it. You pay on the store's page. [`cart.ts`](apps/mobile/cart.ts)
 
-**Also in this repository:** a website, an [HTTP API and an MCP tool](docs/http-api.md) that search a price file you supply. None of them contacts a store. The website also has a start, help and privacy page. It isn't online.
+**Also in this repository:** a website, an [HTTP API and an MCP tool](docs/http-api.md) that search a price file you supply. None of them contacts a store. The website also has a start page, a page about the app, and help and privacy pages. It isn't online.
 
 ### What is being built
 
@@ -68,7 +68,7 @@ None of this can be used yet, even where a part of it is already in the code.
 - Amazon search in a second tab. A [reader](packages/capture/src/parsers/shop-amazon.ts) exists; no screen uses it.
 - Ride fares, Rapido first, then Ola and Uber, with booking inside thriftto after that.
 - Shared price history. The [API](docs/http-api.md#price-sharing-api) is tested; it isn't hosted and nothing sends prices to it.
-- The rest of the new website. Its first [three pages](docs/getting-started.md#try-the-website) are here.
+- The rest of the new website. Its first [four pages](docs/getting-started.md#try-the-website) are here.
 
 Planned, not started: optional sign-in, and anonymous usage data with an off switch.
 
@@ -285,7 +285,7 @@ Run them from the repository root with `corepack pnpm <name>`.
 | `format`                             | Applies the code style                                          |
 | `test:coverage`                      | Fails when tested lines drop below the limits                   |
 | `test:replay`                        | Page readers against saved pages, in Chromium and WebKit        |
-| `test:integration`                   | Made-up stores in WebKit; run `test:replay` first               |
+| `test:integration`                   | Made-up stores in WebKit and one website check; replay first    |
 | `e2e:ios`                            | Whole flows in the iOS simulator, macOS only                    |
 | `catalog:import`                     | Turns an [authorized feed](docs/catalog.md) into a catalog file |
 
