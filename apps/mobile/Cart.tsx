@@ -3,7 +3,13 @@ import * as SecureStore from "expo-secure-store";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { FEE_NOTICE, startRecheck } from "./basket";
-import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
+import {
+  PROVIDERS,
+  type Provider,
+  type ReviewItem,
+  STORES,
+  TOKEN_KEY,
+} from "./capture";
 import {
   type AddResult,
   CART_KEY,
@@ -78,7 +84,28 @@ const protectedArea = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
+const INSTALLED_KEY = "thriftto.installed";
+const ERASE_KEY = "thriftto.eraseEarlierInstall";
+
+// iOS keeps the Keychain when the app is deleted, but not AsyncStorage: with no
+// mark and no key of ours there, what the Keychain holds is from before.
+async function forgetEarlierInstall() {
+  const keys = await AsyncStorage.getAllKeys();
+  if (keys.includes(INSTALLED_KEY)) return;
+  if (
+    keys.includes(ERASE_KEY) ||
+    !keys.some((k) => k.startsWith("thriftto.") || k === "swiftto:saved")
+  ) {
+    // Keys written after a failed delete must not pass for an update.
+    await AsyncStorage.setItem(ERASE_KEY, "1").catch(() => {});
+    await SecureStore.deleteItemAsync(PIN_KEY);
+    await SecureStore.deleteItemAsync(TOKEN_KEY);
+  }
+  await AsyncStorage.setItem(INSTALLED_KEY, "1").catch(() => {});
+}
+
 async function readArea() {
+  await forgetEarlierInstall();
   const secure = await SecureStore.getItemAsync(PIN_KEY);
   const legacy = await AsyncStorage.getItem(PIN_KEY).catch(() => null);
   if (legacy !== null) {
