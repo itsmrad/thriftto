@@ -6,6 +6,8 @@ build/
 .expo/
 *.tsbuildinfo
 coverage/
+android/
+ios/
 *.log
 .DS_Store
 
