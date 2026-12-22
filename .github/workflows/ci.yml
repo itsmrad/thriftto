@@ -22,21 +22,37 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm check
       - run: corepack pnpm test:coverage
-      - name: Install Playwright browsers
-        # A slow Ubuntu mirror can stall this. apt keeps finished downloads, so a retry continues.
-        timeout-minutes: 13
+
+  # Playwright's image ships the browsers and their system packages, so no apt mirror can stall a PR.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      # The tag must equal the playwright version in pnpm-lock.yaml; update tag and digest together.
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: corepack pnpm install --frozen-lockfile
+      - name: Image matches the installed Playwright
         run: |
-          for try in 1 2 3; do
-            if timeout --kill-after=10 240 corepack pnpm exec playwright install --with-deps chromium webkit; then exit 0; fi
-            echo "::warning::Browser install try $try failed or timed out"
-            # --with-deps runs apt through sudo, out of reach of timeout's signal.
-            sudo pkill -KILL -x 'apt-get|dpkg' || true
-            sleep 5
-            sudo dpkg --configure -a || true
-          done
-          exit 1
-      - run: corepack pnpm test:integration
+          node -e '
+            const info = require("node:fs").readFileSync("/ms-playwright/.docker-info", "utf8");
+            const image = JSON.parse(info).driverVersion;
+            const installed = require("playwright/package.json").version;
+            if (image !== installed) {
+              console.error(`::error::Image has Playwright ${image}, the lockfile has ${installed}. Update the image tag and digest.`);
+              process.exit(1);
+            }
+          '
+      # test:replay builds the capture bundle that test:integration imports, so it runs first.
       - run: corepack pnpm test:replay
+      - run: corepack pnpm test:integration
 
   database:
     runs-on: ubuntu-latest
