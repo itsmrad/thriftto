@@ -98,11 +98,6 @@ function render(state) {
       state,
       `${h}<p data-ride="searching">Driver left. Looking again</p>${tripLine(state)}<form method="post" action="/cancel"><button>Cancel</button></form>`,
     );
-  if (state.view === "fares")
-    return wrap(
-      state,
-      `${h}${tripLine(state)}${fareBlock(state)}<form method="post" action="/request"><button>Request</button></form>`,
-    );
   if (state.view === "searching" || state.ride === "searching")
     return wrap(
       state,
@@ -145,16 +140,18 @@ const FLOWS = new Set(
     " ",
   ),
 );
-const BOOLS =
+export const controlBools =
   "reset signedIn error silent keepRide claimCancel fareBump expireLogin crash wrongTrip".split(
     " ",
   );
-const KEYS = new Set([
+const BOOLS = controlBools;
+export const controlKeys = [
   ...BOOLS,
-  ..."shownPickup shownDrop fareKind farePaise fareToPaise etaMin view ride cancelFeeText delayMs dropAt markup flow drivers".split(
+  ..."shownPickup shownDrop fareKind farePaise fareToPaise etaMin ride cancelFeeText delayMs dropAt markup flow drivers".split(
     " ",
   ),
-]);
+];
+const KEYS = new Set(controlKeys);
 
 function badControl(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return true;
@@ -179,7 +176,6 @@ function badControl(patch) {
   )
     return true;
   if ("flow" in patch && !FLOWS.has(patch.flow)) return true;
-  if ("view" in patch && !FLOWS.has(patch.view)) return true;
   if (
     "ride" in patch &&
     !["idle", "searching", "assigned", "completed", "cancelled"].includes(
@@ -215,6 +211,7 @@ function apply(state, patch) {
   }
   for (const key of KEYS)
     if (key in patch && key in state) state[key] = patch[key];
+  if ("dropAt" in patch) state.dropNext = false;
   if (patch.flow) state.view = patch.flow;
   if (patch.wrongTrip) {
     state.view = "wrong-trip";
@@ -255,7 +252,10 @@ function apply(state, patch) {
     state.cancelFeeText = null;
   }
   if (patch.flow === "sign-in") state.signedIn = false;
-  if (patch.flow === "fares") state.view = "fares";
+  if (patch.flow === "fares" || patch.flow === "cancelled") {
+    state.ride = patch.flow === "fares" ? "idle" : "cancelled";
+    state.drivers = [];
+  }
 }
 
 function send(res, status, body, type = "text/html; charset=utf-8") {
@@ -329,7 +329,7 @@ async function handle(state, req, res) {
   const gen = state.gen;
   if (state.delayMs)
     await new Promise((r) => setTimeout(r, state.delayMs).unref());
-  if (state.gen !== gen) return;
+  if (state.gen !== gen) return req.socket.destroy();
   if (state.error) return send(res, 500, "error", "text/plain; charset=utf-8");
   if (state.silent) return send(res, 200, "");
 
@@ -379,7 +379,7 @@ async function handle(state, req, res) {
 
   if (req.method === "POST" && url.pathname === "/signin") {
     state.signedIn = true;
-    state.view = "fares";
+    state.view = state.ride === "idle" ? "fares" : state.ride;
     return send(res, 200, render(state));
   }
 

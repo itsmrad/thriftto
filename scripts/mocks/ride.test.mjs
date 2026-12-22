@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { networkInterfaces } from "node:os";
 import test from "node:test";
-import { start } from "./ride.mjs";
+import { controlBools, controlKeys, start } from "./ride.mjs";
 
 async function withMock(t, options) {
   const mock = await start(options);
@@ -380,6 +380,160 @@ test("unknown control switches and bad delayMs answer 400 and change nothing", a
   assert.equal(counts.ride, "idle");
   const pageRes = await fetch(`${mock.url}/`);
   assert.equal(pageRes.status, 500);
+});
+
+test("signing in again keeps a live ride on its own page", async (t) => {
+  const mock = await withMock(t);
+  await fetch(`${mock.url}/request`, { method: "POST" });
+  await control(mock, { expireLogin: true });
+  await page(mock);
+  const signed = await fetch(`${mock.url}/signin`, { method: "POST" });
+  const text = await signed.text();
+  assert.match(text, /Looking for a driver/);
+  assert.doesNotMatch(text, /action="\/request"/);
+  const counts = await control(mock);
+  assert.equal(counts.ride, "searching");
+});
+
+test("flow cancelled ends the ride on the page and in control", async (t) => {
+  const mock = await withMock(t);
+  await fetch(`${mock.url}/request`, { method: "POST" });
+  await control(mock, { flow: "cancelled" });
+  const counts = await control(mock);
+  assert.equal(counts.ride, "cancelled");
+  const { text } = await page(mock);
+  assert.match(text, /Ride cancelled/);
+  assert.match(text, /data-ride="cancelled"/);
+});
+
+test("reset during a delay drops the waiting request", async (t) => {
+  const mock = await withMock(t);
+  await control(mock, { delayMs: 50 });
+  const pending = fetch(`${mock.url}/`);
+  await new Promise((r) => setTimeout(r, 20));
+  await control(mock, { reset: true });
+  const outcome = await Promise.race([
+    pending.then(
+      () => "ok",
+      () => "drop",
+    ),
+    new Promise((r) => setTimeout(() => r("hang"), 200)),
+  ]);
+  assert.equal(outcome, "drop");
+});
+
+test("view is not a control switch", async (t) => {
+  const mock = await withMock(t);
+  await fetch(`${mock.url}/request`, { method: "POST" });
+  const res = await fetch(`${mock.url}/control`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ view: "cancel-fee" }),
+  });
+  assert.equal(res.status, 400);
+  const { text } = await page(mock);
+  assert.match(text, /Looking for a driver/);
+});
+
+test("dropAt null clears an armed drop", async (t) => {
+  const mock = await withMock(t);
+  await control(mock, { dropAt: "after" });
+  await fetch(`${mock.url}/request`, { method: "POST" });
+  await control(mock, { dropAt: null });
+  const next = await fetch(`${mock.url}/request`, { method: "POST" });
+  assert.equal(next.status, 200);
+  const counts = await control(mock);
+  assert.equal(counts.requests, 2);
+});
+
+function switchValue(key) {
+  if (controlBools.includes(key)) return true;
+  return {
+    shownPickup: "Example Park",
+    shownDrop: "Sample Station",
+    fareKind: "range",
+    farePaise: 13000,
+    fareToPaise: 16000,
+    etaMin: 5,
+    ride: "assigned",
+    cancelFeeText: "A fee of ₹40 may apply",
+    delayMs: 0,
+    dropAt: "before",
+    markup: "changed",
+    flow: "cancel-fee",
+    drivers: 2,
+  }[key];
+}
+
+async function readRide(mock) {
+  return control(mock);
+}
+
+test("every control switch keeps counters, live rides, and cancelled honest", async (t) => {
+  const mock = await withMock(t);
+  const states = ["idle", "searching", "assigned", "completed", "cancelled"];
+  for (const ride of states) {
+    await control(mock, { reset: true });
+    let sentReq = 0;
+    let sentCancel = 0;
+    if (ride !== "idle") {
+      await control(mock, { flow: ride === "cancelled" ? "cancelled" : ride });
+    }
+    for (const key of controlKeys) {
+      const patch = { [key]: switchValue(key) };
+      if (key === "reset") {
+        sentReq = 0;
+        sentCancel = 0;
+      }
+      await control(mock, patch);
+      await fetch(`${mock.url}/request`, { method: "POST" }).catch(() => {});
+      sentReq += 1;
+      await fetch(`${mock.url}/cancel`, { method: "POST" }).catch(() => {});
+      sentCancel += 1;
+      const counts = await readRide(mock);
+      assert.equal(counts.requests, sentReq, `${ride} ${key} requests`);
+      assert.equal(counts.cancels, sentCancel, `${ride} ${key} cancels`);
+      let text = "";
+      try {
+        text = (await page(mock)).text;
+      } catch {
+        continue;
+      }
+      if (
+        (counts.ride === "searching" || counts.ride === "assigned") &&
+        counts.signedIn
+      )
+        assert.doesNotMatch(
+          text,
+          /action="\/request"/,
+          `${ride} ${key} offered a new booking`,
+        );
+      if (/Ride cancelled/.test(text) && counts.ride !== "cancelled")
+        assert.fail(
+          `${ride} ${key} showed cancelled while ride is ${counts.ride}`,
+        );
+    }
+    await control(mock, {
+      reset: true,
+      flow: ride === "idle" ? "searching" : ride,
+      claimCancel: true,
+    });
+    if (ride === "idle") await fetch(`${mock.url}/request`, { method: "POST" });
+    const live = await readRide(mock);
+    if (live.ride === "searching" || live.ride === "assigned") {
+      const cancel = await fetch(`${mock.url}/cancel`, { method: "POST" });
+      const answer = await cancel.text().catch(() => "");
+      if (/Ride cancelled/.test(answer)) {
+        const next = await readRide(mock);
+        assert.ok(
+          next.ride === "searching" || next.ride === "assigned",
+          "claimCancel must leave the ride live",
+        );
+        const again = await page(mock);
+        assert.doesNotMatch(again.text, /Ride cancelled/);
+      }
+    }
+  }
 });
 
 test("flow fares after completed shows the fare page", async (t) => {
