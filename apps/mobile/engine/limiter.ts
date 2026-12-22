@@ -3,7 +3,7 @@ import type { Adapter, Site } from "../../../packages/core/src/source.ts";
 
 /** Every mounted store page counts: searching, idle, or on screen. */
 export const PAGE_LIMIT = 3;
-/** Only while a ride page is mounted or waiting. Other modes then start nothing. */
+/** Only while a ride search runs. Other modes then start nothing. */
 export const RIDE_PAGE_LIMIT = 4;
 export const PAUSES_MS = [60_000, 5 * 60_000, 30 * 60_000] as const;
 /** Backstop for a read whose owner never released it. Owners have shorter deadlines. */
@@ -15,9 +15,10 @@ export type PageSource = Pick<Adapter, "id" | "mode" | "site">;
  * - `read`: works in the background. It may be stopped for a page the user opens, and starts again later.
  * - `held`: finished and idle, kept for reuse. It is the first to go.
  * - `locked`: a running cart job or a held ride. It is never stopped.
+ * - `searching`: a ride page that asked for a driver. It is never stopped, and it counts as a ride search.
  * - `user`: opened by the user. It starts at once, whatever the limit or a pause says.
  */
-export type PageKind = "read" | "held" | "locked" | "user";
+export type PageKind = "read" | "held" | "locked" | "searching" | "user";
 
 export type PageOwner = {
   /** Mount the page now. Start its deadline here, not when it began to wait. */
@@ -32,7 +33,7 @@ export type Page = {
   /** Gives the slot back, or leaves the line. Safe to call at any time, any number of times. */
   release: () => void;
   /** Changes a mounted page in place. False: nothing changed, so don't press anything or keep the page. */
-  become: (kind: "held" | "locked" | "user") => boolean;
+  become: (kind: Exclude<PageKind, "read">) => boolean;
   /** A second page this one needs, on the same site. It ends with this page and can't have its own. */
   nested: (owner: PageOwner) => Page;
 };
@@ -93,16 +94,28 @@ export function createLimiter(options: {
   let saving: Promise<unknown> = Promise.resolve();
 
   const isRide = (ticket: Ticket) => ticket.source.mode === "rides";
-  const riding = () => mounted.some(isRide) || waiting.some(isRide);
-  const limit = () => (riding() ? RIDE_PAGE_LIMIT : PAGE_LIMIT);
-
-  /** One slot always stays free of locked pages, so a user page can make room. */
-  function mayLock(ticket: Ticket) {
-    const locked = mounted.filter(
-      (other) => other !== ticket && other.kind === "locked",
+  const isLocked = ({ kind }: Ticket) =>
+    kind === "locked" || kind === "searching";
+  /** Fares being read, or a driver being looked for. A held ride alone is no search. */
+  const searching = () =>
+    [...mounted, ...waiting].some(
+      (ticket) =>
+        isRide(ticket) &&
+        (ticket.kind === "read" || ticket.kind === "searching"),
     );
+
+  /** Three locked pages can outlive a ride search. The fourth slot then stays, so a user page can make room. */
+  const limit = () =>
+    searching()
+      ? RIDE_PAGE_LIMIT
+      : Math.max(PAGE_LIMIT, mounted.filter(isLocked).length + 1);
+
+  /** One slot always stays free of locked pages. */
+  function mayLock(ticket: Ticket) {
+    if (isLocked(ticket) && mounted.includes(ticket)) return true;
+    const locked = mounted.filter(isLocked);
     return (
-      locked.length < limit() - 1 &&
+      locked.length < (searching() ? RIDE_PAGE_LIMIT : PAGE_LIMIT) - 1 &&
       (isRide(ticket) ||
         locked.filter((other) => !isRide(other)).length < PAGE_LIMIT - 1)
     );
@@ -202,20 +215,22 @@ export function createLimiter(options: {
         other.parent !== ticket,
     );
 
+  /** Takes one step towards starting the next page. False: nothing can start now. */
   function startNext() {
     const rank = ({ parent, kind }: Ticket) =>
       parent ? 0 : kind === "locked" ? 1 : 2;
     waiting.sort((a, b) => rank(a) - rank(b) || a.order - b.order);
     for (const ticket of waiting) {
-      if (riding() && !isRide(ticket)) continue;
+      if (searching() && !isRide(ticket)) continue;
       if (ticket.kind === "locked" && !mayLock(ticket)) continue;
       const rival = rivalOf(ticket);
       if (rival && rival.kind !== "held") continue;
       const full = mounted.length >= limit();
       const gone = rival ?? (full ? giveWay(ticket) : undefined);
       if (full && !gone) continue;
+      // Closing a page can end a ride search and lower the limit, so decide again after it.
       if (gone) evict(gone);
-      mount(ticket);
+      else mount(ticket);
       return true;
     }
     return false;
@@ -274,8 +289,10 @@ export function createLimiter(options: {
           // A nested page ends with its parent, so it can't promise to stay.
           if (!mounted.includes(ticket) || ticket.parent) return false;
           // A cart job or ride the user looks at stays locked.
-          if (ticket.kind === "locked" && next === "user") return true;
-          if (next === "locked" && !mayLock(ticket)) return false;
+          if (isLocked(ticket) && next === "user") return true;
+          if (next === "searching" && !isRide(ticket)) return false;
+          if ((next === "locked" || next === "searching") && !mayLock(ticket))
+            return false;
           if (next !== "user" && rivalOf(ticket)) return false;
           ticket.kind = next;
           watch(ticket);

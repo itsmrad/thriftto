@@ -214,11 +214,71 @@ test("held rides survive a user page and the end of a search", async () => {
   );
   for (const ride of rides) assert.equal(ride.become("locked"), true);
   take();
+  // Three held rides are no search any more, but a user page can still make room.
   // Showing a held ride keeps it locked.
   assert.equal(rides[0]?.become("user"), true);
   open("one", S.blinkit, "user");
   open("two", S.zepto, "user");
   assert.equal(take(), "+one, stop one, +two");
+});
+
+test("other modes wait for a ride search, not for a ride", async () => {
+  const { open, take, limiter } = await setup();
+  const up = () => limiter.pages().filter((page) => page.mounted).length;
+  const rides = [S.uber, S.ola, S.rapido].map((source) =>
+    open(source.id, source),
+  );
+  for (const ride of rides) assert.equal(ride.become("searching"), true);
+  open("a", S.blinkit);
+  open("b", S.zepto);
+  assert.equal(take(), "+uber, +ola, +rapido");
+  open("user", S.jiomart, "user").release();
+  assert.equal(take(), "+user");
+  // One driver is found and the other two are cancelled.
+  assert.equal(rides[0]?.become("locked"), true);
+  rides[1]?.release();
+  assert.equal(take(), "");
+  rides[2]?.release();
+  assert.equal(take(), "+a, +b");
+  assert.equal(up(), 3);
+  // The driver cancelled and the company looks again: what runs may finish, nothing new starts.
+  assert.equal(rides[0]?.become("searching"), true);
+  open("c", S.bigbasket);
+  assert.equal(take(), "");
+  rides[0]?.release();
+  assert.equal(take(), "+c");
+});
+
+test("three rides that all found a driver keep the fourth slot for the rest", async () => {
+  const { open, take, limiter } = await setup();
+  const rides = [S.uber, S.ola, S.rapido].map((source) =>
+    open(source.id, source),
+  );
+  for (const ride of rides) ride.become("searching");
+  for (const ride of rides) assert.equal(ride.become("locked"), true);
+  open("a", S.blinkit);
+  open("b", S.zepto);
+  assert.equal(take(), "+uber, +ola, +rapido, +a");
+  open("user", S.jiomart, "user").release();
+  assert.equal(take(), "again a, +user, +a");
+  rides[0]?.release();
+  assert.equal(limiter.pages().filter((page) => page.mounted).length, 3);
+  assert.equal(take(), "");
+  const cart = open("cart", S.instamart);
+  assert.equal(cart.become("searching"), false);
+});
+
+test("closing an idle page that ends a ride search doesn't let one page too many in", async () => {
+  const { open, take, limiter } = await setup();
+  const fares = open("fares", S.uber);
+  for (const source of [S.blinkit, S.zepto, S.bigbasket])
+    open(source.id, source, "user");
+  open("second", S.uber, "read", fares);
+  open("ride", S.uber, "locked");
+  assert.equal(take(), "+fares, +blinkit, +zepto, +bigbasket");
+  assert.equal(fares.become("held"), true);
+  assert.equal(take(), "stop second, stop fares");
+  assert.equal(limiter.pages().filter((page) => page.mounted).length, 3);
 });
 
 test("a first run: an open Instamart page and other stores' setup beside it", async () => {
@@ -468,13 +528,21 @@ test("any order of events keeps the limit, loses no page and tells each owner on
     };
     const all: Seen[] = [];
     const sources = Object.values(S);
+    const isLocked = (seen: Seen) =>
+      seen.kind === "locked" || seen.kind === "searching";
     const check = () => {
       const up = all.filter((seen) => seen.status === "mounted");
       const riding = all.some(
-        (seen) => seen.source.mode === "rides" && seen.status !== "over",
+        (seen) =>
+          seen.source.mode === "rides" &&
+          seen.status !== "over" &&
+          (seen.kind === "read" || seen.kind === "searching"),
       );
+      const locked = up.filter(isLocked).length;
+      assert.ok(locked < RIDE_PAGE_LIMIT, `seed ${seed}: ${locked} locked`);
       assert.ok(
-        up.length <= (riding ? RIDE_PAGE_LIMIT : PAGE_LIMIT),
+        up.length <=
+          (riding || locked === PAGE_LIMIT ? RIDE_PAGE_LIMIT : PAGE_LIMIT),
         `seed ${seed}: ${up.length} pages`,
       );
       for (const one of up)
@@ -514,7 +582,7 @@ test("any order of events keeps the limit, loses no page and tells each owner on
         },
         stop: (again: boolean) => {
           assert.notEqual(seen.status, "over", `seed ${seed}: stopped twice`);
-          assert.notEqual(seen.kind, "locked", `seed ${seed}: locked stopped`);
+          assert.ok(!isLocked(seen), `seed ${seed}: locked stopped`);
           seen.status = again ? "waiting" : "over";
         },
         refused: () => {
@@ -553,10 +621,11 @@ test("any order of events keeps the limit, loses no page and tells each owner on
           break;
         case 7: {
           const kind =
-            (["held", "locked", "user"] as const)[random(3)] ?? "held";
+            (["held", "locked", "searching", "user"] as const)[random(4)] ??
+            "held";
           if (!seen?.page) break;
           const before = seen.kind;
-          seen.kind = before === "locked" && kind === "user" ? before : kind;
+          seen.kind = isLocked(seen) && kind === "user" ? before : kind;
           if (!seen.page.become(kind)) seen.kind = before;
           break;
         }
