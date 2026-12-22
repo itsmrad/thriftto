@@ -138,12 +138,12 @@ including its current one.
 
 A second server in [`apps/api/src/app`](../apps/api/src/app/app.ts) stores shop prices in Postgres. It is tested in CI, is not hosted anywhere, and no app or page uses it yet. Nothing deletes old observations yet, and price history stays empty until the daily roll-up is built.
 
-| Route under `/app/v1` | What it does | Device key |
-| --- | --- | --- |
-| `POST /devices` | Makes a random device key and returns it once. Only its hash is stored. | No |
-| `DELETE /devices/me` | Deletes the device with its observations and reports. | Yes |
-| `POST /observations` | Takes 1 to 100 seen prices, at most 48 hours old. A repeated id is ignored. | Yes |
-| `POST /price-reports` | Takes one "this price is wrong" report. | Yes |
-| `GET /products/:store/:id/history` | Returns up to 366 daily prices. Add `?variant=` for one variant. | No |
+| Route under `/app/v1`              | What it does                                                                | Device key |
+| ---------------------------------- | --------------------------------------------------------------------------- | ---------- |
+| `POST /devices`                    | Makes a random device key and returns it once. Only its hash is stored.     | No         |
+| `DELETE /devices/me`               | Deletes the device with its observations and reports.                       | Yes        |
+| `POST /observations`               | Takes 1 to 100 seen prices, at most 48 hours old. A repeated id is ignored. | Yes        |
+| `POST /price-reports`              | Takes one "this price is wrong" report.                                     | Yes        |
+| `GET /products/:store/:id/history` | Returns up to 366 daily prices. Add `?variant=` for one variant.            | No         |
 
 Send the key as `Authorization: Bearer <key>`. The request and answer shapes are in [`packages/core/src/api.ts`](../packages/core/src/api.ts). A database that is asleep or down gives 503 with `Retry-After`; history already in memory is still served, with its own time. Setup is in [Environment variables](environment.md#database), the reasons are in [ADR 0008](adr/0008-neon-postgres-without-redis.md).

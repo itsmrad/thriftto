@@ -10,10 +10,10 @@ No Redis. One API process can count requests in its own memory. Timed work (dail
 
 **Turned down**
 
-- *Running Postgres ourselves.* Backups, upgrades and security fixes would be our job.
-- *A job queue in Postgres.* It asks the database for work all the time, which keeps it awake for nothing.
-- *Redis for limits and cache.* A second service to pay for and secure, to share numbers between processes we don't have.
-- *Letting the app talk to the database.* Every rule about who may read what would sit in the app, where anyone can change it.
+- _Running Postgres ourselves._ Backups, upgrades and security fixes would be our job.
+- _A job queue in Postgres._ It asks the database for work all the time, which keeps it awake for nothing.
+- _Redis for limits and cache._ A second service to pay for and secure, to share numbers between processes we don't have.
+- _Letting the app talk to the database._ Every rule about who may read what would sit in the app, where anyone can change it.
 
 **Cost.** Singapore is further away than India. A sleeping database makes the first call slow. Request limits start again when the API restarts. Postgres can move to any other host with a normal copy; Neon's schedule, file storage and live updates can't, and would need replacing.
 

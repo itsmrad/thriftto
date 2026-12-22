@@ -8,8 +8,8 @@
 
 **Turned down**
 
-- *Real stores in CI.* Not repeatable, and unfair to the stores. A manual check exists for one search per store ([Testing](../TESTING.md#manual-nightly-check)).
-- *Only checking that some price was found.* A reader that picks the crossed-out price would pass.
+- _Real stores in CI._ Not repeatable, and unfair to the stores. A manual check exists for one search per store ([Testing](../TESTING.md#manual-nightly-check)).
+- _Only checking that some price was found._ A reader that picks the crossed-out price would pass.
 
 **Cost.** A saved page proves yesterday's layout. The tests stay green when a store changes, until somebody saves the new page.
 

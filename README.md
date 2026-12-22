@@ -65,18 +65,18 @@ None of this can be used yet, even where a part of it is already in the code.
 
 ## Built with
 
-| Part | Choice | Why |
-| --- | --- | --- |
-| App | [Expo](https://expo.dev) 58, [React Native](https://reactnative.dev) 0.88 | One app for iOS and Android, with real web views for store pages |
-| Website | [Next.js](https://nextjs.org) 16, [React](https://react.dev) 19 | Pages are made on the server, so they open fast and need little script |
-| Local API | Node.js 24 `http` | Four routes on one machine need no framework |
-| Price-sharing API | [Fastify](https://fastify.dev) 5 | Request limits and size limits are ready-made |
-| Database | [Neon](https://neon.com) Postgres 18, Singapore | Plain Postgres that somebody else runs, and that can be moved |
-| Data checks | [Zod](https://zod.dev) 4 | One description gives both the type and the check |
-| AI tool access | [Model Context Protocol](https://modelcontextprotocol.io) | One read-only search tool works in any MCP client |
-| Map | [Leaflet](https://leafletjs.com), [OpenStreetMap](https://www.openstreetmap.org/copyright) | Bundled with the app, no map key |
-| Workspace | TypeScript 6, [pnpm](https://pnpm.io) 12, [Biome](https://biomejs.dev) | One language, one lockfile, one tool for style and lint |
-| Tests | Node's test runner, [Playwright](https://playwright.dev), [Maestro](https://maestro.dev) | Fast unit tests, real browser engines for page scripts, real taps on iOS |
+| Part              | Choice                                                                                     | Why                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| App               | [Expo](https://expo.dev) 58, [React Native](https://reactnative.dev) 0.88                  | One app for iOS and Android, with real web views for store pages         |
+| Website           | [Next.js](https://nextjs.org) 16, [React](https://react.dev) 19                            | Pages are made on the server, so they open fast and need little script   |
+| Local API         | Node.js 24 `http`                                                                          | Four routes on one machine need no framework                             |
+| Price-sharing API | [Fastify](https://fastify.dev) 5                                                           | Request limits and size limits are ready-made                            |
+| Database          | [Neon](https://neon.com) Postgres 18, Singapore                                            | Plain Postgres that somebody else runs, and that can be moved            |
+| Data checks       | [Zod](https://zod.dev) 4                                                                   | One description gives both the type and the check                        |
+| AI tool access    | [Model Context Protocol](https://modelcontextprotocol.io)                                  | One read-only search tool works in any MCP client                        |
+| Map               | [Leaflet](https://leafletjs.com), [OpenStreetMap](https://www.openstreetmap.org/copyright) | Bundled with the app, no map key                                         |
+| Workspace         | TypeScript 6, [pnpm](https://pnpm.io) 12, [Biome](https://biomejs.dev)                     | One language, one lockfile, one tool for style and lint                  |
+| Tests             | Node's test runner, [Playwright](https://playwright.dev), [Maestro](https://maestro.dev)   | Fast unit tests, real browser engines for page scripts, real taps on iOS |
 
 ## Architecture
 
@@ -238,11 +238,11 @@ Each has a longer [record](docs/adr/README.md).
 
 ## Engineering facts
 
-| Measured | Result | How |
-| --- | --- | --- |
-| Setting the area in six stores | 13.9 s one after another, 11.1 s with two at once | Replay, median of 3 |
-| "milk" in seven stores | First price 1.9 s, last 7.3 s, 7 page loads | Replay, median of 3 |
-| Pages behind a full-screen sheet on iOS | A newly opened page never starts; with `overFullScreen` it does | iOS 27 simulator |
+| Measured                                 | Result                                                                             | How                                    |
+| ---------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------- |
+| Setting the area in six stores           | 13.9 s one after another, 11.1 s with two at once                                  | Replay, median of 3                    |
+| "milk" in seven stores                   | First price 1.9 s, last 7.3 s, 7 page loads                                        | Replay, median of 3                    |
+| Pages behind a full-screen sheet on iOS  | A newly opened page never starts; with `overFullScreen` it does                    | iOS 27 simulator                       |
 | Lines covered by tests, lowest CI allows | Basket 98.56 %, location script 96.98 %, page readers 91.39 %, cart script 50.91 % | [`coverage.mjs`](scripts/coverage.mjs) |
 
 Replay means the app's own code against saved or made-up store pages, in Chromium on a Linux server with Node 24, on 22 December 2026 (`sh scripts/qc-perf.sh`). It leaves out the network and the stores' own speed, so a real search takes longer. Instamart wasn't part of the first row.
@@ -282,16 +282,16 @@ None is needed to start the app, the website, the local API or the MCP tool. The
 
 Run them from the repository root with `corepack pnpm <name>`.
 
-| Script | Does |
-| --- | --- |
-| `check` | Style, build, types and all unit tests |
-| `lint`, `typecheck`, `build`, `test` | One part of `check` |
-| `format` | Applies the code style |
-| `test:coverage` | Fails when tested lines drop below the limits |
-| `test:replay` | Page readers against saved pages, in Chromium and WebKit |
-| `test:integration` | Made-up stores in WebKit; run `test:replay` first |
-| `e2e:ios` | Whole flows in the iOS simulator, macOS only |
-| `catalog:import` | Turns an [authorized feed](docs/catalog.md) into a catalog file |
+| Script                               | Does                                                            |
+| ------------------------------------ | --------------------------------------------------------------- |
+| `check`                              | Style, build, types and all unit tests                          |
+| `lint`, `typecheck`, `build`, `test` | One part of `check`                                             |
+| `format`                             | Applies the code style                                          |
+| `test:coverage`                      | Fails when tested lines drop below the limits                   |
+| `test:replay`                        | Page readers against saved pages, in Chromium and WebKit        |
+| `test:integration`                   | Made-up stores in WebKit; run `test:replay` first               |
+| `e2e:ios`                            | Whole flows in the iOS simulator, macOS only                    |
+| `catalog:import`                     | Turns an [authorized feed](docs/catalog.md) into a catalog file |
 
 ## Testing
 
@@ -320,15 +320,15 @@ neon.ts          names the Neon services
 
 ## Documentation
 
-| Page | About |
-| --- | --- |
-| [Getting started](docs/getting-started.md) | Setup and running each app |
-| [HTTP and MCP](docs/http-api.md) | Routes, limits, reading results |
-| [Catalog files](docs/catalog.md) | Format and import |
-| [Environment variables](docs/environment.md) | Names, database setup |
-| [Testing](docs/TESTING.md) | Test levels, simulator run, release checklist |
-| [AI helpers](apps/api/ASSIST.md) | Requests, limits, budget |
-| [Decision records](docs/adr/README.md) | Why it is built this way |
+| Page                                         | About                                         |
+| -------------------------------------------- | --------------------------------------------- |
+| [Getting started](docs/getting-started.md)   | Setup and running each app                    |
+| [HTTP and MCP](docs/http-api.md)             | Routes, limits, reading results               |
+| [Catalog files](docs/catalog.md)             | Format and import                             |
+| [Environment variables](docs/environment.md) | Names, database setup                         |
+| [Testing](docs/TESTING.md)                   | Test levels, simulator run, release checklist |
+| [AI helpers](apps/api/ASSIST.md)             | Requests, limits, budget                      |
+| [Decision records](docs/adr/README.md)       | Why it is built this way                      |
 
 ## Roadmap
 

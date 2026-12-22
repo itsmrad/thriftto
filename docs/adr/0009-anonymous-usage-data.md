@@ -10,9 +10,9 @@ Never in an event: search words, prices, lists, PIN codes, addresses, places.
 
 **Turned down**
 
-- *An analytics kit inside the app.* It decides for itself what to collect, and a new version can collect more.
-- *Recording screens.* Store pages, addresses and carts would be in the recordings.
-- *No data at all.* Then the first report of a broken store is a user who left.
+- _An analytics kit inside the app._ It decides for itself what to collect, and a new version can collect more.
+- _Recording screens._ Store pages, addresses and carts would be in the recordings.
+- _No data at all._ Then the first report of a broken store is a user who left.
 
 **Cost.** We answer fewer questions, because the list is short. Our API has to run before the first event arrives. A random id still links one phone's events with each other, so it is anonymous only as long as nothing personal is ever added.
 

@@ -15,8 +15,8 @@
 
 **Turned down**
 
-- *Showing the best guess with a small warning.* People act on the number, not on the warning.
-- *Retrying until it works.* A second tap on "Add" can order twice, and repeated page loads get a phone refused.
+- _Showing the best guess with a small warning._ People act on the number, not on the warning.
+- _Retrying until it works._ A second tap on "Add" can order twice, and repeated page loads get a phone refused.
 
 **Cost.** Fewer prices. Sometimes a store that has the product shows nothing, and the user has to open its page.
 

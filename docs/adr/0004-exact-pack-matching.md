@@ -8,8 +8,8 @@
 
 **Turned down**
 
-- *Matching by similar names.* It joins toned with full-cream milk. Nobody notices until they have paid.
-- *Letting an AI decide.* An optional helper can suggest that two titles are the same product. The user sees both titles and packs and confirms. It is off unless an API with a key is set up.
+- _Matching by similar names._ It joins toned with full-cream milk. Nobody notices until they have paid.
+- _Letting an AI decide._ An optional helper can suggest that two titles are the same product. The user sees both titles and packs and confirms. It is off unless an API with a key is set up.
 
 **Cost.** The same product can appear in two rows because two stores spell it differently, so a real saving can be missed.
 

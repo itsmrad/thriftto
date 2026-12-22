@@ -8,8 +8,8 @@
 
 **Turned down**
 
-- *Reading stores from our server.* It would have to hold users' store sessions and send everyone's searches from one place. One block would stop every user, and an address would pass through us on every search.
-- *Waiting for official price feeds.* The [catalog importer](../catalog.md) can take a feed a store has allowed, but the app can't depend on one.
+- _Reading stores from our server._ It would have to hold users' store sessions and send everyone's searches from one place. One block would stop every user, and an address would pass through us on every search.
+- _Waiting for official price feeds._ The [catalog importer](../catalog.md) can take a feed a store has allowed, but the app can't depend on one.
 
 **Cost.** A phone loads whole pages, so a search takes seconds. Every store layout change can break a reader. A store can refuse a page or ask for a sign-in or a captcha; we show that state and don't work around it. All seven stores receive the area and PIN when it is set, also those the user never connected, so this isn't "nothing leaves the phone" (see [Privacy](../../README.md#privacy-and-security)).
 

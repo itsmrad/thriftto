@@ -8,8 +8,8 @@
 
 **Turned down**
 
-- *One payment in thriftto for all stores.* We would hold money and card data, and be answerable for orders we can't see.
-- *Pressing "Pay" for the user.* One misread page would cost real money.
+- _One payment in thriftto for all stores._ We would hold money and card data, and be answerable for orders we can't see.
+- _Pressing "Pay" for the user._ One misread page would cost real money.
 
 **Cost.** A basket split over three stores means three checkouts. We never see whether an order was placed, and the final amount is known only on the store's page.
 

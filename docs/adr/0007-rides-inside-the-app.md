@@ -16,8 +16,8 @@ A later version will ask several companies at once, keep the first that finds a 
 
 **Turned down**
 
-- *Sending the user to each company's app.* It loses the comparison, and we couldn't see whether a request is still open.
-- *Booking from our server.* It would need users' sign-ins, see [0001](0001-read-stores-on-the-phone.md).
+- _Sending the user to each company's app._ It loses the comparison, and we couldn't see whether a request is still open.
+- _Booking from our server._ It would need users' sign-ins, see [0001](0001-read-stores-on-the-phone.md).
 
 **Cost.** Asking several companies can cause cancellation fees, and two drivers may accept at the same moment. The app has to say that before the first tap. A company whose sign-in doesn't work inside a web view can't be offered.
 

@@ -10,8 +10,8 @@
 
 **Turned down**
 
-- *One engine per kind of search.* Four places to fix every bug, and no common count of pages.
-- *All stores at once.* It is quicker on a strong computer. On a phone the pages compete for memory, and a slow phone is where people need this to work.
+- _One engine per kind of search._ Four places to fix every bug, and no common count of pages.
+- _All stores at once._ It is quicker on a strong computer. On a phone the pages compete for memory, and a slow phone is where people need this to work.
 
 **Cost.** Stores wait for their turn, so the last price comes later than it could. A shared part can break everything at once, so its tests make each source hang, fail and refuse in turn.
 
