@@ -124,7 +124,7 @@ test("Disconnect during a location check stops it and the store stays off", asyn
 test("Instamart's own page opens without Done, sync or search, and not during its pause", async (t) => {
   const ui = await launch(t, false, ["instamart"]);
   await openStores(ui);
-  await ui.press("Open Instamart’s own page");
+  await ui.press("Open Instamart’s page");
   assert.deepEqual(uris(ui), ["https://www.swiggy.com/instamart"]);
   assert.ok(!has(ui, "Done with Instamart"));
   assert.match(ui.text(), /Instamart’s own page\. Close to return to stores\./);
@@ -142,14 +142,14 @@ test("Instamart's own page opens without Done, sync or search, and not during it
   await ui.press("Close Instamart");
   // A load error on its own page, after the pause, must not disconnect it.
   await ui.tick(61_000);
-  await ui.press("Open Instamart’s own page");
+  await ui.press("Open Instamart’s page");
   const again = ui.webs()[0];
   await act(async () =>
     again.onError({ nativeEvent: { url: again.source.uri } }),
   );
   await ui.press("Close Instamart");
   assert.equal(count(ui), "Connect your stores. 1 of 7 connected");
-  await ui.press("Open Instamart’s own page");
+  await ui.press("Open Instamart’s page");
   const refused = ui.webs()[0];
   await act(async () =>
     refused.onHttpError({
@@ -241,7 +241,62 @@ test("Forget opens nothing when the saved details can't be deleted", async (t) =
   assert.equal(ui.alerts.at(-1).title, "Couldn’t delete saved location");
   assert.equal(count(ui), "Connect your stores. 2 of 7 connected");
   assert.ok(has(ui, "Forget saved location"));
+  // The address screen hides the store list, so look behind it.
+  await ui.press("Close PIN picker");
   assert.ok(!has(ui, "Close store list"));
+});
+
+/** The store's own page goes to an address, with or without loading it. */
+async function visit(ui, url, loads = true) {
+  const event = { nativeEvent: { url } };
+  await act(async () => {
+    const web = ui.webs()[0];
+    if (loads) web.onLoadStart(event);
+    web.onNavigationStateChange?.({ url });
+    if (loads) ui.webs()[0].onLoad(event);
+  });
+}
+const saysSignedIn = (ui) => ui.text().includes("Signed in");
+
+test("a Signed in read on Blinkit's page is dropped when the page loads or moves again", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  const account = "https://blinkit.com/account";
+  await openStores(ui);
+  await ui.press("Check sign-in on Blinkit");
+  const signIn = async () => {
+    const script = await ui.load(ui.webs()[0]);
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    await ui.send(ui.webs()[0], `thriftto-location:${token}:session:signed-in`);
+    assert.ok(saysSignedIn(ui));
+  };
+  for (const loads of [true, false]) {
+    await visit(ui, account);
+    await signIn();
+    // The same address again is not a change.
+    await visit(ui, account, false);
+    assert.ok(saysSignedIn(ui), `loads: ${loads}`);
+    await visit(ui, "https://blinkit.com/", loads);
+    assert.ok(!saysSignedIn(ui), `loads: ${loads}`);
+  }
+  // The account page loading again, now asking for a phone number, drops it too.
+  await visit(ui, account);
+  await signIn();
+  await ui.load(ui.webs()[0]);
+  assert.ok(!saysSignedIn(ui));
+  await ui.press("Close Blinkit");
+  assert.doesNotMatch(ui.label(/^Blinkit,/).accessibilityLabel, /Signed/);
+});
+
+test("opening Instamart's page drops an earlier Signed in", async (t) => {
+  const ui = await launch(t, false, ["instamart"]);
+  await ui.search();
+  await ui.capture("instamart", [], "ok", "signed-in");
+  await openStores(ui);
+  assert.match(ui.label(/^Instamart,/).accessibilityLabel, /Signed in/);
+  await ui.press("Open Instamart’s page");
+  await ui.load(ui.webs()[0]);
+  await ui.press("Close Instamart");
+  assert.doesNotMatch(ui.label(/^Instamart,/).accessibilityLabel, /Signed/);
 });
 
 test("search reports a store refusal and login gate", async (t) => {

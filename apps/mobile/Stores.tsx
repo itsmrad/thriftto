@@ -400,6 +400,13 @@ export function StorePage({
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
   const activeUrl = useRef(page.uri);
+  const ownAddress = useRef(page.uri);
+  // The user can sign out on the store's own page, so an answer read before it changed no longer counts.
+  function dropSignIn() {
+    if (page.mode !== "session") return;
+    setNotice("");
+    observe?.(page.provider, "recheck");
+  }
   const isLocationPage = (url: string) =>
     url === addressUrl ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
@@ -600,9 +607,14 @@ export function StorePage({
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
-          ...(mapPoint && {
+          ...((mapPoint || page.mode === "session") && {
             onNavigationStateChange: ({ url }: { url: string }) => {
-              if (url.split("?")[0] === minutesAddressMap)
+              // Not every change of address is a load, so this is watched too.
+              if (url !== ownAddress.current) {
+                ownAddress.current = url;
+                dropSignIn();
+              }
+              if (mapPoint && url.split("?")[0] === minutesAddressMap)
                 storefront.current?.injectJavaScript(
                   storePositionScript(minutesAddressMap, mapPoint),
                 );
@@ -618,6 +630,7 @@ export function StorePage({
               geolocationEnabled: false,
             }),
           onLoadStart: () => {
+            dropSignIn();
             setLoaded(false);
             if (page.provider === "instamart" && channel.current)
               opened.current = false;
@@ -1672,12 +1685,12 @@ export function ConnectStores({
                 accessibilityLabel={
                   accountPage
                     ? `Check sign-in on ${name}`
-                    : `Open ${name}’s own page`
+                    : `Open ${name}’s page`
                 }
                 onPress={() => open(ownPage(provider))}
               >
                 <Text style={s.action}>
-                  {accountPage ? "Check sign-in" : `Open ${name}`}
+                  {accountPage ? "Check sign-in" : `Open ${name}’s page`}
                 </Text>
               </Button>
             )}
