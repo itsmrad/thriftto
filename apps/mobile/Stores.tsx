@@ -14,6 +14,7 @@ import {
 } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Modal,
   ScrollView,
   StatusBar,
@@ -399,6 +400,13 @@ export function StorePage({
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
   const activeUrl = useRef(page.uri);
+  const ownAddress = useRef(page.uri);
+  // The user can sign out on the store's own page, so an answer read before it changed no longer counts.
+  function dropSignIn() {
+    if (page.mode !== "session") return;
+    setNotice("");
+    observe?.(page.provider, "recheck");
+  }
   const isLocationPage = (url: string) =>
     url === addressUrl ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
@@ -421,7 +429,9 @@ export function StorePage({
   const settled = useRef(false);
   const wasRefused = useRef(!!dropRefusal);
   function fallback(state: Connection, timeout = false) {
-    if (settled.current || verification.current) return;
+    // A store's own page is only for looking: nothing that fails there is a store check.
+    if (settled.current || verification.current || page.mode === "session")
+      return;
     if (background) {
       settled.current = true;
       channel.current = "";
@@ -597,9 +607,14 @@ export function StorePage({
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
-          ...(mapPoint && {
+          ...((mapPoint || page.mode === "session") && {
             onNavigationStateChange: ({ url }: { url: string }) => {
-              if (url.split("?")[0] === minutesAddressMap)
+              // Not every change of address is a load, so this is watched too.
+              if (url !== ownAddress.current) {
+                ownAddress.current = url;
+                dropSignIn();
+              }
+              if (mapPoint && url.split("?")[0] === minutesAddressMap)
                 storefront.current?.injectJavaScript(
                   storePositionScript(minutesAddressMap, mapPoint),
                 );
@@ -615,6 +630,7 @@ export function StorePage({
               geolocationEnabled: false,
             }),
           onLoadStart: () => {
+            dropSignIn();
             setLoaded(false);
             if (page.provider === "instamart" && channel.current)
               opened.current = false;
@@ -882,7 +898,9 @@ export function StorePage({
             >
               <Text style={s.action}>Open externally</Text>
             </Button>
-          ) : page.mode === "buy" || page.mode === "checkout" || accountOnly ? (
+          ) : page.mode === "buy" ||
+            page.mode === "checkout" ||
+            page.mode === "session" ? (
             <View style={s.spacer} />
           ) : (
             <Button
@@ -900,8 +918,8 @@ export function StorePage({
         <View style={s.instructions}>
           {page.mode !== "buy" && (
             <Text style={s.note}>
-              {accountOnly
-                ? `Checking sign-in on ${name}. Close to return to stores.`
+              {page.mode === "session"
+                ? `${accountOnly ? `Checking sign-in on ${name}` : `${name}’s own page`}. Close to return to stores.`
                 : page.mode === "checkout"
                   ? checkoutLogin
                     ? page.provider === "bigbasket"
@@ -1470,6 +1488,42 @@ export function ConnectStores({
     (area?.locality && provider === "amazon-now"
       ? "address"
       : initialConnection(provider));
+  const ownPage = (provider: Provider): Visible => ({
+    provider,
+    uri: accountPages?.[provider] ?? STORES[provider].start,
+    mode: "session",
+  });
+  // Disconnect only changes our own list, so it says so and offers the store's page.
+  function confirmDisconnect(provider: Provider) {
+    const name = STORES[provider].name;
+    // These two share their sign-in with a shop of the same company.
+    const owner =
+      provider === "amazon-now"
+        ? "Amazon"
+        : provider === "flipkart-minutes"
+          ? "Flipkart"
+          : name;
+    const account = owner === name ? name : `your ${owner} account`;
+    // shortcut: iPhone pages copy cookies back from a list the app never prunes, so a sign-out may not last. Fix with a native sign-out.
+    const caveat = design.ios
+      ? " On iPhone that sign-out may not last inside thriftto, so open the page again later to check."
+      : "";
+    Alert.alert(
+      `Disconnect ${name}?`,
+      `thriftto stops comparing ${name}. You may still be signed in to ${account} on this phone, and it may remember your address. To sign out, use ${owner}’s own page.${caveat}`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Disconnect", onPress: () => disconnect(provider) },
+        {
+          text: `Disconnect and open ${account}`,
+          onPress: () => {
+            disconnect(provider);
+            open(ownPage(provider));
+          },
+        },
+      ],
+    );
+  }
   function setup(provider: Provider) {
     const access = accessFor(provider);
     if (provider === "flipkart-minutes" && access === "login")
@@ -1626,14 +1680,18 @@ export function ConnectStores({
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
-            {accountPage && !pending.includes(provider) && (
+            {!pending.includes(provider) && (
               <Button
-                accessibilityLabel={`Check sign-in on ${name}`}
-                onPress={() =>
-                  open({ provider, uri: accountPage, mode: "session" })
+                accessibilityLabel={
+                  accountPage
+                    ? `Check sign-in on ${name}`
+                    : `Open ${name}’s page`
                 }
+                onPress={() => open(ownPage(provider))}
               >
-                <Text style={s.action}>Check sign-in</Text>
+                <Text style={s.action}>
+                  {accountPage ? "Check sign-in" : `Open ${name}’s page`}
+                </Text>
               </Button>
             )}
             {provider === "flipkart-minutes" &&
@@ -1651,7 +1709,7 @@ export function ConnectStores({
             {on && (
               <Button
                 accessibilityLabel={`Disconnect ${name}`}
-                onPress={() => disconnect(provider)}
+                onPress={() => confirmDisconnect(provider)}
               >
                 <Text style={s.action}>Disconnect</Text>
               </Button>
