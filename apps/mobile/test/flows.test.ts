@@ -4317,3 +4317,30 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     act(() => renderer.unmount());
   }
 });
+
+test("a later check that asks for no sign-in ends Sign in required, and nothing else", () => {
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {},
+    {
+      "@react-native-async-storage/async-storage": {
+        multiGet: async () => [],
+        setItem: async () => {},
+      },
+    },
+    "useConnected",
+  );
+  const observe = (provider: string, session: string | undefined) =>
+    act(() => find("store-state").props.observe(provider, session));
+  observe("zepto", "price-gate");
+  observe("blinkit", "guest");
+  observe("jiomart", "signed-in");
+  // A check that failed for another reason reads no sign-in word.
+  for (const provider of ["zepto", "blinkit", "jiomart"])
+    observe(provider, undefined);
+  assert.deepEqual(
+    { ...find("store-state").props.sessions },
+    { blinkit: "guest", jiomart: "signed-in" },
+  );
+  act(() => renderer.unmount());
+});

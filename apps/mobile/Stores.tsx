@@ -211,6 +211,13 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       );
     else if (session)
       setSessions((previous) => ({ ...previous, [provider]: session }));
+    // A later check that didn't ask for a sign-in ends "Sign in required".
+    else
+      setSessions((previous) => {
+        if (previous[provider] !== "price-gate") return previous;
+        const { [provider]: _, ...rest } = previous;
+        return rest;
+      });
   }
   const [states, setStates] = useState<Connections>();
   const [firstRun, setFirstRun] = useState(false);
