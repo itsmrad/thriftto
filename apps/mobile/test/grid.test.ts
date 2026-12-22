@@ -6,11 +6,11 @@ import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
 import { type ComponentType, createElement, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import type { Provider, ReviewItem } from "../capture.ts";
+import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
 import * as grid from "../grid.ts";
 import { groupByPack } from "../search.ts";
-import type { ProductPacks } from "../shopping.ts";
+import { addSelection, type ProductPacks } from "../shopping.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
@@ -194,7 +194,6 @@ function render(component: string, props: Record<string, unknown>) {
     },
     "./capture": require("../capture.ts"),
     "./cart": cart,
-    "./basket": require("../basket/index.ts"),
     "./grid": grid,
     "./tokens": require("../tokens.ts"),
     "./quotes": require("../quotes.ts"),
@@ -260,6 +259,7 @@ test("a grid card leads with the photo, lowest price, store and an ADD that open
   const { renderer, label, texts } = render("ProductTile", {
     product: product(quotes),
     cart: [],
+    connected: ["blinkit", "zepto", "flipkart-minutes"],
     now,
     width: 120,
     open,
@@ -343,7 +343,7 @@ test("a card with only stale prices offers a re-check instead of a price", () =>
   act(() => renderer.unmount());
 });
 
-test("the add sheet recommends auto-adjust, lists stores with deltas and pins a chosen store", () => {
+test("the add sheet offers auto-adjust, lists stores with deltas and pins a chosen store", () => {
   const add = test.mock.fn();
   const close = test.mock.fn();
   const { renderer, label, texts, haptics } = render("AddSheet", {
@@ -355,7 +355,8 @@ test("the add sheet recommends auto-adjust, lists stores with deltas and pins a 
     close,
     add,
   });
-  const auto = label(/^Auto-adjust, recommended/);
+  const auto = label(/^Auto-adjust, from ₹25/);
+  assert.ok(!texts().includes("Recommended"));
   assert.equal(auto.props.accessibilityState.checked, true);
   assert.ok(texts().includes("+₹4"));
   assert.ok(texts().includes("Lowest"));
@@ -412,30 +413,256 @@ test("auto-adjust promises nothing when the cheapest store is unsure or its fees
   }
 });
 
-test("a store that wasn't compared is named beside the lowest price", () => {
-  const props = {
-    product: product([quote("zepto", "30"), quote("jiomart", "35")]),
-    cart: [],
-    connected: ["zepto", "jiomart", "blinkit"],
-    missing: ["blinkit"],
+test("the add sheet never calls a store cheapest for the whole cart", () => {
+  // The cart holds atta that only Zepto has; milk is cheapest at JioMart.
+  const atta = quote("zepto", "250", { label: "Atta", pack: "5 kg" });
+  const { renderer, label, texts } = render("AddSheet", {
+    product: product([quote("jiomart", "20"), quote("zepto", "30")]),
+    cart: addSelection([], atta, 1),
+    connected: ["jiomart", "zepto"],
     now,
     reduced: true,
-    initial: 0,
-    width: 160,
-  };
-  for (const component of ["AddSheet", "ProductSheet"]) {
-    const { renderer, texts } = render(component, props);
-    assert.ok(texts().includes("Lowest"));
-    assert.ok(texts().includes("Not compared: Blinkit."), component);
-    assert.ok(!texts().includes("Not found for this pack"));
-    act(() => renderer.unmount());
-    const all = render(component, { ...props, missing: [] });
-    assert.ok(!all.texts().some((text) => /Not compared/.test(text)));
-    act(() => all.renderer.unmount());
+    close: () => {},
+    add: () => {},
+  });
+  label("Auto-adjust, from ₹20");
+  assert.ok(
+    !texts().some((text) => /Recommended|Cheapest|whole cart/i.test(text)),
+  );
+  act(() => renderer.unmount());
+});
+
+test("a tile names up to two stores left out and counts more; the sheets name them all, uncut", () => {
+  // The longest names, so the longest lines.
+  const out: Provider[] = [
+    "flipkart-minutes",
+    "amazon-now",
+    "bigbasket",
+    "instamart",
+    "jiomart",
+  ];
+  const names = [
+    "Flipkart Minutes",
+    "Amazon Now",
+    "BigBasket",
+    "Instamart",
+    "JioMart",
+  ];
+  const short = [
+    "Not compared: Flipkart Minutes",
+    "Not compared: Flipkart Minutes, Amazon Now",
+    "Not compared: 3 stores",
+    undefined,
+    "Not compared: 5 stores",
+  ];
+  for (const count of [1, 2, 3, 5]) {
+    for (const [component, said] of [
+      ["ProductTile", short[count - 1]],
+      ["AddSheet", `Not compared: ${names.slice(0, count).join(", ")}.`],
+      ["ProductSheet", `Not compared: ${names.slice(0, count).join(", ")}.`],
+    ] as const) {
+      const { renderer } = render(component, {
+        product: product([quote("zepto", "30"), quote("blinkit", "31")]),
+        cart: [],
+        connected: ["zepto", "blinkit"],
+        missing: out.slice(0, count),
+        now,
+        reduced: true,
+        initial: 0,
+        width: 112,
+      });
+      const line = renderer.root.find(
+        (node) =>
+          String(node.type) === "Text" &&
+          String(node.props.children).startsWith("Not compared"),
+      );
+      assert.equal(line.props.children, said, component);
+      // Nothing limits or replaces it: it wraps, and the screen reader reads what is shown.
+      const style = Object.assign({}, ...[line.props.style].flat());
+      for (const limit of [
+        line.props.numberOfLines,
+        line.props.ellipsizeMode,
+        line.props.accessibilityLabel,
+        style.height,
+        style.maxHeight,
+        style.width,
+      ])
+        assert.equal(limit, undefined, component);
+      act(() => renderer.unmount());
+    }
   }
-  const tile = render("ProductTile", props);
-  tile.label(/, ₹30, on Zepto, 1 more store/);
-  act(() => tile.renderer.unmount());
+});
+
+test("lowest is said plainly, with the number of stores compared, or not at all", () => {
+  const all = PROVIDERS;
+  const pack = (count: number, ...more: ReviewItem[]) => {
+    const [group] = groupByPack(
+      [...all.slice(0, count).map((p, i) => quote(p, `${30 + i}`)), ...more],
+      [],
+    );
+    assert.ok(group);
+    return group;
+  };
+  const claim = (count: number, unconfirmed: Provider[] = []) => {
+    const missing = all.slice(count).filter((p) => !unconfirmed.includes(p));
+    const found = grid.lowestClaim(pack(count), now, all, missing, unconfirmed);
+    return [found?.label, found?.short];
+  };
+  assert.equal(all.length, 7);
+  assert.deepEqual(claim(7), ["Lowest", "Lowest"]);
+  assert.deepEqual(claim(3), ["Lowest of the 3 stores checked", "Lowest of 3"]);
+  assert.deepEqual(claim(2), ["Lowest of the 2 stores checked", "Lowest of 2"]);
+  assert.deepEqual(claim(1), [undefined, undefined]);
+  // An unconfirmed store is never counted, cheaper or not.
+  const last = all[6] as Provider;
+  const count = (items: number) =>
+    grid.lowestClaim(pack(items, quote(last, "10")), now, all, [], [last])
+      ?.label;
+  assert.equal(count(2), "Lowest of the 2 stores checked");
+  assert.equal(count(1), undefined);
+  // Nor is one that has the pack but no price to compare.
+  const sold = quote(last, "10", { available: false });
+  assert.equal(
+    grid.lowestClaim(pack(1, sold), now, all, ["jiomart"], [])?.label,
+    undefined,
+  );
+  // One store is no comparison; two that answered are, even if one has no price for the pack.
+  const answered = (stores: number, ...more: ReviewItem[]) =>
+    grid.lowestClaim(pack(1, ...more), now, all.slice(0, stores), [], [])
+      ?.label;
+  assert.equal(answered(1), undefined);
+  assert.equal(answered(2), "Lowest");
+  // A price that has just gone out of date may still be the lowest.
+  const second = all[1] as Provider;
+  assert.equal(
+    answered(2, quote(second, "10", { observedAt: old })),
+    undefined,
+  );
+  assert.equal(
+    answered(3, quote(second, "35"), quote(last, "10", { observedAt: old })),
+    "Lowest of the 2 stores checked",
+  );
+});
+
+test("tile and sheets say how many stores were compared, and nothing with fewer than two", () => {
+  const claims = (component: string, props: Record<string, unknown>) => {
+    const { renderer, texts } = render(component, {
+      cart: [],
+      now,
+      reduced: true,
+      initial: 0,
+      width: 160,
+      ...props,
+    });
+    const spoken = renderer.root
+      .findAll((node) => String(node.type) === "button")
+      .map((node) => String(node.props.accessibilityLabel));
+    const shown = texts();
+    act(() => renderer.unmount());
+    const said = /lowest|cheapest|recommended|only on|not found/i;
+    return {
+      shown: shown.filter((text) => said.test(text)),
+      spoken: spoken.filter((text) => said.test(text)),
+      texts: shown,
+      labels: spoken,
+    };
+  };
+  const two = [quote("zepto", "30"), quote("jiomart", "35")];
+  const connected = ["zepto", "jiomart", "blinkit"];
+  const sentence = "Lowest of the 2 stores checked";
+  for (const left of [
+    { missing: ["blinkit"], product: product(two) },
+    { unconfirmed: ["blinkit"], product: product(two) },
+    // Cheaper, but maybe for another area: its row keeps its label.
+    {
+      unconfirmed: ["blinkit"],
+      product: product([...two, quote("blinkit", "20")]),
+    },
+  ]) {
+    const props = { connected, ...left };
+    const tile = claims("ProductTile", props);
+    assert.deepEqual(tile.shown, ["Lowest of 2"]);
+    assert.match(
+      tile.spoken.join(),
+      /, ₹30, lowest of the 2 stores checked on Zepto, 1 more store/,
+    );
+    for (const component of ["AddSheet", "ProductSheet"]) {
+      const sheet = claims(component, props);
+      assert.deepEqual(sheet.shown, [sentence], component);
+      assert.equal(sheet.spoken.length, 1);
+      assert.match(
+        sheet.spoken[0] ?? "",
+        /^Zepto, ₹30, .*lowest of the 2 stores checked/,
+      );
+      assert.equal(
+        sheet.texts.includes("Not compared: Blinkit."),
+        !!left.missing,
+      );
+    }
+    const add = claims("AddSheet", props);
+    assert.ok(
+      add.labels.some((text) =>
+        /^JioMart, ₹35, \+₹5 more than Zepto, in stock/.test(text),
+      ),
+    );
+    assert.ok(
+      add.labels.some((text) =>
+        left.missing
+          ? text === "Blinkit, Not compared"
+          : /^Blinkit, .*Location not confirmed/.test(text),
+      ),
+    );
+    const one = {
+      ...props,
+      product: product([quote("zepto", "30")]),
+    };
+    for (const component of ["ProductTile", "AddSheet", "ProductSheet"]) {
+      const { shown, spoken } = claims(component, one);
+      assert.ok(
+        ![...shown, ...spoken].some((text) => /lowest|only on/i.test(text)),
+        component,
+      );
+    }
+    assert.ok(claims("AddSheet", one).texts.includes("From ₹30"));
+  }
+  const full = { connected: ["zepto", "jiomart"], product: product(two) };
+  for (const component of ["ProductTile", "AddSheet", "ProductSheet"])
+    assert.ok(claims(component, full).texts.includes("Lowest"), component);
+  assert.ok(!claims("AddSheet", full).texts.join().includes("Not compared"));
+  const single = { connected: ["zepto"], product: product(two.slice(0, 1)) };
+  for (const component of ["ProductTile", "AddSheet", "ProductSheet"]) {
+    const { shown, spoken, texts } = claims(component, single);
+    assert.deepEqual([...shown, ...spoken], [], component);
+    assert.match(texts.join(), /₹30/);
+  }
+});
+
+test("the chosen pack stays chosen when a late store changes the order", () => {
+  const litre = quote("zepto", "50", { pack: "1 l" });
+  const packs = (...items: ReviewItem[]) => ({
+    product: { key: "milk", packs: groupByPack(items, []) },
+    cart: [],
+    connected: ["zepto", "blinkit"],
+    missing: [],
+    unconfirmed: [],
+    now,
+    reduced: true,
+  });
+  const before = packs(quote("zepto", "30"), litre);
+  const { renderer, label } = render("AddSheet", before);
+  const { type } = renderer.root;
+  const after = packs(
+    quote("zepto", "30"),
+    litre,
+    quote("blinkit", "20", { pack: "1 l" }),
+  );
+  assert.equal(after.product.packs[0]?.pack, "1 l");
+  act(() => renderer.update(createElement(type, after)));
+  assert.equal(label("500 ml").props.accessibilityState.checked, true);
+  act(() => label("1 l").props.onPress());
+  act(() => renderer.update(createElement(type, before)));
+  assert.equal(label("1 l").props.accessibilityState.checked, true);
+  act(() => renderer.unmount());
 });
 
 test("a product sold by one store hides auto-adjust and names the store", () => {
@@ -618,7 +845,7 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
   const mixed = show("AddSheet", both, ["blinkit"]);
   assert.ok(mixed.texts.includes("From ₹25"));
   assert.equal(count(mixed.texts), 1);
-  assert.equal(mixed.texts.filter((text) => text === "Lowest").length, 1);
+  assert.ok(!mixed.texts.includes("Lowest"));
   assert.ok(
     mixed.labels.some((text) => text.startsWith(`Blinkit, ₹20, ${note}`)),
   );
@@ -638,7 +865,7 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
     ["blinkit"],
   );
   assert.ok(sheet.texts.includes("Save ₹2 vs the most expensive store"));
-  assert.equal(sheet.texts.filter((text) => text === "Lowest").length, 1);
+  assert.ok(!sheet.texts.includes("Lowest"));
   assert.equal(count(sheet.texts), 2, "one store row, one pack");
   assert.ok(sheet.labels.includes(`1 l, ₹35, ${note}`));
   const bare = show("ProductSheet", both, connected);
@@ -646,4 +873,5 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
   assert.ok(!bare.texts.some((text) => /Lowest|Save/.test(text)));
   const confirmed = show("ProductSheet", both, []);
   assert.ok(confirmed.texts.includes("Save ₹5 vs the most expensive store"));
+  assert.equal(confirmed.texts.filter((text) => text === "Lowest").length, 1);
 });

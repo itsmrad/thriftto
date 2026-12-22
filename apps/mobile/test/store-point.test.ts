@@ -3,6 +3,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { minutesAddressSwitch } from "../bridge.ts";
 import { restoreArea, sameDeliveryArea } from "../location.ts";
+import { setupPage } from "../search.ts";
 import {
   minutesAddressMap,
   storePoint,
@@ -109,6 +110,10 @@ test("only the intended store origin can read the selected point", async () => {
   window.dispatchEvent(new Event("thriftto-location-finished"));
   assert.equal(navigator.geolocation, undefined);
   assert.equal(storePositionScript("https://example.org/", point), "");
+  assert.notEqual(
+    storePositionScript(setupPage("instamart", "address").uri, point),
+    "",
+  );
   assert.equal(storePositionScript(origin, { ...point, longitude: NaN }), "");
 });
 

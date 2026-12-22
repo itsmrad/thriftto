@@ -26,7 +26,7 @@ function preview(t: TestContext) {
   const root = createRoot(document.body);
   t.after(() => root.unmount());
   let jobs: readonly Job[] = [];
-  let finish: () => void;
+  let finish: (cards?: (provider: Provider) => object[] | undefined) => void;
   function load(name: string) {
     const source = readFileSync(
       new URL(`../${name}.tsx`, import.meta.url),
@@ -90,15 +90,32 @@ function preview(t: TestContext) {
             report(id: string, event: JobEvent): void;
           }) {
             jobs = props.jobs;
-            finish = () => {
-              for (const job of props.jobs)
-                props.report(job.id, { type: "error", url: job.url });
+            finish = (cards) => {
+              for (const job of props.jobs) {
+                const candidates = cards?.(job.provider);
+                props.report(
+                  job.id,
+                  candidates
+                    ? {
+                        type: "message",
+                        url: job.url,
+                        data: JSON.stringify({
+                          type: "thriftto-capture",
+                          candidates,
+                          page: "ok",
+                        }),
+                      }
+                    : { type: "error", url: job.url },
+                );
+              }
             };
             return null;
           },
         };
       if (id === "./SwitchPin") return load("SwitchPin");
-      if (id === "./basket" || id === "./products") return {};
+      if (id === "./basket") return {};
+      if (id === "./products")
+        return { price: (paise: number) => `₹${paise / 100}` };
       return mobile(`${id}.ts`);
     });
     return mod.exports;
@@ -148,7 +165,15 @@ function preview(t: TestContext) {
     press,
     disabled: (label: string) => button(label).disabled,
     jobs: () => jobs,
-    finish: () => flushSync(finish),
+    finish: (cards?: Parameters<typeof finish>[0]) =>
+      flushSync(() => finish(cards)),
+    pressStarting(start: string) {
+      const element = document.querySelector<HTMLButtonElement>(
+        `button[aria-label^="${start}"]`,
+      );
+      assert.ok(element, start);
+      flushSync(() => element.click());
+    },
   };
 }
 
@@ -212,4 +237,80 @@ test("the list says that no store is confirmed before its choices", (t) => {
   ui.render("560001", ["blinkit"], ["blinkit"]);
   const note = ui.text().indexOf(NONE_CONFIRMED);
   assert.ok(note > 0 && note < ui.text().indexOf("1 × milk"));
+});
+
+test("the pasted list sets a store with only some items apart, below the complete one", (t) => {
+  const ui = preview(t);
+  // Blinkit, connected first, is cheaper but has no onion.
+  const found = (provider: Provider, label: string, pack: string) => {
+    const n = label === "Onion" ? "2" : "1";
+    const id = `0a1b2c3d-1111-2222-3333-00000000000${n}`;
+    return {
+      productId: provider === "blinkit" ? n : id,
+      productUrl:
+        provider === "blinkit"
+          ? `https://blinkit.com/prn/x/prid/${n}`
+          : `https://www.zepto.com/pn/x/pvid/${id}`,
+      storeId: "web",
+      label,
+      variant: label,
+      pack,
+      priceInr: provider === "blinkit" ? "27" : "95",
+      available: true,
+    };
+  };
+  function search(query: string, label: string, pack: string, at: Provider[]) {
+    ui.press(`Search stores for 1 × ${query}`);
+    ui.finish((provider) =>
+      at.includes(provider) ? [found(provider, label, pack)] : [],
+    );
+  }
+  search("milk 500 ml", "Toned Milk", "500 ml", ["blinkit", "zepto"]);
+  search("onion 1 kg", "Onion", "1 kg", ["zepto"]);
+  ui.pressStarting("Toned Milk · 500 ml · Zepto");
+  ui.pressStarting("Onion · 1 kg · Zepto");
+  const text = ui.text().slice(ui.text().indexOf("Complete baskets"));
+  const at = (part: string) => {
+    const index = text.indexOf(part);
+    assert.ok(index >= 0, `${part} in: ${text}`);
+    return index;
+  };
+  assert.ok(at("Zepto · 2/2 available") < at("Stores missing items"));
+  assert.ok(at("Stores missing items") < at("Blinkit · 1 of 2 items"));
+  assert.match(text, /Missing or not checked at the same branch: 1 kg pyaaz/);
+  assert.doesNotMatch(text, /Blinkit · 1 of 2 items · ₹|No store checked/);
+});
+
+test("with a store that gave no answer, the list only speaks for the stores checked so far", (t) => {
+  const ui = preview(t);
+  // Nothing was searched, so nothing is said about any store.
+  assert.doesNotMatch(
+    ui.text(),
+    /Complete baskets|Stores missing items|of 2 items|No store checked/,
+  );
+  ui.press("Search stores for 1 × milk 500 ml");
+  ui.finish((provider) =>
+    provider === "blinkit"
+      ? [
+          {
+            productId: "1",
+            productUrl: "https://blinkit.com/prn/x/prid/1",
+            storeId: "web",
+            label: "Toned Milk",
+            variant: "Toned Milk",
+            pack: "500 ml",
+            priceInr: "27",
+            available: true,
+          },
+        ]
+      : undefined,
+  );
+  assert.match(ui.text(), /Stores missing items.*Blinkit · 0 of 2 items/);
+  assert.doesNotMatch(ui.text(), /No store checked/);
+  ui.press("Search stores for 1 × onion 1 kg");
+  ui.finish((provider) => (provider === "blinkit" ? [] : undefined));
+  const said = /No store checked so far has all your items\./;
+  assert.match(ui.text(), said);
+  ui.pressStarting("Toned Milk · 500 ml · Blinkit");
+  assert.match(ui.text(), said);
 });

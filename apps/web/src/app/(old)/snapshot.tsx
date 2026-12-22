@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useReducer, useState } from "react";
 
 export function Snapshot({
   expires,
@@ -43,5 +43,38 @@ export function Snapshot({
         Refresh prices
       </button>
     </section>
+  );
+}
+
+/** The time now; renders again as each price gains a minute of age, so also when it turns old. */
+export function useAging(times: string[]) {
+  const [, tick] = useReducer((count: number) => count + 1, 0);
+  const now = Date.now();
+  useEffect(() => {
+    // Ages change at whole minutes; a price turns old 1 ms after its fifteenth.
+    const waits = times.map((time) => {
+      const age = now - Date.parse(time);
+      return (Math.floor((age - 1) / 60_000) + 1) * 60_000 + 1 - age;
+    });
+    const timer = waits.length
+      ? setTimeout(tick, Math.min(...waits))
+      : undefined;
+    document.addEventListener("visibilitychange", tick);
+    window.addEventListener("pageshow", tick);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", tick);
+      window.removeEventListener("pageshow", tick);
+    };
+  });
+  return now;
+}
+
+export function Retry() {
+  const router = useRouter();
+  return (
+    <button type="button" onClick={() => router.refresh()}>
+      Try again
+    </button>
   );
 }

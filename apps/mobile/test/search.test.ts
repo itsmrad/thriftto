@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
-import { minutesClosure } from "../minutes-hours.ts";
+import { closedMinutes, minutesClosure } from "../minutes-hours.ts";
 import {
   activeSyncStores,
   connectionState,
@@ -139,6 +139,17 @@ test("verification distinguishes delivery gates from login, prices and retry on 
       {},
     );
   }
+});
+test("Minutes that opened while the app was closed comes back as a store that needs a check", () => {
+  const closed = closedMinutes("closed:10:00 AM", new Date());
+  const restore = (until?: number) =>
+    restoreConnections(
+      JSON.stringify({ "flipkart-minutes": { ...closed, until } }),
+      null,
+      null,
+    )["flipkart-minutes"];
+  assert.deepEqual(restore(closed?.until), closed);
+  assert.equal(restore((closed?.until ?? 0) - 86_400_000), "login");
 });
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 

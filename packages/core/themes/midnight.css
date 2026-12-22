@@ -1,0 +1,40 @@
+/* Midnight and marigold: Plain porcelain, midnight blue, and one marigold accent. light-dark(light, dark); colours only. */
+:root{
+  /* page, cards, picture tiles, pressed, hairlines, control edges */
+  --bg: light-dark(#F8F8F5, #0B111D);
+  --card: light-dark(#FEFEFD, #141B2A);
+  --tile: light-dark(#F0EEEA, #1C2435);
+  --press: light-dark(#E5E4DF, #273144);
+  --line: light-dark(#DFDED9, #262E3F);
+  --ctl: light-dark(#7D8085, #717C91);
+  /* text */
+  --ink: light-dark(#121E33, #EBF0FB);
+  --ink2: light-dark(#4B576D, #A3ADC0);
+  /* main action, selection, savings */
+  --brand: light-dark(#12306A, #FABD43);
+  --onbrand: light-dark(#FFFFFF, #0F1E3B);
+  --soft: light-dark(#FCE7BB, #21365D);
+  /* warning and error */
+  --warn: light-dark(#9D4518, #F68F5F);
+  --warnbg: light-dark(#FEE6D8, #44281E);
+  --bad: light-dark(#960332, #F387A7);
+  --badbg: light-dark(#FEE3E7, #481E27);
+  /* mode tiles: groceries, shopping, rides, food */
+  --tint1: light-dark(#C7D4E5, #233D64);
+  --tint2: light-dark(#F9C76D, #553C13);
+  --tint3: light-dark(#DCE0E5, #2B3342);
+  --tint4: light-dark(#E7DCD0, #3A332B);
+  /* behind sheets; near and far shadow */
+  --scrim: light-dark(rgba(23,22,20,.44), rgba(0,0,0,.62));
+  --shade: light-dark(rgba(24,40,70,.07), rgba(0,0,0,.38));
+  --shade2: light-dark(rgba(24,40,70,.10), rgba(0,0,0,.42));
+  /* map */
+  --land: light-dark(#F0EFEB, #171E2C);
+  --block: light-dark(#E8E6E2, #1C2333);
+  --road: light-dark(#FEFEFD, #31394A);
+  --main: light-dark(#FFFFFF, #434D61);
+  --case: light-dark(#D4D2CD, #0F1521);
+  --park: light-dark(#D0E2C3, #263627);
+  --water: light-dark(#BCD8E5, #1B3743);
+  --maptext: light-dark(#4D5A71, #98A2B5);
+}
