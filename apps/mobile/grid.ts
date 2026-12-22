@@ -1,3 +1,4 @@
+import { lowestOf } from "./basket/fees.ts";
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture.ts";
 import { type CartItem, paise } from "./cart.ts";
 import { packSize, quoteAge, unitPrice } from "./quotes.ts";
@@ -65,21 +66,13 @@ export function lowestClaim(
 ) {
   const low = lowest(pack, now, unconfirmed);
   if (!low) return undefined;
-  if (
+  return lowestOf(
+    low.others + 1,
     connected.length > 1 &&
-    !missing.length &&
-    !unconfirmed.length &&
-    !pack.items.some((item) => item.available && !current(item, now))
-  )
-    return { all: true, label: "Lowest", short: "Lowest" };
-  const count = low.others + 1;
-  return count < 2
-    ? undefined
-    : {
-        all: false,
-        label: `Lowest of the ${count} stores checked`,
-        short: `Lowest of ${count}`,
-      };
+      !missing.length &&
+      !unconfirmed.length &&
+      !pack.items.some((item) => item.available && !current(item, now)),
+  );
 }
 
 export function sortProducts(

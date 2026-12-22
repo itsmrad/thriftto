@@ -15,6 +15,7 @@ export function splitRequest(
   plan: ReturnType<typeof autoAdjust> | undefined,
 ): SplitRequest | undefined {
   if (!plan?.split) return;
+  const { single } = plan;
   const { orders, assignments } = plan.split;
   const split: SplitRequest["split"] = [];
   for (const { provider, itemsPaise, feesPaise, freeAtPaise } of orders) {
@@ -35,7 +36,9 @@ export function splitRequest(
   }
   const input = {
     task: "savings" as const,
-    single: plan.single ?? null,
+    single: single
+      ? { provider: single.provider, totalPaise: single.totalPaise }
+      : null,
     split,
   };
   return request.safeParse(input).success ? input : undefined;

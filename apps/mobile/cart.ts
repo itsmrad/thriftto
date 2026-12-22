@@ -356,7 +356,13 @@ export type AddResult =
     }
   | { status: "attention"; reason: Attention; url: string };
 
-const REASONS = new Set(["no_button", "not_confirmed", "price_unreadable"]);
+const REASONS = [
+  "no_button",
+  "not_confirmed",
+  "price_unreadable",
+  "not_deliverable",
+  "quantity_limit",
+] as const;
 const PAGES = new Set(["login", "location", "captcha", "blocked"]);
 const KEYS = new Set([
   "type",
@@ -420,18 +426,12 @@ export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
     return { status: "progress", added };
   if (m.status === "attention" && PAGES.has(String(m.page)))
     return { status: "attention", reason: m.page as Attention, url: event.url };
-  if (
-    job.provider === "flipkart-minutes" &&
-    m.status === "failed" &&
-    added === 0 &&
-    (m.reason === "not_deliverable" || m.reason === "quantity_limit")
-  )
-    return { status: "failed", added, reason: m.reason };
-  if (m.status === "failed" && REASONS.has(String(m.reason)))
+  const reason = REASONS.find((known) => known === m.reason);
+  if (m.status === "failed" && reason)
     return {
       status: "failed",
       added,
-      reason: m.reason as "no_button" | "not_confirmed" | "price_unreadable",
+      reason,
       ...(typeof m.observed === "number" &&
       Number.isInteger(m.observed) &&
       m.observed >= 0 &&
@@ -586,25 +586,4 @@ export function untouched(result: AddResult | undefined) {
     result.added === 0 &&
     (result.reason === "too_slow" || result.reason === "price_unreadable")
   );
-}
-
-export function recordAdds(cart: readonly CartItem[], outcomes: Outcome[]) {
-  const byKey = new Map(outcomes.map((outcome) => [outcome.item.key, outcome]));
-  return cart.map((entry) => {
-    const outcome = byKey.get(entry.key);
-    if (!outcome?.result || entry.uncertain) return entry;
-    const { item, result } = outcome;
-    const next = { ...entry };
-    if ("added" in result)
-      next.added = Math.max(entry.added, item.added + result.added);
-    if (
-      result.status === "progress" ||
-      result.status === "attention" ||
-      (result.status === "failed" &&
-        (result.reason === "not_confirmed" || result.reason === "timed_out"))
-    )
-      next.uncertain = true;
-    else delete next.uncertain;
-    return next;
-  });
 }

@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
-import { FEE_NOTICE, startRecheck } from "./basket";
+import { feeNote, startRecheck } from "./basket";
 import {
   PROVIDERS,
   type Provider,
@@ -46,13 +46,17 @@ import {
   INSTAMART_BUSY,
   type Job,
   PRODUCTION_PARALLEL,
+  replied,
   type StoreResult,
   setupPage,
 } from "./search";
 import {
+  answeredAll,
   basketAdvice,
   cartSummary,
   currentPrice,
+  type Hear,
+  leftOut,
   nextOrder,
   type OrderSession,
   RECHECK_LIMIT,
@@ -72,6 +76,16 @@ import {
   useQuoteTime,
 } from "./ui";
 import { type Ask, useExplanation } from "./useAssistant";
+
+const TOTAL = {
+  short: "Subtotal",
+  read: "Total with store fees",
+  estimated: "Estimated total",
+  unknown: "Incomplete total",
+};
+/** "From" only where it is a floor: an estimate may be too high as well as too low. */
+const fromPrice = (paise: number, state: keyof typeof TOTAL) =>
+  `${state === "unknown" ? "From " : ""}${price(paise)}`;
 
 function persistCart(items: CartItem[]) {
   return AsyncStorage.setItem(CART_KEY, JSON.stringify(items)).then(
@@ -197,8 +211,8 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
       return `Stopped: ${ATTENTION_TEXT[result.reason]}.`;
     case "failed":
       return {
-        not_deliverable: "Flipkart Minutes: not deliverable to this location.",
-        quantity_limit: "Flipkart Minutes: quantity limit reached.",
+        not_deliverable: `${STORES[item.provider].name}: not deliverable to this location.`,
+        quantity_limit: `${STORES[item.provider].name}: quantity limit reached.`,
         no_button: "Not added: couldn’t find the Add button.",
         not_confirmed:
           result.observed === undefined
@@ -231,6 +245,8 @@ export function CartSheet({
   setOrders,
   cart,
   answered,
+  heard,
+  hear,
   update,
   connected,
   unconfirmed,
@@ -250,6 +266,9 @@ export function CartSheet({
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
   answered?: (provider: Provider, outcome?: StoreResult) => void;
+  /** Which store answered the last search for which item. */
+  heard: readonly string[];
+  hear: Hear;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
   unconfirmed: readonly Provider[];
@@ -297,7 +316,8 @@ export function CartSheet({
   const oldest = cart
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
-  const { stores, items: itemsTotal, fees, from } = cartSummary(cart);
+  const summary = cartSummary(cart);
+  const { stores, items: itemsTotal, fees, state, from } = summary;
   const note = totalNote(cart, unconfirmed);
   const { suggestion, stale, plan } =
     busy || orders || review || expired
@@ -388,6 +408,10 @@ export function CartSheet({
       update: (job, result) => {
         completed.add(job.id);
         answered?.(job.provider, result);
+        const keys = batch.find(({ id }) => id === job.id)?.keys;
+        for (const item of cart)
+          if (keys?.includes(item.key))
+            hear(item, replied(result) ? [job.provider] : [], [job.provider]);
         if (result.status === "found") partial.push(...result.items);
         setProgress({ done: completed.size, total: batch.length });
       },
@@ -805,10 +829,12 @@ export function CartSheet({
         <View style={s.panel}>
           <View style={s.summary}>
             <Text style={s.name}>
-              {expired ? "Refresh stale prices" : "Estimated total"}
+              {expired
+                ? "Refresh stale prices"
+                : TOTAL[summary.short ? "short" : state]}
             </Text>
             <Text style={s.amount}>
-              {expired ? "—" : `From ${price(from)}`}
+              {expired ? "—" : fromPrice(from, state)}
             </Text>
           </View>
           {!expired && (
@@ -821,28 +847,33 @@ export function CartSheet({
           )}
           {!expired && note && <Text style={s.note}>{note}</Text>}
           <Text style={s.fine}>
-            Nov 2026 fee estimates; other fees unknown. {FEE_NOTICE}
+            {feeNote(stores.flatMap(({ lines }) => Object.values(lines)))}
           </Text>
         </View>
       )}
       {pin && plan?.split && (
         <View style={s.auto}>
           <Text accessibilityRole="header" style={s.save}>
-            {suggestion && !busy
-              ? `Save ${price(suggestion.savingsPaise)} with auto-adjust`
-              : plan.savesPaise !== null && plan.savesPaise < 0
-                ? `Pinned items cost ${price(-plan.savesPaise)} more`
-                : "No cheaper plan found"}
+            {(suggestion && !busy
+              ? suggestion.difference
+              : (plan.pinned ?? plan.lowest)) ?? "Your plan"}
           </Text>
-          <Text numberOfLines={1} style={s.note}>
+          {!!plan.left.length && (
+            <Text style={s.note}>
+              {leftOut(plan.left, answeredAll(heard, cart))}
+            </Text>
+          )}
+          <Text style={s.note}>
             {plan.single
-              ? `vs ${price(plan.single.totalPaise)} all from ${STORES[plan.single.provider].name}`
+              ? `All from ${STORES[plan.single.provider].name}: ${price(plan.single.totalPaise)}${plan.single.feeState === "read" ? "" : " · estimated"}`
               : "No single store to compare with"}
           </Text>
           <View style={s.summary}>
             <Text style={s.splitName}>
               {plan.split.orders.length}{" "}
               {plan.split.orders.length === 1 ? "order" : "orders"}
+              {plan.split.orders.some((o) => o.feeState !== "read") &&
+                " · estimated"}
             </Text>
             <Text style={s.splitTotal}>{price(plan.split.totalPaise)}</Text>
           </View>
@@ -851,11 +882,11 @@ export function CartSheet({
               <View
                 key={order.provider}
                 accessible
-                accessibilityLabel={`${STORES[order.provider].name}: items ${price(order.itemsPaise)}, ${order.feesPaise === null ? "fees unknown" : `estimated fees ${price(order.feesPaise)}`}`}
-                style={s.splitRow}
+                accessibilityLabel={`${STORES[order.provider].name}: items ${price(order.itemsPaise)}, ${order.feesPaise === null ? "fees unknown" : `${order.feeState === "read" ? "" : "estimated "}fees ${price(order.feesPaise)}`}`}
+                style={[s.summary, s.middle]}
               >
                 <StoreMark small provider={order.provider} />
-                <Text style={[s.splitName, s.grow]}>
+                <Text style={[s.splitName, s.beside]}>
                   {STORES[order.provider].name}
                 </Text>
                 <Text style={[s.note, s.figures]}>
@@ -867,6 +898,14 @@ export function CartSheet({
               </View>
             ))}
           </View>
+          {plan.split.orders.map(
+            ({ provider, minimumNote }) =>
+              minimumNote && (
+                <Text key={provider} style={s.note}>
+                  {minimumNote}
+                </Text>
+              ),
+          )}
           {explanation.value ? (
             <Text style={s.explanation}>{explanation.value}</Text>
           ) : (
@@ -941,9 +980,7 @@ export function CartSheet({
                   setMessage("");
                 }}
               >
-                <Text style={s.primaryLabel}>
-                  Apply · save {price(suggestion.savingsPaise)}
-                </Text>
+                <Text style={s.primaryLabel}>Apply changes</Text>
               </Button>
             </>
           )}
@@ -995,7 +1032,9 @@ export function CartSheet({
       )}
       {stores
         .filter((store) => !active || active === store.provider)
-        .map(({ provider, items, subtotalPaise, lines, from, threshold }) => {
+        .map((store) => {
+          const { provider, items, subtotalPaise, lines, threshold } = store;
+          const read = Object.values(lines).find((fee) => fee.state === "read");
           const name = STORES[provider].name;
           const pending = items.filter((item) => !needsReview(item));
           const locked = !pending.length;
@@ -1142,7 +1181,7 @@ export function CartSheet({
                   ) : null}
                 </View>
               ))}
-              <View style={s.total}>
+              <View style={[s.summary, s.total]}>
                 <Text style={s.name}>Item subtotal</Text>
                 <Text style={s.subtotal}>
                   {outdated ? "—" : price(subtotalPaise)}
@@ -1158,24 +1197,38 @@ export function CartSheet({
                     Handling: lines.handling,
                     "Small cart": lines.smallCart,
                     "Other fees": lines.other,
-                  }).map(([label, value]) => (
+                  }).map(([label, fee]) => (
                     <View key={label} style={s.summary}>
                       <Text style={s.note}>{label}</Text>
                       <Text style={s.note}>
-                        {value === null
+                        {fee.state === "unknown"
                           ? "Unknown, shown at store"
-                          : price(value)}
+                          : `${price(fee.paise)} · ${fee.state === "read" ? `from your ${name} cart` : "estimated"}`}
                       </Text>
                     </View>
                   ))}
                   <View style={s.summary}>
-                    <Text style={s.name}>Store estimate</Text>
                     <Text style={s.name}>
-                      From {price(from)}
-                      {lines.delivery === null ? " · fees not known" : ""}
+                      {store.short
+                        ? "Subtotal"
+                        : store.state === "estimated"
+                          ? "Store estimate"
+                          : "Store total"}
+                    </Text>
+                    <Text style={s.name}>
+                      {fromPrice(store.from, store.state)}
+                      {store.state === "unknown" ? " · fees not known" : ""}
                     </Text>
                   </View>
+                  {read && (
+                    <Text style={s.note}>
+                      Fees: {quoteAge(read.observedAt, now).label}
+                    </Text>
+                  )}
                 </>
+              )}
+              {!outdated && store.minimumNote && (
+                <Text style={s.note}>{store.minimumNote}</Text>
               )}
               {!outdated && threshold !== null && threshold > 0 && (
                 <View style={s.delivery}>
@@ -1183,6 +1236,7 @@ export function CartSheet({
                     {subtotalPaise >= threshold
                       ? "Free delivery"
                       : `Add ${price(threshold - subtotalPaise)} for free delivery`}
+                    {" · estimated"}
                   </Text>
                   <View
                     accessibilityRole="progressbar"
@@ -1197,7 +1251,7 @@ export function CartSheet({
                 </View>
               )}
               {!outdated && orders && (
-                <Text style={s.fine}>Nov 2026 fee estimates. {FEE_NOTICE}</Text>
+                <Text style={s.fine}>{feeNote(Object.values(lines))}</Text>
               )}
               <Button
                 accessibilityLabel={
@@ -1265,11 +1319,14 @@ const s = StyleSheet.create({
     borderRadius: radius.l,
     gap: space.xs,
   },
+  // Every label with its amount: large text sends the amount below, whole, to the label's left edge.
   summary: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "baseline",
     justifyContent: "space-between",
-    gap: space.s,
+    columnGap: space.s,
+    rowGap: 2,
   },
   amount: { ...type.heading, color: c.ivory, ...numerals },
   suggestion: { gap: space.s },
@@ -1297,10 +1354,10 @@ const s = StyleSheet.create({
   splitTotal: { ...type.bodyStrong, color: c.ivory, ...numerals },
   toggle: { gap: space.xs, minHeight: 36, minWidth: 0 },
   fine: { ...type.caption, color: c.muted, marginTop: space.s },
-  splitRow: { flexDirection: "row", alignItems: "center", gap: space.s },
+  middle: { alignItems: "center" },
   nudge: { ...type.label, color: c.green },
   pin: { gap: space.xs, minHeight: 36 },
-  save: { ...type.price, color: c.green, ...numerals },
+  save: { ...type.bodyStrong, color: c.green, ...numerals },
   explanation: { ...type.body, color: c.ivory },
   apply: { backgroundColor: c.ink, gap: space.s },
   delivery: { gap: space.s },
@@ -1373,9 +1430,6 @@ const s = StyleSheet.create({
     ...numerals,
   },
   total: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "baseline",
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
     paddingTop: space.m,
