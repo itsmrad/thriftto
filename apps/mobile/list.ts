@@ -301,5 +301,14 @@ export function compareList(
     cart?.length && rows.every((row) => row.length)
       ? optimizeBasket({ cart, offers: eligible, connected, unconfirmed, now })
       : undefined;
+  // Complete baskets first, a confirmed area before an unconfirmed one, then by total; unknown fees last.
+  stores.sort(
+    (a, b) =>
+      Number(!!a.missing.length) - Number(!!b.missing.length) ||
+      Number(unconfirmed.includes(a.provider)) -
+        Number(unconfirmed.includes(b.provider)) ||
+      (a.total ?? Number.MAX_SAFE_INTEGER) -
+        (b.total ?? Number.MAX_SAFE_INTEGER),
+  );
   return { stores, plan };
 }
