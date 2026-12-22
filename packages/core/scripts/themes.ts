@@ -140,6 +140,13 @@ export const themes: Readonly<
 > = ${JSON.stringify(themes, null, 2)};
 `;
 
+/** The website doesn't depend on @thriftto/core, so it gets its own list. */
+const webThemesTs = (ids: string[]) => `// ${HEADER}
+export const themeIds = ${JSON.stringify(ids)} as const;
+export type ThemeId = (typeof themeIds)[number];
+export const defaultTheme: ThemeId = ${JSON.stringify(defaultTheme)};
+`;
+
 /** Every generated file, by path from the repo root. */
 export function outputs(themes = readThemes()): Record<string, string> {
   if (!Object.hasOwn(themes, defaultTheme))
@@ -147,6 +154,7 @@ export function outputs(themes = readThemes()): Record<string, string> {
   return {
     "packages/core/src/themes.ts": themesTs(themes),
     "apps/web/src/app/tokens.css": baseCss(),
+    "apps/web/src/app/themes.ts": webThemesTs(Object.keys(themes)),
     ...Object.fromEntries(
       Object.entries(themes).map(([id, theme]) => [
         `${PUBLIC_DIR}/${id}.css`,

@@ -11,6 +11,7 @@
       "!packages/core/themes",
       "!packages/core/src/themes.ts",
       "!apps/web/public/themes",
+      "!apps/web/src/app/themes.ts",
       "!apps/web/src/app/tokens.css"
     ]
   },
