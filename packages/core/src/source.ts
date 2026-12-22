@@ -35,6 +35,8 @@ export type Adapter = {
   hosts: readonly string[];
   /** Hosts allowed inside frames of that page. */
   frames: readonly string[];
+  /** Bank and payment hosts the page itself may show, only while the user pays. */
+  pay?: readonly string[];
 };
 
 /** The plain-data part of one page load. */

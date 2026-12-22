@@ -218,7 +218,7 @@ test("payment handoffs use cart routes or a single visible storefront control", 
           }),
         });
         node.addEventListener("click", () => {
-          assert.equal(node, first);
+          assert.ok(node === first, "only the first control is clicked");
           clicks++;
         });
       }
@@ -454,6 +454,35 @@ test("stopping before confirmation quarantines only the active item", () => {
     { item: cart[0], result: web.updates[0]?.[1] },
   ]);
   assert.equal(fakeCheckout(saved).loads[0]?.id, `zepto:${pvid2}`);
+});
+
+test("an add page that never got the script leaves its line free; one that did stays locked", () => {
+  const cart = addToCart([], review(pvid));
+  const key = `zepto:${pvid}`;
+  assert.ok(cart[0]);
+  const slow = fakeCheckout(cart);
+  slow.timers[0]?.fn();
+  const result = slow.outcomes()?.[0]?.result;
+  assert.deepEqual(result, { status: "failed", added: 0, reason: "too_slow" });
+  const free = recordAdds(cart, [{ item: cart[0], result }]);
+  assert.equal(fakeCheckout(free).loads.length, 1);
+
+  const web = fakeCheckout(cart);
+  const start = { type: "loading", switched: true, url: url(pvid) } as const;
+  web.run?.event(key, start);
+  // The script gets a full deadline of its own, once.
+  assert.equal(web.timers[0]?.cleared, true);
+  assert.equal(web.timers[1]?.ms, web.timers[0]?.ms);
+  web.run?.event(key, start);
+  assert.equal(web.timers.length, 2);
+  web.timers[1]?.fn();
+  assert.deepEqual(web.outcomes()?.[0]?.result, {
+    status: "failed",
+    added: 0,
+    reason: "timed_out",
+  });
+  const locked = recordAdds(cart, web.outcomes() ?? []);
+  assert.equal(fakeCheckout(locked).loads.length, 0);
 });
 
 test("ten increments have time to settle and a stopped partial line stays blocked", () => {

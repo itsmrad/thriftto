@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 import { type Provider, STORES } from "./capture";
 import { type CartItem, paise } from "./cart";
@@ -14,7 +14,12 @@ import {
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
 import { type Job, PRODUCTION_PARALLEL, startSearch } from "./search";
-import { relevance } from "./shopping";
+import {
+  NONE_CONFIRMED,
+  noneConfirmed,
+  relevance,
+  UNCONFIRMED,
+} from "./shopping";
 import { radius, space, type } from "./tokens";
 import {
   Button,
@@ -31,6 +36,7 @@ type Props = {
   ask: Ask | undefined;
   cart: CartItem[];
   connected: readonly Provider[];
+  unconfirmed: readonly Provider[];
 };
 
 const examples = [
@@ -43,6 +49,7 @@ export function Assistant({
   ask,
   cart,
   connected,
+  unconfirmed,
   add,
   answered,
   reduced,
@@ -63,7 +70,7 @@ export function Assistant({
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const run = useRef<ReturnType<typeof startSearch>>(undefined);
   const pending = useRef<AbortController>(undefined);
-  const scope = `${pin}:${connected.join(",")}`;
+  const scope = `${pin}:${connected.join(",")}:${unconfirmed.join(",")}`;
   const activeScope = useRef(scope);
   useLayoutEffect(() => {
     if (activeScope.current === scope) return;
@@ -74,9 +81,7 @@ export function Assistant({
       setBusy("");
       setJobs([]);
     }
-    setLines((current) =>
-      current.map(({ items, chosen, ...line }) => ({ ...line, items: [] })),
-    );
+    setLines((current) => current.map(({ items, chosen, ...line }) => line));
   }, [scope]);
   useEffect(
     () => () => {
@@ -86,8 +91,13 @@ export function Assistant({
     [],
   );
   const now = useQuoteTime();
-  const { stores, plan } = compareList(lines, connected, now, pin);
+  const { stores, plan } = compareList(lines, connected, unconfirmed, now, pin);
+  const none = noneConfirmed(connected, unconfirmed);
+  const unsure = (provider: Provider) =>
+    !none && unconfirmed.includes(provider);
   const current = latestLines(lines);
+  // compareList() lists the complete stores first.
+  const partial = stores.findIndex((store) => store.missing.length);
   const matched = current.filter((line) => line.chosen);
   const valid = selection(matched, cart, pin, now);
   const ready = matched.length > 0;
@@ -259,6 +269,9 @@ export function Assistant({
               {busy || message}
             </Text>
           )}
+          {none && !!lines.length && (
+            <Text style={s.note}>{NONE_CONFIRMED}</Text>
+          )}
           {current.map((line, index) => {
             const { intent, items, chosen, source, store } = line;
             const targets = store
@@ -320,7 +333,7 @@ export function Assistant({
                     (i) => i.available && (!store || i.provider === store),
                   )
                   .map((item) => {
-                    const label = `${item.label}${item.variant && item.variant !== item.label ? ` · ${item.variant}` : ""} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each`;
+                    const label = `${item.label}${item.variant && item.variant !== item.label ? ` · ${item.variant}` : ""} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each${unsure(item.provider) ? ` · ${UNCONFIRMED}` : ""}`;
                     return (
                       <Button
                         key={`${item.provider}:${item.id}`}
@@ -350,20 +363,37 @@ export function Assistant({
                 use the packs you choose and include estimated fees, before
                 unknown charges. The store confirms the final price.
               </Text>
-              {stores.map(({ provider, missing, total }) => (
-                <View key={provider} style={s.card}>
-                  <Text style={s.body}>
-                    {STORES[provider].name} · {lines.length - missing.length}/
-                    {lines.length} available
-                    {total !== null ? ` · ${price(total)}` : ""}
-                  </Text>
-                  {!!missing.length && (
-                    <Text style={s.note}>
-                      Missing or not checked at the same branch:{" "}
-                      {missing.join(", ")}
-                    </Text>
+              {partial === 0 && current.every((line) => line.items) && (
+                <Text style={s.note}>No store has all your items yet.</Text>
+              )}
+              {stores.map(({ provider, missing, total }, index) => (
+                <Fragment key={provider}>
+                  {index === partial && (
+                    <Text style={s.title}>Stores missing items</Text>
                   )}
-                </View>
+                  <View style={s.card}>
+                    <Text style={s.body}>
+                      {STORES[provider].name} ·{" "}
+                      {missing.length
+                        ? `${lines.length - missing.length} of ${lines.length} ${lines.length === 1 ? "item" : "items"}`
+                        : `${lines.length}/${lines.length} available`}
+                      {total !== null
+                        ? ` · ${price(total)}`
+                        : missing.length
+                          ? ""
+                          : " · fees not known"}
+                    </Text>
+                    {unsure(provider) && (
+                      <Text style={s.note}>{UNCONFIRMED}</Text>
+                    )}
+                    {!!missing.length && (
+                      <Text style={s.note}>
+                        Missing or not checked at the same branch:{" "}
+                        {missing.join(", ")}
+                      </Text>
+                    )}
+                  </View>
+                </Fragment>
               ))}
               {plan?.best && plan.best.totalPaise !== null && (
                 <View style={s.card}>

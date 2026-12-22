@@ -53,7 +53,8 @@ export function answerPage<T>(
   const mark = `thriftto-page-${token}`;
   if (mark in window) return;
   Object.defineProperty(window, mark, { value: true });
-  const doc = `${Date.now()}-${Math.random()}`;
+  const born = Date.now();
+  const doc = `${born}-${Math.random()}`;
   const send = (message: object) =>
     (
       window as unknown as {
@@ -62,6 +63,9 @@ export function answerPage<T>(
     ).ReactNativeWebView.postMessage(
       JSON.stringify({ type: "thriftto-page", token, doc, ...message }),
     );
+  // `moved`: this same document is at another address now, or came back.
+  const hello = (moved: boolean) =>
+    send({ hello: true, moved, born, at: location.href });
   const used = new Set(seen);
   let final: object | undefined;
   const finish = (answer: PageAnswer<T>) => {
@@ -97,14 +101,14 @@ export function answerPage<T>(
     send({ command: id, result: "accepted" });
     commands[name]?.();
   });
-  send({ hello: true });
+  hello(false);
   // iOS can bring a page back as it was, without running this script again.
   window.addEventListener("pageshow", ({ persisted }) => {
-    if (persisted) send({ hello: true });
+    if (persisted) hello(true);
   });
   // iOS can say "load started" for a jump inside this page. The engine then waits for a word from it.
   for (const moved of ["hashchange", "popstate"])
-    window.addEventListener(moved, () => send({ hello: true }));
+    window.addEventListener(moved, () => hello(true));
 
   const started = Date.now();
   let last = "";

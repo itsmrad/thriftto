@@ -8,6 +8,7 @@ import { parseHTML } from "linkedom";
 import type { ReactNode } from "react";
 import type { Provider } from "../capture.ts";
 import type { Job, JobEvent } from "../search.ts";
+import { NONE_CONFIRMED } from "../shopping.ts";
 
 const web = createRequire(new URL("../../web/package.json", import.meta.url));
 const { createElement } = web("react") as typeof import("react");
@@ -25,7 +26,7 @@ function preview(t: TestContext) {
   const root = createRoot(document.body);
   t.after(() => root.unmount());
   let jobs: readonly Job[] = [];
-  let finish: () => void;
+  let finish: (cards?: (provider: Provider) => object[]) => void;
   function load(name: string) {
     const source = readFileSync(
       new URL(`../${name}.tsx`, import.meta.url),
@@ -43,7 +44,8 @@ function preview(t: TestContext) {
         return {
           Keyboard: { dismiss() {} },
           StyleSheet: { create: Object },
-          Text: () => null,
+          Text: ({ children }: { children: ReactNode }) =>
+            createElement("span", null, children),
           TextInput: ({ value }: { value: string }) =>
             createElement("textarea", { value, readOnly: true }),
           View: "div",
@@ -88,27 +90,47 @@ function preview(t: TestContext) {
             report(id: string, event: JobEvent): void;
           }) {
             jobs = props.jobs;
-            finish = () => {
+            finish = (cards) => {
               for (const job of props.jobs)
-                props.report(job.id, { type: "error", url: job.url });
+                props.report(
+                  job.id,
+                  cards
+                    ? {
+                        type: "message",
+                        url: job.url,
+                        data: JSON.stringify({
+                          type: "thriftto-capture",
+                          candidates: cards(job.provider),
+                          page: "ok",
+                        }),
+                      }
+                    : { type: "error", url: job.url },
+                );
             };
             return null;
           },
         };
       if (id === "./SwitchPin") return load("SwitchPin");
-      if (id === "./basket" || id === "./products") return {};
+      if (id === "./basket") return {};
+      if (id === "./products")
+        return { price: (paise: number) => `₹${paise / 100}` };
       return mobile(`${id}.ts`);
     });
     return mod.exports;
   }
   const { Assistant } = load("Assistant") as typeof import("../Assistant");
-  function render(pin: string, connected: Provider[]) {
+  function render(
+    pin: string,
+    connected: Provider[],
+    unconfirmed: Provider[] = [],
+  ) {
     flushSync(() =>
       root.render(
         createElement(Assistant, {
           ask: undefined,
           cart: [],
           connected,
+          unconfirmed,
           pin,
           reduced: true,
           searching: false,
@@ -135,12 +157,21 @@ function preview(t: TestContext) {
   press("Try 500 ml doodh, 1 kg pyaaz");
   press("Preview list");
   return {
+    text: () => document.body.textContent ?? "",
     value: () => document.querySelector("textarea")?.value,
     render,
     press,
     disabled: (label: string) => button(label).disabled,
     jobs: () => jobs,
-    finish: () => flushSync(finish),
+    finish: (cards?: Parameters<typeof finish>[0]) =>
+      flushSync(() => finish(cards)),
+    pressStarting(start: string) {
+      const element = document.querySelector<HTMLButtonElement>(
+        `button[aria-label^="${start}"]`,
+      );
+      assert.ok(element, start);
+      flushSync(() => element.click());
+    },
   };
 }
 
@@ -183,7 +214,79 @@ test("H5: changing the PIN or connected stores invalidates list confirmation", (
     ui.jobs().map((job) => job.provider),
     ["blinkit"],
   );
+  ui.render("110001", ["blinkit"], ["blinkit"]);
+  assert.equal(ui.jobs().length, 0, "read before the area was confirmed");
   ui.render("110001", []);
   assert.equal(ui.disabled(action), true);
   assert.equal(ui.jobs().length, 0);
+});
+
+test("a list nobody has searched since an area change doesn't say that nothing was found", (t) => {
+  const ui = preview(t);
+  ui.press("Search stores for 1 × milk 500 ml");
+  ui.finish();
+  assert.match(ui.text(), /No available offers found/);
+  ui.render("560001", ["blinkit", "zepto"], ["blinkit"]);
+  assert.doesNotMatch(ui.text(), /No available offers found/);
+});
+
+test("the list says that no store is confirmed before its choices", (t) => {
+  const ui = preview(t);
+  ui.render("560001", ["blinkit"], ["blinkit"]);
+  const note = ui.text().indexOf(NONE_CONFIRMED);
+  assert.ok(note > 0 && note < ui.text().indexOf("1 × milk"));
+});
+
+test("the pasted list sets a store with only some items apart, below the complete one", (t) => {
+  const ui = preview(t);
+  // Blinkit, connected first, is cheaper but has no onion.
+  const found = (provider: Provider, label: string, pack: string) => {
+    const n = label === "Onion" ? "2" : "1";
+    const id = `0a1b2c3d-1111-2222-3333-00000000000${n}`;
+    return {
+      productId: provider === "blinkit" ? n : id,
+      productUrl:
+        provider === "blinkit"
+          ? `https://blinkit.com/prn/x/prid/${n}`
+          : `https://www.zepto.com/pn/x/pvid/${id}`,
+      storeId: "web",
+      label,
+      variant: label,
+      pack,
+      priceInr: provider === "blinkit" ? "27" : "95",
+      available: true,
+    };
+  };
+  function search(query: string, label: string, pack: string, at: Provider[]) {
+    ui.press(`Search stores for 1 × ${query}`);
+    ui.finish((provider) =>
+      at.includes(provider) ? [found(provider, label, pack)] : [],
+    );
+  }
+  search("milk 500 ml", "Toned Milk", "500 ml", ["blinkit", "zepto"]);
+  search("onion 1 kg", "Onion", "1 kg", ["zepto"]);
+  ui.pressStarting("Toned Milk · 500 ml · Zepto");
+  ui.pressStarting("Onion · 1 kg · Zepto");
+  const text = ui.text().slice(ui.text().indexOf("Complete baskets"));
+  const at = (part: string) => {
+    const index = text.indexOf(part);
+    assert.ok(index >= 0, `${part} in: ${text}`);
+    return index;
+  };
+  assert.ok(at("Zepto · 2/2 available") < at("Stores missing items"));
+  assert.ok(at("Stores missing items") < at("Blinkit · 1 of 2 items"));
+  assert.match(text, /Missing or not checked at the same branch: 1 kg pyaaz/);
+  assert.doesNotMatch(text, /Blinkit · 1 of 2 items · ₹|No store has all/);
+});
+
+test("the pasted list says no store has all the items only once every line is searched", (t) => {
+  const ui = preview(t);
+  assert.match(ui.text(), /Blinkit · 0 of 2 items/);
+  assert.doesNotMatch(ui.text(), /No store has all/);
+  ui.press("Search stores for 1 × milk 500 ml");
+  ui.finish(() => []);
+  assert.doesNotMatch(ui.text(), /No store has all/);
+  ui.press("Search stores for 1 × onion 1 kg");
+  ui.finish(() => []);
+  assert.match(ui.text(), /No store has all your items yet\./);
 });

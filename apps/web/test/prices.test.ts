@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { basket, parseLines } from "../src/app/list/basket.ts";
+import { basket, parseLines } from "../src/app/(old)/list/basket.ts";
 import { changeList } from "../src/app/list.ts";
 import {
   comparablePacks,
@@ -11,7 +11,7 @@ import {
   snapshotExpiry,
   stores,
 } from "../src/app/prices.ts";
-import { unitPrice } from "../src/app/units.ts";
+import { priceAge, unitPrice } from "../src/app/units.ts";
 
 const now = Date.now();
 const observedAt = new Date(now - 12 * 60_000).toISOString();
@@ -155,6 +155,45 @@ test("different branches cannot fulfil a basket; a truncated branch is not a con
   );
 });
 
+test("a store may win a list only when it has every item", () => {
+  type Provider = Group["offers"][number]["provider"];
+  // Ten lines; each store has the first `lines` of them at one price.
+  const totals = (...shops: [Provider, lines: number, paise: number][]) =>
+    basket(
+      pin,
+      Array.from({ length: 10 }, (_, index) => ({
+        id: `${index}`,
+        query: "milk",
+        quantity: 1,
+        pin,
+        group: {
+          ...group,
+          offers: shops
+            .filter(([, lines]) => index < lines)
+            .map(([provider, , pricePaise]) => ({
+              ...offer,
+              provider,
+              pricePaise,
+            })),
+        },
+      })),
+      now,
+    ).map((row) => `${row.provider} ${row.count} ${row.total}`);
+
+  // The one cheap item never beats a whole list; whole lists go by total.
+  assert.deepEqual(
+    totals(
+      ["blinkit", 1, 100],
+      ["zepto", 10, 3000],
+      ["instamart", 10, 2000],
+    ).slice(0, 3),
+    ["instamart 10 20000", "zepto 10 30000", "blinkit 1 null"],
+  );
+  const short = totals(["blinkit", 1, 100], ["zepto", 9, 3000]);
+  assert.deepEqual(short.slice(0, 2), ["zepto 9 null", "blinkit 1 null"]);
+  assert.ok(short.every((row) => row.endsWith(" null")));
+});
+
 test("basket totals require every line at one store, PIN and fresh timestamp", () => {
   const line = { id: "a", query: "milk", quantity: 2, pin, group };
   const second = { ...line, id: "b", quantity: 1 };
@@ -258,4 +297,38 @@ test("search sends only PIN and query to the local prices route and fails closed
   ]) {
     assert.match(String(await prices(pin, query)), /unavailable/);
   }
+});
+
+test("a shopping list price says it is old 1 ms after its fifteenth minute", () => {
+  const at = Date.parse(observedAt);
+  assert.equal(priceAge(observedAt, at + 900_000), "Seen 15 min ago");
+  assert.equal(
+    priceAge(observedAt, at + 900_001),
+    "Price is old, seen 15 min ago",
+  );
+  assert.equal(priceAge(observedAt, at, false), "Price is old, seen just now");
+});
+
+test("a store with an old or sold-out offer is not missing the item, and gets no total", () => {
+  const old = new Date(now - 3 * 86_400_000).toISOString();
+  const offers: Group["offers"] = [
+    offer,
+    { ...offer, provider: "zepto", observedAt: old, fresh: false },
+    { ...offer, provider: "instamart", available: false },
+  ];
+  const line = { id: "a", query: "milk", quantity: 1, pin };
+  const rows = basket(pin, [{ ...line, group: { ...group, offers } }], now);
+  const row = (provider: string) => rows.find((r) => r.provider === provider);
+  assert.deepEqual(row("zepto")?.notes, [{ old }]);
+  assert.equal(row("zepto")?.total, null);
+  assert.deepEqual(row("instamart")?.notes, ["out"]);
+  assert.deepEqual(row("jiomart")?.notes, [undefined]);
+  // A price that ages while the page is open turns old too.
+  const blinkit = basket(
+    pin,
+    [{ ...line, group: { ...group, offers: [offer] } }],
+    now + 4 * 60_000,
+  ).find((r) => r.provider === "blinkit");
+  assert.equal(blinkit?.total, null);
+  assert.deepEqual(blinkit?.notes, [{ old: observedAt }]);
 });

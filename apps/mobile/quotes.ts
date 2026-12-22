@@ -48,10 +48,17 @@ export function unitPrice(pack: string, amount: number) {
   return { basis, rate, label: `₹${(rate / 100).toFixed(2)}/${basis}` };
 }
 
-export function rankedPacks(packs: readonly PackGroup[], now: Date) {
+export function rankedPacks(
+  packs: readonly PackGroup[],
+  now: Date,
+  unconfirmed: readonly Provider[],
+) {
   const rows = packs.flatMap((group) => {
     const item = group.items.find(
-      (item) => item.available && !quoteAge(item.observedAt, now).stale,
+      (item) =>
+        item.available &&
+        !unconfirmed.includes(item.provider) &&
+        !quoteAge(item.observedAt, now).stale,
     );
     const unit = item && unitPrice(group.pack, paise(item.priceInr));
     return unit && item ? [{ item, unit }] : [];
@@ -68,6 +75,7 @@ export function alternative(
   packs: readonly PackGroup[],
   selected: ReviewItem,
   now: Date,
+  unconfirmed: readonly Provider[],
 ) {
   return packs
     .flatMap((pack) => pack.items)
@@ -80,6 +88,7 @@ export function alternative(
           selected.variant.trim().toLowerCase() &&
         item.available &&
         item.pin === selected.pin &&
+        !unconfirmed.includes(item.provider) &&
         !quoteAge(item.observedAt, now).stale,
     );
 }

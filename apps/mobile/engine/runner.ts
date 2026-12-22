@@ -13,8 +13,8 @@ const MAX_MESSAGE = 2_000_000;
 export const COMMAND_MS = 10_000;
 /** After a load failed without a network, the next one waits this long. */
 export const OFFLINE_MS = 5_000;
-/** iOS says a load started before there is a new document. If none has spoken by then, the old one is asked. */
-export const ASK_AGAIN_MS = 2_000;
+/** The first time it may be that one address alone, so others are tried this soon. */
+export const DOUBT_MS = 1_000;
 /** iOS "not connected". */
 const NOT_CONNECTED = -1009;
 /** Android "host not found": no network, or only this address is dead or blocked. */
@@ -33,8 +33,11 @@ export type PageJob<T> = PageRequest & {
 
 /**
  * - `accepted`: the page took the command. That is not yet an order: read the page to know.
- * - `refused`: nothing was pressed, always.
- * - `unknown`: it may have been pressed. Never press again; look at the page or the orders.
+ * - `refused`: nothing was pressed, always, and this id never will be. The app isn't in front, or the page
+ *   isn't the one that gave the result any more. Close it, open it again, and let the user confirm what
+ *   the fresh read says. That press needs a new id.
+ * - `unknown`: it may have been pressed, also when the app left the screen meanwhile. Never press again;
+ *   look at the page or the orders.
  * - `behind-rides`: nothing was pressed, because ride pages hold the slots. The same id may be used again
  *   once one of them ends. Only the user ends a ride.
  */
@@ -43,8 +46,12 @@ export type CommandResult = "accepted" | "refused" | "unknown" | "behind-rides";
 export type OpenPage = {
   /** Presses one of the page's named buttons, once per id. The same id again gives the same result again. */
   run: (command: { id: string; name: string }) => Promise<CommandResult>;
-  /** Raises this same page for the user, or loads it again if it is gone. `false` hides it. */
-  show: (visible?: boolean) => void;
+  /**
+   * Raises this same page for the user, or loads it again if it is gone. `false` hides it.
+   * The page that was on screen before is hidden. With `paying` this one may go to the adapter's `pay`
+   * hosts, until it is hidden.
+   */
+  show: (visible?: boolean, paying?: boolean) => void;
   /** Rides: `searching` while a driver is looked for, `locked` once one is found. */
   become: (kind: "held" | "locked" | "searching") => boolean;
   /**
@@ -61,6 +68,11 @@ export type HostPage = {
   url: string;
   script: string;
   shown: boolean;
+  source: SourceId;
+  /** Where the page really is. The bar must show it. */
+  host: string;
+  /** It stands on a site that isn't the source's. Nobody may see or touch it. */
+  left: boolean;
 };
 
 type Run = {
@@ -73,6 +85,8 @@ type Run = {
   key?: string | undefined;
   /** The document we listen to, once it has answered `ask`. */
   doc?: string | undefined;
+  /** The document whose answer the caller has. Only that one may be pressed. */
+  read?: string | undefined;
   ask?: string | undefined;
   token: string;
   mountedAt: number;
@@ -82,6 +96,12 @@ type Run = {
   answered: boolean;
   closed: boolean;
   shown: boolean;
+  paying: boolean;
+  /** The address of the last load, and the one before it in this view. */
+  at: string;
+  from?: string | undefined;
+  /** When we last let a load go ahead. */
+  allowedAt: number;
   locked: boolean;
   pressed: boolean;
   reloaded: boolean;
@@ -104,6 +124,25 @@ function onHost(url: string, hosts: readonly string[]) {
     hosts.includes(parsed.hostname)
   );
 }
+
+/** Hosts this page itself may show now. */
+const ownHosts = ({ adapter, shown, paying }: Run) =>
+  shown && paying ? [...adapter.hosts, ...(adapter.pay ?? [])] : adapter.hosts;
+
+const hrefOf = (url: string) => URL.parse(url)?.href ?? url;
+
+/**
+ * iOS says "started" while the page that is being left can still speak, for as long as the new one loads.
+ * That page counts again only if it moved by itself to the address we were told. A download or an empty
+ * reply looks the same as a slow load, so nobody counts then.
+ */
+const isLeaving = (run: Run, hello: Record<string, unknown>) =>
+  hello.moved
+    ? hello.at !== run.at
+    : Number(hello.born) < run.allowedAt || hello.at === run.from;
+
+const isBlank = (url: string) =>
+  url === "about:blank" || url === "about:srcdoc";
 
 export function createEngine(options: {
   limiter: Limiter;
@@ -136,9 +175,19 @@ export function createEngine(options: {
   let snapshot: readonly HostPage[] = [];
   /** After all pages crashed: reads come back one at a time. */
   let recovery: { line: Run[]; current?: Run | undefined } | undefined;
+  /** While the dead pages are taken down, nothing may start or end the recovery. */
+  let crashing = false;
+
+  /** The one page on screen, if it still is. */
+  let front: Run | undefined;
+
+  /** The app is in front. */
+  let active = true;
 
   /** Runs while a failed load says there is no network. */
   let offline: unknown;
+  /** An address wasn't found, and no page has spoken since. */
+  let doubt = false;
 
   const iso = () => new Date(now()).toISOString();
 
@@ -161,6 +210,9 @@ export function createEngine(options: {
         url: run.job.url,
         script: `(()=>{if(window!==top||!${JSON.stringify(run.adapter.hosts)}.includes(location.hostname))return;((thrifttoPage)=>{${options.script(run.job.source)}})(${JSON.stringify(setup)});})();true;`,
         shown: run.shown,
+        source: run.job.source,
+        host: URL.parse(run.at)?.host ?? "",
+        left: !onHost(run.at, ownHosts(run)),
       };
     });
     notify();
@@ -182,12 +234,11 @@ export function createEngine(options: {
     sendTo(run, { ask: run.ask });
   }
 
-  function setOnline(online: boolean) {
+  function setOnline(online: boolean, ms = OFFLINE_MS) {
     timers.clear(offline);
-    offline = online
-      ? undefined
-      : timers.set(() => setOnline(true), OFFLINE_MS);
+    offline = online ? undefined : timers.set(() => setOnline(true), ms);
     limiter.set({ online });
+    advance();
   }
 
   /** A page nobody looks at and that isn't locked must answer in time. */
@@ -229,6 +280,7 @@ export function createEngine(options: {
     run.owner = undefined;
     run.locked = false;
     run.shown = false;
+    run.paying = false;
     const slot = run.slot;
     run.slot = undefined;
     slot?.release();
@@ -240,6 +292,9 @@ export function createEngine(options: {
     queued.delete(run);
     run.key = options.id();
     run.token = options.id();
+    run.at = hrefOf(run.job.url);
+    run.from = undefined;
+    run.allowedAt = 0;
     run.mountedAt = now();
     mounted.push(run);
     deadline(run);
@@ -258,8 +313,7 @@ export function createEngine(options: {
         if (again) {
           unmount(run);
           queued.add(run);
-        } else if (run.answered) lose(run);
-        else finish(run, { state: "timeout" });
+        } else lose(run);
       },
       refused(retryAt) {
         if (run.owner !== owner) return;
@@ -308,6 +362,15 @@ export function createEngine(options: {
     advance();
   }
 
+  function hide(run: Run) {
+    if (!run.locked && !run.slot?.become("held")) return lose(run);
+    if (!run.key) return;
+    run.shown = false;
+    run.paying = false;
+    deadline(run);
+    changed();
+  }
+
   function queue(run: Run) {
     if (!recovery) return acquire(run, "read");
     recovery.line.push(run);
@@ -315,19 +378,27 @@ export function createEngine(options: {
   }
 
   function advance() {
-    if (!recovery) return;
+    if (!recovery || crashing) return;
     const { current, line } = recovery;
-    // A page the user looks at, or a ride, can take for ever. The other stores don't wait for it.
+    // A page the user looks at, or a ride, can take for ever. The other stores don't wait for it, and
+    // also not for a read that waits behind it. Offline or in the background, everyone waits, so that
+    // the pages still come back one at a time.
+    const stuck =
+      active && offline === undefined && current?.slot?.waiting() === true;
     if (
       current?.owner &&
       !current.answered &&
       !current.shown &&
-      !current.locked
+      !current.locked &&
+      !stuck
     )
       return;
     recovery.current = line.shift();
-    if (recovery.current) acquire(recovery.current, "read");
-    else recovery = undefined;
+    if (!recovery.current) recovery = undefined;
+    else {
+      acquire(recovery.current, "read");
+      advance();
+    }
   }
 
   /** One page's process ended. A read loads once more, a page that pressed something never does. */
@@ -341,25 +412,29 @@ export function createEngine(options: {
 
   function fail(run: Run) {
     if (run.answered) return lose(run);
+    const kept = run.pressed || run.locked;
     release(run);
     finish(run, { state: "changed", code: "page-crashed" });
-    if (run.pressed && run.gone && !run.closed) tell(run.gone);
+    if (kept && run.gone && !run.closed) tell(run.gone);
   }
 
   function crashAll() {
     const last = mounted.at(-1);
     const again = !!recovery;
     const waiting = [...queued];
-    const dead = [...mounted];
-    // Nothing may start while the dead pages give their slots back.
     recovery ??= { line: [] };
     const { line } = recovery;
     recovery.current = undefined;
+    crashing = true;
     for (const run of waiting) release(run);
+    // A ride search can end by that, and with it the fourth slot. Whoever lost it has heard so already.
+    const dead = [...mounted];
     const back: Run[] = [];
     const lost: Run[] = [];
     for (const run of dead) {
-      if (run.shown || run.pressed || run.answered) lost.push(run);
+      // A read put back in line would no longer be locked, and its owner wouldn't know.
+      if (run.shown || run.pressed || run.answered || run.locked)
+        lost.push(run);
       else if (again && run === last) lost.push(run);
       else {
         release(run);
@@ -377,6 +452,7 @@ export function createEngine(options: {
     for (const run of lost)
       if (run.shown) crashOne(run);
       else fail(run);
+    crashing = false;
     advance();
   }
 
@@ -442,6 +518,9 @@ export function createEngine(options: {
         answered: false,
         closed: false,
         shown: false,
+        paying: false,
+        at: job.url,
+        allowedAt: 0,
         locked: false,
         pressed: false,
         reloaded: false,
@@ -459,11 +538,19 @@ export function createEngine(options: {
             ? run.slot?.become("user", true)
             : run.slot?.become(kind);
         if (!done) return false;
+        // Letting go can close this very page in the same call. Its owner has heard `gone` by now.
+        if (!run.key) return true;
         run.locked = kind !== "held";
         deadline(run);
         changed();
         advance();
         return true;
+      }
+      /** A tap that was refused must not press later, when the user has moved on. */
+      function refuseId(id: string) {
+        const refused = Promise.resolve<CommandResult>("refused");
+        run.results.set(id, refused);
+        return refused;
       }
       return {
         become,
@@ -475,9 +562,9 @@ export function createEngine(options: {
           const before = run.results.get(id);
           if (before) return before;
           const { doc } = run;
-          if (!doc) return "refused";
+          if (!active || !doc || doc !== run.read) return refuseId(id);
           if (!run.locked && !become("locked"))
-            return run.slot?.behindRides() ? "behind-rides" : "refused";
+            return run.slot?.behindRides() ? "behind-rides" : refuseId(id);
           run.pressed = true;
           const result = new Promise<CommandResult>((resolve) => {
             const timer = timers.set(() => settle("unknown"), COMMAND_MS);
@@ -494,17 +581,23 @@ export function createEngine(options: {
           sendTo(run, { id, name, doc });
           return result;
         },
-        show(visible = true) {
-          if (run.closed || visible === run.shown) return;
-          if (!onHost(job.url, adapter.hosts)) return;
-          if (!visible) {
-            if (!run.locked && !run.slot?.become("held")) return lose(run);
-            run.shown = false;
-            deadline(run);
-            return changed();
+        show(visible = true, paying = false) {
+          if (run.closed || !onHost(job.url, adapter.hosts)) return;
+          if (visible === run.shown) {
+            if (visible && paying !== run.paying) {
+              run.paying = paying;
+              changed();
+            }
+            return;
           }
+          if (!visible) return hide(run);
+          if (front?.shown) hide(front);
+          // Whoever heard that its page is gone may have closed this one.
+          if (run.closed) return;
+          front = run;
           if (run.key && run.slot?.become("user")) {
             run.shown = true;
+            run.paying = paying;
             deadline(run);
             changed();
             return advance();
@@ -513,6 +606,7 @@ export function createEngine(options: {
           if (recovery)
             recovery.line = recovery.line.filter((other) => other !== run);
           run.shown = true;
+          run.paying = paying;
           run.reloaded = false;
           acquire(run, "user");
           advance();
@@ -540,31 +634,47 @@ export function createEngine(options: {
     allow(key: string, url: string, topFrame: boolean | undefined) {
       const run = byKey(key);
       if (!run) return false;
-      if (url === "about:blank" || url === "about:srcdoc") return true;
+      if (isBlank(url)) return true;
       if (topFrame === false)
         return onHost(url, [...run.adapter.hosts, ...run.adapter.frames]);
-      if (onHost(url, run.adapter.hosts)) return true;
+      if (onHost(url, ownHosts(run))) {
+        run.allowedAt = now();
+        return true;
+      }
       // An app link is only refused. Leaving for another site ends a read.
       if (/^https?:/i.test(url) && !run.shown)
         finish(run, { state: "changed", code: "other-site" });
       return false;
     },
-    /** A new document, or on Android perhaps the same one at a new address. */
-    started(key: string) {
+    /**
+     * A new document, or on Android perhaps the same one at a new address. Android also loads addresses
+     * that `allow` refused too late or never saw (a form that is sent), so this one counts.
+     */
+    started(key: string, url: string) {
       const run = byKey(key);
       if (!run) return;
+      // A blank page can be written by the one before it, so it changes nothing about where we are.
+      if (!isBlank(url) && hrefOf(url) !== run.at) {
+        run.from = run.at;
+        run.at = hrefOf(url);
+        changed();
+      }
+      if (!onHost(run.at, run.adapter.hosts)) {
+        // Another site gets no question from us, and can't answer or be pressed.
+        run.doc = undefined;
+        run.ask = undefined;
+        if (!run.shown) finish(run, { state: "changed", code: "other-site" });
+        return;
+      }
       // Without a deadline of ours, each new page gets the full time.
       if ((run.shown || run.locked) && !run.answered) {
         deadline(run);
         changed();
       }
       if (options.android) return identify(run);
-      // iOS says it while the old document still runs, so that one isn't asked yet.
+      // iOS says it while the old document still runs. Whoever is there next says hello.
       run.doc = undefined;
       run.ask = undefined;
-      timers.set(() => {
-        if (run.key === key && !run.doc) identify(run);
-      }, ASK_AGAIN_MS);
     },
     message(key: string, sender: string, data: string) {
       const run = byKey(key);
@@ -582,8 +692,13 @@ export function createEngine(options: {
           run.doc = message.doc;
           run.ask = undefined;
           // A page that speaks came over the network.
+          doubt = false;
           if (offline !== undefined) setOnline(true);
-        } else if (message.hello === true && message.doc !== run.doc)
+        } else if (
+          message.hello === true &&
+          message.doc !== run.doc &&
+          (options.android || !isLeaving(run, message))
+        )
           // Only a real hello. Asking again for a late answer would go round for ever.
           identify(run);
         return;
@@ -599,7 +714,10 @@ export function createEngine(options: {
         return;
       }
       if (message.doc !== run.doc) return;
-      if ("answer" in message && !run.answered) answer(run, message.answer);
+      if ("answer" in message && !run.answered) {
+        run.read = message.doc;
+        answer(run, message.answer);
+      }
     },
     httpError(key: string, url: string, status: number) {
       const run = byKey(key);
@@ -614,7 +732,8 @@ export function createEngine(options: {
       const others = mounted.some((other) => other !== run && other.doc);
       if (code !== NOT_CONNECTED && (code !== NOT_FOUND || others))
         return finish(run, { state: "changed", code: "load-failed" });
-      setOnline(false);
+      setOnline(false, code === NOT_FOUND && !doubt ? DOUBT_MS : OFFLINE_MS);
+      doubt = true;
       finish(run, { state: "offline" });
     },
     crashed(key: string) {
@@ -623,7 +742,16 @@ export function createEngine(options: {
       if (options.android) crashAll();
       else crashOne(run);
     },
-    setActive: (active: boolean) => limiter.set({ active }),
+    /** Only true while the app is in front. Behind a system sheet or in the app switcher it is not. */
+    setActive(next: boolean) {
+      active = next;
+      // Nobody saw what became of a press on its way, and it may still arrive.
+      if (!active)
+        for (const run of mounted)
+          for (const { settle } of [...run.pending.values()]) settle("unknown");
+      limiter.set({ active });
+      advance();
+    },
   };
 }
 

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
+import { lowest } from "../grid.ts";
 import { restoreArea } from "../location.ts";
 import { redact } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
@@ -69,6 +71,9 @@ function run(provider: Provider, mode = "match") {
     const anchor = parent?.querySelector("a");
     if (!eta && anchor) anchor.onclick = () => {};
   }
+  if (mode === "select-location")
+    chip.innerHTML =
+      "<div>Delivery in 8 minutes</div><div>Select Location</div>";
   if (mode.startsWith("zepto-header")) {
     const address = mode === "zepto-header-conflict" ? "560001" : area.locality;
     chip.innerHTML = `<h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address">Home · ${address}</h3></button>`;
@@ -314,7 +319,9 @@ function run(provider: Provider, mode = "match") {
             ? `${area.locality} 560001`
             : mode === "hydrate"
               ? `Deliver to ${area.pin}`
-              : area.pin;
+              : provider === "instamart"
+                ? `${area.locality}, ${area.pin}`
+                : area.pin;
       });
   });
   let front: Element;
@@ -348,6 +355,7 @@ function run(provider: Provider, mode = "match") {
       accountOnly,
       check:
         mode === "unknown" ||
+        mode === "select-location" ||
         mode.startsWith("zepto-header-") ||
         mode.startsWith("minutes-chip"),
     },
@@ -380,7 +388,7 @@ function run(provider: Provider, mode = "match") {
 
 test("Minutes sync posts session state before completion without profile text", () => {
   assert.deepEqual(run("flipkart-minutes", "signed-in"), [
-    "thriftto-location:test:session:signed-in",
+    "thriftto-location:test:session:unclear",
     "thriftto-location:test:synced",
   ]);
 });
@@ -678,4 +686,1007 @@ test("the single saved location accepts legacy PINs but not malformed defaults",
     restoreConnections('{"blinkit":"connected"}', null, null, area.pin),
     { blinkit: "connected" },
   );
+});
+
+function instamart(options: {
+  hasPoint?: boolean;
+  check?: boolean;
+  sheet?: boolean;
+  before?: string;
+  after?: string;
+  locality?: string;
+  pin?: string;
+  /** The page was already told to share before it reloaded. */
+  reloaded?: string;
+  /** The person taps the store's own button after the script gave up. */
+  tap?: string;
+  extra?: string;
+  /** The address is not on the account icon's line. */
+  stacked?: boolean;
+  /** The header is empty until this many timer steps have run. */
+  late?: number;
+  /** Done is pressed on the same page afterwards. */
+  done?: boolean;
+}) {
+  const {
+    hasPoint = true,
+    check = false,
+    sheet = true,
+    before,
+    after,
+    locality = `${area.locality}, Sample City`,
+    reloaded,
+    tap,
+    extra = "",
+    stacked = false,
+    late,
+    done = false,
+  } = options;
+  const { document, window: dom } = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/instamart-location-sheet.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const actions: string[] = [];
+  const find = (id: string) => {
+    const el = document.getElementById(id);
+    assert.ok(el);
+    return el;
+  };
+  const dialog = find("sheet");
+  const address = find("address");
+  let steps = 0;
+  if (late) address.textContent = "";
+  else if (before !== undefined) address.innerHTML = before;
+  if (!sheet) dialog.remove();
+  address.addEventListener("click", () => {
+    actions.push("open");
+    document.body.append(dialog);
+  });
+  address.insertAdjacentHTML("afterend", extra);
+  for (const el of document.querySelectorAll("#extra"))
+    el.addEventListener("click", () => actions.push("pressed something else"));
+  let next = after;
+  dialog.querySelector("#share")?.addEventListener("click", () => {
+    actions.push("share");
+    dialog.remove();
+    if (next !== undefined) address.innerHTML = next;
+  });
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      // The search bar and the promotion are on other lines than the address.
+      const top =
+        /^(?:Search for|Best offers)/.test(this.textContent ?? "") ||
+        (stacked && this.closest("#address"))
+          ? 60
+          : 0;
+      return { width: 30, height: 30, left: 0, top };
+    },
+  });
+  // linkedom has no capture phase, so a person's tap reaches these first by hand.
+  const captured: ((event: object) => void)[] = [];
+  const listen = document.addEventListener.bind(document);
+  Object.assign(document, {
+    elementFromPoint: () => front,
+    addEventListener: (
+      type: string,
+      fn: (event: object) => void,
+      options: AddEventListenerOptions,
+    ) => (type === "click" ? captured.push(fn) : listen(type, fn, options)),
+  });
+  const url = setupPage("instamart", "address").uri;
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => actions.push(text) },
+    dispatchEvent: () => actions.push("point off"),
+  };
+  const inject = (check: boolean) =>
+    runInNewContext(locationScript, {
+      window,
+      top: window,
+      document,
+      location: { href: url, pathname: "/instamart" },
+      target: {
+        pin: options.pin ?? area.pin,
+        locality,
+        provider: "instamart",
+        url,
+        token: "t",
+        hasPoint,
+        check,
+        ...(reloaded && { shared: reloaded }),
+      },
+      Event: dom.Event,
+      HTMLInputElement: dom.HTMLInputElement,
+      setTimeout: (fn: () => void) => {
+        if (++steps === late) address.innerHTML = before ?? "";
+        fn();
+      },
+    });
+  inject(check);
+  if (done) inject(true);
+  if (tap !== undefined) {
+    next = tap;
+    document.body.append(dialog);
+    const share = dialog.querySelector<HTMLElement>("#share");
+    for (const fn of captured) fn({ target: share });
+    share?.click();
+    inject(true);
+  }
+  return actions
+    .map((text) => text.replace("thriftto-location:t:", ""))
+    .filter((text) => !/^shared:[-.\d]+$/.test(text));
+}
+
+test("Instamart's Share location sheet is answered with the chosen delivery point", () => {
+  const set = `${area.locality} ⌄ Sample City`;
+  assert.deepEqual(instamart({ after: set }), ["share", "point off", "synced"]);
+  // A header button opens the sheet when it isn't already there, or shows another area.
+  for (const before of [undefined, "Other Area ⌄ Sample City"])
+    assert.deepEqual(
+      instamart({ sheet: false, after: set, ...(before && { before }) }),
+      ["open", "share", "point off", "synced"],
+    );
+  assert.deepEqual(instamart({ sheet: false, before: set }), [
+    "point off",
+    "synced",
+  ]);
+  // The store resolved the point to a differently named place: usable, but not confirmed.
+  assert.deepEqual(instamart({ after: "Tower Road ⌄ Sample City" }), [
+    "share",
+    "point off",
+    "unknown",
+  ]);
+});
+
+test("Instamart's location is never assumed when the sheet stays or the header proves nothing", () => {
+  // Without a chosen point the button would send the phone's own location.
+  assert.deepEqual(instamart({ hasPoint: false }), ["manual"]);
+  assert.deepEqual(instamart({}), ["share", "manual"]);
+  // Done names the button only while it is there to tap.
+  assert.deepEqual(instamart({ check: true }), ["tap-share"]);
+  assert.deepEqual(instamart({ check: true, sheet: false }), ["manual"]);
+  const other = "Other Area ⌄ Sample City";
+  for (const after of [other, "", "Location Unserviceable"])
+    assert.deepEqual(
+      instamart({ before: other, after }),
+      ["share", "manual"],
+      after,
+    );
+  assert.deepEqual(instamart({ check: true, sheet: false, before: other }), [
+    "manual",
+  ]);
+  // A delivery time that ticks over is not a new address.
+  assert.deepEqual(
+    instamart({
+      before: `12 mins ⌄ ${other}`,
+      after: `9mins ⌄ ${other}`,
+    }),
+    ["share", "manual"],
+  );
+  assert.deepEqual(instamart({ after: "Other Area 560001 ⌄ Sample City" }), [
+    "share",
+    "manual",
+  ]);
+});
+
+test("a person's own tap on Share location counts like ours, but only if the header changes", () => {
+  const other = "Other Area ⌄ Sample City";
+  for (const [tap, expected] of [
+    ["Tower Road ⌄ Sample City", ["point off", "unknown"]],
+    [other, ["manual"]],
+  ] as const)
+    assert.deepEqual(
+      instamart({ check: true, before: other, tap }),
+      ["tap-share", "share", ...expected],
+      tap,
+    );
+});
+
+test("a reload after Share location never presses or reopens the sheet again", () => {
+  assert.deepEqual(instamart({ reloaded: "1" }), ["tap-share"]);
+  assert.deepEqual(
+    instamart({ reloaded: "1", sheet: false, before: "Tower Road" }),
+    ["point off", "unknown"],
+  );
+});
+
+test("only a whole part of Instamart's header can name the chosen area", () => {
+  const old = "Other Area ⌄ Sample City";
+  for (const [locality, header] of [
+    ["Ashok Nagar, Delhi", "New Ashok Nagar, Delhi"],
+    ["Patel Nagar, New Delhi", "East Patel Nagar, New Delhi"],
+    [
+      "Patel Nagar, New Delhi",
+      "<div>East Patel Nagar</div><div>New Delhi</div>",
+    ],
+    ["Sample Area, Sample City", "Sample Area Extension, Sample City"],
+    ["Sample Area, Sample City", "Old Sample Area Road ⌄ Sample City"],
+    [
+      "Sample Area, Sample City",
+      "12 Far Road, near Sample Area Metro, Sample City",
+    ],
+  ] as const) {
+    assert.deepEqual(
+      instamart({ locality, sheet: false, before: header, done: true }),
+      ["open", "share", "manual", "manual"],
+      header,
+    );
+    // Renamed to it after Share: usable, never confirmed.
+    assert.deepEqual(
+      instamart({ locality, before: old, after: header, done: true }),
+      ["share", "point off", "unknown", "point off", "unknown"],
+      header,
+    );
+  }
+});
+
+test("only the area with its city or PIN, and nothing else, ever confirms Instamart", () => {
+  const situations = [
+    { sheet: false, done: true },
+    { done: true },
+    { check: true, sheet: false },
+    { hasPoint: false, sheet: false },
+    { reloaded: "1", sheet: false },
+    { after: true, done: true },
+    { after: true, sheet: false },
+  ];
+  const results = (
+    locality: string,
+    header: string,
+    { after, ...situation }: (typeof situations)[number],
+    pin = area.pin,
+  ) =>
+    instamart({
+      locality,
+      pin,
+      ...situation,
+      ...(after ? { before: "Other Area", after: header } : { before: header }),
+    });
+  // Chosen place followed by headers that must never prove it.
+  const mismatches: [string, ...string[]][] = [
+    ["MG Road, Bengaluru", "MG Road, Kochi"],
+    ["MG Road, Bangalore", "MG Road, Indore", "MG Road, Pune"],
+    ["Civil Lines, Delhi", "Civil Lines, Jaipur"],
+    ["Civil Lines, Kanpur", "Civil Lines, Prayagraj"],
+    ["Gandhi Nagar, Jammu", "Gandhi Nagar, Bengaluru"],
+    ["Rajendra Nagar, Patna", "Rajendra Nagar, Indore"],
+    ["Model Town, Ludhiana", "Model Town, Jalandhar"],
+    ["Model Town, Delhi", "Model Town, Panipat, Haryana"],
+    ["Shivaji Nagar, Pune", "Shivaji Nagar, Bengaluru"],
+    ["Vijay Nagar, Indore", "Vijay Nagar, Bangalore"],
+    ["Ashok Nagar, Chennai", "Ashok Nagar, Ranchi, Jharkhand"],
+    ["Lajpat Nagar, New Delhi", "Lajpat Nagar, Moradabad"],
+    ["Banjara Hills, Hyderabad", "Banjara Hills, Secunderabad"],
+    ["Sadar Bazar, Agra", "Sadar Bazar, Delhi"],
+    ["Jayanagar, Bengaluru", "Jayanagar, Mysuru"],
+    ["Sector 62, Noida", "Sector 62, Gurugram", "Sector 62, Greater Noida"],
+    ["Sector 1, Greater Noida", "Sector 1, Noida"],
+    ["Vaishali, Ghaziabad", "Vaishali, Bihar"],
+    ["Salt Lake, Kolkata", "Salt Lake, Howrah"],
+    ["Alambagh, Lucknow", "<div>Alambagh</div><div>Kanpur</div>"],
+    ["Park Street, Kolkata", "Park Street ⌄ Pune"],
+    [
+      "Anna Nagar, Chennai",
+      "Anna Nagar • Madurai",
+      "Anna Nagar | Madurai",
+      "Anna Nagar · Madurai",
+    ],
+    [
+      "Ashok Nagar, Delhi",
+      "Ashok Nagar Extension, Delhi",
+      "<div>Ashok Nagar</div><div>Mayur Vihar, Delhi</div>",
+      "<div>Mayur Vihar</div><div>Ashok Nagar, Delhi</div>",
+      "Ashok Nagar, Delhi, Noida",
+      "Ashok Nagar, Noida, 400001",
+      "New Ashok Nagar, Delhi",
+    ],
+    ["Rajouri Garden, Delhi", "Rajouri Garden Extension, Delhi"],
+    ["Rajouri Garden Extension, Delhi", "Rajouri Garden, Delhi"],
+    ["Patel Nagar, Delhi", "West Patel Nagar, Delhi"],
+    ["West Patel Nagar, Delhi", "Patel Nagar, Delhi"],
+    ["Punjabi Bagh, Delhi", "West Punjabi Bagh, Delhi"],
+    ["Andheri, Mumbai", "Andheri East, Mumbai"],
+    ["Andheri West, Mumbai", "Andheri East, Mumbai"],
+    ["Andheri East, Mumbai", "Andheri, Mumbai"],
+    ["Bandra, Mumbai", "Bandra Kurla Complex, Mumbai"],
+    ["Kailash, Delhi", "East of Kailash, Delhi"],
+    ["Greater Kailash, Delhi", "Kailash, Delhi"],
+    ["Vihar, Delhi", "Vasant Vihar, Delhi"],
+    ["Indiranagar, Bengaluru", "Indira Nagar, Bengaluru"],
+    ["Rohini, Delhi", "Rohini West, Delhi", "Sector 5, Rohini, Delhi"],
+    ["Vasant Kunj, Delhi", "Vasant Vihar, Delhi"],
+    ["Noida, Uttar Pradesh", "Greater Noida, Uttar Pradesh"],
+    [
+      "Sector 5, Noida",
+      "Sector 5, Noida Extension",
+      "सेक्टर 5, गुरुग्राम",
+      "Sector 5， Gurugram",
+      "SECTOR 5, GURUGRAM",
+      "  Sector   5 ,  Gurugram  ",
+      "<div>8 MINS</div><div>Sector 5, Gurugram</div>",
+      "8 mins ⌄ Sector 5, Gurugram",
+      "Sector 5, Noida, Unserviceable",
+      "Select location",
+      "",
+    ],
+    ["Sector 5, Noida Extension", "Sector 5, Noida"],
+    ["Kothrud, Pune", "Kothrud, Pune Rural"],
+    ["Sector 5, Mumbai", "Sector 5, Navi Mumbai"],
+    ["Sector 5, Navi Mumbai", "Sector 5, Mumbai"],
+    ["Panvel, Navi Mumbai", "New Panvel, Navi Mumbai"],
+    ["New Panvel, Navi Mumbai", "Panvel, Navi Mumbai"],
+    ["Town, Bengaluru", "Cooke Town, Bengaluru"],
+    ["BTM Layout, Bengaluru", "BTM Layout 2nd Stage, Bengaluru"],
+    ["Sarjapur, Bengaluru", "Sarjapur Road, Bengaluru"],
+    ["Tilak Nagar, Delhi", "Tilak Nagar Metro, Delhi"],
+    ["Rampur, Sitapur", "Rampura, Sitapur", "Sitapur, Rampur"],
+    [
+      "Sector 5, Gurugram",
+      "Sector 55, Gurugram",
+      "Sector 05, Gurugram",
+      "Sector 5A, Gurugram",
+      "Sector 5-A, Gurugram",
+      "Sector-51, Gurgaon",
+      "Sector 5 Gurugram 50",
+      "Sector 5, Block 5, Gurugram",
+      "Sector 5.5, Gurugram",
+      "Sector 5+, 50, Gurugram",
+      "Sector ५, Gurugram",
+      "Sector ⁵, Gurugram",
+      "Sector 5, Sector 6, Gurugram",
+      "Sector 5, Gurugram, Sector 6",
+      "<div>Home</div><div>Tower 5, Sector 5, Gurugram</div>",
+      "<div>Work</div><div>Sector 5, Gurugram</div>",
+      "Sector 5 & Sector 6, Gurugram",
+      "Sector 5/6, Gurugram",
+      "Sector 5; Noida, Gurugram",
+      "Sector 5 → Noida, Gurugram",
+      "Sector 5 - Gurugram, Noida",
+      "Sector 5 Road, Sector 9, Gurugram",
+      "Sector 5, Haryana",
+      "Sector 5, India",
+      "<div>8 mins</div><div>Sector 5</div>",
+      "<div>Home</div><div>Sector 5</div>",
+      "Sector 5, Gurugram, 400002",
+      "Sector 5, Gurugram 400002",
+      "Sector 5 ⌄ 400002",
+      "Sector 5, 40000",
+      "Sector 5, 4000011",
+      "Sector 5, 400 001",
+      "Sector 5, Gurugram 400 002",
+      "Sector 5, Gurugram 40000",
+      "Sector 6, Gurugram 400001",
+      "Gurugram 400001",
+      "400001",
+      "Sector 5, Noida 400001",
+      "Sector 5, Gurugram 400001, 400002",
+      "Sector 5, Gurugram PIN 400002",
+      "Sector 5, Gurugram, ४००००२",
+      "<div>Sector 5</div><div>Faridabad</div>",
+      "Sector 50, Gurugram",
+      "Sector 15, Gurugram",
+      "<div>Sector 5</div><div>Tower Road</div>",
+      "Sector 5, Gurugram 999999",
+      "Sector 5, Gurugram, Haryana 400001",
+      "Gurugram, Sector 5, 400001",
+      "400001, Sector 5, Gurugram",
+      "Sector 400001 5, Gurugram",
+    ],
+    ["Sector 15, Gurugram", "Sector 15 Part 2, Gurugram", "Sector 5, Gurugram"],
+    ["Sector 15 Part 1, Gurugram", "Sector 15 Part 2, Gurugram"],
+    [
+      "DLF Phase 1, Gurugram",
+      "DLF Phase 11, Gurugram",
+      "DLF Phase 2, Gurugram",
+      "DLF Phase II, Gurugram",
+    ],
+    ["DLF Phase 11, Gurugram", "DLF Phase 1, Gurugram"],
+    [
+      "DLF Phase I, Gurugram",
+      "DLF Phase II, Gurugram",
+      "DLF Phase III, Gurugram",
+    ],
+    ["DLF Phase II, Gurugram", "DLF Phase I, Gurugram"],
+    ["DLF, Gurugram", "DLF Phase 1, Gurugram"],
+    ["Janakpuri Block A, Delhi", "Janakpuri Block B, Delhi"],
+    ["Block A Janakpuri, Delhi", "Block A, Janakpuri, Delhi"],
+    ["Block A, Delhi", "Block A, Janakpuri, Delhi"],
+    ["A Block, Delhi", "C Block, Delhi", "AA Block, Delhi"],
+    ["HSR Layout Sector 1, Bengaluru", "HSR Layout Sector 7, Bengaluru"],
+    [
+      "HSR Layout, Bengaluru",
+      "HSR Layout Sector 7, Bengaluru",
+      "Sector 7, HSR Layout, Bengaluru",
+    ],
+    ["Banashankari 1st Stage, Bengaluru", "Banashankari 3rd Stage, Bengaluru"],
+    ["Banashankari Stage 2, Bengaluru", "Banashankari Stage 22, Bengaluru"],
+    [
+      "Jayanagar 4th Block, Bengaluru",
+      "Jayanagar 4th T Block, Bengaluru",
+      "Jayanagar 9th Block, Bengaluru",
+    ],
+    ["Koramangala 1st Block, Bengaluru", "Koramangala 1A Block, Bengaluru"],
+    ["Koramangala, Bengaluru", "5th Block, Koramangala, Bengaluru"],
+    ["Phase 1, Mohali", "Phase 10, Mohali"],
+    ["Phase 3B1, Mohali", "Phase 3B2, Mohali"],
+    ["Gomti Nagar, Lucknow", "Gomti Nagar 5, Lucknow"],
+    ["Dadar, Mumbai", "Dadar, Navi Mumbai"],
+    ["Gurgaon Village, Gurugram", "Gurugram Sector 5"],
+    ["Sector 5, Gurgaon", "Sector 5, Faridabad"],
+    ["Egmore, Madras", "Egmore, Madurai"],
+    [
+      "Bangalore Road, Mysuru",
+      "Bangalore Road, Bengaluru",
+      "Mysuru Road, Bengaluru",
+      "Bengaluru Road, Mysuru",
+    ],
+    ["Yelahanka, Bangalore", "Yelahanka, Bangalore Rural"],
+    ["Connaught Place, Delhi", "Connaught Place, Dehradun"],
+    ["Karol Bagh, New Delhi", "Karol Bagh, Old Delhi"],
+    ["Kalyan, Thane", "Kalyan, Mumbai"],
+    ["Civil Lines, Allahabad", "Civil Lines, Aligarh"],
+    ["New Delhi Railway Station, Delhi", "Delhi Railway Station, Delhi"],
+    [
+      "Delhi Railway Station, New Delhi",
+      "New Delhi Railway Station, New Delhi",
+    ],
+    ["Dwarka, Delhi", "Sector 5, Dwarka, Delhi"],
+    [
+      "Gandhi Nagar, Delhi",
+      "Gandhi Nagar Road, Delhi",
+      "12 Gandhi Nagar Main Road, Shahdara, Delhi",
+      "Gandhi Nagar, Delhi Road, Meerut",
+    ],
+    ["Rajpur, Dehradun", "Rajpur Road, Dehradun"],
+    ["Lucknow, Uttar Pradesh", "Lucknow Road, Hardoi, Uttar Pradesh"],
+    ["Mall Road, Shimla", "Mall Road, Manali"],
+    ["Sohna, Gurugram", "Sohna Road, Gurugram"],
+    ["Gurugram, Gurugram", "Gurugram"],
+    [
+      "Gurugram, Gurgaon",
+      "Gurugram",
+      "Gurgaon, Haryana",
+      "Gurugram, Gurgaon 400001",
+    ],
+    [
+      "New Delhi, Delhi",
+      "Delhi",
+      "New Delhi",
+      "<div>Home</div><div>New Delhi</div>",
+    ],
+    ["Bengaluru, Bangalore", "Bangalore, Karnataka"],
+    ["Delhi, New Delhi", "New Delhi, India"],
+    ["Salem, Erode", "Erode, Salem"],
+    ["Delhi", "Delhi"],
+    ["Mumbai", "Dadar, Mumbai"],
+    ["Noida", "Sector 5, Noida"],
+    ["Delhi, India", "Delhi, India"],
+    ["Pune, Maharashtra", "Pune, Maharashtra"],
+    ["Kota, Rajasthan", "Kota, Chhattisgarh"],
+    ["Kota, Bilaspur", "Kota, Rajasthan"],
+    ["Aurangabad, Bihar", "Aurangabad, Maharashtra"],
+    [
+      "Sector 1, Bilaspur, Chhattisgarh",
+      "Sector 1, Bilaspur, Himachal Pradesh",
+    ],
+    ["Civil Lines, Aurangabad, Bihar", "Civil Lines, Aurangabad, Maharashtra"],
+    ["Ward 5, Hamirpur, Himachal Pradesh", "Ward 5, Hamirpur, Uttar Pradesh"],
+    [
+      "Station Road, Pratapgarh, Rajasthan",
+      "Station Road, Pratapgarh, Uttar Pradesh",
+    ],
+    [
+      "Main Bazar, Balrampur, Uttar Pradesh",
+      "Main Bazar, Balrampur, Chhattisgarh",
+    ],
+    ["Gandhi Chowk, Bijapur, Karnataka", "Gandhi Chowk, Bijapur, Chhattisgarh"],
+    [
+      "Sector 5, Gurugram, Haryana",
+      "Sector 5, Haryana",
+      "Sector 5, Punjab, India",
+      "Sector 5, Faridabad, Haryana",
+      "Sector 5, Gurugram",
+    ],
+    [
+      "Sector 5",
+      "Sector 5",
+      "Sector 5, Haryana, India",
+      "Sector 50, 400001",
+      "Sector 5, Noida, 400001",
+      "Sector 5 ⌄ Noida",
+    ],
+    [
+      "Sector 5, Haryana",
+      "Sector 5, Haryana, India",
+      "Sector 5, Haryana",
+      "Sector 5, Faridabad, Haryana",
+    ],
+    ["Sector 5, NCR", "Sector 5, NCR"],
+    ["Sector 5, Delhi NCR", "Sector 5, Delhi NCR"],
+    ["Sector 5, India", "Sector 5, India", "Sector 5, Noida, India"],
+    ["Gurugram, Haryana", "Gurugram, Haryana"],
+    [", Gurugram", "Gurugram"],
+    ["Sector 5,", "Sector 5"],
+    [
+      "Block A, Sector 5",
+      "Block A, Sector 5",
+      "<div>Block A</div><div>Sector 5</div>",
+    ],
+    [
+      "Sector 5, Block A",
+      "Sector 5, Block A",
+      "<div>8 mins</div><div>Sector 5, Block A</div>",
+    ],
+    ["Sector 5, HR", "Sector 5, HR", "Sector 5, Faridabad, HR"],
+    ["Sector 5, UP", "Sector 5, UP"],
+    ["Sector 5, U.P.", "Sector 5, U.P."],
+    ["Tower 3, Sector 5", "Tower 3, Sector 5"],
+    ["Phase 1, Sector 5", "Phase 1, Sector 5, Haryana"],
+    ["Gandhi Nagar, Main Road", "Gandhi Nagar, Main Road"],
+    ["MG Road, Near Metro", "MG Road, Near Metro"],
+    ["Sector 5, Haryana India", "Sector 5, Haryana India"],
+    ["Sector 5, Home", "Sector 5, Home"],
+    ["Sector 5, Bhārat", "Sector 5, Bhārat"],
+    ["Sector 5, हरियाणा", "Sector 5, हरियाणा"],
+    ["Civil Lines, North", "Civil Lines, North"],
+    ["लाजपत नगर, नई दिल्ली", "लाजपत नगर, मुंबई"],
+    ["सेक्टर 5, नोएडा", "सेक्टर 5, गुरुग्राम", "सेक्टर 50, नोएडा", "न्यू सेक्टर 5, नोएडा"],
+    ["அண்ணா நகர், சென்னை", "அண்ணா நகர், மதுரை"],
+    ["Málaga Nagar, Pune", "Malaga Nagar, Nagpur"],
+    ["Kalā Nagar, Pune", "Kala Nagar, Pune"],
+    ["काला नगर, पुणे", "कला नगर, पुणे"],
+    ["New Ashok Nagar, Delhi", "Ashok Nagar, Delhi"],
+    ["Sector 50, Gurugram", "Sector 5, Gurugram"],
+    ["Gurugram", "Gurugram", "Far Road ⌄ Gurugram"],
+    ["Sector 5, Gurugram, India", "Sector 5, Noida, India"],
+    [
+      "Sector 5, Delhi",
+      "Sector 5, Rohini, New Delhi",
+      "<div>Sector 5</div><div>Dwarka, New Delhi</div>",
+      "<div>Home</div><div>Flat 2, Sector 5, R K Puram, New Delhi</div>",
+    ],
+    [
+      "Sample Area, Sample City",
+      "Sample Area, Far Town, Sample City",
+      "Sample Area, Far Town 400001",
+    ],
+    ["Gurgaon Road, Delhi", "Gurugram Road, Delhi 400001"],
+    ["Civil Lines, Pune, Mumbai", "Civil Lines, Pune, Mumbai"],
+    [
+      "Civil Lines, Pune",
+      "Civil Lines, Maharashtra, Pune",
+      "Civil Lines, Pune, Goa, Maharashtra",
+      "Civil Lines, Pune, Delhi NCR",
+    ],
+  ];
+  for (const [locality, ...headers] of mismatches)
+    for (const header of headers)
+      for (const situation of situations)
+        assert.ok(
+          !results(locality, header, situation).includes("synced"),
+          `${locality} | ${header} | ${JSON.stringify(situation)}`,
+        );
+  for (const [locality, header, pin] of [
+    ["Sector 5, Puducherry", "Sector 5, Puducherry"],
+    ["Sector 5, Gurugram", "Sector 5, Gurugram"],
+    ["Sector 5, Gurgaon", "Sector 5, Gurugram"],
+    ["MG Road, Bangalore", "MG Road, Bengaluru, Karnataka, India", "560001"],
+    ["Karol Bagh, New Delhi", "Karol Bagh, Delhi"],
+    ["Sector 5, Gurugram, Haryana", "Sector 5, Gurgaon", "122001"],
+    [
+      "Station Road, Pratapgarh",
+      "Station Road, Pratapgarh, Uttar Pradesh",
+      "230001",
+    ],
+    ["Sector 1, Bilaspur", "Sector 1, Bilaspur, Chhattisgarh", "495001"],
+    ["Dadar, Mumbai", "<div>8 MINS</div><div>Dadar, Mumbai, Maharashtra</div>"],
+    ["SECTOR-5, gurugram", "Sector 5 ⌄ Gurugram..."],
+    ["Block A, Sector 5", "Block A, Sector 5, 400001"],
+    ["सेक्टर 5, नोएडा", "सेक्टर 5, नोएडा, 201301", "201301"],
+    ["Sector 5, Gurugram", "<div>Sector 5</div><div>Gurgaon</div>"],
+    ["Sector 5, Gurugram", "Sector 5, Gurugram, Haryana, India", "122001"],
+    ["Sector 5, Gurugram", "Sector 5 ⌄ Gurugram, Haryana 122001", "122001"],
+    ["Sector 5, Gurugram, Haryana", "Sector 5, Gurugram, Haryana", "122001"],
+    [
+      "Patel Nagar, New Delhi",
+      "<div>8 MINS</div><div>Home</div><div>Patel Nagar, New Delhi</div>",
+    ],
+    ["Sector 5", "Sector 5, Haryana 122001", "122001"],
+    ["Ashok Nagar, Delhi", "Ashok Nagar, Delhi"],
+  ] as const)
+    for (const situation of situations.filter((s) => s.hasPoint !== false))
+      assert.ok(
+        results(locality, header, situation, pin).includes("synced"),
+        `${locality} | ${header} | ${JSON.stringify(situation)}`,
+      );
+});
+
+test("Instamart needs the PIN when the second part could be an address label", () => {
+  for (const part of [
+    "ABC",
+    "U.T.",
+    "N.C.T.",
+    "D.N.H.",
+    "D.N.H.D.D.",
+    "J & K",
+    "Haryana India",
+    "Bhārat",
+    "हरियाणा",
+    "Ward 4",
+    "Block A",
+    "Sector A",
+    "Phase I",
+    "Stage II",
+    "Pocket A",
+    "Tower A",
+    "Main Road",
+    "Park Street",
+    "Near Metro",
+    "Home",
+    "North",
+    "South",
+    "East",
+    "West",
+  ]) {
+    const locality = `Civil Lines, ${part}`;
+    const options = { locality, sheet: false, check: true };
+    assert.ok(
+      !instamart({ ...options, before: locality }).includes("synced"),
+      part,
+    );
+    assert.ok(
+      instamart({ ...options, before: "Civil Lines, 400001" }).includes(
+        "synced",
+      ),
+      part,
+    );
+  }
+});
+
+test("Instamart leaves state spellings and address labels unconfirmed", () => {
+  for (const [locality, pin] of [
+    ["Civil Lines, Uttaranchal", "248001"],
+    ["Gandhi Nagar, Tamilnadu", "600020"],
+    ["Civil Lines, Chattisgarh", "492001"],
+    ["Civil Lines, Chhatisgarh", "492001"],
+    ["Main Bazar, Andaman and Nicobar", "744101"],
+    ["Main Bazar, Jammu and Kashmir State", "180001"],
+    ["Civil Lines, NCT of Delhi", "110054"],
+    ["Main Road, Telengana", "500001"],
+    ["Main Road, Maharastra", "411001"],
+    ["Civil Lines, Uttrakhand", "248001"],
+    ["Gandhi Nagar, Main Rd", "600020"],
+    ["Gandhi Nagar, Opposite Metro", "600020"],
+    ["Gandhi Nagar, Behind Temple", "600020"],
+    ["Gandhi Nagar, First Floor", "600020"],
+    ["Gandhi Nagar, Station Lane", "600020"],
+    ["Gandhi Nagar, Main Market", "600020"],
+    ["Gandhi Nagar, Bharath", "600020"],
+  ] as const)
+    assert.deepEqual(
+      instamart({ locality, pin, before: locality, sheet: false, check: true }),
+      ["point off", "unknown"],
+      locality,
+    );
+});
+
+test("Instamart accepts the chosen city repeated as its territory", () => {
+  for (const [locality, before, pin] of [
+    ["Karol Bagh, New Delhi", "Karol Bagh, New Delhi, Delhi 110005", "110005"],
+    [
+      "Sector 17, Chandigarh",
+      "Sector 17, Chandigarh, Chandigarh 160017",
+      "160017",
+    ],
+    [
+      "White Town, Puducherry",
+      "White Town, Puducherry, Puducherry 605001",
+      "605001",
+    ],
+  ] as const)
+    assert.deepEqual(
+      instamart({ locality, pin, before, sheet: false, check: true }),
+      ["point off", "synced"],
+      before,
+    );
+});
+
+test("Instamart leaves an all-zero PIN unconfirmed", () => {
+  const pin = "0".repeat(6);
+  assert.deepEqual(
+    instamart({
+      locality: "Sample Area",
+      before: `Sample Area, ${pin}`,
+      pin,
+      sheet: false,
+      check: true,
+    }),
+    ["point off", "unknown"],
+  );
+});
+
+test("Instamart rejects a state that conflicts with the PIN or typed state", () => {
+  for (const [locality, before, pin] of [
+    [
+      "Station Road, Pratapgarh",
+      "Station Road, Pratapgarh, Rajasthan",
+      "230001",
+    ],
+    ["Sector 1, Bilaspur", "Sector 1, Bilaspur, Himachal Pradesh", "495001"],
+    [
+      "Sector 1, Bilaspur, Chhattisgarh",
+      "Sector 1, Bilaspur, Himachal Pradesh 495001",
+      "495001",
+    ],
+    ["Civil Lines, Pune, Maharashtra", "Civil Lines, Pune, Goa", "400001"],
+    [
+      "Civil Lines, Pune, Maharashtra",
+      "Civil Lines, Pune, Maharashtra",
+      "560001",
+    ],
+    ["Civil Lines, Pune, Maharashtra", "Civil Lines, Pune 560001", "560001"],
+    ["Civil Lines, Pune", "Civil Lines, Pune, Maharashtra", "999999"],
+    ["Civil Lines, Pune", "Civil Lines, Pune, Maharashtra", ""],
+    ["Civil Lines, Pune", "Civil Lines, Pune, Maharashtra", "40"],
+    ["Civil Lines, Pune", "Civil Lines, Pune, Delhi", "110001"],
+  ] as const)
+    assert.deepEqual(
+      instamart({ locality, before, pin, sheet: false, check: true }),
+      ["point off", "unknown"],
+      before,
+    );
+});
+
+test("each Instamart state accepts its PIN prefixes and rejects another state's PIN", () => {
+  const pins: Record<string, string> = {
+    Delhi: "110001",
+    Haryana: "122001 134001",
+    Punjab: "141001 151001 160055",
+    Chandigarh: "160017",
+    "Himachal Pradesh": "171001",
+    "Jammu and Kashmir": "180001 190001",
+    Ladakh: "194101",
+    "Uttar Pradesh":
+      "201301 211001 226001 230001 243001 250001 261001 271001 282001",
+    Uttarakhand: "248001 263001",
+    Rajasthan: "302001 313001 324001 334001 342001",
+    Gujarat: "360001 370001 380001 390001",
+    "Dadra and Nagar Haveli and Daman and Diu": "362520 396210",
+    "Dadra & Nagar Haveli": "396230",
+    "Daman and Diu": "362520 396210",
+    Maharashtra: "400001 411001 421001 431001 440001",
+    Goa: "403001",
+    "Madhya Pradesh": "452001 462001 474001 482001",
+    Chhattisgarh: "492001",
+    Telangana: "500001",
+    "Andhra Pradesh": "515001 520001 530001",
+    Karnataka: "560001 570001 580001 590001",
+    "Tamil Nadu": "600001 614001 620001 632001 641001",
+    Puducherry: "533464 605001 673310",
+    Kerala: "670001 682001 695001",
+    Lakshadweep: "682555",
+    "West Bengal": "700001 711101 721101 734001 741101",
+    Sikkim: "737101",
+    "Andaman and Nicobar Islands": "744101",
+    Odisha: "751001 760001 770001",
+    Orissa: "751001",
+    Assam: "781001",
+    Meghalaya: "781131 793001",
+    "Arunachal Pradesh": "791111",
+    Manipur: "795001",
+    Mizoram: "796001",
+    Nagaland: "797001",
+    Tripura: "799001",
+    Bihar: "800001 812001 823001 842001 854301",
+    Jharkhand: "814101 826001 834001",
+  };
+  for (const [state, examples] of Object.entries(pins)) {
+    const before = `Sample Area, Sample City, ${state}`;
+    // These names can also be cities. They must already be in the chosen place.
+    const locality = ["Delhi", "Chandigarh", "Puducherry"].includes(state)
+      ? before
+      : "Sample Area, Sample City";
+    const confirms = (pin: string) =>
+      instamart({ locality, before, pin, sheet: false, check: true }).includes(
+        "synced",
+      );
+    for (const pin of examples.split(" "))
+      assert.ok(confirms(pin), `${state} ${pin}`);
+    assert.ok(!confirms(state === "Delhi" ? "560001" : "110001"), state);
+  }
+});
+
+test("a header that names the chosen area without proving it ends as unconfirmed", () => {
+  for (const [locality, header] of [
+    ["Sector 5", "Sector 5 ⌄ Noida"],
+    ["Sector 5, Gurugram", "<div>Sector 5</div>"],
+    ["Sector 5, Delhi", "Sector 5, Rohini, New Delhi"],
+    ["Sector 5, Gurugram", "Sector 5 ⌄ Tower Road, Gurgaon, Haryana"],
+    ["Ashok Nagar, Delhi", "<div>Ashok Nagar</div><div>Far Road, Delhi</div>"],
+    ["Patel Nagar, New Delhi", "Patel Nagar ⌄ Main Road, Delhi"],
+  ] as const) {
+    const options = { locality, sheet: false, before: header };
+    // Share left the header as it was.
+    assert.deepEqual(
+      instamart(options),
+      ["open", "share", "point off", "unknown"],
+      header,
+    );
+    // Done never presses.
+    assert.deepEqual(
+      instamart({ ...options, check: true }),
+      ["point off", "unknown"],
+      header,
+    );
+  }
+});
+
+test("the chosen PIN beside another place is used but never confirmed", () => {
+  for (const check of [false, true])
+    assert.equal(
+      instamart({
+        check,
+        sheet: false,
+        before: `Far Road, Sample City ${area.pin}`,
+      }).at(-1),
+      "unknown",
+    );
+});
+
+test("Done is not stuck while a picker covers a header naming the chosen area", () => {
+  const open = { check: true, before: "Sample Area" };
+  assert.deepEqual(instamart({ ...open, hasPoint: false }), ["unknown"]);
+  // With Share there to tap, that stays the thing to do.
+  assert.deepEqual(instamart(open), ["tap-share"]);
+});
+
+test("status texts after Share are not a new area, and the city's own line is not the old one", () => {
+  const old = "<div>Other Area</div><div>Sample City</div>";
+  for (const after of [
+    "Select location",
+    "Getting your location...",
+    "Finding stores near you",
+    "Unable to detect your location",
+    "We don't deliver here",
+    "Location not found",
+    "Location not available",
+    "We are not there yet",
+    "Sorry",
+    "Oops",
+  ])
+    assert.deepEqual(
+      instamart({ before: old, after }),
+      ["share", "manual"],
+      after,
+    );
+  assert.deepEqual(
+    instamart({
+      before: old,
+      after: "<div>Tower Road</div><div>Sample City</div>",
+    }),
+    ["share", "point off", "unknown"],
+  );
+});
+
+test("a header that renders late is never taken for a new area", () => {
+  const old = "Other Area ⌄ Sample City";
+  const chosen = `${area.locality} ⌄ Sample City`;
+  // In time for the press: the old area is read, and it has not changed.
+  assert.deepEqual(instamart({ before: old, late: 3 }), ["share", "manual"]);
+  assert.deepEqual(instamart({ before: chosen, late: 3 }), [
+    "share",
+    "point off",
+    "synced",
+  ]);
+  // Too late for the press: only the chosen area's name is accepted.
+  assert.deepEqual(instamart({ before: "", after: old }), ["share", "manual"]);
+  assert.deepEqual(instamart({ before: "", after: chosen }), [
+    "share",
+    "point off",
+    "synced",
+  ]);
+  // Done after an unread press, and after a person's own tap on an unread header.
+  assert.deepEqual(
+    instamart({ check: true, sheet: false, before: old, reloaded: "0" }),
+    ["manual"],
+  );
+  assert.deepEqual(
+    instamart({ check: true, sheet: false, before: chosen, reloaded: "0" }),
+    ["point off", "synced"],
+  );
+  assert.deepEqual(instamart({ check: true, before: "", tap: old }), [
+    "tap-share",
+    "share",
+    "manual",
+  ]);
+});
+
+test("an unrecognised header never ends confirmed with a wrong area", () => {
+  const old = "<div>Other Area</div><div>Sample City</div>";
+  const errors = [
+    "<div>Loading...</div>",
+    "<div>Fetching your location...</div>",
+    "<div>Something went wrong</div><div>Retry</div>",
+    "<div>Location Unserviceable</div>",
+    "<div>We are not here yet</div><div>Coming soon</div>",
+  ];
+  // Unread or unsettled at the press: the old area that renders later is not a new one.
+  for (const before of ["", ...errors])
+    assert.deepEqual(
+      instamart({ before, after: old }),
+      ["share", "manual"],
+      before,
+    );
+  // Settled at the press: errors, and the old area with anything added, have not moved.
+  for (const after of [
+    ...errors,
+    `<div>8 MINS</div>${old}`,
+    `<div>Free delivery</div>${old}`,
+  ]) {
+    assert.deepEqual(
+      instamart({ before: old, after, done: true }),
+      ["share", "manual", "manual"],
+      after,
+    );
+  }
+  // Stacked under the icon, nothing is read at all.
+  assert.deepEqual(instamart({ stacked: true, before: old, after: old }), [
+    "share",
+    "manual",
+  ]);
+  assert.deepEqual(
+    instamart({ stacked: true, check: true, sheet: false, before: old }),
+    ["manual"],
+  );
+});
+
+test("a button beside Instamart's account icon is never taken for the address", () => {
+  const role = '<div role="button" id="extra">Cart Sample City</div>';
+  assert.deepEqual(instamart({ sheet: false, before: "", extra: role }), [
+    "manual",
+  ]);
+  const cart = '<button type="button" id="extra">Cart Sample City</button>';
+  assert.deepEqual(instamart({ sheet: false, before: "", extra: cart }), [
+    "manual",
+  ]);
+  assert.deepEqual(
+    instamart({
+      sheet: false,
+      before: `${area.locality} ⌄ Sample City`,
+      extra: cart,
+    }),
+    ["point off", "synced"],
+  );
+});
+
+// The markup is constructed from what was seen live on Blinkit's home page, not saved from it.
+test("Blinkit's header without an area or PIN reads as not confirmed, so its price cannot be lowest", () => {
+  assert.deepEqual(run("blinkit", "select-location"), [
+    "thriftto-location:test:unknown",
+  ]);
+  const now = new Date();
+  const quote = (provider: Provider, priceInr: string) => ({
+    id: provider,
+    provider,
+    productId: "1",
+    productUrl: "https://example.org",
+    storeId: "web",
+    sku: "milk",
+    label: "Milk",
+    variant: "Toned",
+    pack: "500 ml",
+    priceInr,
+    available: true,
+    observedAt: now.toISOString(),
+    needsSkuMapping: true as const,
+  });
+  const items = [quote("blinkit", "20"), quote("zepto", "30")];
+  const pack = { pack: "500 ml", items };
+  assert.equal(lowest(pack, now, ["blinkit"])?.item.provider, "zepto");
 });

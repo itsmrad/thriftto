@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Icon, Store } from "./icons";
+import { Suspense } from "react";
 import {
   comparablePacks,
   type Group,
@@ -10,11 +10,14 @@ import {
   snapshotExpiry,
   statuses,
   stores,
-} from "./prices";
-import { AddChoice, type Choice, Shortcut } from "./shopping";
-import { Snapshot } from "./snapshot";
-import type { Provider } from "./stores";
-import { money, unitPrice } from "./units";
+  unavailable,
+} from "../../prices";
+import type { Provider } from "../../stores";
+import { money, unitPrice } from "../../units";
+import { Icon, Store } from "../icons";
+import { AddChoice, type Choice, Shortcut } from "../shopping";
+import { Retry, Snapshot } from "../snapshot";
+import { Checking } from "./loading";
 
 const categories = [
   { name: "Milk", query: "milk", image: "milk" },
@@ -49,8 +52,9 @@ function Home() {
       <section className="intro">
         <h1>Compare grocery prices across seven delivery apps</h1>
         <p>
-          Search once and see the same pack on Blinkit, Zepto, Instamart,
-          BigBasket, Amazon Now, Flipkart Minutes and JioMart for your PIN.
+          Where the price file on this server has them, see the same pack on
+          Blinkit, Zepto, Instamart, BigBasket, Amazon Now, Flipkart Minutes and
+          JioMart for your PIN.
         </p>
         <div className="marks" aria-hidden="true">
           {providers.map((id) => (
@@ -82,31 +86,13 @@ function Home() {
         </div>
       </section>
       <section className="band how">
-        <h2>Where live prices come from</h2>
-        <ol className="steps">
-          <li>
-            <strong>Connect your stores in the app</strong>
-            <p>
-              The thriftto app opens each store with your own sign-in and
-              delivery address. Your sign-ins stay on your phone.
-            </p>
-          </li>
-          <li>
-            <strong>Search for your PIN</strong>
-            <p>
-              The app reads each store’s price for the same pack and shows the
-              lowest one first.
-            </p>
-          </li>
-          <li>
-            <strong>See recorded prices here</strong>
-            <p>
-              This website shows prices already recorded for your PIN. It can’t
-              open store pages itself. Your PIN and search appear in the URL and
-              may be saved in browser history.
-            </p>
-          </li>
-        </ol>
+        <h2>Where these prices come from</h2>
+        <p>
+          This page shows only prices from a price file on this server. It can’t
+          open stores. The thriftto app isn’t in the App Store or Google Play
+          yet, and searching in it adds no prices here. Your PIN and search
+          appear in the URL and may be saved in browser history.
+        </p>
       </section>
       <section className="band">
         <Link className="row-link" href="/list">
@@ -370,9 +356,10 @@ async function Results({
       <section className="empty">
         <Icon name="search" size={28} />
         <h1>{result}</h1>
+        {result === unavailable && <Retry />}
       </section>
     );
-  const search = `/?${new URLSearchParams({ pin, q: query })}`;
+  const search = `/search?${new URLSearchParams({ pin, q: query })}`;
   const now = Date.now();
   const expires = snapshotExpiry(result.groups);
   const empty = result.coverage.every((row) => row.status === "no_data");
@@ -407,15 +394,9 @@ async function Results({
             {empty ? "No prices yet for this PIN" : `No matches for “${query}”`}
           </h1>
           <p>
-            {empty ? (
-              <>
-                Prices appear here after someone searches this PIN in the
-                thriftto app. <a href="#app">Get the app</a> to connect your
-                stores.
-              </>
-            ) : (
-              "Try a different name or leave out the pack size."
-            )}
+            {empty
+              ? "This page shows only prices from a price file on this server, and it has none for this PIN. It can’t open stores, and the thriftto app isn’t in the App Store or Google Play yet."
+              : "Try a different name or leave out the pack size."}
           </p>
         </section>
       ) : (
@@ -468,29 +449,21 @@ async function Results({
   );
 }
 
-export default async function Page({ searchParams }: PageProps<"/">) {
+export default async function Page({ searchParams }: PageProps<"/search">) {
   const params = await searchParams;
   const pin = typeof params.pin === "string" ? params.pin : "";
   const query = typeof params.q === "string" ? params.q.trim() : "";
   const sku = typeof params.sku === "string" ? params.sku : "";
   return (
     <main id="content" className="wrap">
+      {/* A new key for every request: the last search's prices never stay up. */}
       {params.pin === undefined && params.q === undefined ? (
         <Home />
       ) : (
-        <Results pin={pin} query={query} sku={sku} />
+        <Suspense key={Date.now()} fallback={<Checking />}>
+          <Results pin={pin} query={query} sku={sku} />
+        </Suspense>
       )}
-      <section className="band app" id="app">
-        <Icon name="phone" size={24} />
-        <div>
-          <h2>Get live prices in the app</h2>
-          <p>
-            Open thriftto on your phone, set your PIN and connect your stores.
-            When you search, the app checks each store with your own sign-in.
-            Your sign-ins stay on your phone.
-          </p>
-        </div>
-      </section>
     </main>
   );
 }

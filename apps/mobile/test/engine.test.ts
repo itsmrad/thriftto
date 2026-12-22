@@ -13,9 +13,9 @@ import { pageScripts } from "../capture.bundle.ts";
 import { createLimiter } from "../engine/limiter.ts";
 import { embeddedCounts } from "../engine/page.ts";
 import {
-  ASK_AGAIN_MS,
   COMMAND_MS,
   createEngine,
+  DOUBT_MS,
   OFFLINE_MS,
   type OpenPage,
   type PageJob,
@@ -38,7 +38,9 @@ const adapterOf = (id: SourceId): Adapter => ({
   site: SITE[id] ?? (id as Adapter["site"]),
   hosts: [`${id}.example`],
   frames: ["frames.example"],
+  pay: ["bank.example"],
 });
+const urlOf = (source: string) => `https://${source}.example/s?q=milk`;
 
 const HEADER = '<header data-pin="110001">Shop</header>';
 const OK = `${HEADER}<div class="card" data-paise="3000">Milk</div><button id="book">Book</button>`;
@@ -112,31 +114,36 @@ async function phone(
     // Android tells every view, one after the other.
     for (const one of dead) engine.crashed(one);
   }
-  function load(key: string, html: string) {
+  function load(key: string, html: string, url?: string) {
     const page = engine.pages().find((one) => one.key === key);
-    const view = views.get(key);
-    if (!page || !view) return;
+    if (!page) return;
     // iOS says "started" while the old page is still there, Android once the new one is.
-    if (!options.android) engine.started(key);
+    if (!options.android) {
+      engine.allow(key, url ?? page.url, true);
+      engine.started(key, url ?? page.url);
+    }
+    bare(key, html, url ?? page.url);
+  }
+  function bare(key: string, html: string, url: string) {
+    const view = views.get(key);
+    if (!view) return;
     view.doc?.end();
-    const origin = new URL(page.url).origin;
+    const { origin } = new URL(url);
     view.doc = loadDocument(
       `<html><body>${html}</body></html>`,
-      page.url,
+      url,
       "",
       time,
       (data) => {
         messages.push({ key, data });
         // Android gives the origin only, iOS the full address.
-        later(() =>
-          engine.message(key, options.android ? origin : page.url, data),
-        );
+        later(() => engine.message(key, options.android ? origin : url, data));
       },
     );
     view.doc.document
       .querySelector("#book")
       ?.addEventListener("click", () => booked++);
-    if (options.android) later(() => engine.started(key));
+    if (options.android) later(() => engine.started(key, url));
     finished(key);
   }
   /** The page has loaded, so the script goes in. Android also says this for a jump inside a page. */
@@ -199,7 +206,7 @@ async function phone(
     engine.open<number[]>(
       {
         source,
-        url: `https://${source}.example/s?q=milk`,
+        url: urlOf(source),
         keep: "once",
         timeoutMs: 15_000,
         answer,
@@ -229,6 +236,7 @@ async function phone(
     sites,
     crash,
     load,
+    bare,
     finished,
     viewOf,
     runIn: (key: string) => {
@@ -522,6 +530,39 @@ test("a press nobody answers is unknown, and a late answer changes nothing", asy
   assert.deepEqual(closing.gone, []);
 });
 
+test("nothing is pressed while the app isn't in front, and a press on its way is unknown", async () => {
+  for (const android of [false, true]) {
+    const p = await phone({ android });
+    const page = p.open("uber", { keep: "held" });
+    p.time.advance(3_000);
+    const moving = page.run({ id: "a", name: "book" });
+    await tick();
+    p.engine.setActive(false);
+    // It was already on its way, so it may arrive. Its late "accepted" changes nothing.
+    p.time.advance(50);
+    assert.equal(await moving, "unknown");
+    const booked = p.booked();
+    const sent = p.sent();
+    assert.equal(await p.press(page, "b"), "refused");
+    assert.equal(p.sent(), sent);
+    p.engine.setActive(true);
+    p.time.advance(COMMAND_MS);
+    assert.equal(await p.press(page, "a"), "unknown");
+    assert.equal(p.sent(), sent);
+    assert.equal(p.booked(), booked);
+    assert.equal(await p.press(page, "c"), "accepted");
+    assert.equal(p.booked(), booked + 1);
+
+    // It goes away between the tap and the press.
+    const late = page.run({ id: "d", name: "book" });
+    p.engine.setActive(false);
+    await tick();
+    p.time.advance(50);
+    assert.equal(await late, "refused");
+    assert.equal(p.sent(), sent + 1);
+  }
+});
+
 test("Android: a page that changes its own address keeps its job and its code", async () => {
   const p = await phone({ android: true });
   const page = p.open("uber", { keep: "held" });
@@ -529,7 +570,7 @@ test("Android: a page that changes its own address keeps its job and its code", 
   const key = p.viewOf("uber") as string;
   // The library says "started" for each of these, and "finished" for a jump inside the page.
   for (let step = 0; step < 4; step++) {
-    p.engine.started(key);
+    p.engine.started(key, urlOf("uber"));
     p.finished(key);
     p.time.advance(300);
   }
@@ -537,12 +578,12 @@ test("Android: a page that changes its own address keeps its job and its code", 
   assert.equal(p.reads.uber?.state, "ok");
   assert.equal(p.at.uber, 1_705);
   assert.equal(p.loads.length, 1);
-  p.engine.started(key);
+  p.engine.started(key, urlOf("uber"));
   p.finished(key);
   p.time.advance(50);
   assert.equal(await p.press(page, "a"), "accepted");
   assert.equal(p.booked(), 1);
-  p.engine.started(key);
+  p.engine.started(key, urlOf("uber"));
   p.time.advance(50);
   assert.equal(await p.press(page, "a"), "accepted");
   assert.equal(p.booked(), 1);
@@ -561,7 +602,7 @@ test("Android: an answer given while the address changes is not lost", async () 
   p.engine.attach(key, (code) => {
     late = () => run(code);
   });
-  p.engine.started(key);
+  p.engine.started(key, urlOf("blinkit"));
   p.time.advance(3_000);
   assert.equal(state(p.reads.blinkit), undefined);
   late?.();
@@ -612,7 +653,7 @@ test("a press that moves the page on still counts as accepted", async () => {
   // "Started" for the new address comes before the page's own answer, and the page hasn't said yet who it is.
   p.engine.attach(key, (code) => {
     if (!code.includes("book")) return;
-    p.engine.started(key);
+    p.engine.started(key, urlOf("uber"));
     run(code);
   });
   const result = page.run({ id: "a", name: "book" });
@@ -670,8 +711,8 @@ test("Android: two quick address changes don't leave a page unknown for good", a
   const page = p.open("uber", { keep: "held" });
   p.time.advance(600);
   const key = p.viewOf("uber") as string;
-  p.engine.started(key);
-  p.engine.started(key);
+  p.engine.started(key, urlOf("uber"));
+  p.engine.started(key, urlOf("uber"));
   p.time.advance(20_000);
   assert.equal(p.reads.uber?.state, "ok");
   assert.equal(p.at.uber, 1_705);
@@ -690,6 +731,72 @@ test("a press meant for one document does nothing in the next", async () => {
   p.time.advance(COMMAND_MS);
   assert.equal(await result, "unknown");
   assert.equal(p.booked(), 0);
+});
+
+test("a press goes only to the document whose answer the user saw", async () => {
+  const DEARER = `${HEADER}<div class="card" data-paise="6000">Milk</div><button id="book">Book</button>`;
+  // Before and after the new document has said who it is.
+  for (const android of [false, true])
+    for (const wait of [0, 7, 30, 3_000]) {
+      const label = `${android ? "Android" : "iOS"} ${wait}`;
+      const p = await phone({ android });
+      const page = p.open("uber", { keep: "held" });
+      p.time.advance(3_000);
+      const key = p.viewOf("uber") as string;
+      p.load(key, DEARER);
+      p.time.advance(wait);
+      const result = page.run({ id: "a", name: "book" });
+      await tick();
+      p.time.advance(COMMAND_MS);
+      assert.ok(["refused", "unknown"].includes(await result), label);
+      if (wait >= 30) assert.equal(await result, "refused", label);
+      assert.equal(p.booked(), 0, label);
+      // The caller reads again, and that answer may be pressed.
+      page.close();
+      p.sites.uber = DEARER;
+      const again: Read<number[]>[] = [];
+      const fresh = p.engine.open<number[]>(
+        {
+          source: "uber",
+          url: urlOf("uber"),
+          keep: "held",
+          timeoutMs: 15_000,
+          answer,
+        },
+        (read) => again.push(read),
+      );
+      p.time.advance(3_000);
+      assert.deepEqual(again[0]?.state === "ok" && again[0].data, [6000]);
+      assert.equal(await p.press(fresh, "b"), "accepted", label);
+      assert.equal(p.booked(), 1, label);
+    }
+});
+
+test("an id that was refused once never presses, but one behind rides may", async () => {
+  const p = await phone({ android: true });
+  const page = p.open("uber", { keep: "held" });
+  p.time.advance(3_000);
+  // The page changes its own address, and hasn't said yet that it is still there.
+  p.engine.started(p.viewOf("uber") as string, urlOf("uber"));
+  assert.equal(await p.press(page, "a"), "refused");
+  assert.equal(await p.press(page, "b"), "accepted");
+  assert.equal(await p.press(page, "a"), "refused");
+  assert.equal(p.booked(), 1);
+
+  // Refused because another page of the company is locked.
+  const q = await phone();
+  const first = q.open("uber", { keep: "held" });
+  q.time.advance(3_000);
+  first.show();
+  const log: string[] = [];
+  const second = listen(q, "uber", log);
+  q.time.advance(3_000);
+  assert.equal(second.become("locked"), true);
+  assert.equal(await q.press(first, "a"), "refused");
+  second.close();
+  assert.equal(await q.press(first, "a"), "refused");
+  assert.equal(q.booked(), 0);
+  assert.equal(await q.press(first, "b"), "accepted");
 });
 
 test("a slow page that isn't understood says so, and a slow good one still counts", async () => {
@@ -753,6 +860,93 @@ test("Android: after a shared crash, nobody waits for a page the user has open",
   assert.equal(p.engine.pages()[0]?.shown, true);
 });
 
+test("Android: a crash that also ends a ride search leaves every page with one end", async () => {
+  const p = await phone({ android: true });
+  const log: string[] = [];
+  const carts = [listen(p, "blinkit", log), listen(p, "zepto", log)];
+  p.time.advance(3_000);
+  for (const cart of carts) assert.equal(cart.become("locked"), true);
+  const page = listen(p, "bigbasket", log);
+  p.time.advance(3_000);
+  page.show();
+  listen(p, "uber", log);
+  // A page the user opens outside the engine takes the fourth slot, so the fares wait.
+  p.limiter.acquire(
+    { id: "amazon", mode: "shopping", site: "amazon" },
+    "user",
+    {
+      start() {},
+      stop() {},
+      refused() {},
+    },
+  );
+  assert.equal(p.engine.pages().length, 3);
+  log.length = 0;
+  p.crash(p.viewOf("bigbasket") as string);
+  p.time.advance(60_000);
+  assert.deepEqual(log.sort(), [
+    "bigbasket gone",
+    "blinkit gone",
+    "uber ok",
+    "zepto gone",
+  ]);
+});
+
+test("Android: after a shared crash, a held ride stops only its own company", async () => {
+  for (const shown of [true, false]) {
+    const p = await phone({ android: true });
+    const ride = p.open("uber", { keep: "held" });
+    p.time.advance(3_000);
+    if (shown) ride.show();
+    assert.equal(ride.become("locked"), true);
+    const log: string[] = [];
+    listen(p, "uber", log, "once");
+    p.open("blinkit");
+    p.time.advance(100);
+    p.crash(p.viewOf("uber") as string);
+    // Without `show` the ride is gone, so the user opens it again and it is held once more.
+    if (!shown) {
+      ride.show();
+      assert.equal(ride.become("locked"), true);
+    }
+    for (const id of ["zepto", "jiomart", "amazon"] as const) p.open(id);
+    p.time.advance(20_000);
+    for (const id of ["blinkit", "zepto", "jiomart", "amazon"] as const)
+      assert.equal(p.reads[id]?.state, "ok", id);
+    ride.close();
+    p.time.advance(3_000);
+    assert.equal(log.at(-1), "uber ok");
+  }
+});
+
+test("Android: pages come back one at a time after a crash, also from the background or offline", async () => {
+  for (const away of ["background", "offline"]) {
+    const p = await phone({ android: true });
+    for (const id of STORES) p.open(id);
+    p.time.advance(100);
+    if (away === "background") p.engine.setActive(false);
+    p.crash(p.viewOf("zepto") as string);
+    if (away === "offline") p.sites.blinkit = "offline";
+    p.time.advance(600);
+    if (away === "background") {
+      assert.deepEqual(p.engine.pages(), []);
+      p.engine.setActive(true);
+    }
+    let most = 0;
+    for (let step = 0; step < 200; step++) {
+      p.time.advance(100);
+      most = Math.max(most, p.engine.pages().length);
+    }
+    assert.equal(most, 1, away);
+    for (const id of STORES)
+      assert.equal(
+        state(p.reads[id]),
+        away === "offline" && id === "blinkit" ? "offline" : "ok",
+        `${away} ${id}`,
+      );
+  }
+});
+
 test("one dead address holds up no other store", async () => {
   const healthy = await phone({ android: true });
   const p = await phone({ android: true, sites: { blinkit: "dead" } });
@@ -773,6 +967,49 @@ test("one dead address holds up no other store", async () => {
   later.open("zepto");
   later.time.advance(200);
   assert.equal(state(later.reads.zepto), "changed:load-failed");
+});
+
+test("Android: one address that isn't found delays stores opened after it by a second at most", async () => {
+  const p = await phone({ android: true, sites: { blinkit: "dead" } });
+  p.open("blinkit");
+  p.time.advance(150);
+  p.open("zepto");
+  p.open("jiomart");
+  p.time.advance(20_000);
+  for (const id of ["zepto", "jiomart"] as const)
+    assert.ok(
+      (p.at[id] ?? Number.NaN) <= 150 + 1_705 + DOUBT_MS,
+      `${p.at[id]}`,
+    );
+
+  // Without a network the next one fails too, and then everyone waits the full time.
+  const none = await phone({
+    android: true,
+    sites: { blinkit: "dead", zepto: "dead" },
+  });
+  none.open("blinkit");
+  none.time.advance(150);
+  none.open("zepto");
+  none.time.advance(DOUBT_MS + 100);
+  none.open("jiomart");
+  none.time.advance(OFFLINE_MS - 200);
+  assert.deepEqual(none.loads, ["blinkit", "zepto"]);
+  none.time.advance(500);
+  assert.deepEqual(none.loads, ["blinkit", "zepto", "jiomart"]);
+});
+
+test("Android: a page locked before its answer says it is gone after a shared crash", async () => {
+  const p = await phone({ android: true });
+  const ride = p.open("uber", { keep: "held" });
+  p.open("ola");
+  assert.equal(ride.become("searching"), true);
+  p.time.advance(100);
+  p.crash(p.viewOf("ola") as string);
+  assert.equal(state(p.reads.uber), "changed:page-crashed");
+  assert.deepEqual(p.gone, ["uber"]);
+  p.time.advance(3_000);
+  assert.equal(p.reads.ola?.state, "ok");
+  assert.deepEqual(p.loads, ["uber", "ola", "ola"]);
 });
 
 test("the wait after a failed load starts again with each failure", async () => {
@@ -805,22 +1042,87 @@ test("no background read closes the page the user looks at", async () => {
   assert.equal(log[0], "uber ok");
 });
 
-test("iOS: a load that brings no new page doesn't silence the one that is there", async () => {
+/** iOS asks before every load and says "started" at once. The page that is there goes on until the new one comes. */
+function leave(p: Phone, key: string, url: string) {
+  assert.equal(p.engine.allow(key, url, true), true);
+  p.engine.started(key, url);
+}
+const jump = (p: Phone, key: string, url: string) =>
+  p.runIn(key)(
+    `location.href=${JSON.stringify(url)};window.dispatchEvent(new CustomEvent("hashchange"))`,
+  );
+
+test("iOS: a page that is being left gives no price, however slow the next one is", async () => {
+  const NEXT = `${HEADER}<div class="card" data-paise="6000">Milk</div>`;
+  const url = urlOf("blinkit");
+  // 502: its first word is still on its way. 600: it is known. The next page can have the same address.
+  for (const at of [502, 600, 1_600])
+    for (const to of [url, `${url}&page=2`])
+      for (const again of [0, 2_550]) {
+        const label = `${at} ${to} ${again}`;
+        const p = await phone();
+        p.open("blinkit");
+        p.time.advance(at);
+        const key = p.viewOf("blinkit") as string;
+        leave(p, key, to);
+        p.time.advance(again);
+        if (again) leave(p, key, to);
+        p.time.advance(6_000 - again);
+        assert.equal(state(p.reads.blinkit), undefined, label);
+        p.load(key, NEXT, to);
+        p.time.advance(3_000);
+        assert.deepEqual(
+          p.reads.blinkit?.state === "ok" && p.reads.blinkit.data,
+          [6000],
+          label,
+        );
+      }
+
+  // It leaves while it is still loading, so our script starts in it after that.
+  const early = await phone({ sites: { blinkit: "hang" } });
+  early.open("blinkit");
+  early.time.advance(600);
+  const key = early.viewOf("blinkit") as string;
+  leave(early, key, `${url}&page=2`);
+  early.time.advance(10);
+  early.bare(key, OK, url);
+  early.time.advance(5_000);
+  assert.equal(state(early.reads.blinkit), undefined);
+
+  // A jump inside the page, and then it leaves before that jump has reached us.
+  const both = await phone();
+  both.open("blinkit");
+  both.time.advance(600);
+  const view = both.viewOf("blinkit") as string;
+  leave(both, view, `${url}#a`);
+  jump(both, view, `${url}#a`);
+  leave(both, view, `${url}&page=2`);
+  both.time.advance(5_000);
+  assert.equal(state(both.reads.blinkit), undefined);
+});
+
+test("iOS: a jump inside the page keeps its answer and its press", async () => {
+  const url = urlOf("uber");
   const p = await phone();
   const page = p.open("uber", { keep: "held" });
-  p.time.advance(3_000);
+  p.time.advance(600);
   const key = p.viewOf("uber") as string;
-  p.engine.started(key);
+  leave(p, key, `${url}#a`);
+  jump(p, key, `${url}#a`);
+  p.time.advance(3_000);
+  assert.equal(p.reads.uber?.state, "ok");
+  assert.equal(p.at.uber, 1_705);
+  // Back again, after its answer.
+  leave(p, key, url);
   assert.equal(await p.press(page, "early"), "refused");
-  // A jump inside the page.
-  p.runIn(key)('window.dispatchEvent(new CustomEvent("hashchange"))');
+  jump(p, key, url);
   p.time.advance(50);
   assert.equal(await p.press(page, "a"), "accepted");
-  // A download, or an empty reply.
-  p.engine.started(key);
-  p.time.advance(ASK_AGAIN_MS + 50);
-  assert.equal(await p.press(page, "b"), "accepted");
-  assert.equal(p.booked(), 2);
+  // A download, or a slow load: nobody can tell, so nothing is pressed.
+  leave(p, key, `${url}&file=1`);
+  p.time.advance(60_000);
+  assert.equal(await p.press(page, "b"), "refused");
+  assert.equal(p.booked(), 1);
 });
 
 test("a caller hears its result before the end, and nothing after it closed the page", async () => {
@@ -849,11 +1151,102 @@ test("a caller hears its result before the end, and nothing after it closed the 
   // Keeping the fares ends the ride search, and with it the fourth slot.
   const full = await phone();
   log.length = 0;
-  for (const id of ["blinkit", "zepto", "jiomart"] as const)
-    full.open(id, { keep: "held" }).show();
+  for (const id of ["blinkit", "zepto"] as const)
+    full.open(id, { keep: "held" }).become("locked");
+  full.open("jiomart", { keep: "held" }).show();
   listen(full, "uber", log);
   full.time.advance(3_000);
   assert.deepEqual(log, ["uber ok", "uber gone"]);
+});
+
+test("the page asked for last is the only one on screen", async () => {
+  for (const order of [
+    ["blinkit", "zepto"],
+    ["zepto", "blinkit"],
+  ] as const)
+    for (const locked of [false, true]) {
+      const p = await phone();
+      const pages = {
+        blinkit: p.open("blinkit", { keep: "held" }),
+        zepto: p.open("zepto", { keep: "held" }),
+      };
+      p.time.advance(3_000);
+      const views = p.engine.pages().map(({ key }) => key);
+      const shown = () =>
+        p.engine
+          .pages()
+          .filter((page) => page.shown)
+          .map(({ source }) => source);
+      const [first, last] = order;
+      pages[first].show();
+      if (locked) assert.equal(pages[first].become("locked"), true);
+      pages[last].show();
+      assert.deepEqual(shown(), [last]);
+      pages[first].show();
+      assert.deepEqual(shown(), [first]);
+      pages[last].show();
+      pages[last].show(false);
+      assert.deepEqual(shown(), []);
+      assert.deepEqual(
+        p.engine.pages().map(({ key }) => key),
+        views,
+      );
+      pages[first].show();
+      pages[last].show();
+      pages[last].close();
+      assert.deepEqual(shown(), []);
+      // What lies below keeps its lock, so nothing closes it.
+      const under = p.limiter.pages().find(({ source }) => source === first);
+      assert.equal(under?.kind, locked ? "locked" : "held");
+      assert.deepEqual(p.gone, []);
+    }
+});
+
+test("a page that has ended is taken down, whoever ended it", async () => {
+  const more = ["bigbasket", "jiomart", "amazon", "zomato", "rapido"] as const;
+  for (const android of [false, true]) {
+    // Two carts hold slots. The others are shown and hidden again before they answer.
+    const p = await phone({ android });
+    for (const id of more) p.sites[id] = "hang";
+    const carts = [
+      p.open("blinkit", { keep: "held" }),
+      p.open("zepto", { keep: "held" }),
+    ];
+    p.time.advance(3_000);
+    for (const cart of carts) assert.equal(cart.become("locked"), true);
+    const pages = more.map((id) => p.open(id));
+    for (const page of pages) {
+      page.show();
+      p.time.advance(100);
+      page.show(false);
+      assert.ok(p.engine.pages().length <= 4);
+      assert.equal(
+        p.engine.pages().length,
+        p.limiter.pages().filter(({ mounted }) => mounted).length,
+      );
+    }
+    p.time.advance(60_000);
+    for (const id of more) assert.equal(state(p.reads[id]), "timeout", id);
+    assert.equal(p.engine.pages().length, 2);
+    assert.ok(p.most() <= 4, `${p.most()} pages`);
+
+    // Let go while the next read of its site waits.
+    const q = await phone({ android });
+    const log: string[] = [];
+    const first = q.open("blinkit");
+    const second = listen(q, "blinkit", log, "once");
+    assert.equal(first.become("locked"), true);
+    assert.equal(first.become("held"), true);
+    assert.deepEqual(q.gone, ["blinkit"]);
+    assert.equal(state(q.reads.blinkit), "timeout");
+    assert.equal(q.engine.pages().length, 1);
+    q.time.advance(3_000);
+    assert.deepEqual(log, ["blinkit ok"]);
+    assert.deepEqual(q.engine.pages(), []);
+    first.close();
+    second.close();
+    assert.deepEqual(q.limiter.pages(), []);
+  }
 });
 
 test("a page that pressed something can't be closed to make room", async () => {
@@ -894,11 +1287,16 @@ test("messages count only from this page, this document and its own hosts", asyn
         from,
         JSON.stringify({ type: "thriftto-page", token, doc, ...extra }),
       );
+    const hello = () => ({
+      hello: true,
+      born: p.time.now(),
+      at: urlOf("blinkit"),
+    });
     const price = (paise: number) => ({
       answer: { state: "ok", data: [paise] },
     });
     say(sender, price(1));
-    say(sender, { hello: true });
+    say(sender, hello());
     say(sender, price(1));
     const first = asked;
     say(sender, { hello: first });
@@ -917,12 +1315,12 @@ test("messages count only from this page, this document and its own hosts", asyn
     say(sender, { ...price(5), padding: "x".repeat(2_000_000) });
     say(sender, price(6), "another");
     // A new document of the same origin: whatever the old one still says is refused.
-    p.engine.started(key);
+    p.engine.started(key, urlOf("blinkit"));
     say(sender, price(7));
-    say(sender, { hello: true });
+    say(sender, hello());
     say(sender, { hello: first });
     say(sender, price(7));
-    say(sender, { hello: true }, "two");
+    say(sender, hello(), "two");
     say(sender, price(8));
     say(sender, { hello: asked }, "two");
     say(sender, price(8));
@@ -965,6 +1363,77 @@ test("a page can go only to its own hosts", async () => {
   bad.show();
   wrong.time.advance(1_000);
   assert.deepEqual(wrong.loads, []);
+});
+
+test("Android: a page that left the store is marked, asked nothing and never pressed", async () => {
+  const EVIL = "https://blinkit.example.evil.example/login";
+  const p = await phone({ android: true });
+  const page = p.open("blinkit", { keep: "held" });
+  p.time.advance(3_000);
+  const key = p.viewOf("blinkit") as string;
+  const at = () => p.engine.pages().map(({ host, left }) => [host, left]);
+  page.show();
+  assert.deepEqual(at(), [["blinkit.example", false]]);
+  // The library waited too long for our "no", or a form was sent.
+  const sent = p.sent();
+  p.engine.started(key, EVIL);
+  assert.deepEqual(at(), [["blinkit.example.evil.example", true]]);
+  assert.equal(p.sent(), sent);
+  assert.equal(await p.press(page, "a"), "refused");
+  // A blank page it writes itself is still its own.
+  p.engine.started(key, "about:blank");
+  assert.equal(at()[0]?.[1], true);
+  // Hiding and raising it later changes nothing about where it is.
+  page.show(false);
+  page.show();
+  assert.equal(at()[0]?.[1], true);
+  p.engine.started(key, urlOf("blinkit"));
+  assert.deepEqual(at(), [["blinkit.example", false]]);
+  assert.equal(p.booked(), 0);
+
+  // It left while nobody looked.
+  const hidden = await phone({ android: true });
+  const held = hidden.open("blinkit", { keep: "held" });
+  hidden.time.advance(3_000);
+  hidden.engine.started(hidden.viewOf("blinkit") as string, EVIL);
+  held.show();
+  assert.equal(hidden.engine.pages()[0]?.left, true);
+
+  const read = await phone({ android: true });
+  read.open("blinkit");
+  read.time.advance(600);
+  read.engine.started(read.viewOf("blinkit") as string, EVIL);
+  assert.equal(state(read.reads.blinkit), "changed:other-site");
+  assert.deepEqual(read.engine.pages(), []);
+});
+
+test("a bank page may show only while the user pays, and only a listed one", async () => {
+  const BANK = "https://bank.example/3ds";
+  for (const android of [false, true]) {
+    const p = await phone({ android });
+    const page = p.open("blinkit", { keep: "held" });
+    p.time.advance(3_000);
+    const key = p.viewOf("blinkit") as string;
+    const left = () => p.engine.pages()[0]?.left;
+    page.show();
+    assert.equal(p.engine.allow(key, BANK, true), false);
+    page.show(true, true);
+    assert.equal(p.engine.allow(key, BANK, true), true);
+    assert.equal(p.engine.allow(key, "https://other.example/", true), false);
+    const sent = p.sent();
+    p.engine.started(key, BANK);
+    assert.equal(left(), false);
+    assert.equal(p.engine.pages()[0]?.host, "bank.example");
+    assert.equal(p.sent(), sent);
+    assert.equal(await p.press(page, "a"), "refused");
+    p.engine.started(key, "http://bank.example/3ds");
+    assert.equal(left(), true);
+    p.engine.started(key, BANK);
+    page.show(false);
+    page.show();
+    assert.equal(left(), true);
+    assert.equal(p.engine.allow(key, BANK, true), false);
+  }
 });
 
 test("showing a page keeps the same view, also during a pause", async () => {
