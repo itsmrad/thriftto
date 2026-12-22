@@ -873,13 +873,18 @@ test("an Instamart header with the wrong state cannot win the price comparison",
   await ui.search();
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
   await ui.capture("swiggy", [instamartMilk]);
-  ui.label(/^Amul Toned Milk, 500 ml, ₹30, lowest on Zepto/);
+  // Only Zepto's price counts, and one price is no comparison.
+  ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
   await ui.press("Add Amul Toned Milk, 500 ml");
   ui.label(/^Instamart, ₹29, Location not confirmed/);
-  ui.label(/^Zepto, ₹30, lowest price/);
+  ui.label(/^Zepto, ₹30, in stock/);
+  assert.deepEqual(claims(ui), []);
   await ui.press("Add 1 Amul Toned Milk, 500 ml, auto-adjust, ₹30");
   await ui.press(/^View cart/);
   ui.label(/^Amul .*auto-adjust. Pin to Zepto/);
+  ui.label(/^Zepto: items ₹30/);
+  assert.match(ui.text(), /₹30 items/);
+  assert.doesNotMatch(ui.text(), /₹29|Save ₹|₹1 more/);
 });
 
 /** The next sync from an open store list, answered by the location script. */
