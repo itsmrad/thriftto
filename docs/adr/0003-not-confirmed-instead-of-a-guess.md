@@ -1,0 +1,23 @@
+# 0003 Say "not confirmed" instead of guessing
+
+**State:** in use. One part is being built, see below.
+
+**Problem.** Store pages are unclear at times: two prices without a label, no pack size, no delivery time, a cart that doesn't show what was added. A wrong price looks exactly like a right one.
+
+**Choice.** When something can't be read for certain, we say so and leave it out.
+
+- A reader returns a named reason (`priceAmbiguous`, `packUnknown`, `quickServiceUnknown`) and no offer ([`common.ts`](../../packages/capture/src/parsers/common.ts)).
+- Only an in-stock price seen in the last 30 minutes can be the lowest ([`grid.ts`](../../apps/mobile/grid.ts)).
+- If the store's cart doesn't show the new quantity, the line says "Quantity not confirmed" and is never added again by itself ([`Cart.tsx`](../../apps/mobile/Cart.tsx)).
+- Fees are marked as estimates. A basket is compared on items and estimated fees. Other charges are not known.
+
+**Being built.** A price from a delivery area we couldn't confirm stays visible, with a label, and never counts as the lowest, in savings or in the cart.
+
+**Turned down**
+
+- *Showing the best guess with a small warning.* People act on the number, not on the warning.
+- *Retrying until it works.* A second tap on "Add" can order twice, and repeated page loads get a phone refused.
+
+**Cost.** Fewer prices. Sometimes a store that has the product shows nothing, and the user has to open its page.
+
+**We would change it if** we could measure how often one kind of guess is right, for one store, on saved pages. Then that case becomes a rule with a test, no longer a guess.
