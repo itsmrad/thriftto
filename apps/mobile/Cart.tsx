@@ -723,7 +723,7 @@ export function CartSheet({
             accessibilityLiveRegion="polite"
             style={[
               s.note,
-              s.grow,
+              s.beside,
               (expired || stale.length > 0) && s.warnText,
             ]}
           >
@@ -1288,6 +1288,7 @@ const s = StyleSheet.create({
   split: { gap: space.s },
   fresh: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: space.s,
     marginBottom: space.s,
@@ -1312,6 +1313,7 @@ const s = StyleSheet.create({
   progress: { flex: 1, height: 4, borderRadius: 2, backgroundColor: c.border },
   filled: { backgroundColor: c.green },
   grow: { flex: 1, minWidth: 0 },
+  beside: { flexGrow: 1, flexShrink: 1 }, // lets large text send the button below
   note: { ...type.meta, color: c.muted },
   warn: { ...type.meta, color: c.warning },
   action: { ...type.label, color: c.ivory, flexShrink: 1 },

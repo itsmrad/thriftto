@@ -51,6 +51,26 @@ function loadUiButton(native: Record<string, unknown>) {
   });
   return module.exports.Button;
 }
+const iosNative = {
+  Pressable: "Pressable",
+  Platform: { OS: "ios" },
+  PlatformColor: () => "accent",
+  Appearance: { getColorScheme: () => "light" },
+  StyleSheet: {
+    create: (styles: unknown) => styles,
+    flatten: (style: unknown) =>
+      Object.assign({}, ...[style].flat(Number.POSITIVE_INFINITY)),
+  },
+  View: "View",
+  Text: "Text",
+  Easing: { out: () => undefined, bezier: () => undefined },
+  AccessibilityInfo: {
+    announceForAccessibility() {},
+    isReduceMotionEnabled: async () => true,
+    addEventListener: () => ({ remove() {} }),
+  },
+  AppState: { addEventListener: () => ({ remove() {} }) },
+};
 const offer: ReviewItem = {
   id: "a",
   provider: "blinkit",
@@ -80,6 +100,7 @@ function renderScreen(
   name:
     | "App"
     | "Cart"
+    | "Home"
     | "Stores"
     | "Shop"
     | "ProductImage"
@@ -101,24 +122,7 @@ function renderScreen(
     format: "cjs",
   });
   const module = { exports: {} as Record<string, ComponentType> };
-  const realButton = overrides.realButton
-    ? loadUiButton({
-        Pressable: "Pressable",
-        Platform: { OS: "ios" },
-        PlatformColor: () => "accent",
-        Appearance: { getColorScheme: () => "light" },
-        StyleSheet: { create: (styles: unknown) => styles },
-        View: "View",
-        Text: "Text",
-        Easing: { out: () => undefined, bezier: () => undefined },
-        AccessibilityInfo: {
-          announceForAccessibility() {},
-          isReduceMotionEnabled: async () => true,
-          addEventListener: () => ({ remove() {} }),
-        },
-        AppState: { addEventListener: () => ({ remove() {} }) },
-      })
-    : undefined;
+  const realButton = overrides.realButton ? loadUiButton(iosNative) : undefined;
   const deps: Record<string, unknown> = {
     "react-native": {
       Linking: overrides.Linking,
@@ -135,7 +139,11 @@ function renderScreen(
       Appearance: { getColorScheme: () => "light" },
       Easing: { out: () => undefined, bezier: () => undefined },
       KeyboardAvoidingView: "keyboard",
-      useWindowDimensions: () => ({ width: 360, height: 720 }),
+      useWindowDimensions: () => ({
+        width: 360,
+        height: 720,
+        fontScale: overrides.fontScale ?? 1,
+      }),
       Keyboard: { dismiss() {} },
       AccessibilityInfo: { announceForAccessibility() {} },
       Alert: { alert: overrides.alert ?? (() => {}) },
@@ -3816,7 +3824,8 @@ function storeApp(online: readonly string[], unconfirmed: string[]) {
         find("list").props.tile(0).props;
       return [
         lowest(product.packs[0], new Date(), unconfirmed)?.item.provider,
-        ...missing,
+        // The stores this app never connects are always missing.
+        ...missing.filter((p: string) => online.includes(p)),
       ];
     },
     check: () =>
@@ -3913,7 +3922,7 @@ test("results hidden by typing don't come back without a store checked meanwhile
   act(() => app.renderer.unmount());
 });
 
-test("every store without an answer is missing from a comparison, except one switched off", () => {
+test("every store in the app without an answer is missing from a comparison", () => {
   const { missingStores } =
     require("../search.ts") as typeof import("../search.ts");
   const url = "https://blinkit.com/";
@@ -3921,16 +3930,22 @@ test("every store without an answer is missing from a comparison, except one swi
     status: "found",
     items: [offer],
   };
+  const others = [
+    "instamart",
+    "bigbasket",
+    "amazon-now",
+    "flipkart-minutes",
+    "jiomart",
+  ] as const;
   const missing = (
     results: Parameters<typeof missingStores>[0],
     connected: Parameters<typeof missingStores>[1],
-    states: Parameters<typeof missingStores>[2],
-  ) => [...missingStores({ zepto: found, ...results }, connected, states)];
-  // Answered, with or without a match.
-  assert.deepEqual(
-    missing({ blinkit: { status: "no_results" } }, ["blinkit", "zepto"], {}),
-    [],
-  );
+  ) => [...missingStores({ zepto: found, ...results }, connected)];
+  // Answered, with or without a match; a store never set up or switched off didn't.
+  const none = { blinkit: { status: "no_results" } } as const;
+  assert.deepEqual(missing(none, ["blinkit", "zepto"]), [...others]);
+  // A failed check can leave "no products" behind.
+  assert.deepEqual(missing(none, ["zepto"]), ["blinkit", ...others]);
   for (const result of [
     "loading",
     { status: "timed_out", url },
@@ -3938,17 +3953,9 @@ test("every store without an answer is missing from a comparison, except one swi
     undefined,
   ] as const)
     assert.deepEqual(
-      missing(result ? { blinkit: result } : {}, ["blinkit", "zepto"], {}),
-      ["blinkit"],
+      missing(result ? { blinkit: result } : {}, ["blinkit", "zepto"]),
+      ["blinkit", ...others],
     );
-  // Its check failed earlier, so this search never asked it.
-  for (const state of ["address", "login", "retry"] as const)
-    assert.deepEqual(missing({}, ["zepto"], { blinkit: state }), ["blinkit"]);
-  assert.deepEqual(missing({}, ["zepto"], {}), []);
-  // A failed check can leave "no products" behind; a store switched off since isn't missing.
-  const none = { blinkit: { status: "no_results" } } as const;
-  assert.deepEqual(missing(none, ["zepto"], { blinkit: "retry" }), ["blinkit"]);
-  assert.deepEqual(missing(none, ["zepto"], {}), []);
 });
 
 test("a store that stays unconfirmed keeps its place in the list", async () => {
@@ -4592,6 +4599,100 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     assert.equal(current[0]?.uncertain, free ? undefined : true);
     assert.equal(current[0]?.added, 0);
     renderer.root.findByProps({ children: text });
+    act(() => renderer.unmount());
+  }
+});
+
+test("large text moves a Home heading's action below instead of squeezing the title", () => {
+  const { renderer } = renderScreen(
+    "Home",
+    {
+      width: 343,
+      states: { blinkit: "connected" },
+      connected: ["blinkit"],
+      recent: [],
+    },
+    {},
+    "Home",
+  );
+  const column = renderer.root.findByProps({ children: "Your stores" }).parent;
+  // A flex basis of 0 (`flex: 1`) never wraps: the action takes its width and the title gets the rest.
+  assert.equal(column?.props.style.flex, undefined);
+  assert.equal(column?.props.style.flexGrow, 1);
+  assert.equal(column?.parent?.props.style.flexWrap, "wrap");
+  act(() => renderer.unmount());
+});
+
+test("round button ends don't cut the guest sign-in line or a wrapped filled button", () => {
+  const radius = (
+    node: ReturnType<ReactTestRenderer["root"]["find"]>,
+  ): unknown =>
+    iosNative.StyleSheet.flatten(node.props.style({ pressed: false }))
+      .borderRadius;
+  const page = require("../search.ts").setupPage("blinkit", "address");
+  const { renderer } = renderScreen(
+    "Stores",
+    { page },
+    { realButton: true },
+    "StorePage",
+  );
+  const guest = renderer.root.find(
+    (node) =>
+      String(node.type) === "Pressable" &&
+      /faster checkout/.test(node.props.accessibilityLabel),
+  );
+  assert.equal(radius(guest), 0);
+  act(() => renderer.unmount());
+  const Button = loadUiButton(iosNative) as ComponentType<
+    Record<string, unknown>
+  >;
+  for (const [style, expected] of [
+    // A one-line pill looks as before; a tall one keeps the words inside its corners.
+    [{ backgroundColor: "green" }, 28],
+    [[{ borderWidth: 1 }], 28],
+    [{ backgroundColor: "green", borderRadius: 999 }, 28],
+    [{ backgroundColor: "green", borderRadius: 12 }, 12],
+  ] as const) {
+    let button: ReactTestRenderer | undefined;
+    act(() => {
+      button = create(
+        createElement(Button, { accessibilityLabel: "Add", style }),
+      );
+    });
+    assert.ok(button);
+    assert.equal(
+      radius(button.root.findByType("Pressable" as never)),
+      expected,
+    );
+    act(() => button?.unmount());
+  }
+});
+
+test("large text gives a store row's words the whole row, under the mark", () => {
+  for (const [fontScale, direction, grow] of [
+    [1, undefined, 1],
+    [3.571, "column", undefined],
+  ] as const) {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        sessions: {},
+        connected: ["blinkit"],
+        states: { blinkit: "connected" },
+        results: {},
+        area: { pin: "110001", locality: "Sample Area" },
+      },
+      { fontScale },
+      "ConnectStores",
+    );
+    const row = renderer.root.find((node) =>
+      String(node.props.accessibilityLabel).startsWith("Blinkit,"),
+    );
+    const flat = iosNative.StyleSheet.flatten;
+    assert.equal(flat(row.props.style).flexDirection, direction);
+    // `flex: 1` in a column would give the words no height.
+    const words = row.findByProps({ children: "Blinkit" }).parent;
+    assert.equal(flat(words?.props.style || {}).flex, grow);
     act(() => renderer.unmount());
   }
 });

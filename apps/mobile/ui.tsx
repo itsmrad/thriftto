@@ -334,6 +334,15 @@ export function Button({
   style?: StyleProp<ViewStyle>;
 }) {
   const [focused, setFocused] = useState(false);
+  const { backgroundColor, borderWidth, borderRadius } =
+    StyleSheet.flatten(style) ?? {};
+  // Round ends cut words: none without a fill or outline, and a tall pill stops at a card's corner.
+  const corner = Math.min(
+    Number(
+      borderRadius ?? (backgroundColor || borderWidth ? design.action : 0),
+    ),
+    28,
+  );
   return (
     <Pressable
       accessibilityRole="button"
@@ -350,6 +359,7 @@ export function Button({
       style={({ pressed }) => [
         styles.button,
         style,
+        { borderRadius: corner },
         pressed && ios && { opacity: 0.7, transform: [{ scale: 0.98 }] },
         props.disabled && { opacity: 0.5 },
         focused && styles.focus,
