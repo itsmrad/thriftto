@@ -338,8 +338,8 @@ test("Blinkit redirects stay on store hosts; diagnostics exclude queries, privat
     "https://private@www.blinkit.com/s/",
   ])
     assert.equal(searchNavigation("blinkit", invalid), false);
-  const web = fakeWebViews(["blinkit"]);
-  const message = (diagnostic: unknown) =>
+  const message = (diagnostic: unknown) => {
+    const web = fakeWebViews(["blinkit"]);
     web.fire("blinkit", {
       type: "message",
       url,
@@ -350,11 +350,19 @@ test("Blinkit redirects stay on store hosts; diagnostics exclude queries, privat
         diagnostic,
       }),
     });
-  message({ cards: 2, reason: "private" });
-  message({ cards: -1, reason: "priceAmbiguous" });
-  message({ cards: 1, reason: "priceAmbiguous", secret: "private" });
-  assert.equal(web.updates.length, 0);
-  message({ cards: 3, reason: "priceAmbiguous" });
+    return web;
+  };
+  for (const bad of [
+    { cards: 2, reason: "private" },
+    { cards: -1, reason: "priceAmbiguous" },
+    { cards: 1, reason: "priceAmbiguous", secret: "private" },
+    { cards: 0, reason: "none", unread: "private" },
+  ])
+    assert.equal(
+      message(bad).updates[0]?.[1].diagnostic,
+      "www.blinkit.com/s/ · ok · 0 ms · 0 cards · parserError",
+    );
+  const web = message({ cards: 3, reason: "priceAmbiguous" });
   assert.equal(web.loads.length, 1);
   assert.equal(web.updates[0]?.[1].status, "attention");
   assert.equal(
@@ -529,30 +537,36 @@ test("login, location, captcha and error pages need attention and are never retr
   assert.deepEqual(web.finished(), []);
 });
 
-test("messages from another host or malformed data are ignored until timeout", () => {
+test("messages from another host are ignored until timeout", () => {
   const web = fakeWebViews(["zepto"]);
   web.fire("zepto", {
     type: "message",
     data: capture([candidate()]),
     url: "https://evil.example/search",
   });
-  web.fire("zepto", {
-    type: "message",
-    data: "{not json",
-    url: "https://www.zepto.com/search",
-  });
-  web.fire("zepto", {
-    type: "message",
-    data: JSON.stringify({
-      type: "thriftto-capture",
-      candidates: [],
-      page: "admin",
-    }),
-    url: "https://www.zepto.com/search",
-  });
   assert.equal(web.updates.length, 0);
   web.timers[0]?.fn();
   assert.equal(web.updates[0]?.[1].status, "timed_out");
+});
+
+test("an answer that can't be used is an error at once, never prices and never silence", () => {
+  for (const data of [
+    "{not json",
+    capture([], "admin"),
+    capture(Array.from({ length: 101 }, () => candidate())),
+  ]) {
+    const web = fakeWebViews(["zepto"]);
+    web.fire("zepto", {
+      type: "message",
+      data,
+      url: "https://www.zepto.com/search",
+    });
+    const result = web.updates[0]?.[1];
+    assert.ok(result?.status === "attention");
+    assert.equal(result.reason, "error");
+    assert.match(result.diagnostic ?? "", / · 0 cards · parserError$/);
+    assert.deepEqual(web.finished(), []);
+  }
 });
 
 test("cancel unmounts every page and ignores late events", () => {

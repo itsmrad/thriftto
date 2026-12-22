@@ -318,6 +318,10 @@ const realTimers: Timers = {
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
+const ends = new WeakMap<Job, number>();
+/** When the job's time runs out, in epoch ms. It belongs to the job, so a page loaded again keeps it. */
+export const jobEnds = (job: Job) => ends.get(job);
+
 export function runJobs<T>(options: {
   jobs: readonly Job[];
   mount: (active: readonly Job[]) => void;
@@ -350,14 +354,16 @@ export function runJobs<T>(options: {
     fill();
   }
 
+  function limit(job: Job) {
+    const ms = options.timeoutMs ?? storeTimeout(job.provider);
+    ends.set(job, Date.now() + ms);
+    return timers.set(() => finish(job.id, options.timeout(job)), ms);
+  }
+
   function fill() {
     while (queue.length && active.size < (options.parallel ?? MAX_PARALLEL)) {
       const job = queue.shift() as Job;
-      const timer = timers.set(
-        () => finish(job.id, options.timeout(job)),
-        options.timeoutMs ?? storeTimeout(job.provider),
-      );
-      active.set(job.id, { job, timer });
+      active.set(job.id, { job, timer: limit(job) });
     }
     options.mount([...active.values()].map((run) => run.job));
     if (!active.size && !queue.length) {
@@ -382,10 +388,7 @@ export function runJobs<T>(options: {
       ) {
         run.switched = true;
         timers.clear(run.timer);
-        run.timer = timers.set(
-          () => finish(id, options.timeout(run.job)),
-          options.timeoutMs ?? storeTimeout(run.job.provider),
-        );
+        run.timer = limit(run.job);
       }
       const result = options.settle(run.job, event);
       if (result !== undefined) finish(id, result);
@@ -515,7 +518,14 @@ export function settleSearch(
     if (closed) return closed;
   }
   const result = acceptCapture(event.data, job.provider, now);
-  if ("error" in result) return undefined;
+  // The page says no more after its one answer, so an unusable one can't wait for a better.
+  if ("error" in result)
+    return {
+      status: "attention",
+      reason: "error",
+      url: job.url,
+      diagnostic: describe("ok", 0, "parserError"),
+    };
   const count =
     result.diagnostic?.cards ?? result.items.length + result.dropped.length;
   const session = result.session ? { session: result.session } : {};
@@ -535,7 +545,7 @@ export function settleSearch(
         : !result.items.length && count && reason === "none"
           ? "candidate rejected"
           : reason,
-  );
+  ).concat(result.diagnostic?.unread ? " · prices unread" : "");
   const counts = result.items.length
     ? ` · ${result.items.length - synthetic} real / ${synthetic} synthetic`
     : "";
@@ -613,6 +623,8 @@ export function startSearch(options: {
   const elapsed = (id: string, time: Date) =>
     Math.max(0, time.getTime() - (starts.get(id) ?? time.getTime()));
   const paths = new Map<string, string>();
+  const loads = new Map<string, number>();
+  const statuses = new Map<string, number>();
   return runJobs<StoreResult>({
     jobs,
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
@@ -625,8 +637,11 @@ export function startSearch(options: {
     settle: (job, event) => {
       if (event.type === "loading") {
         paths.set(job.id, diagnosticPath(job.provider, event.url));
+        if (!event.switched) loads.set(job.id, (loads.get(job.id) ?? 0) + 1);
         return;
       }
+      if (event.type === "error" && event.statusCode)
+        statuses.set(job.id, event.statusCode);
       const time = now();
       return settleSearch(job, event, time, elapsed(job.id, time), options.pin);
     },
@@ -635,7 +650,15 @@ export function startSearch(options: {
       url: job.url,
       diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(storeTimeout(job.provider), elapsed(job.id, now()))} ms · 0 cards · no response`,
     }),
-    update: (job, result) => options.update(job.provider, result),
+    update: (job, result) => {
+      if (typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic) {
+        const status = statuses.get(job.id);
+        console.log(
+          `[thriftto-search] ${job.provider}: ${result.diagnostic} · loads ${loads.get(job.id) ?? 0}${status ? ` · status ${status}` : ""}`,
+        );
+      }
+      options.update(job.provider, result);
+    },
     done: (results) =>
       options.done(
         [...results.values()].flatMap((result) =>

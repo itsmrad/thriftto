@@ -63,6 +63,7 @@ import {
   instamartRefused,
   type Job,
   type JobEvent,
+  jobEnds,
   openStoreCount,
   restoreConnections,
   STATUS_TEXT,
@@ -1054,8 +1055,8 @@ function jobIdentity(job: Job) {
 
 type Report = (id: string, event: JobEvent) => void;
 export type ListingAdd = (job: Job, report: Report) => (() => void) | undefined;
-const searchScript = (provider: Provider) =>
-  `window.__thrifttoSettle=${settleMs(provider)};${captureScript}`;
+const searchScript = (job: Job) =>
+  `window.__thrifttoSettle=${settleMs(job.provider)};window.__thrifttoEnds=${jobEnds(job)};${captureScript}`;
 function HiddenPage({
   job,
   report,
@@ -1165,7 +1166,7 @@ function JobPage({
     );
     const atDocumentEnd =
       design.ios && job.kind === "search" && channel.commit(job.url)
-        ? channel.script(searchScript(job.provider))
+        ? channel.script(searchScript(job))
         : undefined;
     return { channel, atDocumentEnd };
   }, [job]);
@@ -1223,7 +1224,7 @@ function JobPage({
     const code =
       job.kind === "cart"
         ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
-        : searchScript(job.provider);
+        : searchScript(job);
     injectedCart.current = job.kind === "cart";
     // Said before the script goes in: until then nothing on the page can have been tapped.
     if (job.kind === "cart")
@@ -1266,6 +1267,8 @@ function JobPage({
     onLoadStart: ({ nativeEvent }) => {
       if (canReload(nativeEvent.url) && channel.allows(nativeEvent.url)) {
         reloaded.current = true;
+        if (job.kind === "search")
+          report(job.id, { type: "loading", url: job.url });
         return;
       }
       if (

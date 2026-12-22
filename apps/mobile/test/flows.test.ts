@@ -1968,10 +1968,11 @@ test("Zepto permits a single exact iOS search reload, never a changed query", ()
     assert.equal(web.onShouldStartLoadWithRequest(request), next === url);
     if (next === url) {
       web.onLoadStart(event);
-      assert.equal(report.mock.callCount(), 1);
+      assert.equal(report.mock.calls[1]?.arguments[1].type, "loading");
+      assert.equal(report.mock.calls[1]?.arguments[1].switched, undefined);
       assert.equal(web.onShouldStartLoadWithRequest(request), false);
     }
-    assert.equal(report.mock.calls[1]?.arguments[1].reason, "navigation");
+    assert.equal(report.mock.calls.at(-1)?.arguments[1].reason, "navigation");
     act(() => renderer.unmount());
   }
 });
@@ -1994,10 +1995,103 @@ test("Instamart can reload the exact iOS listing once without restarting its dea
   const request = { url, isTopFrame: true };
   assert.equal(web.onShouldStartLoadWithRequest(request), true);
   web.onLoadStart(event);
-  assert.equal(report.mock.callCount(), 1);
+  assert.equal(report.mock.calls[1]?.arguments[1].type, "loading");
+  assert.equal(report.mock.calls[1]?.arguments[1].switched, undefined);
   assert.equal(web.onShouldStartLoadWithRequest(request), false);
-  assert.equal(report.mock.calls[1]?.arguments[1].reason, "navigation");
+  assert.equal(report.mock.calls[2]?.arguments[1].reason, "navigation");
   act(() => renderer.unmount());
+});
+
+test("the reader in a hidden page knows when its own job runs out", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const search = require("../search.ts") as typeof import("../search.ts");
+  for (const ios of [true, false]) {
+    let jobs: readonly import("../search.ts").Job[] = [];
+    let run!: ReturnType<typeof startSearch>;
+    const begin = (
+      provider: "instamart" | "flipkart-minutes",
+      timeoutMs?: number,
+    ) => {
+      run = search.startSearch({
+        query: "milk",
+        connected: [provider],
+        ...(timeoutMs && { timeoutMs }),
+        mount: (active) => {
+          jobs = active;
+        },
+        update: () => {},
+        done: () => {},
+      });
+    };
+    const injectJavaScript = t.mock.fn((_: string) => {});
+    const open = () =>
+      renderScreen(
+        "Stores",
+        { jobs, report: (id: string, event: never) => run.event(id, event) },
+        {
+          "./ui": { design: { ios }, palette: {} },
+          "./capture.bundle": require("../capture.bundle.ts"),
+        },
+        "HiddenPages",
+        false,
+        { injectJavaScript },
+      );
+    const ends = (web: { props: Record<string, unknown> }) =>
+      Number(
+        /__thrifttoEnds=(\d+);/.exec(
+          ios
+            ? String(web.props.injectedJavaScript)
+            : (injectJavaScript.mock.calls.at(-1)?.arguments[0] ?? ""),
+        )?.[1],
+      );
+    const load = (web: { props: Record<string, unknown> }) =>
+      act(() => {
+        const event = { nativeEvent: { url: jobs[0]?.url } };
+        (web.props.onLoadStart as (e: object) => void)(event);
+        (web.props.onLoad as (e: object) => void)(event);
+      });
+
+    // Setup's price check has twice the store's limit.
+    begin("instamart", 40_000);
+    const { renderer, find } = open();
+    load(find("web"));
+    assert.equal(ends(find("web")), Date.now() + 40_000);
+    // The next search in the same page brings its own time.
+    t.mock.timers.tick(5_000);
+    run.cancel();
+    begin("instamart");
+    const kept = find("web");
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { ...renderer.root.props, jobs },
+        ),
+      ),
+    );
+    assert.ok(find("web") === kept, "the page stays mounted");
+    assert.equal(ends(find("web")), Date.now() + 20_000);
+    run.cancel();
+    act(() => renderer.unmount());
+
+    // Changing the address in Minutes starts the limit again, for the reader too.
+    begin("flipkart-minutes");
+    const url = jobs[0]?.url ?? "";
+    const minutes = open();
+    load(minutes.find("web"));
+    assert.equal(ends(minutes.find("web")), Date.now() + 15_000);
+    t.mock.timers.tick(4_000);
+    const address = `https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL&autoSwitchAddress=true&originalUrl=${encodeURIComponent(new URL(url).pathname + new URL(url).search)}`;
+    act(() => {
+      minutes.find("web").props.onShouldStartLoadWithRequest({ url: address });
+    });
+    assert.equal(minutes.find("web").props.source.uri, address);
+    act(() => minutes.find("web").props.onLoad());
+    load(minutes.find("web"));
+    assert.equal(ends(minutes.find("web")), Date.now() + 15_000);
+    run.cancel();
+    act(() => minutes.renderer.unmount());
+  }
 });
 
 test("Instamart permits one exact listing reload before cart injection, never after it", () => {
