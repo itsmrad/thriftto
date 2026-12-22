@@ -1,9 +1,11 @@
 import type { CoverageStatus } from "@thriftto/comparison";
 import { z } from "zod";
 import { type Provider, stores } from "./stores.ts";
-import { unitPrice } from "./units.ts";
+import { seen, unitPrice } from "./units.ts";
 
-export { stores };
+export { seen, stores };
+export const unavailable =
+  "Prices are unavailable right now. Please search again later.";
 export const statuses = {
   in_stock: "In stock",
   out_of_stock: "Out of stock",
@@ -72,8 +74,6 @@ export async function prices(pin: string, query: string) {
   )
     return "Enter a grocery name with 2–80 characters.";
   const port = process.env.THRIFTTO_API_PORT ?? "3000";
-  const unavailable =
-    "Prices are unavailable right now. Please search again later.";
   if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) return unavailable;
   try {
     const response = await fetch(`http://127.0.0.1:${port}/v2/prices`, {
@@ -119,15 +119,6 @@ export function rank(group: Group, now = Date.now()) {
     lowest,
     savings: lowest && highest ? highest - lowest : 0,
   };
-}
-
-export function seen(time: string, now: number) {
-  const minutes = Math.floor((now - Date.parse(time)) / 60000);
-  if (minutes < 0) return "Time unavailable";
-  if (!minutes) return "Seen just now";
-  if (minutes < 60) return `Seen ${minutes} min ago`;
-  if (minutes < 1440) return `Seen ${Math.floor(minutes / 60)} hr ago`;
-  return `Seen ${Math.floor(minutes / 1440)} d ago`;
 }
 
 export function comparablePacks(groups: Group[], now = Date.now()) {

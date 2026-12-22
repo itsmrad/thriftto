@@ -1,6 +1,6 @@
-export default function Loading() {
+export function Checking() {
   return (
-    <main className="wrap">
+    <>
       <p role="status" className="muted loading-note">
         Checking prices…
       </p>
@@ -14,6 +14,14 @@ export default function Loading() {
           </div>
         ))}
       </div>
+    </>
+  );
+}
+
+export default function Loading() {
+  return (
+    <main className="wrap">
+      <Checking />
     </main>
   );
 }
