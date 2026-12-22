@@ -33,7 +33,9 @@ export const text = (max: number) =>
     .max(max)
     .refine(
       (value) =>
-        value === value.trim() && !/[\p{Cc}\p{Bidi_Control}]/u.test(value),
+        // Cs is half a character, which a database refuses.
+        value === value.trim() &&
+        !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(value),
     );
 
 export const paiseSchema = z.int().nonnegative();

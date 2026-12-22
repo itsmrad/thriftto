@@ -133,7 +133,12 @@ function LocalWeb({ ref, ...props }: WebProps) {
   const inner = useRef<WebView>(null);
   const prefix = `${mock}/store/`;
   const uri = prefix + encodeURIComponent(props.source.uri);
-  const original = (url: string) => (url === uri ? props.source.uri : "");
+  const original = (url: string) => {
+    if (url === uri) return props.source.uri;
+    // Android messages name only the sender's origin.
+    if (!design.ios && url === mock) return new URL(props.source.uri).origin;
+    return "";
+  };
   function script(code: string) {
     return `if(window.location.href===${JSON.stringify(uri)}){((location)=>{${code}\n})(new URL(${JSON.stringify(props.source.uri)}))}true;`;
   }
@@ -640,7 +645,13 @@ export function StorePage({
                 beginLocation(nativeEvent.url);
                 return;
               }
-              if (!channel.current || nativeEvent.url !== activeUrl.current)
+              // Android names only the sender's origin; the one-time code below ties the reply to this page.
+              if (
+                !channel.current ||
+                (nativeEvent.url !== activeUrl.current &&
+                  (design.ios ||
+                    nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
+              )
                 return;
               const prefix = `thriftto-location:${channel.current}:`;
               if (!nativeEvent.data.startsWith(prefix)) return;
@@ -676,7 +687,7 @@ export function StorePage({
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
-                minutesLocationGate(nativeEvent.url)
+                minutesLocationGate(activeUrl.current)
               )
                 observe?.(page.provider, "guest");
               const closed =
@@ -840,10 +851,16 @@ export function StorePage({
   return (
     <Modal
       animationType={reduced ? "none" : "slide"}
+      // iOS stops hidden store pages behind a "fullScreen" screen.
+      presentationStyle="overFullScreen"
       onRequestClose={close}
       statusBarTranslucent
     >
-      <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
+      <SafeAreaView
+        style={s.root}
+        edges={["top", "left", "right"]}
+        accessibilityViewIsModal
+      >
         <StatusBar
           barStyle={scheme === "light" ? "dark-content" : "light-content"}
         />
@@ -1267,7 +1284,9 @@ function JobPage({
         type: "message",
         data,
         url: job.url,
-        ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
+        ...(job.kind === "search" && {
+          listingUrl: design.ios ? nativeEvent.url : started.current,
+        }),
       };
       if (data.includes('"blocked"')) {
         const capture = acceptCapture(data, job.provider, new Date());

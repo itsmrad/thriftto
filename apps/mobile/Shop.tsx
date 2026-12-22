@@ -350,10 +350,16 @@ export default function Shop({
   return (
     <Modal
       animationType={reduced ? "none" : "slide"}
+      // iOS stops hidden store pages behind a "fullScreen" screen.
+      presentationStyle="overFullScreen"
       onRequestClose={requestClose}
       statusBarTranslucent
     >
-      <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
+      <SafeAreaView
+        style={s.root}
+        edges={["top", "left", "right"]}
+        accessibilityViewIsModal
+      >
         <StatusBar
           barStyle={scheme === "light" ? "dark-content" : "light-content"}
         />
