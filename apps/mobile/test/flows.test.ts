@@ -13,6 +13,42 @@ import * as shopping from "../shopping.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
+function loadUiButton(native: Record<string, unknown>) {
+  const source = readFileSync(new URL("../ui.tsx", import.meta.url), "utf8");
+  const { code } = transformSync(source, {
+    loader: "tsx",
+    jsx: "automatic",
+    format: "cjs",
+  });
+  const module = { exports: {} as { Button: ComponentType } };
+  runInNewContext(code, {
+    module,
+    exports: module.exports,
+    require: (id: string) =>
+      id.startsWith("react/") || id === "react"
+        ? require(id)
+        : id === "react-native"
+          ? native
+          : id === "./tokens"
+            ? require("../tokens.ts")
+            : id === "expo-haptics"
+              ? { selectionAsync: async () => {} }
+              : id === "expo-glass-effect"
+                ? {
+                    GlassView: "GlassView",
+                    isGlassEffectAPIAvailable: () => false,
+                    isLiquidGlassAvailable: () => false,
+                  }
+                : id === "expo-system-ui"
+                  ? { setBackgroundColorAsync: async () => {} }
+                  : id === "react-native-safe-area-context"
+                    ? { SafeAreaView: "SafeArea" }
+                    : id === "react-native-svg"
+                      ? { default: "Svg", Path: "Path" }
+                      : {},
+  });
+  return module.exports.Button;
+}
 const offer: ReviewItem = {
   id: "a",
   provider: "blinkit",
@@ -56,6 +92,24 @@ function renderScreen(
     format: "cjs",
   });
   const module = { exports: {} as Record<string, ComponentType> };
+  const realButton = overrides.realButton
+    ? loadUiButton({
+        Pressable: "Pressable",
+        Platform: { OS: "ios" },
+        PlatformColor: () => "accent",
+        Appearance: { getColorScheme: () => "light" },
+        StyleSheet: { create: (styles: unknown) => styles },
+        View: "View",
+        Text: "Text",
+        Easing: { out: () => undefined, bezier: () => undefined },
+        AccessibilityInfo: {
+          announceForAccessibility() {},
+          isReduceMotionEnabled: async () => true,
+          addEventListener: () => ({ remove() {} }),
+        },
+        AppState: { addEventListener: () => ({ remove() {} }) },
+      })
+    : undefined;
   const deps: Record<string, unknown> = {
     "react-native": {
       Linking: overrides.Linking,
@@ -67,6 +121,10 @@ function renderScreen(
       StatusBar: "StatusBar",
       Modal: "Modal",
       ScrollView: "scroll",
+      Pressable: "Pressable",
+      Platform: { OS: "ios" },
+      Appearance: { getColorScheme: () => "light" },
+      Easing: { out: () => undefined, bezier: () => undefined },
       KeyboardAvoidingView: "keyboard",
       useWindowDimensions: () => ({ width: 360, height: 720 }),
       Keyboard: { dismiss() {} },
@@ -116,8 +174,8 @@ function renderScreen(
     "./ui": {
       palette: {},
       scheme: "light",
-      design: {},
-      Button: "button",
+      design: { target: 44 },
+      Button: realButton ?? "button",
       Bar: "bar",
       Icon: "icon",
       Mark: "mark",
@@ -2717,13 +2775,34 @@ test("a store that needs the user is named while prices show, and its action sta
       hasProducts: true,
       reduced: true,
     },
-    {},
+    { realButton: true },
     "Results",
   );
-  const line = renderer.root.findByProps({
-    accessibilityLabel: "Zepto needs attention",
-  });
-  assert.equal(line.props.accessibilityRole, "header");
+  const heading = renderer.root.findByProps({ accessibilityRole: "header" });
+  assert.equal(heading.props.children, "Zepto needs attention");
+  const strip = renderer.root.findByProps({ horizontal: true });
+  const order = renderer.root.findAll(
+    (node) =>
+      node.props.accessibilityRole === "header" ||
+      node.props.horizontal === true ||
+      node.props.accessibilityLabel === "Zepto needs attention",
+  );
+  assert.equal(order[0], heading);
+  assert.equal(order[1], strip);
+  const line = renderer.root.find(
+    (node) =>
+      String(node.type) === "Pressable" &&
+      node.props.accessibilityLabel === "Zepto needs attention",
+  );
+  assert.equal(line.props.accessibilityRole, "button");
+  assert.equal(
+    renderer.root.findAllByProps({ accessibilityRole: "header" }).length,
+    1,
+  );
+  assert.equal(
+    renderer.root.findAll((node) => node.props.style?.opacity === 0).length,
+    0,
+  );
   assert.match(JSON.stringify(renderer.toJSON()), /Zepto: Didn’t load in time/);
   press("Zepto needs attention");
   press("Retry Zepto");
@@ -2737,7 +2816,7 @@ test("a store that needs the user is named while prices show, and its action sta
   act(() => renderer.unmount());
 });
 
-test("two short store names share the attention line, and longer pairs fall back to a count", () => {
+test("two store names always share the attention line", () => {
   const pair = renderScreen(
     "Stores",
     {
@@ -2787,7 +2866,7 @@ test("two short store names share the attention line, and longer pairs fall back
   );
   assert.ok(
     wide.renderer.root.findByProps({
-      accessibilityLabel: "2 stores need attention",
+      accessibilityLabel: "Amazon Now and Flipkart Minutes need attention",
     }),
   );
   act(() => wide.renderer.unmount());
@@ -2898,5 +2977,81 @@ test("priced results with every store settled show no attention line", () => {
     renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
     "Your stores",
   );
+  act(() => renderer.unmount());
+});
+
+test("a searching store keeps the attention line's height after prices show", () => {
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      ...connectedAll,
+      results: {
+        ...settled,
+        blinkit: { status: "found", items: [offer] },
+        zepto: "loading",
+      },
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  assert.equal(
+    renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
+    "Your stores",
+  );
+  assert.equal(
+    renderer.root.findAllByProps({
+      accessibilityLabel: "Your stores",
+    }).length,
+    0,
+  );
+  const slot = renderer.root.findAll(
+    (node) =>
+      node.props.style &&
+      !Array.isArray(node.props.style) &&
+      node.props.style.flexWrap === "wrap" &&
+      node.props.style.minHeight === 44,
+  );
+  assert.equal(slot.length, 1);
+  act(() => renderer.unmount());
+});
+
+test("an Instamart refusal is named on the attention line while prices show", () => {
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      ...connectedAll,
+      results: {
+        ...settled,
+        blinkit: { status: "found", items: [offer] },
+        instamart: {
+          status: "attention",
+          reason: "blocked",
+          url: "https://www.swiggy.com/instamart",
+        },
+      },
+      fix: test.mock.fn(),
+      hasProducts: true,
+      reduced: true,
+    },
+    { realButton: true },
+    "Results",
+  );
+  assert.equal(
+    renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
+    "Instamart needs attention",
+  );
+  const line = renderer.root.find(
+    (node) =>
+      String(node.type) === "Pressable" &&
+      node.props.accessibilityLabel === "Instamart needs attention",
+  );
+  assert.equal(line.props.accessibilityRole, "button");
+  assert.match(
+    JSON.stringify(renderer.toJSON()),
+    /Instamart is busy. Retry in a minute/,
+  );
+  press("Instamart needs attention");
   act(() => renderer.unmount());
 });

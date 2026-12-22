@@ -1733,17 +1733,18 @@ export function Results({
   });
   const firstNeed = needsUser[0];
   const secondNeed = needsUser[1];
-  const named =
-    firstNeed && secondNeed && needsUser.length === 2
-      ? `${STORES[firstNeed].name} and ${STORES[secondNeed].name} need attention`
-      : "";
   const attention = !firstNeed
     ? undefined
     : needsUser.length === 1
       ? `${STORES[firstNeed].name} needs attention`
-      : needsUser.length === 2 && named.length <= 34
-        ? named
+      : needsUser.length === 2 && secondNeed
+        ? `${STORES[firstNeed].name} and ${STORES[secondNeed].name} need attention`
         : `${needsUser.length} stores need attention`;
+  const heldSlot = useRef(false);
+  if (!hasProducts) heldSlot.current = false;
+  else if (searching) heldSlot.current = true;
+  const reserveAttention =
+    hasProducts && (Boolean(attention) || searching || heldSlot.current);
   const details = issues.map(({ provider, hint, diagnostic, address }) => (
     <View key={provider} style={s.detail}>
       <Text style={[s.note, s.warn]}>
@@ -1769,9 +1770,9 @@ export function Results({
           Your stores
         </Text>
       )}
-      {hasProducts && !attention && (
-        <Text accessibilityRole="header" style={s.hidden}>
-          Your stores
+      {hasProducts && (
+        <Text accessibilityRole="header" style={s.name}>
+          {attention ?? "Your stores"}
         </Text>
       )}
       {!hasProducts && skipped > 0 && (
@@ -1862,17 +1863,19 @@ export function Results({
           );
         })}
       </ScrollView>
-      {hasProducts && attention && firstNeed && (
-        <Button
-          accessibilityLabel={attention}
-          accessibilityRole="header"
-          style={s.attention}
-          onPress={() => openStore(firstNeed)}
-        >
-          <Text style={[s.note, s.warn, s.grow]}>{attention}</Text>
-          <Icon name="next" size={16} color={c.warning} />
-        </Button>
-      )}
+      {reserveAttention &&
+        (attention && firstNeed ? (
+          <Button
+            accessibilityLabel={attention}
+            style={s.attention}
+            onPress={() => openStore(firstNeed)}
+          >
+            <Text style={[s.note, s.warn, s.grow]}>{attention}</Text>
+            <Icon name="next" size={16} color={c.warning} />
+          </Button>
+        ) : (
+          <View style={s.attention} />
+        ))}
       {details}
       {searching && !hasProducts ? (
         <View
@@ -1991,6 +1994,7 @@ const s = StyleSheet.create({
   attention: {
     minHeight: design.target,
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
   },
