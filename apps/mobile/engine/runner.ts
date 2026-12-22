@@ -419,13 +419,14 @@ export function createEngine(options: {
       return {
         become,
         behindRides: () => !!run.slot?.behindRides(),
-        run({ id, name }) {
+        async run({ id, name }) {
+          // The caller may be inside one of our callbacks. Only after it has every page that must close
+          // for this one been told, so nothing is pressed before that.
+          await undefined;
           const { doc } = run;
-          if (!doc || run.seen.includes(id)) return Promise.resolve("refused");
+          if (!doc || run.seen.includes(id)) return "refused";
           if (!run.locked && !become("locked"))
-            return Promise.resolve(
-              run.slot?.behindRides() ? "behind-rides" : "refused",
-            );
+            return run.slot?.behindRides() ? "behind-rides" : "refused";
           run.seen = [...run.seen, id];
           run.pressed = true;
           return new Promise((resolve) => {

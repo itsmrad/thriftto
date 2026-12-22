@@ -291,6 +291,73 @@ test("a site that refuses pauses its other source, and nobody else", async () =>
   assert.deepEqual(p.loads, ["amazon-now", "blinkit"]);
 });
 
+test("a caller that asks again at once for a refused store can't freeze the app", async () => {
+  const p = await phone({ sites: { "amazon-now": "403" } });
+  p.open("amazon-now");
+  p.time.advance(600);
+  let refused = 0;
+  const ask = () =>
+    void p.engine.open<number[]>(
+      {
+        source: "amazon",
+        url: "https://amazon.example/s?q=milk",
+        keep: "once",
+        timeoutMs: 15_000,
+        answer,
+      },
+      (read) => {
+        assert.equal(state(read), "blocked");
+        assert.ok(++refused < 10);
+        ask();
+      },
+    );
+  ask();
+  p.open("blinkit");
+  p.time.advance(50_000);
+  assert.equal(refused, 6);
+  assert.equal(p.reads.blinkit?.state, "ok");
+  assert.deepEqual(p.loads, ["amazon-now", "blinkit"]);
+});
+
+test("nothing is pressed before the other page on the site has closed", async () => {
+  const p = await phone();
+  const ride = p.open("uber", { keep: "held" });
+  p.time.advance(3_000);
+  ride.show();
+  // Fares from the same company load in the background.
+  p.engine.open<number[]>(
+    {
+      source: "uber",
+      url: "https://uber.example/s?q=milk",
+      keep: "once",
+      timeoutMs: 15_000,
+      answer,
+    },
+    () => {},
+  );
+  p.time.advance(1_000);
+  assert.equal(p.engine.pages().length, 2);
+  let pagesAtPress = 0;
+  const run = p.runIn(p.viewOf("uber") as string);
+  p.engine.attach(p.viewOf("uber") as string, (code) => {
+    if (code.includes("book")) pagesAtPress = p.engine.pages().length;
+    run(code);
+  });
+  // The caller presses from inside the limiter's own callback.
+  let pressed: Promise<string> | undefined;
+  p.limiter.acquire({ id: "zepto", mode: "groceries", site: "zepto" }, "user", {
+    start: (page) => {
+      pressed = ride.run({ id: "a", name: "book" });
+      page.release();
+    },
+    stop() {},
+    refused() {},
+  });
+  assert.equal(await pressed, "accepted");
+  assert.equal(pagesAtPress, 1);
+  assert.equal(p.booked(), 1);
+});
+
 test("offline, one load fails and the rest wait for the network", async () => {
   const p = await phone();
   for (const id of STORES) p.sites[id] = "offline";
@@ -396,11 +463,13 @@ test("a press nobody answers is unknown, and a late answer changes nothing", asy
   const key = lost.viewOf("uber") as string;
   lost.engine.attach(key, () => {});
   const silent = page.run({ id: "a", name: "book" });
+  await tick();
   lost.time.advance(COMMAND_MS);
   assert.equal(await silent, "unknown");
   // The same press again isn't even sent.
   assert.equal(await page.run({ id: "a", name: "book" }), "refused");
   const moved = page.run({ id: "b", name: "book" });
+  await tick();
   lost.crash(key);
   assert.equal(await moved, "unknown");
   const closing = await phone();
@@ -408,6 +477,7 @@ test("a press nobody answers is unknown, and a late answer changes nothing", asy
   closing.time.advance(3_000);
   closing.engine.attach(closing.viewOf("uber") as string, () => {});
   const closed = other.run({ id: "a", name: "book" });
+  await tick();
   other.close();
   assert.equal(await closed, "unknown");
   assert.deepEqual(closing.gone, []);
@@ -503,6 +573,7 @@ test("a press that moves the page on still counts as accepted", async () => {
     run(code);
   });
   const result = page.run({ id: "a", name: "book" });
+  await tick();
   p.time.advance(COMMAND_MS);
   assert.equal(await result, "accepted");
 });

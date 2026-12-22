@@ -12,6 +12,8 @@ export const PAGE_LIMIT = 3;
 /** Only while a ride search runs. Other modes then start nothing. */
 export const RIDE_PAGE_LIMIT = 4;
 export const PAUSES_MS = [60_000, 5 * 60_000, 30 * 60_000] as const;
+/** Who asks a paused site again at once hears `refused` after this, then after twice as long, up to a minute. */
+export const REFUSE_AGAIN_MS = 1_000;
 /** Backstop for a read whose owner never released it. Owners have shorter deadlines. */
 export const LOST_READ_MS = 150_000;
 
@@ -31,7 +33,10 @@ export type PageOwner = {
   start: (page: Page) => void;
   /** Unmount the page now. With `again` it waits in line and `start` follows. */
   stop: (again: boolean) => void;
-  /** The site refused us lately. Nothing is mounted or waiting. Asking again before `retryAt` is refused again. */
+  /**
+   * The site refused us lately. Nothing is mounted or waiting. This always comes in a later turn, so
+   * asking again from inside it can't freeze the app. Whoever does hears back ever later.
+   */
   refused: (retryAt: number) => void;
 };
 
@@ -42,6 +47,7 @@ export type Page = {
    * Changes a mounted page in place. False: refused, so don't press anything or keep the page.
    * `locked` and `searching` close an idle or reading page on the same site first. They are refused
    * beside a locked one there, and when every slot but one is locked: tell the user, and start nothing.
+   * Called inside a callback, that other page hears its `stop` only after the callback: press nothing until then.
    * A locked or searching page asked to be `user` stays as it is, which protects it more: true.
    */
   become: (kind: Exclude<PageKind, "read">) => boolean;
@@ -59,6 +65,8 @@ type Ticket = {
   order: number;
   parent?: Ticket;
   told?: boolean;
+  /** Marks one mount, so a start queued for an earlier one is void. */
+  turn?: object;
   quit?: boolean;
   timer?: unknown;
 };
@@ -99,6 +107,12 @@ export function createLimiter(options: {
   };
   const mounted: Ticket[] = [];
   const waiting: Ticket[] = [];
+  /** Asked for a paused site, and not told yet. */
+  const refusing: Ticket[] = [];
+  const answers = new Map<
+    string,
+    { next: number; gap: number; timer?: unknown }
+  >();
   const calls: (() => void)[] = [];
   const pauses = new Map<string, Pause>();
   /** Good reads from before the saved pauses were there. They end those too. */
@@ -148,12 +162,12 @@ export function createLimiter(options: {
   }
 
   function remove(ticket: Ticket) {
-    for (const list of [mounted, waiting]) {
+    for (const list of [mounted, waiting, refusing]) {
       const index = list.indexOf(ticket);
       if (index >= 0) list.splice(index, 1);
     }
     timers.clear(ticket.timer);
-    for (const child of [...mounted, ...waiting])
+    for (const child of [...mounted, ...waiting, ...refusing])
       if (child.parent === ticket) stop(child, false);
   }
 
@@ -189,8 +203,19 @@ export function createLimiter(options: {
     // The others close first, so there is never one page too many. A held ride that starts can end
     // the search by it, when only fares from the same company were waiting.
     trim(ticket);
+    const turn = {};
+    ticket.turn = turn;
     calls.push(() => {
-      if (ticket.told || !mounted.includes(ticket)) return;
+      if (ticket.turn !== turn || !mounted.includes(ticket)) return;
+      // An owner told just before this one may have paused the site or gone offline.
+      if (
+        ticket.kind !== "user" &&
+        (!mayStart() || pausedUntil(ticket.source.site))
+      ) {
+        stop(ticket, true);
+        settle();
+        return;
+      }
       ticket.told = true;
       try {
         ticket.owner.start(ticket.page);
@@ -275,26 +300,56 @@ export function createLimiter(options: {
     return pause.until > now() ? pause.until : undefined;
   }
 
-  /** Nobody waits for a paused site, also not a read that was just put back in line. */
+  const mayStart = () => loaded && online && active;
+
+  /** Nobody waits in line for a paused site, also not a read that was just put back. */
   function refuse() {
     let refused = false;
     for (const ticket of loaded ? [...waiting] : []) {
-      const until = pausedUntil(ticket.source.site);
+      const { site } = ticket.source;
+      const until = pausedUntil(site);
       if (!until) continue;
       refused = true;
       remove(ticket);
-      calls.push(() => {
-        if (!ticket.quit) ticket.owner.refused(until);
-      });
+      refusing.push(ticket);
+      const answer = answers.get(site) ?? { next: 0, gap: 0 };
+      answers.set(site, answer);
+      if (answer.timer) continue;
+      const early = answer.next - now();
+      const wait = early > 0 ? Math.min(early, answer.gap, until - now()) : 0;
+      answer.gap =
+        early > 0 ? Math.min(answer.gap * 2, PAUSES_MS[0]) : REFUSE_AGAIN_MS;
+      answer.timer = timers.set(() => tellRefused(site), wait);
     }
     return refused;
+  }
+
+  /** Everyone who asked for this site hears it at once. If the pause is over, they get in line instead. */
+  function tellRefused(site: string) {
+    const answer = answers.get(site);
+    if (!answer?.timer) return;
+    timers.clear(answer.timer);
+    answer.timer = undefined;
+    answer.next = now() + answer.gap;
+    const until = pausedUntil(site);
+    for (const ticket of refusing.filter(
+      ({ source }) => source.site === site,
+    )) {
+      remove(ticket);
+      if (!until) waiting.push(ticket);
+      else
+        calls.push(() => {
+          if (!ticket.quit) ticket.owner.refused(until);
+        });
+    }
+    settle();
   }
 
   /** All state changes come first and owners hear about them after, so an owner may call back in. */
   function settle() {
     // Each step can change the limit or put a read back in line, so all three run until nothing changes.
     do trim();
-    while (refuse() || (loaded && online && active && startNext()));
+    while (refuse() || (mayStart() && startNext()));
     if (calling) return;
     calling = true;
     for (let call = calls.shift(); call; call = calls.shift())
@@ -420,6 +475,7 @@ export function createLimiter(options: {
     good(site: Site) {
       if (!loaded) early.add(site);
       if (pauses.delete(site) || !loaded) save();
+      tellRefused(site);
     },
     pausedUntil: (site: Site) => pausedUntil(site),
     /** Offline or in the background, nothing starts except a page the user opens. */
@@ -435,7 +491,7 @@ export function createLimiter(options: {
         kind,
         mounted: true,
       })),
-      ...waiting.map(({ source, kind }) => ({
+      ...[...waiting, ...refusing].map(({ source, kind }) => ({
         source: source.id,
         kind,
         mounted: false,
