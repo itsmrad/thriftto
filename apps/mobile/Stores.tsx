@@ -330,6 +330,7 @@ export function StorePage({
   page,
   done,
   unverified,
+  dropRefusal,
   close,
   reduced,
 }: {
@@ -343,6 +344,8 @@ export function StorePage({
   reconcile: (() => void) | undefined;
   done: (pinNotShown?: boolean) => void;
   unverified: (state: Connection, outcome: StoreResult) => void;
+  /** Set while the store list still shows an earlier Instamart refusal. */
+  dropRefusal?: (() => void) | undefined;
   close: () => void;
   reduced: boolean;
 }) {
@@ -402,10 +405,13 @@ export function StorePage({
   }, [lookup]);
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
+  const wasRefused = useRef(!!dropRefusal);
   function fallback(state: Connection, timeout = false) {
-    if (!background || settled.current || verification.current) return;
-    settled.current = true;
-    channel.current = "";
+    if (settled.current || verification.current) return;
+    if (background) {
+      settled.current = true;
+      channel.current = "";
+    } else if (!pauses || !wasRefused.current) return;
     unverified(
       state,
       timeout || state === "retry"
@@ -431,6 +437,7 @@ export function StorePage({
     page.mode !== "checkout";
   const [busy, setBusy] = useState(() => pauses && instamartBusy());
   function pause() {
+    wasRefused.current = true;
     opened.current = false;
     setLoaded(false);
     setNotice("");
@@ -675,11 +682,13 @@ export function StorePage({
               if (
                 state === "synced" ||
                 (state === "unknown" && addressUrl === page.uri)
-              )
+              ) {
+                dropRefusal?.();
                 finish(state === "unknown");
-              else if (background)
-                fallback(state === "login" ? "login" : "address");
-              else
+                return;
+              }
+              fallback(state === "login" ? "login" : "address");
+              if (!background)
                 setNotice(
                   state === "login"
                     ? "Sign in to set location"
@@ -698,6 +707,7 @@ export function StorePage({
             setLoaded(false);
             setDiagnostic(undefined);
             setNotice("Couldn’t load the store. Close and retry.");
+            fallback("retry");
           },
           onHttpError: ({ nativeEvent }) => {
             if (
@@ -717,13 +727,16 @@ export function StorePage({
           },
           onLoad: (event) => {
             if (settled.current) return;
-            if (background && !isLocationPage(event.nativeEvent.url)) {
+            if (
+              (background || (sync && dropRefusal)) &&
+              !isLocationPage(event.nativeEvent.url)
+            ) {
               fallback(
                 signInRedirect(page.uri, event.nativeEvent.url)
                   ? "login"
                   : "address",
               );
-              return;
+              if (background) return;
             }
             setLoaded(true);
             if (accountOnly) {

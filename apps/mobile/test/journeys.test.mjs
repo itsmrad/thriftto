@@ -531,7 +531,7 @@ test("a refused Instamart sync keeps the store connected and says it is busy", a
 });
 const instamart = "https://www.swiggy.com/instamart";
 /** A refused sync, then the store list's Instamart row, opened and retried after the pause. */
-async function retriedInstamart(t) {
+async function retriedInstamart(t, answer = "synced") {
   const ui = await launch(t, false, ["instamart"]);
   await ui.press(/^Connect your stores/);
   await ui.press("Sync location to all stores");
@@ -551,13 +551,13 @@ async function retriedInstamart(t) {
   await ui.press("Retry Instamart");
   const script = await ui.load(page());
   const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
-  await ui.send(page(), `thriftto-location:${token}:synced`);
+  if (answer) await ui.send(page(), `thriftto-location:${token}:${answer}`);
   const closed = async () => {
     await ui.press("Close Instamart");
     if (!ui.labels().includes("Close store list"))
       await ui.press(/^Connect your stores/);
   };
-  return { ui, refuse, closed };
+  return { ui, page, refuse, closed };
 }
 test("a later Instamart answer replaces an old refusal", async (t) => {
   const { ui, closed } = await retriedInstamart(t);
@@ -565,6 +565,49 @@ test("a later Instamart answer replaces an old refusal", async (t) => {
   await closed();
   assert.doesNotMatch(ui.text(), /Instamart is busy/);
   ui.label(/^Instamart, Sign in/);
+});
+for (const [name, answer, finish, row] of [
+  ["sign in", "login", undefined, /^Instamart, Sign in/],
+  ["set address", "address", undefined, /^Instamart, Set location/],
+  ["timed out", "", ({ ui }) => ui.tick(60_000), /^Instamart, Set location/],
+  [
+    "sign-in page",
+    "",
+    ({ page }) =>
+      act(async () =>
+        page().onLoad({
+          nativeEvent: { url: "https://www.swiggy.com/login" },
+        }),
+      ),
+    /^Instamart, Sign in/,
+  ],
+  [
+    "load error",
+    "",
+    ({ page }) =>
+      act(async () => page().onError({ nativeEvent: { url: instamart } })),
+    /^Instamart, Retry/,
+  ],
+  ["location set", "synced", undefined, /^Instamart, Connected/],
+])
+  test(`a location step that ends as "${name}" replaces an old refusal`, async (t) => {
+    const journey = await retriedInstamart(t, answer);
+    await finish?.(journey);
+    await journey.closed();
+    assert.doesNotMatch(journey.ui.text(), /Instamart is busy/);
+    journey.ui.label(row);
+  });
+test("a second refusal after a location answer shows as busy again", async (t) => {
+  const { ui, refuse, closed } = await retriedInstamart(t, "login");
+  await refuse();
+  await closed();
+  assert.match(ui.text(), /Instamart is busy/);
+});
+test("closing a retried Instamart page before it answers keeps the refusal", async (t) => {
+  const { ui, closed } = await retriedInstamart(t, "");
+  await closed();
+  assert.match(ui.text(), /Instamart is busy/);
+  ui.label(/^Instamart, Connected/);
 });
 test("a refused Instamart page stops the price check it was running", async (t) => {
   const { ui, refuse, closed } = await retriedInstamart(t);

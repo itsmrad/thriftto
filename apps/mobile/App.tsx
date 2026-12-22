@@ -1484,6 +1484,17 @@ function Compare() {
           key={`${page.provider}:${page.mode}:${page.uri}`}
           page={page}
           done={finishPage}
+          dropRefusal={
+            instamartRefused(
+              page.provider,
+              refusal ?? storeResults[page.provider],
+            )
+              ? () => {
+                  setRefusal(undefined);
+                  setStoreResults(({ instamart: _, ...rest }) => rest);
+                }
+              : undefined
+          }
           unverified={(state, outcome) => {
             if (instamartRefused(page.provider, outcome))
               return setRefusal(outcome);
