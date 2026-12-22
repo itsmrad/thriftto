@@ -1081,6 +1081,49 @@ test("Instamart's own location button receives the delivery point chosen in thri
   act(() => renderer.unmount());
 });
 
+test("a reload remembers that Share location was pressed, and the tap message needs the button", async () => {
+  const injectJavaScript = test.mock.fn((_: string) => {});
+  const page = require("../search.ts").setupPage("instamart", "address");
+  const area = {
+    locality: "Sample Area",
+    pin: "400001",
+    point: { latitude: 20, longitude: 80 },
+  };
+  for (const [state, message] of [
+    ["tap-share", /Tap “Share location” on Instamart/],
+    ["manual", /Finish location on Instamart. Choose Sample Area/],
+  ] as const) {
+    injectJavaScript.mock.resetCalls();
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, displayArea: area, ...area },
+      { "./store-point": require("../store-point.ts") },
+      "StorePage",
+      false,
+      { injectJavaScript },
+    );
+    await act(async () => {});
+    const event = { nativeEvent: { url: page.uri } };
+    const send = (text: string) =>
+      act(() =>
+        find("web").props.onMessage({
+          nativeEvent: { url: page.uri, data: `thriftto-location:job:${text}` },
+        }),
+      );
+    const target = () => injectJavaScript.mock.calls.at(-1)?.arguments[0] ?? "";
+    act(() => find("web").props.onLoad(event));
+    assert.doesNotMatch(target(), /"shared":/);
+    send("shared:-123");
+    act(() => find("web").props.onLoadStart(event));
+    act(() => find("web").props.onLoad(event));
+    assert.equal(injectJavaScript.mock.callCount(), 2);
+    assert.match(target(), /"shared":"-123"/);
+    send(state);
+    assert.match(JSON.stringify(renderer.toJSON()), message);
+    act(() => renderer.unmount());
+  }
+});
+
 test("parallel lazy listings each have space to render offscreen product photos", () => {
   const jobs = [
     { provider: "blinkit", url: "https://blinkit.com/s/?q=milk" },
