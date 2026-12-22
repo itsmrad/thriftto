@@ -369,7 +369,7 @@ export function Assistant({
                 use the packs you choose and include estimated fees, before
                 unknown charges. The store confirms the final price.
               </Text>
-              {partial === 0 && (
+              {partial === 0 && current.every((line) => line.items) && (
                 <Text style={s.note}>
                   No store has all your items{checking ? " yet" : ""}.
                 </Text>

@@ -279,14 +279,31 @@ test("the pasted list sets a store with only some items apart, below the complet
   assert.doesNotMatch(text, /Blinkit · 1 of 2 items · ₹|No store has all/);
 });
 
-test("the pasted list says yet only until every line is searched and chosen", (t) => {
+test("the pasted list says it only once every line is searched, with yet until each is settled", (t) => {
   const ui = preview(t);
-  assert.match(ui.text(), /No store has all your items yet\./);
   assert.match(ui.text(), /Blinkit · 0 of 2 items/);
+  assert.doesNotMatch(ui.text(), /No store has all/);
   ui.press("Search stores for 1 × milk 500 ml");
-  ui.finish(() => []);
-  assert.match(ui.text(), /No store has all your items yet\./);
+  ui.finish((provider) =>
+    provider === "blinkit"
+      ? [
+          {
+            productId: "1",
+            productUrl: "https://blinkit.com/prn/x/prid/1",
+            storeId: "web",
+            label: "Toned Milk",
+            variant: "Toned Milk",
+            pack: "500 ml",
+            priceInr: "27",
+            available: true,
+          },
+        ]
+      : [],
+  );
+  assert.doesNotMatch(ui.text(), /No store has all/);
   ui.press("Search stores for 1 × onion 1 kg");
   ui.finish(() => []);
+  assert.match(ui.text(), /No store has all your items yet\./);
+  ui.pressStarting("Toned Milk · 500 ml · Blinkit");
   assert.match(ui.text(), /No store has all your items\./);
 });

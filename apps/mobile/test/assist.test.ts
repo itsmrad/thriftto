@@ -383,6 +383,65 @@ test("no incomplete totals or splits; full baskets count quantities, fees and ex
   );
 });
 
+test("a digit in a name is never read as a count", () => {
+  for (const raw of [
+    "buldak 2x spicy 140 g",
+    "surf excel 2x power 1 kg",
+    "cheese x 2 slices",
+    "7 up 5 star",
+    "5 star 7 up",
+    "7 up 7 up",
+  ])
+    assert.equal(parseLine(raw), undefined, raw);
+  for (const [raw, query, packHint, qty] of [
+    ["5 star anise", "star anise", null, 5],
+    ["5 star fruit", "star fruit", null, 5],
+    // The same form as "2x milk": accepted.
+    ["2x spicy noodles", "spicy noodles", null, 2],
+    ["2x milk", "milk", null, 2],
+    ["milk 2x", "milk", null, 2],
+    ["milk 2x500ml", "milk", "500 ml", 2],
+    ["500 ml x 2 milk", "milk", "500 ml", 2],
+  ] as const)
+    assert.deepEqual(parseLine(raw), { query, packHint, qty }, raw);
+});
+
+test("a complete store comes first also with unknown fees or unconfirmed, then the fullest", (t) => {
+  const zepto = { ...other, priceInr: "95" };
+  // Blinkit, connected first, lacks the second item.
+  const lines = parseList("milk,bread").map((line, i) => ({
+    ...line,
+    chosen: zepto,
+    items: i ? [zepto] : [milk, zepto],
+  }));
+  const order = (
+    list: typeof lines,
+    stores: readonly ReviewItem["provider"][] = connected,
+    unconfirmed: ReviewItem["provider"][] = [],
+  ) =>
+    compareList(list, stores, unconfirmed, now, milk.pin).stores.map(
+      (store) => store.provider,
+    );
+  assert.deepEqual(order(lines, connected, ["zepto"]), ["zepto", "blinkit"]);
+  // Nobody has everything: Zepto lacks one item of three, Blinkit two, Instamart all.
+  const three = parseList("milk,bread,eggs").map((line, i) => ({
+    ...line,
+    chosen: zepto,
+    items: i === 0 ? [milk, zepto] : i === 1 ? [zepto] : [],
+  }));
+  assert.deepEqual(order(three, ["instamart", "blinkit", "zepto"]), [
+    "zepto",
+    "blinkit",
+    "instamart",
+  ]);
+  const fee = FEE_CONFIG.stores.zepto.handlingPaise;
+  Object.assign(FEE_CONFIG.stores.zepto, { handlingPaise: null });
+  t.after(() => {
+    Object.assign(FEE_CONFIG.stores.zepto, { handlingPaise: fee });
+  });
+  assert.deepEqual(order(lines), ["zepto", "blinkit"]);
+});
+
 test("the pasted list puts complete stores first, by total, never an unconfirmed one ahead", (t) => {
   const zepto = { ...other, priceInr: "95" };
   const order = (
@@ -430,8 +489,8 @@ test("the pasted list puts complete stores first, by total, never an unconfirmed
     i ? line : { ...line, chosen: zepto, items: [zepto] },
   );
   assert.deepEqual(order(none), [
-    ["blinkit", 2, false],
     ["zepto", 1, false],
+    ["blinkit", 2, false],
   ]);
 
   const fee = FEE_CONFIG.stores.blinkit.handlingPaise;
