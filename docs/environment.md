@@ -19,17 +19,12 @@ infisical run -- corepack pnpm --filter @thriftto/mobile dev
 infisical run -- corepack pnpm --filter @thriftto/mcp dev
 ```
 
-For an MCP client, build first, then launch `infisical` with these arguments
-(the server's stdout stays clean):
-
-```sh
-infisical run --silent --project-config-dir /absolute/path/to/repo -- node /absolute/path/to/repo/apps/mcp/dist/index.js
-```
-
 A stored value replaces one already set in your shell. To override it for one
-run, put `env` after `--`:
+run, put `env` after `--`. Web and the API both read `THRIFTTO_API_PORT`, so
+start the API with the same override:
 
 ```sh
+infisical run --path=/ --path=/api -- env THRIFTTO_API_PORT=3001 corepack pnpm --filter @thriftto/api dev
 infisical run -- env THRIFTTO_API_PORT=3001 corepack pnpm --filter @thriftto/web dev
 ```
 
@@ -41,7 +36,9 @@ THRIFTTO_CATALOG_PATH=/absolute/path/to/catalog.json infisical run --path=/ --pa
 
 `EXPO_PUBLIC_*` values are compiled into the mobile app, so never put a secret
 in one. After changing one, add `--clear` to the mobile command. The `dev` API
-address is loopback, which works in a simulator but not on a physical device.
+address is loopback, which works in the iOS Simulator; on an Android emulator
+run `adb reverse tcp:3000 tcp:3000` first (not tried). It does not work on a
+physical device.
 EAS builds do not use `infisical run`; they read `apps/mobile/eas.json` and the
 EAS environment.
 
@@ -66,5 +63,5 @@ feature stays off until the variables it requires are set.
 | `EXPO_PUBLIC_AMAZON_NOW_URL`  | Mobile   | No     | No, has a default                                      |
 | `EXPO_PUBLIC_BUILD_PROFILE`   | Mobile   | No     | No, set by EAS builds                                  |
 
-The `catalog:import` and other scripts read none of these. `NODE_ENV`,
+`catalog:import` reads none of these. `NODE_ENV`,
 `NODE_TEST_CONTEXT` and `EAS_BUILD_PROFILE` are set by the tools themselves.
