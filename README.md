@@ -1,300 +1,362 @@
-# thriftto
+<h1 align="center">thriftto</h1>
 
-Compare quick-commerce item prices by Indian PIN code. The website reads `/v2/prices` on the local HTTP API. The API and MCP tool search authorized catalog observations, never stores.
+<p align="center">
+  <strong>Compare one grocery list across seven Indian quick-delivery stores, on your phone.</strong>
+  <br />
+  <br />
+  <a href="docs/getting-started.md">Getting started</a>
+  &middot;
+  <a href="docs/adr/README.md">Design decisions</a>
+  &middot;
+  <a href="#roadmap">Roadmap</a>
+  &middot;
+  <a href="https://github.com/itsmrad/thriftto/issues">Issues</a>
+</p>
 
-## Setup
+<p align="center">
+  <a href="https://github.com/itsmrad/thriftto/actions/workflows/ci.yml"><img src="https://github.com/itsmrad/thriftto/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white" alt="TypeScript 6">
+</p>
 
-Use Node.js 24 LTS (`.node-version` pins the CI version) with Corepack.
-Run these commands from the repository root. Corepack reads the exact pnpm
-version from `package.json` without requiring a global pnpm installation.
+## Table of contents
+
+- [About](#about)
+- [Built with](#built-with)
+- [Architecture](#architecture)
+- [System design decisions](#system-design-decisions)
+- [Engineering facts](#engineering-facts)
+- [Privacy and security](#privacy-and-security)
+- [Getting started](#getting-started)
+- [Environment variables](#environment-variables)
+- [Scripts](#scripts)
+- [Testing](#testing)
+- [Repository structure](#repository-structure)
+- [Documentation](#documentation)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [Licence](#licence)
+
+## About
+
+The same milk has a different price in every quick-delivery app, and each app shows only its own. thriftto opens the stores on your phone, reads their prices for your delivery area, and puts equal packs side by side. You order and pay at the store.
+
+It is in development. It isn't in the App Store or Google Play, and it hasn't been tried on an Android device.
+
+### What it does today
+
+- **Compares seven stores:** Blinkit, Zepto, Instamart, BigBasket, Amazon Now, Flipkart Minutes and JioMart. Prices appear as each store answers, and one store that fails doesn't take the others with it. [`search.ts`](apps/mobile/search.ts)
+- **Compares equal packs only,** with unit prices, sorting and a brand filter. Sponsored results are left out. [`shopping.ts`](apps/mobile/shopping.ts), [`grid.ts`](apps/mobile/grid.ts)
+- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
+- **Reads a pasted list,** with common Hindi words such as "doodh". [`list.ts`](apps/mobile/list.ts)
+- **Suggests how to split a basket:** the best single store against up to three orders, on items and estimated fees. Other charges are not known. [`basket/`](apps/mobile/basket/index.ts)
+- **Fills the store's cart,** one item at a time, and says "Quantity not confirmed" when the store doesn't show it. You pay on the store's page. [`cart.ts`](apps/mobile/cart.ts)
+- **Searches a price file you supply,** through a [local website, an HTTP API and an MCP tool](docs/http-api.md). None of them contacts a store, and the website isn't online.
+
+### What is being built
+
+None of this works yet, even where a part of it is already in the code.
+
+- Prices from a delivery area we couldn't confirm never count as the lowest or as a saving.
+- One engine for all store pages. Its [limiter](apps/mobile/engine/limiter.ts) is tested; no screen uses it.
+- Amazon search in a second tab. A [reader](packages/capture/src/parsers/shop-amazon.ts) exists; no screen uses it.
+- Ride fares from Rapido, Ola and Uber, then booking inside thriftto.
+- Shared price history. The [API](docs/http-api.md#price-sharing-api) is tested; it isn't hosted and nothing sends prices to it.
+- A new website, optional sign-in, and anonymous usage data with an off switch.
+
+## Built with
+
+| Part | Choice | Why |
+| --- | --- | --- |
+| App | [Expo](https://expo.dev) 58, [React Native](https://reactnative.dev) 0.88 | One app for iOS and Android, with real web views for store pages |
+| Website | [Next.js](https://nextjs.org) 16, [React](https://react.dev) 19 | Pages are made on the server, so they open fast and need little script |
+| Local API | Node.js 24 `http` | Four routes on one machine need no framework |
+| Price-sharing API | [Fastify](https://fastify.dev) 5 | Request limits and size limits are ready-made |
+| Database | [Neon](https://neon.com) Postgres 18, Singapore | Plain Postgres that somebody else runs, and that can be moved |
+| Data checks | [Zod](https://zod.dev) 4 | One description gives both the type and the check |
+| AI tool access | [Model Context Protocol](https://modelcontextprotocol.io) | One read-only search tool works in any MCP client |
+| Map | [Leaflet](https://leafletjs.com), [OpenStreetMap](https://www.openstreetmap.org/copyright) | Bundled with the app, no map key |
+| Workspace | TypeScript 6, [pnpm](https://pnpm.io) 12, [Biome](https://biomejs.dev) | One language, one lockfile, one tool for style and lint |
+| Tests | Node's test runner, [Playwright](https://playwright.dev), [Maestro](https://maestro.dev) | Fast unit tests, real browser engines for page scripts, real taps on iOS |
+
+## Architecture
+
+### The whole system
+
+Dotted lines are built or planned but not in use. The app works without any server of ours.
+
+```mermaid
+flowchart LR
+  subgraph phone["Your phone"]
+    app["App<br/>Expo, React Native"]
+    views["Web views<br/>store pages + readers"]
+    app <--> views
+  end
+  stores["Seven store websites"]
+  maps["Map and address search<br/>OpenStreetMap, Photon, Nominatim"]
+  views <--> stores
+  app --> maps
+
+  subgraph local["Runs on a developer's machine"]
+    web["Website<br/>Next.js"]
+    api["Local API"]
+    mcp["MCP tool"]
+    file[("Catalog file")]
+    web --> api
+    api --> file
+    mcp --> file
+  end
+
+  share["Price-sharing API<br/>Fastify"]
+  neon[("Neon Postgres<br/>Singapore")]
+  app -. "optional, off" .-> api
+  app -. "planned" .-> share
+  web -. "planned" .-> share
+  share -. "tested, not in production" .-> neon
+```
+
+### One search, from typing to compared prices
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as You
+  participant A as App
+  participant Q as Queue
+  participant P as Store page (web view)
+  participant R as Page reader
+  U->>A: Type "milk"
+  A->>Q: One job per connected store
+  loop Two pages at a time
+    Q->>P: Open the store's own search page
+    P->>R: Text of the page once the cards stop changing
+    alt Prices are clear
+      R-->>A: Offers with name, pack, price, stock
+      A-->>U: Rows of equal packs, updated
+    else Something is unclear or the store refuses
+      R-->>A: The reason, no price
+      A-->>U: This store's state, others go on
+    end
+  end
+  Note over Q,P: Each store has 15 or 20 seconds, then the next one starts
+```
+
+### Setting the location in all stores
+
+```mermaid
+flowchart TD
+  pick["You confirm a place on the map"] --> queue["Stores wait in a queue"]
+  queue --> next{"May the next store<br/>run beside this one?"}
+  next -- "yes, two at most" --> open["Open the store's page<br/>in the background"]
+  next -- "no, wait" --> queue
+  open --> set["Use the store's own area picker<br/>with your PIN, area or point"]
+  set --> check["Search for milk<br/>to see that prices load"]
+  check -- "prices" --> ready["Store is ready"]
+  check -- "no answer" --> retry{"First try?"}
+  retry -- "yes" --> queue
+  retry -- "no" --> you["Shown as needing you"]
+  set -- "sign-in, or area not served" --> you
+```
+
+BigBasket, Flipkart Minutes and Instamart have area pickers that are kept apart, and JioMart runs alone.
+
+### Asking several ride companies (planned)
+
+None of this is built. It shows the rules the design has to keep ([ADR 0007](docs/adr/0007-rides-inside-the-app.md)).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as You
+  participant A as thriftto
+  participant X as Company A's page
+  participant Y as Company B's page
+  U->>A: Choose companies, first tap
+  A->>U: What will be asked, and possible cancellation fees
+  U->>A: Confirm, second tap
+  par One request per company
+    A->>A: Save "sending"
+    A->>X: Request
+  and
+    A->>A: Save "sending"
+    A->>Y: Request
+  end
+  X-->>A: Driver found
+  A->>Y: Cancel
+  A->>Y: Read the page again
+  alt The page shows it is cancelled
+    A-->>U: One ride, with driver
+  else Not certain
+    A-->>U: Open Company B's page and check
+  end
+```
+
+### What leaves the phone
+
+```mermaid
+flowchart LR
+  subgraph phone["Your phone"]
+    area["Delivery area<br/>point, place, PIN"]
+    words["Search words"]
+    items["Cart"]
+    secret["Password, code, card<br/>typed on a store's page"]
+  end
+  area -- "PIN or place" --> all["All seven stores"]
+  area -- "exact point" --> three["BigBasket, JioMart,<br/>Flipkart Minutes"]
+  area -- "typed place, exact point,<br/>map area" --> geo["Map and address services"]
+  words --> connected["Stores you connected"]
+  items -- "items you add" --> store["That store"]
+  secret --> store
+  words -. "PIN and words, only if a build<br/>sets a price API" .-> own["thriftto API"]
+```
+
+The normal production build has no address of a thriftto API, so nothing goes to a server of ours.
+
+## System design decisions
+
+Each has a longer [record](docs/adr/README.md).
+
+**[Stores are read on your phone](docs/adr/0001-read-stores-on-the-phone.md).** Prices depend on your area and sometimes your sign-in. The app opens the store's own page and reads it there. We turned down reading stores from our server: it would hold your store sessions, and one block would stop everybody. The price is a slower search and readers that break when a store changes its page. We would switch a store to an official price feed if it offered one.
+
+**[One engine and one limiter for all pages](docs/adr/0002-one-engine-and-a-limiter.md)** (being built). Web pages are the heaviest thing the app does. One limiter will count all of them, whatever they are for, and pause a site that refuses. We turned down one engine per kind of search, and opening every store at once. Stores wait for their turn. Measurements on real phones can change the limits.
+
+**["Not confirmed" instead of a guess](docs/adr/0003-not-confirmed-instead-of-a-guess.md).** A wrong price looks like a right one. An unclear price, pack or cart gives a reason, not a number. We turned down showing a best guess with a warning. It means fewer prices. A guess can become a rule once saved pages show how often it is right.
+
+**[Exact packs only](docs/adr/0004-exact-pack-matching.md).** Mixing sizes or similar names invents savings. Offers share a row only with the same name, variant and pack. We turned down matching similar names, and letting an AI decide. The same product can take two rows. Barcodes on store pages would change this.
+
+**[Readers are tested on saved pages](docs/adr/0005-readers-tested-on-saved-pages.md).** Tests against real stores fail for reasons that aren't ours and send stores traffic. CI replays saved and made-up pages in two browser engines. The tests stay green when a store changes, until somebody saves the new page. Reports from users would tell us sooner.
+
+**[You pay only on the store's page](docs/adr/0006-pay-on-the-stores-page.md).** The app fills the cart and stops. We turned down one payment for all stores and pressing "Pay" for you. Three stores mean three checkouts. An official way to order, with its own confirmation, would change this.
+
+**[Rides stay inside our app](docs/adr/0007-rides-inside-the-app.md)** (planned). You will sign in on the company's page, inside thriftto. We turned down sending you to each company's app, which loses the comparison, and booking from our server. Cancelling isn't free of risk, so two taps come before any request. If cancelling can't be relied on, the app stops at comparing fares.
+
+**[Neon in Singapore, no Redis](docs/adr/0008-neon-postgres-without-redis.md)** (tested, not in production). Price history needs a database, and Neon had no region in India. We turned down running Postgres ourselves, a job queue that keeps it awake, and Redis for limits that one process can count in memory. The first call after a pause is slow. Several API processes would bring Redis back into question.
+
+**[Anonymous usage data with an off switch](docs/adr/0009-anonymous-usage-data.md)** (planned). We need to know which stores fail, and nothing about you. A fixed list of events will go through our own API. We turned down an analytics kit in the app and screen recordings. We will be able to answer fewer questions. If one needs personal data, we drop the question.
+
+**[React Native and Next.js share packages](docs/adr/0010-shared-packages.md).** Rules for products and packs are written once, screens twice. We turned down one interface for both, because store pages in web views can't work on a website. If the two became nearly the same, shared components would pay off.
+
+## Engineering facts
+
+| Measured | Result | How |
+| --- | --- | --- |
+| Setting the area in six stores | 13.9 s one after another, 11.1 s with two at once | Replay, median of 3 |
+| "milk" in seven stores | First price 1.9 s, last 7.3 s, 7 page loads | Replay, median of 3 |
+| Pages behind a full-screen sheet on iOS | A newly opened page never starts; with `overFullScreen` it does | iOS 27 simulator |
+| Lines covered by tests, lowest CI allows | Basket 98.56 %, location script 96.98 %, page readers 91.39 %, cart script 50.91 % | [`coverage.mjs`](scripts/coverage.mjs) |
+
+Replay means the app's own code against saved or made-up store pages, in Chromium on a Linux server with Node 24, on 22 December 2026 (`sh scripts/qc-perf.sh`). It leaves out the network and the stores' own speed, so a real search takes longer. Instamart wasn't part of the first row.
+
+**Not tested:** any Android device, speed on a real phone, and the app over a longer time with live stores.
+
+## Privacy and security
+
+- **Your delivery area is sent out.** Stores can't show prices without it. The PIN or place goes to all seven stores when you set the area, and the exact point to BigBasket, JioMart and Flipkart Minutes. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
+- **On the phone,** the area is saved in secure storage and the cart in ordinary app storage.
+- **Permissions:** Android asks for approximate location only; iOS starts with reduced accuracy. You can type an address without giving either.
+- **You sign in on the store's page.** A build check refuses page scripts that use cookies, page storage or network calls.
+- **AI helpers are off** unless a build sets an API address and that API has a key. They ask before the first use in a session.
+- **Servers:** both APIs and the website listen on `127.0.0.1` only. The local API has no sign-in, so don't put it on a network.
+
+Found a security problem? Please don't put the details in a public issue. Open one that asks for a private contact.
+
+## Getting started
+
+You need Node.js 24 with Corepack.
 
 ```sh
 corepack pnpm install --frozen-lockfile
 corepack pnpm check
+corepack pnpm --filter @thriftto/mobile dev   # app, opens an Expo session
+corepack pnpm --filter @thriftto/web dev      # website, http://127.0.0.1:5173
+corepack pnpm --filter @thriftto/api dev      # local API, http://127.0.0.1:3000
 ```
 
-## Try the website
+The website and the API need a [catalog file](docs/catalog.md) before they show prices. The app doesn't. More in [Getting started](docs/getting-started.md).
 
-```sh
-corepack pnpm --filter @thriftto/web dev
+## Environment variables
+
+None is needed to start the app, the website, the local API or the MCP tool. The price-sharing API needs `THRIFTTO_DATABASE_URL`. A catalog uses `THRIFTTO_CATALOG_PATH`, submitting prices `THRIFTTO_INGEST_TOKEN` and `THRIFTTO_AUTHORIZATION_REF`, the AI helpers `ANTHROPIC_API_KEY`. `EXPO_PUBLIC_` values are built into the app, so they are never secret. [The full list](docs/environment.md#variables) says who reads each one.
+
+## Scripts
+
+Run them from the repository root with `corepack pnpm <name>`.
+
+| Script | Does |
+| --- | --- |
+| `check` | Style, build, types and all unit tests |
+| `lint`, `typecheck`, `build`, `test` | One part of `check` |
+| `format` | Applies the code style |
+| `test:coverage` | Fails when tested lines drop below the limits |
+| `test:replay` | Page readers against saved pages, in Chromium and WebKit |
+| `test:integration` | Made-up stores in WebKit; run `test:replay` first |
+| `e2e:ios` | Whole flows in the iOS simulator, macOS only |
+| `catalog:import` | Turns an [authorized feed](docs/catalog.md) into a catalog file |
+
+## Testing
+
+Every pull request runs three CI jobs: `check` (style, build, types, unit tests, coverage), `browser` (replay and integration in Playwright's image) and `database` (the price-sharing API against a throwaway Postgres). CI never opens a real store. The iOS simulator suite runs by hand on a Mac; there is no Android suite. Details are in [Testing](docs/TESTING.md).
+
+## Repository structure
+
+```text
+apps/
+  mobile/        the app: search, stores, cart, basket, map
+    basket/      fees and best split
+    engine/      page limiter
+  web/           website
+  api/           local API, and the price-sharing API in src/app
+    migrations/  database tables
+  mcp/           MCP tool
+packages/
+  capture/       one page reader per store, with saved pages as tests
+  comparison/    catalog, exact-pack comparison, importer
+  core/          shared types, colours and sizes
+scripts/         coverage, made-up stores, simulator and speed runs
+.maestro/        iOS flows
+docs/            guides, and decision records in adr/
+neon.ts          names the Neon services
 ```
 
-Open [the web app](http://127.0.0.1:5173). For iOS or Android, run
-`corepack pnpm --filter @thriftto/mobile dev` and open the Expo session
-on a compatible device or simulator.
+## Documentation
 
-Enter a six-digit Indian PIN and a grocery name. The website sends only
-PIN and query to the local API (default `127.0.0.1:3000`; set
-`THRIFTTO_API_PORT` for both processes to change it). Search URLs include
-these fields and may appear in browser history. Live store sessions stay
-in the mobile app.
+| Page | About |
+| --- | --- |
+| [Getting started](docs/getting-started.md) | Setup and running each app |
+| [HTTP and MCP](docs/http-api.md) | Routes, limits, reading results |
+| [Catalog files](docs/catalog.md) | Format and import |
+| [Environment variables](docs/environment.md) | Names, database setup |
+| [Testing](docs/TESTING.md) | Test levels, simulator run, release checklist |
+| [AI helpers](apps/api/ASSIST.md) | Requests, limits, budget |
+| [Decision records](docs/adr/README.md) | Why it is built this way |
 
-Use **Paste a list** (`/list`) for up to 12 lines, e.g. `2 × Milk 500 ml`.
-Parsing stays in the browser. Only an explicit check sends the PIN and
-distinct item queries to the local API. Choose exact packs for ambiguous
-matches. A store gets an item total only if one branch has fresh, available
-offers for every line. Delivery and other fees are unknown. Unit prices
-compare only the same label and variant within weight, volume or piece count.
+## Roadmap
 
-On iOS and Android, open **Deliver to** to drag the map, search an Indian
-area, or **Use current location** for a one-time foreground lookup. Android
-requests approximate location; iOS defaults to reduced accuracy. You can
-search or enter an address manually without granting permission. Check the
-editable PIN before **Confirm location**. The app stores the chosen point,
-area, PIN and optional label in device-only secure storage and starts store
-sync. To remove the saved location, choose **Enter address manually** →
-**Forget saved location**. Existing cart items keep their PIN.
+The order can change. A step counts as done when it works on a phone, not when its code exists.
 
-The map uses bundled Leaflet and © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
-tiles. Photon receives search text and settled points. Nominatim is a fallback
-for reverse lookups and explicitly submitted searches only, not autocomplete.
-Manual lookups may use the device geocoder. Stores can receive the selected
-area, PIN and point; thriftto’s prices API receives only PIN and grocery query.
-Public tile and geocoding services are for low-volume use; provision suitable
-capacity before broad rollout.
-The web app never requests location access.
+1. **Groceries you can trust:** a store set to the wrong area never counts as lowest
+2. **Amazon** in a second tab
+3. **Ride fares** from Rapido, Ola and Uber, booked on the company's page inside thriftto
+4. **Rides without leaving thriftto:** ask several companies, follow, cancel
+5. **A steadier app,** and the same product on Amazon and Flipkart
+6. **Price history,** and baskets with the stores' real fees
+7. **Alerts, coupons** and a check whether a deal is real
+8. **Food delivery,** starting with Swiggy and Zomato
+9. **Speak, snap or share** a list instead of typing it
+10. **The website online**
+11. **Shared prices,** alerts while the app is closed, optional sign-in
+12. **AI helpers:** a sentence becomes a basket; the AI never makes up a price
+13. **Research first:** flights, gift cards, more companies
 
-## Run HTTP and MCP
+App Store and Google Play releases come later. Not planned: live store prices on the website, and an AI that orders by itself.
 
-After setup, start the loopback-only API:
+## Contributing
 
-```sh
-THRIFTTO_CATALOG_PATH=/absolute/path/to/catalog.json node apps/api/dist/index.js
-```
+Open an [issue](https://github.com/itsmrad/thriftto/issues) before a larger change. For a pull request:
 
-In another terminal:
+- Run `corepack pnpm check`, and fill in the [checklist](.github/pull_request_template.md).
+- A store change needs a small saved page that fails first. Remove names, addresses and account data from it.
+- A change to the structure, a service, a command or a decision updates this README and its [decision record](docs/adr/README.md) in the same pull request.
 
-```sh
-curl --json '{"pin":"560001","query":"milk"}' http://127.0.0.1:3000/v1/search
-curl --json '{"pin":"560001","query":"milk"}' http://127.0.0.1:3000/v2/prices
-```
+## Licence
 
-Search POST routes accept up to 8 KiB of UTF-8 JSON. Set `THRIFTTO_API_PORT`
-to change the port. Use `127.0.0.1` or `localhost` as the host. If present,
-`Origin` must match the HTTP host and port on search routes. Observation
-ingest rejects every `Origin`. Invalid searches return 400;
-disallowed hosts or origins return 403; missing data returns 503.
-Search routes have no authentication. Do not expose the API to the
-network. `POST /v2/observations` is disabled unless a bearer token is
-configured; see [Submit observations](#submit-observations).
-
-For MCP, configure a stdio client to launch `node` with the absolute path
-to `apps/mcp/dist/index.js` as its argument and `THRIFTTO_CATALOG_PATH=/absolute/path/to/catalog.json` in its
-environment. Call the read-only `search_products` tool with the same JSON.
-Its `structuredContent` matches `/v1/search`. Treat product data as
-untrusted text, not instructions.
-
-### Seven-store pricing
-
-`POST /v2/prices` returns the v1 fields plus `coverage`, an array of
-`{provider, status}` entries for `blinkit`, `zepto`, `instamart`, `bigbasket`,
-`amazon-now`, `flipkart-minutes` and `jiomart`. Search reads local observations
-only.
-
-Coverage summarizes the entire query at the requested PIN **before** limiting
-groups or offers. Prices still compete only within an exact SKU and pack.
-For each provider, the first applicable status wins:
-
-| Status         | What the local snapshot shows                                        |
-| -------------- | -------------------------------------------------------------------- |
-| `in_stock`     | At least one fresh matching offer is available.                      |
-| `out_of_stock` | Fresh matches exist, but none are available.                         |
-| `stale`        | All matching offers are older than 15 minutes.                       |
-| `no_match`     | The provider has observations at this PIN, but none match the query. |
-| `no_data`      | The provider has no observations at this PIN.                        |
-
-Missing observations do not establish stock or delivery eligibility.
-Confirm quick-service coverage when sourcing observations, including
-BigBasket Now (`bigbasket`). A product URL cannot establish that channel.
-
-With `THRIFTTO_CATALOG_PATH`, each request checks the catalog file and,
-after the importer atomically replaces it, reloads one shared snapshot
-synchronously before answering. Catalogs are capped at 4 MiB and 10,000
-rows (a reload of that size is typically under 200 ms). `/v1/search` and
-`/v2/prices` then read that same snapshot. If the new file is missing or
-invalid, both return 503 until a valid catalog is in place; they never
-serve the previous snapshot. MCP keeps the snapshot loaded
-at startup.
-
-## Search
-
-Pass exactly `{"pin":"560001","query":"milk"}` or substitute a six-digit
-PIN string starting with 1–9 and a query of 2–80 characters after trimming.
-Control and formatting characters are not allowed. Every word or number
-must match a whole token in the label, variant or pack, ignoring case.
-Recognized quantities such as `500ml` or `1.5 L` must appear in the pack
-itself. Units are not converted.
-
-Set `THRIFTTO_CATALOG_PATH` to an absolute local JSON file outside this
-repository. Use only data you have permission to process and display,
-including any history or AI/MCP use. Keep catalogs and credentials out of
-Git. Results are labeled `mode: "catalog"`.
-
-Without a catalog, searches report that data is unavailable. Invalid catalogs prevent startup.
-Restart MCP to load a new snapshot. The API reloads a replaced catalog
-file on the next request.
-
-### Import an authorized provider feed
-
-Use only observations you have permission to process, retain and display.
-Keep the feed and catalog outside the repository. From the repository root:
-
-```sh
-corepack pnpm catalog:import --input /absolute/path/feed.jsonl \
-  --output /absolute/path/catalog.json --authorization-ref example-permission-record
-```
-
-Use `--input -` to read from stdin instead. Use regular files without
-symlinks and an absolute, canonical output path in an existing directory
-only trusted operators can write to. Supply one UTF-8 JSON object per line
-with exactly these fields:
-
-- `provider`: `blinkit`, `zepto`, `instamart`, `bigbasket`, `amazon-now`,
-  `flipkart-minutes` or `jiomart`; `productUrl`: the provider's HTTPS product URL.
-  See [supported URL patterns](packages/comparison/src/product-id.ts).
-- For `bigbasket` and `jiomart` only, include `"quickDeliveryConfirmed": true`
-  after independently confirming the offer is for quick delivery at that PIN.
-  Omit this field for all other providers. It is not stored in the catalog.
-- `pin`, `storeId`, `sku`, `label`, `variant`, `pack`: use a global SKU
-  curated by the operator for one exact product, variant and pack across stores.
-- `priceInr`: a positive decimal string such as `"29.50"` (at most two
-  fractional digits, no rounding); `available`: `true` or `false`;
-  `observedAt`: UTC with milliseconds, e.g. `2025-03-01T12:00:00.000Z`.
-
-URLs are parsed locally for product identity, never fetched or copied to
-the catalog. They do not prove permission, channel, PIN coverage, price or stock.
-Never supply credentials. Reusing an output catalog keeps history, skips
-identical observations and rejects conflicts instead of overwriting them.
-Both input and merged output are limited to 4 MiB and 10,000 observations.
-The importer writes a `productIds` array aligned with `observations` to
-check product-to-SKU mappings across imports. Legacy rows may have `null`
-IDs. Search validates this metadata but does not return it. Point
-`THRIFTTO_CATALOG_PATH` at the output. The API picks up later imports
-automatically; restart MCP to refresh it.
-
-Use the same non-secret authorization reference on subsequent imports.
-The importer writes `<output>.lock` before atomically replacing the catalog.
-If interrupted, confirm no writer is running before moving a stale lock
-aside securely. It may contain private catalog data. Retry the import;
-never publish the lock as a catalog.
-
-### Submit observations
-
-`POST /v2/observations` is the only HTTP write. It stores observations you
-already have permission to process and display. It does not call stores,
-read cookies, or log request bodies. The route is absent (404) unless
-`THRIFTTO_INGEST_TOKEN` is at least 32 characters and contains no spaces
-or control characters. Send `Authorization: Bearer <token>`. A missing or
-wrong token returns 401. The comparison is constant-time.
-
-Do not send an `Origin` header. Any `Origin` is rejected with 403, and the
-response never includes CORS headers. Call the route from the local app,
-not a browser page.
-
-Set `THRIFTTO_CATALOG_PATH` and `THRIFTTO_AUTHORIZATION_REF` to the same
-absolute catalog and non-secret reference used by `catalog:import`. The
-reference must match the catalog on disk. The route runs each row through
-the importer and, when at least one row is accepted, writes with that
-importer's lock file and atomic replace. The next `/v1/search` or
-`/v2/prices` request reloads the snapshot. An unset or unreadable catalog
-path, a reference mismatch, or a failed write returns 503 and does not
-report rows as accepted. Start the API only after the catalog file exists.
-
-Send at most 256 KiB and 500 rows. Use `application/json` for a JSON array,
-or `application/jsonl` or `application/x-ndjson` for one object per line.
-Fields match the importer, including `priceInr` and `productUrl`. A
-processed request returns 200:
-
-```json
-{ "accepted": 1, "rejected": [{ "line": 2, "reason": "invalid observation" }] }
-```
-
-`line` is the 1-based row. `reason` is `invalid json` or
-`invalid observation` and does not include the submitted row. Conflicting
-rows are rejected. Identical rows are kept. If every row is rejected, the
-catalog is not rewritten. An empty body or more than 500 rows returns 400.
-A larger body returns 413.
-
-### Authorized catalog
-
-Example schema with fictional values (the timestamp is deliberately stale):
-
-```json
-{
-  "authorizationRef": "example-permission-record",
-  "observations": [
-    {
-      "pin": "560001",
-      "provider": "blinkit",
-      "storeId": "sample-store",
-      "sku": "sample-toned-500",
-      "label": "Sample Dairy Milk",
-      "variant": "Toned",
-      "pack": "500 ml",
-      "available": true,
-      "pricePaise": 2900,
-      "observedAt": "2025-03-01T12:00:00.000Z"
-    }
-  ]
-}
-```
-
-```sh
-THRIFTTO_CATALOG_PATH=/absolute/path/catalog.json node apps/api/dist/index.js
-```
-
-- Supply UTF-8 JSON up to 4 MiB, with 1–10,000 observations and no extra
-  fields. `authorizationRef` is a non-secret reference to your permission
-  record, not a verification of rights. It is not returned by search.
-- Use one of the seven provider IDs above. Use the same SKU across providers only for identical
-  products. Label, variant and pack must be consistent per SKU.
-- Use trimmed, nonempty text fields up to 128 characters without control
-  characters or bidirectional controls. Prices must be positive integers.
-  Each PIN/provider/store/SKU
-  combination may appear once per UTC timestamp (milliseconds and `Z`
-  required, no future dates). Include older observations for history. Search does not collect prices.
-  Only `catalog:import` or an authorized `POST /v2/observations` writes
-  the catalog.
-
-### Reading results
-
-Prices are in integer INR paise (100 paise = ₹1). Compare only within a
-single SKU, variant and pack. `lowestPricePaise` uses fresh, in-stock offers;
-it is `null` if none qualify. Observations older than 15 minutes are stale.
-`fees: "unknown"` and `comparison: "item-price-only"` mean the lowest item
-price need not give the lowest checkout total.
-
-Only stores listed for the requested PIN are considered. An empty `groups`
-array means no match in the snapshot, not proof that a product is unavailable.
-Search returns up to 10 groups with 12 offers per group on `/v1/search`
-and 48 per group on `/v2/prices`. Check `truncated`
-at both levels. Each offer includes up to five observations in `history`,
-including its current one.
-
-## Development
-
-Run each app separately. Below, use `corepack pnpm` in place of `pnpm`
-if you don't have the pnpm shim enabled. To load shared variables from
-Infisical, see [Environment variables](docs/environment.md).
-
-```sh
-pnpm --filter @thriftto/mobile dev
-pnpm --filter @thriftto/web dev
-pnpm --filter @thriftto/api dev
-pnpm --filter @thriftto/mcp dev
-```
-
-- `apps/mobile`: open the Metro session on an iOS or Android device or simulator.
-  The build exports JavaScript bundles, not signed native binaries.
-- `apps/web`: Next.js serves the website at `http://127.0.0.1:5173`.
-- `apps/api`: listens on `127.0.0.1:3000` by default.
-- `apps/mcp`: waits for protocol messages on stdin. For a client, build first
-  and launch `node apps/mcp/dist/index.js` from this directory.
-
-`pnpm check` runs Biome, workspace builds, strict TypeScript checks (including
-the test files) and all workspace tests. Run `pnpm lint`, `pnpm typecheck`,
-`pnpm build` or `pnpm test`
-individually. Use `pnpm format` to apply formatting.
-
-All development commands build `packages/comparison` before
-starting. Run `pnpm build:comparison` to rebuild just the shared package.
+This repository has no licence file yet. Until it has one, no permission to use, copy or sell the code is given.
