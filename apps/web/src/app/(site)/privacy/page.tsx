@@ -36,14 +36,16 @@ export default function Privacy() {
         <h2>What the app saves on your phone</h2>
         <ul className="bullets">
           <li>
-            Your delivery location (the map point, area, PIN code and label you
-            chose), in the phone’s secure storage.
+            Your delivery location (the map point, area, PIN code, label and
+            house or flat number you entered), in the phone’s secure storage.
+            The house or flat number isn’t sent to anyone.
           </li>
           <li>
             Your cart with its PIN code, saved items, recent searches and recent
             items, and which stores you connected.
           </li>
           <li>Each store’s sign-in cookies, in the app’s browser storage.</li>
+          <li>If you use AI help, a random ID for it.</li>
         </ul>
       </section>
 
@@ -56,8 +58,13 @@ export default function Privacy() {
           itself.
         </p>
         <p>
-          A store sees what it would in a browser: what you search, the delivery
-          area, PIN code and map point you chose, and what you add to its cart.
+          When you set a delivery location, the app opens the pages of all seven
+          grocery stores, also ones you haven’t connected, and gives them your
+          area and PIN code, and some of them the map point. (On first use,
+          Instamart waits until you open it.)
+        </p>
+        <p>
+          A store also sees what you search there and what you add to its cart.
           Its own privacy policy applies. Disconnecting a store in thriftto
           doesn’t sign you out of it.
         </p>
@@ -84,17 +91,19 @@ export default function Privacy() {
           The release settings give the app no thriftto server, so a release
           build sends thriftto nothing. A test version connected to a thriftto
           server sends it your PIN code and the words you search, to fetch
-          recorded prices. If you tap “Send to thriftto” and confirm, it also
-          sends the prices and product details you saved from store pages, when
-          you saw them, and your PIN code.
+          recorded prices. In a development build, you can also tap “Send to
+          thriftto” and confirm. That sends the prices and product details you
+          saved from store pages, when you saw them, and your PIN code, and the
+          server keeps them.
         </p>
         <p>
           AI help works only with a server set up for it, and the app asks
-          before using it. If you allow it, the list lines or product
-          descriptions you choose go through thriftto’s server to Anthropic, an
-          AI company. To explain a basket plan, only stores, counts and amounts
-          go to Anthropic; item names stay on the server. The server tells app
-          installs apart by a random ID, to limit requests.
+          before using it. If you allow it, the list line you ask about, or
+          product names from your search results, go through thriftto’s server
+          to Anthropic, an AI company. To explain a basket plan, only stores,
+          counts and amounts go to Anthropic; item names go to thriftto’s server
+          but not to Anthropic. The server tells app installs apart by a random
+          ID, to limit requests.
         </p>
       </section>
 
@@ -127,7 +136,8 @@ export default function Privacy() {
           Deleting the app removes what it saved, including store sign-ins. On
           an iPhone the saved delivery location can stay in the keychain, so
           remove it first: tap “Deliver to”, then “Enter address manually”, then
-          “Forget saved location”.
+          “Forget saved location”. That doesn’t sign you out of the stores, and
+          items already in your cart keep their PIN code.
         </p>
       </section>
 

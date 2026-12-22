@@ -4,7 +4,7 @@ import localFont from "next/font/local";
 import { cookies } from "next/headers";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { FocusMain, NavLink } from "./nav-link";
+import { FocusMain, NavLink, SkipLink } from "./nav-link";
 import { pickTheme } from "./theme";
 
 // Figtree from its official release, see _font/OFL.txt.
@@ -24,9 +24,7 @@ export async function Frame({ children }: { children: ReactNode }) {
         <link rel="stylesheet" href={`/themes/${theme}.css`} />
       </head>
       <body>
-        <a className="skip" href="#content">
-          Skip to content
-        </a>
+        <SkipLink />
         <header>
           <div className="wrap bar">
             <Link className="logo" href="/">

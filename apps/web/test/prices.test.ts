@@ -155,6 +155,45 @@ test("different branches cannot fulfil a basket; a truncated branch is not a con
   );
 });
 
+test("a store may win a list only when it has every item", () => {
+  type Provider = Group["offers"][number]["provider"];
+  // Ten lines; each store has the first `lines` of them at one price.
+  const totals = (...shops: [Provider, lines: number, paise: number][]) =>
+    basket(
+      pin,
+      Array.from({ length: 10 }, (_, index) => ({
+        id: `${index}`,
+        query: "milk",
+        quantity: 1,
+        pin,
+        group: {
+          ...group,
+          offers: shops
+            .filter(([, lines]) => index < lines)
+            .map(([provider, , pricePaise]) => ({
+              ...offer,
+              provider,
+              pricePaise,
+            })),
+        },
+      })),
+      now,
+    ).map((row) => `${row.provider} ${row.count} ${row.total}`);
+
+  // The one cheap item never beats a whole list; whole lists go by total.
+  assert.deepEqual(
+    totals(
+      ["blinkit", 1, 100],
+      ["zepto", 10, 3000],
+      ["instamart", 10, 2000],
+    ).slice(0, 3),
+    ["instamart 10 20000", "zepto 10 30000", "blinkit 1 null"],
+  );
+  const short = totals(["blinkit", 1, 100], ["zepto", 9, 3000]);
+  assert.deepEqual(short.slice(0, 2), ["zepto 9 null", "blinkit 1 null"]);
+  assert.ok(short.every((row) => row.endsWith(" null")));
+});
+
 test("basket totals require every line at one store, PIN and fresh timestamp", () => {
   const line = { id: "a", query: "milk", quantity: 2, pin, group };
   const second = { ...line, id: "b", quantity: 1 };

@@ -34,3 +34,20 @@ export function FocusMain() {
   }, [path]);
   return null;
 }
+
+/** Moves focus without a history entry: Next ignores Back over one it didn't make. */
+export function SkipLink() {
+  return (
+    // biome-ignore lint/a11y/useValidAnchor: it stays a link without JavaScript; the handler only avoids the history entry.
+    <a
+      className="skip"
+      href="#content"
+      onClick={(event) => {
+        event.preventDefault();
+        document.getElementById("content")?.focus();
+      }}
+    >
+      Skip to content
+    </a>
+  );
+}
