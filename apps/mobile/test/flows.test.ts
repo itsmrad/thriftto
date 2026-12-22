@@ -558,6 +558,49 @@ test("an Android Minutes sign-in gate is recognised from the opened page, not th
   act(() => renderer.unmount());
 });
 
+test("Android mock pages answer as the store they stand in for", () => {
+  const mock = "http://127.0.0.1:9089";
+  for (const ios of [false, true]) {
+    const startSearch = test.mock.fn((_options: unknown) => ({ cancel() {} }));
+    const { renderer, find } = renderScreen(
+      "Stores",
+      {
+        background: true,
+        page: {
+          provider: "zepto",
+          uri: "https://www.zepto.com/",
+          mode: "address",
+        },
+        unverified() {},
+        pin: offer.pin,
+        locality: "Sample Area",
+      },
+      {
+        "./search": { ...require("../search.ts"), startSearch },
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./mock-origin": { mock },
+        "./ui": { design: { ios }, palette: {} },
+      },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    const { props } = find("web");
+    const reply = (url: string) =>
+      act(() =>
+        props.onMessage({
+          nativeEvent: { url, data: "thriftto-location:job:synced" },
+        }),
+      );
+    act(() => props.onLoad({ nativeEvent: { url: props.source.uri } }));
+    reply("http://127.0.0.1:9090");
+    assert.equal(startSearch.mock.callCount(), 0);
+    reply(mock);
+    assert.equal(startSearch.mock.callCount(), ios ? 0 : 1);
+    act(() => renderer.unmount());
+  }
+});
+
 test("the visible Minutes sheet supplies the chosen point only when Add New opens", () => {
   const storePoint = require("../store-point.ts");
   const map = "https://www.flipkart.com/address-map/changeShippingAddress/add";

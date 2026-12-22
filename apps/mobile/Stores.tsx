@@ -131,7 +131,12 @@ function LocalWeb({ ref, ...props }: WebProps) {
   const inner = useRef<WebView>(null);
   const prefix = `${mock}/store/`;
   const uri = prefix + encodeURIComponent(props.source.uri);
-  const original = (url: string) => (url === uri ? props.source.uri : "");
+  const original = (url: string) => {
+    if (url === uri) return props.source.uri;
+    // Android messages name only the sender's origin.
+    if (!design.ios && url === mock) return new URL(props.source.uri).origin;
+    return "";
+  };
   function script(code: string) {
     return `if(window.location.href===${JSON.stringify(uri)}){((location)=>{${code}\n})(new URL(${JSON.stringify(props.source.uri)}))}true;`;
   }
