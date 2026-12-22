@@ -1,4 +1,10 @@
-<h1 align="center">thriftto</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/banner-light.svg">
+    <img src="docs/images/banner-light.svg" alt="thriftto" width="720">
+  </picture>
+</h1>
 
 <p align="center">
   <strong>Compare one grocery list across seven Indian quick-delivery stores, on your phone.</strong>
