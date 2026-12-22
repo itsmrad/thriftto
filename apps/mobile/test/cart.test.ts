@@ -1140,7 +1140,18 @@ test("a refusal shown after the tap beats a drawn stepper on every store", async
   for (const [before, after, expected] of [
     ["", "Unable to add", "not_confirmed"],
     ["", "Maximum quantity reached", "quantity_limit"],
-    ["", "Only 2 units allowed", "quantity_limit"],
+    ["", "<b>Maximum quantity</b> reached.", "quantity_limit"],
+    ["Sale ends today", "Maximum quantity reached", "quantity_limit"],
+    // About another item, or an add that worked: nobody knows, so the line says only that.
+    ["", "Item added. Only 2 units allowed per order", "not_confirmed"],
+    ["", "Other item: apples not deliverable", "not_confirmed"],
+    [
+      "",
+      "<p>Apples</p><p>Not deliverable to this location</p>",
+      "not_confirmed",
+    ],
+    ["", "<p>Item added</p><p>Maximum quantity reached</p>", "not_confirmed"],
+    ["", "Only 2 units allowed", "not_confirmed"],
     ["", "We can’t deliver this item here", "not_deliverable"],
     ["", "Please confirm your delivery address", "not_confirmed"],
     ["Try again", "Try again", "added"],
@@ -1164,7 +1175,7 @@ test("a refusal shown after the tap beats a drawn stepper on every store", async
       [],
       undefined,
       (ms) => {
-        if (ms === 2000) alert.textContent = after;
+        if (ms === 2000) alert.innerHTML = after;
       },
     );
     assert.equal(clicks, 1);
@@ -1422,6 +1433,49 @@ test("the first automatic Add never increments a pre-existing remote quantity", 
   const result = await runCart(document, url(pvid), target);
   assert.equal(clicks.count, 1);
   assert.equal(result.status, "failed");
+});
+
+test("an old notice never explains a refusal, on Minutes either, and two messages that disagree explain nothing", async () => {
+  const productId = "SAMPLE1234567890";
+  const href = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  for (const [store, old, fresh] of [
+    ["minutes", "Not deliverable to this location", ""],
+    ["blinkit", "Not deliverable to this location", "Something went wrong"],
+    ["blinkit", "", "Maximum quantity reached|Item added"],
+  ] as const) {
+    const page = blinkitPage();
+    const { document } =
+      store === "blinkit"
+        ? page
+        : parseHTML(
+            `<html><body><a href="/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=${productId}"><span>Toned Milk</span><span>500 ml</span><span>₹27</span><div>ADD</div></a></body></html>`,
+          );
+    for (const el of document.querySelectorAll("div,span"))
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 20,
+        height: 20,
+      });
+    const say = (text: string) => {
+      const alert = document.createElement("div");
+      alert.setAttribute("role", "alert");
+      alert.textContent = text;
+      document.body.append(alert);
+    };
+    if (old) say(old);
+    const result = await runCart(
+      document,
+      store === "blinkit" ? page.href : href,
+      store === "blinkit"
+        ? page.params
+        : { ...target, productId, label: "Toned Milk" },
+      [],
+      undefined,
+      (ms) => {
+        if (ms === 2000 && fresh) fresh.split("|").forEach(say);
+      },
+    );
+    assert.equal(result.reason, "not_confirmed", `${store}: ${fresh}`);
+  }
 });
 
 test("a substituted page transport cannot release a native reservation or mark the line added", () => {
