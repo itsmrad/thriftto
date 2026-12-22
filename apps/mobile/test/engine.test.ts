@@ -532,9 +532,9 @@ test("nothing is pressed while the app isn't in front, and a press on its way is
     const moving = page.run({ id: "a", name: "book" });
     await tick();
     p.engine.setActive(false);
-    assert.equal(await moving, "unknown");
     // It was already on its way, so it may arrive. Its late "accepted" changes nothing.
     p.time.advance(50);
+    assert.equal(await moving, "unknown");
     const booked = p.booked();
     const sent = p.sent();
     assert.equal(await p.press(page, "b"), "refused");
@@ -550,6 +550,8 @@ test("nothing is pressed while the app isn't in front, and a press on its way is
     // It goes away between the tap and the press.
     const late = page.run({ id: "d", name: "book" });
     p.engine.setActive(false);
+    await tick();
+    p.time.advance(50);
     assert.equal(await late, "refused");
     assert.equal(p.sent(), sent + 1);
   }
