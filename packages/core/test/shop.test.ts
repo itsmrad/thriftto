@@ -131,3 +131,232 @@ test("bad money, bad times, a hostile link and an unproven same are refused", ()
     false,
   );
 });
+
+test("a price of 0 is refused, while a free delivery charge may be 0", () => {
+  assert.equal(
+    offerSchema.safeParse({ ...MADE_UP_OFFER, pricePaise: 0 }).success,
+    false,
+  );
+  assert.equal(
+    offerSchema.safeParse({ ...MADE_UP_OFFER, mrpPaise: 0 }).success,
+    false,
+  );
+  assert.equal(
+    offerSchema.safeParse({
+      ...MADE_UP_OFFER,
+      withOffers: { paise: 0, text: "with Example Bank card" },
+    }).success,
+    false,
+  );
+  assert.equal(
+    priceObservationSchema.safeParse({ ...MADE_UP_OBSERVATION, pricePaise: 0 })
+      .success,
+    false,
+  );
+  assert.equal(
+    sharedObservationSchema.safeParse({
+      ...MADE_UP_SHARED_OBSERVATION,
+      pricePaise: 0,
+    }).success,
+    false,
+  );
+  assert.equal(
+    pricePointSchema.safeParse({ ...MADE_UP_POINT, pricePaise: 0 }).success,
+    false,
+  );
+  assert.equal(
+    alertSchema.safeParse({ ...MADE_UP_ALERT, targetPaise: 0 }).success,
+    false,
+  );
+  assert.equal(
+    deliverySchema.safeParse({ ...MADE_UP_OFFER.delivery, chargePaise: 0 })
+      .success,
+    true,
+  );
+  assert.equal(
+    extraSchema.safeParse({
+      ...MADE_UP_OFFER.extras?.[0],
+      amountPaise: 0,
+    }).success,
+    true,
+  );
+});
+
+test("same is refused when differs or missing is not empty", () => {
+  assert.equal(
+    matchSchema.safeParse({
+      ...MADE_UP_MATCH_SAME,
+      differs: ["storageGb"],
+    }).success,
+    false,
+  );
+  assert.equal(
+    matchSchema.safeParse({
+      ...MADE_UP_MATCH_SAME,
+      missing: ["ramGb", "storageGb"],
+    }).success,
+    false,
+  );
+  assert.equal(
+    matchSchema.safeParse({
+      ...MADE_UP_MATCH_SAME,
+      reason: "confirmed-by-review",
+      differs: ["storageGb"],
+    }).success,
+    true,
+  );
+});
+
+test("quick stores need a place and shops have none", () => {
+  const groceryKey = MADE_UP_QUICK_OFFER.key;
+  const groceryPlace = MADE_UP_QUICK_OFFER.place;
+  assert.equal(
+    offerSchema.safeParse({ ...MADE_UP_QUICK_OFFER, place: null }).success,
+    false,
+  );
+  assert.equal(
+    offerSchema.safeParse({ ...MADE_UP_OFFER, place: groceryPlace }).success,
+    false,
+  );
+  assert.equal(
+    priceObservationSchema.safeParse({
+      ...MADE_UP_OBSERVATION,
+      key: groceryKey,
+      place: null,
+    }).success,
+    false,
+  );
+  assert.equal(
+    priceObservationSchema.safeParse({
+      ...MADE_UP_OBSERVATION,
+      place: groceryPlace,
+    }).success,
+    false,
+  );
+  assert.equal(
+    pricePointSchema.safeParse({
+      ...MADE_UP_POINT,
+      key: groceryKey,
+      place: null,
+    }).success,
+    false,
+  );
+  assert.equal(
+    pricePointSchema.safeParse({ ...MADE_UP_POINT, place: groceryPlace })
+      .success,
+    false,
+  );
+  assert.equal(
+    alertSchema.safeParse({ ...MADE_UP_ALERT, key: groceryKey, place: null })
+      .success,
+    false,
+  );
+  assert.equal(
+    alertSchema.safeParse({ ...MADE_UP_ALERT, place: groceryPlace }).success,
+    false,
+  );
+  assert.equal(
+    priceObservationSchema.safeParse({
+      ...MADE_UP_OBSERVATION,
+      key: groceryKey,
+      place: groceryPlace,
+    }).success,
+    true,
+  );
+});
+
+test("times must be UTC with milliseconds", () => {
+  assert.equal(
+    seenSchema.safeParse({ ...MADE_UP_SEEN, at: "2026-12-22T10:15:00Z" })
+      .success,
+    false,
+  );
+  assert.equal(
+    seenSchema.safeParse({
+      ...MADE_UP_SEEN,
+      at: "2026-12-22T15:45:00.000+05:30",
+    }).success,
+    false,
+  );
+});
+
+test("GTIN, text, point order and alert checks refuse bad values", () => {
+  assert.equal(
+    attributesSchema.safeParse({
+      ...MADE_UP_OFFER.attributes,
+      gtin: "00000000",
+    }).success,
+    false,
+  );
+  assert.equal(
+    attributesSchema.safeParse({
+      ...MADE_UP_OFFER.attributes,
+      gtin: "123456789",
+    }).success,
+    false,
+  );
+  assert.equal(
+    attributesSchema.safeParse({
+      ...MADE_UP_OFFER.attributes,
+      gtin: "5901234123450",
+    }).success,
+    false,
+  );
+  assert.equal(
+    attributesSchema.safeParse({
+      ...MADE_UP_OFFER.attributes,
+      gtin: "5901234123457",
+    }).success,
+    true,
+  );
+  assert.equal(
+    offerSchema.safeParse({ ...MADE_UP_OFFER, title: "" }).success,
+    false,
+  );
+  assert.equal(
+    offerSchema.safeParse({ ...MADE_UP_OFFER, title: " Milk" }).success,
+    false,
+  );
+  assert.equal(
+    offerSchema.safeParse({ ...MADE_UP_OFFER, title: "Milk\n" }).success,
+    false,
+  );
+  assert.equal(
+    pricePointSchema.safeParse({
+      ...MADE_UP_POINT,
+      fromAt: "2026-12-22T10:15:00.000Z",
+      toAt: "2026-12-20T08:00:00.000Z",
+    }).success,
+    false,
+  );
+  assert.equal(
+    alertSchema.safeParse({
+      ...MADE_UP_ALERT,
+      createdAt: "2027-06-20T10:20:00.000Z",
+      expiresAt: "2026-12-22T10:20:00.000Z",
+    }).success,
+    false,
+  );
+  assert.equal(
+    alertSchema.safeParse({
+      ...MADE_UP_ALERT,
+      lastCheck: {
+        at: "2026-12-22T10:20:00.000Z",
+        result: "failed",
+        pricePaise: 5499900,
+      },
+    }).success,
+    false,
+  );
+  assert.equal(
+    alertSchema.safeParse({
+      ...MADE_UP_ALERT,
+      lastCheck: {
+        at: "2026-12-22T10:20:00.000Z",
+        result: "ok",
+        pricePaise: null,
+      },
+    }).success,
+    false,
+  );
+});

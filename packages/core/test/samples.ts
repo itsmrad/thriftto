@@ -177,6 +177,7 @@ export const MADE_UP_POINT = {
   fromAt: "2026-12-20T08:00:00.000Z",
   toAt: "2026-12-22T10:15:00.000Z",
   pricePaise: 5499900,
+  audience: "everyone" as const,
   mrpPaise: 7999900,
   inStock: true,
   reports: 3,
