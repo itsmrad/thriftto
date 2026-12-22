@@ -194,7 +194,6 @@ function render(component: string, props: Record<string, unknown>) {
     },
     "./capture": require("../capture.ts"),
     "./cart": cart,
-    "./basket": require("../basket/index.ts"),
     "./grid": grid,
     "./tokens": require("../tokens.ts"),
     "./quotes": require("../quotes.ts"),
@@ -344,7 +343,7 @@ test("a card with only stale prices offers a re-check instead of a price", () =>
   act(() => renderer.unmount());
 });
 
-test("the add sheet recommends auto-adjust, lists stores with deltas and pins a chosen store", () => {
+test("the add sheet offers auto-adjust, lists stores with deltas and pins a chosen store", () => {
   const add = test.mock.fn();
   const close = test.mock.fn();
   const { renderer, label, texts, haptics } = render("AddSheet", {
@@ -356,7 +355,8 @@ test("the add sheet recommends auto-adjust, lists stores with deltas and pins a 
     close,
     add,
   });
-  const auto = label(/^Auto-adjust, recommended/);
+  const auto = label(/^Auto-adjust, from ₹25/);
+  assert.ok(!texts().includes("Recommended"));
   assert.equal(auto.props.accessibilityState.checked, true);
   assert.ok(texts().includes("+₹4"));
   assert.ok(texts().includes("Lowest"));
@@ -425,8 +425,10 @@ test("the add sheet never calls a store cheapest for the whole cart", () => {
     close: () => {},
     add: () => {},
   });
-  label("Auto-adjust, recommended, from ₹20");
-  assert.ok(!texts().some((text) => /Cheapest|whole cart/i.test(text)));
+  label("Auto-adjust, from ₹20");
+  assert.ok(
+    !texts().some((text) => /Recommended|Cheapest|whole cart/i.test(text)),
+  );
   act(() => renderer.unmount());
 });
 

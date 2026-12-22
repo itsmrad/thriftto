@@ -8,7 +8,6 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { FEE_CONFIG, feesFor } from "./basket";
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import {
@@ -492,10 +491,6 @@ export function AddSheet({
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
   const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
-  const recommended =
-    !!best &&
-    claim?.all &&
-    feesFor(FEE_CONFIG.stores[best.item.provider], best.pricePaise) !== null;
   const labelled = !noneConfirmed(connected, unconfirmed);
   const options = storeOptions(pack, connected, unconfirmed, cart, now);
   const selectable = options.filter((o) => !o.reason);
@@ -624,7 +619,7 @@ export function AddSheet({
           <Button
             accessibilityRole="radio"
             accessibilityState={{ checked: choice === "auto", disabled: !low }}
-            accessibilityLabel={`Auto-adjust${recommended ? ", recommended" : ""}${low ? `, from ${price(low.pricePaise)}` : ""}`}
+            accessibilityLabel={`Auto-adjust${low ? `, from ${price(low.pricePaise)}` : ""}`}
             disabled={!low}
             onPress={() => setChoice("auto")}
             style={[s.option, choice === "auto" && s.optionOn]}
@@ -643,9 +638,6 @@ export function AddSheet({
               <Text style={s.optionPrice}>
                 {low ? price(low.pricePaise) : "—"}
               </Text>
-              {recommended && (
-                <Text style={[s.meta, s.lowest]}>Recommended</Text>
-              )}
             </View>
           </Button>
         )}
