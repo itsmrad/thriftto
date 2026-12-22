@@ -45,7 +45,7 @@ export type OpenPage = {
   run: (command: { id: string; name: string }) => Promise<CommandResult>;
   /**
    * Raises this same page for the user, or loads it again if it is gone. `false` hides it.
-   * With `paying` it may go to the adapter's `pay` hosts, until it is hidden.
+   * The page that was on screen before is hidden. With `paying` it may go to the adapter's `pay` hosts, until it is hidden.
    */
   show: (visible?: boolean, paying?: boolean) => void;
   /** Rides: `searching` while a driver is looked for, `locked` once one is found. */
@@ -173,6 +173,9 @@ export function createEngine(options: {
   let recovery: { line: Run[]; current?: Run | undefined } | undefined;
   /** While the dead pages are taken down, nothing may start or end the recovery. */
   let crashing = false;
+
+  /** The one page on screen, if it still is. */
+  let front: Run | undefined;
 
   /** The app is in front. */
   let active = true;
@@ -353,6 +356,15 @@ export function createEngine(options: {
     tell(() => run.on(read));
     if (lost && gone && !run.closed) tell(gone);
     advance();
+  }
+
+  function hide(run: Run) {
+    if (!run.locked && !run.slot?.become("held")) return lose(run);
+    if (!run.key) return;
+    run.shown = false;
+    run.paying = false;
+    deadline(run);
+    changed();
   }
 
   function queue(run: Run) {
@@ -570,14 +582,11 @@ export function createEngine(options: {
             }
             return;
           }
-          if (!visible) {
-            if (!run.locked && !run.slot?.become("held")) return lose(run);
-            if (!run.key) return;
-            run.shown = false;
-            run.paying = false;
-            deadline(run);
-            return changed();
-          }
+          if (!visible) return hide(run);
+          if (front?.shown) hide(front);
+          // Whoever heard that its page is gone may have closed this one.
+          if (run.closed) return;
+          front = run;
           if (run.key && run.slot?.become("user")) {
             run.shown = true;
             run.paying = paying;

@@ -1107,11 +1107,55 @@ test("a caller hears its result before the end, and nothing after it closed the 
   // Keeping the fares ends the ride search, and with it the fourth slot.
   const full = await phone();
   log.length = 0;
-  for (const id of ["blinkit", "zepto", "jiomart"] as const)
-    full.open(id, { keep: "held" }).show();
+  for (const id of ["blinkit", "zepto"] as const)
+    full.open(id, { keep: "held" }).become("locked");
+  full.open("jiomart", { keep: "held" }).show();
   listen(full, "uber", log);
   full.time.advance(3_000);
   assert.deepEqual(log, ["uber ok", "uber gone"]);
+});
+
+test("the page asked for last is the only one on screen", async () => {
+  for (const order of [
+    ["blinkit", "zepto"],
+    ["zepto", "blinkit"],
+  ] as const)
+    for (const locked of [false, true]) {
+      const p = await phone();
+      const pages = {
+        blinkit: p.open("blinkit", { keep: "held" }),
+        zepto: p.open("zepto", { keep: "held" }),
+      };
+      p.time.advance(3_000);
+      const views = p.engine.pages().map(({ key }) => key);
+      const shown = () =>
+        p.engine
+          .pages()
+          .filter((page) => page.shown)
+          .map(({ source }) => source);
+      const [first, last] = order;
+      pages[first].show();
+      if (locked) assert.equal(pages[first].become("locked"), true);
+      pages[last].show();
+      assert.deepEqual(shown(), [last]);
+      pages[first].show();
+      assert.deepEqual(shown(), [first]);
+      pages[last].show();
+      pages[last].show(false);
+      assert.deepEqual(shown(), []);
+      assert.deepEqual(
+        p.engine.pages().map(({ key }) => key),
+        views,
+      );
+      pages[first].show();
+      pages[last].show();
+      pages[last].close();
+      assert.deepEqual(shown(), []);
+      // What lies below keeps its lock, so nothing closes it.
+      const under = p.limiter.pages().find(({ source }) => source === first);
+      assert.equal(under?.kind, locked ? "locked" : "held");
+      assert.deepEqual(p.gone, []);
+    }
 });
 
 test("a page that has ended is taken down, whoever ended it", async () => {
