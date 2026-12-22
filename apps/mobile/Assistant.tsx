@@ -99,6 +99,12 @@ export function Assistant({
   // compareList() lists the complete stores first.
   const partial = stores.findIndex((store) => store.missing.length);
   const matched = current.filter((line) => line.chosen);
+  // A line is open until it is searched and, if something was found, chosen.
+  const checking =
+    !!busy ||
+    current.some(
+      (l) => !l.chosen && (l.items?.some((i) => i.available) ?? true),
+    );
   const valid = selection(matched, cart, pin, now);
   const ready = matched.length > 0;
   const addLabel =
@@ -364,7 +370,9 @@ export function Assistant({
                 unknown charges. The store confirms the final price.
               </Text>
               {partial === 0 && (
-                <Text style={s.note}>No store has all your items yet.</Text>
+                <Text style={s.note}>
+                  No store has all your items{checking ? " yet" : ""}.
+                </Text>
               )}
               {stores.map(({ provider, missing, total }, index) => (
                 <Fragment key={provider}>
