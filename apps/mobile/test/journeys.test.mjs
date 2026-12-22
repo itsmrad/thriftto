@@ -382,9 +382,11 @@ for (const [name, open] of Object.entries(priceChecks))
     await reopen();
     await check();
     assert.equal(
-      ui.webs().filter((web) =>
-        (web.source.uri ?? web.source.baseUrl ?? "").includes("swiggy"),
-      ).length,
+      ui
+        .webs()
+        .filter((web) =>
+          (web.source.uri ?? web.source.baseUrl ?? "").includes("swiggy"),
+        ).length,
       0,
       "the back-off holds",
     );
