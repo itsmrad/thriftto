@@ -1,6 +1,7 @@
 import {
   type ComponentType,
   createElement,
+  type ReactNode,
   type Ref,
   useRef,
   useState,
@@ -10,11 +11,11 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import {
   allowInWebView,
+  blockedLabel,
   COMPANIES,
   COMPANY_LABEL,
   type Company,
   type FaresSeen,
-  hostOf,
   lookScript,
   readAnswers,
   type SignedIn,
@@ -33,6 +34,7 @@ type WebProps = {
   javaScriptCanOpenWindowsAutomatically?: boolean;
   webviewDebuggingEnabled?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
+  renderError?: () => ReactNode;
   onShouldStartLoadWithRequest?: (request: {
     url: string;
     isTopFrame?: boolean;
@@ -40,19 +42,26 @@ type WebProps = {
   onOpenWindow?: (event: NativeEvent<{ targetUrl: string }>) => void;
   onLoad?: () => void;
   onMessage?: (event: NativeEvent<{ data: string }>) => void;
+  onError?: () => void;
+  onHttpError?: () => void;
+  onLoadSubResourceError?: () => void;
+  onContentProcessDidTerminate?: () => void;
+  onRenderProcessGone?: () => void;
 };
 
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
 const Web = WebView as unknown as ComponentType<WebProps>;
 
-// Same defaults as Stores.tsx visible store pages.
 const shared = {
   originWhitelist: ["*"],
   sharedCookiesEnabled: true,
   setSupportMultipleWindows: false,
   javaScriptCanOpenWindowsAutomatically: false,
-  webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
+  webviewDebuggingEnabled: false,
 };
+
+const CLEANUP =
+  "When you're done, sign out of each company, then delete Expo Go.";
 
 function Check() {
   const web = useRef<WebView>(null);
@@ -60,12 +69,14 @@ function Check() {
   const [uri, setUri] = useState("");
   const [signedIn, setSignedIn] = useState<SignedIn>("unknown");
   const [faresSeen, setFaresSeen] = useState<FaresSeen>("no");
-  const [blockedHost, setBlockedHost] = useState("");
+  const [blocked, setBlocked] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
 
   function resetAnswers() {
     setSignedIn("unknown");
     setFaresSeen("no");
-    setBlockedHost("");
+    setBlocked("");
+    setLoadFailed(false);
   }
 
   function open(next: Company) {
@@ -74,16 +85,13 @@ function Check() {
     setUri(START_URL[next]);
   }
 
-  function noteBlocked(url: string) {
-    const host = hostOf(url);
-    if (host) setBlockedHost(host);
-  }
-
   function decide(url: string, top?: boolean) {
     if (allowInWebView(url, top)) return true;
-    noteBlocked(url);
+    setBlocked(blockedLabel(url));
     return false;
   }
+
+  const ignore = () => undefined;
 
   if (!company)
     return (
@@ -108,6 +116,7 @@ function Check() {
             <Text style={s.choiceLabel}>{COMPANY_LABEL[id]}</Text>
           </Button>
         ))}
+        <Text style={s.note}>{CLEANUP}</Text>
       </SafeAreaView>
     );
 
@@ -142,7 +151,12 @@ function Check() {
       <View style={s.status}>
         <Text accessibilityLiveRegion="polite" style={s.statusLine}>
           signed in: {signedIn} · fares seen: {faresSeen}
-          {blockedHost ? ` · ${blockedHost}` : ""}
+          {blocked
+            ? blocked.includes(".")
+              ? ` · blocked: ${blocked}`
+              : ` · ${blocked}`
+            : ""}
+          {loadFailed ? " · Page did not load" : ""}
         </Text>
         <Text style={s.note}>
           Sign in and look at the fares only. Stop before any Book, Request or
@@ -153,6 +167,7 @@ function Check() {
             Type MG Road Metro Station and Indiranagar Metro Station.
           </Text>
         )}
+        <Text style={s.note}>{CLEANUP}</Text>
       </View>
       {createElement(Web, {
         ...shared,
@@ -160,6 +175,7 @@ function Check() {
         source: { uri },
         style: s.web,
         allowsBackForwardNavigationGestures: true,
+        renderError: () => <Text style={s.note}>Page did not load</Text>,
         onShouldStartLoadWithRequest: (request) =>
           decide(request.url, request.isTopFrame),
         onOpenWindow: (event) => {
@@ -167,6 +183,7 @@ function Check() {
           if (decide(target, true)) setUri(target);
         },
         onLoad: () => {
+          setLoadFailed(false);
           web.current?.injectJavaScript(lookScript(company));
         },
         onMessage: (event) => {
@@ -175,6 +192,11 @@ function Check() {
           setSignedIn(answers.signedIn);
           setFaresSeen(answers.faresSeen);
         },
+        onError: () => setLoadFailed(true),
+        onHttpError: ignore,
+        onLoadSubResourceError: ignore,
+        onContentProcessDidTerminate: () => setLoadFailed(true),
+        onRenderProcessGone: () => setLoadFailed(true),
       })}
       <SafeAreaView edges={["bottom"]} />
     </SafeAreaView>
