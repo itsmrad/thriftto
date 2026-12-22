@@ -230,7 +230,10 @@ function provesChosen(el: HTMLElement) {
   );
   if (
     at < 0 ||
-    (at && (!pins.length || !onlyStreets(header.slice(0, at), city)))
+    (at &&
+      (!pins.length ||
+        !onlyStreets(header.slice(0, at), city) ||
+        unsettled.test(header.slice(0, at).join(" "))))
   )
     return false;
   const place = header.slice(at);

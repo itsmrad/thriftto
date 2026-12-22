@@ -1272,22 +1272,82 @@ test("only the area with its city or PIN, and nothing else, ever confirms Instam
           !results(locality, header, situation).includes("synced"),
           `${locality} | ${header} | ${JSON.stringify(situation)}`,
         );
-  // Nor with a street and a locality before them, on the same line or their own.
+  // Nor with a street and a locality before them, on the same line or their own,
+  // even when the PIN that fits the chosen place stands behind them.
   const street = "Block 3h, Krishna Nagar";
+  const pinOf = (locality: string) =>
+    (
+      [
+        [/delhi|दिल्ली/i, "110005"],
+        [/mohali|ludhiana/i, "141001"],
+        [/shimla|himachal/i, "171001"],
+        [/jammu/i, "180001"],
+        [
+          /noida|ghaziabad|agra|sitapur|uttar pradesh|\bup\b|u\.p\.|नोएडा/i,
+          "201301",
+        ],
+        [/lucknow|kanpur|allahabad/i, "226001"],
+        [/dehradun/i, "248001"],
+        [/rajasthan/i, "302001"],
+        [/mumbai|pune|thane|maharashtra|पुणे/i, "400001"],
+        [/indore/i, "452001"],
+        [/bilaspur/i, "495001"],
+        [/hyderabad/i, "500001"],
+        [/bengaluru|bangalore|mysuru|karnataka/i, "560001"],
+        [/chennai|madras|erode|சென்னை/i, "600001"],
+        [/kolkata/i, "700001"],
+        [/patna|bihar/i, "800001"],
+      ] as const
+    )
+      // Gurugram, Haryana, and names without a city.
+      .find(([place]) => place.test(locality))?.[1] ?? "122001";
+  const confirmed = new Set<string>();
   for (const [locality, ...headers] of mismatches)
     for (const header of headers) {
-      const lines = header.startsWith("<div>")
-        ? `<div>${street}</div>${header}`
-        : `<div>${street}</div><div>${header}</div>`;
-      const line = `${street}, ${header}`;
-      for (const before of header.startsWith("<div>") ? [lines] : [lines, line])
-        assert.ok(
-          !results(locality, before, { check: true, sheet: false }).includes(
-            "synced",
-          ),
-          `${locality} | ${before}`,
-        );
+      const own = /\d{6}/.test(header);
+      const pin = own ? area.pin : pinOf(locality);
+      const lines = `<div>${street}</div>${header.startsWith("<div>") ? header : `<div>${header}</div>`}`;
+      const plain = header.startsWith("<div>") ? [] : [`${street}, ${header}`];
+      for (const before of [lines, ...plain])
+        for (const full of own
+          ? [before]
+          : [
+              before,
+              before === lines
+                ? `${before}<div>${pin}</div>`
+                : `${before}, ${pin}`,
+            ])
+          if (
+            results(
+              locality,
+              full,
+              { check: true, sheet: false },
+              pin,
+            ).includes("synced")
+          )
+            confirmed.add(
+              `${locality} | ${header}${full === before ? "" : " + PIN"}`,
+            );
     }
+  // Only these: each names the chosen area with its city or state and that PIN.
+  assert.deepEqual([...confirmed].sort(), [
+    "Ashok Nagar, Delhi | <div>Mayur Vihar</div><div>Ashok Nagar, Delhi</div> + PIN",
+    "Dwarka, Delhi | Sector 5, Dwarka, Delhi + PIN",
+    "Gurugram, Haryana | Gurugram, Haryana + PIN",
+    "HSR Layout, Bengaluru | Sector 7, HSR Layout, Bengaluru + PIN",
+    "Koramangala, Bengaluru | 5th Block, Koramangala, Bengaluru + PIN",
+    "Phase 1, Sector 5 | Phase 1, Sector 5, Haryana + PIN",
+    "Pune, Maharashtra | Pune, Maharashtra + PIN",
+    "Rohini, Delhi | Sector 5, Rohini, Delhi + PIN",
+    "Sector 5 | Sector 5, Haryana, India + PIN",
+    "Sector 5, Gurugram | <div>Home</div><div>Tower 5, Sector 5, Gurugram</div> + PIN",
+    "Sector 5, Gurugram | <div>Work</div><div>Sector 5, Gurugram</div> + PIN",
+    "Sector 5, Gurugram | Sector 5, Haryana + PIN",
+    "Sector 5, Gurugram, Haryana | Sector 5, Gurugram + PIN",
+    "Sector 5, Gurugram, Haryana | Sector 5, Haryana + PIN",
+    "Sector 5, Haryana | Sector 5, Haryana + PIN",
+    "Sector 5, Haryana | Sector 5, Haryana, India + PIN",
+  ]);
   for (const [locality, header, pin] of [
     ["Sector 5, Puducherry", "Sector 5, Puducherry"],
     ["Sector 5, Gurugram", "Sector 5, Gurugram"],
@@ -1415,6 +1475,17 @@ test("Instamart's full address confirms the chosen area after its street, with t
     ],
     ["Model Town, Karnal", "Karnal, Model Town, Haryana 132001", "132001"],
     [chosen, "India, Karol Bagh, Delhi, 110005", "110005"],
+    // The header is still loading, or the store says it can't deliver.
+    ...["Location Unserviceable", "Detecting location...", "Loading"].flatMap(
+      (text) =>
+        [
+          `${text}, Karol Bagh, Delhi, 110005`,
+          `${text}, Block 3h, Karol Bagh, Delhi, 110005`,
+          `Block 3h, ${text}, Karol Bagh, Delhi, 110005`,
+          `<div>${text}</div><div>Block 3h, Karol Bagh, Delhi, 110005</div>`,
+          `<div>${text}</div><div>Karol Bagh, Delhi, 110005</div>`,
+        ].map((header) => [chosen, header, "110005"] as const),
+    ),
     // Neither city nor state, or one that doesn't fit the PIN.
     [chosen, `${street}, Karol Bagh, 110005`, "110005"],
     ["Civil Lines, Delhi", "House 4, Civil Lines, Delhi, 122001", "122001"],
