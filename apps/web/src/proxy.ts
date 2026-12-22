@@ -14,6 +14,12 @@ export function proxy(request: NextRequest) {
     "frame-ancestors 'none'",
     "form-action 'self'",
   ].join("; ");
+  // Preview only: ?theme=<id> is kept in a cookie, so it follows the visitor between pages.
+  const theme =
+    process.env.THRIFTTO_PREVIEW === "1"
+      ? request.nextUrl.searchParams.get("theme")
+      : null;
+  if (theme !== null) request.cookies.set("theme", theme);
   const headers = new Headers(request.headers);
   headers.set("Content-Security-Policy", policy);
   const response = NextResponse.next({ request: { headers } });
@@ -24,6 +30,8 @@ export function proxy(request: NextRequest) {
     "Permissions-Policy",
     "camera=(), microphone=(), geolocation=()",
   );
+  if (theme !== null)
+    response.cookies.set("theme", theme, { httpOnly: true, sameSite: "lax" });
   return response;
 }
 

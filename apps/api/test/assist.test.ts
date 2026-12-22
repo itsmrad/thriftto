@@ -76,7 +76,7 @@ test("split explanation uses only optimizer prices and hides labels from the mod
   const run = (value: unknown) => api.run(value, "local");
   assert.deepEqual((await run(input)).body, {
     sentence:
-      "Buy milk and bread on Zepto (₹210, free delivery); eggs on Blinkit (₹129). Estimated total: ₹339. You save ₹34 versus buying everything on Blinkit.",
+      "Buy milk and bread on Zepto (₹210, estimated free delivery); eggs on Blinkit (₹129). Estimated total: ₹339. You save ₹34 on items and estimated fees versus buying everything on Blinkit. Other charges not known.",
   });
   assert.doesNotMatch(
     JSON.stringify(model.doGenerateCalls[0]?.prompt),
@@ -100,6 +100,62 @@ test("split explanation uses only optimizer prices and hides labels from the mod
     400,
   );
   assert.equal((await run(input)).status, 502);
+});
+
+test("every comparison states its limit, in every emphasis", async (t) => {
+  const emphases = ["saving", "total", "orders"] as const;
+  const order = (provider: string, label: string) => ({
+    provider,
+    items: [label, label, label],
+    more: 100,
+    itemsPaise: 99_999_999,
+    feesPaise: 99_999_999,
+    freeDelivery: true,
+  });
+  const split = ["flipkart-minutes", "amazon-now", "bigbasket"].map((p) =>
+    order(p, "a".repeat(120)),
+  );
+  const total = 6 * 99_999_999;
+  const inputs = [
+    ...[total + 3400, total - 3400, total].map((totalPaise) => ({
+      task: "savings",
+      single: { provider: "blinkit", totalPaise: 100_000_000 },
+      split: [
+        {
+          ...order("zepto", "milk"),
+          more: 0,
+          itemsPaise: totalPaise === total ? 100_000_000 : 1,
+          feesPaise:
+            totalPaise > total ? 1 : totalPaise === total ? 0 : 100_000_000,
+        },
+      ],
+    })),
+    { task: "savings", single: { provider: "jiomart", totalPaise: 1 }, split },
+    plan,
+  ];
+  const { env, model } = setup(
+    t,
+    ...inputs.flatMap(() => emphases.map((emphasis) => ({ emphasis }))),
+  );
+  const api = createAssistant(env, model);
+  t.after(api.close);
+  const seen: string[] = [];
+  for (const input of inputs)
+    for (const _ of emphases) {
+      const { status, body } = await api.run(input, "local");
+      assert.equal(status, 200);
+      const { sentence } = body as { sentence: string };
+      assert.ok(sentence.length <= 1600);
+      assert.equal(sentence.split("Other charges not known.").length, 2);
+      for (const part of sentence.split(/(?<=\.) /))
+        if (/\bsav(e|ing)\b/i.test(part))
+          assert.match(part, /on items and estimated fees/);
+      assert.doesNotMatch(sentence, /(?<!estimated )free delivery/i);
+      seen.push(sentence);
+    }
+  assert.match(seen[0] ?? "", /You save .* on items and estimated fees/);
+  assert.match(seen[3] ?? "", /more on items and estimated fees than/);
+  assert.match(seen[6] ?? "", /On items and estimated fees, that matches/);
 });
 
 test("hard mismatches do not invoke a model even if it would confirm", async (t) => {
@@ -201,7 +257,8 @@ test("structured intents, symmetric match cache and grounded savings", async (t)
       same: true,
     });
   assert.deepEqual((await run(plan)).body, {
-    sentence: "Save ₹34 with 2 orders for an estimated ₹199.50.",
+    sentence:
+      "Save ₹34 on items and estimated fees with 2 orders for an estimated ₹199.50. Other charges not known.",
   });
   assert.equal((await run(basket)).status, 502);
   assert.equal(model.doGenerateCalls.length, 4);

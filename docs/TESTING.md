@@ -10,7 +10,7 @@ Use the Node version in `.node-version`, `corepack enable`, then `pnpm install -
 4. **iOS UI** — run `pnpm e2e:ios` locally for UI, bridge, or navigation changes. See below.
 5. **Live smoke** — optional, manual only. Use it to detect upstream changes a fixture cannot predict. Do not put real-store probes in CI.
 
-Linux CI runs `check`, `test:coverage`, `test:integration` and `test:replay` in the `check` job. After `pnpm check`, `pnpm test:coverage` reports lines, branches, functions and uncovered lines and enforces independent line floors in `scripts/coverage.mjs`. Node normally misses anonymous VM scripts. The coverage preload names the exact release cart/location strings used in the VM tests, excluding debug variants. The capture report measures compiled library modules; basket uses the TypeScript sources. Empty reports fail. Review changes in coverage before raising floors; don't lower them to pass a PR.
+Linux CI has three jobs. `check` runs `pnpm check` and `pnpm test:coverage`. `browser` runs `test:replay` and then `test:integration` in the Playwright image that matches the lockfile. `database` runs the [price-sharing API tests](../apps/api/test/app.test.ts) against a throwaway Postgres. After `pnpm check`, `pnpm test:coverage` reports lines, branches, functions and uncovered lines and enforces independent line floors in `scripts/coverage.mjs`. Node normally misses anonymous VM scripts. The coverage preload names the exact release cart/location strings used in the VM tests, excluding debug variants. The capture report measures compiled library modules; basket uses the TypeScript sources. Empty reports fail. Review changes in coverage before raising floors; don't lower them to pass a PR.
 
 ## Simulator run
 
@@ -32,7 +32,7 @@ The script obtains the ephemeral dev session from Metro's local debugger, opens 
 
 ## Release checklist
 
-- Regression test and redacted replay updated; CI `check` green for the release commit.
+- Regression test and redacted replay updated; CI jobs `check`, `browser` and `database` green for the release commit.
 - Local iOS suite passed for mobile changes; inspect photo, handoff and dark mode.
 - Review the diff and any attached artifacts for privacy. Keep local logs private.
 - If store behavior changed, record the manual smoke verdict and investigate failures before release. Never submit an order or payment as a test.

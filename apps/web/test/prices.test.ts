@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { basket, parseLines } from "../src/app/list/basket.ts";
+import { basket, parseLines } from "../src/app/(old)/list/basket.ts";
 import { changeList } from "../src/app/list.ts";
 import {
   comparablePacks,
@@ -153,6 +153,45 @@ test("different branches cannot fulfil a basket; a truncated branch is not a con
       ?.partial,
     true,
   );
+});
+
+test("a store may win a list only when it has every item", () => {
+  type Provider = Group["offers"][number]["provider"];
+  // Ten lines; each store has the first `lines` of them at one price.
+  const totals = (...shops: [Provider, lines: number, paise: number][]) =>
+    basket(
+      pin,
+      Array.from({ length: 10 }, (_, index) => ({
+        id: `${index}`,
+        query: "milk",
+        quantity: 1,
+        pin,
+        group: {
+          ...group,
+          offers: shops
+            .filter(([, lines]) => index < lines)
+            .map(([provider, , pricePaise]) => ({
+              ...offer,
+              provider,
+              pricePaise,
+            })),
+        },
+      })),
+      now,
+    ).map((row) => `${row.provider} ${row.count} ${row.total}`);
+
+  // The one cheap item never beats a whole list; whole lists go by total.
+  assert.deepEqual(
+    totals(
+      ["blinkit", 1, 100],
+      ["zepto", 10, 3000],
+      ["instamart", 10, 2000],
+    ).slice(0, 3),
+    ["instamart 10 20000", "zepto 10 30000", "blinkit 1 null"],
+  );
+  const short = totals(["blinkit", 1, 100], ["zepto", 9, 3000]);
+  assert.deepEqual(short.slice(0, 2), ["zepto 9 null", "blinkit 1 null"]);
+  assert.ok(short.every((row) => row.endsWith(" null")));
 });
 
 test("basket totals require every line at one store, PIN and fresh timestamp", () => {
