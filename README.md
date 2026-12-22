@@ -91,33 +91,22 @@ None of this can be used yet, even where a part of it is already in the code.
 Dotted lines are built or planned but not in use. The app works without any server of ours.
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph phone["Your phone"]
-    app["App<br/>Expo, React Native"]
-    views["Web views<br/>store pages + readers"]
-    app <--> views
+    app["App<br/>Expo, React Native"] <--> views["Web views<br/>store pages + readers"]
   end
-  stores["Seven store websites"]
-  maps["Map and address search<br/>OpenStreetMap, Photon, Nominatim"]
-  views <--> stores
-  app --> maps
-
-  subgraph local["Runs on a developer's machine"]
-    web["Website<br/>Next.js"]
-    api["Local API"]
-    mcp["MCP tool"]
-    file[("Catalog file")]
-    web --> api
-    api --> file
-    mcp --> file
-  end
-
-  share["Price-sharing API<br/>Fastify"]
-  neon[("Neon Postgres<br/>Singapore")]
+  app --> maps["Map and address search<br/>OpenStreetMap, Photon, Nominatim"]
+  views <--> stores["Seven store websites"]
   app -. "optional, off" .-> api
   app -. "planned" .-> share
-  web -. "planned" .-> share
-  share -. "tested, not in production" .-> neon
+
+  subgraph local["Runs on a developer's machine"]
+    web["Website<br/>Next.js"] --> api["Local API"]
+    api --> file[("Catalog file")]
+    mcp["MCP tool"] --> file
+  end
+  web -. "planned" .-> share["Price-sharing API<br/>Fastify"]
+  share -. "tested, not in production" .-> neon[("Neon Postgres<br/>Singapore")]
 ```
 
 ### One search, from typing to compared prices
@@ -150,17 +139,13 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-  pick["You confirm a place on the map"] --> queue["Stores wait in a queue"]
-  queue --> next{"May the next store<br/>run beside this one?"}
-  next -- "yes, two at most" --> open["Open the store's page<br/>in the background"]
-  next -- "no, wait" --> queue
-  open --> set["Use the store's own area picker<br/>with your PIN, area or point"]
-  set --> check["Search for milk<br/>to see that prices load"]
+  pick["You confirm a place on the map"] --> queue["Stores wait in a queue, two run at most"]
+  queue --> set["Open the store's page in the background and use its own area picker"]
+  set -- "area set" --> check["Search for milk to see that prices load"]
+  set -- "sign-in, or area not served" --> you["Shown as needing you"]
   check -- "prices" --> ready["Store is ready"]
-  check -- "no answer" --> retry{"First try?"}
-  retry -- "yes" --> queue
-  retry -- "no" --> you["Shown as needing you"]
-  set -- "sign-in, or area not served" --> you
+  check -- "no answer, first try" --> queue
+  check -- "no answer again" --> you
 ```
 
 BigBasket, Flipkart Minutes and Instamart have area pickers that are kept apart, and JioMart runs alone.
