@@ -146,6 +146,7 @@ export async function launch(
     "expo-secure-store": {
       getItemAsync: storage.getItem,
       setItemAsync: storage.setItem,
+      deleteItemAsync: storage.removeItem,
     },
     "expo-crypto": { randomUUID },
     "expo-glass-effect": {
@@ -277,6 +278,7 @@ export async function launch(
   }
   return {
     alerts,
+    storage,
     requests,
     search,
     labels,
