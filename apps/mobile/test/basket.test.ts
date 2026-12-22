@@ -4,6 +4,7 @@ import test from "node:test";
 import { splitRequest } from "../assist.ts";
 import {
   FEE_CONFIG,
+  feeNote,
   feesFor,
   optimizeBasket,
   planRecheck,
@@ -599,4 +600,53 @@ test("a price from an unconfirmed store never decides the cheapest basket or its
   assert.equal(splitRequest(adjust([]))?.split[0]?.provider, "blinkit");
   assert.equal(adjust([...PROVIDERS]).single, undefined);
   assert.equal(splitRequest(adjust([...PROVIDERS])), undefined);
+});
+
+test("a search that ran out of steps may have missed a cheaper plan, so it claims and proposes nothing", () => {
+  const offers = Array.from({ length: 20 }, (_, i) =>
+    connected.map((provider, j) =>
+      offer(provider, 5 + ((i * 7 + j * 5) % 11), `Item ${i}`),
+    ),
+  ).flat();
+  const cart = offers
+    .filter(({ provider }) => provider === "zepto")
+    .map((o) => line(o));
+  const { exact, lowest } = optimizeBasket({
+    cart,
+    offers,
+    connected,
+    unconfirmed: [],
+    now,
+  });
+  assert.equal(exact, false);
+  assert.equal(lowest, undefined);
+  assert.equal(autoAdjust(cart, offers, connected, [], now).split, undefined);
+});
+
+test("a cart line with an old price stops the plan and is named", () => {
+  const old = new Date(now.getTime() - 31 * 60_000).toISOString();
+  const pin = "560001";
+  const milk = { ...offer("zepto", 40), pin };
+  const { best, lowest, stale } = optimizeBasket({
+    cart: [{ ...line(milk), observedAt: old }],
+    offers: [milk, { ...offer("jiomart", 30), pin }],
+    connected,
+    unconfirmed: [],
+    now,
+  });
+  assert.deepEqual([best, lowest, stale], [null, undefined, ["zepto:Milk"]]);
+});
+
+test("the note under a total says whether its fees were read, estimated or are left to the store", () => {
+  const read = { state: "read", paise: 900, observedAt: "" } as const;
+  const unknown = { state: "unknown", paise: null } as const;
+  assert.match(feeNote([read, read]), /^Fees read from your store cart/);
+  assert.match(
+    feeNote([read, unknown, { state: "estimated", paise: 900 }]),
+    /fee estimates; other fees unknown/,
+  );
+  assert.equal(
+    feeNote([read, unknown]),
+    "The store shows its fees and the final amount.",
+  );
 });
