@@ -1,5 +1,6 @@
 import type { Adapter, SourceId } from "../../../packages/core/src/source.ts";
-import { pageScripts, sources } from "../capture.bundle.ts";
+import { pageScripts } from "../capture.bundle.ts";
+import { sources } from "../sources.bundle.ts";
 
 const adapters: readonly Adapter[] = sources;
 

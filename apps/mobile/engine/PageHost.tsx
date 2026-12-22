@@ -164,7 +164,8 @@ type Props = {
 
 /**
  * Holds every engine page. Mount it once, above the navigator, and never unmount it.
- * It must stay in the app's window: iOS stops pages behind a full-screen modal.
+ * It must stay in the app's window. Behind a `fullScreen` or default modal, iOS starts no page and slows
+ * down the ones that run, so our own covering screens use `overFullScreen`.
  */
 export function PageHost({ engine, inset, bar, back }: Props) {
   const pages = useSyncExternalStore(engine.subscribe, engine.pages);
