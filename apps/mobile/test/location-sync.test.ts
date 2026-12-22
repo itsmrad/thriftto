@@ -1272,6 +1272,22 @@ test("only the area with its city or PIN, and nothing else, ever confirms Instam
           !results(locality, header, situation).includes("synced"),
           `${locality} | ${header} | ${JSON.stringify(situation)}`,
         );
+  // Nor with a street and a locality before them, on the same line or their own.
+  const street = "Block 3h, Krishna Nagar";
+  for (const [locality, ...headers] of mismatches)
+    for (const header of headers) {
+      const lines = header.startsWith("<div>")
+        ? `<div>${street}</div>${header}`
+        : `<div>${street}</div><div>${header}</div>`;
+      const line = `${street}, ${header}`;
+      for (const before of header.startsWith("<div>") ? [lines] : [lines, line])
+        assert.ok(
+          !results(locality, before, { check: true, sheet: false }).includes(
+            "synced",
+          ),
+          `${locality} | ${before}`,
+        );
+    }
   for (const [locality, header, pin] of [
     ["Sector 5, Puducherry", "Sector 5, Puducherry"],
     ["Sector 5, Gurugram", "Sector 5, Gurugram"],
@@ -1305,6 +1321,106 @@ test("only the area with its city or PIN, and nothing else, ever confirms Instam
         results(locality, header, situation, pin).includes("synced"),
         `${locality} | ${header} | ${JSON.stringify(situation)}`,
       );
+});
+
+test("Instamart's full address confirms the chosen area after its street, with the PIN", () => {
+  const confirms = (locality: string, before: string, pin: string) =>
+    instamart({ locality, before, pin, sheet: false, check: true }).includes(
+      "synced",
+    );
+  const chosen = "Karol Bagh, Delhi";
+  for (const [locality, header, pin] of [
+    // The first is the header the live page showed.
+    [
+      chosen,
+      "Block 3h, Krishna Nagar, Karol Bagh, Delhi, 110005, India",
+      "110005",
+    ],
+    [chosen, "Block 3h, Karol Bagh, Delhi, 110005, India", "110005"],
+    [
+      chosen,
+      "Flat 2, 14, Block 3h, Krishna Nagar, Karol Bagh, Delhi, 110005, India",
+      "110005",
+    ],
+    [chosen, "Krishna Nagar, Karol Bagh, New Delhi, Delhi 110005", "110005"],
+    ["Karol Bagh, New Delhi", "Block 3h, Karol Bagh, Delhi 110005", "110005"],
+    [
+      chosen,
+      "<div>8 mins</div><div>Home</div><div>Block 3h, Karol Bagh, Delhi, 110005</div>",
+      "110005",
+    ],
+    [
+      "Jayanagar, Bengaluru",
+      "12th Main, Jayanagar, Bangalore, Karnataka 560041, India",
+      "560041",
+    ],
+    [
+      "Jayanagar, Bengaluru",
+      "12th Main, Jayanagar, Bengaluru 560041, Karnataka",
+      "560041",
+    ],
+    ["Sector 5, Gurugram", "Tower 2, Sector 5, Haryana, 122001", "122001"],
+    ["Rohini, Delhi", "Sector 5, Rohini, Delhi, 110085", "110085"],
+  ] as const)
+    assert.ok(confirms(locality, header, pin), `${locality} | ${header}`);
+
+  const street = "Block 3h, Krishna Nagar";
+  for (const [locality, header, pin] of [
+    // No PIN, another one, two, or a number of another length.
+    [chosen, `${street}, Karol Bagh, Delhi, India`, "110005"],
+    [chosen, `${street}, Karol Bagh, Delhi, 110006, India`, "110005"],
+    [chosen, `${street}, Karol Bagh, Delhi, 110005, 110006`, "110005"],
+    [chosen, `${street} 110006, Karol Bagh, Delhi, 110005`, "110005"],
+    [chosen, `${street} 110 006, Karol Bagh, Delhi, 110005`, "110005"],
+    [chosen, `${street} ११०००६, Karol Bagh, Delhi, 110005`, "110005"],
+    [chosen, `${street}, Karol Bagh, Delhi, 110005, 110005`, "110005"],
+    [chosen, `${street}, Karol Bagh, Delhi, 1100055`, "110005"],
+    [chosen, `${street}, Karol Bagh, Delhi, 11000`, "110005"],
+    // The PIN belongs to another part.
+    [chosen, `${street}, 110005, Karol Bagh, Delhi`, "110005"],
+    [chosen, `${street} 110005, Karol Bagh, Delhi`, "110005"],
+    // The area is only part of a longer name.
+    [chosen, `${street}, Karol Bagh Road, Delhi, 110005`, "110005"],
+    [chosen, `${street}, near Karol Bagh Metro, Delhi, 110005`, "110005"],
+    [chosen, `Karol Bagh Road, ${street}, Delhi, 110005`, "110005"],
+    [chosen, `${street}, Old Karol Bagh, Delhi, 110005`, "110005"],
+    // Behind the area only its city, state, PIN and country may stand.
+    ["Sector 17, Chandigarh", "Sector 17, Mohali, Chandigarh 160017", "160017"],
+    [
+      "Sector 17, Chandigarh",
+      "House 4, Sector 17, Mohali, Chandigarh 160017",
+      "160017",
+    ],
+    [chosen, `${street}, Karol Bagh, Block 4, Delhi, 110005`, "110005"],
+    [chosen, "Karol Bagh, Block 3, Karol Bagh, Delhi, 110005", "110005"],
+    [
+      "Model Town, Karnal",
+      "Model Town, Panipat, Model Town, Karnal 132001",
+      "132001",
+    ],
+    [chosen, `${street}, Karol Bagh, Delhi, Haryana, 110005`, "110005"],
+    [
+      "Sector 5, Gurugram",
+      "Tower 2, Sector 5, Gurugram, Punjab, 122001",
+      "122001",
+    ],
+    // Nor the city, a state or the country before it.
+    [chosen, "Delhi, Karol Bagh, 110005", "110005"],
+    [chosen, "New Delhi, Karol Bagh, Delhi, 110005", "110005"],
+    ["Model Town, Karnal", "Haryana, Model Town, Karnal 132001", "132001"],
+    [
+      "Model Town, Karnal",
+      "Block 2, Punjab, Model Town, Karnal 132001",
+      "132001",
+    ],
+    ["Model Town, Karnal", "Karnal, Model Town, Haryana 132001", "132001"],
+    [chosen, "India, Karol Bagh, Delhi, 110005", "110005"],
+    // Neither city nor state, or one that doesn't fit the PIN.
+    [chosen, `${street}, Karol Bagh, 110005`, "110005"],
+    ["Civil Lines, Delhi", "House 4, Civil Lines, Delhi, 122001", "122001"],
+    ["Block A, Sector 5", "Tower 2, Block A, Sector 5, 122001", "122001"],
+  ] as const)
+    assert.ok(!confirms(locality, header, pin), `${locality} | ${header}`);
 });
 
 test("Instamart needs the PIN when the second part could be an address label", () => {

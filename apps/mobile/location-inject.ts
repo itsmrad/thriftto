@@ -185,6 +185,26 @@ function stateSuffix(parts: string[]) {
   return stateName(parts[0] ?? "") || undefined;
 }
 
+function fitsPin(state: string) {
+  return (
+    indianPin.test(target.pin) &&
+    !!statePrefixes[state]?.includes(Number(target.pin.slice(0, 2)))
+  );
+}
+/**
+ * Streets, blocks and localities may stand before the area, but no city, state, country or postal code.
+ * shortcut: an unknown city there reads as a locality; refuse it once there is a list of cities.
+ */
+function onlyStreets(parts: string[], city: string) {
+  return parts.every(
+    (part) =>
+      cityName(part) !== cityName(city) &&
+      !stateName(cityName(part)) &&
+      !region.test(part) &&
+      !/\p{Nd}(?: ?\p{Nd}){5}/u.test(part),
+  );
+}
+
 function provesChosen(el: HTMLElement) {
   const { area, city, states } = chosenPlace();
   const header = placeParts(el);
@@ -204,13 +224,23 @@ function provesChosen(el: HTMLElement) {
       header[0] === target.pin)
   )
     return false;
+  // The first one counts: a second area behind it is an extra place.
+  const at = header.findIndex(
+    (part) => part === area || part === `${area} ${target.pin}`,
+  );
+  if (
+    at < 0 ||
+    (at && (!pins.length || !onlyStreets(header.slice(0, at), city)))
+  )
+    return false;
+  const place = header.slice(at);
   const parts = pins.length
-    ? header
+    ? place
         .map((part) =>
           part.endsWith(` ${target.pin}`) ? part.slice(0, -7) : part,
         )
         .filter((part) => part !== target.pin)
-    : header;
+    : place;
   if (!area || parts.shift() !== area || sameCity(area) === sameCity(city))
     return false;
   const hasCity = !!city && cityName(parts[0] ?? "") === cityName(city);
@@ -223,12 +253,14 @@ function provesChosen(el: HTMLElement) {
   // Delhi, Chandigarh and Puducherry can be cities. Never ignore an extra city.
   if (alsoCity.test(shown) && !typed && shown !== cityName(city)) return false;
   const state = typed || shown;
-  if (
-    state &&
-    (!validPin ||
-      !statePrefixes[state]?.includes(Number(target.pin.slice(0, 2))))
-  )
-    return false;
+  if (state && !fitsPin(state)) return false;
+  if (at) {
+    const territory = stateName(cityName(city));
+    return (
+      !!shown ||
+      (hasCity && plausibleCity(city) && (!territory || fitsPin(territory)))
+    );
+  }
   return (
     pins.length === 1 ||
     (hasCity && plausibleCity(city) && (!alsoCity.test(typed) || !!shown))
