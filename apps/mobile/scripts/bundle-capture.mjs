@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
+import { checkScript, pageScripts } from "./page-scripts.mjs";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..");
 const scripts = [
@@ -28,30 +29,13 @@ for (const [name, entry, marker] of scripts) {
   });
   const code = result.outputFiles[0]?.text.trim();
   if (!code) throw new Error(`${entry} bundle was empty`);
-  const listing = name === "listingScript";
-  if (
-    /(?:\.\s*|\[\s*["'`])cookie\b|localStorage|sessionStorage|indexedDB|\bfetch\s*\(|\beval\s*\(/i.test(
-      code,
-    ) ||
-    (listing
-      ? /new\s+XMLHttpRequest|\.send\s*\(|headers|getResponseHeader|postMessage/i.test(
-          code,
-        )
-      : /XMLHttpRequest/i.test(code))
-  ) {
-    throw new Error(`${entry} bundle uses a forbidden API`);
-  }
-  if (
-    !code.includes(marker) ||
-    (!listing && !code.includes("ReactNativeWebView"))
-  ) {
-    throw new Error(`${entry} bundle is missing the postMessage contract`);
-  }
+  checkScript(entry, code, marker, name === "listingScript");
   const guard = name.endsWith("DebugScript")
     ? 'typeof __DEV__ !== "undefined" && !__DEV__ ? "" : '
     : "";
   output += `export const ${name} = ${guard}${JSON.stringify(`${code}\ntrue;`)};\n`;
 }
+output += `export const pageScripts: Partial<Record<string, string>> = ${JSON.stringify(pageScripts(app))};\n`;
 const leaflet = (file) =>
   readFileSync(join(app, "node_modules/leaflet", file), "utf8");
 output += `export const leafletJS = ${JSON.stringify(leaflet("dist/leaflet.js").replace(/\/\/# sourceMappingURL=.*$/, ""))};\n`;
