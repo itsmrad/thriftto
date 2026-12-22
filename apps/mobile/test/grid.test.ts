@@ -10,7 +10,7 @@ import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
 import * as grid from "../grid.ts";
 import { groupByPack } from "../search.ts";
-import type { ProductPacks } from "../shopping.ts";
+import { addSelection, type ProductPacks } from "../shopping.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
@@ -410,6 +410,23 @@ test("auto-adjust promises nothing when the cheapest store is unsure or its fees
     assert.ok(!texts().some((text) => /Recommended|Cheapest/.test(text)));
     act(() => renderer.unmount());
   }
+});
+
+test("the add sheet never calls a store cheapest for the whole cart", () => {
+  // The cart holds atta that only Zepto has; milk is cheapest at JioMart.
+  const atta = quote("zepto", "250", { label: "Atta", pack: "5 kg" });
+  const { renderer, label, texts } = render("AddSheet", {
+    product: product([quote("jiomart", "20"), quote("zepto", "30")]),
+    cart: addSelection([], atta, 1),
+    connected: ["jiomart", "zepto"],
+    now,
+    reduced: true,
+    close: () => {},
+    add: () => {},
+  });
+  label("Auto-adjust, recommended, from ₹20");
+  assert.ok(!texts().some((text) => /Cheapest|whole cart/i.test(text)));
+  act(() => renderer.unmount());
 });
 
 test("lowest is said plainly, with the number of stores compared, or not at all", () => {

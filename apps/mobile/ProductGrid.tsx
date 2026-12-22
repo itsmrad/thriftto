@@ -615,7 +615,7 @@ export function AddSheet({
           <Button
             accessibilityRole="radio"
             accessibilityState={{ checked: choice === "auto", disabled: !low }}
-            accessibilityLabel={`Auto-adjust${recommended ? ", recommended" : ""}${low ? `, from ${price(low.pricePaise)}` : ""}${recommended ? ". Cheapest store for your whole cart, picked at checkout" : ""}`}
+            accessibilityLabel={`Auto-adjust${recommended ? ", recommended" : ""}${low ? `, from ${price(low.pricePaise)}` : ""}`}
             disabled={!low}
             onPress={() => setChoice("auto")}
             style={[s.option, choice === "auto" && s.optionOn]}
@@ -629,11 +629,6 @@ export function AddSheet({
               <Text numberOfLines={1} style={s.optionTitle}>
                 Auto-adjust
               </Text>
-              {recommended && (
-                <Text numberOfLines={2} style={s.meta}>
-                  Cheapest store for your whole cart
-                </Text>
-              )}
             </View>
             <View style={s.end}>
               <Text style={s.optionPrice}>
