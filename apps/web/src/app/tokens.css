@@ -1,0 +1,26 @@
+/* Generated, don't edit. Run: node packages/core/scripts/themes.ts */
+:root {
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --r1: 12px;
+  --r2: 16px;
+  --r3: 24px;
+  --pill: 99px;
+  --fast: 160ms;
+  --mid: 280ms;
+  --slow: 460ms;
+  --out: cubic-bezier(0.22, 1, 0.36, 1);
+  --face: Figtree, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --display: 700 1.75rem/2rem var(--face);
+  --title: 700 1.375rem/1.6875rem var(--face);
+  --head: 700 1.125rem/1.5rem var(--face);
+  --body: 400 1rem/1.4375rem var(--face);
+  --strong: 600 1rem/1.375rem var(--face);
+  --label: 600 0.875rem/1.1875rem var(--face);
+  --small: 400 0.875rem/1.1875rem var(--face);
+  --micro: 400 0.75rem/1rem var(--face);
+}
