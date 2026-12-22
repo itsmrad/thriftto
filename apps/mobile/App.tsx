@@ -1487,6 +1487,7 @@ function Compare() {
           unverified={(state, outcome) => {
             if (instamartRefused(page.provider, outcome))
               return setRefusal(outcome);
+            if (page.provider === "instamart") setRefusal(undefined);
             if (state === "address")
               setSynced((previous) =>
                 previous.filter((store) => store !== page.provider),
