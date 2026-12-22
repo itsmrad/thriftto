@@ -108,6 +108,7 @@ async function forgetEarlierInstall() {
 async function keepSavedArea() {
   await AsyncStorage.setItem(INSTALLED_KEY, "1").catch(() => {});
   await AsyncStorage.removeItem(ERASE_KEY).catch(() => {});
+  await SecureStore.deleteItemAsync(TOKEN_KEY).catch(() => {});
 }
 
 async function readArea() {

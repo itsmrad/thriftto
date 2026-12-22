@@ -342,7 +342,7 @@ test("location migrates to device-only storage before plaintext removal and can 
 async function launch(
   disk: Map<string, string>,
   keychain: Map<string, string>,
-  broken?: "keys" | "delete" | "delete and save",
+  broken?: "keys" | "delete" | "delete address" | "delete and save",
   save?: object,
 ) {
   const calls: string[] = [];
@@ -374,7 +374,12 @@ async function launch(
         },
         deleteItemAsync: async (key: string) => {
           calls.push(`delete ${key}`);
-          if (broken?.startsWith("delete")) throw new Error("locked");
+          if (
+            broken === "delete" ||
+            broken === "delete and save" ||
+            (broken === "delete address" && key === cart.PIN_KEY)
+          )
+            throw new Error("locked");
           keychain.delete(key);
         },
       },
@@ -463,11 +468,23 @@ test("a delete that fails hides the old address and is tried again", async () =>
   assert.ok(disk.has("thriftto.installed"));
 });
 
+test("only the address's delete failing still hides it and keeps it due", async () => {
+  const disk = new Map<string, string>();
+  const keychain = oldKeychain();
+  const failed = await launch(disk, keychain, "delete address");
+  assert.equal(failed.area, undefined);
+  assert.ok(!disk.has("thriftto.installed"));
+  const next = await launch(disk, keychain);
+  assert.equal(next.area, undefined);
+  assert.equal(keychain.size, 0);
+});
+
 test("an address saved after a failed delete survives the next start", async () => {
   const newArea = { pin: "400002", locality: "Test City", unit: "Flat 1" };
   const disk = new Map<string, string>();
   const keychain = oldKeychain();
-  await launch(disk, keychain, "delete", newArea);
+  await launch(disk, keychain, "delete address", newArea);
+  assert.ok(!keychain.has("thriftto.ingestToken"));
   const next = await launch(disk, keychain);
   assert.deepEqual(next.area, newArea);
   assert.ok(disk.has("thriftto.installed"));
