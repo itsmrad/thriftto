@@ -876,10 +876,10 @@ export function CartSheet({
                 key={order.provider}
                 accessible
                 accessibilityLabel={`${STORES[order.provider].name}: items ${price(order.itemsPaise)}, ${order.feesPaise === null ? "fees unknown" : `${order.feeState === "read" ? "" : "estimated "}fees ${price(order.feesPaise)}`}`}
-                style={s.splitRow}
+                style={[s.summary, s.middle]}
               >
                 <StoreMark small provider={order.provider} />
-                <Text style={[s.splitName, s.grow]}>
+                <Text style={[s.splitName, s.beside]}>
                   {STORES[order.provider].name}
                 </Text>
                 <Text style={[s.note, s.figures]}>
@@ -1174,7 +1174,7 @@ export function CartSheet({
                   ) : null}
                 </View>
               ))}
-              <View style={s.total}>
+              <View style={[s.summary, s.total]}>
                 <Text style={s.name}>Item subtotal</Text>
                 <Text style={s.subtotal}>
                   {outdated ? "—" : price(subtotalPaise)}
@@ -1312,11 +1312,14 @@ const s = StyleSheet.create({
     borderRadius: radius.l,
     gap: space.xs,
   },
+  // Every label with its amount: large text sends the amount below, whole, to the label's left edge.
   summary: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "baseline",
     justifyContent: "space-between",
-    gap: space.s,
+    columnGap: space.s,
+    rowGap: 2,
   },
   amount: { ...type.heading, color: c.ivory, ...numerals },
   suggestion: { gap: space.s },
@@ -1344,7 +1347,7 @@ const s = StyleSheet.create({
   splitTotal: { ...type.bodyStrong, color: c.ivory, ...numerals },
   toggle: { gap: space.xs, minHeight: 36, minWidth: 0 },
   fine: { ...type.caption, color: c.muted, marginTop: space.s },
-  splitRow: { flexDirection: "row", alignItems: "center", gap: space.s },
+  middle: { alignItems: "center" },
   nudge: { ...type.label, color: c.green },
   pin: { gap: space.xs, minHeight: 36 },
   save: { ...type.bodyStrong, color: c.green, ...numerals },
@@ -1420,9 +1423,6 @@ const s = StyleSheet.create({
     ...numerals,
   },
   total: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "baseline",
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
     paddingTop: space.m,

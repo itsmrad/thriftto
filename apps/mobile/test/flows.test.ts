@@ -5072,3 +5072,96 @@ test("large text gives a store row's words the whole row, under the mark", () =>
     act(() => renderer.unmount());
   }
 });
+
+test("every amount in the cart can drop below its label at large text, whole, and stays beside it otherwise", () => {
+  const dear = { ...offer, priceInr: "124999.50" };
+  const other = {
+    ...offer,
+    id: "z",
+    provider: "zepto" as const,
+    productId: "0a1b2c3d-1111-2222-3333-000000000001",
+    productUrl:
+      "https://www.zepto.com/pn/item/pvid/0a1b2c3d-1111-2222-3333-000000000001",
+    label: "Bread",
+    variant: "Bread",
+    priceInr: "36",
+  };
+  const lines = [dear, other].reduce<cart.CartItem[]>(
+    (list, o) => cart.addToCart(list, o),
+    [],
+  );
+  assert.equal(lines.length, 2);
+  // Zepto's fees as if its cart had been read: the longest text beside a label.
+  const { zepto } = basket.FEE_CONFIG.stores;
+  Object.assign(zepto, {
+    bill: {
+      observedAt: offer.observedAt,
+      itemsPaise: 3600,
+      fees: { delivery: 3000, handling: 0, smallCart: 0, other: 0 },
+      minimum: { state: "unclear", paise: 29900 },
+    },
+  });
+  const { renderer } = renderScreen(
+    "Cart",
+    {
+      cart: lines,
+      connected: ["blinkit", "zepto"],
+      offers: [dear, other],
+      update: async () => true,
+    },
+    {
+      "./products": {
+        price: (p: number) => `₹${(p / 100).toFixed(p % 100 ? 2 : 0)}`,
+      },
+      fontScale: 3.571,
+    },
+  );
+  delete (zepto as basket.StoreFees).bill;
+  const flat = iosNative.StyleSheet.flatten as (
+    style: unknown,
+  ) => Record<string, unknown>;
+  const words = (node: { props: Record<string, unknown> }) =>
+    [node.props.children].flat(3).join("");
+  const rows = renderer.root.findAll(
+    (node) =>
+      String(node.type) === "View" &&
+      flat(node.props.style ?? {}).justifyContent === "space-between",
+  );
+  const seen = rows.map((row) => {
+    const style = flat(row.props.style);
+    assert.equal(style.flexDirection, "row", "beside the label at normal size");
+    assert.equal(style.flexWrap, "wrap", "below it at large text");
+    assert.deepEqual([style.columnGap, style.rowGap], [8, 2]);
+    const texts = row.findAll((node) => String(node.type) === "Text");
+    const amount = texts.at(-1);
+    assert.ok(amount);
+    const { flex, flexShrink } = flat(amount.props.style);
+    assert.deepEqual([flex, flexShrink], [undefined, undefined]);
+    for (const text of texts) assert.equal(text.props.numberOfLines, undefined);
+    return `${texts.slice(0, -1).map(words).join("")}: ${words(amount)}`;
+  });
+  assert.deepEqual(seen, [
+    "Estimated total: ₹125074.50",
+    "2 orders · estimated: ₹125074.50",
+    "Blinkit: ₹124999.50 + ₹9 fees",
+    "Zepto: ₹36 + ₹30 fees",
+    "Item subtotal: ₹124999.50",
+    "Delivery: ₹0 · estimated",
+    "Handling: ₹9 · estimated",
+    "Small cart: ₹0 · estimated",
+    "Other fees: Unknown, shown at store",
+    "Store estimate: ₹125008.50",
+    "Item subtotal: ₹36",
+    "Delivery: ₹30 · from your Zepto cart",
+    "Handling: ₹0 · from your Zepto cart",
+    "Small cart: ₹0 · from your Zepto cart",
+    "Other fees: ₹0 · from your Zepto cart",
+    "Store total: ₹66",
+  ]);
+  const single = renderer.root.find(
+    (node) =>
+      String(node.type) === "Text" && /^All from|^No single/.test(words(node)),
+  );
+  assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
+  act(() => renderer.unmount());
+});
