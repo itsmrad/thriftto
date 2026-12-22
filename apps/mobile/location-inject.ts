@@ -389,7 +389,14 @@ function sync() {
     document.addEventListener(
       "click",
       ({ target: el }) => {
-        if (shareButtons().some((share) => share.contains(el as Node)))
+        const tapped = (el as Element).closest(
+          'button,[role=button],[data-testid="set-gps-button"]',
+        );
+        if (
+          shareButtons().some(
+            (share) => share.contains(tapped) || tapped?.contains(share),
+          )
+        )
           noteShare();
       },
       true,

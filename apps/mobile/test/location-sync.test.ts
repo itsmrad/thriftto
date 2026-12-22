@@ -722,7 +722,7 @@ function instamart(options: {
   };
   const dialog = find("sheet");
   const address = find("address");
-  if (before) address.textContent = before;
+  if (before !== undefined) address.textContent = before;
   if (!sheet) dialog.remove();
   address.addEventListener("click", () => {
     actions.push("open");
@@ -756,7 +756,7 @@ function instamart(options: {
     addEventListener: (
       type: string,
       fn: (event: object) => void,
-      options: unknown,
+      options: AddEventListenerOptions,
     ) => (type === "click" ? captured.push(fn) : listen(type, fn, options)),
   });
   const url = setupPage("instamart", "address").uri;
