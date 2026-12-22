@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
@@ -678,4 +679,121 @@ test("the single saved location accepts legacy PINs but not malformed defaults",
     restoreConnections('{"blinkit":"connected"}', null, null, area.pin),
     { blinkit: "connected" },
   );
+});
+
+function instamart(options: {
+  hasPoint?: boolean;
+  check?: boolean;
+  sheet?: boolean;
+  before?: string;
+  after?: string;
+}) {
+  const {
+    hasPoint = true,
+    check = false,
+    sheet = true,
+    before,
+    after,
+  } = options;
+  const { document, window: dom } = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/instamart-location-sheet.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const actions: string[] = [];
+  const find = (id: string) => {
+    const el = document.getElementById(id);
+    assert.ok(el);
+    return el;
+  };
+  const dialog = find("sheet");
+  const address = find("address");
+  if (before) address.textContent = before;
+  if (!sheet) dialog.remove();
+  address.addEventListener("click", () => {
+    actions.push("open");
+    document.body.append(dialog);
+  });
+  dialog.querySelector("#share")?.addEventListener("click", () => {
+    actions.push("share");
+    dialog.remove();
+    if (after) address.textContent = after;
+  });
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  const url = setupPage("instamart", "address").uri;
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => actions.push(text) },
+    dispatchEvent: () => actions.push("point off"),
+  };
+  runInNewContext(locationScript, {
+    window,
+    top: window,
+    document,
+    location: { href: url, pathname: "/instamart" },
+    target: {
+      ...area,
+      provider: "instamart",
+      url,
+      token: "t",
+      hasPoint,
+      check,
+    },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return actions.map((text) => text.replace("thriftto-location:t:", ""));
+}
+
+test("Instamart's Share location sheet is answered with the chosen delivery point", () => {
+  const set = `${area.locality} ⌄ Sample City`;
+  assert.deepEqual(instamart({ after: set }), ["share", "point off", "synced"]);
+  // A header button opens the sheet when it isn't already there, or shows another area.
+  for (const before of [undefined, "Other Area ⌄ Sample City"])
+    assert.deepEqual(
+      instamart({ sheet: false, after: set, ...(before && { before }) }),
+      ["open", "share", "point off", "synced"],
+    );
+  assert.deepEqual(instamart({ sheet: false, before: set }), [
+    "point off",
+    "synced",
+  ]);
+  // The store resolved the point to a differently named place: usable, but not confirmed.
+  assert.deepEqual(instamart({ after: "Tower Road ⌄ Sample City" }), [
+    "share",
+    "point off",
+    "unknown",
+  ]);
+});
+
+test("Instamart's location is never assumed when the sheet stays or changes nothing", () => {
+  // Without a chosen point the button would send the phone's own location.
+  assert.deepEqual(instamart({ hasPoint: false }), ["manual"]);
+  // The chosen point stays available, so one tap on the store page can still finish it.
+  assert.deepEqual(instamart({}), ["share", "manual"]);
+  assert.deepEqual(instamart({ check: true }), ["manual"]);
+  assert.deepEqual(instamart({ check: true, sheet: false }), ["manual"]);
+  assert.deepEqual(
+    instamart({
+      check: true,
+      sheet: false,
+      before: "Tower Road ⌄ Sample City",
+    }),
+    ["point off", "unknown"],
+  );
+  assert.deepEqual(instamart({ after: "Other Area 560001 ⌄ Sample City" }), [
+    "share",
+    "manual",
+  ]);
 });

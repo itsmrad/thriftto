@@ -384,7 +384,9 @@ export function StorePage({
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
     sync &&
-    (page.provider === "bigbasket" || page.provider === "jiomart") &&
+    (page.provider === "bigbasket" ||
+      page.provider === "jiomart" ||
+      page.provider === "instamart") &&
     displayArea;
   useEffect(() => {
     if (!lookup) return;
@@ -667,7 +669,9 @@ export function StorePage({
                 setNotice(
                   state === "login"
                     ? "Sign in to set location"
-                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                    : page.provider === "instamart" && point
+                      ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
+                      : `Finish location on ${name}. Choose ${locality} and tap Done.`,
                 );
             },
           }),

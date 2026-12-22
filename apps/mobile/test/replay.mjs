@@ -11,6 +11,7 @@ import {
 } from "../capture.bundle.ts";
 import { listings } from "../listing.ts";
 import { mapPage } from "../map-page.ts";
+import { storePositionScript } from "../store-point.ts";
 import { fixtures, zeptoId } from "./listing-fixtures.ts";
 
 const stores = [
@@ -456,6 +457,50 @@ for (const engine of [chromium, webkit]) {
         );
       },
     );
+    await t.test("Instamart location sheet", async (t) => {
+      const page = await context.newPage();
+      t.after(() => page.close());
+      page.setDefaultTimeout(12000);
+      const url = "https://www.swiggy.com/instamart";
+      const point = { latitude: 20, longitude: 80 };
+      await page.addInitScript(storePositionScript(url, point));
+      await load(
+        page,
+        url,
+        readFileSync(
+          new URL(
+            "../../../packages/capture/test/fixtures/instamart-location-sheet.html",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      );
+      await page.evaluate(() => {
+        document.getElementById("share").onclick = () =>
+          navigator.geolocation.getCurrentPosition(({ coords }) => {
+            window.shared = [coords.latitude, coords.longitude];
+            document.getElementById("sheet").remove();
+            document.getElementById("address").textContent = "Sample Area";
+          });
+      });
+      const target = {
+        provider: "instamart",
+        pin: "0".repeat(6),
+        locality: "Sample Area, Sample City",
+        url,
+        token: "replay",
+        hasPoint: true,
+        check: false,
+      };
+      assert.equal(
+        await inject(
+          page,
+          `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
+        ),
+        "thriftto-location:replay:synced",
+      );
+      assert.deepEqual(await page.evaluate(() => window.shared), [20, 80]);
+    });
     for (const store of stores)
       await t.test(store.store, async (t) => {
         const page = await context.newPage();

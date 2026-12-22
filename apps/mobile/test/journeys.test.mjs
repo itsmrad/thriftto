@@ -492,14 +492,18 @@ test("sign-in can always be rechecked and the old label goes when a check starts
   ui.label(/^Blinkit, Connected. Signed in/);
 });
 test("a refused Instamart sync keeps the store connected and says it is busy", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
   const ui = await launch(t, false, ["instamart"]);
   await ui.press(/^Connect your stores/);
   await ui.press("Sync location to all stores");
   const start = "https://www.swiggy.com/instamart";
   const page = () => ui.webs().find((w) => w.source.uri === start);
-  while (!page()) {
+  for (let i = 0; !page() && i < 20; i++) {
     const [web] = ui.webs();
-    await act(async () => web.onError({ nativeEvent: { url: "" } }));
+    if (web) await act(async () => web.onError({ nativeEvent: { url: "" } }));
+    else await ui.tick(0);
   }
   await act(async () =>
     page().onHttpError({ nativeEvent: { url: start, statusCode: 403 } }),

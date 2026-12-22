@@ -87,7 +87,7 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   if (pins) return pins.every((pin) => pin === target.pin);
   if (
     deliveryChip &&
-    (target.provider === "zepto" || target.provider === "flipkart-minutes")
+    ["zepto", "flipkart-minutes", "instamart"].includes(target.provider)
   ) {
     const locality = words(target.locality.split(",")[0] ?? "");
     if (target.provider === "flipkart-minutes") {
@@ -140,6 +140,24 @@ function deliveryChips(selector: string) {
       el.matches('[data-testid="user-address"]'),
     );
     if (addresses.length) return addresses;
+  }
+  if (target.provider === "instamart" && !chips.length) {
+    // The address has no marker of its own; it sits beside the account icon.
+    let inner: Element | null | undefined = visible(
+      '[data-testid="user-account-icon"]',
+    )[0];
+    for (let i = 0; inner && i < 4; i++) {
+      const row: Element | null = inner.parentElement;
+      if (!row || row.matches("body,main")) break;
+      const beside = Array.from(row.children).filter(
+        (el): el is HTMLElement =>
+          el !== inner &&
+          /\p{L}/u.test(label(el as HTMLElement)) &&
+          label(el as HTMLElement).length < 200,
+      );
+      if (beside.length) return beside.length === 1 ? beside : [];
+      inner = row;
+    }
   }
   if (
     !["amazon-now", "flipkart-minutes", "bigbasket", "zepto"].includes(
@@ -285,7 +303,11 @@ function sync() {
     return;
   }
   function finish(state: string) {
-    if (target.hasPoint)
+    // A tap on Instamart's own "Share location" must still get the chosen point.
+    if (
+      target.hasPoint &&
+      !(target.provider === "instamart" && state === "manual")
+    )
       window.dispatchEvent?.(new Event("thriftto-location-finished"));
     if (__DEV__) trace(state);
     reportSession();
@@ -389,6 +411,29 @@ function sync() {
           allowed = detected = true;
           buttons[0].click();
         }
+        return setTimeout(step, 300);
+      }
+    }
+    if (
+      target.provider === "instamart" &&
+      target.hasPoint &&
+      !target.check &&
+      !detected
+    ) {
+      const share = visible(
+        'button,[role=button],[data-testid="set-gps-button"]',
+      ).filter(
+        (el) =>
+          /^(?:share|use (?:my )?current) location$/i.test(label(el)) &&
+          !el.closest("a,form"),
+      );
+      const leaf = share.filter(
+        (el) => !share.some((child) => child !== el && el.contains(child)),
+      );
+      if (leaf.length === 1 && leaf[0]) {
+        detected = true;
+        if (__DEV__) trace("detect");
+        leaf[0].click();
         return setTimeout(step, 300);
       }
     }
@@ -672,12 +717,26 @@ function sync() {
     )
       return setTimeout(step, 300);
     if (target.check || (closed && ticks > 32))
-      return finish(closed && !pinShown ? "unknown" : "manual");
+      return finish(
+        closed &&
+          !pinShown &&
+          (target.provider !== "instamart" ||
+            ((target.check || detected) &&
+              !/\badd your location\b/i.test(label(document.body))))
+          ? "unknown"
+          : "manual",
+      );
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
       opened = false;
       retried = true;
     }
-    if (!opened && closed && !selected && !typed) {
+    if (
+      !opened &&
+      closed &&
+      !selected &&
+      !typed &&
+      !(target.provider === "instamart" && detected)
+    ) {
       const controls =
         chip &&
         !chip.closest(

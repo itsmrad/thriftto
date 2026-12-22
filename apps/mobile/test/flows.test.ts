@@ -1053,6 +1053,34 @@ test("Instamart refuses sync without starting a second listing request", () => {
   act(() => renderer.unmount());
 });
 
+test("Instamart's own location button receives the delivery point chosen in thriftto", async () => {
+  const injectJavaScript = test.mock.fn((_: string) => {});
+  const page = require("../search.ts").setupPage("instamart", "address");
+  const area = {
+    locality: "Sample Area",
+    pin: "400001",
+    point: { latitude: 20, longitude: 80 },
+  };
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page, background: true, displayArea: area, ...area },
+    { "./store-point": require("../store-point.ts") },
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  await act(async () => {});
+  const web = find("web").props;
+  assert.match(web.injectedJavaScriptBeforeContentLoaded, /"latitude":20/);
+  assert.equal(web.geolocationEnabled, false);
+  act(() => web.onLoad({ nativeEvent: { url: page.uri } }));
+  assert.match(
+    injectJavaScript.mock.calls[0]?.arguments[0] ?? "",
+    /"hasPoint":true/,
+  );
+  act(() => renderer.unmount());
+});
+
 test("parallel lazy listings each have space to render offscreen product photos", () => {
   const jobs = [
     { provider: "blinkit", url: "https://blinkit.com/s/?q=milk" },
