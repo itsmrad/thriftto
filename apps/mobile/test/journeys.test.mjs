@@ -509,7 +509,21 @@ async function startSync(t, ui) {
     Response.json(null, { status: 404 }),
   );
   await ui.press(/^Connect your stores/);
+  // A sync still running for the other stores has to end first.
+  for (
+    let i = 0;
+    !ui.labels().includes("Sync location to all stores") && i < 40;
+    i++
+  ) {
+    const [web] = ui.webs();
+    if (web) await act(async () => web.onError({ nativeEvent: { url: "" } }));
+    else await ui.tick(0);
+  }
   await ui.press("Sync location to all stores");
+  return syncPage(ui);
+}
+/** Fails the other stores' pages until the running sync reaches Instamart's. */
+async function syncPage(ui) {
   const page = () => ui.webs().find((w) => w.source.uri === instamart);
   for (let i = 0; !page() && i < 20; i++) {
     const [web] = ui.webs();
@@ -700,6 +714,89 @@ for (const [name, answer, row] of [
     if (answer === "synced") await ui.capture("swiggy", [instamartMilk]);
     assert.doesNotMatch(ui.text(), /Instamart is busy/);
     ui.label(row);
+  });
+/** The location script's answer on the sync's Instamart page. */
+async function answerSync(ui, page, answer) {
+  const script = await ui.load(page());
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(page(), `thriftto-location:${token}:${answer}`);
+}
+const unconfirmed = /^Instamart, Connected.*Location unconfirmed/;
+/** The next sync from an open store list, answered by the location script. */
+async function resync(t, ui, answer) {
+  await ui.press("Close store list");
+  await answerSync(ui, await startSync(t, ui), answer);
+}
+for (const [name, between, row] of [
+  ["stays through later syncs", async () => {}, unconfirmed],
+  [
+    "does not outlive a sign-out",
+    ({ t, ui }) => resync(t, ui, "login"),
+    /^Instamart, Set location/,
+  ],
+  [
+    "does not outlive a refusal",
+    async ({ t, ui }) => {
+      await ui.press("Close store list");
+      const page = await startSync(t, ui);
+      await act(async () =>
+        page().onHttpError({
+          nativeEvent: { url: instamart, statusCode: 403 },
+        }),
+      );
+      assert.match(ui.text(), /Instamart is busy/);
+      await ui.tick(60_000);
+    },
+    /^Instamart, Set location/,
+  ],
+])
+  test(`an unconfirmed Instamart ${name}`, async (t) => {
+    const ui = await launch(t, false, ["instamart"]);
+    await answerSync(ui, await startSync(t, ui), "unknown");
+    await ui.capture("swiggy", [instamartMilk]);
+    ui.label(unconfirmed);
+    await between({ t, ui });
+    // A renamed area answers "manual" from then on: its header no longer changes.
+    await resync(t, ui, "manual");
+    ui.label(row);
+    await resync(t, ui, "tap-share");
+    ui.label(row);
+  });
+test("an unconfirmed Instamart does not outlive its delivery area", async (t) => {
+  const ui = await launch(t, false, ["instamart"]);
+  await answerSync(ui, await startSync(t, ui), "unknown");
+  await ui.capture("swiggy", [instamartMilk]);
+  await ui.press(/^Edit default delivery location/);
+  await ui.send(
+    ui.webs().find((w) => w.source.html),
+    JSON.stringify({ lat: 12, lng: 77 }),
+  );
+  await ui.tick(401);
+  await ui.press("Confirm location");
+  ui.label(/^Delivery PIN 560002/);
+  await answerSync(ui, await syncPage(ui), "manual");
+  ui.label(/^Instamart, Set location/);
+});
+for (const answer of ["unknown", "synced"])
+  test(`a retry after a "${answer}" location step only checks prices`, async (t) => {
+    const ui = await launch(t, false, ["instamart"]);
+    await answerSync(ui, await startSync(t, ui), answer);
+    await ui.capture("swiggy", []);
+    const search = () =>
+      ui.webs().some((w) => /swiggy.*\?/.test(w.source.uri ?? ""));
+    for (let i = 0; !search() && i < 30; i++) {
+      assert.ok(!ui.webs().some((w) => w.source.uri === instamart));
+      const [web] = ui.webs();
+      if (web) await act(async () => web.onError({ nativeEvent: { url: "" } }));
+      else await ui.tick(0);
+    }
+    assert.ok(!ui.webs().some((w) => w.source.uri === instamart));
+    await ui.capture("swiggy", [instamartMilk]);
+    ui.label(/^Instamart, Connected/);
+    assert.equal(
+      ui.labels().some((label) => unconfirmed.test(label)),
+      answer === "unknown",
+    );
   });
 test("a refused Instamart page stops the price check it was running", async (t) => {
   const { ui, refuse, closed } = await retriedInstamart(t);
