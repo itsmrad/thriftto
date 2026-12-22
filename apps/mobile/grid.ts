@@ -52,8 +52,8 @@ export function lowest(
 }
 
 /**
- * The one rule for calling a pack's lowest price "Lowest": plainly if two or more stores are in play and all have
- * answered for a confirmed area, with the number of stores compared if some are left out or a price has gone out of
+ * The one rule for calling a pack's lowest price "Lowest": plainly only if every store in the app has answered for a
+ * confirmed area, with the number of stores compared if some are left out or a price has gone out of
  * date, and not at all if fewer than two could be compared.
  */
 export function lowestClaim(
