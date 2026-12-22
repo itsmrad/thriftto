@@ -276,7 +276,7 @@ export function ProductTile({
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
-  const claim = lowestClaim(pack, now, missing, unconfirmed);
+  const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
   const shown = low?.item ?? first;
   const lines = productLines(cart, product);
   const last = lines.at(-1);
@@ -482,7 +482,7 @@ export function AddSheet({
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
-  const claim = lowestClaim(pack, now, missing, unconfirmed);
+  const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
   const recommended =
     !!best &&
     claim?.all &&

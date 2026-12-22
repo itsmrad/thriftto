@@ -1382,6 +1382,7 @@ function Compare() {
       {details && (
         <ProductSheet
           product={latest(details)}
+          connected={connected}
           missing={missing}
           initial={0}
           now={now}
