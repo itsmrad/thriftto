@@ -578,7 +578,7 @@ function Compare() {
     !!query.trim() &&
     (Object.keys(storeResults).length > 0 || !connected.length);
 
-  const missing = missingStores(storeResults, connected, states);
+  const missing = missingStores(storeResults, connected);
 
   const now = useQuoteTime();
   const matches = useProducts(

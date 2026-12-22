@@ -110,6 +110,7 @@ export async function launch(
     );
   }
   const storage = {
+    getAllKeys: async () => [...saved.keys()],
     getItem: async (k) => saved.get(k) ?? null,
     setItem: async (k, v) => {
       saved.set(k, v);
@@ -246,7 +247,10 @@ export async function launch(
     );
   async function capture(store, candidates = [], page = "ok", session) {
     const web = webs().find(
-      (w) => w.source.uri.includes(store) && w.source.uri.includes("?"),
+      // Amazon Now searches from its home page, so its address carries no query.
+      (w) =>
+        w.source.uri.includes(store) &&
+        (w.source.uri.includes("?") || store === "amazon"),
     );
     assert.ok(
       web,
