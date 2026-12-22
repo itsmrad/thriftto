@@ -10,9 +10,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { changeList, type Entry, type Item } from "../list";
+import type { Provider } from "../stores";
 import { Icon, Store } from "./icons";
-import { changeList, type Entry, type Item } from "./list";
-import type { Provider } from "./stores";
 
 const List = createContext<{
   items: Entry[];
@@ -238,7 +238,7 @@ export function Header() {
   return (
     <header className="top">
       <div className="wrap bar">
-        <Link href="/" className="logo">
+        <Link href="/search" className="logo">
           <svg aria-hidden="true" viewBox="0 0 40 40" width="24" height="24">
             <path
               fill="currentColor"
@@ -248,13 +248,13 @@ export function Header() {
           thriftto
         </Link>
         {comparing ? (
-          <Link className="ghost" href="/">
+          <Link className="ghost" href="/search">
             <Icon name="search" size={18} />
             Search
           </Link>
         ) : (
           <Form
-            action="/"
+            action="/search"
             role="search"
             id="search"
             className="search"

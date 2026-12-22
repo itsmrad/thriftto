@@ -1,6 +1,5 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Icon, Store } from "./icons";
 import {
   comparablePacks,
   type Group,
@@ -10,11 +9,12 @@ import {
   snapshotExpiry,
   statuses,
   stores,
-} from "./prices";
-import { AddChoice, type Choice, Shortcut } from "./shopping";
-import { Snapshot } from "./snapshot";
-import type { Provider } from "./stores";
-import { money, unitPrice } from "./units";
+} from "../../prices";
+import type { Provider } from "../../stores";
+import { money, unitPrice } from "../../units";
+import { Icon, Store } from "../icons";
+import { AddChoice, type Choice, Shortcut } from "../shopping";
+import { Snapshot } from "../snapshot";
 
 const categories = [
   { name: "Milk", query: "milk", image: "milk" },
@@ -372,7 +372,7 @@ async function Results({
         <h1>{result}</h1>
       </section>
     );
-  const search = `/?${new URLSearchParams({ pin, q: query })}`;
+  const search = `/search?${new URLSearchParams({ pin, q: query })}`;
   const now = Date.now();
   const expires = snapshotExpiry(result.groups);
   const empty = result.coverage.every((row) => row.status === "no_data");
@@ -468,7 +468,7 @@ async function Results({
   );
 }
 
-export default async function Page({ searchParams }: PageProps<"/">) {
+export default async function Page({ searchParams }: PageProps<"/search">) {
   const params = await searchParams;
   const pin = typeof params.pin === "string" ? params.pin : "";
   const query = typeof params.q === "string" ? params.q.trim() : "";
