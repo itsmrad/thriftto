@@ -118,6 +118,7 @@ export function createAssistant(
       const options = {
         model,
         prompt,
+        providerOptions: { anthropic: { thinking: { type: "disabled" } } },
         maxOutputTokens,
         maxRetries: 0,
         abortSignal: AbortSignal.timeout(10_000),

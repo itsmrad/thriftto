@@ -7,6 +7,7 @@ import {
   type Ref,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -34,7 +35,7 @@ import {
   signInRedirect,
   visibleDecision,
 } from "./bridge";
-import { PROVIDERS, type Provider, STORES } from "./capture";
+import { acceptCapture, PROVIDERS, type Provider, STORES } from "./capture";
 import {
   captureScript,
   cartDebugScript,
@@ -43,10 +44,11 @@ import {
   locationDebugScript,
   locationScript,
 } from "./capture.bundle";
-import { openCartDrawer } from "./cart";
+import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
 import type { Area, Coordinates } from "./location";
 import { logLocationTrace } from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
+import { mock } from "./mock-origin";
 import {
   ADDRESS_PAGES,
   ATTENTION_TEXT,
@@ -54,7 +56,9 @@ import {
   type Connection,
   type Connections,
   connectionState,
+  INSTAMART_BUSY,
   initialConnection,
+  instamartRefused,
   type Job,
   type JobEvent,
   openStoreCount,
@@ -66,7 +70,13 @@ import {
   startSearch,
   storeTimeout,
 } from "./search";
-import { storePoint, storePositionScript } from "./store-point";
+import { accountPages, type Session } from "./session";
+import { logSessionTrace } from "./session-trace";
+import {
+  minutesAddressMap,
+  storePoint,
+  storePositionScript,
+} from "./store-point";
 import { radius, space, type } from "./tokens";
 
 import {
@@ -114,7 +124,63 @@ type WebProps = {
 };
 
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
-const Web = WebView as unknown as ComponentType<WebProps>;
+const NativeWeb = WebView as unknown as ComponentType<WebProps>;
+const Web = mock ? LocalWeb : NativeWeb;
+
+function LocalWeb({ ref, ...props }: WebProps) {
+  const inner = useRef<WebView>(null);
+  const prefix = `${mock}/store/`;
+  const uri = prefix + encodeURIComponent(props.source.uri);
+  const original = (url: string) => (url === uri ? props.source.uri : "");
+  function script(code: string) {
+    return `if(window.location.href===${JSON.stringify(uri)}){((location)=>{${code}\n})(new URL(${JSON.stringify(props.source.uri)}))}true;`;
+  }
+  useImperativeHandle(
+    ref,
+    () =>
+      ({
+        injectJavaScript: (code: string) =>
+          inner.current?.injectJavaScript(script(code)),
+      }) as WebView,
+  );
+  function event<T extends { url: string }>({ nativeEvent }: NativeEvent<T>) {
+    return { nativeEvent: { ...nativeEvent, url: original(nativeEvent.url) } };
+  }
+  return createElement(NativeWeb, {
+    ...props,
+    ref: inner,
+    source: { uri },
+    injectedJavaScript: script(props.injectedJavaScript ?? ""),
+    injectedJavaScriptBeforeContentLoaded: script(
+      props.injectedJavaScriptBeforeContentLoaded ?? "",
+    ),
+    onShouldStartLoadWithRequest: (request) =>
+      request.url === uri &&
+      (props.onShouldStartLoadWithRequest?.({
+        ...request,
+        url: original(request.url),
+      }) ??
+        true),
+    onNavigationStateChange: (nav) =>
+      props.onNavigationStateChange?.({ url: original(nav.url) }),
+    onLoadStart: (e) => props.onLoadStart?.(event(e)),
+    onLoad: (e) => props.onLoad?.(event(e)),
+    onMessage: (e) => props.onMessage?.(event(e)),
+    onHttpError: (e) => props.onHttpError?.(event(e)),
+    onError: (e) => props.onError?.(event(e)),
+  });
+}
+let instamartBlockedUntil = 0;
+/** Every Instamart refusal, by status or by page, starts the pause here. */
+function noteRefusal(provider: Provider, refused: boolean) {
+  if (provider !== "instamart" || !refused) return false;
+  instamartBlockedUntil = Date.now() + 60_000;
+  return true;
+}
+const refusedStatus = (status: number) => [403, 429].includes(status);
+export function instamartBusy() {
+  return Date.now() < instamartBlockedUntil;
+}
 const shared = {
   originWhitelist: ["*"],
   sharedCookiesEnabled: true,
@@ -124,6 +190,20 @@ const shared = {
 };
 
 export function useConnected(ready: boolean, area: Area | undefined) {
+  const [sessions, setSessions] = useState<
+    Partial<Record<Provider, Session | "price-gate">>
+  >({});
+  function observe(
+    provider: Provider,
+    session: Session | "price-gate" | undefined | "recheck",
+  ) {
+    if (session === "recheck" || session === "unclear")
+      setSessions(({ [provider]: old, ...rest }) =>
+        old === "price-gate" ? { ...rest, [provider]: old } : rest,
+      );
+    else if (session)
+      setSessions((previous) => ({ ...previous, [provider]: session }));
+  }
   const [states, setStates] = useState<Connections>();
   const [firstRun, setFirstRun] = useState(false);
   const scope = area?.scope;
@@ -186,9 +266,12 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   }
   return {
     connected,
+    sessions,
+    observe,
     firstRun,
     unshown,
     reset: () => {
+      setSessions({});
       setUnshown([]);
       setStates({});
     },
@@ -201,8 +284,10 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       ]);
       record(provider, "connected");
     },
-    disconnect: (provider: Provider) =>
-      record(provider, initialConnection(provider)),
+    disconnect: (provider: Provider) => {
+      setSessions(({ [provider]: _, ...rest }) => rest);
+      record(provider, initialConnection(provider));
+    },
   };
 }
 
@@ -210,8 +295,11 @@ export type Visible = {
   orderTitle?: string;
   provider: Provider;
   uri: string;
-  mode: "connect" | "address" | "fix" | "buy" | "checkout";
+  mode: "connect" | "address" | "fix" | "buy" | "checkout" | "session";
 };
+
+const minutesSignIn = "Sign in to Flipkart for Minutes prices";
+const minutesLogin = "https://www.flipkart.com/account/login";
 
 export function connectionLabel(provider: Provider, state: Connection) {
   const name = STORES[provider].name;
@@ -221,7 +309,9 @@ export function connectionLabel(provider: Provider, state: Connection) {
     case "address":
       return `Set your delivery address on ${name}`;
     case "login":
-      return `Sign in to ${name}`;
+      return provider === "flipkart-minutes"
+        ? minutesSignIn
+        : `Sign in to ${name}`;
     case "retry":
       return "Retry";
     case "connected":
@@ -230,6 +320,7 @@ export function connectionLabel(provider: Provider, state: Connection) {
 }
 
 export function StorePage({
+  observe,
   displayArea,
   background = false,
   synced,
@@ -239,10 +330,12 @@ export function StorePage({
   page,
   done,
   unverified,
+  dropRefusal,
   close,
   reduced,
 }: {
   displayArea?: Area | undefined;
+  observe?: ReturnType<typeof useConnected>["observe"];
   background?: boolean;
   synced?: () => void;
   pin?: string | undefined;
@@ -251,6 +344,8 @@ export function StorePage({
   reconcile: (() => void) | undefined;
   done: (pinNotShown?: boolean) => void;
   unverified: (state: Connection, outcome: StoreResult) => void;
+  /** Set while the store list still shows an earlier Instamart refusal. */
+  dropRefusal?: (() => void) | undefined;
   close: () => void;
   reduced: boolean;
 }) {
@@ -277,6 +372,12 @@ export function StorePage({
     signIn && page.mode !== "address" && (ADDRESS_PAGES[signIn] || locality);
   const guest =
     initialConnection(page.provider) === "address" && page.mode === "address";
+  const accountOnly =
+    page.mode === "session" && page.uri === accountPages[page.provider];
+  const recheck = useEffectEvent(() => observe?.(page.provider, "recheck"));
+  useEffect(() => {
+    if (accountOnly) recheck();
+  }, [accountOnly]);
   const sync =
     page.mode === "address" &&
     locality &&
@@ -304,10 +405,13 @@ export function StorePage({
   }, [lookup]);
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
+  const wasRefused = useRef(!!dropRefusal);
   function fallback(state: Connection, timeout = false) {
-    if (!background || settled.current || verification.current) return;
-    settled.current = true;
-    channel.current = "";
+    if (settled.current || verification.current) return;
+    if (background) {
+      settled.current = true;
+      channel.current = "";
+    } else if (!pauses || !wasRefused.current) return;
     unverified(
       state,
       timeout || state === "retry"
@@ -319,6 +423,30 @@ export function StorePage({
           },
     );
   }
+  function refused() {
+    settled.current = true;
+    unverified("address", {
+      status: "attention",
+      reason: "blocked",
+      url: page.uri,
+    });
+  }
+  const pauses =
+    page.provider === "instamart" &&
+    page.mode !== "buy" &&
+    page.mode !== "checkout";
+  const [busy, setBusy] = useState(() => pauses && instamartBusy());
+  function pause() {
+    wasRefused.current = true;
+    opened.current = false;
+    setLoaded(false);
+    setNotice("");
+    setBusy(true);
+  }
+  const refuse = useEffectEvent(refused);
+  useEffect(() => {
+    if (background && busy) refuse();
+  }, [background, busy]);
   const onTimeout = useEffectEvent(fallback);
   useEffect(() => {
     if (!background) return;
@@ -329,19 +457,28 @@ export function StorePage({
     return () => clearTimeout(timer);
   }, [background, page.provider]);
   function syncLocation(check: boolean) {
-    if (!sync || !storefront.current) return;
+    if ((!sync && !accountOnly) || !storefront.current) return;
     channel.current = randomUUID();
-    const target = {
-      provider: page.provider,
-      locality,
-      pin,
-      url: activeUrl.current,
-      token: channel.current,
-      ...(point && { hasPoint: true }),
-      check,
-    };
-    setSyncing(true);
-    setNotice(`Checking ${locality} on ${name}…`);
+    const target = accountOnly
+      ? {
+          provider: page.provider,
+          url: page.uri,
+          token: channel.current,
+          accountOnly: true,
+        }
+      : {
+          provider: page.provider,
+          locality,
+          pin,
+          url: activeUrl.current,
+          token: channel.current,
+          ...(point && { hasPoint: true }),
+          check,
+        };
+    if (!accountOnly) {
+      setSyncing(true);
+      setNotice(`Checking ${locality} on ${name}…`);
+    }
     storefront.current.injectJavaScript(
       `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
     );
@@ -381,15 +518,20 @@ export function StorePage({
       mount: setJobs,
       update: (provider, outcome) => {
         const state = connectionState(outcome);
+        observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (state !== "connected") {
           if (background) settled.current = true;
           unverified(state, outcome);
+          if (!background && instamartRefused(provider, outcome))
+            return pause();
           setDiagnostic(state === "retry" ? outcome.diagnostic : undefined);
           setRetry(state === "retry" || state === "login");
           setNotice(
-            state === "retry"
-              ? "Couldn’t verify prices. Check the store and retry."
-              : connectionLabel(provider, state),
+            outcome.status === "attention" && outcome.reason === "quickService"
+              ? ATTENTION_TEXT.quickService
+              : state === "retry"
+                ? "Couldn’t verify prices. Check the store and retry."
+                : connectionLabel(provider, state),
           );
         }
       },
@@ -423,19 +565,32 @@ export function StorePage({
     syncLocation(opened.current && url === addressUrl);
     opened.current = true;
   }
+  const verificationPages = (
+    <HiddenPages
+      jobs={jobs}
+      report={verification.current?.event}
+      guestNow={addressUrl !== page.uri}
+    />
+  );
+  const mapPoint =
+    !background && signIn === "flipkart-minutes" && displayArea?.point;
   const browser = (
     <>
-      <HiddenPages
-        jobs={jobs}
-        report={verification.current?.event}
-        guestNow={addressUrl !== page.uri}
-      />
+      {verificationPages}
       <View style={s.grow}>
         {createElement(Web, {
           ...shared,
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
+          ...(mapPoint && {
+            onNavigationStateChange: ({ url }: { url: string }) => {
+              if (url.split("?")[0] === minutesAddressMap)
+                storefront.current?.injectJavaScript(
+                  storePositionScript(minutesAddressMap, mapPoint),
+                );
+            },
+          }),
           ...(sync &&
             point && {
               injectedJavaScriptBeforeContentLoaded: storePositionScript(
@@ -452,10 +607,12 @@ export function StorePage({
             channel.current = "";
             setSyncing(false);
           },
-          ...(sync && {
+          ...((sync || accountOnly) && {
             ...(background && {
               ...(design.ios && { sharedCookiesEnabled: false }),
-              injectedJavaScript: `if(window===top)window.ReactNativeWebView.postMessage("thriftto-location-ready");true;`,
+              ...(addressUrl === page.uri && {
+                injectedJavaScript: `if(window===top)window.ReactNativeWebView.postMessage("thriftto-location-ready");true;`,
+              }),
               onNavigationStateChange: ({ url }: { url: string }) => {
                 if (
                   page.provider === "flipkart-minutes" &&
@@ -479,6 +636,22 @@ export function StorePage({
               const prefix = `thriftto-location:${channel.current}:`;
               if (!nativeEvent.data.startsWith(prefix)) return;
               const state = nativeEvent.data.slice(prefix.length);
+              if (state.startsWith("account:")) {
+                logSessionTrace(page.provider, state.slice(8));
+                return;
+              }
+              if (state === "session:unclear")
+                return observe?.(page.provider, "unclear");
+              if (state === "session:guest" || state === "session:signed-in") {
+                if (accountOnly)
+                  setNotice(state === "session:guest" ? "Guest" : "Signed in");
+                observe?.(
+                  page.provider,
+                  state === "session:guest" ? "guest" : "signed-in",
+                );
+                return;
+              }
+              if (accountOnly || !sync) return;
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
                   logLocationTrace(
@@ -491,6 +664,12 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
+              if (
+                state === "login" &&
+                page.provider === "flipkart-minutes" &&
+                minutesLocationGate(nativeEvent.url)
+              )
+                observe?.(page.provider, "guest");
               const closed =
                 page.provider === "flipkart-minutes" &&
                 closedMinutes(state, new Date());
@@ -503,11 +682,13 @@ export function StorePage({
               if (
                 state === "synced" ||
                 (state === "unknown" && addressUrl === page.uri)
-              )
+              ) {
+                dropRefusal?.();
                 finish(state === "unknown");
-              else if (background)
-                fallback(state === "login" ? "login" : "address");
-              else
+                return;
+              }
+              fallback(state === "login" ? "login" : "address");
+              if (!background)
                 setNotice(
                   state === "login"
                     ? "Sign in to set location"
@@ -526,39 +707,42 @@ export function StorePage({
             setLoaded(false);
             setDiagnostic(undefined);
             setNotice("Couldn’t load the store. Close and retry.");
+            fallback("retry");
           },
           onHttpError: ({ nativeEvent }) => {
             if (
-              !settled.current &&
-              sync &&
-              page.provider === "instamart" &&
-              nativeEvent.url === page.uri &&
-              [403, 429].includes(nativeEvent.statusCode)
-            ) {
-              settled.current = true;
-              channel.current = "";
-              setSyncing(false);
-              setNotice(
-                "Instamart blocked this visit. Close the store and try again later.",
-              );
-              unverified("address", {
-                status: "attention",
-                reason: "blocked",
-                url: page.uri,
-              });
-            }
+              settled.current ||
+              nativeEvent.url !== page.uri ||
+              !noteRefusal(page.provider, refusedStatus(nativeEvent.statusCode))
+            )
+              return;
+            if (!pauses) return setNotice(INSTAMART_BUSY);
+            channel.current = "";
+            refused();
+            if (background) return;
+            verification.current?.cancel();
+            verification.current = undefined;
+            setSyncing(false);
+            pause();
           },
           onLoad: (event) => {
             if (settled.current) return;
-            if (background && !isLocationPage(event.nativeEvent.url)) {
+            if (
+              (background || (sync && dropRefusal)) &&
+              !isLocationPage(event.nativeEvent.url)
+            ) {
               fallback(
                 signInRedirect(page.uri, event.nativeEvent.url)
                   ? "login"
                   : "address",
               );
-              return;
+              if (background) return;
             }
             setLoaded(true);
+            if (accountOnly) {
+              if (event.nativeEvent.url === page.uri) syncLocation(true);
+              return;
+            }
             if (
               sync &&
               isLocationPage(event.nativeEvent.url) &&
@@ -630,9 +814,9 @@ export function StorePage({
       </View>
     </>
   );
+  if (background && busy) return null;
   if (lookup && point === undefined) return null;
-  if (background && jobs.length)
-    return <HiddenPages jobs={jobs} report={verification.current?.event} />;
+  if (background && jobs.length) return verificationPages;
   if (background)
     return (
       <View
@@ -665,7 +849,14 @@ export function StorePage({
                 ? (page.orderTitle ?? `Pay on ${name}`)
                 : name}
           </Text>
-          {page.mode === "buy" || page.mode === "checkout" ? (
+          {page.mode === "checkout" && page.provider === "bigbasket" ? (
+            <Button
+              accessibilityLabel="Open BigBasket basket outside thriftto"
+              onPress={() => confirmExternal(CHECKOUT_PAGES.bigbasket.url)}
+            >
+              <Text style={s.action}>Open externally</Text>
+            </Button>
+          ) : page.mode === "buy" || page.mode === "checkout" || accountOnly ? (
             <View style={s.spacer} />
           ) : (
             <Button
@@ -683,13 +874,17 @@ export function StorePage({
         <View style={s.instructions}>
           {page.mode !== "buy" && (
             <Text style={s.note}>
-              {page.mode === "checkout"
-                ? checkoutLogin
-                  ? `You'll sign in on ${name} to check out.`
-                  : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
-                : chooseAddress
-                  ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
-                  : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
+              {accountOnly
+                ? `Checking sign-in on ${name}. Close to return to stores.`
+                : page.mode === "checkout"
+                  ? checkoutLogin
+                    ? page.provider === "bigbasket"
+                      ? "Sign in on BigBasket to view your basket."
+                      : `You'll sign in on ${name} to check out.`
+                    : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
+                  : chooseAddress
+                    ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
+                    : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
             </Text>
           )}
           {guest && (
@@ -717,7 +912,31 @@ export function StorePage({
           )}
           {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>
-        {browser}
+        {busy ? (
+          <View style={s.instructions}>
+            <Text accessibilityLiveRegion="polite" style={[s.note, s.warn]}>
+              {INSTAMART_BUSY}.
+            </Text>
+            <Button
+              accessibilityLabel="Retry Instamart"
+              style={s.done}
+              onPress={() => {
+                settled.current = false;
+                setBusy(instamartBusy());
+              }}
+            >
+              <Text style={s.doneLabel}>Retry</Text>
+            </Button>
+            <Button
+              accessibilityLabel="Open Instamart outside thriftto"
+              onPress={() => confirmExternal(page.uri)}
+            >
+              <Text style={s.action}>Open Instamart</Text>
+            </Button>
+          </View>
+        ) : (
+          browser
+        )}
         {reconcile && (
           <Button
             accessibilityLabel={`I checked my cart on ${name}`}
@@ -745,6 +964,7 @@ function jobIdentity(job: Job) {
 }
 
 type Report = (id: string, event: JobEvent) => void;
+export type ListingAdd = (job: Job, report: Report) => (() => void) | undefined;
 const searchScript = (provider: Provider) =>
   `window.__thrifttoSettle=${settleMs(provider)};${captureScript}`;
 function HiddenPage({
@@ -757,6 +977,15 @@ function HiddenPage({
   guestNow: boolean;
 }) {
   const [guest, setGuest] = useState(guestNow);
+  const [busy] = useState(
+    () => job.provider === "instamart" && instamartBusy(),
+  );
+  const refuse = useEffectEvent(() =>
+    report(job.id, { type: "error", reason: "blocked", url: job.url }),
+  );
+  useEffect(() => {
+    if (busy) refuse();
+  }, [busy]);
   const guestSearch =
     guest &&
     job.kind === "search" &&
@@ -766,6 +995,7 @@ function HiddenPage({
       : undefined;
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
+  if (busy) return null;
   if (switching)
     return createElement(Web, {
       ...shared,
@@ -820,18 +1050,22 @@ function JobPage({
   switchAddress: ((url: string) => void) | undefined;
 }) {
   const web = useRef<WebView>(null);
-  const [diagnostic] = useState(() =>
-    typeof __DEV__ !== "undefined" && __DEV__ && job.kind === "cart"
-      ? (
-          require("./cart-diagnostic") as typeof import("./cart-diagnostic")
-        ).cartDiagnostic(job.provider, (line) => console.log(line))
-      : undefined,
+  const [initial] = useState(job);
+  const diagnostic = useMemo(
+    () =>
+      typeof __DEV__ !== "undefined" && __DEV__ && job.kind === "cart"
+        ? (
+            require("./cart-diagnostic") as typeof import("./cart-diagnostic")
+          ).cartDiagnostic(job.provider, (line) => console.log(line))
+        : undefined,
+    [job],
   );
   useEffect(() => () => diagnostic?.finish("uncertain"), [diagnostic]);
-  const [receipt] = useState(() =>
-    job.kind === "cart" ? randomUUID() : undefined,
+  const receipt = useMemo(
+    () => (job.kind === "cart" ? randomUUID() : undefined),
+    [job],
   );
-  const [{ channel, atDocumentEnd }] = useState(() => {
+  const { channel, atDocumentEnd } = useMemo(() => {
     const channel = bridge(
       jobIdentity(job),
       job.url,
@@ -845,7 +1079,7 @@ function JobPage({
         ? channel.script(searchScript(job.provider))
         : undefined;
     return { channel, atDocumentEnd };
-  });
+  }, [job]);
   const started = useRef<string | undefined>(undefined);
   const injectedCart = useRef(false);
   const reloaded = useRef(false);
@@ -855,7 +1089,9 @@ function JobPage({
         job.kind === "cart" &&
         job.searchOnly &&
         !injectedCart.current)) &&
-    job.provider === "instamart" &&
+    (job.provider === "instamart" ||
+      (job.provider === "zepto" && job.kind === "search")) &&
+    initial === job &&
     !reloaded.current &&
     started.current === job.url &&
     url === job.url;
@@ -892,6 +1128,20 @@ function JobPage({
     });
   }
   useEffect(() => () => channel.invalidate(), [channel]);
+  function inject(url: string) {
+    if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
+    if (!started.current || !channel.commit(url)) return reject(url);
+    const code =
+      job.kind === "cart"
+        ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
+        : searchScript(job.provider);
+    injectedCart.current = job.kind === "cart";
+    web.current?.injectJavaScript(channel.script(code));
+  }
+  const injectListing = useEffectEvent(() => inject(job.url));
+  useEffect(() => {
+    if (initial !== job) injectListing();
+  }, [initial, job]);
   if (
     !(
       canInspect(job.url) ||
@@ -910,13 +1160,13 @@ function JobPage({
       ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider) && {
         injectedJavaScriptBeforeContentLoaded: `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();true;`,
       }),
-    ...(atDocumentEnd && {
-      injectedJavaScript: atDocumentEnd,
+    ...(atDocumentEnd && { injectedJavaScript: atDocumentEnd }),
+    ...((atDocumentEnd || (design.ios && initial !== job)) && {
       sharedCookiesEnabled: false,
     }),
-    source: { uri: guestSearch ?? job.url },
+    source: { uri: guestSearch ?? initial.url },
     containerStyle:
-      job.kind === "search" &&
+      initial.kind === "search" &&
       (job.provider === "blinkit" || job.provider === "instamart")
         ? s.lazyListing
         : StyleSheet.absoluteFill,
@@ -962,18 +1212,7 @@ function JobPage({
       return false;
     },
     onOpenWindow: () => reject(),
-    onLoad: ({ nativeEvent }) => {
-      if (atDocumentEnd) return;
-      if (injectedCart.current && nativeEvent.url === job.url) return;
-      if (!started.current || !channel.commit(nativeEvent.url))
-        return reject(nativeEvent.url);
-      const code =
-        job.kind === "cart"
-          ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
-          : searchScript(job.provider);
-      injectedCart.current = job.kind === "cart";
-      web.current?.injectJavaScript(channel.script(code));
-    },
+    onLoad: ({ nativeEvent }) => inject(nativeEvent.url),
     onMessage: ({ nativeEvent }) => {
       if (!started.current) return;
       const data = channel.accept(
@@ -1010,26 +1249,38 @@ function JobPage({
           }
         } catch {}
       }
-      if (data !== undefined)
-        report(job.id, {
-          type: "message",
-          data,
-          url: job.url,
-          ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
-        });
+      if (data === undefined) return;
+      if (job.provider === "zepto") reloaded.current = true;
+      const event: JobEvent = {
+        type: "message",
+        data,
+        url: job.url,
+        ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
+      };
+      if (data.includes('"blocked"')) {
+        const capture = acceptCapture(data, job.provider, new Date());
+        const add = settleAdd(job, event);
+        noteRefusal(
+          job.provider,
+          job.kind === "search"
+            ? "page" in capture && capture.page === "blocked"
+            : add?.status === "attention" && add.reason === "blocked",
+        );
+      }
+      report(job.id, event);
     },
     onHttpError: ({ nativeEvent }) => {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
         return;
+      const refused = refusedStatus(nativeEvent.statusCode);
+      noteRefusal(job.provider, refused);
       diagnostic?.finish("uncertain", "http_error");
       channel.invalidate();
       report(job.id, {
         type: "error",
         url: job.url,
         statusCode: nativeEvent.statusCode,
-        ...([403, 429].includes(nativeEvent.statusCode)
-          ? { reason: "blocked" as const }
-          : {}),
+        ...(refused ? { reason: "blocked" as const } : {}),
       });
     },
     onError: () => {
@@ -1044,12 +1295,50 @@ export function HiddenPages({
   jobs,
   report,
   guestNow = false,
+  listingAdd,
+  retainListing,
 }: {
   jobs: readonly Job[];
   report: Report | undefined;
   guestNow?: boolean;
+  listingAdd?: React.RefObject<ListingAdd | undefined>;
+  retainListing?: boolean;
 }) {
   const { width, height } = useWindowDimensions();
+  const [held, hold] = useState<{
+    search: Job;
+    url: string;
+    cart?: { job: Job; report: Report };
+  }>();
+  useEffect(() => {
+    if (!held || !listingAdd || held.cart) return;
+    if (!retainListing) {
+      hold(undefined);
+      return;
+    }
+    const release = () => hold(undefined);
+    const timer = setTimeout(release, 60_000);
+    listingAdd.current = (job, report) => {
+      if (
+        job.provider !== "instamart" ||
+        job.kind !== "cart" ||
+        !job.searchOnly ||
+        job.url !== held.url
+      )
+        return;
+      listingAdd.current = undefined;
+      clearTimeout(timer);
+      hold({ ...held, cart: { job, report } });
+      return release;
+    };
+    return () => {
+      clearTimeout(timer);
+      listingAdd.current = undefined;
+    };
+  }, [held, listingAdd, retainListing]);
+  const pages = report ? [...jobs] : [];
+  if (held && (retainListing || held.cart) && !pages.includes(held.search))
+    pages.push(held.search);
   return (
     <View
       pointerEvents="none"
@@ -1057,20 +1346,47 @@ export function HiddenPages({
       importantForAccessibility="no-hide-descendants"
       style={[s.hidden, { width, height }]}
     >
-      {report &&
-        jobs.map((job) => (
+      {pages.map((job) => {
+        const retained = job === held?.search;
+        const cart = retained ? held.cart : undefined;
+        return (
           <HiddenPage
             key={jobIdentity(job)}
-            job={job}
-            report={report}
+            job={cart?.job ?? job}
+            report={
+              cart?.report ??
+              ((id, event) => {
+                if (retained) {
+                  if (event.type === "error") hold(undefined);
+                  return;
+                }
+                if (
+                  listingAdd &&
+                  job.provider === "instamart" &&
+                  job.kind === "search" &&
+                  event.type === "message"
+                )
+                  hold({
+                    search: job,
+                    url:
+                      event.listingUrl &&
+                      searchDestinations(job.url).includes(event.listingUrl)
+                        ? event.listingUrl
+                        : job.url,
+                  });
+                report?.(id, event);
+              })
+            }
             guestNow={guestNow}
           />
-        ))}
+        );
+      })}
     </View>
   );
 }
 
 export function ConnectStores({
+  sessions = {},
   syncAll,
   pending = [],
   unshown = [],
@@ -1089,6 +1405,7 @@ export function ConnectStores({
   reduced,
 }: {
   syncAll: () => void;
+  sessions: ReturnType<typeof useConnected>["sessions"];
   pending?: readonly Provider[];
   unshown?: readonly Provider[];
   synced?: readonly Provider[];
@@ -1124,13 +1441,10 @@ export function ConnectStores({
       : initialConnection(provider));
   function setup(provider: Provider) {
     const access = accessFor(provider);
+    if (provider === "flipkart-minutes" && access === "login")
+      return open({ provider, uri: minutesLogin, mode: "connect" });
     const result = results[provider];
-    if (
-      provider === "instamart" &&
-      typeof result === "object" &&
-      result.status === "attention" &&
-      result.reason === "blocked"
-    )
+    if (instamartRefused(provider, result))
       return open(setupPage(provider, "address"));
     if (access === "retry" && typeof result === "object" && "url" in result)
       return open({ provider, uri: result.url, mode: "fix" });
@@ -1210,13 +1524,24 @@ export function ConnectStores({
             ? result.diagnostic
             : undefined;
         const access = on ? "connected" : accessFor(provider);
+        const session = sessions[provider];
+        const accountPage = accountPages?.[provider];
+        const account =
+          session === "signed-in"
+            ? "Signed in"
+            : session === "guest"
+              ? "Guest"
+              : session === "price-gate" && !on
+                ? "Sign in required for prices"
+                : "Sign-in status unknown";
         const state = pending.includes(provider)
           ? "Syncing…"
           : typeof access === "object"
             ? connectionLabel(provider, access)
             : {
                 address: "Set location",
-                login: "Sign in",
+                login:
+                  provider === "flipkart-minutes" ? minutesSignIn : "Sign in",
                 retry: "Retry",
                 connected: "Connected",
               }[access];
@@ -1224,13 +1549,15 @@ export function ConnectStores({
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${on && unshown.includes(provider) ? ". Location unconfirmed" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? ". Location unconfirmed" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityValue={session ? undefined : { text: account }}
               onPress={() => setup(provider)}
               style={s.rowMain}
             >
               <StoreMark provider={provider} />
               <View style={s.grow}>
                 <Text style={s.name}>{name}</Text>
+                <Text style={s.note}>{account}</Text>
                 <Text
                   style={[
                     s.badge,
@@ -1244,20 +1571,52 @@ export function ConnectStores({
                   typeof access !== "object" &&
                   !pending.includes(provider) && (
                     <Text style={s.note}>
-                      {on && unshown.includes(provider)
-                        ? "Location unconfirmed"
-                        : on ||
-                            (synced.includes(provider) && access === "retry")
-                          ? `Location synced · ${area.locality}`
-                          : access === "login"
-                            ? "Sign in to set location"
-                            : `Finish location on ${name}`}
+                      {instamartRefused(provider, result)
+                        ? INSTAMART_BUSY
+                        : on && provider === "instamart" && attention
+                          ? attention.status === "timed_out"
+                            ? STATUS_TEXT.timed_out
+                            : ATTENTION_TEXT[attention.reason]
+                          : on && unshown.includes(provider)
+                            ? "Location unconfirmed"
+                            : on ||
+                                (synced.includes(provider) &&
+                                  (access === "retry" ||
+                                    session === "price-gate"))
+                              ? `Location synced · ${area.locality}`
+                              : session === "price-gate"
+                                ? "Location unconfirmed"
+                                : access === "login"
+                                  ? "Sign in to set location"
+                                  : `Finish location on ${name}`}
                     </Text>
                   )}
                 {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
+            {accountPage && !pending.includes(provider) && (
+              <Button
+                accessibilityLabel={`Check sign-in on ${name}`}
+                onPress={() =>
+                  open({ provider, uri: accountPage, mode: "session" })
+                }
+              >
+                <Text style={s.action}>Check sign-in</Text>
+              </Button>
+            )}
+            {provider === "flipkart-minutes" &&
+              access === "address" &&
+              !pending.includes(provider) && (
+                <Button
+                  accessibilityLabel={minutesSignIn}
+                  onPress={() =>
+                    open({ provider, uri: minutesLogin, mode: "connect" })
+                  }
+                >
+                  <Text style={s.action}>Sign in</Text>
+                </Button>
+              )}
             {on && (
               <Button
                 accessibilityLabel={`Disconnect ${name}`}
@@ -1319,12 +1678,9 @@ export function Results({
   const issues = providers.flatMap((provider) => {
     const result = results[provider];
     if (typeof result !== "object" || !("url" in result)) return [];
-    const blocked =
-      provider === "instamart" &&
-      result.status === "attention" &&
-      result.reason === "blocked";
+    const blocked = instamartRefused(provider, result);
     const address = blocked
-      ? "Open Instamart to check your delivery location"
+      ? INSTAMART_BUSY
       : connectionState(result) === "address"
         ? connectionLabel(provider, "address")
         : undefined;
@@ -1425,7 +1781,9 @@ export function Results({
               onPress={() =>
                 fix(
                   provider,
-                  issue?.url ??
+                  (provider === "flipkart-minutes" && access === "login"
+                    ? minutesLogin
+                    : issue?.url) ??
                     (address ? ADDRESS_PAGES[provider] : undefined) ??
                     STORES[provider].start,
                   address ? "address" : "fix",
@@ -1446,12 +1804,25 @@ export function Results({
           );
         })}
       </View>
-      {issues.map(({ provider, hint, diagnostic }) => (
+      {issues.map(({ provider, hint, diagnostic, address }) => (
         <View key={provider} style={s.detail}>
           <Text style={[s.note, s.warn]}>
-            {STORES[provider].name}: {hint}.
+            {hint === INSTAMART_BUSY
+              ? hint
+              : `${STORES[provider].name}: ${hint}`}
+            .
           </Text>
           {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
+          {provider === "flipkart-minutes" &&
+            address &&
+            !connected.includes(provider) && (
+              <Button
+                accessibilityLabel={minutesSignIn}
+                onPress={() => fix(provider, minutesLogin, "fix")}
+              >
+                <Text style={s.action}>{minutesSignIn}</Text>
+              </Button>
+            )}
         </View>
       ))}
       {searching ? (
