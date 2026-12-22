@@ -2552,3 +2552,35 @@ test("the cart shows what auto-adjust saves against one store, applies the split
   assert.equal(current.find((item) => item.label === "Oil")?.pinned, true);
   act(() => after.renderer.unmount());
 });
+
+test("a priced result clears the placeholder while another store is loading, failed or timed out", () => {
+  for (const peer of [
+    "loading",
+    { status: "attention", reason: "error", url: "https://www.zepto.com/" },
+    { status: "timed_out", url: "https://www.zepto.com/" },
+  ]) {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected: ["blinkit", "zepto"],
+        states: { blinkit: "connected", zepto: "connected" },
+        results: { blinkit: { status: "found", items: [offer] }, zepto: peer },
+        hasProducts: true,
+        reduced: true,
+      },
+      {},
+      "Results",
+    );
+    const strip = renderer.root.findByProps({ horizontal: true });
+    assert.ok(strip.findByProps({ accessibilityLabel: "Blinkit: 1 found" }));
+    assert.equal(
+      strip.findAll((node) => String(node.type) === "store").length,
+      7,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(renderer.toJSON()),
+      /Searching your stores|No matches yet/,
+    );
+    act(() => renderer.unmount());
+  }
+});

@@ -15,6 +15,7 @@ import {
 import {
   ActivityIndicator,
   Modal,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Switch,
@@ -1651,18 +1652,42 @@ export function Results({
       },
     ];
   });
-  return (
-    <View style={s.results}>
-      <Text accessibilityRole="header" style={s.title}>
-        Your stores
+  const details = issues.map(({ provider, hint, diagnostic, address }) => (
+    <View key={provider} style={hasProducts ? s.inlineDetail : s.detail}>
+      <Text style={[s.note, s.warn]}>
+        {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
       </Text>
-      {skipped > 0 && (
+      {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
+      {provider === "flipkart-minutes" &&
+        address &&
+        !connected.includes(provider) && (
+          <Button
+            accessibilityLabel={minutesSignIn}
+            onPress={() => fix(provider, minutesLogin, "fix")}
+          >
+            <Text style={s.action}>{minutesSignIn}</Text>
+          </Button>
+        )}
+    </View>
+  ));
+  return (
+    <View style={hasProducts ? s.compactResults : s.results}>
+      {!hasProducts && (
+        <Text accessibilityRole="header" style={s.title}>
+          Your stores
+        </Text>
+      )}
+      {!hasProducts && skipped > 0 && (
         <Text style={s.note}>
           {skipped} {skipped === 1 ? "store needs" : "stores need"} setup. Tap a
           highlighted store to fix it.
         </Text>
       )}
-      <View style={s.chips}>
+      <ScrollView
+        horizontal
+        accessibilityLabel="Your stores"
+        contentContainerStyle={s.chips}
+      >
         {providers.map((provider) => {
           const name = STORES[provider].name;
           const on = connected.includes(provider);
@@ -1753,29 +1778,10 @@ export function Results({
             </View>
           );
         })}
-      </View>
-      {issues.map(({ provider, hint, diagnostic, address }) => (
-        <View key={provider} style={s.detail}>
-          <Text style={[s.note, s.warn]}>
-            {hint === INSTAMART_BUSY
-              ? hint
-              : `${STORES[provider].name}: ${hint}`}
-            .
-          </Text>
-          {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
-          {provider === "flipkart-minutes" &&
-            address &&
-            !connected.includes(provider) && (
-              <Button
-                accessibilityLabel={minutesSignIn}
-                onPress={() => fix(provider, minutesLogin, "fix")}
-              >
-                <Text style={s.action}>{minutesSignIn}</Text>
-              </Button>
-            )}
-        </View>
-      ))}
-      {searching ? (
+        {hasProducts && details}
+      </ScrollView>
+      {!hasProducts && details}
+      {searching && !hasProducts ? (
         <View
           accessible
           accessibilityLabel="Searching your stores"
@@ -1886,7 +1892,9 @@ const s = StyleSheet.create({
   },
   name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
   results: { marginTop: 24, gap: 12 },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  compactResults: { marginTop: space.s },
+  chips: { alignItems: "center", gap: 8 },
+  inlineDetail: { flexDirection: "row", alignItems: "center", gap: 8 },
   chip: {
     minHeight: design.target,
     flexDirection: "row",
