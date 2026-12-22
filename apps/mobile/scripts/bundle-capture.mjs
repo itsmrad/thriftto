@@ -4,7 +4,9 @@ import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { checkScript, pageScripts } from "./page-scripts.mjs";
 
-const app = join(dirname(fileURLToPath(import.meta.url)), "..");
+// Tests pass a folder of their own.
+const app =
+  process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), "..");
 const scripts = [
   ["locationScript", "location-inject.ts", "thriftto-location"],
   ["locationDebugScript", "location-inject.ts", "thriftto-location"],
