@@ -1,0 +1,592 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  createLimiter,
+  LOST_READ_MS,
+  PAGE_LIMIT,
+  type Page,
+  type PageKind,
+  type PageSource,
+  RIDE_PAGE_LIMIT,
+} from "../engine/limiter.ts";
+
+const S = {
+  blinkit: { id: "blinkit", mode: "groceries", site: "blinkit" },
+  zepto: { id: "zepto", mode: "groceries", site: "zepto" },
+  instamart: { id: "instamart", mode: "groceries", site: "swiggy" },
+  bigbasket: { id: "bigbasket", mode: "groceries", site: "bigbasket" },
+  jiomart: { id: "jiomart", mode: "groceries", site: "jiomart" },
+  now: { id: "amazon-now", mode: "groceries", site: "amazon" },
+  amazon: { id: "amazon", mode: "shopping", site: "amazon" },
+  minutes: { id: "flipkart-minutes", mode: "groceries", site: "flipkart" },
+  uber: { id: "uber", mode: "rides", site: "uber" },
+  ola: { id: "ola", mode: "rides", site: "ola" },
+  rapido: { id: "rapido", mode: "rides", site: "rapido" },
+  swiggy: { id: "swiggy", mode: "food", site: "swiggy" },
+} as const satisfies Record<string, PageSource>;
+
+const FIRST_SEED = Number(process.env.FIRST_SEED ?? 1);
+const SEEDS = Number(process.env.SEEDS ?? 400);
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+function clock() {
+  let time = 1_000_000;
+  let next = 0;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  return {
+    now: () => time,
+    timers: {
+      set(fn: () => void, ms: number) {
+        timers.set(++next, { at: time + ms, fn });
+        return next;
+      },
+      clear: (handle: unknown) => void timers.delete(handle as number),
+    },
+    pending: () => timers.size,
+    advance(ms: number) {
+      const end = time + ms;
+      for (;;) {
+        const due = [...timers]
+          .filter(([, timer]) => timer.at <= end)
+          .sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        time = due[1].at;
+        due[1].fn();
+      }
+      time = end;
+    },
+  };
+}
+
+function disk(value: string | null = null) {
+  return {
+    value,
+    async read() {
+      return this.value;
+    },
+    async write(next: string) {
+      this.value = next;
+    },
+  };
+}
+
+async function setup(storage = disk(), time = clock()) {
+  const limiter = createLimiter({
+    storage,
+    now: time.now,
+    timers: time.timers,
+  });
+  await flush();
+  const log: string[] = [];
+  const open = (
+    name: string,
+    source: PageSource,
+    kind: "read" | "locked" | "user" = "read",
+    inside?: Page,
+  ) => {
+    const owner = {
+      start: () => void log.push(`+${name}`),
+      stop: (again: boolean) =>
+        void log.push(`${again ? "again" : "stop"} ${name}`),
+      refused: () => void log.push(`refused ${name}`),
+    };
+    return inside ? inside.nested(owner) : limiter.acquire(source, kind, owner);
+  };
+  const take = () => log.splice(0).join(", ");
+  return { limiter, open, take, time, storage };
+}
+
+test("three pages at most, and the next in line starts on each release", async () => {
+  const { open, take, limiter } = await setup();
+  const first = open("a", S.blinkit);
+  open("b", S.zepto);
+  open("c", S.bigbasket);
+  open("d", S.jiomart);
+  open("e", S.minutes);
+  assert.equal(take(), "+a, +b, +c");
+  first.release();
+  first.release();
+  first.release();
+  assert.equal(take(), "+d");
+  assert.equal(limiter.pages().filter((page) => page.mounted).length, 3);
+  assert.deepEqual(limiter.pages().at(-1), {
+    source: "flipkart-minutes",
+    kind: "read",
+    mounted: false,
+  });
+});
+
+test("a held Instamart page counts, so two searches run beside it", async () => {
+  const { open, take } = await setup();
+  const listing = open("instamart", S.instamart);
+  assert.equal(listing.become("held"), true);
+  open("a", S.blinkit);
+  open("b", S.zepto);
+  open("c", S.bigbasket);
+  assert.equal(take(), "+instamart, +a, +b");
+  // The cart reuses the held page in place, and nothing may close it then.
+  assert.equal(listing.become("locked"), true);
+  open("user", S.jiomart, "user");
+  assert.equal(take(), "again b, +user");
+});
+
+test("one background page per site, and an idle one makes room", async () => {
+  const { open, take } = await setup();
+  const now = open("now", S.now);
+  open("amazon", S.amazon);
+  open("a", S.blinkit);
+  assert.equal(take(), "+now, +a");
+  now.release();
+  assert.equal(take(), "+amazon");
+  const listing = open("listing", S.instamart);
+  listing.become("held");
+  open("cart", S.instamart, "locked");
+  assert.equal(take(), "+listing, stop listing, +cart");
+  assert.equal(listing.become("locked"), false);
+  open("food", S.swiggy);
+  assert.equal(take(), "");
+});
+
+test("idle pages alone never keep a search waiting", async () => {
+  const { open, take } = await setup();
+  for (const source of [S.instamart, S.blinkit, S.zepto])
+    open(source.id, source).become("held");
+  open("a", S.bigbasket);
+  assert.equal(take(), "+instamart, +blinkit, +zepto, stop instamart, +a");
+});
+
+test("a user page starts at once: idle first, then the newest read, never a locked one", async () => {
+  const { open, take } = await setup();
+  const cart = open("cart", S.blinkit, "locked");
+  const old = open("old", S.zepto);
+  open("idle", S.instamart).become("held");
+  take();
+  const one = open("one", S.jiomart, "user");
+  assert.equal(take(), "stop idle, +one");
+  open("two", S.bigbasket, "user");
+  assert.equal(take(), "again old, +two");
+  open("three", S.minutes, "user");
+  assert.equal(take(), "stop one, +three");
+  assert.equal(one.become("held"), false);
+  cart.release();
+  assert.equal(take(), "+old");
+  old.release();
+});
+
+test("locked pages always leave one slot, in every mode", async () => {
+  const { open, take } = await setup();
+  const carts = [S.blinkit, S.zepto, S.bigbasket].map((source) =>
+    open(source.id, source, "locked"),
+  );
+  assert.equal(take(), "+blinkit, +zepto");
+  const listing = open("listing", S.instamart);
+  assert.equal(listing.become("locked"), false);
+  open("user", S.jiomart, "user");
+  assert.equal(take(), "+listing, again listing, +user");
+  carts[0]?.release();
+  assert.equal(take(), "+bigbasket");
+});
+
+test("a ride search gets a fourth page and other modes start nothing", async () => {
+  const { open, take, limiter } = await setup();
+  for (const source of [S.blinkit, S.zepto, S.bigbasket])
+    open(source.id, source);
+  take();
+  const rides = [S.uber, S.ola, S.rapido].map((source) =>
+    open(source.id, source),
+  );
+  open("jiomart", S.jiomart);
+  assert.equal(take(), "+uber");
+  assert.equal(limiter.pages().filter((page) => page.mounted).length, 4);
+  assert.equal(rides[0]?.become("locked"), true);
+  open("user", S.minutes, "user");
+  assert.equal(take(), "again bigbasket, +user");
+  for (const ride of rides) ride.release();
+  assert.equal(take(), "+ola, +rapido");
+  assert.equal(limiter.pages().filter((page) => page.mounted).length, 3);
+});
+
+test("held rides survive a user page and the end of a search", async () => {
+  const { open, take } = await setup();
+  const rides = [S.uber, S.ola, S.rapido].map((source) =>
+    open(source.id, source),
+  );
+  for (const ride of rides) assert.equal(ride.become("locked"), true);
+  take();
+  // Showing a held ride keeps it locked.
+  assert.equal(rides[0]?.become("user"), true);
+  open("one", S.blinkit, "user");
+  open("two", S.zepto, "user");
+  assert.equal(take(), "+one, stop one, +two");
+});
+
+test("a first run: an open Instamart page and other stores' setup beside it", async () => {
+  const { open, take } = await setup();
+  const visible = open("instamart", S.instamart, "user");
+  open("a", S.blinkit);
+  open("b", S.bigbasket);
+  open("c", S.jiomart);
+  assert.equal(take(), "+instamart, +a, +b");
+  // Its own price check needs a second page while every slot is taken.
+  const check = open("check", S.instamart, "read", visible);
+  assert.equal(take(), "");
+  assert.equal(check.become("held"), false);
+  visible.release();
+  assert.equal(take(), "stop check, +c");
+});
+
+test("pages that all need a second page don't wait for each other for ever", async () => {
+  const { open, take } = await setup();
+  const parents = [S.blinkit, S.zepto, S.bigbasket].map((source) =>
+    open(source.id, source),
+  );
+  take();
+  const children = parents.map((parent, index) =>
+    open(`child${index}`, S.blinkit, "read", parent),
+  );
+  assert.equal(take(), "stop child2, again bigbasket, +child0");
+  children[0]?.release();
+  assert.equal(take(), "+child1");
+  children[1]?.release();
+  assert.equal(take(), "+bigbasket");
+});
+
+test("a user page can't turn into a second background page on its site", async () => {
+  const { open, take } = await setup();
+  const user = open("user", S.amazon, "user");
+  const now = open("now", S.now);
+  assert.equal(take(), "+user, +now");
+  assert.equal(user.become("held"), false);
+  assert.equal(user.become("locked"), false);
+  now.release();
+  assert.equal(user.become("held"), true);
+});
+
+test("a nested page ends with its parent, and needs a mounted one", async () => {
+  const { open, take } = await setup();
+  const parent = open("parent", S.blinkit);
+  open("child", S.blinkit, "read", parent);
+  assert.equal(take(), "+parent, +child");
+  parent.release();
+  assert.equal(take(), "stop child");
+  open("late", S.blinkit, "read", parent);
+  assert.equal(take(), "stop late");
+  const other = open("other", S.blinkit);
+  const child = open("child", S.blinkit, "read", other);
+  open("deeper", S.blinkit, "read", child);
+  assert.equal(take(), "+other, +child, stop deeper");
+});
+
+test("a pause refuses background pages of the whole site, not a user page or another site", async () => {
+  const { open, take, limiter, time } = await setup();
+  const now = open("now", S.now);
+  open("amazon", S.amazon);
+  take();
+  const until = limiter.pause("amazon");
+  assert.equal(until, time.now() + 60_000);
+  assert.equal(take(), "refused amazon");
+  now.release();
+  open("again", S.now);
+  open("a", S.blinkit);
+  open("user", S.now, "user");
+  assert.equal(take(), "refused again, +a, +user");
+  time.advance(60_000);
+  open("later", S.amazon);
+  assert.equal(take(), "+later");
+});
+
+test("pauses grow, don't grow twice for one refusal, and a good read resets them", async () => {
+  const { limiter, time } = await setup();
+  const pause = () => limiter.pause("zepto") - time.now();
+  assert.equal(pause(), 60_000);
+  assert.equal(pause(), 60_000);
+  for (const ms of [5 * 60_000, 30 * 60_000, 30 * 60_000]) {
+    time.advance(30 * 60_000);
+    assert.equal(pause(), ms);
+  }
+  limiter.good("zepto");
+  assert.equal(limiter.pausedUntil("zepto"), undefined);
+  assert.equal(pause(), 60_000);
+});
+
+test("a pause and its step survive a restart, and nothing starts before they are read", async () => {
+  const time = clock();
+  const storage = disk();
+  const before = await setup(storage, time);
+  before.limiter.pause("swiggy");
+  await flush();
+  let answer = (_: string | null) => {};
+  const slow = {
+    ...storage,
+    read: () =>
+      new Promise<string | null>((resolve) => {
+        answer = resolve;
+      }),
+  };
+  const after = await setup(slow, time);
+  after.open("instamart", S.instamart);
+  after.open("a", S.blinkit);
+  after.open("user", S.instamart, "user");
+  assert.equal(after.take(), "+user");
+  answer(storage.value);
+  await flush();
+  assert.equal(after.take(), "refused instamart, +a");
+  time.advance(60_000);
+  assert.equal(after.limiter.pause("swiggy") - time.now(), 5 * 60_000);
+});
+
+test("damaged storage or a changed clock can't close a store", async () => {
+  for (const value of [
+    "{",
+    "null",
+    "[]",
+    '{"zepto":null}',
+    '{"zepto":{"until":"9999999999999","step":0}}',
+    '{"zepto":{"until":9999999999999,"step":"length"}}',
+    '{"zepto":{"until":9999999999999,"step":7}}',
+  ]) {
+    const { open, take } = await setup(disk(value));
+    open("a", S.zepto);
+    assert.equal(take(), "+a", value);
+  }
+  const { limiter, time } = await setup(
+    disk('{"zepto":{"until":9999999999999,"step":0}}'),
+  );
+  assert.equal(limiter.pausedUntil("zepto"), time.now() + 60_000);
+  const broken = createLimiter({
+    storage: {
+      read: () => Promise.reject(new Error("disk")),
+      write: () => Promise.reject(new Error("disk")),
+    },
+  });
+  let started = false;
+  const page = broken.acquire(S.zepto, "read", {
+    start: () => {
+      started = true;
+    },
+    stop() {},
+    refused() {},
+  });
+  await flush();
+  assert.equal(started, true);
+  page.release();
+  broken.pause("zepto");
+  await flush();
+});
+
+test("offline or in the background, loads wait and a user page still opens", async () => {
+  for (const off of [{ online: false }, { active: false }]) {
+    const { open, take, limiter } = await setup();
+    const running = open("running", S.blinkit);
+    limiter.set(off);
+    open("a", S.zepto);
+    open("user", S.bigbasket, "user");
+    running.release();
+    assert.equal(take(), "+running, +user");
+    limiter.set({ online: true, active: true });
+    assert.equal(take(), "+a");
+  }
+});
+
+test("cancelling in line, or while the page is being started, never leaks a slot", async () => {
+  const { open, take, limiter } = await setup();
+  const running = [S.blinkit, S.zepto, S.bigbasket].map((source) =>
+    open(source.id, source),
+  );
+  const next = open("next", S.jiomart);
+  take();
+  next.release();
+  for (const page of running) page.release();
+  assert.equal(take(), "");
+  // Gives its page back inside start, as an unmounted screen would.
+  let starts = 0;
+  for (let index = 0; index < 5; index++)
+    limiter.acquire(S.jiomart, "read", {
+      start: (page) => {
+        starts++;
+        page.release();
+      },
+      stop: () => assert.fail("already released"),
+      refused: () => assert.fail("not paused"),
+    });
+  assert.equal(starts, 5);
+  assert.deepEqual(limiter.pages(), []);
+});
+
+test("an owner that throws loses its slot and nobody else's", async (t) => {
+  const { open, take, limiter } = await setup();
+  const error = t.mock.method(console, "error", () => {});
+  limiter.acquire(S.blinkit, "read", {
+    start: () => {
+      throw new Error("mount");
+    },
+    stop() {},
+    refused() {},
+  });
+  assert.equal(error.mock.callCount(), 1);
+  open("a", S.blinkit);
+  assert.equal(take(), "+a");
+});
+
+test("a read nobody released is closed in the end, a held ride is not", async () => {
+  const { open, take, time, limiter } = await setup();
+  open("lost", S.blinkit);
+  open("ride", S.uber).become("locked");
+  take();
+  time.advance(LOST_READ_MS);
+  assert.equal(take(), "stop lost");
+  assert.deepEqual(
+    limiter.pages().map((page) => page.source),
+    ["uber"],
+  );
+  assert.equal(time.pending(), 0);
+});
+
+test("any order of events keeps the limit, loses no page and tells each owner once", async (t) => {
+  // The limiter reports what an owner throws, so a failed check in one shows up here.
+  const failed = t.mock.method(console, "error", () => {});
+  for (let seed = FIRST_SEED; seed < FIRST_SEED + SEEDS; seed++) {
+    let state = seed;
+    const random = (size: number) => {
+      state = (state * 48271) % 2147483647;
+      return state % size;
+    };
+    const time = clock();
+    const limiter = createLimiter({
+      storage: disk(),
+      now: time.now,
+      timers: time.timers,
+    });
+    await flush();
+    type Seen = {
+      page?: Page;
+      source: PageSource;
+      status: "waiting" | "mounted" | "over";
+      kind: PageKind;
+      parent?: Seen;
+    };
+    const all: Seen[] = [];
+    const sources = Object.values(S);
+    const check = () => {
+      const up = all.filter((seen) => seen.status === "mounted");
+      const riding = all.some(
+        (seen) => seen.source.mode === "rides" && seen.status !== "over",
+      );
+      assert.ok(
+        up.length <= (riding ? RIDE_PAGE_LIMIT : PAGE_LIMIT),
+        `seed ${seed}: ${up.length} pages`,
+      );
+      for (const one of up)
+        for (const two of up)
+          assert.ok(
+            one === two ||
+              one.source.site !== two.source.site ||
+              one.kind === "user" ||
+              two.kind === "user" ||
+              one.parent === two ||
+              two.parent === one,
+            `seed ${seed}: two on ${one.source.site}`,
+          );
+    };
+    const add = (
+      source: PageSource,
+      kind: "read" | "locked" | "user",
+      parent?: Seen,
+    ) => {
+      const seen: Seen = {
+        source,
+        status: "waiting",
+        kind,
+        ...(parent && { parent }),
+      };
+      all.push(seen);
+      const owner = {
+        start: (page: Page) => {
+          assert.equal(seen.status, "waiting", `seed ${seed}: started twice`);
+          seen.status = "mounted";
+          check();
+          // Some owners call straight back in.
+          if (random(8) === 0) {
+            seen.status = "over";
+            page.release();
+          }
+        },
+        stop: (again: boolean) => {
+          assert.notEqual(seen.status, "over", `seed ${seed}: stopped twice`);
+          assert.notEqual(seen.kind, "locked", `seed ${seed}: locked stopped`);
+          seen.status = again ? "waiting" : "over";
+        },
+        refused: () => {
+          assert.equal(seen.status, "waiting");
+          seen.status = "over";
+        },
+      };
+      const page = parent?.page
+        ? parent.page.nested(owner)
+        : limiter.acquire(source, kind, owner);
+      seen.page = page;
+      if (kind === "user" && !parent)
+        assert.notEqual(seen.status, "waiting", `seed ${seed}: user waits`);
+    };
+    for (let step = 0; step < 80; step++) {
+      const source = sources[random(sources.length)] as PageSource;
+      const seen = all[random(all.length || 1)];
+      switch (random(9)) {
+        case 0:
+        case 1:
+        case 2:
+          add(source, "read");
+          break;
+        case 3:
+          add(source, random(2) ? "locked" : "user");
+          break;
+        case 4:
+          if (seen?.status === "mounted") add(seen.source, "read", seen);
+          break;
+        case 5:
+        case 6:
+          if (!seen) break;
+          seen.status = "over";
+          seen.page?.release();
+          seen.page?.release();
+          break;
+        case 7: {
+          const kind =
+            (["held", "locked", "user"] as const)[random(3)] ?? "held";
+          if (!seen?.page) break;
+          const before = seen.kind;
+          seen.kind = before === "locked" && kind === "user" ? before : kind;
+          if (!seen.page.become(kind)) seen.kind = before;
+          break;
+        }
+        default:
+          if (random(3) === 0) limiter.pause(source.site as "zepto");
+          else if (random(2)) limiter.set({ online: random(2) === 0 });
+          else time.advance(random(90_000));
+      }
+      check();
+      assert.deepEqual(
+        limiter.pages().filter((page) => page.mounted).length,
+        all.filter((one) => one.status === "mounted").length,
+        `seed ${seed}: step ${step} counts differ`,
+      );
+      assert.equal(
+        limiter.pages().length,
+        all.filter((one) => one.status !== "over").length,
+        `seed ${seed}: step ${step} lost a page`,
+      );
+    }
+    // Once every page gives its slot back, every waiting one gets its turn.
+    limiter.set({ online: true });
+    for (let round = 0; round < 400 && limiter.pages().length; round++) {
+      const up = all.find((one) => one.status === "mounted");
+      assert.ok(up, `seed ${seed}: pages wait for ever`);
+      up.status = "over";
+      up.page?.release();
+    }
+    assert.deepEqual(limiter.pages(), [], `seed ${seed}`);
+    assert.equal(time.pending(), 0, `seed ${seed}: timers left`);
+    assert.deepEqual(failed.mock.calls[0]?.arguments, undefined);
+  }
+});

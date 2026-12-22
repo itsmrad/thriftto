@@ -1,0 +1,357 @@
+// shortcut: relative type import, until the app's package.json lists @thriftto/core.
+import type { Adapter, Site } from "../../../packages/core/src/source.ts";
+
+/** Every mounted store page counts: searching, idle, or on screen. */
+export const PAGE_LIMIT = 3;
+/** Only while a ride page is mounted or waiting. Other modes then start nothing. */
+export const RIDE_PAGE_LIMIT = 4;
+export const PAUSES_MS = [60_000, 5 * 60_000, 30 * 60_000] as const;
+/** Backstop for a read whose owner never released it. Owners have shorter deadlines. */
+export const LOST_READ_MS = 150_000;
+
+export type PageSource = Pick<Adapter, "id" | "mode" | "site">;
+
+/**
+ * - `read`: works in the background. It may be stopped for a page the user opens, and starts again later.
+ * - `held`: finished and idle, kept for reuse. It is the first to go.
+ * - `locked`: a running cart job or a held ride. It is never stopped.
+ * - `user`: opened by the user. It starts at once, whatever the limit or a pause says.
+ */
+export type PageKind = "read" | "held" | "locked" | "user";
+
+export type PageOwner = {
+  /** Mount the page now. Start its deadline here, not when it began to wait. */
+  start: (page: Page) => void;
+  /** Unmount the page now. With `again` it waits in line and `start` follows. */
+  stop: (again: boolean) => void;
+  /** The site refused us lately. Nothing is mounted or waiting. */
+  refused: (retryAt: number) => void;
+};
+
+export type Page = {
+  /** Gives the slot back, or leaves the line. Safe to call at any time, any number of times. */
+  release: () => void;
+  /** Changes a mounted page in place. False: nothing changed, so don't press anything or keep the page. */
+  become: (kind: "held" | "locked" | "user") => boolean;
+  /** A second page this one needs, on the same site. It ends with this page and can't have its own. */
+  nested: (owner: PageOwner) => Page;
+};
+
+type Ticket = {
+  page: Page;
+  source: PageSource;
+  kind: PageKind;
+  owner: PageOwner;
+  order: number;
+  parent?: Ticket;
+  told?: boolean;
+  quit?: boolean;
+  timer?: unknown;
+};
+
+type Pause = { until: number; step: number };
+
+function parsePauses(raw: string | null, now: number) {
+  const pauses = new Map<string, Pause>();
+  const value: unknown = JSON.parse(raw ?? "{}");
+  if (!value || typeof value !== "object") return pauses;
+  for (const [site, pause] of Object.entries(value)) {
+    const { until, step } = (pause ?? {}) as Partial<Pause>;
+    const length = typeof step === "number" && PAUSES_MS[step];
+    // The clamp keeps a changed phone clock from closing a store for longer than its pause.
+    if (length && typeof until === "number")
+      pauses.set(site, { until: Math.min(until, now + length), step });
+  }
+  return pauses;
+}
+
+export function createLimiter(options: {
+  storage: {
+    read: () => Promise<string | null>;
+    write: (value: string) => Promise<unknown>;
+  };
+  now?: () => number;
+  timers?: {
+    set: (fn: () => void, ms: number) => unknown;
+    clear: (handle: unknown) => void;
+  };
+}) {
+  const now = options.now ?? Date.now;
+  const timers = options.timers ?? {
+    set: (fn, ms) => setTimeout(fn, ms),
+    clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  };
+  const mounted: Ticket[] = [];
+  const waiting: Ticket[] = [];
+  const calls: (() => void)[] = [];
+  let pauses = new Map<string, Pause>();
+  let orders = 0;
+  let calling = false;
+  let loaded = false;
+  let online = true;
+  let active = true;
+  let saving: Promise<unknown> = Promise.resolve();
+
+  const isRide = (ticket: Ticket) => ticket.source.mode === "rides";
+  const riding = () => mounted.some(isRide) || waiting.some(isRide);
+  const limit = () => (riding() ? RIDE_PAGE_LIMIT : PAGE_LIMIT);
+
+  /** One slot always stays free of locked pages, so a user page can make room. */
+  function mayLock(ticket: Ticket) {
+    const locked = mounted.filter(
+      (other) => other !== ticket && other.kind === "locked",
+    );
+    return (
+      locked.length < limit() - 1 &&
+      (isRide(ticket) ||
+        locked.filter((other) => !isRide(other)).length < PAGE_LIMIT - 1)
+    );
+  }
+
+  function remove(ticket: Ticket) {
+    for (const list of [mounted, waiting]) {
+      const index = list.indexOf(ticket);
+      if (index >= 0) list.splice(index, 1);
+    }
+    timers.clear(ticket.timer);
+    for (const child of [...mounted, ...waiting])
+      if (child.parent === ticket) stop(child, false);
+  }
+
+  function stop(ticket: Ticket, again: boolean) {
+    const told = ticket.told;
+    ticket.told = false;
+    remove(ticket);
+    if (again) waiting.push(ticket);
+    // A waiting page that is dropped with its parent must hear it too.
+    if (told || !again)
+      calls.push(() => {
+        if (!ticket.quit) ticket.owner.stop(again);
+      });
+  }
+
+  /** A read goes back in line. An idle page or an older user page is over. */
+  const evict = (ticket: Ticket) => stop(ticket, ticket.kind === "read");
+
+  function watch(ticket: Ticket) {
+    timers.clear(ticket.timer);
+    if (ticket.kind !== "read") return;
+    ticket.timer = timers.set(() => {
+      stop(ticket, false);
+      settle();
+    }, LOST_READ_MS);
+  }
+
+  function mount(ticket: Ticket) {
+    const index = waiting.indexOf(ticket);
+    if (index >= 0) waiting.splice(index, 1);
+    mounted.push(ticket);
+    watch(ticket);
+    // The others close first, so there is never one page too many.
+    if (ticket.kind === "user") trim(ticket);
+    calls.push(() => {
+      if (ticket.told || !mounted.includes(ticket)) return;
+      ticket.told = true;
+      try {
+        ticket.owner.start(ticket.page);
+      } catch (error) {
+        ticket.page.release();
+        throw error;
+      }
+    });
+  }
+
+  /** Brings the count back to the limit after a user page opened or a ride search ended. */
+  function trim(keep?: Ticket) {
+    while (mounted.length > limit()) {
+      const others = mounted.filter((ticket) => ticket !== keep);
+      const victim =
+        others.find((ticket) => ticket.kind === "held") ??
+        others.findLast((ticket) => ticket.kind === "read") ??
+        others.find((ticket) => ticket.kind === "user");
+      if (!victim) return;
+      evict(victim);
+    }
+  }
+
+  /** The page that closes for `ticket` when every slot is taken, if one should. */
+  function giveWay(ticket: Ticket) {
+    const reads = mounted.filter((other) => other.kind === "read");
+    const held = mounted.find(
+      (other) => other.kind === "held" && other !== ticket.parent,
+    );
+    if (held && (ticket.parent || !reads.length)) return held;
+    // Reads that all wait for their own second page would wait for ever. The newest one starts over.
+    const stalled = reads.filter((read) =>
+      waiting.some((other) => other.parent === read),
+    );
+    if (!ticket.parent || stalled.length < 2 || stalled.length < reads.length)
+      return;
+    const newest = stalled.reduce((a, b) => (a.order > b.order ? a : b));
+    return newest === ticket.parent ? undefined : newest;
+  }
+
+  /** Another background page on the same site. There may be only one, besides a page's own nested one. */
+  const rivalOf = (ticket: Ticket) =>
+    mounted.find(
+      (other) =>
+        other !== ticket &&
+        other.source.site === ticket.source.site &&
+        other.kind !== "user" &&
+        other !== ticket.parent &&
+        other.parent !== ticket,
+    );
+
+  function startNext() {
+    const rank = ({ parent, kind }: Ticket) =>
+      parent ? 0 : kind === "locked" ? 1 : 2;
+    waiting.sort((a, b) => rank(a) - rank(b) || a.order - b.order);
+    for (const ticket of waiting) {
+      if (riding() && !isRide(ticket)) continue;
+      if (ticket.kind === "locked" && !mayLock(ticket)) continue;
+      const rival = rivalOf(ticket);
+      if (rival && rival.kind !== "held") continue;
+      const full = mounted.length >= limit();
+      const gone = rival ?? (full ? giveWay(ticket) : undefined);
+      if (full && !gone) continue;
+      if (gone) evict(gone);
+      mount(ticket);
+      return true;
+    }
+    return false;
+  }
+
+  function pausedUntil(site: string) {
+    const until = pauses.get(site)?.until ?? 0;
+    return until > now() ? until : undefined;
+  }
+
+  /** All state changes come first and owners hear about them after, so an owner may call back in. */
+  function settle() {
+    if (loaded)
+      for (const ticket of [...waiting]) {
+        const until = pausedUntil(ticket.source.site);
+        if (!until) continue;
+        remove(ticket);
+        calls.push(() => {
+          if (!ticket.quit) ticket.owner.refused(until);
+        });
+      }
+    trim();
+    if (loaded && online && active) while (startNext());
+    if (calling) return;
+    calling = true;
+    for (let call = calls.shift(); call; call = calls.shift())
+      try {
+        call();
+      } catch (error) {
+        // One broken owner must not stop the others.
+        console.error("Page owner failed", error);
+      }
+    calling = false;
+  }
+
+  function request(
+    source: PageSource,
+    kind: PageKind,
+    owner: PageOwner,
+    parent?: Ticket,
+  ) {
+    const ticket: Ticket = {
+      source,
+      kind,
+      owner,
+      order: orders++,
+      ...(parent && { parent }),
+      page: {
+        release() {
+          if (ticket.quit) return;
+          ticket.quit = true;
+          remove(ticket);
+          settle();
+        },
+        become(next) {
+          // A nested page ends with its parent, so it can't promise to stay.
+          if (!mounted.includes(ticket) || ticket.parent) return false;
+          // A cart job or ride the user looks at stays locked.
+          if (ticket.kind === "locked" && next === "user") return true;
+          if (next === "locked" && !mayLock(ticket)) return false;
+          if (next !== "user" && rivalOf(ticket)) return false;
+          ticket.kind = next;
+          watch(ticket);
+          settle();
+          return true;
+        },
+        nested: (inner) => request(source, "read", inner, ticket),
+      },
+    };
+    if (parent && (parent.parent || !mounted.includes(parent)))
+      stop(ticket, false);
+    else if (kind === "user") mount(ticket);
+    else waiting.push(ticket);
+    settle();
+    return ticket.page;
+  }
+
+  function save() {
+    const value = JSON.stringify(Object.fromEntries(pauses));
+    saving = saving.then(() => options.storage.write(value)).catch(() => {});
+  }
+
+  void options.storage
+    .read()
+    .then((raw) => {
+      pauses = new Map([...parsePauses(raw, now()), ...pauses]);
+    })
+    .catch(() => {})
+    .then(() => {
+      loaded = true;
+      settle();
+    });
+
+  return {
+    acquire: (
+      source: PageSource,
+      kind: "read" | "locked" | "user",
+      owner: PageOwner,
+    ) => request(source, kind, owner),
+    /** Only for a real refusal: 403, 429 or a bot check. Never for a changed page or a timeout. */
+    pause(site: Site) {
+      const running = pausedUntil(site);
+      if (running) return running;
+      const last = pauses.get(site)?.step ?? -1;
+      const step = Math.min(last + 1, PAUSES_MS.length - 1);
+      const until = now() + (PAUSES_MS[step] as number);
+      pauses.set(site, { until, step });
+      save();
+      settle();
+      return until;
+    },
+    /** A good read ends the pause and starts the next one at the shortest step. */
+    good(site: Site) {
+      if (pauses.delete(site)) save();
+    },
+    pausedUntil: (site: Site) => pausedUntil(site),
+    /** Offline or in the background, nothing starts except a page the user opens. */
+    set(state: { online?: boolean; active?: boolean }) {
+      online = state.online ?? online;
+      active = state.active ?? active;
+      settle();
+    },
+    /** Mounted pages in the order they started, then waiting ones. */
+    pages: () => [
+      ...mounted.map(({ source, kind }) => ({
+        source: source.id,
+        kind,
+        mounted: true,
+      })),
+      ...waiting.map(({ source, kind }) => ({
+        source: source.id,
+        kind,
+        mounted: false,
+      })),
+    ],
+  };
+}
+
+export type Limiter = ReturnType<typeof createLimiter>;
