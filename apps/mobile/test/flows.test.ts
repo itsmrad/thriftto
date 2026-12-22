@@ -56,6 +56,26 @@ function loadUiButton(native: Record<string, unknown>) {
   });
   return module.exports.Button;
 }
+const iosNative = {
+  Pressable: "Pressable",
+  Platform: { OS: "ios" },
+  PlatformColor: () => "accent",
+  Appearance: { getColorScheme: () => "light" },
+  StyleSheet: {
+    create: (styles: unknown) => styles,
+    flatten: (style: unknown) =>
+      Object.assign({}, ...[style].flat(Number.POSITIVE_INFINITY)),
+  },
+  View: "View",
+  Text: "Text",
+  Easing: { out: () => undefined, bezier: () => undefined },
+  AccessibilityInfo: {
+    announceForAccessibility() {},
+    isReduceMotionEnabled: async () => true,
+    addEventListener: () => ({ remove() {} }),
+  },
+  AppState: { addEventListener: () => ({ remove() {} }) },
+};
 const offer: ReviewItem = {
   id: "a",
   provider: "blinkit",
@@ -85,6 +105,7 @@ function renderScreen(
   name:
     | "App"
     | "Cart"
+    | "Home"
     | "Stores"
     | "Shop"
     | "ProductImage"
@@ -106,24 +127,7 @@ function renderScreen(
     format: "cjs",
   });
   const module = { exports: {} as Record<string, ComponentType> };
-  const realButton = overrides.realButton
-    ? loadUiButton({
-        Pressable: "Pressable",
-        Platform: { OS: "ios" },
-        PlatformColor: () => "accent",
-        Appearance: { getColorScheme: () => "light" },
-        StyleSheet: { create: (styles: unknown) => styles },
-        View: "View",
-        Text: "Text",
-        Easing: { out: () => undefined, bezier: () => undefined },
-        AccessibilityInfo: {
-          announceForAccessibility() {},
-          isReduceMotionEnabled: async () => true,
-          addEventListener: () => ({ remove() {} }),
-        },
-        AppState: { addEventListener: () => ({ remove() {} }) },
-      })
-    : undefined;
+  const realButton = overrides.realButton ? loadUiButton(iosNative) : undefined;
   const deps: Record<string, unknown> = {
     "react-native": {
       Linking: overrides.Linking,
@@ -141,7 +145,11 @@ function renderScreen(
       Appearance: { getColorScheme: () => "light" },
       Easing: { out: () => undefined, bezier: () => undefined },
       KeyboardAvoidingView: "keyboard",
-      useWindowDimensions: () => ({ width: 360, height: 720 }),
+      useWindowDimensions: () => ({
+        width: 360,
+        height: 720,
+        fontScale: overrides.fontScale ?? 1,
+      }),
       Keyboard: { dismiss() {} },
       AccessibilityInfo: { announceForAccessibility() {} },
       Alert: { alert: overrides.alert ?? (() => {}) },
@@ -4708,9 +4716,17 @@ test("with a store to check, the strip wraps so its chip keeps whole words and i
   assert.deepEqual(shown([]), { sideways: true, strip: false, chip: false });
 });
 
+let webMounts = 0;
+function CountedWeb(props: object) {
+  useEffect(() => {
+    webMounts++;
+  }, []);
+  return createElement("web", props);
+}
+
 test("Try again on the sign-in check loads the account page afresh and drops the old page's code", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  let mounts = 0;
+  webMounts = 0;
   const { renderer, find, press } = renderScreen(
     "Stores",
     {
@@ -4724,14 +4740,7 @@ test("Try again on the sign-in check loads the account page afresh and drops the
     {
       "./capture.bundle": require("../capture.bundle.ts"),
       "./session": require("../session.ts"),
-      "react-native-webview": {
-        WebView: (props: object) => {
-          useEffect(() => {
-            mounts++;
-          }, []);
-          return createElement("web", props);
-        },
-      },
+      "react-native-webview": { WebView: CountedWeb },
     },
     "StorePage",
     false,
@@ -4742,7 +4751,7 @@ test("Try again on the sign-in check loads the account page afresh and drops the
   act(() => old.onLoad({ nativeEvent: { url } }));
   act(() => t.mock.timers.tick(15_000));
   press("Try again");
-  assert.equal(mounts, 2);
+  assert.equal(webMounts, 2);
   act(() =>
     old.onMessage({
       nativeEvent: { url, data: "thriftto-location:job:session:signed-in" },
@@ -4775,4 +4784,98 @@ test("a failed store with an unconfirmed location says both aloud", () => {
     }),
   );
   act(() => renderer.unmount());
+});
+
+test("large text moves a Home heading's action below instead of squeezing the title", () => {
+  const { renderer } = renderScreen(
+    "Home",
+    {
+      width: 343,
+      states: { blinkit: "connected" },
+      connected: ["blinkit"],
+      recent: [],
+    },
+    {},
+    "Home",
+  );
+  const column = renderer.root.findByProps({ children: "Your stores" }).parent;
+  // A flex basis of 0 (`flex: 1`) never wraps: the action takes its width and the title gets the rest.
+  assert.equal(column?.props.style.flex, undefined);
+  assert.equal(column?.props.style.flexGrow, 1);
+  assert.equal(column?.parent?.props.style.flexWrap, "wrap");
+  act(() => renderer.unmount());
+});
+
+test("round button ends don't cut the guest sign-in line or a wrapped filled button", () => {
+  const radius = (
+    node: ReturnType<ReactTestRenderer["root"]["find"]>,
+  ): unknown =>
+    iosNative.StyleSheet.flatten(node.props.style({ pressed: false }))
+      .borderRadius;
+  const page = require("../search.ts").setupPage("blinkit", "address");
+  const { renderer } = renderScreen(
+    "Stores",
+    { page },
+    { realButton: true },
+    "StorePage",
+  );
+  const guest = renderer.root.find(
+    (node) =>
+      String(node.type) === "Pressable" &&
+      /faster checkout/.test(node.props.accessibilityLabel),
+  );
+  assert.equal(radius(guest), 0);
+  act(() => renderer.unmount());
+  const Button = loadUiButton(iosNative) as ComponentType<
+    Record<string, unknown>
+  >;
+  for (const [style, expected] of [
+    // A one-line pill looks as before; a tall one keeps the words inside its corners.
+    [{ backgroundColor: "green" }, 28],
+    [[{ borderWidth: 1 }], 28],
+    [{ backgroundColor: "green", borderRadius: 999 }, 28],
+    [{ backgroundColor: "green", borderRadius: 12 }, 12],
+  ] as const) {
+    let button: ReactTestRenderer | undefined;
+    act(() => {
+      button = create(
+        createElement(Button, { accessibilityLabel: "Add", style }),
+      );
+    });
+    assert.ok(button);
+    assert.equal(
+      radius(button.root.findByType("Pressable" as never)),
+      expected,
+    );
+    act(() => button?.unmount());
+  }
+});
+
+test("large text gives a store row's words the whole row, under the mark", () => {
+  for (const [fontScale, direction, grow] of [
+    [1, undefined, 1],
+    [3.571, "column", undefined],
+  ] as const) {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        sessions: {},
+        connected: ["blinkit"],
+        states: { blinkit: "connected" },
+        results: {},
+        area: { pin: "110001", locality: "Sample Area" },
+      },
+      { fontScale },
+      "ConnectStores",
+    );
+    const row = renderer.root.find((node) =>
+      String(node.props.accessibilityLabel).startsWith("Blinkit,"),
+    );
+    const flat = iosNative.StyleSheet.flatten;
+    assert.equal(flat(row.props.style).flexDirection, direction);
+    // `flex: 1` in a column would give the words no height.
+    const words = row.findByProps({ children: "Blinkit" }).parent;
+    assert.equal(flat(words?.props.style || {}).flex, grow);
+    act(() => renderer.unmount());
+  }
 });
