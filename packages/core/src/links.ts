@@ -58,6 +58,16 @@ const ITM = /^itm[0-9a-f]{13}$/;
 const MEESHO_ID = /^[a-z0-9]{4,20}$/;
 const MYNTRA_ID = /^[1-9][0-9]{4,9}$/;
 const SHORT_TOKEN = /^[A-Za-z0-9_-]{2,64}$/;
+const AMAZON_GROCERY = new Set([
+  "fresh",
+  "amazon-fresh",
+  "prime-now",
+  "whole-foods",
+  "tez",
+]);
+const OTHER_SCHEME =
+  /(?:^|[^a-z0-9+.-])(?:javascript|data|file|blob|intent|vbscript|http):/i;
+const PASTE_SPACE = /[\u00a0\u202f\u3000\ufeff]/g;
 
 function productUrl(store: ShopStore, productId: string): string {
   if (store === "amazon") return `https://www.amazon.in/dp/${productId}`;
@@ -84,25 +94,47 @@ function oneParam(url: URL, name: string): string | undefined {
   return values.length === 1 ? values[0] : undefined;
 }
 
+function asinAt(parts: string[], index: number): string | undefined {
+  const id = parts[index]?.toUpperCase();
+  return id && ASIN.test(id) ? id : undefined;
+}
+
+function amazonTailOk(parts: string[], afterId: number): boolean {
+  if (afterId === parts.length) return true;
+  const tail = parts[afterId]?.toLowerCase() ?? "";
+  return afterId === parts.length - 1 && tail.startsWith("ref=");
+}
+
 function amazonId(parts: string[]): string | undefined {
-  for (let i = 0; i < parts.length; i++) {
-    const here = parts[i]?.toLowerCase();
-    const next = parts[i + 1];
-    const after = parts[i + 2]?.toLowerCase();
-    let raw: string | undefined;
-    if (here === "dp") raw = next;
-    else if (here === "gp" && next?.toLowerCase() === "product") raw = after;
-    else if (here === "gp" && next?.toLowerCase() === "aw" && after === "d") {
-      raw = parts[i + 3];
-    }
-    if (!raw) continue;
-    const id = raw.toUpperCase();
-    if (ASIN.test(id)) return id;
+  if (parts.some((part) => AMAZON_GROCERY.has(part.toLowerCase()))) return;
+  const head = parts[0]?.toLowerCase();
+  if (head === "dp") {
+    const id = asinAt(parts, 1);
+    return id && amazonTailOk(parts, 2) ? id : undefined;
+  }
+  if (parts[1]?.toLowerCase() === "dp") {
+    const id = asinAt(parts, 2);
+    return id && amazonTailOk(parts, 3) ? id : undefined;
+  }
+  if (head === "gp" && parts[1]?.toLowerCase() === "product") {
+    const id = asinAt(parts, 2);
+    return id && amazonTailOk(parts, 3) ? id : undefined;
+  }
+  if (
+    head === "gp" &&
+    parts[1]?.toLowerCase() === "aw" &&
+    parts[2]?.toLowerCase() === "d"
+  ) {
+    const id = asinAt(parts, 3);
+    return id && amazonTailOk(parts, 4) ? id : undefined;
   }
 }
 
 function flipkartId(url: URL, parts: string[]): string | undefined {
   if (parts.length < 3) return;
+  const markets = url.searchParams.getAll("marketplace");
+  if (markets.length > 1) return;
+  if (markets.length === 1 && markets[0]?.toUpperCase() !== "FLIPKART") return;
   const itm = parts[parts.length - 1]?.toLowerCase();
   const marker = parts[parts.length - 2]?.toLowerCase();
   if (marker !== "p" || !itm || !ITM.test(itm)) return;
@@ -160,20 +192,32 @@ function shortUrl(host: string, parts: string[]): string | undefined {
     ) {
       return `https://dl.flipkart.com/s/${parts[1]}`;
     }
-    if (parts[0] === "dl" && parts.length >= 2 && parts.length <= 8) {
-      if (
-        parts.every(
-          (part) => SHORT_TOKEN.test(part) || /^[A-Za-z0-9._-]+$/.test(part),
-        )
-      ) {
-        return `https://dl.flipkart.com/${parts.join("/")}`;
-      }
+    if (
+      parts[0] === "dl" &&
+      parts.length >= 4 &&
+      parts.length <= 8 &&
+      parts[parts.length - 2]?.toLowerCase() === "p" &&
+      ITM.test(parts[parts.length - 1]?.toLowerCase() ?? "") &&
+      parts.every((part) => /^[A-Za-z0-9._-]+$/.test(part))
+    ) {
+      return `https://dl.flipkart.com/${parts.join("/")}`;
     }
   }
 }
 
+function rawPathHasDots(raw: string): boolean {
+  const path = raw.split(/[?#]/, 1)[0] ?? raw;
+  const lower = path.toLowerCase();
+  return (
+    lower.includes("..") ||
+    lower.includes("%2e%2e") ||
+    lower.includes("%2e.") ||
+    lower.includes(".%2e")
+  );
+}
+
 function parseHttps(raw: string): URL | undefined {
-  if (raw.length > URL_MAX) return;
+  if (raw.length > URL_MAX || rawPathHasDots(raw)) return;
   try {
     const url = new URL(raw);
     if (url.protocol !== "https:") return;
@@ -267,6 +311,7 @@ function trimUrl(raw: string): string {
 
 function atUrlStart(text: string, start: number): boolean {
   if (start === 0) return true;
+  if (OTHER_SCHEME.test(text.slice(0, start))) return false;
   const code = text.charCodeAt(start - 1);
   return (
     code <= 32 ||
@@ -331,9 +376,10 @@ export function readShopLink(input: unknown): ShopLinkRead {
     }
     // App share text uses newlines; other control and direction marks are refused.
     if (MARKS.test(input.replace(/[\t\n\r]/g, ""))) return UNSUPPORTED;
+    const text = input.replace(PASTE_SPACE, " ");
     const products = new Map<string, Extract<Hit, { kind: "product" }>>();
     const shorts = new Map<string, Extract<Hit, { kind: "short" }>>();
-    for (const raw of httpsUrls(input)) {
+    for (const raw of httpsUrls(text)) {
       const hit = classify(raw);
       if (!hit) continue;
       if (hit.kind === "product") {
