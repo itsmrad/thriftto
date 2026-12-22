@@ -251,10 +251,7 @@ test("half ranges, glued card text, promos and split amounts give no fare", () =
     ["<div>₹ 77.90</div>", null],
     ["<div><s>₹ 77 - ₹ 90</s></div>", null],
     ["<div>₹ 12/km</div>", null],
-    [
-      "<div>₹ 77 - <span>₹ 90</span></div>",
-      { kind: "range", from: 7700, to: 9000 },
-    ],
+    ["<div>₹ 77 - <span>₹ 90</span></div>", null],
     ["<div><span>₹ 77</span> - ₹ </div>", null],
     ["<div><span>₹ 77</span> - <span>90</span></div>", null],
     ["<div><span>₹ 77</span><span>.90</span></div>", null],
@@ -324,6 +321,60 @@ test("half ranges, glued card text, promos and split amounts give no fare", () =
     ok(rangeEta).vehicles.find((row) => row.name === "Bike Direct")?.etaMin,
     null,
   );
+});
+
+test("insertions at every fare boundary never change the amount", () => {
+  const doc = parse(file("fares"));
+  const price = doc.querySelector(".card-wrap.selected > div:last-child");
+  assert.ok(price);
+  const fare = () =>
+    ok(readRapidoPage(doc)).vehicles.find((row) => row.name === "Bike Direct")
+      ?.fare;
+  const cases: [string, FareQuoteFare][] = [
+    ["₹ 77", { kind: "exact", paise: 7700 }],
+    ["₹ 1,234", { kind: "exact", paise: 123400 }],
+    ["₹ 77 - ₹ 90", { kind: "range", from: 7700, to: 9000 }],
+  ];
+  const inserts = [
+    "<b></b>",
+    "<b>4 mins</b>",
+    "<b>2</b>",
+    "<b>₹</b>",
+    '<b class="eta-indication">4 mins</b>',
+    '<b class="card-header-wrap">2</b>',
+    '<b class="eta-indication">4 mins</b>2',
+    '<b class="card-header-wrap">2</b>2',
+    "<br>",
+    "<b hidden>2</b>",
+    '<b style="display:none">2</b>',
+    "<!--2-->",
+    " ",
+    "\n",
+    "\u200b",
+    "\u00ad",
+  ];
+  for (const [text, expected] of cases) {
+    price.textContent = text;
+    assert.deepEqual(fare(), expected, text);
+    for (let i = text.length; i >= 0; i--) {
+      const left = text.slice(0, i);
+      const right = text.slice(i);
+      for (const insert of inserts) {
+        price.innerHTML = left + insert + right;
+        const actual = fare();
+        if (actual !== null)
+          assert.deepEqual(actual, expected, price.innerHTML);
+      }
+      price.replaceChildren(left, doc.createTextNode("2"), right);
+      assert.equal(fare(), null, `${text} with a separate digit at ${i}`);
+      price.replaceChildren(left, right);
+      assert.deepEqual(
+        fare(),
+        left && right ? null : expected,
+        `${text} at ${i}`,
+      );
+    }
+  }
 });
 
 test("card mutations keep the original fare or give none", () => {

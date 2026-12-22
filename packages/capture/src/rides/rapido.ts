@@ -127,20 +127,20 @@ function fareOf(text: string): FareQuote["fare"] {
 }
 
 function fareFromCard(card: Element): FareQuote["fare"] {
-  if (struck(card)) return null;
-  const copy = card.cloneNode(true) as Element;
-  for (const node of [
-    ...copy.querySelectorAll(".card-header-wrap, .eta-indication"),
-  ])
-    node.remove();
-  for (const node of [...copy.querySelectorAll("*")]) {
+  let text = "";
+  for (const node of [card, ...card.querySelectorAll("*")]) {
+    if (node.closest(".card-header-wrap, .eta-indication")) continue;
     // A class can hide or strike a price through the stylesheet, which we cannot see.
-    if (struck(node) || node.hasAttribute("class")) return null;
-    node.before(" ");
-    node.after(" ");
+    if (struck(node) || (node !== card && node.hasAttribute("class")))
+      return null;
+    // Joining text across markup can turn separate digits into a different fare.
+    for (const child of node.childNodes) {
+      if (child.nodeType !== 3 || !child.textContent?.trim()) continue;
+      if (text) return null;
+      text = child.textContent;
+    }
   }
-  const text = norm(copy.textContent);
-  return text ? fareOf(text) : null;
+  return fareOf(norm(text) ?? "");
 }
 
 function etaFromCard(card: Element): number | null {
