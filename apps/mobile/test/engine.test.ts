@@ -13,7 +13,6 @@ import { pageScripts } from "../capture.bundle.ts";
 import { createLimiter } from "../engine/limiter.ts";
 import { embeddedCounts } from "../engine/page.ts";
 import {
-  ASK_AGAIN_MS,
   COMMAND_MS,
   createEngine,
   OFFLINE_MS,
@@ -114,31 +113,36 @@ async function phone(
     // Android tells every view, one after the other.
     for (const one of dead) engine.crashed(one);
   }
-  function load(key: string, html: string) {
+  function load(key: string, html: string, url?: string) {
     const page = engine.pages().find((one) => one.key === key);
-    const view = views.get(key);
-    if (!page || !view) return;
+    if (!page) return;
     // iOS says "started" while the old page is still there, Android once the new one is.
-    if (!options.android) engine.started(key, page.url);
+    if (!options.android) {
+      engine.allow(key, url ?? page.url, true);
+      engine.started(key, url ?? page.url);
+    }
+    bare(key, html, url ?? page.url);
+  }
+  function bare(key: string, html: string, url: string) {
+    const view = views.get(key);
+    if (!view) return;
     view.doc?.end();
-    const origin = new URL(page.url).origin;
+    const { origin } = new URL(url);
     view.doc = loadDocument(
       `<html><body>${html}</body></html>`,
-      page.url,
+      url,
       "",
       time,
       (data) => {
         messages.push({ key, data });
         // Android gives the origin only, iOS the full address.
-        later(() =>
-          engine.message(key, options.android ? origin : page.url, data),
-        );
+        later(() => engine.message(key, options.android ? origin : url, data));
       },
     );
     view.doc.document
       .querySelector("#book")
       ?.addEventListener("click", () => booked++);
-    if (options.android) later(() => engine.started(key, page.url));
+    if (options.android) later(() => engine.started(key, url));
     finished(key);
   }
   /** The page has loaded, so the script goes in. Android also says this for a jump inside a page. */
@@ -231,6 +235,7 @@ async function phone(
     sites,
     crash,
     load,
+    bare,
     finished,
     viewOf,
     runIn: (key: string) => {
@@ -906,22 +911,87 @@ test("no background read closes the page the user looks at", async () => {
   assert.equal(log[0], "uber ok");
 });
 
-test("iOS: a load that brings no new page doesn't silence the one that is there", async () => {
+/** iOS asks before every load and says "started" at once. The page that is there goes on until the new one comes. */
+function leave(p: Phone, key: string, url: string) {
+  assert.equal(p.engine.allow(key, url, true), true);
+  p.engine.started(key, url);
+}
+const jump = (p: Phone, key: string, url: string) =>
+  p.runIn(key)(
+    `location.href=${JSON.stringify(url)};window.dispatchEvent(new CustomEvent("hashchange"))`,
+  );
+
+test("iOS: a page that is being left gives no price, however slow the next one is", async () => {
+  const NEXT = `${HEADER}<div class="card" data-paise="6000">Milk</div>`;
+  const url = urlOf("blinkit");
+  // 502: its first word is still on its way. 600: it is known. The next page can have the same address.
+  for (const at of [502, 600, 1_600])
+    for (const to of [url, `${url}&page=2`])
+      for (const again of [0, 2_550]) {
+        const label = `${at} ${to} ${again}`;
+        const p = await phone();
+        p.open("blinkit");
+        p.time.advance(at);
+        const key = p.viewOf("blinkit") as string;
+        leave(p, key, to);
+        p.time.advance(again);
+        if (again) leave(p, key, to);
+        p.time.advance(6_000 - again);
+        assert.equal(state(p.reads.blinkit), undefined, label);
+        p.load(key, NEXT, to);
+        p.time.advance(3_000);
+        assert.deepEqual(
+          p.reads.blinkit?.state === "ok" && p.reads.blinkit.data,
+          [6000],
+          label,
+        );
+      }
+
+  // It leaves while it is still loading, so our script starts in it after that.
+  const early = await phone({ sites: { blinkit: "hang" } });
+  early.open("blinkit");
+  early.time.advance(600);
+  const key = early.viewOf("blinkit") as string;
+  leave(early, key, `${url}&page=2`);
+  early.time.advance(10);
+  early.bare(key, OK, url);
+  early.time.advance(5_000);
+  assert.equal(state(early.reads.blinkit), undefined);
+
+  // A jump inside the page, and then it leaves before that jump has reached us.
+  const both = await phone();
+  both.open("blinkit");
+  both.time.advance(600);
+  const view = both.viewOf("blinkit") as string;
+  leave(both, view, `${url}#a`);
+  jump(both, view, `${url}#a`);
+  leave(both, view, `${url}&page=2`);
+  both.time.advance(5_000);
+  assert.equal(state(both.reads.blinkit), undefined);
+});
+
+test("iOS: a jump inside the page keeps its answer and its press", async () => {
+  const url = urlOf("uber");
   const p = await phone();
   const page = p.open("uber", { keep: "held" });
-  p.time.advance(3_000);
+  p.time.advance(600);
   const key = p.viewOf("uber") as string;
-  p.engine.started(key, urlOf("uber"));
+  leave(p, key, `${url}#a`);
+  jump(p, key, `${url}#a`);
+  p.time.advance(3_000);
+  assert.equal(p.reads.uber?.state, "ok");
+  assert.equal(p.at.uber, 1_705);
+  // Back again, after its answer.
+  leave(p, key, url);
   assert.equal(await p.press(page, "early"), "refused");
-  // A jump inside the page.
-  p.runIn(key)('window.dispatchEvent(new CustomEvent("hashchange"))');
+  jump(p, key, url);
   p.time.advance(50);
   assert.equal(await p.press(page, "a"), "accepted");
-  // A download, or an empty reply.
-  p.engine.started(key, urlOf("uber"));
-  p.time.advance(ASK_AGAIN_MS + 50);
-  assert.equal(await p.press(page, "b"), "accepted");
-  assert.equal(p.booked(), 2);
+  // A download, or a slow load: nobody can tell, so nothing is pressed.
+  leave(p, key, `${url}&file=1`);
+  p.time.advance(60_000);
+  assert.equal(await p.press(page, "b"), "refused");
+  assert.equal(p.booked(), 1);
 });
 
 test("a caller hears its result before the end, and nothing after it closed the page", async () => {
@@ -995,11 +1065,16 @@ test("messages count only from this page, this document and its own hosts", asyn
         from,
         JSON.stringify({ type: "thriftto-page", token, doc, ...extra }),
       );
+    const hello = () => ({
+      hello: true,
+      born: p.time.now(),
+      at: urlOf("blinkit"),
+    });
     const price = (paise: number) => ({
       answer: { state: "ok", data: [paise] },
     });
     say(sender, price(1));
-    say(sender, { hello: true });
+    say(sender, hello());
     say(sender, price(1));
     const first = asked;
     say(sender, { hello: first });
@@ -1020,10 +1095,10 @@ test("messages count only from this page, this document and its own hosts", asyn
     // A new document of the same origin: whatever the old one still says is refused.
     p.engine.started(key, urlOf("blinkit"));
     say(sender, price(7));
-    say(sender, { hello: true });
+    say(sender, hello());
     say(sender, { hello: first });
     say(sender, price(7));
-    say(sender, { hello: true }, "two");
+    say(sender, hello(), "two");
     say(sender, price(8));
     say(sender, { hello: asked }, "two");
     say(sender, price(8));

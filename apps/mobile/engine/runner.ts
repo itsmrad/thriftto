@@ -13,8 +13,6 @@ const MAX_MESSAGE = 2_000_000;
 export const COMMAND_MS = 10_000;
 /** After a load failed without a network, the next one waits this long. */
 export const OFFLINE_MS = 5_000;
-/** iOS says a load started before there is a new document. If none has spoken by then, the old one is asked. */
-export const ASK_AGAIN_MS = 2_000;
 /** iOS "not connected". */
 const NOT_CONNECTED = -1009;
 /** Android "host not found": no network, or only this address is dead or blocked. */
@@ -95,8 +93,11 @@ type Run = {
   closed: boolean;
   shown: boolean;
   paying: boolean;
-  /** The address of the last load. */
+  /** The address of the last load, and the one before it in this view. */
   at: string;
+  from?: string | undefined;
+  /** When we last let a load go ahead. */
+  allowedAt: number;
   locked: boolean;
   pressed: boolean;
   reloaded: boolean;
@@ -123,6 +124,18 @@ function onHost(url: string, hosts: readonly string[]) {
 /** Hosts this page itself may show now. */
 const ownHosts = ({ adapter, shown, paying }: Run) =>
   shown && paying ? [...adapter.hosts, ...(adapter.pay ?? [])] : adapter.hosts;
+
+const hrefOf = (url: string) => URL.parse(url)?.href ?? url;
+
+/**
+ * iOS says "started" while the page that is being left can still speak, for as long as the new one loads.
+ * That page counts again only if it moved by itself to the address we were told. A download or an empty
+ * reply looks the same as a slow load, so nobody counts then.
+ */
+const isLeaving = (run: Run, hello: Record<string, unknown>) =>
+  hello.moved
+    ? hello.at !== run.at
+    : Number(hello.born) < run.allowedAt || hello.at === run.from;
 
 const isBlank = (url: string) =>
   url === "about:blank" || url === "about:srcdoc";
@@ -269,7 +282,9 @@ export function createEngine(options: {
     queued.delete(run);
     run.key = options.id();
     run.token = options.id();
-    run.at = run.job.url;
+    run.at = hrefOf(run.job.url);
+    run.from = undefined;
+    run.allowedAt = 0;
     run.mountedAt = now();
     mounted.push(run);
     deadline(run);
@@ -474,6 +489,7 @@ export function createEngine(options: {
         shown: false,
         paying: false,
         at: job.url,
+        allowedAt: 0,
         locked: false,
         pressed: false,
         reloaded: false,
@@ -590,7 +606,10 @@ export function createEngine(options: {
       if (isBlank(url)) return true;
       if (topFrame === false)
         return onHost(url, [...run.adapter.hosts, ...run.adapter.frames]);
-      if (onHost(url, ownHosts(run))) return true;
+      if (onHost(url, ownHosts(run))) {
+        run.allowedAt = now();
+        return true;
+      }
       // An app link is only refused. Leaving for another site ends a read.
       if (/^https?:/i.test(url) && !run.shown)
         finish(run, { state: "changed", code: "other-site" });
@@ -604,8 +623,9 @@ export function createEngine(options: {
       const run = byKey(key);
       if (!run) return;
       // A blank page can be written by the one before it, so it changes nothing about where we are.
-      if (!isBlank(url) && url !== run.at) {
-        run.at = url;
+      if (!isBlank(url) && hrefOf(url) !== run.at) {
+        run.from = run.at;
+        run.at = hrefOf(url);
         changed();
       }
       if (!onHost(run.at, run.adapter.hosts)) {
@@ -621,12 +641,9 @@ export function createEngine(options: {
         changed();
       }
       if (options.android) return identify(run);
-      // iOS says it while the old document still runs, so that one isn't asked yet.
+      // iOS says it while the old document still runs. Whoever is there next says hello.
       run.doc = undefined;
       run.ask = undefined;
-      timers.set(() => {
-        if (run.key === key && !run.doc) identify(run);
-      }, ASK_AGAIN_MS);
     },
     message(key: string, sender: string, data: string) {
       const run = byKey(key);
@@ -645,7 +662,11 @@ export function createEngine(options: {
           run.ask = undefined;
           // A page that speaks came over the network.
           if (offline !== undefined) setOnline(true);
-        } else if (message.hello === true && message.doc !== run.doc)
+        } else if (
+          message.hello === true &&
+          message.doc !== run.doc &&
+          (options.android || !isLeaving(run, message))
+        )
           // Only a real hello. Asking again for a late answer would go round for ever.
           identify(run);
         return;
