@@ -51,6 +51,7 @@ import {
   type RecheckJob,
   recheckQueue,
   refreshPrices,
+  totalNote,
 } from "./shopping";
 import { numerals, radius, space, type } from "./tokens";
 import {
@@ -188,6 +189,7 @@ export function CartSheet({
   answered,
   update,
   connected,
+  unconfirmed,
   open,
   close,
   reduced,
@@ -206,6 +208,7 @@ export function CartSheet({
   answered?: (provider: Provider, outcome: StoreResult) => void;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
+  unconfirmed: readonly Provider[];
   open: (page: Visible) => void;
   close: () => void;
   reduced: boolean;
@@ -244,10 +247,11 @@ export function CartSheet({
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
   const { stores, items: itemsTotal, fees, from } = cartSummary(cart);
+  const note = totalNote(cart, unconfirmed);
   const { suggestion, stale, plan } =
     busy || orders || review || expired
       ? { suggestion: undefined, stale: [] as string[], plan: undefined }
-      : basketAdvice(cart, offers, connected, now);
+      : basketAdvice(cart, offers, connected, unconfirmed, now);
   const explanation = useExplanation(ask, plan);
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
@@ -720,6 +724,7 @@ export function CartSheet({
               {fees === null ? "Fees —" : `${price(fees)} delivery & fees`}
             </Text>
           )}
+          {!expired && note && <Text style={s.note}>{note}</Text>}
           <Text style={s.fine}>
             Nov 2026 fee estimates; other fees unknown. {FEE_NOTICE}
           </Text>
@@ -825,6 +830,7 @@ export function CartSheet({
                     cart,
                     offers,
                     connected,
+                    unconfirmed,
                     new Date(),
                   );
                   if (!fresh || fresh.description !== suggestion.description) {
@@ -1049,6 +1055,9 @@ export function CartSheet({
               </View>
               {!outdated && (
                 <>
+                  {unconfirmed.includes(provider) && (
+                    <Text style={s.note}>{totalNote(items, unconfirmed)}</Text>
+                  )}
                   {Object.entries({
                     Delivery: lines.delivery,
                     Handling: lines.handling,

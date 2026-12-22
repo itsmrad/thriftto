@@ -195,7 +195,7 @@ function renderScreen(
       useProducts: (items: ReviewItem[]) => ({
         products: items.map((item) => ({
           key: item.id,
-          packs: require("../search.ts").groupByPack([item]),
+          packs: require("../search.ts").groupByPack([item], []),
         })),
       }),
     },
@@ -252,6 +252,7 @@ function renderScreen(
                 : "CartSheet")
         ];
   assert.ok(Component);
+  props = { unconfirmed: [], ...props };
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(createElement(Component, props), {
@@ -653,7 +654,7 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
     }),
   );
   const zepto = chooser.renderer.root.findByProps({
-    accessibilityLabel: "Zepto, Connected. Location unconfirmed",
+    accessibilityLabel: "Zepto, Connected. Location not confirmed",
   });
   assert.equal(zepto.props.accessibilityValue.text, "Sign-in status unknown");
   act(() => chooser.renderer.unmount());
@@ -665,7 +666,8 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
   );
   assert.ok(
     results.renderer.root.findByProps({
-      accessibilityLabel: "Zepto: 1 found. Location unconfirmed",
+      accessibilityLabel:
+        "Zepto: 1 found. Location not confirmed. Check in Zepto",
     }),
   );
   act(() => results.renderer.unmount());
@@ -3053,5 +3055,104 @@ test("an Instamart refusal is named on the attention line while prices show", ()
     /Instamart is busy. Retry in a minute/,
   );
   press("Instamart needs attention");
+  act(() => renderer.unmount());
+});
+
+test("a cart total says when it includes a price from an unconfirmed store", () => {
+  const notes = (unconfirmed: string[]) => {
+    const { renderer } = renderScreen("Cart", {
+      cart: lines,
+      offers: [],
+      connected: stores,
+      unconfirmed,
+    });
+    const found = renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => [node.props.children].flat().join(""))
+      .filter((text) => text.includes("Location not confirmed"));
+    act(() => renderer.unmount());
+    return new Set(found);
+  };
+  assert.deepEqual(
+    notes(["blinkit"]),
+    new Set(["Location not confirmed on Blinkit. This total may change."]),
+  );
+  assert.equal(notes(["zepto"]).size, 0);
+  assert.equal(notes([]).size, 0);
+});
+
+test("with no confirmed store the results say so once, and each store offers a check", () => {
+  const fix = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      states: {},
+      results: {},
+      connected: ["blinkit", "zepto"],
+      unshown: ["blinkit", "zepto"],
+      reduced: true,
+      hasProducts: true,
+      fix,
+    },
+    {},
+    "Results",
+  );
+  assert.equal(
+    renderer.root.findAll(
+      (node) =>
+        String(node.type) === "Text" &&
+        /^Location not confirmed/.test(String(node.props.children)),
+    ).length,
+    1,
+  );
+  press("Blinkit: Connected. Location not confirmed. Check in Blinkit");
+  assert.deepEqual(
+    [...(fix.mock.calls[0]?.arguments ?? [])],
+    ["blinkit", "https://blinkit.com/", "address"],
+  );
+  act(() => renderer.unmount());
+});
+
+test("prices read before a store's area was confirmed are dropped once it is checked", () => {
+  let search!: Parameters<typeof startSearch>[0];
+  const connect = test.mock.fn();
+  const { renderer, find, press } = renderScreen(
+    "App",
+    {},
+    {
+      "./Stores": {
+        useConnected: () => ({
+          connected: stores,
+          states: {},
+          record() {},
+          unshown: ["blinkit"],
+          connect,
+        }),
+        HiddenPages: "jobs",
+        Results: "results",
+        StorePage: "page",
+      },
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: typeof search) => {
+          search = options;
+          return { cancel() {} };
+        },
+      },
+    },
+  );
+  act(() => find("TextInput").props.onChangeText("milk"));
+  press("Compare prices");
+  act(() => search.update("blinkit", { status: "found", items: [offer] }));
+  assert.equal(find("list").props.count, 1);
+  act(() =>
+    find("results").props.fix("blinkit", "https://blinkit.com/", "address"),
+  );
+  act(() => find("page").props.done());
+  assert.deepEqual(
+    [...(connect.mock.calls[0]?.arguments ?? [])],
+    ["blinkit", false],
+  );
+  assert.equal(find("list").props.count, 0);
   act(() => renderer.unmount());
 });

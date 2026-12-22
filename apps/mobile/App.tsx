@@ -482,7 +482,7 @@ function Compare() {
     disconnect,
     firstRun,
     reset,
-    unshown,
+    unshown = [],
   } = useConnected(ready, savedArea);
   const minutes = states["flipkart-minutes"];
   useEffect(() => {
@@ -569,6 +569,7 @@ function Compare() {
   const matches = useProducts(
     found,
     connected,
+    unshown,
     jobs.length ? undefined : ask,
     query,
   );
@@ -581,6 +582,7 @@ function Compare() {
     ),
     sort,
     now,
+    unshown,
   );
   const hints = browsing
     ? suggest(draft, recent, groceries, [
@@ -965,6 +967,16 @@ function Compare() {
     };
   }, [ready]);
 
+  /** Prices read before the area was confirmed may be for another area, so they go. */
+  function connectStore(provider: Provider, pinNotShown?: boolean) {
+    if (unshown.includes(provider)) {
+      const others = (item: ReviewItem) => item.provider !== provider;
+      setFound((items) => items.filter(others));
+      setBasketOffers((items) => items.filter(others));
+    }
+    connect(provider, pinNotShown);
+  }
+
   function finishPage(pinNotShown = false) {
     if (page?.mode === "connect" || page?.mode === "fix") {
       const uri =
@@ -977,7 +989,7 @@ function Compare() {
     }
     if (page && page.mode !== "buy") {
       if (page.provider === "instamart") setRefusal(undefined);
-      connect(page.provider, pinNotShown);
+      connectStore(page.provider, pinNotShown);
       setStoreResults((all) => {
         const { [page.provider]: _, ...rest } = all;
         return rest;
@@ -1056,6 +1068,8 @@ function Compare() {
           <ProductTile
             product={product}
             cart={cart}
+            connected={connected}
+            unconfirmed={unshown}
             now={now}
             width={tileWidth}
             open={() => {
@@ -1203,6 +1217,7 @@ function Compare() {
               ask={ask}
               cart={cart}
               connected={connected}
+              unconfirmed={unshown}
               reduced={reduced}
               searching={jobs.length > 0}
               answered={answered}
@@ -1288,6 +1303,7 @@ function Compare() {
           product={addFor}
           cart={cart}
           connected={connected}
+          unconfirmed={unshown}
           now={now}
           reduced={reduced}
           close={() => setAddFor(undefined)}
@@ -1313,6 +1329,7 @@ function Compare() {
           initial={0}
           now={now}
           cart={cart}
+          unconfirmed={unshown}
           reduced={reduced}
           refresh={() => submit(query)}
           close={() => setDetails(undefined)}
@@ -1359,7 +1376,7 @@ function Compare() {
               close={() => complete()}
               done={(missing) => {
                 if (syncRun.current !== runId) return;
-                connect(provider, missing);
+                connectStore(provider, missing);
                 complete();
               }}
               unverified={(state, outcome) => {
@@ -1437,6 +1454,7 @@ function Compare() {
           update={updateCart}
           answered={answered}
           connected={connected}
+          unconfirmed={unshown}
           open={(next) => {
             setCartOpen(false);
             setPage(next);

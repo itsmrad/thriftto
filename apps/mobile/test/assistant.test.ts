@@ -109,6 +109,7 @@ function preview(t: TestContext) {
           ask: undefined,
           cart: [],
           connected,
+          unconfirmed: [],
           pin,
           reduced: true,
           searching: false,

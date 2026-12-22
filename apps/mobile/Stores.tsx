@@ -73,6 +73,7 @@ import {
 } from "./search";
 import { accountPages, type Session } from "./session";
 import { logSessionTrace } from "./session-trace";
+import { NONE_CONFIRMED, noneConfirmed, UNCONFIRMED } from "./shopping";
 import {
   minutesAddressMap,
   storePoint,
@@ -1550,7 +1551,7 @@ export function ConnectStores({
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? ". Location unconfirmed" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
               accessibilityValue={session ? undefined : { text: account }}
               onPress={() => setup(provider)}
               style={s.rowMain}
@@ -1579,14 +1580,14 @@ export function ConnectStores({
                             ? STATUS_TEXT.timed_out
                             : ATTENTION_TEXT[attention.reason]
                           : on && unshown.includes(provider)
-                            ? "Location unconfirmed"
+                            ? `${UNCONFIRMED} · Check in ${name}`
                             : on ||
                                 (synced.includes(provider) &&
                                   (access === "retry" ||
                                     session === "price-gate"))
                               ? `Location synced · ${area.locality}`
                               : session === "price-gate"
-                                ? "Location unconfirmed"
+                                ? UNCONFIRMED
                                 : access === "login"
                                   ? "Sign in to set location"
                                   : `Finish location on ${name}`}
@@ -1667,6 +1668,7 @@ export function Results({
     ...connected,
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
   ];
+  const none = noneConfirmed(connected, unshown);
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
@@ -1775,6 +1777,7 @@ export function Results({
           {attention ?? "Your stores"}
         </Text>
       )}
+      {none && <Text style={s.note}>{NONE_CONFIRMED}</Text>}
       {!hasProducts && skipped > 0 && (
         <Text style={s.note}>
           {skipped} {skipped === 1 ? "store needs" : "stores need"} setup. Tap a
@@ -1833,7 +1836,10 @@ export function Results({
                     ? `${name} · Set location`
                     : state}
               </Text>
-              {uncertain && <Text style={s.note}>Location unconfirmed</Text>}
+              {uncertain && !none && <Text style={s.note}>{UNCONFIRMED}</Text>}
+              {uncertain && !issue && (
+                <Text style={s.action}>Check in {name}</Text>
+              )}
               {(issue || !on) && (
                 <Icon name="arrow" size={16} color={c.warning} />
               )}
@@ -1851,11 +1857,26 @@ export function Results({
             >
               {content}
             </Button>
+          ) : uncertain ? (
+            <Button
+              key={provider}
+              accessibilityLabel={`${name}: ${state}. ${UNCONFIRMED}. Check in ${name}`}
+              style={s.chip}
+              onPress={() =>
+                fix(
+                  provider,
+                  ADDRESS_PAGES[provider] ?? STORES[provider].start,
+                  "address",
+                )
+              }
+            >
+              {content}
+            </Button>
           ) : (
             <View
               key={provider}
               accessible
-              accessibilityLabel={`${name}: ${state}${uncertain ? ". Location unconfirmed" : ""}`}
+              accessibilityLabel={`${name}: ${state}`}
               style={s.chip}
             >
               {content}

@@ -50,6 +50,7 @@ test("search prioritizes matching packs over cheaper sizes and excludes unrelate
       { ...toned, pack: "0.5 l" },
     ],
     ["blinkit"],
+    [],
     "AMUL milk 500ml",
   );
   assert.equal(products.length, 2);
@@ -58,7 +59,10 @@ test("search prioritizes matching packs over cheaper sizes and excludes unrelate
     ["0.5 l", "200 ml"],
   );
   assert.equal(products[0]?.packs[0]?.items[0]?.label, toned.label);
-  assert.deepEqual(productsByName([milk], ["blinkit"], "milkshake 500 ml"), []);
+  assert.deepEqual(
+    productsByName([milk], ["blinkit"], [], "milkshake 500 ml"),
+    [],
+  );
 });
 
 test("milk searches keep named variants with separate packs and optional descriptors", () => {
@@ -75,14 +79,15 @@ test("milk searches keep named variants with separate packs and optional descrip
     id: String(index),
     priceInr: "38",
   }));
-  const results = productsByName(items, ["blinkit"], "amul milk 500 ml");
+  const results = productsByName(items, ["blinkit"], [], "amul milk 500 ml");
   assert.deepEqual(results.map((row) => row.packs[0]?.items[0]?.label).sort(), [
     "Amul Fresh Milk Pouch",
     "Amul Gold",
     "Amul Taaza Fresh Pouch",
   ]);
   assert.equal(
-    productsByName(items, ["blinkit"], "Amul fresh milk pouch 500 ml").length,
+    productsByName(items, ["blinkit"], [], "Amul fresh milk pouch 500 ml")
+      .length,
     3,
   );
 });
@@ -116,6 +121,7 @@ test("picker compares matching variants and packs, keeps ties and excludes disco
       { ...milk, id: "different", variant: "Skimmed" },
     ],
     ["blinkit", "zepto"],
+    [],
   );
   assert.equal(products.length, 2);
   assert.deepEqual(
@@ -126,7 +132,6 @@ test("picker compares matching variants and packs, keeps ties and excludes disco
     products[0]?.packs[0]?.items.map((item) => item.id),
     ["milk", "other", "unavailable"],
   );
-  assert.deepEqual(products[0]?.packs[0]?.best, new Set(["milk", "other"]));
 });
 
 test("saved carts keep one PIN and refuse cross-location and expired offers", () => {
@@ -159,13 +164,19 @@ test("saved carts keep one PIN and refuse cross-location and expired offers", ()
     cart,
     offers: [here, away, { ...away, provider: "zepto" }],
     connected: ["blinkit", "zepto"],
+    unconfirmed: [],
     now,
   });
   assert.equal(plans.current?.assignments[0]?.offer.priceInr, here.priceInr);
   assert.equal(plans.savingsPaise, 0);
   assert.equal(
-    optimizeBasket({ cart, offers: [away], connected: ["blinkit"], now })
-      .current,
+    optimizeBasket({
+      cart,
+      offers: [away],
+      connected: ["blinkit"],
+      unconfirmed: [],
+      now,
+    }).current,
     null,
   );
 });
@@ -240,6 +251,7 @@ test("a swap moves the entire quantity or leaves every line intact", () => {
     cart,
     [milk, offer],
     ["blinkit", "zepto"],
+    [],
     now,
   );
   assert.ok(suggestion);
@@ -249,7 +261,7 @@ test("a swap moves the entire quantity or leaves every line intact", () => {
   assert.equal(before.total - after.total, suggestion.savingsPaise);
   assert.equal(after.items, before.items);
   assert.equal(
-    basketAdvice(cart, [milk, offer], ["blinkit"], now).suggestion,
+    basketAdvice(cart, [milk, offer], ["blinkit"], [], now).suggestion,
     undefined,
   );
   assert.equal(
@@ -257,6 +269,7 @@ test("a swap moves the entire quantity or leaves every line intact", () => {
       cart,
       [milk, offer],
       ["blinkit", "zepto"],
+      [],
       new Date(now.getTime() + 31 * 60_000),
     ).suggestion,
     undefined,
@@ -266,6 +279,7 @@ test("a swap moves the entire quantity or leaves every line intact", () => {
       cart,
       [{ ...milk, priceInr: "32" }, offer],
       ["blinkit", "zepto"],
+      [],
       now,
     ).suggestion,
     undefined,

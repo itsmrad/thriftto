@@ -14,7 +14,12 @@ import {
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
 import { type Job, PRODUCTION_PARALLEL, startSearch } from "./search";
-import { relevance } from "./shopping";
+import {
+  NONE_CONFIRMED,
+  noneConfirmed,
+  relevance,
+  UNCONFIRMED,
+} from "./shopping";
 import { radius, space, type } from "./tokens";
 import {
   Button,
@@ -31,6 +36,7 @@ type Props = {
   ask: Ask | undefined;
   cart: CartItem[];
   connected: readonly Provider[];
+  unconfirmed: readonly Provider[];
 };
 
 const examples = [
@@ -43,6 +49,7 @@ export function Assistant({
   ask,
   cart,
   connected,
+  unconfirmed,
   add,
   answered,
   reduced,
@@ -86,7 +93,10 @@ export function Assistant({
     [],
   );
   const now = useQuoteTime();
-  const { stores, plan } = compareList(lines, connected, now, pin);
+  const { stores, plan } = compareList(lines, connected, unconfirmed, now, pin);
+  const none = noneConfirmed(connected, unconfirmed);
+  const unsure = (provider: Provider) =>
+    !none && unconfirmed.includes(provider);
   const current = latestLines(lines);
   const matched = current.filter((line) => line.chosen);
   const valid = selection(matched, cart, pin, now);
@@ -320,7 +330,7 @@ export function Assistant({
                     (i) => i.available && (!store || i.provider === store),
                   )
                   .map((item) => {
-                    const label = `${item.label}${item.variant && item.variant !== item.label ? ` · ${item.variant}` : ""} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each`;
+                    const label = `${item.label}${item.variant && item.variant !== item.label ? ` · ${item.variant}` : ""} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each${unsure(item.provider) ? ` · ${UNCONFIRMED}` : ""}`;
                     return (
                       <Button
                         key={`${item.provider}:${item.id}`}
@@ -350,6 +360,7 @@ export function Assistant({
                 use the packs you choose and include estimated fees, before
                 unknown charges. The store confirms the final price.
               </Text>
+              {none && <Text style={s.note}>{NONE_CONFIRMED}</Text>}
               {stores.map(({ provider, missing, total }) => (
                 <View key={provider} style={s.card}>
                   <Text style={s.body}>
@@ -357,6 +368,9 @@ export function Assistant({
                     {lines.length} available
                     {total !== null ? ` · ${price(total)}` : ""}
                   </Text>
+                  {unsure(provider) && (
+                    <Text style={s.note}>{UNCONFIRMED}</Text>
+                  )}
                   {!!missing.length && (
                     <Text style={s.note}>
                       Missing or not checked at the same branch:{" "}

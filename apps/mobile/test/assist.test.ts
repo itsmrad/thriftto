@@ -140,7 +140,8 @@ test("AI cannot override hard conflicts in brand, variant, size or multipack", a
     };
     let calls = 0;
     const groups = await matchProducts(
-      productsByName([milk, candidate], connected),
+      productsByName([milk, candidate], connected, []),
+      [],
       async () => {
         calls++;
         return { same: true };
@@ -164,7 +165,7 @@ test("branch and variant conflicts never produce a complete basket or merge into
     const chosen = i ? bread : milk;
     return { ...line, chosen, items: [chosen] };
   });
-  const result = compareList(lines, connected, now, milk.pin);
+  const result = compareList(lines, connected, [], now, milk.pin);
   assert.equal(result.stores[0]?.total, null);
   assert.equal(result.stores[0]?.missing.length, 1);
   assert.equal(result.plan, undefined);
@@ -174,7 +175,7 @@ test("branch and variant conflicts never produce a complete basket or merge into
     return { ...line, chosen, items: [chosen] };
   });
   assert.equal(
-    compareList(variants, connected, now, milk.pin).stores[0]?.total,
+    compareList(variants, connected, [], now, milk.pin).stores[0]?.total,
     null,
   );
   assert.equal(selection(variants, [], milk.pin, now), undefined);
@@ -194,7 +195,7 @@ test("newest quote wins regardless of list order, including later stock-outs", (
       const chosen = quotes[index] ?? milk;
       return { ...line, chosen, items: [chosen] };
     });
-    const { stores, plan } = compareList(lines, connected, now, milk.pin);
+    const { stores, plan } = compareList(lines, connected, [], now, milk.pin);
     assert.equal(stores[0]?.total, 14900);
     assert.equal(plan?.best?.totalPaise, 14900);
     const cart = selection(lines, [], milk.pin, now);
@@ -206,7 +207,7 @@ test("newest quote wins regardless of list order, including later stock-outs", (
       items: [...line.items, { ...fresh, available: false }],
     }));
     assert.equal(
-      compareList(unavailable, connected, now, milk.pin).stores[0]?.total,
+      compareList(unavailable, connected, [], now, milk.pin).stores[0]?.total,
       null,
     );
     assert.equal(selection(unavailable, [], milk.pin, now), undefined);
@@ -294,7 +295,7 @@ test("no incomplete totals or splits; full baskets count quantities, fees and ex
     productUrl: "https://blinkit.com/prn/bread/prid/102",
   };
   const lines = parseList("2 milk,bread");
-  const missing = compareList(lines, connected, now, milk.pin);
+  const missing = compareList(lines, connected, [], now, milk.pin);
   assert.equal(missing.plan, undefined);
   assert.deepEqual(missing.stores[0]?.missing, ["2 milk", "bread"]);
   const complete = lines.map((line) =>
@@ -309,7 +310,7 @@ test("no incomplete totals or splits; full baskets count quantities, fees and ex
         }
       : { ...line, chosen: milk, items: [milk, other] },
   );
-  const { stores, plan } = compareList(complete, connected, now, milk.pin);
+  const { stores, plan } = compareList(complete, connected, [], now, milk.pin);
   assert.equal(stores[0]?.total, 21900);
   assert.deepEqual(stores[1], {
     provider: "zepto",
@@ -323,6 +324,7 @@ test("no incomplete totals or splits; full baskets count quantities, fees and ex
     compareList(
       complete,
       connected,
+      [],
       new Date(now.getTime() + 31 * 60000),
       milk.pin,
     ).stores[0]?.total,
@@ -332,8 +334,8 @@ test("no incomplete totals or splits; full baskets count quantities, fees and ex
 
 test("fallback compares only ambiguous same-size offers and sends only product descriptions", async () => {
   const candidate = { ...other, label: "Amul Taaza Homogenised Milk" };
-  const groups = productsByName([milk, candidate], connected);
-  const result = await matchProducts(groups, async (input) => {
+  const groups = productsByName([milk, candidate], connected, []);
+  const result = await matchProducts(groups, [], async (input) => {
     assert.deepEqual(input, {
       task: "match",
       offers: [
@@ -345,9 +347,13 @@ test("fallback compares only ambiguous same-size offers and sends only product d
   });
   assert.equal(result.length, 1);
   assert.equal(result[0]?.packs[0]?.items[0], candidate);
-  assert.equal((await matchProducts(groups, async () => undefined)).length, 2);
+  assert.equal(
+    (await matchProducts(groups, [], async () => undefined)).length,
+    2,
+  );
   await matchProducts(
-    productsByName([milk, { ...candidate, pack: "1 l" }], connected),
+    productsByName([milk, { ...candidate, pack: "1 l" }], connected, []),
+    [],
     async () => assert.fail("different pack"),
   );
   assert.equal(
@@ -355,4 +361,39 @@ test("fallback compares only ambiguous same-size offers and sends only product d
     "https://example.org/v2/assist",
   );
   assert.equal(assistantEndpoint("http://example.org/v2/prices"), undefined);
+});
+
+test("the assistant shows an unconfirmed store's basket but never suggests it", async () => {
+  const dear: ReviewItem = {
+    ...milk,
+    id: "z",
+    provider: "zepto",
+    productId: "0a1b2c3d-1111-2222-3333-000000000009",
+    productUrl:
+      "https://www.zepto.com/pn/milk/pvid/0a1b2c3d-1111-2222-3333-000000000009",
+    priceInr: "95",
+  };
+  const lines = parseList("milk").map((line) => ({
+    ...line,
+    chosen: dear,
+    items: [milk, dear],
+  }));
+  const compare = (unconfirmed: ReviewItem["provider"][]) =>
+    compareList(lines, connected, unconfirmed, now, milk.pin);
+  const { stores, plan } = compare(["blinkit"]);
+  assert.ok(stores.every((store) => store.total !== null));
+  assert.equal(plan?.best?.orders[0]?.provider, "zepto");
+  assert.equal(compare([]).plan?.best?.orders[0]?.provider, "blinkit");
+  assert.equal(compare([...connected]).plan?.best, null);
+  const candidate = { ...dear, label: "Amul Taaza Homogenised Milk" };
+  const matched = async (unconfirmed: ReviewItem["provider"][]) =>
+    (
+      await matchProducts(
+        productsByName([milk, candidate], connected, unconfirmed),
+        unconfirmed,
+        async () => ({ same: true }),
+      )
+    )[0]?.packs[0]?.items.map((item) => item.provider);
+  assert.deepEqual(await matched(["blinkit"]), ["zepto", "blinkit"]);
+  assert.deepEqual(await matched([]), ["blinkit", "zepto"]);
 });

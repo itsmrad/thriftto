@@ -13,7 +13,12 @@ export {
   recheckQueue,
 } from "./basket/recheck.ts";
 
-import { confirmPin, type Provider, type ReviewItem } from "./capture.ts";
+import {
+  confirmPin,
+  type Provider,
+  type ReviewItem,
+  STORES,
+} from "./capture.ts";
 import {
   addToCart,
   type CartItem,
@@ -78,6 +83,7 @@ export function relevance(query: string) {
 export function productsByName(
   items: readonly ReviewItem[],
   connected: readonly Provider[],
+  unconfirmed: readonly Provider[],
   query = "",
 ) {
   const score = relevance(query);
@@ -98,7 +104,7 @@ export function productsByName(
   return [...byName]
     .map(([key, items]) => ({
       key,
-      packs: groupByPack(items).sort((a, b) => rank(b) - rank(a)),
+      packs: groupByPack(items, unconfirmed).sort((a, b) => rank(b) - rank(a)),
     }))
     .sort((a, b) => rank(b.packs[0]) - rank(a.packs[0]));
 }
@@ -268,6 +274,30 @@ export function nextOrder(session: OrderSession, cart: readonly CartItem[]) {
   return index < 0 ? undefined : { ...session, index };
 }
 
+export const UNCONFIRMED = "Location not confirmed";
+export const NONE_CONFIRMED = `${UNCONFIRMED} on any store. Prices may be for another area.`;
+
+/** No connected store has a confirmed area, so say it once instead of on every price. */
+export function noneConfirmed(
+  connected: readonly Provider[],
+  unconfirmed: readonly Provider[],
+) {
+  return !!connected.length && connected.every((p) => unconfirmed.includes(p));
+}
+
+/** Shown beside a cart total that includes prices which may be for another area. */
+export function totalNote(
+  cart: readonly Pick<CartItem, "provider">[],
+  unconfirmed: readonly Provider[],
+) {
+  const names = unconfirmed
+    .filter((p) => cart.some((item) => item.provider === p))
+    .map((p) => STORES[p].name);
+  return names.length
+    ? `${UNCONFIRMED} on ${names.join(", ")}. This total may change.`
+    : undefined;
+}
+
 export function cartSummary(cart: readonly CartItem[]) {
   const stores = sections(cart).map((store) => {
     const rule = FEE_CONFIG.stores[store.provider];
@@ -303,6 +333,7 @@ export function basketAdvice(
   cart: readonly CartItem[],
   offers: readonly ReviewItem[],
   connected: readonly Provider[],
+  unconfirmed: readonly Provider[],
   now: Date,
 ) {
   const expired = cart.filter(
@@ -318,6 +349,7 @@ export function basketAdvice(
     cart,
     offers,
     connected,
+    unconfirmed,
     now,
   });
   const { best, current, savingsPaise, actions, stale, nudges, exact } = result;
@@ -337,7 +369,7 @@ export function basketAdvice(
     return {
       stale,
       suggestion: undefined,
-      plan: autoAdjust(cart, offers, connected, now, result),
+      plan: autoAdjust(cart, offers, connected, unconfirmed, now, result),
     };
   const next = moveOffers(cart, best.assignments);
   const suggestion =
@@ -362,7 +394,7 @@ export function basketAdvice(
     stale,
     suggestion,
     plan: suggestion
-      ? autoAdjust(cart, offers, connected, now, result)
+      ? autoAdjust(cart, offers, connected, unconfirmed, now, result)
       : undefined,
   };
 }
@@ -372,14 +404,16 @@ export function autoAdjust(
   cart: readonly CartItem[],
   offers: readonly ReviewItem[],
   connected: readonly Provider[],
+  unconfirmed: readonly Provider[],
   now: Date,
-  result = optimizeBasket({ cart, offers, connected, now }),
+  result = optimizeBasket({ cart, offers, connected, unconfirmed, now }),
 ) {
   const unpinned = cart.map(({ pinned: _, ...item }) => item);
   const single = optimizeBasket({
     cart: unpinned,
     offers,
     connected,
+    unconfirmed,
     now,
     maxOrders: 1,
   }).best;

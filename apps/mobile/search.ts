@@ -627,11 +627,11 @@ export type PackGroup = {
   imageProvider?: Provider;
   pack: string;
   items: ReviewItem[];
-  best: ReadonlySet<string>;
 };
 
 export function groupByPack(
   items: readonly ReviewItem[],
+  unconfirmed: readonly Provider[],
   normalize = (pack: string) => pack.toLowerCase().replace(/\s+/g, " ").trim(),
 ): PackGroup[] {
   const groups = new Map<string, ReviewItem[]>();
@@ -640,23 +640,14 @@ export function groupByPack(
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   const paise = (item: ReviewItem) => Math.round(Number(item.priceInr) * 100);
+  const rank = (item?: ReviewItem) =>
+    !item?.available ? 2 : Number(unconfirmed.includes(item.provider));
   return [...groups.entries()]
     .map(([pack, group]) => {
       const sorted = [...group].sort(
-        (a, b) =>
-          Number(b.available) - Number(a.available) || paise(a) - paise(b),
+        (a, b) => rank(a) - rank(b) || paise(a) - paise(b),
       );
-      const cheapest = sorted.find((item) => item.available);
-      const best = new Set(
-        cheapest
-          ? sorted
-              .filter(
-                (item) => item.available && paise(item) === paise(cheapest),
-              )
-              .map((item) => item.id)
-          : [],
-      );
-      const result: PackGroup = { pack, items: sorted, best };
+      const result: PackGroup = { pack, items: sorted };
       for (const item of sorted) {
         const image = mediaUrl(item.provider, item.imageUrl);
         if (image) {
@@ -669,8 +660,12 @@ export function groupByPack(
     })
     .sort((a, b) => {
       const low = (group: PackGroup) =>
-        group.best.size ? paise(group.items[0] as ReviewItem) : Infinity;
-      return low(a) - low(b) || b.items.length - a.items.length;
+        group.items[0]?.available ? paise(group.items[0]) : Infinity;
+      return (
+        rank(a.items[0]) - rank(b.items[0]) ||
+        low(a) - low(b) ||
+        b.items.length - a.items.length
+      );
     });
 }
 
