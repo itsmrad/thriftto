@@ -105,6 +105,8 @@ export function Assistant({
     current.some(
       (l) => !l.chosen && (l.items?.some((i) => i.available) ?? true),
     );
+  // Until a line has been searched, nothing is known about any store.
+  const searched = current.some((line) => line.items);
   const valid = selection(matched, cart, pin, now);
   const ready = matched.length > 0;
   const addLabel =
@@ -363,46 +365,50 @@ export function Assistant({
           })}
           {!!lines.length && (
             <>
-              <Text style={s.title}>Complete baskets</Text>
-              <Text style={s.note}>
-                Choose a product and check the actual pack for each line. Totals
-                use the packs you choose and include estimated fees, before
-                unknown charges. The store confirms the final price.
-              </Text>
-              {partial === 0 && current.every((line) => line.items) && (
-                <Text style={s.note}>
-                  No store has all your items{checking ? " yet" : ""}.
-                </Text>
-              )}
-              {stores.map(({ provider, missing, total }, index) => (
-                <Fragment key={provider}>
-                  {index === partial && (
-                    <Text style={s.title}>Stores missing items</Text>
-                  )}
-                  <View style={s.card}>
-                    <Text style={s.body}>
-                      {STORES[provider].name} ·{" "}
-                      {missing.length
-                        ? `${lines.length - missing.length} of ${lines.length} ${lines.length === 1 ? "item" : "items"}`
-                        : `${lines.length}/${lines.length} available`}
-                      {total !== null
-                        ? ` · ${price(total)}`
-                        : missing.length
-                          ? ""
-                          : " · fees not known"}
+              {searched && (
+                <>
+                  <Text style={s.title}>Complete baskets</Text>
+                  <Text style={s.note}>
+                    Choose a product and check the actual pack for each line.
+                    Totals use the packs you choose and include estimated fees,
+                    before unknown charges. The store confirms the final price.
+                  </Text>
+                  {partial === 0 && current.every((line) => line.items) && (
+                    <Text style={s.note}>
+                      No store has all your items{checking ? " yet" : ""}.
                     </Text>
-                    {unsure(provider) && (
-                      <Text style={s.note}>{UNCONFIRMED}</Text>
-                    )}
-                    {!!missing.length && (
-                      <Text style={s.note}>
-                        Missing or not checked at the same branch:{" "}
-                        {missing.join(", ")}
-                      </Text>
-                    )}
-                  </View>
-                </Fragment>
-              ))}
+                  )}
+                  {stores.map(({ provider, missing, total }, index) => (
+                    <Fragment key={provider}>
+                      {index === partial && (
+                        <Text style={s.title}>Stores missing items</Text>
+                      )}
+                      <View style={s.card}>
+                        <Text style={s.body}>
+                          {STORES[provider].name} ·{" "}
+                          {missing.length
+                            ? `${lines.length - missing.length} of ${lines.length} ${lines.length === 1 ? "item" : "items"}`
+                            : `${lines.length}/${lines.length} available`}
+                          {total !== null
+                            ? ` · ${price(total)}`
+                            : missing.length
+                              ? ""
+                              : " · fees not known"}
+                        </Text>
+                        {unsure(provider) && (
+                          <Text style={s.note}>{UNCONFIRMED}</Text>
+                        )}
+                        {!!missing.length && (
+                          <Text style={s.note}>
+                            Missing or not checked at the same branch:{" "}
+                            {missing.join(", ")}
+                          </Text>
+                        )}
+                      </View>
+                    </Fragment>
+                  ))}
+                </>
+              )}
               {plan?.best && plan.best.totalPaise !== null && (
                 <View style={s.card}>
                   <Text style={s.title}>

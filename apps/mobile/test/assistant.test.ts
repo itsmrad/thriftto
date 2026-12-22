@@ -281,8 +281,11 @@ test("the pasted list sets a store with only some items apart, below the complet
 
 test("the pasted list says it only once every line is searched, with yet until each is settled", (t) => {
   const ui = preview(t);
-  assert.match(ui.text(), /Blinkit · 0 of 2 items/);
-  assert.doesNotMatch(ui.text(), /No store has all/);
+  // Nothing was searched, so nothing is said about any store.
+  assert.doesNotMatch(
+    ui.text(),
+    /Complete baskets|Stores missing items|of 2 items|No store has all/,
+  );
   ui.press("Search stores for 1 × milk 500 ml");
   ui.finish((provider) =>
     provider === "blinkit"
@@ -300,6 +303,7 @@ test("the pasted list says it only once every line is searched, with yet until e
         ]
       : [],
   );
+  assert.match(ui.text(), /Stores missing items.*Blinkit · 0 of 2 items/);
   assert.doesNotMatch(ui.text(), /No store has all/);
   ui.press("Search stores for 1 × onion 1 kg");
   ui.finish(() => []);
