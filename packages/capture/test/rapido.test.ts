@@ -193,15 +193,32 @@ test("half ranges, glued card text, promos and split amounts give no fare", () =
     ["<div>₹ 77 - ₹ </div>", null],
     ["<div>₹ 77 - 90</div>", null],
     ['<div class="old">₹ 97 - ₹ 120</div><div>₹ 77 - ₹ 90</div>', null],
+    ["<div>₹ 77 - ₹ 90</div><div>5 mins</div>", null],
+    ["<div>₹ 77</div><div>4 mins</div>", null],
     [
-      "<div>₹ 77 - ₹ 90</div><div>5 mins</div>",
+      '<div class="eta-indication">5 mins</div><div>₹ 77 - ₹ 90</div>',
       { kind: "range", from: 7700, to: 9000 },
     ],
-    ["<div>₹ 77</div><div>4 mins</div>", { kind: "exact", paise: 7700 }],
     ["<div>₹ 20 off</div>", null],
     ["<div>₹ 77.90</div>", null],
     ["<div><s>₹ 77 - ₹ 90</s></div>", null],
     ["<div>₹ 12/km</div>", null],
+    [
+      "<div>₹ 77 - <span>₹ 90</span></div>",
+      { kind: "range", from: 7700, to: 9000 },
+    ],
+    ["<div><span>₹ 77</span> - ₹ </div>", null],
+    ["<div><span>₹ 77</span> - <span>90</span></div>", null],
+    ["<div><span>₹ 77</span><span>.90</span></div>", null],
+    ["<div><span>₹ 20</span> off</div>", null],
+    ["<div>₹ 20</div><div>off</div>", null],
+    ["<div>Save up to <span>₹ 50</span></div>", null],
+    ["<div><b>₹ 30</b> cashback</div>", null],
+    ["<div>Starting <span>₹ 30</span></div>", null],
+    ["<div>₹ 77,90</div>", null],
+    ["<div>₹ 7,7</div>", null],
+    ["<div hidden>₹ 77 - ₹ 90</div>", null],
+    ['<div style="display:none">₹ 77 - ₹ 90</div>', null],
   ];
   for (const [inner, fare] of cases) {
     const answer = read(card(inner));
@@ -230,6 +247,13 @@ test("half ranges, glued card text, promos and split amounts give no fare", () =
     '<div class="card-wrap"><div class="card-content">Save up to ₹50</div></div><div class="cash-payment">Cash</div>',
   );
   assert.equal(ok(read(promo)).vehicles.length, 5);
+  const withEta = read(
+    card('<div class="eta-indication">5 mins</div><div>₹ 77 - ₹ 90</div>'),
+  );
+  assert.equal(
+    ok(withEta).vehicles.find((row) => row.name === "Bike Direct")?.etaMin,
+    5,
+  );
 });
 
 type FareQuoteFare =

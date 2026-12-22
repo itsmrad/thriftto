@@ -36,8 +36,9 @@ const PICKUP = 'input[name="pickup"][placeholder="Enter your pickup"]';
 const DROP = 'input[name="drop"][placeholder="Where are you going?"]';
 const MIN_PAISE = 1_000;
 const MAX_PAISE = 2_000_000;
-const RANGE = /^₹\s*([\d,]+)\s*[-–]\s*₹\s*([\d,]+)$/;
-const EXACT = /^₹\s*([\d,]+)$/;
+const AMOUNT = String.raw`(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})`;
+const RANGE = new RegExp(`^₹\\s*(${AMOUNT})\\s*[-–]\\s*₹\\s*(${AMOUNT})$`);
+const EXACT = new RegExp(`^₹\\s*(${AMOUNT})$`);
 const ETA = /\b(\d{1,2})\s*mins?\b/i;
 const PROMO = /save\s+up\s+to|\/\s*km|per\s*km/i;
 const NO_SERVICE =
@@ -75,11 +76,18 @@ function pageText(doc: Document): string {
   return norm(doc.body?.textContent, 0) ?? "";
 }
 
+function hidden(node: Element): boolean {
+  if (node.hasAttribute("hidden")) return true;
+  const style = node.getAttribute("style") ?? "";
+  return /display\s*:\s*none|visibility\s*:\s*hidden/i.test(style);
+}
+
 function struck(node: Element): boolean {
   for (let el: Element | null = node; el; el = el.parentElement) {
     const tag = el.tagName.toLowerCase();
     if (tag === "s" || tag === "del" || tag === "strike") return true;
     if (/line-through/i.test(el.getAttribute("style") ?? "")) return true;
+    if (hidden(el)) return true;
   }
   return false;
 }
@@ -108,15 +116,24 @@ function fareOf(text: string): FareQuote["fare"] {
 }
 
 function fareFromCard(card: Element): FareQuote["fare"] {
-  const leaves = [...card.querySelectorAll("*")].filter(
-    (el) =>
-      el.children.length === 0 &&
-      (el.textContent ?? "").includes("₹") &&
-      !struck(el),
-  );
-  if (leaves.length !== 1) return null;
-  const text = norm(leaves[0]?.textContent);
+  const copy = card.cloneNode(true) as Element;
+  for (const node of [
+    ...copy.querySelectorAll(".card-header-wrap, .eta-indication"),
+  ])
+    node.remove();
+  for (const node of [...copy.querySelectorAll("*")]) {
+    if (struck(node) || hidden(node)) node.remove();
+  }
+  const text = norm(copy.textContent);
   return text ? fareOf(text) : null;
+}
+
+function etaFromCard(card: Element): number | null {
+  const eta = ETA.exec(
+    norm(card.querySelector(".eta-indication")?.textContent) ?? "",
+  );
+  const etaMin = eta ? Number(eta[1]) : null;
+  return etaMin && etaMin > 0 ? etaMin : null;
 }
 
 function placeOf(input: Element | null): string | null {
@@ -143,6 +160,7 @@ function samePlace(page: string, ours: RapidoPlace): boolean {
     .filter(Boolean);
   if (parts.length < 2 || parts[0] !== name.toLowerCase()) return false;
   const cities = citySpellings(city);
+  // shortcut: a later comma part can be a district or state with the same name as the city, upgrade when the page gives a city field
   return parts.slice(1).some((part) => cities.has(part));
 }
 
@@ -171,15 +189,13 @@ function vehiclesOf(doc: Document): FareQuote[] | null {
     if (!name || (PROMO.test(name) && !fareFromCard(row))) continue;
     const id = slug(name);
     if (!id) continue;
-    const eta = ETA.exec(norm(row.textContent, 0) ?? "");
-    const etaMin = eta ? Number(eta[1]) : null;
     out.push({
       company: "rapido",
       productId: id,
       vehicle: id,
       name,
       fare: fareFromCard(row),
-      etaMin: etaMin && etaMin > 0 ? etaMin : null,
+      etaMin: etaFromCard(row),
     });
   }
   return out.length ? out : null;

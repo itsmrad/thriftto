@@ -19,7 +19,15 @@ function post(answer: ReturnType<typeof readRapidoPage>) {
 
 function tick() {
   const answer = readRapidoPage(document);
-  if (answer.state !== "changed" || Date.now() - started >= LIMIT_MS) {
+  if (Date.now() - started >= LIMIT_MS) {
+    post(
+      answer.state === "changed"
+        ? { state: "changed", code: "timeout" }
+        : answer,
+    );
+    return;
+  }
+  if (answer.state !== "changed") {
     post(answer);
     return;
   }

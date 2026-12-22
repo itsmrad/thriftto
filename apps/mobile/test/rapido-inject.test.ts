@@ -93,7 +93,8 @@ test("page script posts once, waits for late fares, and gives up after its limit
   stuck.advance(250);
   assert.equal(stuck.posts.length, 1);
   const last = JSON.parse(stuck.posts[0] ?? "{}") as {
-    answer: { state: string };
+    answer: { state: string; code?: string };
   };
   assert.equal(last.answer.state, "changed");
+  assert.equal(last.answer.code, "timeout");
 });
