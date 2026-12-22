@@ -33,8 +33,8 @@ export type PageJob<T> = PageRequest & {
 
 /**
  * - `accepted`: the page took the command. That is not yet an order: read the page to know.
- * - `refused`: nothing was pressed, always.
- * - `unknown`: it may have been pressed. Never press again; look at the page or the orders.
+ * - `refused`: nothing was pressed, always. Also while the app isn't in front.
+ * - `unknown`: it may have been pressed, for example because the app left the screen meanwhile. Never press again; look at the page or the orders.
  * - `behind-rides`: nothing was pressed, because ride pages hold the slots. The same id may be used again
  *   once one of them ends. Only the user ends a ride.
  */
@@ -154,6 +154,9 @@ export function createEngine(options: {
   let snapshot: readonly HostPage[] = [];
   /** After all pages crashed: reads come back one at a time. */
   let recovery: { line: Run[]; current?: Run | undefined } | undefined;
+
+  /** The app is in front. */
+  let active = true;
 
   /** Runs while a failed load says there is no network. */
   let offline: unknown;
@@ -500,7 +503,7 @@ export function createEngine(options: {
           const before = run.results.get(id);
           if (before) return before;
           const { doc } = run;
-          if (!doc) return "refused";
+          if (!doc || !active) return "refused";
           if (!run.locked && !become("locked"))
             return run.slot?.behindRides() ? "behind-rides" : "refused";
           run.pressed = true;
@@ -672,7 +675,15 @@ export function createEngine(options: {
       if (options.android) crashAll();
       else crashOne(run);
     },
-    setActive: (active: boolean) => limiter.set({ active }),
+    /** Only true while the app is in front. Behind a system sheet or in the app switcher it is not. */
+    setActive(next: boolean) {
+      active = next;
+      // Nobody saw what became of a press on its way, and it may still arrive.
+      if (!active)
+        for (const run of mounted)
+          for (const { settle } of [...run.pending.values()]) settle("unknown");
+      limiter.set({ active });
+    },
   };
 }
 

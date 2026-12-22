@@ -524,6 +524,37 @@ test("a press nobody answers is unknown, and a late answer changes nothing", asy
   assert.deepEqual(closing.gone, []);
 });
 
+test("nothing is pressed while the app isn't in front, and a press on its way is unknown", async () => {
+  for (const android of [false, true]) {
+    const p = await phone({ android });
+    const page = p.open("uber", { keep: "held" });
+    p.time.advance(3_000);
+    const moving = page.run({ id: "a", name: "book" });
+    await tick();
+    p.engine.setActive(false);
+    assert.equal(await moving, "unknown");
+    // It was already on its way, so it may arrive. Its late "accepted" changes nothing.
+    p.time.advance(50);
+    const booked = p.booked();
+    const sent = p.sent();
+    assert.equal(await p.press(page, "b"), "refused");
+    assert.equal(p.sent(), sent);
+    p.engine.setActive(true);
+    p.time.advance(COMMAND_MS);
+    assert.equal(await p.press(page, "a"), "unknown");
+    assert.equal(p.sent(), sent);
+    assert.equal(p.booked(), booked);
+    assert.equal(await p.press(page, "c"), "accepted");
+    assert.equal(p.booked(), booked + 1);
+
+    // It goes away between the tap and the press.
+    const late = page.run({ id: "d", name: "book" });
+    p.engine.setActive(false);
+    assert.equal(await late, "refused");
+    assert.equal(p.sent(), sent + 1);
+  }
+});
+
 test("Android: a page that changes its own address keeps its job and its code", async () => {
   const p = await phone({ android: true });
   const page = p.open("uber", { keep: "held" });
