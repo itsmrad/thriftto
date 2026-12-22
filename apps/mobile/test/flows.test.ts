@@ -2584,3 +2584,222 @@ test("a priced result clears the placeholder while another store is loading, fai
     act(() => renderer.unmount());
   }
 });
+
+const allStores = [
+  "blinkit",
+  "zepto",
+  "instamart",
+  "bigbasket",
+  "amazon-now",
+  "flipkart-minutes",
+  "jiomart",
+] as const;
+const settled = Object.fromEntries(
+  allStores.map((provider) => [provider, { status: "no_results" }]),
+);
+const connectedAll = {
+  connected: [...allStores],
+  states: Object.fromEntries(
+    allStores.map((provider) => [provider, "connected"]),
+  ),
+};
+
+test("a store that needs the user is named while prices show, and its action stays reachable", () => {
+  const fix = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      ...connectedAll,
+      states: { ...connectedAll.states, zepto: "retry" },
+      results: {
+        ...settled,
+        blinkit: { status: "found", items: [offer] },
+        zepto: { status: "timed_out", url: "https://www.zepto.com/" },
+      },
+      fix,
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  const line = renderer.root.findByProps({
+    accessibilityLabel: "Zepto needs attention",
+  });
+  assert.equal(line.props.accessibilityRole, "header");
+  assert.match(JSON.stringify(renderer.toJSON()), /Zepto: Didn’t load in time/);
+  press("Zepto needs attention");
+  press("Retry Zepto");
+  assert.deepEqual(
+    fix.mock.calls.map((call) => [...call.arguments]),
+    [
+      ["zepto", "https://www.zepto.com/", "fix"],
+      ["zepto", "https://www.zepto.com/", "fix"],
+    ],
+  );
+  act(() => renderer.unmount());
+});
+
+test("two short store names share the attention line, and longer pairs fall back to a count", () => {
+  const pair = renderScreen(
+    "Stores",
+    {
+      ...connectedAll,
+      results: {
+        ...settled,
+        blinkit: { status: "found", items: [offer] },
+        zepto: { status: "timed_out", url: "https://www.zepto.com/" },
+        instamart: {
+          status: "timed_out",
+          url: "https://www.swiggy.com/instamart",
+        },
+      },
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  assert.ok(
+    pair.renderer.root.findByProps({
+      accessibilityLabel: "Zepto and Instamart need attention",
+    }),
+  );
+  act(() => pair.renderer.unmount());
+  const wide = renderScreen(
+    "Stores",
+    {
+      ...connectedAll,
+      results: {
+        ...settled,
+        blinkit: { status: "found", items: [offer] },
+        "amazon-now": {
+          status: "timed_out",
+          url: "https://www.amazon.in/tez/browse/home",
+        },
+        "flipkart-minutes": {
+          status: "timed_out",
+          url: "https://www.flipkart.com/",
+        },
+      },
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  assert.ok(
+    wide.renderer.root.findByProps({
+      accessibilityLabel: "2 stores need attention",
+    }),
+  );
+  act(() => wide.renderer.unmount());
+});
+
+test("priced results keep store notices and the Minutes sign-in button out of the sideways strip", () => {
+  const fix = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      connected: ["blinkit"],
+      states: { blinkit: "connected", "flipkart-minutes": "address" },
+      results: {
+        blinkit: { status: "found", items: [offer] },
+        "flipkart-minutes": {
+          status: "attention",
+          reason: "location",
+          url: "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
+        },
+      },
+      fix,
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  const strip = renderer.root.findByProps({ horizontal: true });
+  assert.equal(
+    strip.findAllByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    }).length,
+    0,
+  );
+  assert.match(
+    JSON.stringify(renderer.toJSON()),
+    /Flipkart Minutes: Set your delivery address on Flipkart Minutes/,
+  );
+  press("Sign in to Flipkart for Minutes prices");
+  assert.deepEqual(
+    [...(fix.mock.calls[0]?.arguments ?? [])],
+    ["flipkart-minutes", "https://www.flipkart.com/account/login", "fix"],
+  );
+  act(() => renderer.unmount());
+});
+
+test("chips wrap until the first price arrives, then the store row scrolls sideways", () => {
+  const waiting = renderScreen(
+    "Stores",
+    {
+      connected: ["blinkit"],
+      states: { blinkit: "connected" },
+      results: { blinkit: "loading" },
+      hasProducts: false,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  const wrapped = waiting.renderer.root.find(
+    (node) => String(node.type) === "scroll",
+  );
+  assert.equal(wrapped.props.horizontal, false);
+  assert.ok(
+    [wrapped.props.contentContainerStyle]
+      .flat()
+      .some((style) => style && style.flexWrap === "wrap"),
+  );
+  act(() => waiting.renderer.unmount());
+  const priced = renderScreen(
+    "Stores",
+    {
+      ...connectedAll,
+      results: {
+        ...settled,
+        blinkit: { status: "found", items: [offer] },
+      },
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  assert.equal(
+    priced.renderer.root.findByProps({ horizontal: true }).props.horizontal,
+    true,
+  );
+  act(() => priced.renderer.unmount());
+});
+
+test("priced results with every store settled show no attention line", () => {
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      ...connectedAll,
+      results: {
+        ...settled,
+        blinkit: { status: "found", items: [offer] },
+      },
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /need attention/);
+  assert.equal(
+    renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
+    "Your stores",
+  );
+  act(() => renderer.unmount());
+});
