@@ -4,7 +4,7 @@ import { ReportLink } from "../report";
 export const metadata: Metadata = {
   title: "Help",
   description:
-    "What thriftto does today and what is on its way, how to read a price, and where to report a problem.",
+    "What is in the thriftto app and what is on its way, how to read a price, and where to report a problem.",
 };
 
 export default function Help() {
@@ -13,16 +13,16 @@ export default function Help() {
       <h1>Help</h1>
       <p className="lead">
         thriftto is a phone app for checking prices before you buy. Groceries
-        work today. Shopping, rides and food delivery are on their way. The app
-        isn’t in the App Store or Google Play yet.
+        are in the app, still being tested. Shopping, rides and food delivery
+        are on their way. The app isn’t in the App Store or Google Play yet.
       </p>
 
       <section>
-        <h2>What works and what is coming</h2>
+        <h2>What is in the app and what is coming</h2>
         <ul className="rows">
           <li>
             <h3>Groceries</h3>
-            <p className="tag">Works in the app</p>
+            <p className="tag">In the app, still being tested</p>
             <p>
               Search Blinkit, Zepto, Instamart, BigBasket, Amazon Now, Flipkart
               Minutes and JioMart for your delivery location, from your own
@@ -76,23 +76,23 @@ export default function Help() {
             <p>
               Not every store has every item. For a pasted list, the app shows
               how much of it each store has, such as “7/8 available”. A total
-              for seven items is not a better deal than a total for all eight.
-              Totals include estimated fees, and the store sets the final price.
+              appears only for a store that has the whole list. Totals include
+              estimated fees, and the store sets the final price.
             </p>
           </li>
           <li>
             <h3>“Seen once”</h3>
             <p>
-              This website doesn’t show prices yet. When it shows prices that
-              people have shared, “seen once” will mean that only one phone
-              reported that price.
+              These pages don’t show prices. When they show prices that people
+              have shared, “seen once” will mean that only one phone reported
+              that price.
             </p>
           </li>
         </ul>
       </section>
 
       <section>
-        <h2>What this website can’t do</h2>
+        <h2>What these pages can’t do</h2>
         <ul className="bullets">
           <li>Look up or check a price. Use the app for that.</li>
           <li>Sign in to a store, add to a cart, order or book.</li>

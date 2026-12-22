@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
+import { lowest } from "../grid.ts";
 import { restoreArea } from "../location.ts";
 import { redact } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
@@ -69,6 +70,9 @@ function run(provider: Provider, mode = "match") {
     const anchor = parent?.querySelector("a");
     if (!eta && anchor) anchor.onclick = () => {};
   }
+  if (mode === "select-location")
+    chip.innerHTML =
+      "<div>Delivery in 8 minutes</div><div>Select Location</div>";
   if (mode.startsWith("zepto-header")) {
     const address = mode === "zepto-header-conflict" ? "560001" : area.locality;
     chip.innerHTML = `<h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address">Home · ${address}</h3></button>`;
@@ -348,6 +352,7 @@ function run(provider: Provider, mode = "match") {
       accountOnly,
       check:
         mode === "unknown" ||
+        mode === "select-location" ||
         mode.startsWith("zepto-header-") ||
         mode.startsWith("minutes-chip"),
     },
@@ -380,7 +385,7 @@ function run(provider: Provider, mode = "match") {
 
 test("Minutes sync posts session state before completion without profile text", () => {
   assert.deepEqual(run("flipkart-minutes", "signed-in"), [
-    "thriftto-location:test:session:signed-in",
+    "thriftto-location:test:session:unclear",
     "thriftto-location:test:synced",
   ]);
 });
@@ -678,4 +683,30 @@ test("the single saved location accepts legacy PINs but not malformed defaults",
     restoreConnections('{"blinkit":"connected"}', null, null, area.pin),
     { blinkit: "connected" },
   );
+});
+
+// The markup is constructed from what was seen live on Blinkit's home page, not saved from it.
+test("Blinkit's header without an area or PIN reads as not confirmed, so its price cannot be lowest", () => {
+  assert.deepEqual(run("blinkit", "select-location"), [
+    "thriftto-location:test:unknown",
+  ]);
+  const now = new Date();
+  const quote = (provider: Provider, priceInr: string) => ({
+    id: provider,
+    provider,
+    productId: "1",
+    productUrl: "https://example.org",
+    storeId: "web",
+    sku: "milk",
+    label: "Milk",
+    variant: "Toned",
+    pack: "500 ml",
+    priceInr,
+    available: true,
+    observedAt: now.toISOString(),
+    needsSkuMapping: true as const,
+  });
+  const items = [quote("blinkit", "20"), quote("zepto", "30")];
+  const pack = { pack: "500 ml", items };
+  assert.equal(lowest(pack, now, ["blinkit"])?.item.provider, "zepto");
 });
