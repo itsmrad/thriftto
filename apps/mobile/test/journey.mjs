@@ -287,6 +287,14 @@ export async function launch(
     load,
     send,
     capture,
+    hasPriceTile: () =>
+      app.root
+        .findAllByType("Row")
+        .some((row) =>
+          row
+            .findAllByType("Text")
+            .some((text) => /^₹\d/.test(text.props.children)),
+        ),
     text: () =>
       hosts()
         .filter((n) => n.type === "Text")

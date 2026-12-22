@@ -1,6 +1,7 @@
 // Run from the repository root with sh scripts/qc-perf.sh.
 import assert from "node:assert/strict";
 import { loadavg } from "node:os";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
@@ -109,6 +110,10 @@ async function measure(t, browser, sync) {
       await sleep(500);
     });
   } else await ui.change("Search groceries", "milk");
+  const loop = monitorEventLoopDelay({ resolution: 10 });
+  loop.enable();
+  t.after(() => loop.disable());
+  let tile, withoutPlaceholder;
   const start = now();
   await ui.press(sync ? "Confirm location" : "Compare prices");
   const pages = new Map(),
@@ -161,6 +166,11 @@ async function measure(t, browser, sync) {
         ready: end - start,
       };
     } else {
+      if (ui.hasPriceTile()) {
+        tile ??= end - start;
+        if (!ui.labels().includes("Searching your stores"))
+          withoutPlaceholder ??= end - start;
+      }
       const offers = items.filter((item) => item.provider === store);
       assert.deepEqual(
         offers.map((i) => Number(i.priceInr)).sort((a, b) => a - b),
@@ -200,7 +210,11 @@ async function measure(t, browser, sync) {
     return result;
   }
   const samples = Object.values(result);
+  assert.ok(tile && withoutPlaceholder, "missing rendered price");
   result.search = {
+    tile,
+    withoutPlaceholder,
+    maxLoopInterval: loop.max / 1e6,
     first: Math.min(...samples.map((s) => s.first)),
     final: Math.max(...samples.map((s) => s.final)),
     peak,

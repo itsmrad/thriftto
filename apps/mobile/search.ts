@@ -80,6 +80,22 @@ export const SEARCH_PAGES: Record<
 
 export const MAX_PARALLEL = 7;
 export const PRODUCTION_PARALLEL = 2;
+// Keep the delivery pickers apart, including on a manual Instamart resync.
+// Unrelated stores can use the other slot without changing queue or retry order.
+const separatePickers = new Set<Provider>([
+  "bigbasket",
+  "jiomart",
+  "flipkart-minutes",
+  "instamart",
+]);
+
+export function activeSyncStores(queue: readonly Provider[]) {
+  const active = queue.slice(0, PRODUCTION_PARALLEL);
+  return active.filter((store) => separatePickers.has(store)).length > 1
+    ? active.slice(0, 1)
+    : active;
+}
+
 export const STORE_TIMEOUT_MS = 15_000;
 export const SETTLE_MS = 8_000;
 const SLOW_STORES: Partial<Record<Provider, number>> = {
