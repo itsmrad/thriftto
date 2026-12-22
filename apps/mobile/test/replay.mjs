@@ -11,6 +11,7 @@ import {
 } from "../capture.bundle.ts";
 import { listings } from "../listing.ts";
 import { mapPage } from "../map-page.ts";
+import { storePositionScript } from "../store-point.ts";
 import { fixtures, zeptoId } from "./listing-fixtures.ts";
 
 const stores = [
@@ -132,15 +133,19 @@ async function load(page, href, body) {
 
 async function inject(page, script) {
   await page.evaluate(script);
-  await page.waitForFunction(() => window.messages.length > 0);
+  // A "shared:" note goes ahead of the result and is not one.
+  await page.waitForFunction(() =>
+    window.messages.some((m) => !/:shared:[-.\d]+$/.test(m)),
+  );
   const messages = await page.evaluate(() => window.messages);
-  assert.equal(messages.length, 1);
-  return messages[0];
+  const results = messages.filter((m) => !/:shared:[-.\d]+$/.test(m));
+  assert.equal(results.length, 1);
+  return results[0];
 }
 
 async function locationReplay(page, provider, chip, url) {
   const saved = provider === "amazon-now" || provider === "flipkart-minutes";
-  const pin = "0".repeat(6);
+  const pin = provider === "instamart" ? "400001" : "0".repeat(6);
   const locality = "Sample Area";
   await load(
     page,
@@ -153,7 +158,7 @@ async function locationReplay(page, provider, chip, url) {
     </div>`,
   );
   await page.evaluate(
-    ({ saved, pin }) => {
+    ({ saved, header }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -171,10 +176,11 @@ async function locationReplay(page, provider, chip, url) {
       confirm.onclick = () => {
         window.steps.push("confirm");
         dialog.hidden = true;
-        open.textContent = pin;
+        open.textContent = header;
       };
     },
-    { saved, pin },
+    // Instamart's header has to name the area as well as the PIN.
+    { saved, header: provider === "instamart" ? `${locality}, ${pin}` : pin },
   );
   const target = {
     provider,
@@ -456,6 +462,77 @@ for (const engine of [chromium, webkit]) {
         );
       },
     );
+    await t.test("Instamart location sheet", async (t) => {
+      const page = await context.newPage();
+      t.after(() => page.close());
+      page.setDefaultTimeout(12000);
+      const url = "https://www.swiggy.com/instamart";
+      const point = { latitude: 20, longitude: 80 };
+      await page.addInitScript(storePositionScript(url, point));
+      await load(
+        page,
+        url,
+        readFileSync(
+          new URL(
+            "../../../packages/capture/test/fixtures/instamart-location-sheet.html",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      );
+      await page.evaluate(() => {
+        document.getElementById("share").onclick = () =>
+          navigator.geolocation.getCurrentPosition(({ coords }) => {
+            window.shared = [coords.latitude, coords.longitude];
+            document.getElementById("sheet").remove();
+            document.getElementById("address").textContent =
+              "Sample Area, Sample City";
+          });
+      });
+      const target = {
+        provider: "instamart",
+        pin: "0".repeat(6),
+        locality: "Sample Area, Sample City",
+        url,
+        token: "replay",
+        hasPoint: true,
+        check: false,
+      };
+      assert.equal(
+        await inject(
+          page,
+          `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
+        ),
+        "thriftto-location:replay:synced",
+      );
+      // 0 is the fingerprint of no text: the address beside the icon was not read.
+      assert.match(
+        await page.evaluate(() => window.messages[0]),
+        /:shared:(?!0$)[-.\d]+$/,
+      );
+      assert.deepEqual(await page.evaluate(() => window.shared), [20, 80]);
+      // Real line breaks: only the area with its city, and nothing else, confirms.
+      for (const [lines, result] of [
+        [["New Sample Area", "Sample City"], "unknown"],
+        [["Sample Area", "Far Road, Sample City"], "unknown"],
+        [["Sample Area", "Sample City"], "synced"],
+      ]) {
+        await page.evaluate((lines) => {
+          window.messages = [];
+          document.getElementById("address").innerHTML = lines
+            .map((line) => `<div>${line}</div>`)
+            .join("");
+        }, lines);
+        assert.equal(
+          await inject(
+            page,
+            `(()=>{const target=${JSON.stringify({ ...target, check: true })};${locationScript}})()`,
+          ),
+          `thriftto-location:replay:${result}`,
+          lines.join(" / "),
+        );
+      }
+    });
     for (const store of stores)
       await t.test(store.store, async (t) => {
         const page = await context.newPage();

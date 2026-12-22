@@ -338,6 +338,8 @@ export function StorePage({
   displayArea,
   background = false,
   synced,
+  accepted,
+  located,
   pin,
   locality,
   reconcile,
@@ -352,12 +354,21 @@ export function StorePage({
   observe?: ReturnType<typeof useConnected>["observe"];
   background?: boolean;
   synced?: () => void;
+  /** The store took the location; only its prices are left to check. */
+  accepted?: (pinNotShown: boolean) => void;
+  /** Set on a retry after that, to skip the location page. */
+  located?: boolean | undefined;
   pin?: string | undefined;
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
   done: (pinNotShown?: boolean) => void;
-  unverified: (state: Connection, outcome: StoreResult) => void;
+  unverified: (
+    state: Connection,
+    outcome: StoreResult,
+    /** The location script answered this itself. */
+    answer?: boolean,
+  ) => void;
   /** Set while the store list still shows an earlier Instamart refusal. */
   dropRefusal?: (() => void) | undefined;
   close: () => void;
@@ -399,13 +410,16 @@ export function StorePage({
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
   const activeUrl = useRef(page.uri);
+  const pressed = useRef<string>(undefined);
   const isLocationPage = (url: string) =>
     url === addressUrl ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
     sync &&
-    (page.provider === "bigbasket" || page.provider === "jiomart") &&
+    (page.provider === "bigbasket" ||
+      page.provider === "jiomart" ||
+      page.provider === "instamart") &&
     displayArea;
   useEffect(() => {
     if (!lookup) return;
@@ -420,7 +434,7 @@ export function StorePage({
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
   const wasRefused = useRef(!!dropRefusal);
-  function fallback(state: Connection, timeout = false) {
+  function fallback(state: Connection, timeout = false, answer = false) {
     if (settled.current || verification.current) return;
     if (background) {
       settled.current = true;
@@ -435,6 +449,7 @@ export function StorePage({
             reason: state === "login" ? "login" : "location",
             url: page.uri,
           },
+      answer,
     );
   }
   function refused() {
@@ -487,6 +502,7 @@ export function StorePage({
           url: activeUrl.current,
           token: channel.current,
           ...(point && { hasPoint: true }),
+          ...(pressed.current && { shared: pressed.current }),
           check,
         };
     if (!accountOnly) {
@@ -520,6 +536,7 @@ export function StorePage({
     if (verification.current || (!loaded && !background) || settled.current)
       return;
     if (chooseAddress) return done();
+    if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
     setDiagnostic(undefined);
@@ -566,6 +583,10 @@ export function StorePage({
       },
     });
   }
+  const resume = useEffectEvent(() => {
+    if (located !== undefined && !busy) finish(located);
+  });
+  useEffect(() => resume(), []);
   function beginLocation(url: string) {
     if (
       !sync ||
@@ -672,6 +693,10 @@ export function StorePage({
                 return;
               }
               if (accountOnly || !sync) return;
+              if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
+                pressed.current = state.slice(7);
+                return;
+              }
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
                   logLocationTrace(
@@ -707,12 +732,16 @@ export function StorePage({
                 finish(state === "unknown");
                 return;
               }
-              fallback(state === "login" ? "login" : "address");
+              fallback(state === "login" ? "login" : "address", false, true);
               if (!background)
                 setNotice(
                   state === "login"
                     ? "Sign in to set location"
-                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                    : state === "tap-share"
+                      ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
+                      : page.provider === "instamart"
+                        ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                        : `Finish location on ${name}. Choose ${locality} and tap Done.`,
                 );
             },
           }),
@@ -835,7 +864,9 @@ export function StorePage({
     </>
   );
   if (background && busy) return null;
-  if (lookup && point === undefined) return null;
+  if (background && located !== undefined) return verificationPages;
+  const locating = lookup && point === undefined;
+  if (background && locating) return null;
   if (background && jobs.length) return verificationPages;
   if (background)
     return (
@@ -959,6 +990,12 @@ export function StorePage({
             >
               <Text style={s.action}>Open Instamart</Text>
             </Button>
+          </View>
+        ) : locating ? (
+          <View style={[s.grow, s.instructions]}>
+            <Text accessibilityLiveRegion="polite" style={s.note}>
+              Checking…
+            </Text>
           </View>
         ) : (
           browser

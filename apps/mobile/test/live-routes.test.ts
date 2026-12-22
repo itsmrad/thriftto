@@ -135,6 +135,31 @@ test("Instamart's temporary refusal is not an empty listing or a login request",
   assert.equal(JSON.parse(replies[0] ?? "{}").page, "blocked");
 });
 
+test("Instamart's location sheet asks for a location, not a login, despite its sign-in line", () => {
+  const { document } = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/instamart-location-sheet.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const replies: string[] = [];
+  runInNewContext(captureScript, {
+    document,
+    location: new URL(original),
+    window: {
+      __thrifttoSettle: 0,
+      ReactNativeWebView: { postMessage: (text: string) => replies.push(text) },
+    },
+    URL,
+    URLSearchParams,
+    setTimeout: (f: () => void) => f(),
+  });
+  assert.equal(JSON.parse(replies[0] ?? "{}").page, "location");
+});
+
 test("Instamart waits for hydration before reporting the login prompt instead of zero results", () => {
   const document = parseHTML(
     "<html><body>Log in to continue<button>Log in</button></body></html>",
