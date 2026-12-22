@@ -25,14 +25,19 @@ export type PageOwner = {
   start: (page: Page) => void;
   /** Unmount the page now. With `again` it waits in line and `start` follows. */
   stop: (again: boolean) => void;
-  /** The site refused us lately. Nothing is mounted or waiting. */
+  /** The site refused us lately. Nothing is mounted or waiting. Asking again before `retryAt` is refused again. */
   refused: (retryAt: number) => void;
 };
 
 export type Page = {
   /** Gives the slot back, or leaves the line. Safe to call at any time, any number of times. */
   release: () => void;
-  /** Changes a mounted page in place. False: nothing changed, so don't press anything or keep the page. */
+  /**
+   * Changes a mounted page in place. False: refused, so don't press anything or keep the page.
+   * `locked` and `searching` close an idle or reading page on the same site first. They are refused
+   * beside a locked one there, and when every slot but one is locked: tell the user, and start nothing.
+   * A locked or searching page asked to be `user` stays as it is, which protects it more: true.
+   */
   become: (kind: Exclude<PageKind, "read">) => boolean;
   /** A second page this one needs, on the same site. It ends with this page and can't have its own. */
   nested: (owner: PageOwner) => Page;
@@ -52,16 +57,18 @@ type Ticket = {
 
 type Pause = { until: number; step: number };
 
-function parsePauses(raw: string | null, now: number) {
+function parsePauses(raw: string | null) {
   const pauses = new Map<string, Pause>();
   const value: unknown = JSON.parse(raw ?? "{}");
   if (!value || typeof value !== "object") return pauses;
   for (const [site, pause] of Object.entries(value)) {
     const { until, step } = (pause ?? {}) as Partial<Pause>;
-    const length = typeof step === "number" && PAUSES_MS[step];
-    // The clamp keeps a changed phone clock from closing a store for longer than its pause.
-    if (length && typeof until === "number")
-      pauses.set(site, { until: Math.min(until, now + length), step });
+    if (
+      typeof step === "number" &&
+      PAUSES_MS[step] &&
+      typeof until === "number"
+    )
+      pauses.set(site, { until, step });
   }
   return pauses;
 }
@@ -85,23 +92,31 @@ export function createLimiter(options: {
   const mounted: Ticket[] = [];
   const waiting: Ticket[] = [];
   const calls: (() => void)[] = [];
-  let pauses = new Map<string, Pause>();
+  const pauses = new Map<string, Pause>();
   let orders = 0;
   let calling = false;
   let loaded = false;
   let online = true;
   let active = true;
-  let saving: Promise<unknown> = Promise.resolve();
 
   const isRide = (ticket: Ticket) => ticket.source.mode === "rides";
   const isLocked = ({ kind }: Ticket) =>
     kind === "locked" || kind === "searching";
-  /** Fares being read, or a driver being looked for. A held ride alone is no search. */
+  /**
+   * Fares being read, or a driver being looked for. A held ride alone is no search,
+   * and neither are fares that wait for a held ride with the same company.
+   */
   const searching = () =>
-    [...mounted, ...waiting].some(
+    mounted.some(
       (ticket) =>
         isRide(ticket) &&
         (ticket.kind === "read" || ticket.kind === "searching"),
+    ) ||
+    waiting.some(
+      (ticket) =>
+        isRide(ticket) &&
+        ticket.kind === "read" &&
+        rivalOf(ticket)?.kind !== "locked",
     );
 
   /** Three locked pages can outlive a ride search. The fourth slot then stays, so a user page can make room. */
@@ -110,12 +125,13 @@ export function createLimiter(options: {
       ? RIDE_PAGE_LIMIT
       : Math.max(PAGE_LIMIT, mounted.filter(isLocked).length + 1);
 
-  /** One slot always stays free of locked pages. */
+  /** One slot always stays free of locked pages. Three rides may be held, each with its own company. */
   function mayLock(ticket: Ticket) {
     if (isLocked(ticket) && mounted.includes(ticket)) return true;
     const locked = mounted.filter(isLocked);
     return (
-      locked.length < (searching() ? RIDE_PAGE_LIMIT : PAGE_LIMIT) - 1 &&
+      locked.length <
+        (isRide(ticket) || searching() ? RIDE_PAGE_LIMIT : PAGE_LIMIT) - 1 &&
       (isRide(ticket) ||
         locked.filter((other) => !isRide(other)).length < PAGE_LIMIT - 1)
     );
@@ -160,8 +176,9 @@ export function createLimiter(options: {
     if (index >= 0) waiting.splice(index, 1);
     mounted.push(ticket);
     watch(ticket);
-    // The others close first, so there is never one page too many.
-    if (ticket.kind === "user") trim(ticket);
+    // The others close first, so there is never one page too many. A held ride that starts can end
+    // the search by it, when only fares from the same company were waiting.
+    trim(ticket);
     calls.push(() => {
       if (ticket.told || !mounted.includes(ticket)) return;
       ticket.told = true;
@@ -174,7 +191,7 @@ export function createLimiter(options: {
     });
   }
 
-  /** Brings the count back to the limit after a user page opened or a ride search ended. */
+  /** Brings the count back to the limit after a page started or a ride search ended. */
   function trim(keep?: Ticket) {
     while (mounted.length > limit()) {
       const others = mounted.filter((ticket) => ticket !== keep);
@@ -198,7 +215,7 @@ export function createLimiter(options: {
     const stalled = reads.filter((read) =>
       waiting.some((other) => other.parent === read),
     );
-    if (!ticket.parent || stalled.length < 2 || stalled.length < reads.length)
+    if (!ticket.parent || !stalled.length || stalled.length < reads.length)
       return;
     const newest = stalled.reduce((a, b) => (a.order > b.order ? a : b));
     return newest === ticket.parent ? undefined : newest;
@@ -236,9 +253,14 @@ export function createLimiter(options: {
     return false;
   }
 
+  // shortcut: a clock set forward ends a pause early, until phones give a time that survives a restart.
   function pausedUntil(site: string) {
-    const until = pauses.get(site)?.until ?? 0;
-    return until > now() ? until : undefined;
+    const pause = pauses.get(site);
+    if (!pause) return;
+    // A clock set back must not close a store for longer than its pause.
+    const longest = now() + (PAUSES_MS[pause.step] as number);
+    pause.until = Math.min(pause.until, longest);
+    return pause.until > now() ? pause.until : undefined;
   }
 
   /** All state changes come first and owners hear about them after, so an owner may call back in. */
@@ -287,13 +309,17 @@ export function createLimiter(options: {
         },
         become(next) {
           // A nested page ends with its parent, so it can't promise to stay.
-          if (!mounted.includes(ticket) || ticket.parent) return false;
+          // An owner still to be told `stop` and then `start` has nothing to keep.
+          if (!mounted.includes(ticket) || !ticket.told || ticket.parent)
+            return false;
           // A cart job or ride the user looks at stays locked.
           if (isLocked(ticket) && next === "user") return true;
           if (next === "searching" && !isRide(ticket)) return false;
-          if ((next === "locked" || next === "searching") && !mayLock(ticket))
-            return false;
-          if (next !== "user" && rivalOf(ticket)) return false;
+          const locks = next === "locked" || next === "searching";
+          if (locks && !mayLock(ticket)) return false;
+          const rival = next === "user" ? undefined : rivalOf(ticket);
+          if (rival && (!locks || isLocked(rival))) return false;
+          if (rival) evict(rival);
           ticket.kind = next;
           watch(ticket);
           settle();
@@ -302,7 +328,7 @@ export function createLimiter(options: {
         nested: (inner) => request(source, "read", inner, ticket),
       },
     };
-    if (parent && (parent.parent || !mounted.includes(parent)))
+    if (parent && (parent.parent || !parent.told || !mounted.includes(parent)))
       stop(ticket, false);
     else if (kind === "user") mount(ticket);
     else waiting.push(ticket);
@@ -311,14 +337,20 @@ export function createLimiter(options: {
   }
 
   function save() {
-    const value = JSON.stringify(Object.fromEntries(pauses));
-    saving = saving.then(() => options.storage.write(value)).catch(() => {});
+    saving = saving
+      .then(() =>
+        options.storage.write(JSON.stringify(Object.fromEntries(pauses))),
+      )
+      .catch(() => {});
   }
 
-  void options.storage
+  // Saves wait for this, so an early refusal can't wipe the pauses still being read.
+  let saving: Promise<unknown> = options.storage
     .read()
     .then((raw) => {
-      pauses = new Map([...parsePauses(raw, now()), ...pauses]);
+      for (const [site, pause] of parsePauses(raw))
+        if (pause.until > (pauses.get(site)?.until ?? 0))
+          pauses.set(site, pause);
     })
     .catch(() => {})
     .then(() => {
@@ -327,6 +359,7 @@ export function createLimiter(options: {
     });
 
   return {
+    /** `held` and `searching` come later, with the page's `become`. */
     acquire: (
       source: PageSource,
       kind: "read" | "locked" | "user",

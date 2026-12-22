@@ -28,6 +28,7 @@ test("a page can say only what the contract allows", () => {
     { state: "blocked" },
     { state: "changed", code: "no-cards" },
     { state: "closed", opensAt: null },
+    { state: "closed", opensAt: "7 am" },
   ])
     assert.equal(answer.safeParse(good).success, true, good.state);
   for (const bad of [
@@ -38,6 +39,8 @@ test("a page can say only what the contract allows", () => {
     { state: "needs-user", why: "password" },
     { state: "blocked", retryAt: "2026-12-22T10:00:00.000Z" },
     { state: "changed", code: "Deliver to 12 Example Street" },
+    { state: "closed", opensAt: "7\u202e am" },
+    { state: "closed", opensAt: "7 am\n" },
     { state: "timeout" },
     null,
   ])

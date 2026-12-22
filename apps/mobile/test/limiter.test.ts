@@ -43,6 +43,11 @@ function clock() {
       clear: (handle: unknown) => void timers.delete(handle as number),
     },
     pending: () => timers.size,
+    /** Someone sets the phone's clock back. Timers don't notice. */
+    back(ms: number) {
+      time -= ms;
+      for (const timer of timers.values()) timer.at -= ms;
+    },
     advance(ms: number) {
       const end = time + ms;
       for (;;) {
@@ -318,9 +323,109 @@ test("a user page can't turn into a second background page on its site", async (
   const now = open("now", S.now);
   assert.equal(take(), "+user, +now");
   assert.equal(user.become("held"), false);
-  assert.equal(user.become("locked"), false);
   now.release();
   assert.equal(user.become("held"), true);
+});
+
+test("a page the user is on can always be locked beside an idle or reading one on its site", async () => {
+  for (const kind of ["locked", "searching"] as const)
+    for (const idle of [false, true]) {
+      const { open, take } = await setup();
+      const fares = open("fares", S.uber);
+      if (idle) fares.become("held");
+      const user = open("user", S.uber, "user");
+      assert.equal(user.become(kind), true);
+      assert.equal(
+        take(),
+        `+fares, +user, ${idle ? "stop fares" : "again fares"}`,
+      );
+      for (const source of [S.blinkit, S.zepto, S.bigbasket])
+        open(source.id, source, "user");
+      assert.ok(!take().includes("stop user"));
+      // A locked page on the site is never closed for another one.
+      const second = open("second", S.uber, "user");
+      assert.equal(second.become(kind), false);
+    }
+});
+
+test("three rides can be held in any order, also without a search", async () => {
+  for (const kind of ["locked", "searching"] as const) {
+    const { open, take } = await setup();
+    for (const source of [S.uber, S.ola])
+      assert.equal(open(source.id, source, "user").become("locked"), true);
+    const third = open("rapido", S.rapido, "user");
+    assert.equal(third.become(kind), true);
+    open("one", S.blinkit, "user");
+    open("two", S.zepto, "user");
+    assert.equal(take(), "+uber, +ola, +rapido, +one, stop one, +two");
+  }
+});
+
+test("fares that wait for a held ride with the same company stop nobody", async () => {
+  const { open, take } = await setup();
+  const ride = open("ride", S.uber);
+  ride.become("locked");
+  open("fares", S.uber);
+  open("a", S.zepto);
+  open("cart", S.blinkit, "locked");
+  assert.equal(take(), "+ride, +a, +cart");
+  // Fares from another company are a search.
+  const other = open("other", S.ola);
+  open("b", S.bigbasket);
+  assert.equal(take(), "+other");
+  other.release();
+  assert.equal(take(), "");
+  ride.release();
+  assert.equal(take(), "+fares");
+});
+
+test("a held ride that ends the search as it starts leaves three pages", async () => {
+  const { open, take, limiter } = await setup();
+  for (const source of [S.blinkit, S.zepto, S.bigbasket])
+    open(source.id, source);
+  limiter.set({ online: false });
+  open("fares", S.uber);
+  open("ride", S.uber, "locked");
+  take();
+  limiter.set({ online: true });
+  assert.equal(take(), "again bigbasket, +ride");
+  assert.equal(limiter.pages().filter((page) => page.mounted).length, 3);
+});
+
+test("a page about to be stopped can't be locked or get a second page", async () => {
+  const { open, take, limiter } = await setup();
+  open("a", S.blinkit);
+  open("b", S.zepto);
+  const read = open("read", S.bigbasket);
+  take();
+  let locked: boolean | undefined;
+  limiter.acquire(S.jiomart, "user", {
+    start: (page) => {
+      page.release();
+      locked = read.become("locked");
+      open("child", S.bigbasket, "read", read);
+    },
+    stop() {},
+    refused() {},
+  });
+  assert.equal(locked, false);
+  assert.equal(take(), "again read, +read, stop child");
+  assert.equal(read.become("locked"), true);
+});
+
+test("a read that waits for its own second page makes room for the user's", async () => {
+  const { open, take } = await setup();
+  open("ride", S.uber).become("locked");
+  const user = open("user", S.instamart, "user");
+  const read = open("read", S.blinkit);
+  open("second", S.blinkit, "read", read);
+  assert.equal(take(), "+ride, +user, +read");
+  const check = open("check", S.instamart, "read", user);
+  assert.equal(take(), "stop second, again read, +check");
+  check.release();
+  assert.equal(take(), "+read");
+  open("second", S.blinkit, "read", read);
+  assert.equal(take(), "");
 });
 
 test("a nested page ends with its parent, and needs a mounted one", async () => {
@@ -394,6 +499,40 @@ test("a pause and its step survive a restart, and nothing starts before they are
   assert.equal(after.take(), "refused instamart, +a");
   time.advance(60_000);
   assert.equal(after.limiter.pause("swiggy") - time.now(), 5 * 60_000);
+});
+
+test("a refusal before the saved pauses are read keeps them all", async () => {
+  const time = clock();
+  const saved = (step: number, minutes: number) => ({
+    until: time.now() + minutes * 60_000,
+    step,
+  });
+  const storage = disk(
+    JSON.stringify({ swiggy: saved(2, 25), amazon: saved(2, 25) }),
+  );
+  const limiter = createLimiter({ storage, ...time });
+  limiter.pause("swiggy");
+  limiter.pause("zepto");
+  await flush();
+  for (const { pausedUntil } of [
+    limiter,
+    (await setup(disk(storage.value), time)).limiter,
+  ]) {
+    assert.equal(pausedUntil("swiggy"), time.now() + 25 * 60_000);
+    assert.equal(pausedUntil("amazon"), time.now() + 25 * 60_000);
+    assert.equal(pausedUntil("zepto"), time.now() + 60_000);
+  }
+});
+
+test("a clock set back a day doesn't make a pause longer", async () => {
+  const { open, take, limiter, time } = await setup();
+  limiter.pause("zepto");
+  time.back(86_400_000);
+  open("early", S.zepto);
+  assert.equal(take(), "refused early");
+  time.advance(60_000);
+  open("a", S.zepto);
+  assert.equal(take(), "+a");
 });
 
 test("damaged storage or a changed clock can't close a store", async () => {
@@ -530,13 +669,25 @@ test("any order of events keeps the limit, loses no page and tells each owner on
     const sources = Object.values(S);
     const isLocked = (seen: Seen) =>
       seen.kind === "locked" || seen.kind === "searching";
+    const waitsForRide = (seen: Seen) =>
+      seen.status === "waiting" &&
+      seen.kind === "read" &&
+      all.some(
+        (ride) =>
+          ride.source.mode === "rides" &&
+          ride.source.site === seen.source.site &&
+          ride.status === "mounted" &&
+          ride.kind === "locked" &&
+          ride !== seen.parent,
+      );
     const check = () => {
       const up = all.filter((seen) => seen.status === "mounted");
       const riding = all.some(
         (seen) =>
           seen.source.mode === "rides" &&
           seen.status !== "over" &&
-          (seen.kind === "read" || seen.kind === "searching"),
+          (seen.kind === "read" || seen.kind === "searching") &&
+          !waitsForRide(seen),
       );
       const locked = up.filter(isLocked).length;
       assert.ok(locked < RIDE_PAGE_LIMIT, `seed ${seed}: ${locked} locked`);
@@ -646,8 +797,22 @@ test("any order of events keeps the limit, loses no page and tells each owner on
         `seed ${seed}: step ${step} lost a page`,
       );
     }
-    // Once every page gives its slot back, every waiting one gets its turn.
+    // Held rides go on for an hour. Whoever doesn't need their company or a locked slot still gets a turn.
     limiter.set({ online: true });
+    const held = (seen: Seen) =>
+      seen.source.mode === "rides" && seen.kind === "locked";
+    for (;;) {
+      const up = all.find((one) => one.status === "mounted" && !held(one));
+      if (!up) break;
+      up.status = "over";
+      up.page?.release();
+    }
+    for (const one of all)
+      assert.ok(
+        one.status !== "waiting" || one.kind === "locked" || waitsForRide(one),
+        `seed ${seed}: ${one.source.id} waits for a ride`,
+      );
+    // Once every page gives its slot back, every waiting one gets its turn.
     for (let round = 0; round < 400 && limiter.pages().length; round++) {
       const up = all.find((one) => one.status === "mounted");
       assert.ok(up, `seed ${seed}: pages wait for ever`);

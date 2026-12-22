@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { IsoTime } from "./shop.js";
+import { type IsoTime, text } from "./shop.js";
 
 export type Mode = "groceries" | "shopping" | "rides" | "food";
 
@@ -62,7 +62,7 @@ export function pageAnswerSchema<T extends z.ZodType>(data: T) {
     z.strictObject({ state: z.literal("changed"), code }),
     z.strictObject({
       state: z.literal("closed"),
-      opensAt: z.string().min(1).max(64).nullable(),
+      opensAt: text(64).nullable(),
     }),
   ]);
 }
