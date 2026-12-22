@@ -1062,11 +1062,11 @@ test("timeouts show retry", async (t) => {
   await ui.press("Compare prices");
   await ui.tick(90000);
   assert.match(ui.text(), /Didn’t load in time/);
-  ui.label("Blinkit didn’t load. Try again");
-  ui.label("Zepto didn’t load. Try again");
+  ui.label("Blinkit didn’t load. Open to check");
+  ui.label("Zepto didn’t load. Open to check");
   await ui.press("Connect your stores. 2 of 7 connected");
-  ui.label(/^Blinkit, Didn’t load. Try again. Signed in/);
-  ui.label(/^Zepto, Didn’t load. Try again. Guest/);
+  ui.label(/^Blinkit, Didn’t load. Open to check. Signed in/);
+  ui.label(/^Zepto, Didn’t load. Open to check. Guest/);
   assert.doesNotMatch([...ui.labels(), ui.text()].join(" "), /\bConnected\b/);
   assert.doesNotMatch(
     [...ui.labels(), ui.text()].join(" "),

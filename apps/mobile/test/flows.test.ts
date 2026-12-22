@@ -5,7 +5,12 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
-import { type ComponentType, createElement, type ReactNode } from "react";
+import {
+  type ComponentType,
+  createElement,
+  type ReactNode,
+  useEffect,
+} from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import type { ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
@@ -1355,6 +1360,7 @@ test("Amazon guest sync only trusts the PIN confirmed on the same-origin picker"
   const page = require("../search.ts").setupPage("amazon-now", "address");
   const unverified = test.mock.fn();
   const injectJavaScript = test.mock.fn();
+  const observe = test.mock.fn();
   const { renderer, find } = renderScreen(
     "Stores",
     {
@@ -1363,6 +1369,7 @@ test("Amazon guest sync only trusts the PIN confirmed on the same-origin picker"
       locality: "Sample Area",
       pin: "400001",
       unverified,
+      observe,
     },
     { "./capture.bundle": require("../capture.bundle.ts") },
     "StorePage",
@@ -1386,6 +1393,10 @@ test("Amazon guest sync only trusts the PIN confirmed on the same-origin picker"
   });
   const web = find("web").props;
   assert.equal(web.source.uri, root);
+  assert.deepEqual(
+    observe.mock.calls.map((call) => [...call.arguments]),
+    [["amazon-now", "recheck"]],
+  );
   act(() => web.onLoad({ nativeEvent: { url: root } }));
   assert.equal(injectJavaScript.mock.callCount(), 1);
   const send = (url: string) =>
@@ -4610,9 +4621,15 @@ test("a later check that asks for no sign-in ends Sign in required, and nothing 
   // A check that failed for another reason reads no sign-in word.
   for (const provider of ["zepto", "blinkit", "jiomart"])
     observe(provider, undefined);
+  // An account button that proves nothing asks for no sign-in either.
+  observe("instamart", "price-gate");
+  observe("instamart", "unclear");
+  // Only looking at a page again says nothing about a price check.
+  observe("bigbasket", "price-gate");
+  observe("bigbasket", "recheck");
   assert.deepEqual(
     { ...find("store-state").props.sessions },
-    { blinkit: "guest", jiomart: "signed-in" },
+    { blinkit: "guest", jiomart: "signed-in", bigbasket: "price-gate" },
   );
   act(() => renderer.unmount());
 });
@@ -4689,4 +4706,73 @@ test("with a store to check, the strip wraps so its chip keeps whole words and i
     chip: true,
   });
   assert.deepEqual(shown([]), { sideways: true, strip: false, chip: false });
+});
+
+test("Try again on the sign-in check loads the account page afresh and drops the old page's code", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let mounts = 0;
+  const { renderer, find, press } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "blinkit",
+        uri: "https://blinkit.com/account",
+        mode: "session",
+      },
+      reduced: true,
+    },
+    {
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./session": require("../session.ts"),
+      "react-native-webview": {
+        WebView: (props: object) => {
+          useEffect(() => {
+            mounts++;
+          }, []);
+          return createElement("web", props);
+        },
+      },
+    },
+    "StorePage",
+    false,
+    { injectJavaScript: () => {} },
+  );
+  const url = "https://blinkit.com/account";
+  const old = find("web").props;
+  act(() => old.onLoad({ nativeEvent: { url } }));
+  act(() => t.mock.timers.tick(15_000));
+  press("Try again");
+  assert.equal(mounts, 2);
+  act(() =>
+    old.onMessage({
+      nativeEvent: { url, data: "thriftto-location:job:session:signed-in" },
+    }),
+  );
+  assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Signed in/);
+  act(() => renderer.unmount());
+});
+
+test("a failed store with an unconfirmed location says both aloud", () => {
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      connected: ["zepto"],
+      states: { zepto: "connected" },
+      results: {
+        zepto: { status: "timed_out", url: "https://www.zepto.com/" },
+      },
+      unshown: ["zepto"],
+      hasProducts: false,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  assert.ok(
+    renderer.root.findByProps({
+      accessibilityLabel:
+        "Zepto didn’t load. Open to check. Location not confirmed",
+    }),
+  );
+  act(() => renderer.unmount());
 });

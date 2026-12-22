@@ -205,10 +205,13 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     provider: Provider,
     session: Session | "price-gate" | undefined | "recheck",
   ) {
-    if (session === "recheck" || session === "unclear")
+    // Looking at the store again drops what was read, not what a price check asked for.
+    if (session === "recheck")
       setSessions(({ [provider]: old, ...rest }) =>
         old === "price-gate" ? { ...rest, [provider]: old } : rest,
       );
+    else if (session === "unclear")
+      setSessions(({ [provider]: _, ...rest }) => rest);
     else if (session)
       setSessions((previous) => ({ ...previous, [provider]: session }));
     // A later check that didn't ask for a sign-in ends "Sign in required".
@@ -734,7 +737,7 @@ export function StorePage({
                 return;
               }
               if (state === "session:unclear")
-                return observe?.(page.provider, "unclear");
+                return observe?.(page.provider, "recheck");
               if (state === "session:guest" || state === "session:signed-in") {
                 if (accountOnly)
                   setNotice(state === "session:guest" ? "Guest" : "Signed in");
@@ -1008,6 +1011,8 @@ export function StorePage({
                   ownAddress.current = page.uri;
                   setUri(page.uri);
                   setNotice("");
+                  // The old page's one-time code goes with it.
+                  channel.current = "";
                   setUntold(false);
                   setAttempt(attempt + 1);
                 }}
@@ -1713,7 +1718,7 @@ export function ConnectStores({
           ? "Syncing…"
           : failed
             ? failed.status === "timed_out"
-              ? "Didn’t load. Try again"
+              ? "Didn’t load. Open to check"
               : instamartRefused(provider, failed)
                 ? "Didn’t load"
                 : ATTENTION_TEXT[failed.reason]
@@ -1982,7 +1987,7 @@ export function Results({
               : on && issue
                 ? (issue.address ??
                   (result?.status === "timed_out"
-                    ? `${name} didn’t load. Try again`
+                    ? `${name} didn’t load. Open to check`
                     : `${name}: ${issue.hint}`))
                 : on && result?.status === "found"
                   ? `${result.items.length} found`
@@ -2025,10 +2030,7 @@ export function Results({
           return issue || !on ? (
             <Button
               key={provider}
-              accessibilityLabel={
-                issue?.address ??
-                (access === "retry" && !retrySetup ? `Retry ${name}` : state)
-              }
+              accessibilityLabel={`${issue?.address ?? (access === "retry" && !retrySetup ? `Retry ${name}` : state)}${uncertain ? `. ${UNCONFIRMED}` : ""}`}
               style={[s.chip, s.issue, uncertain && s.wrap]}
               onPress={() => openStore(provider)}
             >
