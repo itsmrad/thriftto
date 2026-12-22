@@ -630,7 +630,12 @@ export function startSearch(options: {
       url: job.url,
       diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(storeTimeout(job.provider), elapsed(job.id, now()))} ms · 0 cards · no response`,
     }),
-    update: (job, result) => options.update(job.provider, result),
+    update: (job, result) => {
+      // For development only: no screen shows this line or reads it out.
+      if (typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic)
+        console.log(`[thriftto-search] ${job.provider}: ${result.diagnostic}`);
+      options.update(job.provider, result);
+    },
     done: (results) =>
       options.done(
         [...results.values()].flatMap((result) =>

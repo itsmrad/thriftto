@@ -86,7 +86,8 @@ export function signInRedirect(start: string, target: string) {
       url.pathname,
     ) ||
       (url.origin === "https://www.bigbasket.com" &&
-        url.pathname === "/auth/login/"))
+        url.pathname === "/auth/login/") ||
+      (url.origin === "https://www.amazon.in" && url.pathname === "/ax/claim"))
   );
 }
 

@@ -699,7 +699,8 @@ test("a refused Instamart sync keeps the store connected and says it is busy", a
   await act(async () =>
     page().onHttpError({ nativeEvent: { url: instamart, statusCode: 403 } }),
   );
-  ui.label(/^Instamart, Connected/);
+  ui.label(/^Instamart, Didn’t load/);
+  assert.ok(ui.labels().includes("Disconnect Instamart"));
   assert.match(ui.text(), /Instamart is busy/);
   assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
   await ui.press("Close store list");
@@ -726,7 +727,7 @@ async function refusedInstamart(t, before) {
 /** Then its Instamart row, opened and retried after the pause. */
 async function retriedInstamart(t, answer = "synced") {
   const { ui, page, refuse } = await refusedInstamart(t);
-  await ui.press(/^Instamart, Connected/);
+  await ui.press(/^Instamart, Didn’t load/);
   await ui.tick(60_000);
   await ui.press("Retry Instamart");
   const script = await ui.load(page());
@@ -787,7 +788,7 @@ test("closing a retried Instamart page before it answers keeps the refusal", asy
   const { ui, closed } = await retriedInstamart(t, "");
   await closed();
   assert.match(ui.text(), /Instamart is busy/);
-  ui.label(/^Instamart, Connected/);
+  ui.label(/^Instamart, Didn’t load/);
 });
 const priceChecks = {
   "Ask thriftto": async (t) => {
@@ -1021,7 +1022,7 @@ test("a refused Instamart page stops the price check it was running", async (t) 
   await ui.tick(59_000);
   await closed();
   assert.match(ui.text(), /Instamart is busy/);
-  ui.label(/^Instamart, Connected/);
+  ui.label(/^Instamart, Didn’t load/);
 });
 test("a page that shows both sign-in and account clears only its own store's label", async (t) => {
   const ui = await launch(t, false, ["instamart", "zepto"]);
@@ -1061,7 +1062,136 @@ test("timeouts show retry", async (t) => {
   await ui.press("Compare prices");
   await ui.tick(90000);
   assert.match(ui.text(), /Didn’t load in time/);
+  ui.label("Blinkit didn’t load. Open to check");
+  ui.label("Zepto didn’t load. Open to check");
   await ui.press("Connect your stores. 2 of 7 connected");
-  ui.label(/^Blinkit, Connected. Signed in/);
-  ui.label(/^Zepto, Connected. Guest/);
+  ui.label(/^Blinkit, Didn’t load. Open to check. Signed in/);
+  ui.label(/^Zepto, Didn’t load. Open to check. Guest/);
+  assert.doesNotMatch([...ui.labels(), ui.text()].join(" "), /\bConnected\b/);
+  assert.doesNotMatch(
+    [...ui.labels(), ui.text()].join(" "),
+    /cards|no response| ms /,
+  );
+});
+
+test("a connected store that answered with an error says why, never Connected", async (t) => {
+  const ui = await results(t);
+  await ui.press("Compare prices");
+  await ui.capture(
+    "blinkit",
+    JSON.stringify({
+      type: "thriftto-capture",
+      page: "ok",
+      candidates: [],
+      diagnostic: { cards: 0, reason: "parserError" },
+    }),
+  );
+  ui.label("Blinkit: The store page didn’t load");
+  await ui.press(/^Connect your stores\./);
+  ui.label(/^Blinkit, The store page didn’t load/);
+});
+
+test("a sign-in check with no clear answer says it couldn't tell, and a later answer replaces that", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  await openStores(ui);
+  await ui.press("Check sign-in on Blinkit");
+  const web = () => ui.webs()[0];
+  const answer = async () => {
+    const script = await ui.load(web());
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    return (state) =>
+      ui.send(web(), `thriftto-location:${token}:session:${state}`);
+  };
+  await (await answer())("unclear");
+  await ui.tick(14_999);
+  assert.match(ui.text(), /Checking sign-in on Blinkit/);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  await ui.tick(1);
+  assert.match(ui.text(), /Couldn’t tell if you’re signed in to Blinkit\./);
+  assert.doesNotMatch(ui.text(), /Checking sign-in|Signed in|Guest/);
+  await ui.press("Try again");
+  assert.match(ui.text(), /Checking sign-in on Blinkit/);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  const late = await answer();
+  await ui.tick(15_000);
+  assert.match(ui.text(), /Couldn’t tell/);
+  await late("signed-in");
+  assert.match(ui.text(), /Signed in/);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell|Checking sign-in/);
+  await ui.tick(60_000);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  // The store's page moves on: the answer is dropped and the wait starts again.
+  await ui.load(web());
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  await ui.tick(15_000);
+  await ui.press("Close");
+  assert.deepEqual(uris(ui), []);
+});
+
+for (const [name, account, signIn] of [
+  ["Zepto", "https://www.zepto.com/account", "https://www.zepto.com/login"],
+  [
+    "Amazon Now",
+    "https://www.amazon.in/",
+    "https://www.amazon.in/ax/claim?arb=1",
+  ],
+])
+  test(`${name} sending a signed-in user to its sign-in page leaves sign-in unknown`, async (t) => {
+    const store = name === "Zepto" ? "zepto" : "amazon-now";
+    const ui = await launch(t, false, [store]);
+    await openStores(ui);
+    await ui.press(`Check sign-in on ${name}`);
+    const web = () => ui.webs().find((w) => w.source.uri === account);
+    const script = await ui.load(web());
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    await ui.send(web(), `thriftto-location:${token}:session:signed-in`);
+    const page = web();
+    await act(async () => {
+      page.onNavigationStateChange({ url: signIn });
+      page.onLoad({ nativeEvent: { url: signIn } });
+    });
+    assert.doesNotMatch(ui.text(), /Guest|Signed in/);
+    await ui.press(`Close ${name}`);
+    const row = ui.label(new RegExp(`^${name}, Connected`));
+    assert.equal(row.accessibilityValue.text, "Sign-in status unknown");
+  });
+
+test("a signed-in user asked for the password again at checkout is not called a guest", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^View cart/);
+  await ui.press(/^Checkout on/);
+  await ui.press(/^Review on/);
+  const [job] = ui.webs();
+  await act(async () => job.onError({ nativeEvent: { url: job.source.uri } }));
+  await ui.press(/^Continue to/);
+  const [page] = ui.webs();
+  assert.equal(page.source.uri, "https://blinkit.com/");
+  await act(async () =>
+    page.onLoad({ nativeEvent: { url: "https://blinkit.com/login" } }),
+  );
+  assert.match(ui.text(), /You'll sign in on Blinkit to check out/);
+  await ui.press("Close Blinkit");
+  await ui.press("Close cart");
+  await openStores(ui);
+  const row = ui.label(/^Blinkit, /);
+  assert.doesNotMatch(row.accessibilityLabel, /Guest|Signed in/);
+  assert.equal(row.accessibilityValue.text, "Sign-in status unknown");
+});
+
+test("a background sync sent to the sign-in page leaves sign-in unknown", async (t) => {
+  const ui = await launch(t, false, ["zepto"]);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 30)], "ok", "signed-in");
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  const web = ui.webs().find((w) => w.source.uri.includes("zepto"));
+  await act(async () => {
+    web.onShouldStartLoadWithRequest({
+      url: "https://www.zepto.com/login",
+      isTopFrame: true,
+    });
+  });
+  assert.ok(!ui.labels().some((l) => /^Zepto, .*(Guest|Signed in)/.test(l)));
 });
