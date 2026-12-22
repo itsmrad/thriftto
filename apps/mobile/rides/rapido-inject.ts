@@ -23,12 +23,12 @@ function tick() {
     post(answer);
     return;
   }
-  if (answer.code !== "noPlaces") {
-    post(answer);
-    return;
-  }
   if (Date.now() - started >= LIMIT_MS) {
-    post({ state: "changed", code: "timeout" });
+    post(
+      answer.code === "noPlaces"
+        ? { state: "changed", code: "timeout" }
+        : answer,
+    );
     return;
   }
   setTimeout(tick, 250);

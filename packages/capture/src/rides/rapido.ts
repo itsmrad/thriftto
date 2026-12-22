@@ -62,6 +62,17 @@ const CITY_SPELLINGS: readonly (readonly string[])[] = [
   ["prayagraj", "allahabad"],
 ];
 
+const STATES =
+  "andhra pradesh|arunachal pradesh|assam|bihar|chhattisgarh|goa|gujarat|haryana|himachal pradesh|" +
+  "jharkhand|karnataka|kerala|madhya pradesh|maharashtra|manipur|meghalaya|mizoram|nagaland|odisha|" +
+  "punjab|rajasthan|sikkim|tamil nadu|telangana|tripura|uttar pradesh|uttarakhand|west bengal|" +
+  "andaman and nicobar islands|chandigarh|dadra and nagar haveli and daman and diu|delhi|" +
+  "jammu and kashmir|ladakh|lakshadweep|puducherry";
+/** What may follow the city, in this order. */
+const AFTER_CITY = new RegExp(
+  `^(?:, (?:${STATES}))?(?:,? \\d{6})?(?:, india)?$`,
+);
+
 function norm(value: unknown, max = 160): string | null {
   if (typeof value !== "string") return null;
   const text = value
@@ -123,7 +134,8 @@ function fareFromCard(card: Element): FareQuote["fare"] {
   ])
     node.remove();
   for (const node of [...copy.querySelectorAll("*")]) {
-    if (struck(node)) return null;
+    // A class can hide or strike a price through the stylesheet, which we cannot see.
+    if (struck(node) || node.hasAttribute("class")) return null;
     node.before(" ");
     node.after(" ");
   }
@@ -157,14 +169,14 @@ function samePlace(page: string, ours: RapidoPlace): boolean {
   const name = norm(ours.name);
   const city = norm(ours.city);
   if (!name || !city) return false;
-  const parts = page
+  const [first, second = "", ...rest] = page
     .split(",")
-    .map((part) => part.trim().toLowerCase())
-    .filter(Boolean);
-  if (parts.length < 2 || parts[0] !== name.toLowerCase()) return false;
-  const cities = citySpellings(city);
-  // shortcut: a later comma part can be a district or state with the same name as the city, upgrade when the page gives a city field
-  return parts.slice(1).some((part) => cities.has(part));
+    .map((part) => part.trim().toLowerCase());
+  return (
+    first === name.toLowerCase() &&
+    citySpellings(city).has(second) &&
+    AFTER_CITY.test(rest.map((part) => `, ${part}`).join(""))
+  );
 }
 
 function slug(name: string): string {

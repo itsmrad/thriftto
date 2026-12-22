@@ -141,6 +141,54 @@ test("place match needs the same name and city", () => {
   );
 });
 
+test("a place is name, city, then only state, PIN and India", () => {
+  const quotes = (page: string, name = "Koramangala", city = "Bengaluru") =>
+    rapidoQuotes(
+      read(
+        file("fares").replace("Koramangala, Bengaluru, Karnataka, India", page),
+      ),
+      { pickup: { name, city }, drop: trip.drop },
+    ).length;
+
+  for (const page of [
+    "Koramangala, Bengaluru, Karnataka, India",
+    "Koramangala, Bangalore, Karnataka, India",
+    "Koramangala, Bengaluru",
+    "Koramangala, Bengaluru, Karnataka 560034, India",
+    "Koramangala, Bengaluru, Karnataka, 560034, India",
+  ])
+    assert.equal(quotes(page), 5, page);
+  assert.equal(
+    quotes("Koramangala, Bengaluru, Karnataka, India", undefined, "Bangalore"),
+    5,
+  );
+
+  assert.equal(
+    quotes(
+      "Shivaji Nagar, Baramati, Pune, Maharashtra",
+      "Shivaji Nagar",
+      "Pune",
+    ),
+    0,
+  );
+  assert.equal(
+    quotes("Shivaji Nagar, Pune, Baramati, India", "Shivaji Nagar", "Pune"),
+    0,
+  );
+  for (const page of [
+    "Koramangala, Mysuru, Karnataka, India",
+    "Koramangala, Bengaluru Road, Hosur, Tamil Nadu, India",
+    "Koramangala, Bengaluru Nagar, Hosur, Tamil Nadu, India",
+    "Koramangala, Karnataka, India",
+    "Koramangala, 5th Block, Bengaluru, Karnataka, India",
+    "Koramangala, Bengaluru, Anekal, Karnataka, India",
+    "Koramangala, Bengaluru, India, Karnataka",
+    "Koramangala, Bengaluru, 560034, Karnataka",
+    "Bengaluru, Koramangala, Karnataka, India",
+  ])
+    assert.equal(quotes(page), 0, page);
+});
+
 test("remove or rename each marker: no price", () => {
   const full = file("fares");
   const cuts = [
@@ -225,6 +273,8 @@ test("half ranges, glued card text, promos and split amounts give no fare", () =
     ["<div>₹ 77 - ₹ 90<sup>50</sup></div>", null],
     ['<div>₹ 77 - ₹ 90</div><span aria-hidden="true">0</span>', null],
     ["<s>₹ 97 - </s>₹ 90", null],
+    ['<div class="price-prior-discount">₹ 97</div>', null],
+    ['<div class="d-none">₹ 97 - ₹ 120</div>', null],
   ];
   for (const [inner, fare] of cases) {
     const answer = read(card(inner));

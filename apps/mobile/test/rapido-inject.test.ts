@@ -106,14 +106,53 @@ test("page script posts once, waits for late fares, and gives up after its limit
   assert.equal(last.answer.code, "timeout");
 });
 
+function show(page: ReturnType<typeof run>, html: string) {
+  page.document.body.innerHTML = parseHTML(html).document.body.innerHTML;
+  for (const input of page.document.querySelectorAll("input")) {
+    const value = input.getAttribute("value");
+    if (value) (input as HTMLInputElement).value = value;
+  }
+}
+
+test("page script waits for fares drawn after the places", () => {
+  const loading = fares.replace(
+    /<div class="container-fluid eta-wrapper">.*(?=<\/div><\/unup-home>)/,
+    "",
+  );
+  assert.doesNotMatch(loading, /Select service/);
+
+  const slow = run("<html><body></body></html>");
+  show(slow, loading);
+  slow.advance(250);
+  slow.advance(250);
+  assert.equal(slow.posts.length, 0);
+  show(slow, fares);
+  slow.advance(250);
+  slow.advance(8_000);
+  assert.equal(slow.posts.length, 1);
+  const { answer } = JSON.parse(slow.posts[0] ?? "{}");
+  assert.equal(answer.state, "ok");
+  assert.equal(answer.data.vehicles.length, 5);
+
+  const never = run("<html><body></body></html>");
+  show(never, loading);
+  never.advance(7_750);
+  assert.equal(never.posts.length, 0);
+  never.advance(250);
+  assert.equal(never.posts.length, 1);
+  assert.deepEqual(JSON.parse(never.posts[0] ?? "{}").answer, {
+    state: "changed",
+    code: "noSelect",
+  });
+});
+
 test("page script posts noService from the closed fixture", () => {
   const page = run(closed);
   for (const input of page.document.querySelectorAll("input")) {
     const value = input.getAttribute("value");
     if (value) (input as HTMLInputElement).value = value;
   }
-  page.advance(0);
-  if (page.posts.length === 0) page.advance(250);
+  page.advance(8_000);
   assert.equal(page.posts.length, 1);
   const posted = JSON.parse(page.posts[0] ?? "{}") as {
     answer: { state: string; code?: string };
