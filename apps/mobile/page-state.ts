@@ -24,6 +24,12 @@ export function pageState(found: number, settled = false): Page {
     );
   if (
     !found &&
+    location.pathname === "/instamart/search" &&
+    /we['’]ll be back shortly/.test(text)
+  )
+    return "blocked";
+  if (
+    !found &&
     /access denied|request blocked|403 forbidden|you have been blocked/.test(
       text,
     )

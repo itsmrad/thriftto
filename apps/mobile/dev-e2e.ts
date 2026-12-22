@@ -173,6 +173,8 @@ export function drive(raw: string, session: string, app: Actions) {
         );
       log(result.status, {
         state,
+        account:
+          state === "login" ? "price-gate" : (result.session ?? "unknown"),
         label: app.label(provider, state),
         count: items.length,
         inStock: items.filter((row) => row.available).length,

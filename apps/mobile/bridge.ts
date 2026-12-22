@@ -82,9 +82,11 @@ export function signInRedirect(start: string, target: string) {
     url.origin === URL.parse(start)?.origin &&
     !url.username &&
     !url.password &&
-    /^\/(?:login|signin|sign-in|ap\/signin|account\/login)\/?$/i.test(
+    (/^\/(?:login|signin|sign-in|ap\/signin|account\/login)\/?$/i.test(
       url.pathname,
-    )
+    ) ||
+      (url.origin === "https://www.bigbasket.com" &&
+        url.pathname === "/auth/login/"))
   );
 }
 

@@ -1,5 +1,6 @@
 import { leafletCSS, leafletJS, leafletLicense } from "./capture.bundle.ts";
 import { type Coordinates, indiaPoint } from "./location.ts";
+import { mock } from "./mock-origin.ts";
 import { themes } from "./tokens.ts";
 
 export function mapPage(
@@ -11,7 +12,7 @@ export function mapPage(
   const start = indiaPoint(initial);
   return `<!doctype html><html lang="en"><head>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https://tile.openstreetmap.org data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${mock ?? "https://tile.openstreetmap.org"} data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <style>${leafletCSS}
 body{margin:0;font:13px system-ui;color:${c.ivory};background:${c.raised}}
 #map{position:absolute;inset:0;background:${c.raised}}
@@ -38,7 +39,7 @@ const map=L.map("map",{zoomControl:false,attributionControl:false,trackResize:fa
 map.setView(${JSON.stringify(start ? [start.latitude, start.longitude] : [22, 80])},${start ? 16 : 5});
 L.control.zoom({position:"topright"}).addTo(map);
 const notice=document.getElementById("notice");
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{noWrap:true,updateWhenIdle:true,keepBuffer:1,maxZoom:19})
+L.tileLayer("${mock ? `${mock}/tile` : "https://tile.openstreetmap.org"}/{z}/{x}/{y}.png",{noWrap:true,updateWhenIdle:true,keepBuffer:1,maxZoom:19})
  .on("tileerror",()=>notice.hidden=false).on("tileload",()=>notice.hidden=true).addTo(map);
 function settle(){
  document.body.classList.remove("moving");

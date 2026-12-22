@@ -76,16 +76,24 @@ export function storePoint(area: Area, device: Geocoder) {
   return result;
 }
 
+export const minutesAddressMap =
+  "https://www.flipkart.com/address-map/changeShippingAddress/add";
+
 export function storePositionScript(url: string, value: Coordinates) {
   const point = indiaPoint(value);
   if (
     !point ||
-    !["https://www.bigbasket.com/", "https://www.jiomart.com/"].includes(url)
+    ![
+      "https://www.bigbasket.com/",
+      "https://www.jiomart.com/",
+      minutesAddressMap,
+    ].includes(url)
   )
     return "";
-  return `(()=>{const page=${JSON.stringify(url)};
-    if(window!==top||location.href!==page)return;
+  return `(()=>{const page=location.href;
+    if(window!==top||${url === minutesAddressMap ? 'page.split("?")[0]' : "page"}!==${JSON.stringify(url)})return;
     const point=${JSON.stringify(point)};
+    ${url === minutesAddressMap ? 'window.dispatchEvent(new Event("thriftto-location-finished"));' : ""}
     const previous=Object.getOwnPropertyDescriptor(navigator,"geolocation");
     let active=true;
     let id=0;const watches=new Map();

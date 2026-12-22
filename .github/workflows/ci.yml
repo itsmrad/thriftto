@@ -21,5 +21,19 @@ jobs:
           node-version-file: .node-version
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm check
-      - run: corepack pnpm exec playwright install --with-deps chromium webkit
+      - run: corepack pnpm test:coverage
+      - name: Install Playwright browsers
+        # A slow Ubuntu mirror can stall this. apt keeps finished downloads, so a retry continues.
+        timeout-minutes: 13
+        run: |
+          for try in 1 2 3; do
+            if timeout --kill-after=10 240 corepack pnpm exec playwright install --with-deps chromium webkit; then exit 0; fi
+            echo "::warning::Browser install try $try failed or timed out"
+            # --with-deps runs apt through sudo, out of reach of timeout's signal.
+            sudo pkill -KILL -x 'apt-get|dpkg' || true
+            sleep 5
+            sudo dpkg --configure -a || true
+          done
+          exit 1
+      - run: corepack pnpm test:integration
       - run: corepack pnpm test:replay

@@ -27,9 +27,20 @@ import { type Area, restoreArea } from "./location";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { quoteAge, support } from "./quotes";
-import { HiddenPages, type Visible } from "./Stores";
+import {
+  HiddenPages,
+  instamartBusy,
+  type ListingAdd,
+  type Visible,
+} from "./Stores";
 import { PinConfirmation } from "./SwitchPin";
-import { ATTENTION_TEXT, type Job, PRODUCTION_PARALLEL } from "./search";
+import {
+  ATTENTION_TEXT,
+  INSTAMART_BUSY,
+  type Job,
+  PRODUCTION_PARALLEL,
+  type StoreResult,
+} from "./search";
 import {
   basketAdvice,
   cartSummary,
@@ -134,6 +145,8 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
     case "price_changed":
       return `Price changed from ${price(paise(item.priceInr))} to ${price(paise(result.priceInr))}.`;
     case "attention":
+      if (item.provider === "instamart" && result.reason === "blocked")
+        return "Instamart is busy. Check your cart there before adding again.";
       if (result.reason === "login")
         return `You'll sign in on ${STORES[item.provider].name} to check out.`;
       if (result.reason === "location")
@@ -161,6 +174,8 @@ export function checkoutPage(provider: Provider): Visible {
 }
 
 export function CartSheet({
+  consent,
+  listingAdd,
   testAdd,
   ask,
   handoff,
@@ -170,6 +185,7 @@ export function CartSheet({
   orders,
   setOrders,
   cart,
+  answered,
   update,
   connected,
   open,
@@ -177,6 +193,8 @@ export function CartSheet({
   reduced,
 }: {
   testAdd?: TestAdd | undefined;
+  consent?: React.ReactNode;
+  listingAdd?: React.RefObject<ListingAdd | undefined>;
   ask: Ask | undefined;
   choosePin: () => void;
   handoff: Provider | undefined;
@@ -185,6 +203,7 @@ export function CartSheet({
   setOffers: (next: ReviewItem[]) => void;
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
+  answered?: (provider: Provider, outcome: StoreResult) => void;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
   open: (page: Visible) => void;
@@ -293,6 +312,7 @@ export function CartSheet({
       mount: setJobs,
       update: (job, result) => {
         completed.add(job.id);
+        answered?.(job.provider, result);
         if (result.status === "found") partial.push(...result.items);
         setProgress({ done: completed.size, total: batch.length });
       },
@@ -335,6 +355,11 @@ export function CartSheet({
       return step
         ? step.reply("Quantity not confirmed.", "blocked")
         : proceed(provider);
+    if (provider === "instamart" && instamartBusy()) {
+      setMessage(INSTAMART_BUSY);
+      step?.reply(INSTAMART_BUSY, "blocked");
+      return;
+    }
     const first = pending.find((item) => currentPrice(item, pin, new Date()));
     if (!first) {
       step?.reply("Refresh a price before adding this item.", "blocked");
@@ -343,6 +368,7 @@ export function CartSheet({
     }
     setRunning({ provider, done: 0, total: 1 });
     let mounting: Job | undefined;
+    let release: (() => void) | undefined;
     let reservation: CartItem | undefined;
     run.current = startCheckout({
       provider,
@@ -350,6 +376,8 @@ export function CartSheet({
       cart: [first],
       connected,
       mount: (active) => {
+        release?.();
+        release = undefined;
         const job = active[0];
         mounting = job;
         setJobs([]);
@@ -364,8 +392,11 @@ export function CartSheet({
           }),
         ).then((saved) => {
           if (mounting !== job) return;
-          if (reserved && saved) setJobs(active);
-          else {
+          if (reserved && saved) {
+            const report = run.current?.event;
+            if (report) release = listingAdd?.current?.(job, report);
+            if (!release) setJobs(active);
+          } else {
             run.current?.cancel();
             run.current = undefined;
             setRunning(undefined);
@@ -430,6 +461,7 @@ export function CartSheet({
     ({ result }) => result?.status === "attention",
   )?.result;
 
+  if (consent) return consent;
   if (approval && pin)
     return (
       <Sheet
