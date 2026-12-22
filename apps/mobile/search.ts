@@ -229,7 +229,11 @@ export function restoreConnections(
         "until" in state
       ) {
         const closed = closedMinutes(`closed:${state.opens}`, new Date());
-        if (closed && closed.until === state.until) states[provider] = closed;
+        // Open again since: it needs a check, but stays known.
+        states[provider] =
+          closed && closed.until === state.until
+            ? closed
+            : initialConnection(provider);
       }
     }
   } catch {

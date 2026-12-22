@@ -212,6 +212,99 @@ test("location change invalidates results and session evidence before resync", a
   assert.match(ui.text(), /Syncing locations/);
   assert.ok(!ui.labels().some((l) => /lowest on|Signed in|Guest/.test(l)));
 });
+const claims = (ui) =>
+  [...ui.labels(), ...ui.text().split(" | ")].filter((text) =>
+    /lowest|cheapest|only on|not found for/i.test(text),
+  );
+for (const [name, opener] of [
+  ["add", /^Add Amul/],
+  ["product", /^Amul Toned Milk, 500 ml/],
+])
+  test(`an open ${name} sheet takes in a store that answers late`, async (t) => {
+    const ui = await launch(t);
+    await ui.search();
+    await ui.capture("zepto", [milk("zepto", 0, 30)]);
+    await ui.press(opener);
+    assert.match(ui.text(), /Not compared: Blinkit\./);
+    assert.deepEqual(claims(ui), []);
+    if (name === "product") {
+      await ui.press(/^Add Amul.* from Zepto/);
+      await ui.press("Increase quantity");
+    }
+    await ui.capture("blinkit", [milk("blinkit", 0, 28)]);
+    assert.doesNotMatch(ui.text(), /Not compared/);
+    ui.label(
+      name === "add" ? /^Blinkit, ₹28, lowest, / : /^Blinkit, ₹28.*, lowest/,
+    );
+    ui.label(name === "add" ? /^Zepto, ₹30, \+₹2/ : /^Zepto, ₹30/);
+    // The tile behind the sheet and one row in it.
+    assert.equal(ui.text().match(/\bLowest\b/g)?.length, 2);
+    assert.doesNotMatch(ui.text(), /Lowest of/);
+    // What the user had open stays chosen.
+    if (name === "product") {
+      assert.equal(ui.label(/^Zepto, ₹30/).accessibilityState.checked, true);
+      ui.label(/^2 items · ₹60 .* from Zepto/);
+    }
+  });
+test("a late store turns the lowest of two into the lowest of three", async (t) => {
+  const ui = await launch(t, false, [
+    "blinkit",
+    "zepto",
+    "instamart",
+    "jiomart",
+  ]);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 31)]);
+  assert.doesNotMatch(ui.text(), /Lowest/);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  assert.match(ui.text(), /Lowest of 2/);
+  await ui.press(/^Add Amul/);
+  assert.match(ui.text(), /Lowest of the 2 stores checked/);
+  ui.label(/^Zepto, ₹30, lowest of the 2 stores checked/);
+  await ui.capture("swiggy", [instamartMilk]);
+  assert.match(ui.text(), /Lowest of 3/);
+  assert.match(ui.text(), /Not compared: JioMart\./);
+  ui.label(/^Instamart, ₹29, lowest of the 3 stores checked/);
+  ui.label(/^Zepto, ₹30, \+₹1 more than Instamart/);
+});
+test("Minutes stays a known store after it opens again", async (t) => {
+  const ui = await launch(t, false, ["blinkit", "flipkart-minutes"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 30)]);
+  await ui.capture("flipkart", "closed:3:00 PM");
+  ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Blinkit/);
+  await ui.tick(31 * 60_000);
+  // Its setup is waiting; a search now cancels that and doesn't ask Minutes.
+  await ui.press("Compare prices");
+  await ui.capture("blinkit", [milk("blinkit", 0, 30)]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Blinkit/);
+  await ui.press(/^Add Amul/);
+  assert.match(ui.text(), /Not compared: Flipkart Minutes\./);
+  assert.deepEqual(claims(ui), []);
+});
+test("a search during the setup for a new area names the stores that aren't set up yet", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Connect your stores/);
+  await ui.press(/^Edit default delivery location/);
+  await ui.send(
+    ui.webs().find((w) => w.source.html),
+    JSON.stringify({ lat: 12, lng: 77 }),
+  );
+  await ui.tick(401);
+  await ui.press("Confirm location");
+  const web = ui.webs().find((w) => w.source.uri.includes("blinkit"));
+  const script = await ui.load(web);
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(web, `thriftto-location:${token}:synced`);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
+  await ui.press(/^Add Amul/);
+  assert.match(ui.text(), /Not compared: Zepto\./);
+  assert.deepEqual(claims(ui), []);
+});
 test("sign-in can always be rechecked and the old label goes when a check starts", async (t) => {
   const ui = await results(t);
   await ui.press(/^Connect your stores/);

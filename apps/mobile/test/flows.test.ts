@@ -3565,6 +3565,22 @@ test("checking a store searches again with that store, so the lowest price is ri
       }
 });
 
+test("a confirmed store that didn't answer is searched again once it is checked", () => {
+  const app = storeApp(["blinkit", "zepto"], []);
+  app.search();
+  act(() =>
+    app.searches[0]?.update("blinkit", {
+      status: "timed_out",
+      url: "https://blinkit.com/",
+    }),
+  );
+  app.check();
+  app.done(false);
+  assert.equal(app.searches.length, 2);
+  assert.deepEqual(app.asked(), ["blinkit", "zepto"]);
+  act(() => app.renderer.unmount());
+});
+
 test("the lowest price names a store that is still loading or whose check failed", () => {
   const app = storeApp(["blinkit", "zepto"], []);
   app.search();
@@ -3663,9 +3679,17 @@ test("a store that stays unconfirmed keeps its place in the list", async () => {
   assert.deepEqual(unshown(), ["blinkit", "zepto"]);
   connect("blinkit", false);
   assert.deepEqual(unshown(), ["zepto"]);
+  connect("blinkit", true);
   // Switched off on purpose reads like never set up, not like a failed check.
   act(() => find("store-state").props.disconnect("blinkit"));
   assert.deepEqual(Object.keys(find("store-state").props.states), ["zepto"]);
+  assert.deepEqual(unshown(), ["zepto"]);
+  // A new area keeps the store known; forgetting the location doesn't.
+  const states = () => Object.entries(find("store-state").props.states);
+  act(() => find("store-state").props.reset());
+  assert.deepEqual(states(), [["zepto", "address"]]);
+  act(() => find("store-state").props.reset(true));
+  assert.deepEqual(states(), []);
   act(() => renderer.unmount());
 });
 

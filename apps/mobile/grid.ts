@@ -2,7 +2,11 @@ import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture.ts";
 import { type CartItem, paise } from "./cart.ts";
 import { packSize, quoteAge, unitPrice } from "./quotes.ts";
 import type { PackGroup } from "./search.ts";
-import { availableQuantity, type ProductPacks } from "./shopping.ts";
+import {
+  availableQuantity,
+  type ProductPacks,
+  UNCONFIRMED,
+} from "./shopping.ts";
 
 export const SORTS = ["Relevance", "Price", "Unit price", "Quantity"] as const;
 export type Sort = (typeof SORTS)[number];
@@ -45,6 +49,30 @@ export function lowest(
     unit: unitPrice(pack.pack, value),
     others: new Set(offers.map((offer) => offer.provider)).size - 1,
   };
+}
+
+/**
+ * The one rule for calling a pack's lowest price "Lowest": plainly if every store in play has answered for a confirmed
+ * area, with the number of stores compared if some are left out, and not at all if fewer than two could be compared.
+ */
+export function lowestClaim(
+  pack: PackGroup,
+  now: Date,
+  missing: readonly Provider[],
+  unconfirmed: readonly Provider[],
+) {
+  const low = lowest(pack, now, unconfirmed);
+  if (!low) return undefined;
+  if (!missing.length && !unconfirmed.length)
+    return { all: true, label: "Lowest", short: "Lowest" };
+  const count = low.others + 1;
+  return count < 2
+    ? undefined
+    : {
+        all: false,
+        label: `Lowest of the ${count} stores checked`,
+        short: `Lowest of ${count}`,
+      };
 }
 
 export function sortProducts(
@@ -113,7 +141,9 @@ export function storeOptions(
         .sort((a, b) => paise(a.priceInr) - paise(b.priceInr))[0];
       const shown = item ?? offers[0];
       const reason = !shown
-        ? "Not found for this pack"
+        ? unconfirmed.includes(provider)
+          ? UNCONFIRMED
+          : "Not found for this pack"
         : !shown.available
           ? "Out of stock"
           : !item

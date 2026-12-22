@@ -3,7 +3,7 @@ import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, paise } from "./cart";
-import { current, lowest } from "./grid";
+import { current, lowest, lowestClaim } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
@@ -69,6 +69,7 @@ export function ProductSheet({
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
   const allUnsure = product.packs.every((pack) => pack.items.every(unsure));
   const best = lowest(group, now, unconfirmed)?.pricePaise;
+  const claim = lowestClaim(group, now, missing, unconfirmed);
   const savings =
     Math.max(
       0,
@@ -224,10 +225,12 @@ export function ProductSheet({
                   now={now}
                   key={entry.id}
                   item={entry}
-                  best={
+                  claim={
                     current(entry, now) &&
                     !unsure(entry) &&
                     paise(entry.priceInr) === best
+                      ? claim
+                      : undefined
                   }
                   unsure={unsure(entry) && !allUnsure}
                   delta={
@@ -350,14 +353,14 @@ export function ProductSheet({
 function StoreOffer({
   now,
   item,
-  best,
+  claim,
   unsure,
   delta,
   selected,
   choose,
 }: {
   item: ReviewItem;
-  best: boolean;
+  claim: ReturnType<typeof lowestClaim>;
   unsure: boolean;
   delta: number;
   now: Date;
@@ -372,7 +375,7 @@ function StoreOffer({
     <Button
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
-      accessibilityLabel={`${name}, ${price(value)}, ${stock}, ${age.label}, ${unitPrice(item.pack, value)?.label ?? ""}${best ? ", cheapest" : ""}${unsure ? `, ${UNCONFIRMED}` : ""}${item.mrpInr ? `, MRP ${price(paise(item.mrpInr))}` : ""}`}
+      accessibilityLabel={`${name}, ${price(value)}, ${stock}, ${age.label}, ${unitPrice(item.pack, value)?.label ?? ""}${claim ? `, ${claim.label.toLowerCase()}` : ""}${unsure ? `, ${UNCONFIRMED}` : ""}${item.mrpInr ? `, MRP ${price(paise(item.mrpInr))}` : ""}`}
       disabled={!item.available}
       style={s.offer}
       onPress={() => choose(item)}
@@ -387,13 +390,14 @@ function StoreOffer({
           {stock} · {age.label}
         </Text>
         {unsure && <Text style={s.meta}>{UNCONFIRMED}</Text>}
+        {claim && !claim.all && <Text style={s.lowest}>{claim.label}</Text>}
       </View>
       <View style={s.end}>
         <Text style={[s.rowText, !item.available && s.muted]}>
           {item.available ? price(value) : "—"}
         </Text>
-        {best ? (
-          <Text style={s.lowest}>Lowest</Text>
+        {claim?.all ? (
+          <Text style={s.lowest}>{claim.label}</Text>
         ) : item.available && delta > 0 && !selected ? (
           <Text style={s.meta}>+{price(delta)}</Text>
         ) : null}

@@ -85,6 +85,7 @@ import {
   ADDRESS_PAGES,
   activeSyncStores,
   connectionState,
+  initialConnection,
   instamartRefused,
   type Job,
   missingStores,
@@ -496,7 +497,8 @@ function Compare() {
     if (typeof minutes !== "object") return;
     const timer = setTimeout(
       () => {
-        disconnect("flipkart-minutes");
+        // Open again, so it needs a check. It stays known, unlike a store the user disconnects.
+        record("flipkart-minutes", initialConnection("flipkart-minutes"));
         if (savedArea?.locality)
           setQueue((current) =>
             current.includes("flipkart-minutes")
@@ -507,7 +509,7 @@ function Compare() {
       Math.max(1000, minutes.until - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [minutes, savedArea?.locality, disconnect]);
+  }, [minutes, savedArea?.locality, record]);
   const onboarded = useRef(false);
   useEffect(() => {
     if (firstRun && ready && !onboarded.current) {
@@ -583,6 +585,9 @@ function Compare() {
     query,
   );
   const products = showing && searched ? matches.products : [];
+  /** An open sheet shows the current offers, so a store that answers late counts. */
+  const latest = (opened: ProductPacks) =>
+    matches.products.find((product) => product.key === opened.key) ?? opened;
   const brandList = brands(products);
   const sorted = sortProducts(
     byBrand(
@@ -754,7 +759,7 @@ function Compare() {
       void updateCart((current) =>
         unconfirmPrices(current, pin ? { pin } : {}),
       );
-    reset();
+    reset(!pin);
     setSynced([]);
     setLastStore(undefined);
     setRefusal(undefined);
@@ -1347,11 +1352,11 @@ function Compare() {
       />
       {addFor && (
         <AddSheet
-          product={addFor}
+          product={latest(addFor)}
+          missing={missing}
           cart={cart}
           connected={connected}
           unconfirmed={unshown}
-          missing={missing}
           now={now}
           reduced={reduced}
           close={() => setAddFor(undefined)}
@@ -1369,12 +1374,12 @@ function Compare() {
       )}
       {details && (
         <ProductSheet
-          product={details}
+          product={latest(details)}
+          missing={missing}
           initial={0}
           now={now}
           cart={cart}
           unconfirmed={unshown}
-          missing={missing}
           reduced={reduced}
           refresh={() => submit(query)}
           close={() => setDetails(undefined)}
