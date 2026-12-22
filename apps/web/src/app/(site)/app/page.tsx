@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import "../pages.css";
-import { type Mode, modes } from "../modes";
+import { instamart, type Mode, modes } from "../modes";
 import { Art, Shot } from "../pictures";
 
 export const metadata: Metadata = {
@@ -66,9 +66,9 @@ export default function App() {
             </ul>
             <nav className="actions chips" aria-label="On this page">
               {Object.entries(modes).map(([id, { name }]) => (
-                <a key={id} href={`#${id}`}>
+                <Link key={id} href={`#${id}`}>
                   {name}
-                </a>
+                </Link>
               ))}
             </nav>
           </div>
@@ -84,7 +84,7 @@ export default function App() {
       <Section
         id="groceries"
         title="Groceries from seven stores"
-        lead="Blinkit, Zepto, Instamart, BigBasket, JioMart, Flipkart Minutes and Amazon Now, searched for your delivery location."
+        lead={`Blinkit, Zepto, Instamart, BigBasket, JioMart, Flipkart Minutes and Amazon Now, searched for your delivery location. ${instamart}`}
         points={[
           "Compare packs by the price per kilo or litre",
           "Paste a list and see how much of it each store has",

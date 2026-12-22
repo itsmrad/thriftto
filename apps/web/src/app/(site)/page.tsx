@@ -30,9 +30,9 @@ export default function Home() {
               <Link className="btn" href="/app">
                 See the app
               </Link>
-              <a className="btn quiet" href="#how">
+              <Link className="btn quiet" href="#how">
                 How to read a price
-              </a>
+              </Link>
             </p>
           </div>
         </div>
@@ -133,7 +133,7 @@ export default function Home() {
 
       <section className="sec wrap">
         <div className="hd">
-          <h2>What you can compare</h2>
+          <h2>What thriftto compares, and what’s coming</h2>
         </div>
         <ul className="modes">
           {ids.map((id) => (

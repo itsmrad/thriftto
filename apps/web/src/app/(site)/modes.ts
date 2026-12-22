@@ -1,17 +1,19 @@
 /* What the site says about each mode, the same on home and /app. A mode "works" only once it
    is proven; until then groceries are being tested and the rest are on their way. */
 const coming = "On its way";
+// Said wherever Instamart is named as a store the app searches. Remove once it works.
+export const instamart = "Instamart isn’t working yet.";
 
 export const modes = {
   groceries: {
     name: "Groceries",
     status: "In the app, still being tested",
-    count: "7 stores",
+    count: "7 stores, still being tested",
     short: "Blinkit, Zepto and 5 more stores",
     where:
       "Blinkit, Zepto, Instamart, BigBasket, JioMart, Flipkart Minutes and Amazon Now.",
-    site: "No grocery prices. Sharing them from the app isn’t built yet.",
-    app: "In the app, still being tested. It searches the stores for your delivery location and adds items to the cart of the store you choose.",
+    site: "These pages show no grocery prices. Sharing them from the app isn’t built yet.",
+    app: `In the app, still being tested. It searches the stores for your delivery location and adds items to the cart of the store you choose. ${instamart}`,
   },
   food: {
     name: "Food delivery",

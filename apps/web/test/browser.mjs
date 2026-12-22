@@ -10,7 +10,7 @@ import { chromium } from "playwright";
 
 const web = join(import.meta.dirname, "..");
 
-test("Back keeps the page after the skip link and a link to another page", async (t) => {
+test("Back keeps the page after the skip link and after a link within the page", async (t) => {
   if (!existsSync(join(web, ".next/BUILD_ID")))
     execFileSync(
       "corepack",
@@ -54,4 +54,24 @@ test("Back keeps the page after the skip link and a link to another page", async
   await page.waitForURL(`${url}/help`);
   await page.waitForFunction(() => document.title.startsWith("Help"));
   await page.getByRole("heading", { level: 1, name: "Help" }).waitFor();
+
+  // A link to a part of the same page, pressed with the keyboard.
+  await page.goto(url, { waitUntil: "networkidle" });
+  const title = page.getByRole("heading", {
+    level: 1,
+    name: /^Compare before/,
+  });
+  await page
+    .getByRole("link", { name: "How to read a price", exact: true })
+    .press("Enter");
+  await page.waitForFunction(
+    () =>
+      location.hash === "#how" &&
+      Math.abs(document.getElementById("how").getBoundingClientRect().top) < 5,
+  );
+  await page.locator("footer").getByRole("link", { name: "Help" }).click();
+  await page.waitForURL(`${url}/help`);
+  await page.goBack();
+  await page.waitForURL(`${url}/#how`);
+  await title.waitFor();
 });
