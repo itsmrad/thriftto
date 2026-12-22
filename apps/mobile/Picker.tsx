@@ -3,7 +3,7 @@ import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, paise } from "./cart";
-import { current, lowest } from "./grid";
+import { canSayLowest, current, lowest } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
@@ -225,8 +225,8 @@ export function ProductSheet({
                   key={entry.id}
                   item={entry}
                   best={
+                    canSayLowest(missing, unconfirmed) &&
                     current(entry, now) &&
-                    !unsure(entry) &&
                     paise(entry.priceInr) === best
                   }
                   unsure={unsure(entry) && !allUnsure}

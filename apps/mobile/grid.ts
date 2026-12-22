@@ -2,7 +2,11 @@ import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture.ts";
 import { type CartItem, paise } from "./cart.ts";
 import { packSize, quoteAge, unitPrice } from "./quotes.ts";
 import type { PackGroup } from "./search.ts";
-import { availableQuantity, type ProductPacks } from "./shopping.ts";
+import {
+  availableQuantity,
+  type ProductPacks,
+  UNCONFIRMED,
+} from "./shopping.ts";
 
 export const SORTS = ["Relevance", "Price", "Unit price", "Quantity"] as const;
 export type Sort = (typeof SORTS)[number];
@@ -17,6 +21,14 @@ export function current(item: ReviewItem, now: Date) {
     !quoteAge(item.observedAt, now).stale &&
     paise(item.priceInr) > 0
   );
+}
+
+/** The one rule for calling a price lowest: every store in play has answered, for a confirmed area. */
+export function canSayLowest(
+  missing: readonly Provider[],
+  unconfirmed: readonly Provider[],
+) {
+  return !missing.length && !unconfirmed.length;
 }
 
 /** Lowest confirmed price; `unconfirmed` stores may serve another area. Pass none to read a price for display only. */
@@ -113,7 +125,9 @@ export function storeOptions(
         .sort((a, b) => paise(a.priceInr) - paise(b.priceInr))[0];
       const shown = item ?? offers[0];
       const reason = !shown
-        ? "Not found for this pack"
+        ? unconfirmed.includes(provider)
+          ? UNCONFIRMED
+          : "Not found for this pack"
         : !shown.available
           ? "Out of stock"
           : !item

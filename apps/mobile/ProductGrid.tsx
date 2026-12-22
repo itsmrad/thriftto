@@ -12,6 +12,7 @@ import { FEE_CONFIG, feesFor } from "./basket";
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import {
+  canSayLowest,
   cartLines,
   lowest,
   SORTS,
@@ -288,7 +289,7 @@ export function ProductTile({
     ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
     : "";
   const summary = low
-    ? `${price(low.pricePaise)}, ${unsure || missing.length ? "" : "lowest "}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
+    ? `${price(low.pricePaise)}, ${canSayLowest(missing, unconfirmed) ? "lowest " : ""}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
     : stale
       ? "price outdated"
       : "out of stock";
@@ -460,16 +461,20 @@ export function AddSheet({
   close: () => void;
   add: (item: ReviewItem, quantity: number, pinned: boolean) => void;
 }) {
-  const [packIndex, setPackIndex] = useState(0);
+  const [size, setSize] = useState(product.packs[0]?.pack);
   const [chosen, setChoice] = useState<Choice>("auto");
   const [quantity, setQuantity] = useState(1);
-  const pack = product.packs[packIndex] ?? product.packs[0];
+  // By name: a store that answers late can change the order.
+  const pack =
+    product.packs.find((entry) => entry.pack === size) ?? product.packs[0];
   if (!pack) return null;
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
+  const sayLowest = canSayLowest(missing, unconfirmed);
   const recommended =
     !!best &&
+    sayLowest &&
     feesFor(FEE_CONFIG.stores[best.item.provider], best.pricePaise) !== null;
   const labelled = !noneConfirmed(connected, unconfirmed);
   const options = storeOptions(pack, connected, unconfirmed, cart, now);
@@ -552,7 +557,7 @@ export function AddSheet({
             {name}
           </Text>
           <Text style={s.metaBody}>{pack.pack}</Text>
-          {only ? (
+          {only && sayLowest ? (
             <Text style={s.heroPrice}>Only on {STORES[only].name}</Text>
           ) : low ? (
             <Text style={s.heroPrice}>From {price(low.pricePaise)}</Text>
@@ -571,14 +576,14 @@ export function AddSheet({
           accessibilityLabel="Pack size"
           contentContainerStyle={s.chips}
         >
-          {product.packs.map((entry, index) => (
+          {product.packs.map((entry) => (
             <Button
               key={entry.pack}
               accessibilityRole="radio"
               accessibilityLabel={entry.pack}
               accessibilityState={{ checked: entry === pack }}
               onPress={() => {
-                setPackIndex(index);
+                setSize(entry.pack);
                 setChoice("auto");
               }}
               style={[s.chip, entry === pack && s.chipOn]}
@@ -641,14 +646,16 @@ export function AddSheet({
             deltaPaise === undefined
               ? ""
               : deltaPaise === 0
-                ? "Lowest"
+                ? sayLowest
+                  ? "Lowest"
+                  : ""
                 : `+${price(deltaPaise)}`;
           return (
             <Button
               key={provider}
               accessibilityRole="radio"
               accessibilityState={{ checked: on, disabled: !!reason }}
-              accessibilityLabel={`${store}, ${reason ?? `${amount}, ${unchecked ? UNCONFIRMED : delta === "Lowest" ? "lowest price" : `${delta} more than lowest`}, in stock, ${age?.label}`}`}
+              accessibilityLabel={`${store}, ${reason ?? `${amount}, ${unchecked ? `${UNCONFIRMED}, ` : sayLowest && !deltaPaise ? "lowest price, " : deltaPaise && best ? `${delta} more than ${STORES[best.item.provider].name}, ` : ""}in stock, ${age?.label}`}`}
               disabled={!!reason}
               onPress={() => setChoice(provider)}
               style={[s.option, on && s.optionOn]}
@@ -672,7 +679,7 @@ export function AddSheet({
               {!reason && (
                 <View style={s.end}>
                   <Text style={s.optionPrice}>{amount}</Text>
-                  <Text style={[s.meta, deltaPaise === 0 && s.lowest]}>
+                  <Text style={[s.meta, delta === "Lowest" && s.lowest]}>
                     {delta}
                   </Text>
                 </View>

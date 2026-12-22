@@ -262,12 +262,15 @@ export async function launch(
       web,
       JSON.stringify({
         ...context,
-        data: JSON.stringify({
-          type: "thriftto-capture",
-          page,
-          candidates,
-          session,
-        }),
+        data:
+          typeof candidates === "string"
+            ? candidates
+            : JSON.stringify({
+                type: "thriftto-capture",
+                page,
+                candidates,
+                session,
+              }),
       }),
     );
   }

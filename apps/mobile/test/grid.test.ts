@@ -412,7 +412,7 @@ test("auto-adjust promises nothing when the cheapest store is unsure or its fees
   }
 });
 
-test("a store that wasn't compared is named beside the lowest price", () => {
+test("a store that wasn't compared is named, and no price is called lowest", () => {
   const props = {
     product: product([quote("zepto", "30"), quote("jiomart", "35")]),
     cart: [],
@@ -425,17 +425,69 @@ test("a store that wasn't compared is named beside the lowest price", () => {
   };
   for (const component of ["AddSheet", "ProductSheet"]) {
     const { renderer, texts } = render(component, props);
-    assert.ok(texts().includes("Lowest"));
     assert.ok(texts().includes("Not compared: Blinkit."), component);
-    assert.ok(!texts().includes("Not found for this pack"));
+    const claims = () =>
+      renderer.root
+        .findAll((node) => ["button", "Text"].includes(String(node.type)))
+        .map((node) =>
+          String(node.props.accessibilityLabel ?? node.props.children),
+        )
+        .filter((text) =>
+          /lowest|cheapest|recommended|only on|not found/i.test(text),
+        );
+    assert.deepEqual(claims(), []);
     act(() => renderer.unmount());
     const all = render(component, { ...props, missing: [] });
     assert.ok(!all.texts().some((text) => /Not compared/.test(text)));
+    assert.ok(all.texts().includes("Lowest"));
     act(() => all.renderer.unmount());
   }
   const tile = render("ProductTile", props);
   tile.label(/, ₹30, on Zepto, 1 more store/);
   act(() => tile.renderer.unmount());
+  // An unconfirmed store may show less, or not have the pack in the other area.
+  const unsure = { ...props, missing: [], unconfirmed: ["blinkit"] };
+  const second = render("ProductTile", unsure);
+  second.label(/, ₹30, on Zepto, 1 more store/);
+  act(() => second.renderer.unmount());
+  const sheet = render("AddSheet", unsure);
+  sheet.label("Blinkit, Location not confirmed");
+  sheet.label(/^JioMart, ₹35, \+₹5 more than Zepto, in stock/);
+  act(() => sheet.renderer.unmount());
+  const alone = render("AddSheet", {
+    ...unsure,
+    product: product([quote("zepto", "30")]),
+  });
+  assert.ok(alone.texts().includes("From ₹30"));
+  act(() => alone.renderer.unmount());
+});
+
+test("the chosen pack stays chosen when a late store changes the order", () => {
+  const litre = quote("zepto", "50", { pack: "1 l" });
+  const packs = (...items: ReviewItem[]) => ({
+    product: { key: "milk", packs: groupByPack(items, []) },
+    cart: [],
+    connected: ["zepto", "blinkit"],
+    missing: [],
+    unconfirmed: [],
+    now,
+    reduced: true,
+  });
+  const before = packs(quote("zepto", "30"), litre);
+  const { renderer, label } = render("AddSheet", before);
+  const { type } = renderer.root;
+  const after = packs(
+    quote("zepto", "30"),
+    litre,
+    quote("blinkit", "20", { pack: "1 l" }),
+  );
+  assert.equal(after.product.packs[0]?.pack, "1 l");
+  act(() => renderer.update(createElement(type, after)));
+  assert.equal(label("500 ml").props.accessibilityState.checked, true);
+  act(() => label("1 l").props.onPress());
+  act(() => renderer.update(createElement(type, before)));
+  assert.equal(label("1 l").props.accessibilityState.checked, true);
+  act(() => renderer.unmount());
 });
 
 test("a product sold by one store hides auto-adjust and names the store", () => {
@@ -618,7 +670,7 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
   const mixed = show("AddSheet", both, ["blinkit"]);
   assert.ok(mixed.texts.includes("From ₹25"));
   assert.equal(count(mixed.texts), 1);
-  assert.equal(mixed.texts.filter((text) => text === "Lowest").length, 1);
+  assert.ok(!mixed.texts.includes("Lowest"));
   assert.ok(
     mixed.labels.some((text) => text.startsWith(`Blinkit, ₹20, ${note}`)),
   );
@@ -638,7 +690,7 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
     ["blinkit"],
   );
   assert.ok(sheet.texts.includes("Save ₹2 vs the most expensive store"));
-  assert.equal(sheet.texts.filter((text) => text === "Lowest").length, 1);
+  assert.ok(!sheet.texts.includes("Lowest"));
   assert.equal(count(sheet.texts), 2, "one store row, one pack");
   assert.ok(sheet.labels.includes(`1 l, ₹35, ${note}`));
   const bare = show("ProductSheet", both, connected);
@@ -646,4 +698,5 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
   assert.ok(!bare.texts.some((text) => /Lowest|Save/.test(text)));
   const confirmed = show("ProductSheet", both, []);
   assert.ok(confirmed.texts.includes("Save ₹5 vs the most expensive store"));
+  assert.equal(confirmed.texts.filter((text) => text === "Lowest").length, 1);
 });

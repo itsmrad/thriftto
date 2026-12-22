@@ -277,10 +277,17 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     observe,
     firstRun,
     unshown,
-    reset: () => {
+    /** `forget` drops the stores too; otherwise each stays known but has to be set up for the new area. */
+    reset: (forget = false) => {
       setSessions({});
       setUnshown([]);
-      setStates({});
+      setStates((previous) =>
+        Object.fromEntries(
+          PROVIDERS.filter((provider) => !forget && previous?.[provider]).map(
+            (provider) => [provider, initialConnection(provider)],
+          ),
+        ),
+      );
     },
     states: states ?? {},
     record,
@@ -297,6 +304,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     },
     disconnect: (provider: Provider) => {
       setSessions(({ [provider]: _, ...rest }) => rest);
+      setUnshown((previous) => previous.filter((p) => p !== provider));
       setStates((previous) => {
         const { [provider]: _, ...rest } = previous ?? {};
         return rest;
