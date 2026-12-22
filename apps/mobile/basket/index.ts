@@ -282,8 +282,9 @@ export function optimizeBasket({
         normalize(offer.variant) !== variant
       )
         continue;
-      if (offer.provider === item.provider && original !== offer) continue;
-      const movable = original === offer || !(needsReview(item) || item.pinned);
+      const movable =
+        original === offer ||
+        !(offer.provider === item.provider || needsReview(item) || item.pinned);
       if (quoteAge(offer.observedAt, now).stale) {
         old.add(store);
         if (movable && !stale.includes(item.key)) stale.push(item.key);
@@ -323,6 +324,9 @@ export function optimizeBasket({
     current,
   );
   const compared: FeeState[] = [];
+  const total = best?.totalPaise ?? null;
+  // A plan never swaps an item for another listing at its own store, but that listing can be cheaper.
+  let beaten = false;
   const left: LeftOut[] = [];
   for (const provider of PROVIDERS) {
     const store = stores.indexOf(provider);
@@ -342,8 +346,11 @@ export function optimizeBasket({
             : belowMinimum(fees[provider], paise)
               ? "order too small"
               : undefined;
-    if (!reason) compared.push(state);
-    else
+    if (!reason) {
+      compared.push(state);
+      const fee = feesFor(fees[provider], paise) ?? 0;
+      if (total !== null && paise + fee < total) beaten = true;
+    } else
       left.push({
         provider,
         reason,
@@ -358,6 +365,7 @@ export function optimizeBasket({
   const [only, ...more] = best?.orders ?? [];
   const lowest =
     exact &&
+    !beaten &&
     only &&
     !more.length &&
     !cart.some((item) => item.pinned) &&

@@ -344,6 +344,23 @@ test("a plan split over two stores, or held by a pin, is never called the lowest
   assert.equal(left, "Left out: Blinkit (fees not known).");
 });
 
+test("a plan is not called the lowest while the item's own store lists the same thing for less", () => {
+  const zepto = at("zepto", "60");
+  const twin = { ...at("zepto", "20"), id: "zepto:9", productId: "9" };
+  const offers = [zepto, twin, at("jiomart", "66")];
+  const cart = [line(zepto)];
+  assert.equal(verdict(offers, { cart })[0], undefined);
+  const { plan } = basketAdvice(cart, offers, PROVIDERS, [], now);
+  // The plan keeps the chosen product, as before.
+  assert.equal(plan?.split?.totalPaise, 9000);
+  assert.equal(plan?.lowest, undefined);
+  twin.priceInr = "70";
+  assert.equal(
+    verdict(offers, { cart })[0],
+    `Lowest of the 2 stores checked, ${LIMIT}`,
+  );
+});
+
 test("a store that refuses so small an order is left out of the number", () => {
   const fees = rules(
     "jiomart",
