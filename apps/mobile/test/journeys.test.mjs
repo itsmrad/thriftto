@@ -582,7 +582,8 @@ test("a refused Instamart sync keeps the store connected and says it is busy", a
   await act(async () =>
     page().onHttpError({ nativeEvent: { url: start, statusCode: 403 } }),
   );
-  ui.label(/^Instamart, Connected/);
+  ui.label(/^Instamart, Didn’t load/);
+  assert.ok(ui.labels().includes("Disconnect Instamart"));
   assert.match(ui.text(), /Instamart is busy/);
   assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
   await ui.press("Close store list");
@@ -616,7 +617,7 @@ async function refusedInstamart(t, before) {
 /** Then its Instamart row, opened and retried after the pause. */
 async function retriedInstamart(t, answer = "synced") {
   const { ui, page, refuse } = await refusedInstamart(t);
-  await ui.press(/^Instamart, Connected/);
+  await ui.press(/^Instamart, Didn’t load/);
   await ui.tick(60_000);
   await ui.press("Retry Instamart");
   const script = await ui.load(page());
@@ -677,7 +678,7 @@ test("closing a retried Instamart page before it answers keeps the refusal", asy
   const { ui, closed } = await retriedInstamart(t, "");
   await closed();
   assert.match(ui.text(), /Instamart is busy/);
-  ui.label(/^Instamart, Connected/);
+  ui.label(/^Instamart, Didn’t load/);
 });
 const priceChecks = {
   "Ask thriftto": async (t) => {
@@ -744,7 +745,7 @@ test("a refused Instamart page stops the price check it was running", async (t) 
   await ui.tick(59_000);
   await closed();
   assert.match(ui.text(), /Instamart is busy/);
-  ui.label(/^Instamart, Connected/);
+  ui.label(/^Instamart, Didn’t load/);
 });
 test("a page that shows both sign-in and account clears only its own store's label", async (t) => {
   const ui = await launch(t, false, ["instamart", "zepto"]);
@@ -784,7 +785,27 @@ test("timeouts show retry", async (t) => {
   await ui.press("Compare prices");
   await ui.tick(90000);
   assert.match(ui.text(), /Didn’t load in time/);
+  ui.label("Blinkit didn’t load. Try again");
+  ui.label("Zepto didn’t load. Try again");
   await ui.press("Connect your stores. 2 of 7 connected");
-  ui.label(/^Blinkit, Connected. Signed in/);
-  ui.label(/^Zepto, Connected. Guest/);
+  ui.label(/^Blinkit, Didn’t load. Try again. Signed in/);
+  ui.label(/^Zepto, Didn’t load. Try again. Guest/);
+  assert.doesNotMatch([...ui.labels(), ui.text()].join(" "), /\bConnected\b/);
+});
+
+test("a connected store that answered with an error says why, never Connected", async (t) => {
+  const ui = await results(t);
+  await ui.press("Compare prices");
+  await ui.capture(
+    "blinkit",
+    JSON.stringify({
+      type: "thriftto-capture",
+      page: "ok",
+      candidates: [],
+      diagnostic: { cards: 0, reason: "parserError" },
+    }),
+  );
+  ui.label("Blinkit: The store page didn’t load");
+  await ui.press(/^Connect your stores\./);
+  ui.label(/^Blinkit, The store page didn’t load/);
 });

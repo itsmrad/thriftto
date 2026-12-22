@@ -1627,17 +1627,25 @@ export function ConnectStores({
               : session === "price-gate" && !on
                 ? "Sign in required for prices"
                 : "Sign-in status unknown";
+        // A failed search never reads "Connected".
+        const failed = on ? attention : undefined;
         const state = pending.includes(provider)
           ? "Syncing…"
-          : typeof access === "object"
-            ? connectionLabel(provider, access)
-            : {
-                address: "Set location",
-                login:
-                  provider === "flipkart-minutes" ? minutesSignIn : "Sign in",
-                retry: "Retry",
-                connected: "Connected",
-              }[access];
+          : failed
+            ? failed.status === "timed_out"
+              ? "Didn’t load. Try again"
+              : instamartRefused(provider, failed)
+                ? "Didn’t load"
+                : ATTENTION_TEXT[failed.reason]
+            : typeof access === "object"
+              ? connectionLabel(provider, access)
+              : {
+                  address: "Set location",
+                  login:
+                    provider === "flipkart-minutes" ? minutesSignIn : "Sign in",
+                  retry: "Retry",
+                  connected: "Connected",
+                }[access];
         return (
           <View key={provider} style={s.row}>
             <Button
@@ -1654,8 +1662,8 @@ export function ConnectStores({
                 <Text
                   style={[
                     s.badge,
-                    on && s.bestText,
-                    access === "retry" && s.warn,
+                    on && !failed && s.bestText,
+                    (access === "retry" || failed) && s.warn,
                   ]}
                 >
                   {state}
@@ -1666,22 +1674,18 @@ export function ConnectStores({
                     <Text style={s.note}>
                       {instamartRefused(provider, result)
                         ? INSTAMART_BUSY
-                        : on && provider === "instamart" && attention
-                          ? attention.status === "timed_out"
-                            ? STATUS_TEXT.timed_out
-                            : ATTENTION_TEXT[attention.reason]
-                          : on && unshown.includes(provider)
-                            ? `${UNCONFIRMED} · Check in ${name}`
-                            : on ||
-                                (synced.includes(provider) &&
-                                  (access === "retry" ||
-                                    session === "price-gate"))
-                              ? `Location synced · ${area.locality}`
-                              : session === "price-gate"
-                                ? UNCONFIRMED
-                                : access === "login"
-                                  ? "Sign in to set location"
-                                  : `Finish location on ${name}`}
+                        : on && unshown.includes(provider)
+                          ? `${UNCONFIRMED} · Check in ${name}`
+                          : on ||
+                              (synced.includes(provider) &&
+                                (access === "retry" ||
+                                  session === "price-gate"))
+                            ? `Location synced · ${area.locality}`
+                            : session === "price-gate"
+                              ? UNCONFIRMED
+                              : access === "login"
+                                ? "Sign in to set location"
+                                : `Finish location on ${name}`}
                     </Text>
                   )}
                 {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
@@ -1895,13 +1899,18 @@ export function Results({
           const state =
             result === "loading"
               ? STATUS_TEXT.loading
-              : on && result?.status === "found"
-                ? `${result.items.length} found`
-                : on && result?.status === "no_results"
-                  ? "No matches"
-                  : retrySetup
-                    ? `${name}: Couldn’t verify prices. Retry`
-                    : connectionLabel(provider, access);
+              : on && issue
+                ? (issue.address ??
+                  (result?.status === "timed_out"
+                    ? `${name} didn’t load. Try again`
+                    : `${name}: ${issue.hint}`))
+                : on && result?.status === "found"
+                  ? `${result.items.length} found`
+                  : on && result?.status === "no_results"
+                    ? "No matches"
+                    : retrySetup
+                      ? `${name}: Couldn’t verify prices. Retry`
+                      : connectionLabel(provider, access);
           const uncertain = on && unshown.includes(provider);
           const content = (
             <>
