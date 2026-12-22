@@ -27,7 +27,11 @@ export type PageJob<T> = PageRequest & {
   place?: PlaceHint & { confirmedAt: number };
 };
 
-export type CommandResult = "accepted" | "refused" | "unknown";
+/**
+ * `behind-rides`: nothing was pressed, because ride pages hold the slots. The same id may be used again
+ * once one of them ends. Only the user ends a ride.
+ */
+export type CommandResult = "accepted" | "refused" | "unknown" | "behind-rides";
 
 export type OpenPage = {
   /** Presses one of the page's named buttons, once per id. It is never repeated. */
@@ -36,6 +40,11 @@ export type OpenPage = {
   show: (visible?: boolean) => void;
   /** Rides: `searching` while a driver is looked for, `locked` once one is found. */
   become: (kind: "held" | "locked" | "searching") => boolean;
+  /**
+   * It waits for ride pages, or couldn't press anything because of them. Say so on the screen, and
+   * offer to end the ride search. `subscribe` tells when to ask again.
+   */
+  behindRides: () => boolean;
   close: () => void;
 };
 
@@ -141,6 +150,10 @@ export function createEngine(options: {
         shown: run.shown,
       };
     });
+    notify();
+  }
+
+  function notify() {
     for (const listener of listeners) listener();
   }
 
@@ -187,6 +200,7 @@ export function createEngine(options: {
     const slot = run.slot;
     run.slot = undefined;
     slot?.release();
+    notify();
   }
 
   function mount(run: Run) {
@@ -232,6 +246,7 @@ export function createEngine(options: {
     const slot = limiter.acquire(run.adapter, kind, owner);
     if (run.owner === owner) run.slot = slot;
     else slot.release();
+    notify();
   }
 
   /** A page that already gave its result is gone, and nobody asked for that. */
@@ -370,6 +385,7 @@ export function createEngine(options: {
           run: async () => "refused",
           show() {},
           become: () => false,
+          behindRides: () => false,
           close() {},
         };
       }
@@ -397,15 +413,19 @@ export function createEngine(options: {
         run.locked = kind !== "held";
         // A locked page has no deadline: a ride can take long.
         if (run.locked) timers.clear(run.timer);
+        notify();
         return true;
       }
       return {
         become,
+        behindRides: () => !!run.slot?.behindRides(),
         run({ id, name }) {
           const { doc } = run;
           if (!doc || run.seen.includes(id)) return Promise.resolve("refused");
           if (!run.locked && !become("locked"))
-            return Promise.resolve("refused");
+            return Promise.resolve(
+              run.slot?.behindRides() ? "behind-rides" : "refused",
+            );
           run.seen = [...run.seen, id];
           run.pressed = true;
           return new Promise((resolve) => {

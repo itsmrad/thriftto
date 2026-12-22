@@ -2,6 +2,7 @@ node_modules/
 .pnpm-store/
 dist/
 apps/mobile/capture.bundle.ts
+apps/mobile/sources.bundle.ts
 build/
 .expo/
 *.tsbuildinfo

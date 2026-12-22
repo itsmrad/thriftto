@@ -1,4 +1,5 @@
 import { type Coordinates, indianPin, indiaPoint } from "./location.ts";
+import { mock } from "./mock-origin.ts";
 
 export const mapOrigin = "https://map.thriftto.invalid/";
 export const mapAgent =
@@ -43,7 +44,15 @@ function part(...values: unknown[]) {
   return "";
 }
 
-export function places(data: unknown): Place[] {
+function phase(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .match(/\bphase\s*(\d+)\b/)?.[1];
+}
+
+export function places(data: unknown, expected = ""): Place[] {
+  const requested = phase(expected);
   const features = record(data).features;
   const rows = Array.isArray(features)
     ? features
@@ -89,6 +98,7 @@ export function places(data: unknown): Place[] {
     );
     const locality = [...new Set([area, city].filter(Boolean))].join(", ");
     if (!locality || locality.length > 80) continue;
+    if (requested && phase(locality) !== requested) continue;
     const postal = String(props.postcode ?? "").trim();
     const pin = indianPin.test(postal) ? postal : "";
     if (
@@ -107,9 +117,26 @@ export async function geocode(
   signal: AbortSignal,
   request: typeof fetch,
   submitted = false,
+  selection?: Place,
 ) {
+  if (mock)
+    return [
+      {
+        point: { latitude: 22, longitude: 80.1 },
+        locality: "Example Park",
+        pin: "500001",
+      },
+    ];
   const query = typeof input === "string" ? input.trim() : "";
   const point = typeof input === "string" ? undefined : indiaPoint(input);
+  const picked =
+    point &&
+    selection &&
+    Math.abs(selection.point.latitude - point.latitude) < 0.0001 &&
+    Math.abs(selection.point.longitude - point.longitude) < 0.0001
+      ? selection
+      : undefined;
+  const expected = picked?.locality ?? query;
   if (
     !point &&
     (query.length < 3 ||
@@ -133,7 +160,8 @@ export async function geocode(
         redirect: "error",
         headers: { "User-Agent": mapAgent, Accept: "application/json" },
       });
-      if (response.ok && !signal.aborted) return places(await response.json());
+      if (response.ok && !signal.aborted)
+        return places(await response.json(), expected);
     } catch {
     } finally {
       clearTimeout(timer);
@@ -154,10 +182,12 @@ export async function geocode(
     await new Promise((resolve) =>
       setTimeout(resolve, nextFallback - Date.now()),
     );
-  if (signal.aborted || Date.now() < nextFallback) return primary;
+  if (signal.aborted) return primary;
+  const known = primary.length || !picked ? primary : [picked];
+  if (Date.now() < nextFallback) return known;
   nextFallback = Date.now() + 1050;
   const fallback = await lookup(
     `https://nominatim.openstreetmap.org/${point ? "reverse" : "search"}?${params}&format=jsonv2&addressdetails=1&accept-language=en${point ? "&zoom=16" : "&countrycodes=in&limit=5"}`,
   );
-  return fallback.length ? fallback : primary;
+  return fallback.length || signal.aborted ? fallback : known;
 }

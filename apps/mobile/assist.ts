@@ -40,13 +40,16 @@ export function splitRequest(
   };
   return request.safeParse(input).success ? input : undefined;
 }
-export function withConsent(send: Ask, confirm: () => Promise<boolean>): Ask {
+export function withConsent(
+  send: Ask,
+  confirm: (task: Request["task"], signal: AbortSignal) => Promise<boolean>,
+): Ask {
   let allowed = false;
   return async (input, signal) => {
     if (signal.aborted) return;
     if (input.task !== "status" && !allowed) {
-      allowed = await confirm();
-      if (!allowed || signal.aborted) return;
+      if (!(await confirm(input.task, signal)) || signal.aborted) return;
+      allowed = true;
     }
     return send(input, signal);
   };

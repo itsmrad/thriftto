@@ -201,7 +201,7 @@ export function parseToken(input: string) {
   return /^[\x21-\x7E]{1,512}$/.test(token) ? token : undefined;
 }
 
-function storeHost(hostname: string) {
+export function storeHost(hostname: string) {
   const host = hostname.toLowerCase();
   if (host === "instamart.in" || host === "swiggy.com") return "instamart";
   return PROVIDERS.find((provider) => STORES[provider].host === host);
@@ -504,6 +504,12 @@ export function acceptCapture(raw: unknown, expected: Provider, now: Date) {
   }
   const message = raw as Record<string, unknown>;
   const diagnostic = parserDiagnostic(message.diagnostic);
+  const session: import("./session.ts").Session | undefined =
+    message.session === "signed-in" ||
+    message.session === "guest" ||
+    message.session === "unclear"
+      ? message.session
+      : undefined;
   if (
     message.type !== "thriftto-capture" ||
     !Array.isArray(message.candidates) ||
@@ -513,6 +519,7 @@ export function acceptCapture(raw: unknown, expected: Provider, now: Date) {
         key !== "type" &&
         key !== "candidates" &&
         key !== "page" &&
+        !(key === "session" && session) &&
         !(key === "diagnostic" && diagnostic),
     ) ||
     ("page" in message &&
@@ -550,7 +557,13 @@ export function acceptCapture(raw: unknown, expected: Provider, now: Date) {
       observedAt,
     });
   }
-  return { items, dropped, page, ...(diagnostic ? { diagnostic } : {}) };
+  return {
+    items,
+    dropped,
+    page,
+    ...(session ? ({ session } as const) : {}),
+    ...(diagnostic ? { diagnostic } : {}),
+  };
 }
 
 export function applyEdit(items: ReviewItem[], id: string, patch: ItemPatch) {

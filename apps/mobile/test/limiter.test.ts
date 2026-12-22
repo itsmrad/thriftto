@@ -379,6 +379,96 @@ test("fares that wait for a held ride with the same company stop nobody", async 
   assert.equal(take(), "+fares");
 });
 
+test("reopening the ride screen during a held ride stops no other mode", async () => {
+  const { open, take, time, limiter } = await setup();
+  const rides = [S.uber, S.ola, S.rapido].map((source) =>
+    open(source.id, source),
+  );
+  assert.equal(rides[0]?.become("searching"), true);
+  assert.equal(rides[0]?.become("locked"), true);
+  rides[1]?.release();
+  rides[2]?.release();
+  open("before", S.blinkit).release();
+  take();
+  open("fares", S.uber);
+  open("other", S.ola).release();
+  open("a", S.zepto);
+  open("cart", S.bigbasket, "locked");
+  assert.equal(take(), "+other, +a, +cart");
+  time.advance(45 * 60_000);
+  assert.deepEqual(
+    limiter.pages().map(({ source, mounted }) => [source, mounted]),
+    [
+      ["uber", true],
+      ["bigbasket", true],
+      ["uber", false],
+    ],
+  );
+});
+
+test("a read put back in line during a pause is refused, not kept waiting", async () => {
+  const { open, take, limiter } = await setup();
+  for (const source of [S.blinkit, S.zepto, S.bigbasket])
+    open(source.id, source);
+  const fares = open("fares", S.uber);
+  take();
+  limiter.pause("bigbasket");
+  assert.equal(fares.become("user"), true);
+  assert.equal(take(), "again bigbasket, refused bigbasket");
+  assert.equal(limiter.pages().length, 3);
+});
+
+test("a page that becomes the user's is never the one that makes room", async () => {
+  const { open, take } = await setup();
+  open("a", S.blinkit, "locked");
+  open("b", S.zepto, "locked");
+  const fares = open("fares", S.uber);
+  open("older", S.jiomart, "user");
+  take();
+  assert.equal(fares.become("user"), true);
+  assert.equal(take(), "stop older");
+  assert.equal(fares.become("held"), true);
+});
+
+test("a held ride that starts closes the user's oldest page, not the one just opened", async () => {
+  const { open, take, limiter } = await setup();
+  const fares = open("fares", S.uber);
+  open("one", S.blinkit, "user");
+  open("two", S.zepto, "user");
+  limiter.set({ online: false });
+  open("again", S.uber);
+  open("ride", S.uber, "locked");
+  take();
+  assert.equal(fares.become("user"), true);
+  limiter.set({ online: true });
+  assert.equal(take(), "stop one, +ride");
+});
+
+test("a cart job knows when it waits for rides, and when only for other carts", async () => {
+  const { open, take } = await setup();
+  const rides = [S.uber, S.ola].map((source) => open(source.id, source));
+  for (const ride of rides) ride.become("locked");
+  const read = open("read", S.blinkit);
+  assert.equal(read.behindRides(), true);
+  const cart = open("cart", S.zepto, "locked");
+  assert.equal(cart.behindRides(), true);
+  assert.equal(rides[0]?.behindRides(), false);
+  rides[0]?.release();
+  assert.equal(take(), "+uber, +ola, +read, +cart");
+  assert.equal(cart.behindRides(), false);
+  rides[1]?.release();
+  open("second", S.jiomart, "locked");
+  const third = open("third", S.bigbasket, "locked");
+  assert.equal(take(), "+second");
+  assert.equal(third.behindRides(), false);
+  read.release();
+  // A ride search holds every waiting page back.
+  open("fares", S.uber);
+  assert.equal(third.behindRides(), true);
+  third.release();
+  assert.equal(third.behindRides(), false);
+});
+
 test("a held ride that ends the search as it starts leaves three pages", async () => {
   const { open, take, limiter } = await setup();
   for (const source of [S.blinkit, S.zepto, S.bigbasket])
@@ -522,6 +612,31 @@ test("a refusal before the saved pauses are read keeps them all", async () => {
     assert.equal(pausedUntil("amazon"), time.now() + 25 * 60_000);
     assert.equal(pausedUntil("zepto"), time.now() + 60_000);
   }
+});
+
+test("a good read or a refusal before the saved pauses are read counts", async () => {
+  const time = clock();
+  const until = time.now() + 60_000;
+  const storage = disk(
+    JSON.stringify({
+      zepto: { until: time.now() - 1, step: 1 },
+      blinkit: { until, step: 1 },
+      swiggy: { until, step: 0 },
+    }),
+  );
+  const limiter = createLimiter({ storage, ...time });
+  limiter.good("blinkit");
+  limiter.pause("zepto");
+  await flush();
+  assert.equal(limiter.pausedUntil("blinkit"), undefined);
+  assert.equal(limiter.pausedUntil("zepto"), time.now() + 60_000);
+  assert.deepEqual(Object.keys(JSON.parse(storage.value ?? "")).sort(), [
+    "swiggy",
+    "zepto",
+  ]);
+  // The next refusal goes on from the saved step.
+  time.advance(60_000);
+  assert.equal(limiter.pause("zepto") - time.now(), 30 * 60_000);
 });
 
 test("a clock set back a day doesn't make a pause longer", async () => {
@@ -778,6 +893,8 @@ test("any order of events keeps the limit, loses no page and tells each owner on
           const before = seen.kind;
           seen.kind = isLocked(seen) && kind === "user" ? before : kind;
           if (!seen.page.become(kind)) seen.kind = before;
+          else if (kind === "user")
+            assert.equal(seen.status, "mounted", `seed ${seed}: user closed`);
           break;
         }
         default:
@@ -786,6 +903,12 @@ test("any order of events keeps the limit, loses no page and tells each owner on
           else time.advance(random(90_000));
       }
       check();
+      for (const one of all)
+        assert.ok(
+          one.status !== "waiting" ||
+            !limiter.pausedUntil(one.source.site as "zepto"),
+          `seed ${seed}: ${one.source.id} waits during a pause`,
+        );
       assert.deepEqual(
         limiter.pages().filter((page) => page.mounted).length,
         all.filter((one) => one.status === "mounted").length,

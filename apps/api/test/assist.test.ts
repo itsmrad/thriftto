@@ -82,6 +82,12 @@ test("split explanation uses only optimizer prices and hides labels from the mod
     JSON.stringify(model.doGenerateCalls[0]?.prompt),
     /milk|bread|eggs/,
   );
+  assert.deepEqual(
+    model.doGenerateCalls[0]?.providerOptions?.anthropic?.thinking,
+    {
+      type: "disabled",
+    },
+  );
   const noBaseline = await run({ ...input, single: null });
   assert.match(JSON.stringify(noBaseline.body), /No single store/);
   assert.doesNotMatch(JSON.stringify(noBaseline.body), /You save/);

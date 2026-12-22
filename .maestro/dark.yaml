@@ -1,0 +1,30 @@
+appId: host.exp.Exponent
+---
+- tapOn:
+    text: "Open"
+    optional: true
+- extendedWaitUntil:
+    visible: "Search groceries"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Continue"
+    commands:
+      - tapOn:
+          point: "50%,20%"
+- runFlow:
+    file: search.yaml
+    env:
+      QUERY: "refusal"
+- extendedWaitUntil:
+    visible: "Instamart is busy. Retry in a minute"
+    timeout: 60000
+- runFlow:
+    file: search.yaml
+    env:
+      QUERY: "login"
+- extendedWaitUntil:
+    visible: "Sign in to Blinkit"
+    timeout: 60000
+- assertVisible: "Instamart is busy. Retry in a minute"
+- takeScreenshot: dark-store-recovery
