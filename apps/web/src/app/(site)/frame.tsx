@@ -4,7 +4,7 @@ import localFont from "next/font/local";
 import { cookies } from "next/headers";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { NavLink } from "./nav-link";
+import { FocusMain, NavLink } from "./nav-link";
 import { pickTheme } from "./theme";
 
 // Figtree from its official release, see _font/OFL.txt.
@@ -38,6 +38,7 @@ export async function Frame({ children }: { children: ReactNode }) {
           </div>
         </header>
         {children}
+        <FocusMain />
         <footer>
           <div className="wrap">
             <p>thriftto doesn’t sell anything.</p>
