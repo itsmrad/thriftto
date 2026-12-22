@@ -16,7 +16,7 @@ import type { Provider } from "../../stores";
 import { money, unitPrice } from "../../units";
 import { Icon, Store } from "../icons";
 import { AddChoice, type Choice, Shortcut } from "../shopping";
-import { Retry, Snapshot } from "../snapshot";
+import { Heading, Retry, Snapshot } from "../snapshot";
 import { Checking } from "./loading";
 
 const categories = [
@@ -176,7 +176,7 @@ function Card({
             {stores[best.provider]}
           </>
         ) : (
-          `${offers.length} store${offers.length === 1 ? "" : "s"} checked`
+          `Recorded at ${offers.length} store${offers.length === 1 ? "" : "s"}`
         )}
       </p>
     </article>
@@ -217,7 +217,7 @@ function Detail({
           <Photo label={label} sizes="(min-width: 900px) 480px, 90vw" />
         </div>
         <div className="detail-info">
-          <h1>{label}</h1>
+          <Heading>{label}</Heading>
           <p className="muted">
             {variant} · {pack}
           </p>
@@ -355,7 +355,7 @@ async function Results({
     return (
       <section className="empty">
         <Icon name="search" size={28} />
-        <h1>{result}</h1>
+        <Heading>{result}</Heading>
         {result === unavailable && <Retry />}
       </section>
     );
@@ -377,7 +377,7 @@ async function Results({
           />
         ) : (
           <section className="empty">
-            <h1>This pack is no longer in the results</h1>
+            <Heading>This pack is no longer in the results</Heading>
             <Link className="primary" href={search}>
               Back to results
             </Link>
@@ -390,9 +390,9 @@ async function Results({
       {!result.groups.length ? (
         <section className="empty">
           <Icon name="search" size={28} />
-          <h1>
+          <Heading>
             {empty ? "No prices yet for this PIN" : `No matches for “${query}”`}
-          </h1>
+          </Heading>
           <p>
             {empty
               ? "This page shows only prices from a price file on this server, and it has none for this PIN. It can’t open stores, and the thriftto app isn’t in the App Store or Google Play yet."
@@ -402,7 +402,7 @@ async function Results({
       ) : (
         <section>
           <div className="results-head">
-            <h1>“{query}”</h1>
+            <Heading>“{query}”</Heading>
             <p className="muted">
               {result.groups.length} pack
               {result.groups.length === 1 ? "" : "s"} · PIN {pin} · Item prices
@@ -455,7 +455,7 @@ export default async function Page({ searchParams }: PageProps<"/search">) {
   const query = typeof params.q === "string" ? params.q.trim() : "";
   const sku = typeof params.sku === "string" ? params.sku : "";
   return (
-    <main id="content" className="wrap">
+    <main id="content" className="wrap" tabIndex={-1}>
       {/* A new key for every request: the last search's prices never stay up. */}
       {params.pin === undefined && params.q === undefined ? (
         <Home />
