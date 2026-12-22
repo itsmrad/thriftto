@@ -498,6 +498,167 @@ test("a verified visible location starts one PIN-bound price check and never sen
   act(() => renderer.unmount());
 });
 
+test("Android location replies carry only the origin and still need the live page's one-time code", () => {
+  const uri = "https://www.swiggy.com/instamart";
+  const origin = "https://www.swiggy.com";
+  function open(ios: boolean) {
+    const startSearch = test.mock.fn((_options: unknown) => ({ cancel() {} }));
+    let jobs = 0;
+    const { renderer, find } = renderScreen(
+      "Stores",
+      {
+        background: true,
+        page: { provider: "instamart", uri, mode: "address" },
+        unverified() {},
+        pin: offer.pin,
+        locality: "Sample Area",
+      },
+      {
+        "./search": { ...require("../search.ts"), startSearch },
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./ui": { design: { ios }, palette: {} },
+        "expo-crypto": { randomUUID: () => `job${++jobs}` },
+      },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    const { props } = find("web");
+    return {
+      load() {
+        act(() => props.onLoadStart({ nativeEvent: { url: uri } }));
+        act(() => props.onLoad({ nativeEvent: { url: uri } }));
+      },
+      leave: () => act(() => props.onLoadStart({ nativeEvent: { url: uri } })),
+      reply: (url: string, token: string) =>
+        act(() =>
+          props.onMessage({
+            nativeEvent: { url, data: `thriftto-location:${token}:synced` },
+          }),
+        ),
+      checks: () => startSearch.mock.callCount(),
+      close: () => act(() => renderer.unmount()),
+    };
+  }
+  const android = open(false);
+  android.load();
+  for (const other of [
+    "https://swiggy.com",
+    "http://www.swiggy.com",
+    "https://www.swiggy.com:8443",
+    `${origin}/`,
+    `${origin}/restaurants`,
+    "https://blinkit.com",
+    "null",
+    "",
+  ])
+    android.reply(other, "job1");
+  android.reply(origin, "another-job");
+  assert.equal(android.checks(), 0);
+  // The old page answers while the next one loads, then again once it is up.
+  android.leave();
+  android.reply(origin, "job1");
+  android.load();
+  android.reply(origin, "job1");
+  assert.equal(android.checks(), 0);
+  android.reply(origin, "job2");
+  android.reply(origin, "job2");
+  assert.equal(android.checks(), 1);
+  android.close();
+
+  const iphone = open(true);
+  iphone.load();
+  iphone.reply(origin, "job1");
+  assert.equal(iphone.checks(), 0);
+  iphone.reply(uri, "job1");
+  assert.equal(iphone.checks(), 1);
+  iphone.close();
+});
+
+test("an Android Minutes sign-in gate is recognised from the opened page, not the origin-only sender", () => {
+  const observe = test.mock.fn();
+  const uri =
+    "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL";
+  const gate =
+    "https://www.flipkart.com/hyperlocal-preview-page?marketplace=HYPERLOCAL&originalUrl=%2Fflipkart-minutes-store";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      background: true,
+      page: { provider: "flipkart-minutes", mode: "address", uri },
+      unverified() {},
+      observe,
+      pin: offer.pin,
+      locality: "Sample Area",
+    },
+    {
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./minutes-hours": require("../minutes-hours.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript() {} },
+  );
+  const { props } = find("web");
+  act(() => props.onNavigationStateChange({ url: gate }));
+  act(() =>
+    props.onMessage({
+      nativeEvent: {
+        url: "https://www.flipkart.com",
+        data: "thriftto-location:job:login",
+      },
+    }),
+  );
+  assert.deepEqual(
+    [...(observe.mock.calls[0]?.arguments ?? [])],
+    ["flipkart-minutes", "guest"],
+  );
+  act(() => renderer.unmount());
+});
+
+test("Android mock pages answer as the store they stand in for", () => {
+  const mock = "http://127.0.0.1:9089";
+  for (const ios of [false, true]) {
+    const startSearch = test.mock.fn((_options: unknown) => ({ cancel() {} }));
+    const { renderer, find } = renderScreen(
+      "Stores",
+      {
+        background: true,
+        page: {
+          provider: "zepto",
+          uri: "https://www.zepto.com/",
+          mode: "address",
+        },
+        unverified() {},
+        pin: offer.pin,
+        locality: "Sample Area",
+      },
+      {
+        "./search": { ...require("../search.ts"), startSearch },
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./mock-origin": { mock },
+        "./ui": { design: { ios }, palette: {} },
+      },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    const { props } = find("web");
+    const reply = (url: string) =>
+      act(() =>
+        props.onMessage({
+          nativeEvent: { url, data: "thriftto-location:job:synced" },
+        }),
+      );
+    act(() => props.onLoad({ nativeEvent: { url: props.source.uri } }));
+    reply("http://127.0.0.1:9090");
+    assert.equal(startSearch.mock.callCount(), 0);
+    reply(mock);
+    assert.equal(startSearch.mock.callCount(), ios ? 0 : 1);
+    act(() => renderer.unmount());
+  }
+});
+
 test("the visible Minutes sheet supplies the chosen point only when Add New opens", () => {
   const storePoint = require("../store-point.ts");
   const map = "https://www.flipkart.com/address-map/changeShippingAddress/add";
@@ -1294,6 +1455,62 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
     renderer.root.findAll((node) => String(node.type) === "web").length,
     0,
   );
+  act(() => renderer.unmount());
+});
+
+test("Android adds from the kept Instamart page at the address the store moved it to", () => {
+  const url = "https://www.swiggy.com/instamart/search?query=milk";
+  const moved = `${url}&custom_back=true`;
+  const search = { kind: "search", id: "i", provider: "instamart", url };
+  const listingAdd: { current?: import("../Stores.tsx").ListingAdd } = {};
+  const searched = test.mock.fn();
+  const { find, renderer } = renderScreen(
+    "Stores",
+    { jobs: [search], report: searched, listingAdd },
+    { "./capture.bundle": require("../capture.bundle.ts") },
+    "HiddenPages",
+    false,
+    { injectJavaScript() {} },
+  );
+  const { props } = find("web");
+  const reply = (body: object) =>
+    find("web").props.onMessage({
+      nativeEvent: {
+        url: "https://www.swiggy.com",
+        data: JSON.stringify({ operation: "job", href: moved, ...body }),
+      },
+    });
+  act(() => {
+    props.onLoadStart({ nativeEvent: { url } });
+    props.onLoadStart({ nativeEvent: { url: moved } });
+    props.onLoad({ nativeEvent: { url: moved } });
+    reply({ data: "prices" });
+    renderer.update(
+      createElement(
+        renderer.root.type as ComponentType<Record<string, unknown>>,
+        { jobs: [], listingAdd, retainListing: true },
+      ),
+    );
+  });
+  assert.equal(searched.mock.calls.at(-1)?.arguments[1].listingUrl, moved);
+  const cartJob = {
+    kind: "cart",
+    id: "line",
+    provider: "instamart",
+    url: moved,
+    productId: "search-aaaaaaaa",
+    quantity: 1,
+    priceInr: "31",
+    searchOnly: true,
+  } as const;
+  const report = test.mock.fn();
+  act(() => {
+    assert.ok(listingAdd.current?.(cartJob, report));
+  });
+  reply({ product: "search-bbbbbbbb", data: "job" });
+  assert.equal(report.mock.callCount(), 0);
+  reply({ product: cartJob.productId, data: "job" });
+  assert.equal(report.mock.calls[0]?.arguments[1].readback, true);
   act(() => renderer.unmount());
 });
 
