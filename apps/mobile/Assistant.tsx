@@ -99,12 +99,6 @@ export function Assistant({
   // compareList() lists the complete stores first.
   const partial = stores.findIndex((store) => store.missing.length);
   const matched = current.filter((line) => line.chosen);
-  // A line is open until it is searched and, if something was found, chosen.
-  const checking =
-    !!busy ||
-    current.some(
-      (l) => !l.chosen && (l.items?.some((i) => i.available) ?? true),
-    );
   // Until a line has been searched, nothing is known about any store.
   const searched = current.some((line) => line.items);
   const valid = selection(matched, cart, pin, now);
@@ -375,7 +369,7 @@ export function Assistant({
                   </Text>
                   {partial === 0 && current.every((line) => line.items) && (
                     <Text style={s.note}>
-                      No store has all your items{checking ? " yet" : ""}.
+                      No store checked so far has all your items.
                     </Text>
                   )}
                   {stores.map(({ provider, missing, total }, index) => (

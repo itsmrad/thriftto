@@ -26,7 +26,7 @@ function preview(t: TestContext) {
   const root = createRoot(document.body);
   t.after(() => root.unmount());
   let jobs: readonly Job[] = [];
-  let finish: (cards?: (provider: Provider) => object[]) => void;
+  let finish: (cards?: (provider: Provider) => object[] | undefined) => void;
   function load(name: string) {
     const source = readFileSync(
       new URL(`../${name}.tsx`, import.meta.url),
@@ -91,21 +91,23 @@ function preview(t: TestContext) {
           }) {
             jobs = props.jobs;
             finish = (cards) => {
-              for (const job of props.jobs)
+              for (const job of props.jobs) {
+                const candidates = cards?.(job.provider);
                 props.report(
                   job.id,
-                  cards
+                  candidates
                     ? {
                         type: "message",
                         url: job.url,
                         data: JSON.stringify({
                           type: "thriftto-capture",
-                          candidates: cards(job.provider),
+                          candidates,
                           page: "ok",
                         }),
                       }
                     : { type: "error", url: job.url },
                 );
+              }
             };
             return null;
           },
@@ -276,15 +278,15 @@ test("the pasted list sets a store with only some items apart, below the complet
   assert.ok(at("Zepto · 2/2 available") < at("Stores missing items"));
   assert.ok(at("Stores missing items") < at("Blinkit · 1 of 2 items"));
   assert.match(text, /Missing or not checked at the same branch: 1 kg pyaaz/);
-  assert.doesNotMatch(text, /Blinkit · 1 of 2 items · ₹|No store has all/);
+  assert.doesNotMatch(text, /Blinkit · 1 of 2 items · ₹|No store checked/);
 });
 
-test("the pasted list says it only once every line is searched, with yet until each is settled", (t) => {
+test("with a store that gave no answer, the list only speaks for the stores checked so far", (t) => {
   const ui = preview(t);
   // Nothing was searched, so nothing is said about any store.
   assert.doesNotMatch(
     ui.text(),
-    /Complete baskets|Stores missing items|of 2 items|No store has all/,
+    /Complete baskets|Stores missing items|of 2 items|No store checked/,
   );
   ui.press("Search stores for 1 × milk 500 ml");
   ui.finish((provider) =>
@@ -301,13 +303,14 @@ test("the pasted list says it only once every line is searched, with yet until e
             available: true,
           },
         ]
-      : [],
+      : undefined,
   );
   assert.match(ui.text(), /Stores missing items.*Blinkit · 0 of 2 items/);
-  assert.doesNotMatch(ui.text(), /No store has all/);
+  assert.doesNotMatch(ui.text(), /No store checked/);
   ui.press("Search stores for 1 × onion 1 kg");
-  ui.finish(() => []);
-  assert.match(ui.text(), /No store has all your items yet\./);
+  ui.finish((provider) => (provider === "blinkit" ? [] : undefined));
+  const said = /No store checked so far has all your items\./;
+  assert.match(ui.text(), said);
   ui.pressStarting("Toned Milk · 500 ml · Blinkit");
-  assert.match(ui.text(), /No store has all your items\./);
+  assert.match(ui.text(), said);
 });
