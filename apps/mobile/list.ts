@@ -219,6 +219,7 @@ export function selection(
 export function compareList(
   lines: Line[],
   connected: readonly Provider[],
+  unconfirmed: readonly Provider[],
   now: Date,
   pin: string | undefined,
 ) {
@@ -280,7 +281,7 @@ export function compareList(
   const cart = selection(lines, [], pin, now);
   const plan =
     cart?.length && rows.every((row) => row.length)
-      ? optimizeBasket({ cart, offers: eligible, connected, now })
+      ? optimizeBasket({ cart, offers: eligible, connected, unconfirmed, now })
       : undefined;
   return { stores, plan };
 }

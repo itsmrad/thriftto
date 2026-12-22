@@ -166,6 +166,7 @@ export function optimizeBasket({
   cart,
   offers,
   connected,
+  unconfirmed,
   now,
   maxOrders = 3,
   fees = FEE_CONFIG.stores,
@@ -173,11 +174,14 @@ export function optimizeBasket({
   cart: readonly CartItem[];
   offers: readonly ReviewItem[];
   connected: readonly Provider[];
+  unconfirmed: readonly Provider[];
   now: Date;
   maxOrders?: number;
   fees?: Rules;
 }) {
-  const stores = PROVIDERS.filter((p) => connected.includes(p));
+  const stores = PROVIDERS.filter(
+    (p) => connected.includes(p) && !unconfirmed.includes(p),
+  );
   const pin = cart[0]?.pin;
   const latest = new Map<string, ReviewItem>();
   const quotes = [

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./known-fees.ts";
 import test from "node:test";
 import { FEE_CONFIG, feeLines, feesFor } from "../basket/fees.ts";
 import { PROVIDERS, type ReviewItem, STORES } from "../capture.ts";
@@ -40,10 +41,10 @@ test("unit prices normalise compatible sizes, not mixed bundles or missing quant
 
 test("cross-pack comparison is opt-in, sorted by rate, and excludes stale, unavailable and incompatible offers", () => {
   const litre = { ...item, id: "b", pack: "1 l", priceInr: "52" };
-  const packs = groupByPack([item, litre]);
+  const packs = groupByPack([item, litre], []);
   assert.equal(packs[0]?.items[0]?.id, "a");
   assert.deepEqual(
-    rankedPacks(packs, now).map((row) => row.item.id),
+    rankedPacks(packs, now, []).map((row) => row.item.id),
     ["b", "a"],
   );
   for (const change of [
@@ -52,12 +53,12 @@ test("cross-pack comparison is opt-in, sorted by rate, and excludes stale, unava
     { pack: "500 g" },
   ])
     assert.deepEqual(
-      rankedPacks(groupByPack([item, { ...litre, ...change }]), now),
+      rankedPacks(groupByPack([item, { ...litre, ...change }], []), now, []),
       [],
     );
   const unavailable = { ...item, available: false };
   assert.equal(
-    alternative(groupByPack([unavailable, litre]), unavailable, now),
+    alternative(groupByPack([unavailable, litre], []), unavailable, now, []),
     litre,
   );
   for (const change of [
@@ -68,7 +69,12 @@ test("cross-pack comparison is opt-in, sorted by rate, and excludes stale, unava
     { observedAt: "invalid" },
   ])
     assert.equal(
-      alternative(groupByPack([{ ...litre, ...change }]), unavailable, now),
+      alternative(
+        groupByPack([{ ...litre, ...change }], []),
+        unavailable,
+        now,
+        [],
+      ),
       undefined,
     );
 });
@@ -108,4 +114,21 @@ test("store fee components preserve unknowns and support links carry no user dat
     assert.equal(feeLines(missing, 5000).handling, null);
     assert.equal(feesFor(missing, 5000), null);
   }
+});
+
+test("unit-price ranking and substitutes leave out unconfirmed stores", () => {
+  const litre: ReviewItem = {
+    ...item,
+    id: "b",
+    provider: "zepto",
+    pack: "1 l",
+    priceInr: "52",
+  };
+  const packs = groupByPack([item, litre], []);
+  assert.equal(rankedPacks(packs, now, []).length, 2);
+  assert.deepEqual(rankedPacks(packs, now, [litre.provider]), []);
+  const gone = { ...item, available: false };
+  const options = groupByPack([gone, litre], []);
+  assert.equal(alternative(options, gone, now, [])?.id, litre.id);
+  assert.equal(alternative(options, gone, now, [litre.provider]), undefined);
 });

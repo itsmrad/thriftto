@@ -29,7 +29,13 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
-import { needsReview, reconcileStore, setPinned, setQuantity } from "./cart";
+import {
+  needsReview,
+  reconcileStore,
+  setPinned,
+  setQuantity,
+  unconfirmPrices,
+} from "./cart";
 import type { TestAdd } from "./dev-e2e";
 import { brands, byBrand, type Sort, sortProducts, suggest } from "./grid";
 import { Home } from "./Home";
@@ -81,6 +87,7 @@ import {
   connectionState,
   instamartRefused,
   type Job,
+  missingStores,
   openStoreCount,
   PRODUCTION_PARALLEL,
   type StoreResult,
@@ -486,7 +493,7 @@ function Compare() {
     disconnect,
     firstRun,
     reset,
-    unshown,
+    unshown = [],
   } = useConnected(ready, savedArea);
   const minutes = states["flipkart-minutes"];
   useEffect(() => {
@@ -569,10 +576,13 @@ function Compare() {
     !!query.trim() &&
     (Object.keys(storeResults).length > 0 || !connected.length);
 
+  const missing = missingStores(storeResults, connected, states);
+
   const now = useQuoteTime();
   const matches = useProducts(
     found,
     connected,
+    unshown,
     jobs.length ? undefined : ask,
     query,
   );
@@ -585,6 +595,7 @@ function Compare() {
     ),
     sort,
     now,
+    unshown,
   );
   const hints = browsing
     ? suggest(draft, recent, groceries, [
@@ -617,7 +628,7 @@ function Compare() {
   function searchStores(
     next: string,
     pin: string | undefined,
-    providers = connected,
+    providers: readonly Provider[] = connected,
     report?: (result: StoreResult) => void,
     verify = false,
   ) {
@@ -675,7 +686,7 @@ function Compare() {
     run.current = current;
   }
 
-  function submit(next: string, location = area) {
+  function submit(next: string, location = area, providers = connected) {
     if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
@@ -695,16 +706,20 @@ function Compare() {
       setResult("Enter a grocery to compare.");
       return;
     }
-    if (!connected.length && !live) return;
+    if (!providers.length && !live) return;
     if (!location || cart.some((item) => item.pin !== location.pin)) {
       setPendingQuery(next);
       setPicker(true);
       return;
     }
-    beginSearch(next, location.pin);
+    beginSearch(next, location.pin, providers);
   }
-  function beginSearch(next: string, pin: string) {
-    searchStores(next, pin);
+  function beginSearch(
+    next: string,
+    pin: string,
+    providers: readonly Provider[],
+  ) {
+    searchStores(next, pin, providers);
     scroll.current?.scrollToOffset({ offset: 0, animated: !reduced });
     if (!live) return;
     const controller = new AbortController();
@@ -739,8 +754,13 @@ function Compare() {
     });
   }
 
-  function resetArea() {
+  /** Cart lines stay, but no price read for the old area counts any more. */
+  function resetArea(pin?: string) {
     cancel();
+    if (cart.length)
+      void updateCart((current) =>
+        unconfirmPrices(current, pin ? { pin } : {}),
+      );
     reset();
     setSynced([]);
     setLastStore(undefined);
@@ -758,6 +778,8 @@ function Compare() {
       ...value,
       scope: same && area?.scope ? area.scope : randomUUID(),
     };
+    // The cart goes first: if the app closes in between, its PIN wins and no old price is current.
+    if (!same) resetArea(next.pin);
     savePin(next)?.then((saved) => {
       if (!saved)
         Alert.alert(
@@ -766,9 +788,8 @@ function Compare() {
         );
     });
     setArea(next);
-    if (same) return;
-    resetArea();
-    if (next.locality || area?.locality) setStoresOpen(true);
+    if (!same && (cart.length || next.locality || area?.locality))
+      setStoresOpen(true);
   }
   function markSynced(provider: Provider) {
     setSynced((previous) =>
@@ -856,6 +877,14 @@ function Compare() {
       `Added ${quantity} ${item.label} to your cart`,
     );
     return saved;
+  }
+  function addFound(item: ReviewItem, quantity: number, pinned = false) {
+    // A sheet can outlive its prices: they leave `found` once the store's area is confirmed.
+    const error = found.includes(item)
+      ? addError(cart, item, area?.pin, new Date())
+      : "That price has expired. Search again to add this item.";
+    if (error) return Alert.alert("Couldn’t add item", error);
+    void addItem(item, quantity, pinned);
   }
   const [testAdd, setTestAdd] = useState<TestAdd>();
   const adding = useRef(false);
@@ -972,6 +1001,22 @@ function Compare() {
     };
   }, [ready]);
 
+  /** Prices read before the area was confirmed may be for another area, so they go. */
+  function connectStore(provider: Provider, pinNotShown?: boolean) {
+    if (unshown.includes(provider) || !connected.includes(provider)) {
+      // The latest cart: a line may have been added while the store was being checked.
+      void updateCart((current) =>
+        current.some((item) => item.provider === provider && item.observedAt)
+          ? unconfirmPrices(current, { provider })
+          : current,
+      );
+      const others = (item: ReviewItem) => item.provider !== provider;
+      setFound((items) => items.filter(others));
+      setBasketOffers((items) => items.filter(others));
+    }
+    connect(provider, pinNotShown);
+  }
+
   function finishPage(pinNotShown = false) {
     if (page?.mode === "connect" || page?.mode === "fix") {
       const uri =
@@ -984,11 +1029,24 @@ function Compare() {
     }
     if (page && page.mode !== "buy") {
       if (page.provider === "instamart") setRefusal(undefined);
-      connect(page.provider, pinNotShown);
-      setStoreResults((all) => {
-        const { [page.provider]: _, ...rest } = all;
-        return rest;
-      });
+      connectStore(page.provider, pinNotShown);
+      if (!showing || queue.length) {
+        // No search now, so old results without this store must not come back.
+        setStoreResults({});
+        setFound([]);
+      } else if (
+        query.trim() &&
+        (unshown.includes(page.provider) || storeResults[page.provider])
+      )
+        // A failed check may have disconnected it, and this render doesn't know it is back.
+        submit(
+          query,
+          area,
+          PROVIDERS.filter(
+            (provider) =>
+              provider === page.provider || connected.includes(provider),
+          ),
+        );
     }
     setPage(undefined);
   }
@@ -1063,6 +1121,9 @@ function Compare() {
           <ProductTile
             product={product}
             cart={cart}
+            connected={connected}
+            unconfirmed={unshown}
+            missing={missing}
             now={now}
             width={tileWidth}
             open={() => {
@@ -1210,6 +1271,7 @@ function Compare() {
               ask={ask}
               cart={cart}
               connected={connected}
+              unconfirmed={unshown}
               reduced={reduced}
               searching={jobs.length > 0}
               answered={answered}
@@ -1295,14 +1357,12 @@ function Compare() {
           product={addFor}
           cart={cart}
           connected={connected}
+          unconfirmed={unshown}
+          missing={missing}
           now={now}
           reduced={reduced}
           close={() => setAddFor(undefined)}
-          add={(item, quantity, pinned) => {
-            const error = addError(cart, item, area?.pin, new Date());
-            if (error) return Alert.alert("Couldn’t add item", error);
-            void addItem(item, quantity, pinned);
-          }}
+          add={addFound}
         />
       )}
       {brandsOpen && (
@@ -1320,6 +1380,8 @@ function Compare() {
           initial={0}
           now={now}
           cart={cart}
+          unconfirmed={unshown}
+          missing={missing}
           reduced={reduced}
           refresh={() => submit(query)}
           close={() => setDetails(undefined)}
@@ -1330,11 +1392,7 @@ function Compare() {
               mode: "buy",
             })
           }
-          add={(item, quantity) => {
-            const error = addError(cart, item, area?.pin, new Date());
-            if (error) return Alert.alert("Couldn’t add item", error);
-            void addItem(item, quantity, true);
-          }}
+          add={(item, quantity) => addFound(item, quantity, true)}
         />
       )}
       {area?.locality &&
@@ -1368,7 +1426,7 @@ function Compare() {
                 if (syncRun.current !== runId) return;
                 answered(provider);
                 if (provider === "instamart") turnedAway.current = false;
-                connect(provider, missing);
+                connectStore(provider, missing);
                 complete();
               }}
               accepted={(missing) =>
@@ -1463,6 +1521,7 @@ function Compare() {
           update={updateCart}
           answered={answered}
           connected={connected}
+          unconfirmed={unshown}
           open={(next) => {
             setCartOpen(false);
             setPage(next);
@@ -1566,20 +1625,16 @@ function Compare() {
         <SwitchPin
           pin={switchTo.pin}
           cart={cart}
-          connected={connected}
           close={() => {
             setPendingStore(undefined);
             setSwitchTo(undefined);
           }}
           reduced={reduced}
-          complete={(updated, offers) => {
+          confirm={() => {
             changeArea(switchTo);
             if (switchTo.locality) syncStores(pendingStore);
             setPendingStore(undefined);
-            updateCart(() => updated);
-            setBasketOffers(offers);
             setSwitchTo(undefined);
-            setCartOpen(!switchTo.locality);
           }}
         />
       )}
@@ -1682,6 +1737,7 @@ const s = StyleSheet.create({
     gap: space.s,
   },
   picker: {
+    borderRadius: 0, // the button's round ends would cut the first letters
     flexShrink: 1,
     minWidth: 0,
     alignItems: "flex-start",
