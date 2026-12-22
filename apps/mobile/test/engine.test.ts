@@ -859,6 +859,38 @@ test("Android: after a shared crash, nobody waits for a page the user has open",
   assert.equal(p.engine.pages()[0]?.shown, true);
 });
 
+test("Android: a crash that also ends a ride search leaves every page with one end", async () => {
+  const p = await phone({ android: true });
+  const log: string[] = [];
+  const carts = [listen(p, "blinkit", log), listen(p, "zepto", log)];
+  p.time.advance(3_000);
+  for (const cart of carts) assert.equal(cart.become("locked"), true);
+  const page = listen(p, "bigbasket", log);
+  p.time.advance(3_000);
+  page.show();
+  listen(p, "uber", log);
+  // A page the user opens outside the engine takes the fourth slot, so the fares wait.
+  p.limiter.acquire(
+    { id: "amazon", mode: "shopping", site: "amazon" },
+    "user",
+    {
+      start() {},
+      stop() {},
+      refused() {},
+    },
+  );
+  assert.equal(p.engine.pages().length, 3);
+  log.length = 0;
+  p.crash(p.viewOf("bigbasket") as string);
+  p.time.advance(60_000);
+  assert.deepEqual(log.sort(), [
+    "bigbasket gone",
+    "blinkit gone",
+    "uber ok",
+    "zepto gone",
+  ]);
+});
+
 test("one dead address holds up no other store", async () => {
   const healthy = await phone({ android: true });
   const p = await phone({ android: true, sites: { blinkit: "dead" } });

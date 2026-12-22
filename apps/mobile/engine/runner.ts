@@ -171,6 +171,8 @@ export function createEngine(options: {
   let snapshot: readonly HostPage[] = [];
   /** After all pages crashed: reads come back one at a time. */
   let recovery: { line: Run[]; current?: Run | undefined } | undefined;
+  /** While the dead pages are taken down, nothing may start or end the recovery. */
+  let crashing = false;
 
   /** The app is in front. */
   let active = true;
@@ -359,7 +361,7 @@ export function createEngine(options: {
   }
 
   function advance() {
-    if (!recovery) return;
+    if (!recovery || crashing) return;
     const { current, line } = recovery;
     // A page the user looks at, or a ride, can take for ever. The other stores don't wait for it.
     if (
@@ -394,12 +396,13 @@ export function createEngine(options: {
     const last = mounted.at(-1);
     const again = !!recovery;
     const waiting = [...queued];
-    const dead = [...mounted];
-    // Nothing may start while the dead pages give their slots back.
     recovery ??= { line: [] };
     const { line } = recovery;
     recovery.current = undefined;
+    crashing = true;
     for (const run of waiting) release(run);
+    // A ride search can end by that, and with it the fourth slot. Whoever lost it has heard so already.
+    const dead = [...mounted];
     const back: Run[] = [];
     const lost: Run[] = [];
     for (const run of dead) {
@@ -421,6 +424,7 @@ export function createEngine(options: {
     for (const run of lost)
       if (run.shown) crashOne(run);
       else fail(run);
+    crashing = false;
     advance();
   }
 
