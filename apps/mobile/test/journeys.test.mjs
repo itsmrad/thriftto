@@ -83,7 +83,7 @@ for (const name of [
 ])
   native[name] = name;
 
-async function launch(t, first = false) {
+async function launch(t, first = false, stores = ["blinkit", "zepto"]) {
   t.mock.timers.enable({
     apis: ["setTimeout", "setInterval", "Date"],
     now: Date.parse("2026-01-01T09:00:00Z"),
@@ -97,7 +97,10 @@ async function launch(t, first = false) {
     );
     saved.set(
       "thriftto.storeAccess",
-      JSON.stringify({ scope, blinkit: "connected", zepto: "connected" }),
+      JSON.stringify({
+        scope,
+        ...Object.fromEntries(stores.map((store) => [store, "connected"])),
+      }),
     );
   }
   const storage = {
@@ -478,6 +481,33 @@ test("location change invalidates results and session evidence before resync", a
   ui.label(/^Connect your stores. 0 of 7 connected/);
   assert.match(ui.text(), /Syncing locations/);
   assert.ok(!ui.labels().some((l) => /lowest on|Signed in|Guest/.test(l)));
+});
+test("sign-in can always be rechecked and the old label goes when a check starts", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Connect your stores/);
+  ui.label(/^Zepto, Connected. Guest/);
+  await ui.press("Check sign-in on Zepto");
+  await ui.press("Close Zepto");
+  assert.ok(!ui.labels().some((l) => /^Zepto, Connected. Guest/.test(l)));
+  ui.label(/^Blinkit, Connected. Signed in/);
+});
+test("a refused Instamart sync keeps the store connected and says it is busy", async (t) => {
+  const ui = await launch(t, false, ["instamart"]);
+  await ui.press(/^Connect your stores/);
+  await ui.press("Sync location to all stores");
+  const start = "https://www.swiggy.com/instamart";
+  const page = () => ui.webs().find((w) => w.source.uri === start);
+  while (!page()) {
+    const [web] = ui.webs();
+    await act(async () => web.onError({ nativeEvent: { url: "" } }));
+  }
+  await act(async () =>
+    page().onHttpError({ nativeEvent: { url: start, statusCode: 403 } }),
+  );
+  ui.label(/^Instamart, Connected/);
+  assert.match(ui.text(), /Instamart is busy/);
+  assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
+  assert.doesNotMatch(ui.text(), /No matches yet/);
 });
 test("timeouts show retry", async (t) => {
   const ui = await results(t);

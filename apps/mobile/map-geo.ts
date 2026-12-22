@@ -48,9 +48,7 @@ function phase(text: string) {
   return text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim()
-    .match(/^.*?\bphase\s*\d+\b/)?.[0]
-    .replace(/\s/g, "");
+    .match(/\bphase\s*(\d+)\b/)?.[1];
 }
 
 export function places(data: unknown, expected = ""): Place[] {
@@ -131,13 +129,14 @@ export async function geocode(
     ];
   const query = typeof input === "string" ? input.trim() : "";
   const point = typeof input === "string" ? undefined : indiaPoint(input);
-  const expected =
+  const picked =
     point &&
     selection &&
     Math.abs(selection.point.latitude - point.latitude) < 0.0001 &&
     Math.abs(selection.point.longitude - point.longitude) < 0.0001
-      ? selection.locality
-      : query;
+      ? selection
+      : undefined;
+  const expected = picked?.locality ?? query;
   if (
     !point &&
     (query.length < 3 ||
@@ -183,10 +182,12 @@ export async function geocode(
     await new Promise((resolve) =>
       setTimeout(resolve, nextFallback - Date.now()),
     );
-  if (signal.aborted || Date.now() < nextFallback) return primary;
+  if (signal.aborted) return primary;
+  const known = primary.length || !picked ? primary : [picked];
+  if (Date.now() < nextFallback) return known;
   nextFallback = Date.now() + 1050;
   const fallback = await lookup(
     `https://nominatim.openstreetmap.org/${point ? "reverse" : "search"}?${params}&format=jsonv2&addressdetails=1&accept-language=en${point ? "&zoom=16" : "&countrycodes=in&limit=5"}`,
   );
-  return fallback.length ? fallback : primary;
+  return fallback.length || signal.aborted ? fallback : known;
 }

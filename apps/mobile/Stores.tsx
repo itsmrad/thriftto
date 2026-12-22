@@ -58,6 +58,7 @@ import {
   connectionState,
   INSTAMART_BUSY,
   initialConnection,
+  instamartRefused,
   type Job,
   type JobEvent,
   openStoreCount,
@@ -190,9 +191,13 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   >({});
   function observe(
     provider: Provider,
-    session: Session | "price-gate" | undefined,
+    session: Session | "price-gate" | undefined | "recheck",
   ) {
-    if (session)
+    if (session === "recheck")
+      setSessions(({ [provider]: old, ...rest }) =>
+        old === "price-gate" ? { ...rest, [provider]: old } : rest,
+      );
+    else if (session)
       setSessions((previous) => ({ ...previous, [provider]: session }));
   }
   const [states, setStates] = useState<Connections>();
@@ -362,6 +367,10 @@ export function StorePage({
     initialConnection(page.provider) === "address" && page.mode === "address";
   const accountOnly =
     page.mode === "session" && page.uri === accountPages[page.provider];
+  const recheck = useEffectEvent(() => observe?.(page.provider, "recheck"));
+  useEffect(() => {
+    if (accountOnly) recheck();
+  }, [accountOnly]);
   const sync =
     page.mode === "address" &&
     locality &&
@@ -404,6 +413,21 @@ export function StorePage({
           },
     );
   }
+  function refused() {
+    settled.current = true;
+    unverified("address", {
+      status: "attention",
+      reason: "blocked",
+      url: page.uri,
+    });
+  }
+  const [busy] = useState(
+    () => background && page.provider === "instamart" && instamartBusy(),
+  );
+  const refuse = useEffectEvent(refused);
+  useEffect(() => {
+    if (busy) refuse();
+  }, [busy]);
   const onTimeout = useEffectEvent(fallback);
   useEffect(() => {
     if (!background) return;
@@ -669,14 +693,9 @@ export function StorePage({
               backOffInstamart();
               setNotice(INSTAMART_BUSY);
               if (!sync) return;
-              settled.current = true;
               channel.current = "";
               setSyncing(false);
-              unverified("address", {
-                status: "attention",
-                reason: "blocked",
-                url: page.uri,
-              });
+              refused();
             }
           },
           onLoad: (event) => {
@@ -765,7 +784,7 @@ export function StorePage({
       </View>
     </>
   );
-  if (lookup && point === undefined) return null;
+  if (busy || (lookup && point === undefined)) return null;
   if (background && jobs.length) return verificationPages;
   if (background)
     return (
@@ -1376,12 +1395,7 @@ export function ConnectStores({
     if (provider === "flipkart-minutes" && access === "login")
       return open({ provider, uri: minutesLogin, mode: "connect" });
     const result = results[provider];
-    if (
-      provider === "instamart" &&
-      typeof result === "object" &&
-      result.status === "attention" &&
-      result.reason === "blocked"
-    )
+    if (instamartRefused(provider, result))
       return open(setupPage(provider, "address"));
     if (access === "retry" && typeof result === "object" && "url" in result)
       return open({ provider, uri: result.url, mode: "fix" });
@@ -1508,35 +1522,36 @@ export function ConnectStores({
                   typeof access !== "object" &&
                   !pending.includes(provider) && (
                     <Text style={s.note}>
-                      {on && unshown.includes(provider)
-                        ? "Location unconfirmed"
-                        : on ||
-                            (synced.includes(provider) &&
-                              (access === "retry" || session === "price-gate"))
-                          ? `Location synced · ${area.locality}`
-                          : session === "price-gate"
-                            ? "Location unconfirmed"
-                            : access === "login"
-                              ? "Sign in to set location"
-                              : `Finish location on ${name}`}
+                      {instamartRefused(provider, result)
+                        ? INSTAMART_BUSY
+                        : on && unshown.includes(provider)
+                          ? "Location unconfirmed"
+                          : on ||
+                              (synced.includes(provider) &&
+                                (access === "retry" ||
+                                  session === "price-gate"))
+                            ? `Location synced · ${area.locality}`
+                            : session === "price-gate"
+                              ? "Location unconfirmed"
+                              : access === "login"
+                                ? "Sign in to set location"
+                                : `Finish location on ${name}`}
                     </Text>
                   )}
                 {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
-            {accountPage &&
-              !pending.includes(provider) &&
-              (!session || session === "price-gate") && (
-                <Button
-                  accessibilityLabel={`Check sign-in on ${name}`}
-                  onPress={() =>
-                    open({ provider, uri: accountPage, mode: "session" })
-                  }
-                >
-                  <Text style={s.action}>Check sign-in</Text>
-                </Button>
-              )}
+            {accountPage && !pending.includes(provider) && (
+              <Button
+                accessibilityLabel={`Check sign-in on ${name}`}
+                onPress={() =>
+                  open({ provider, uri: accountPage, mode: "session" })
+                }
+              >
+                <Text style={s.action}>Check sign-in</Text>
+              </Button>
+            )}
             {provider === "flipkart-minutes" &&
               access === "address" &&
               !pending.includes(provider) && (
@@ -1673,9 +1688,7 @@ export function Results({
               : on && result?.status === "found"
                 ? `${result.items.length} found`
                 : on && result?.status === "no_results"
-                  ? provider === "jiomart"
-                    ? "No verified quick-delivery matches"
-                    : "No matches"
+                  ? "No matches"
                   : retrySetup
                     ? `${name}: Couldn’t verify prices. Retry`
                     : connectionLabel(provider, access);

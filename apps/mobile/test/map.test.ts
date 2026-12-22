@@ -131,3 +131,30 @@ test("numbered phase searches and the selected map pin reject other phases or se
     "Sector 28, Sample City",
   );
 });
+
+test("a phase matches by number in any wording, and a picked place survives sector-only lookups", async () => {
+  const at = (district: string) => ({
+    features: [{ ...feature, properties: { ...properties, district } }],
+  });
+  for (const query of [
+    "DLF Phase 3",
+    "Phase 3 DLF",
+    "near DLF Phase 3",
+    "U Block DLF Phase-3",
+    "DLF City Phase 3",
+  ]) {
+    assert.equal(places(at("DLF Phase 3"), query).length, 1, query);
+    assert.equal(places(at("DLF Phase 2"), query).length, 0, query);
+  }
+  const picked = { ...expected, locality: "DLF Phase 3, Sample City" };
+  const request: typeof fetch = async (url) =>
+    Response.json(
+      new URL(String(url)).hostname === "photon.komoot.io"
+        ? at("Sector 24")
+        : { ...fallback, address: { ...address, neighbourhood: "Sector 24" } },
+    );
+  const { signal } = new AbortController();
+  assert.deepEqual(await geocode(point, signal, request, false, picked), [
+    picked,
+  ]);
+});

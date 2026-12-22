@@ -412,6 +412,18 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   quickService: "Prices found, but quick delivery wasn’t confirmed",
 };
 
+export function instamartRefused(
+  provider: Provider,
+  result: StoreResult | "loading" | undefined,
+) {
+  return (
+    provider === "instamart" &&
+    typeof result === "object" &&
+    result.status === "attention" &&
+    result.reason === "blocked"
+  );
+}
+
 const listings = new WeakMap<ReviewItem, string>();
 export function listingFor(item: ReviewItem) {
   return listings.get(item);
@@ -467,7 +479,7 @@ export function settleSearch(
   const session = result.session ? { session: result.session } : {};
   const reason = result.diagnostic?.reason ?? "none";
   const quickMissing =
-    job.provider === "bigbasket" &&
+    (job.provider === "bigbasket" || job.provider === "jiomart") &&
     !result.items.length &&
     (result.dropped.length > 0 || reason === "quickServiceUnknown");
   const synthetic = result.items.filter((item) => item.searchOnly).length;

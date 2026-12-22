@@ -78,6 +78,7 @@ import { SwitchPin } from "./SwitchPin";
 import {
   ADDRESS_PAGES,
   connectionState,
+  instamartRefused,
   type Job,
   openStoreCount,
   PRODUCTION_PARALLEL,
@@ -567,8 +568,8 @@ function Compare() {
     : undefined;
   const showing = !browsing && draft === query;
   const searched =
-    Object.keys(storeResults).length > 0 ||
-    (!connected.length && !!query.trim());
+    !!query.trim() &&
+    (Object.keys(storeResults).length > 0 || !connected.length);
 
   const now = useQuoteTime();
   const matches = useProducts(
@@ -1356,7 +1357,9 @@ function Compare() {
                       outcome.reason === "error"))
                 )
                   return complete(true);
-                record(provider, state);
+                if (instamartRefused(provider, outcome))
+                  setStoreResults((all) => ({ ...all, [provider]: outcome }));
+                else record(provider, state);
                 complete();
               }}
             />
@@ -1474,6 +1477,11 @@ function Compare() {
           page={page}
           done={finishPage}
           unverified={(state, outcome) => {
+            if (instamartRefused(page.provider, outcome))
+              return setStoreResults((all) => ({
+                ...all,
+                [page.provider]: outcome,
+              }));
             if (state === "address")
               setSynced((previous) =>
                 previous.filter((store) => store !== page.provider),

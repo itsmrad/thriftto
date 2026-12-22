@@ -1036,6 +1036,20 @@ test("Instamart refuses sync without starting a second listing request", () => {
   });
   assert.equal(unverified.mock.calls[0]?.arguments[1].reason, "blocked");
   assert.equal(injectJavaScript.mock.callCount(), 0);
+  act(() =>
+    renderer.update(
+      createElement(
+        renderer.root.type as ComponentType<Record<string, unknown>>,
+        { ...renderer.root.props, key: "next sync" },
+      ),
+    ),
+  );
+  assert.equal(
+    renderer.root.findAll((node) => String(node.type) === "web").length,
+    0,
+  );
+  assert.equal(unverified.mock.callCount(), 2);
+  assert.equal(unverified.mock.calls[1]?.arguments[1].reason, "blocked");
   act(() => renderer.unmount());
 });
 
@@ -1460,30 +1474,44 @@ test("the results strip explains skipped stores and opens recovery in one tap", 
   act(() => renderer.unmount());
 });
 
-test("JioMart explains the quick-delivery requirement when no verified products match", () => {
-  const { renderer } = renderScreen(
-    "Stores",
-    {
-      connected: ["jiomart"],
-      states: { jiomart: "connected" },
-      results: {
-        jiomart: {
-          status: "no_results",
-          diagnostic:
-            "www.jiomart.com/products · ok · 14000 ms · 14 cards · quickServiceUnknown",
-        },
+test("JioMart explains unconfirmed quick delivery, and says no matches only when there are none", () => {
+  const { searchUrl, settleSearch } = require("../search.ts");
+  const url = searchUrl("jiomart", "milk");
+  for (const [cards, reason, expected] of [
+    [14, "quickServiceUnknown", /quick delivery wasn’t confirmed/],
+    [0, "none", /No matches/],
+  ] as const) {
+    const result = settleSearch(
+      { id: "jiomart", kind: "search", provider: "jiomart", url },
+      {
+        type: "message",
+        url,
+        data: JSON.stringify({
+          type: "thriftto-capture",
+          page: "ok",
+          candidates: [],
+          diagnostic: { cards, reason },
+        }),
       },
-      hasProducts: false,
-      reduced: true,
-    },
-    {},
-    "Results",
-  );
-  assert.match(
-    JSON.stringify(renderer.toJSON()),
-    /No verified quick-delivery matches/,
-  );
-  act(() => renderer.unmount());
+      new Date(),
+    );
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected: ["jiomart"],
+        states: { jiomart: "connected" },
+        results: { jiomart: result },
+        hasProducts: false,
+        reduced: true,
+      },
+      {},
+      "Results",
+    );
+    const text = JSON.stringify(renderer.toJSON());
+    assert.match(text, expected);
+    assert.doesNotMatch(text, /didn’t load/);
+    act(() => renderer.unmount());
+  }
 });
 
 test("a disconnected Minutes location gate offers Flipkart sign-in without replacing the address picker", () => {
