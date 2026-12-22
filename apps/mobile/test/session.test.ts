@@ -72,8 +72,12 @@ for (const provider of PROVIDERS) {
       assert.equal(detect("<a>Saved Addresses</a>", true), undefined);
     }
   });
-  test(`${provider}: visible account marker returns only session state`, () =>
-    assert.equal(detect(account), "signed-in"));
+  // Only these two have a marker a guest never sees.
+  const marked = provider === "amazon-now" || provider === "flipkart-minutes";
+  test(`${provider}: ${marked ? "a named account marker is signed in" : "an account button alone is not known"}`, () =>
+    assert.equal(detect(account), marked ? "signed-in" : undefined));
+  test(`${provider}: a log out control is signed in`, () =>
+    assert.equal(detect("<button>Log out</button>"), "signed-in"));
   test(`${provider}: login control indicates guest even with prices`, () =>
     assert.equal(detect(`${login}<div>₹42</div>`), "guest"));
   test(`${provider}: a sign-in control wins; hidden or missing evidence is not a session`, () => {
@@ -140,6 +144,11 @@ test("a plain account link in the header is not proof, for any store", () => {
 test("Flipkart Minutes: an account chip without a name is not proof", () =>
   assert.equal(
     read("flipkart-minutes", '<a href="/account/">My Account</a>'),
+    undefined,
+  ));
+test("jiomart: a greeting on the account button is not proof", () =>
+  assert.equal(
+    read("jiomart", '<span class="Header__user">Hi, Asha</span>'),
     undefined,
   ));
 test("session traces mask untrusted labels, text, attributes and links on both sides of the bridge", (t) => {

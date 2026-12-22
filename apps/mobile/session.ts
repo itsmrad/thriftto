@@ -104,27 +104,14 @@ export function observeSession(
       )
     )
       signed = true;
-    else if (el.matches(controls[provider])) {
-      if (provider === "amazon-now") {
-        // Only a greeting by name: the avatar is there for guests too.
-        if (
-          /^hello,\s*\S/i.test(label) &&
-          !/sign ?in|log ?in|guest/i.test(label)
-        )
-          signed = true;
-      } else if (
-        (provider !== "flipkart-minutes" &&
-          /^(?:my account|my profile|my orders)$/i.test(label)) ||
-        (provider === "jiomart" &&
-          /^hi,\s*\S/i.test(label) &&
-          !/guest|log ?in|sign ?in/i.test(label)) ||
-        (provider === "blinkit" && /^account$/i.test(label)) ||
-        (provider === "instamart" &&
-          /^profile$/i.test(label) &&
-          el.matches('[data-testid="profile"]'))
-      )
-        signed = true;
-    }
+    // Elsewhere an account button alone is no proof: a guest may see it too.
+    else if (
+      provider === "amazon-now" &&
+      el.matches(controls[provider]) &&
+      /^hello,\s*\S/i.test(label) &&
+      !/sign ?in|log ?in|guest/i.test(label)
+    )
+      signed = true;
   }
   signed ||= edit && addresses;
   return guest ? "guest" : signed ? "signed-in" : undefined;
