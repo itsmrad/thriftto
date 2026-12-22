@@ -9,6 +9,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
 const code = buildSync({
   entryPoints: [require.resolve("../App.tsx")],
+  inject: [require.resolve("./known-fees.ts")],
   resolveExtensions: [".ts", ".tsx", ".js"],
   loader: { ".png": "empty" },
   bundle: true,

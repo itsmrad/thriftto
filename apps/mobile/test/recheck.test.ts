@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./known-fees.ts";
 import test from "node:test";
 import { optimizeBasket, startRecheck } from "../basket/index.ts";
 import { PROVIDERS, type ReviewItem } from "../capture.ts";
@@ -102,12 +103,17 @@ test("uncertain lines stay fixed; unresolved or inapplicable plans have no price
   ];
   const connected = PROVIDERS;
   assert.equal(
-    optimizeBasket({ cart: [uncertain], offers, connected, now }).best
-      ?.orders[0]?.provider,
+    optimizeBasket({
+      cart: [uncertain],
+      offers,
+      connected,
+      unconfirmed: [],
+      now,
+    }).best?.orders[0]?.provider,
     "blinkit",
   );
   assert.equal(
-    autoAdjust([uncertain], offers, connected, now).split,
+    autoAdjust([uncertain], offers, connected, [], now).split,
     undefined,
   );
   for (const item of [
@@ -116,12 +122,32 @@ test("uncertain lines stay fixed; unresolved or inapplicable plans have no price
     line,
     { ...line, priceInr: "1" },
   ]) {
-    const advice = basketAdvice([item], offers, connected, now);
+    const advice = basketAdvice([item], offers, connected, [], now);
     assert.equal(advice.suggestion, undefined);
     assert.equal(advice.plan, undefined);
   }
   assert.equal(
-    basketAdvice([line], [milk], connected, now).plan?.split?.totalPaise,
+    basketAdvice([line], [milk], connected, [], now).plan?.split?.totalPaise,
     18900,
   );
+});
+
+test("a rechecked price from an unconfirmed store is kept but suggests no move", () => {
+  const cheap: ReviewItem = {
+    ...milk,
+    id: "zepto:9",
+    productId: "0a1b2c3d-1111-2222-3333-000000000009",
+    productUrl:
+      "https://www.zepto.com/pn/milk/pvid/0a1b2c3d-1111-2222-3333-000000000009",
+    provider: "zepto",
+    priceInr: "100",
+  };
+  const { next, offers } = refreshPrices([line], [milk], [milk, cheap], now);
+  assert.equal(offers.length, 2);
+  const advice = (unconfirmed: ReviewItem["provider"][]) =>
+    basketAdvice(next, offers, PROVIDERS, unconfirmed, now);
+  assert.equal(advice(["zepto"]).suggestion, undefined);
+  assert.equal(advice(["zepto"]).plan?.split?.orders[0]?.provider, "blinkit");
+  assert.equal(advice([]).suggestion?.moves[0]?.to, "zepto");
+  assert.equal(advice(["blinkit", "zepto"]).plan, undefined);
 });
