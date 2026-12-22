@@ -81,9 +81,7 @@ export function Assistant({
       setBusy("");
       setJobs([]);
     }
-    setLines((current) =>
-      current.map(({ items, chosen, ...line }) => ({ ...line, items: [] })),
-    );
+    setLines((current) => current.map(({ items, chosen, ...line }) => line));
   }, [scope]);
   useEffect(
     () => () => {
@@ -269,6 +267,9 @@ export function Assistant({
               {busy || message}
             </Text>
           )}
+          {none && !!lines.length && (
+            <Text style={s.note}>{NONE_CONFIRMED}</Text>
+          )}
           {current.map((line, index) => {
             const { intent, items, chosen, source, store } = line;
             const targets = store
@@ -360,7 +361,6 @@ export function Assistant({
                 use the packs you choose and include estimated fees, before
                 unknown charges. The store confirms the final price.
               </Text>
-              {none && <Text style={s.note}>{NONE_CONFIRMED}</Text>}
               {stores.map(({ provider, missing, total }) => (
                 <View key={provider} style={s.card}>
                   <Text style={s.body}>
