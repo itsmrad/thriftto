@@ -1367,6 +1367,7 @@ function Compare() {
               close={() => complete()}
               done={(missing) => {
                 if (syncRun.current !== runId) return;
+                answered(provider);
                 connect(provider, missing);
                 complete();
               }}
@@ -1380,8 +1381,9 @@ function Compare() {
                       outcome.reason === "error"))
                 )
                   return complete(true);
-                if (instamartRefused(provider, outcome)) setRefusal(outcome);
-                else record(provider, state);
+                answered(provider, outcome);
+                if (!instamartRefused(provider, outcome))
+                  record(provider, state);
                 complete();
               }}
             />

@@ -672,6 +672,35 @@ for (const [name, open] of Object.entries(priceChecks))
       "the back-off holds",
     );
   });
+for (const [name, answer, row] of [
+  ["succeeds", "synced", /^Instamart, Connected/],
+  ["ends as set address", "address", /^Instamart, Set location/],
+])
+  test(`a sync that ${name} replaces a refusal Ask thriftto got while it ran`, async (t) => {
+    const ui = await launch(t, false, ["instamart"]);
+    let page = await startSync(t, ui);
+    await ui.press("Close store list");
+    await ui.press("Ask thriftto or paste a list");
+    await ui.change("Shopping list", "500 ml milk");
+    await ui.press("Preview list");
+    await ui.press(/^Search stores for/);
+    await ui.capture("swiggy", [], "blocked");
+    await ui.press("Close shopping list");
+    // The slow sync page times out, and is queued again.
+    await ui.tick(60_000);
+    for (let i = 0; !page() && i < 20; i++) {
+      const [web] = ui.webs();
+      if (web) await act(async () => web.onError({ nativeEvent: { url: "" } }));
+      else await ui.tick(0);
+    }
+    await ui.press(/^Connect your stores/);
+    const script = await ui.load(page());
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    await ui.send(page(), `thriftto-location:${token}:${answer}`);
+    if (answer === "synced") await ui.capture("swiggy", [instamartMilk]);
+    assert.doesNotMatch(ui.text(), /Instamart is busy/);
+    ui.label(row);
+  });
 test("a refused Instamart page stops the price check it was running", async (t) => {
   const { ui, refuse, closed } = await retriedInstamart(t);
   await refuse();
