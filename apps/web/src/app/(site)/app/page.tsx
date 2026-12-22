@@ -50,7 +50,7 @@ export default function App() {
       <section className="apptop">
         <div className="wrap">
           <div>
-            <h1>Stores and rides, side by side.</h1>
+            <h1>Stores side by side. Rides next.</h1>
             <p>
               thriftto is a phone app that opens stores on your own phone and
               puts their prices next to each other. You sign in and pay with the
@@ -61,7 +61,7 @@ export default function App() {
               <li>iPhone: coming</li>
               <li>Android: coming</li>
             </ul>
-            <nav className="chips" aria-label="On this page">
+            <nav className="actions chips" aria-label="On this page">
               {Object.entries(modes).map(([id, name]) => (
                 <a key={id} href={`#${id}`}>
                   {name}
@@ -180,8 +180,13 @@ export default function App() {
           <div>
             <dt>Are the prices I see shared?</dt>
             <dd>
-              Sharing prices isn’t built yet. When it is, it will be off until
-              you turn it on. <Link href="/privacy">Read about privacy</Link>.
+              The release settings give the app no thriftto server, so a release
+              build sends thriftto nothing.
+            </dd>
+            <dd>
+              <Link className="more" href="/privacy">
+                What a test version can send
+              </Link>
             </dd>
           </div>
         </dl>

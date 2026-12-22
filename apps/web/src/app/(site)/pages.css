@@ -25,9 +25,7 @@ main.landing section > * + * {
 .shopping {
   --tint: var(--tint2);
 }
-.rides,
-.history,
-.compare {
+.rides {
   --tint: var(--tint3);
 }
 .food {
@@ -48,19 +46,12 @@ main.landing section > * + * {
   letter-spacing: -0.015em;
   text-wrap: balance;
 }
-.hd p {
-  margin-top: var(--s2);
-  color: var(--ink2);
-  font: var(--lead);
-}
 .more {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  font: var(--label);
-}
-.landing .more {
   margin-top: var(--s4);
+  font: var(--label);
 }
 .soon {
   display: flex;
@@ -221,9 +212,6 @@ main.landing h1 {
   align-self: end;
   padding-top: var(--s5);
 }
-.get figcaption {
-  color: var(--ink);
-}
 
 /* Home: how to read a price */
 .how {
@@ -368,6 +356,10 @@ main.landing h1 {
   align-items: center;
   min-height: 44px;
   margin-block: -8px;
+  text-decoration: none;
+}
+.modes h3 a:hover {
+  text-decoration: underline;
 }
 .modes h4 {
   margin-bottom: var(--s1);
@@ -411,12 +403,6 @@ main.landing .apptop h1 {
 }
 .apptop figcaption {
   margin: var(--s3) 0 0;
-  color: var(--ink);
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
 }
 .chips a {
   display: inline-flex;
@@ -450,9 +436,6 @@ main.landing .apptop h1 {
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
-.mode h2:focus-visible {
-  outline-offset: 4px;
-}
 .mode .tx {
   padding-bottom: clamp(32px, 6vw, 96px);
 }
@@ -482,10 +465,19 @@ main.landing .apptop h1 {
   align-self: end;
   justify-self: center;
 }
-/* Every other band has its picture on the left. */
-.mode.groceries .shots,
-.mode.rides .shots {
-  order: -1;
+/* With room for two columns: every other band has its picture on the left, and both shopping
+   phones show whole. */
+@container (min-width: 62.01em) {
+  .mode.shopping .wrap {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .mode.shopping .shots,
+  .mode.food > .wrap > .art {
+    order: -1;
+  }
+  .mode.shopping .phone {
+    margin-bottom: clamp(48px, 7vw, 104px);
+  }
 }
 .mode.shopping .shot {
   --w: clamp(220px, 21vw, 290px);
@@ -538,10 +530,6 @@ main.landing .apptop h1 {
   .mode .shots {
     flex-direction: column;
     align-items: center;
-    order: 0;
-  }
-  .mode .shots .shot {
-    order: 0;
   }
   /* Two phones one above the other: the upper one shows whole, so they never touch. */
   .mode.shopping .shot:first-child .phone {

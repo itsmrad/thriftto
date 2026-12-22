@@ -104,7 +104,7 @@ export default function Home() {
       <section id="how" className="sec wrap">
         <div className="hd">
           <h2>No prices have been shared yet</h2>
-          <p>
+          <p className="lead">
             This website will fill up when people using the app choose to share
             the prices they see. Each price will show how old it is, and we
             won’t fill in the days nobody looked. This is how a price history

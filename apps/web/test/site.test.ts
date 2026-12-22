@@ -140,7 +140,7 @@ function assertScriptsAllowed(response: Response, html: string) {
 
 const pages = [
   ["/", 200, "Compare before you buy, order or ride."],
-  ["/app", 200, "Stores and rides, side by side."],
+  ["/app", 200, "Stores side by side. Rides next."],
   ["/help", 200, "Help"],
   ["/privacy", 200, "Privacy"],
   ["/nothing-here", 404, "This page doesn’t exist"],
