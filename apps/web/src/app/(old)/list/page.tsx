@@ -44,7 +44,7 @@ export default function ListPage() {
     group: matches[i]?.groups.find((group) => group.sku === choices[i]),
   }));
   return (
-    <main className="wrap compare" id="content">
+    <main className="wrap compare" id="content" tabIndex={-1}>
       <h1>Paste a list</h1>
       <p className="lead">
         One item per line. Include the brand and pack size. Use “2 × Milk 500

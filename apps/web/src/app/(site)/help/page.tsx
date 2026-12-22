@@ -76,7 +76,7 @@ export default function Help() {
             <h3>How many items a total covers</h3>
             <p>
               Not every store has every item. For a pasted list, the app shows
-              how much of it each store has, such as “7/8 available”. A total
+              how much of it each store has, such as “7 of 8 items”. A total
               appears only for a store that has the whole list. Totals include
               estimated fees, and the store sets the final price.
             </p>
