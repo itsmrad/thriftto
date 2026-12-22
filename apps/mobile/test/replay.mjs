@@ -509,6 +509,25 @@ for (const engine of [chromium, webkit]) {
         /:shared:(?!0$)[-.\d]+$/,
       );
       assert.deepEqual(await page.evaluate(() => window.shared), [20, 80]);
+      // Real line breaks: only a whole line or comma part may name the chosen area.
+      for (const [title, result] of [
+        ["New Sample Area", "unknown"],
+        ["Sample Area", "synced"],
+      ]) {
+        await page.evaluate((title) => {
+          window.messages = [];
+          document.getElementById("address").innerHTML =
+            `<div>${title}</div><div>Far Road, Sample City</div>`;
+        }, title);
+        assert.equal(
+          await inject(
+            page,
+            `(()=>{const target=${JSON.stringify({ ...target, check: true })};${locationScript}})()`,
+          ),
+          `thriftto-location:replay:${result}`,
+          title,
+        );
+      }
     });
     for (const store of stores)
       await t.test(store.store, async (t) => {
