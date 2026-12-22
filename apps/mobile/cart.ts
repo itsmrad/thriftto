@@ -60,7 +60,7 @@ export function openCartDrawer(provider: Provider, href: string) {
     provider === "blinkit"
       ? '[class*="CartButton"],[data-testid="cart-button"],button,[role="button"],[aria-label="View cart" i],[aria-label="My cart" i]'
       : provider === "amazon-now"
-        ? 'button[aria-label="Go to cart" i],[role="button"][aria-label="Go to cart" i]'
+        ? 'button[aria-label="Go to cart" i],[role="button"][aria-label="Go to cart" i],button[aria-label^="Click to open bottomsheet" i],[role="button"][aria-label^="Click to open bottomsheet" i]'
         : undefined;
   if (!selector) return;
   return `(()=>{const page=document;let remaining=20;
@@ -75,7 +75,9 @@ export function openCartDrawer(provider: Provider, href: string) {
         const label=(el.getAttribute("aria-label")||el.textContent||"").trim().replace(/\\s+/g," ");
         if(/\\b(?:pay|payment|checkout|order|buy|add|remove)\\b/i.test(label+" "+el.textContent))return false;
         if(el.matches('[class*="CartButton"]') && el.children.length && !el.matches('[class*="CartButton__Button-"]'))return false;
-        if(!el.matches('[class*="CartButton__Button-"],[data-testid="cart-button"]')&&!/^(?:(?:my|view|open|go to) )?cart(?:[ ·,:-]+\\d{1,2} items?)?$/i.test(label))return false;
+        if(${provider === "amazon-now"}){
+          if(!/^(?:go to cart|click to open bottomsheet to view shopping cart with [1-9]\\d? items? and total payable ₹\\d[\\d,]*(?:\\.\\d{1,2})?)$/i.test(label))return false;
+        }else if(!el.matches('[class*="CartButton__Button-"],[data-testid="cart-button"]')&&!/^(?:(?:my|view|open|go to) )?cart(?:[ ·,:-]+\\d{1,2} items?)?$/i.test(label))return false;
         const box=el.getBoundingClientRect();
         return box.width>0&&box.height>0&&getComputedStyle(el).visibility==="visible"&&
           el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
@@ -356,7 +358,14 @@ const KEYS = new Set([
 export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
   if (job.kind !== "cart" || event.type === "loading") return undefined;
   if (event.type === "error")
-    return { status: "attention", reason: "error", url: job.url };
+    return {
+      status: "attention",
+      reason:
+        job.provider === "instamart" && event.reason === "blocked"
+          ? "blocked"
+          : "error",
+      url: job.url,
+    };
   if (pageProvider(event.url) !== job.provider || sensitivePath(event.url))
     return undefined;
   let raw: unknown;
@@ -488,7 +497,7 @@ export function startCheckout(options: {
     jobs,
     parallel: 1,
     timeoutMs: jobs.reduce(
-      (ms, job) => Math.max(ms, 24_000 + 3000 * job.quantity),
+      (ms, job) => Math.max(ms, 24_000 + 6000 * job.quantity),
       ITEM_TIMEOUT_MS,
     ),
     mount: (jobs) => {

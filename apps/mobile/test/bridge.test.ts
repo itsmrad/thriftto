@@ -80,6 +80,27 @@ test("Swiggy sign-in stays inside the Instamart connection WebView only", () => 
   );
 });
 
+test("only BigBasket's own basket login redirect counts as BigBasket sign-in", () => {
+  const basket = "https://www.bigbasket.com/basket/";
+  assert.ok(
+    signInRedirect(
+      basket,
+      "https://www.bigbasket.com/auth/login/?next=%2Fbasket%2F",
+    ),
+  );
+  assert.equal(
+    signInRedirect(basket, "https://other.example/auth/login/"),
+    false,
+  );
+  assert.equal(
+    signInRedirect(
+      "https://www.zepto.com/",
+      "https://www.zepto.com/auth/login/",
+    ),
+    false,
+  );
+});
+
 test("a same-store login redirect is positive sign-in evidence, not a generic failed search", () => {
   const start = "https://www.zepto.com/search?query=milk";
   assert.ok(signInRedirect(start, "https://www.zepto.com/login"));

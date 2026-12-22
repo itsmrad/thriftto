@@ -47,26 +47,47 @@ function confirm(title: string, note: string, action: string) {
 
 export function useAssistant() {
   const [enabled, setEnabled] = useState(false);
+  const [consent, setConsent] = useState<{
+    task: Parameters<Ask>[0]["task"];
+    answer: (allowed: boolean) => void;
+  }>();
   const ask = useMemo(() => {
     let id: Promise<string> | undefined;
     const probe = randomUUID();
     return withConsent(
       async (input, signal) => {
         if (input.task !== "status") id ??= installId();
-        return assist(
+        const answer = await assist(
           input,
           signal,
           () => setEnabled(false),
           fetch,
           input.task === "status" ? probe : await id,
         );
+        if (
+          input.task === "savings" &&
+          !signal.aborted &&
+          !explanation.safeParse(answer).success
+        )
+          Alert.alert(
+            "Couldn’t explain this plan",
+            "Your plan hasn’t changed. Please try again in a moment.",
+          );
+        return answer;
       },
-      () =>
-        confirm(
-          "Use AI for this session?",
-          "When you tap Ask thriftto, thriftto sends the selected line or product descriptions to Anthropic. Plan explanations send only stores, counts and amounts to Anthropic; names stay on our server. Our API uses a random installation ID for rate limits. Don’t include personal details.",
-          "Allow",
-        ),
+      (task, signal) =>
+        new Promise<boolean>((resolve) => {
+          const cancel = () => answer(false);
+          function answer(allowed: boolean) {
+            signal.removeEventListener("abort", cancel);
+            setConsent((current) =>
+              current?.answer === answer ? undefined : current,
+            );
+            resolve(allowed);
+          }
+          signal.addEventListener("abort", cancel);
+          setConsent({ task, answer });
+        }),
     );
   }, []);
   useEffect(() => {
@@ -89,7 +110,7 @@ export function useAssistant() {
       listener.remove();
     };
   }, [ask]);
-  return enabled ? ask : undefined;
+  return { ask: enabled ? ask : undefined, consent };
 }
 
 function useAction<T>(

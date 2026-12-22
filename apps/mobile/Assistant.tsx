@@ -38,16 +38,20 @@ const examples = [
   "500 ml doodh, 1 kg pyaaz",
 ];
 export function Assistant({
+  consent,
   pin,
   ask,
   cart,
   connected,
   add,
+  answered,
   reduced,
   searching,
 }: Props & {
+  consent?: React.ReactNode;
   pin: string | undefined;
   add: (lines: Line[]) => boolean;
+  answered: Parameters<typeof startSearch>[0]["update"];
   reduced: boolean;
   searching: boolean;
 }) {
@@ -144,7 +148,7 @@ export function Assistant({
         ? connected.filter((p) => p === line.store)
         : connected,
       mount: setJobs,
-      update: () => {},
+      update: answered,
       done: (items) => {
         run.current = undefined;
         const score = relevance(query);
@@ -183,7 +187,8 @@ export function Assistant({
         </Text>
         <Icon name="next" size={16} color={c.muted} />
       </Button>
-      {open && (
+      {consent}
+      {open && !consent && (
         <Sheet
           title={title}
           closeLabel="Close shopping list"
