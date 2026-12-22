@@ -10,11 +10,15 @@ export function checkScript(entry, code, marker, listing = false) {
     /(?:\.\s*|\[\s*["'`])cookie\b|localStorage|sessionStorage|indexedDB|\bfetch\s*\(|\beval\s*\(/i.test(
       code,
     ) ||
+    /\b(?:sendBeacon|WebSocket|EventSource|cookieStore|Function)\b|\bimport\s*\(/.test(
+      code,
+    ) ||
     (listing
       ? /new\s+XMLHttpRequest|\.send\s*\(|headers|getResponseHeader|postMessage/i.test(
           code,
         )
-      : /XMLHttpRequest/i.test(code))
+      : // The listing script watches the page's own calls. The others have no use for the name.
+        /XMLHttpRequest/i.test(code) || /\bfetch\b/.test(code))
   ) {
     throw new Error(`${entry} bundle uses a forbidden API`);
   }
@@ -33,8 +37,12 @@ function find(app, kind) {
     const path = join(app, folder);
     if (!existsSync(path)) continue;
     for (const file of readdirSync(path).sort()) {
-      if (!file.endsWith(`-${kind}.ts`)) continue;
       const entry = `${folder}/${file}`;
+      if (!file.endsWith(`-${kind}.ts`)) {
+        if (new RegExp(`[-_.]${kind}\\.\\w+$`, "i").test(file))
+          throw new Error(`${entry}: the name must end in -${kind}.ts`);
+        continue;
+      }
       const name = file.slice(0, -`-${kind}.ts`.length);
       if (!/^[a-z0-9-]+$/.test(name))
         throw new Error(`${entry}: use lower-case letters, digits and dashes`);

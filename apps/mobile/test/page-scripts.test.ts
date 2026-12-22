@@ -74,6 +74,25 @@ test("a script that breaks the rules fails the build", () => {
   );
 });
 
+test("a script or adapter with a wrong name fails the build", () => {
+  for (const name of [
+    "a-Inject.ts",
+    "a-inject.tsx",
+    "a-inject.js",
+    "a.inject.ts",
+    "a_inject.ts",
+  ])
+    assert.throws(
+      () => bundle({ [`shop/${name}`]: post() }),
+      /must end in -inject\.ts/,
+      name,
+    );
+  assert.deepEqual(
+    bundle({ "shop/inject.ts": "", "shop/reinject.ts": "" }),
+    {},
+  );
+});
+
 test("adapters are listed by folder", () => {
   const app = mkdtempSync(join(tmpdir(), "page-sources-"));
   try {
@@ -88,6 +107,9 @@ test("adapters are listed by folder", () => {
     );
     writeFileSync(join(app, "shop/Amazon-source.ts"), "export default {};");
     assert.throws(() => sourceList(app), /lower-case/);
+    rmSync(join(app, "shop/Amazon-source.ts"));
+    writeFileSync(join(app, "shop/zepto-Source.ts"), "export default {};");
+    assert.throws(() => sourceList(app), /must end in -source\.ts/);
   } finally {
     rmSync(app, { recursive: true, force: true });
   }
@@ -102,6 +124,12 @@ const FORBIDDEN = [
   'fetch("/x");',
   "new XMLHttpRequest();",
   'eval("1");',
+  'navigator.sendBeacon("/x");',
+  'new WebSocket("wss://x.example");',
+  'new EventSource("/x");',
+  'new Function("1")();',
+  'import("https://x.example/x.js");',
+  "cookieStore.getAll();",
 ];
 const message = (marker: string) =>
   `window.ReactNativeWebView.postMessage("${marker}");`;
@@ -148,13 +176,18 @@ async function build(changed?: string, extra = "") {
 test("the build refuses a forbidden call in every page script, old and new", async () => {
   assert.equal(await build(), "built");
   for (const name of Object.keys(GOOD)) {
+    // The listing script may name the page's own fetch, because it watches it.
+    const forbidden =
+      name === "listing-inject.ts"
+        ? FORBIDDEN
+        : [...FORBIDDEN, "const get = fetch; get('/x');"];
     const results = await Promise.all(
-      FORBIDDEN.map((extra) => build(name, extra)),
+      forbidden.map((extra) => build(name, extra)),
     );
     for (const [index, result] of results.entries())
       assert.ok(
         result.includes(`${name} bundle uses a forbidden API`),
-        `${name}: ${FORBIDDEN[index]} gave ${result.slice(0, 200)}`,
+        `${name}: ${forbidden[index]} gave ${result.slice(0, 200)}`,
       );
   }
 });
