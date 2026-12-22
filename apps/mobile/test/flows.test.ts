@@ -2616,6 +2616,7 @@ test("refresh refuses an otherwise identical price from another branch or varian
       },
       {
         "./basket": {
+          ...basket,
           startRecheck: ({ done }: { done: typeof refreshed }) => {
             refreshed = done;
             return { cancel() {} };
@@ -2657,6 +2658,7 @@ test("stopping refresh keeps completed quotes, shows the remaining count and res
     },
     {
       "./basket": {
+        ...basket,
         startRecheck: (options: typeof run) => {
           run = options;
           return { cancel() {} };
@@ -2745,7 +2747,7 @@ test("the cart shows what auto-adjust saves against one store, applies the split
   for (const text of [
     "Save ₹35 with auto-adjust",
     "vs ₹569 all from Flipkart Minutes",
-    "3 orders",
+    "3 orders · estimated",
     "₹544",
     "Add ₹3 more on Zepto to get free delivery.",
     "See changes (2)",
@@ -3441,6 +3443,7 @@ test("the refresh after a PIN switch takes the new branch's price and names what
     },
     {
       "./basket": {
+        ...basket,
         startRecheck: ({ done }: { done: typeof refreshed }) => {
           refreshed = done;
           return { cancel() {} };
@@ -3671,6 +3674,7 @@ test("a refresh that was running when a store's area was confirmed saves nothing
     },
     {
       "./basket": {
+        ...basket,
         startRecheck: (options: typeof run) => {
           run = options;
           return { cancel };
