@@ -23,11 +23,15 @@ Open [the web app](http://127.0.0.1:5173). For iOS or Android, run
 `corepack pnpm --filter @thriftto/mobile dev` and open the Expo session
 on a compatible device or simulator.
 
-Enter a six-digit Indian PIN and a grocery name. The website sends only
+`/`, `/help` and `/privacy` are the new website. Today's grocery search is at
+`/search`: enter a six-digit Indian PIN and a grocery name. It sends only
 PIN and query to the local API (default `127.0.0.1:3000`; set
 `THRIFTTO_API_PORT` for both processes to change it). Search URLs include
 these fields and may appear in browser history. Live store sessions stay
 in the mobile app.
+
+With `THRIFTTO_PREVIEW=1`, the new pages accept `?theme=<id>` (a theme file in
+`apps/web/public/themes`) and remember it in a cookie.
 
 Use **Paste a list** (`/list`) for up to 12 lines, e.g. `2 × Milk 500 ml`.
 Parsing stays in the browser. Only an explicit check sends the PIN and

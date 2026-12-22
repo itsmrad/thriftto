@@ -1,0 +1,142 @@
+import type { Metadata } from "next";
+import { ReportLink } from "../report";
+
+export const metadata: Metadata = {
+  title: "Privacy",
+  description:
+    "What the thriftto app and this website do with your information today.",
+};
+
+// Every statement here describes code in this repository. Change the two together.
+export default function Privacy() {
+  return (
+    <main id="content" className="wrap" tabIndex={-1}>
+      <h1>Privacy</h1>
+      <p className="lead">
+        What the thriftto app and this website do with your information today.
+        Last updated 22 December 2026.
+      </p>
+
+      <section>
+        <h2>In short</h2>
+        <ul className="bullets">
+          <li>
+            There are no thriftto accounts. It doesn’t ask for your name, phone
+            number or email address.
+          </li>
+          <li>
+            The app and this website have no advertising and no analytics or
+            tracking code of their own.
+          </li>
+          <li>thriftto doesn’t sell anything.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>What the app saves on your phone</h2>
+        <ul className="bullets">
+          <li>
+            Your delivery location (the map point, area, PIN code and label you
+            chose), in the phone’s secure storage.
+          </li>
+          <li>
+            Your cart with its PIN code, saved items, recent searches and recent
+            items, and which stores you connected.
+          </li>
+          <li>Each store’s sign-in cookies, in the app’s browser storage.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Stores</h2>
+        <p>
+          Store pages open inside thriftto, and the app reads prices from them
+          on your phone. When you sign in, your password and one-time code go to
+          the store on its own page. thriftto doesn’t save them or send them to
+          itself.
+        </p>
+        <p>
+          A store sees what it would in a browser: what you search, the delivery
+          area, PIN code and map point you chose, and what you add to its cart.
+          Its own privacy policy applies. Disconnecting a store in thriftto
+          doesn’t sign you out of it.
+        </p>
+      </section>
+
+      <section>
+        <h2>Maps and location</h2>
+        <p>
+          Your phone’s location is used only when you ask for it, to place the
+          map or suggest a PIN code, and thriftto asks for an approximate one.
+          You can type your area instead.
+        </p>
+        <p>
+          Map pictures come from OpenStreetMap. Area searches, PIN codes and map
+          points can go to Photon (run by Komoot), to Nominatim (run by
+          OpenStreetMap), and to your phone’s own location service from Apple or
+          Google.
+        </p>
+      </section>
+
+      <section>
+        <h2>thriftto’s own server</h2>
+        <p>
+          The release settings give the app no thriftto server, so a release
+          build sends thriftto nothing. A test version connected to a thriftto
+          server sends it your PIN code and the words you search, to fetch
+          recorded prices.
+        </p>
+        <p>
+          AI help works only with a server set up for it, and the app asks
+          before using it. If you allow it, the list lines or product
+          descriptions you choose go through thriftto’s server to Anthropic, an
+          AI company. To explain a basket plan, only stores, counts and amounts
+          go to Anthropic; item names stay on the server. The server tells app
+          installs apart by a random ID, to limit requests.
+        </p>
+      </section>
+
+      <section>
+        <h2>This website</h2>
+        <ul className="bullets">
+          <li>
+            These pages have no forms and load nothing from other websites.
+          </li>
+          <li>
+            They set no cookies. Only a private preview of the site uses one, to
+            remember a colour theme.
+          </li>
+          <li>
+            The website’s code keeps no log of visits. Any computer that serves
+            a website sees your network address.
+          </li>
+          <li>
+            Two older pages, /search and /list, are still on this site, though
+            nothing here links to them. The PIN code and item names you enter
+            there go to thriftto’s server. On /search they are also part of the
+            page address, so your browser history keeps them.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Removing what is saved</h2>
+        <p>
+          Deleting the app removes what it saved, including store sign-ins. On
+          an iPhone the saved delivery location can stay in the keychain, so
+          remove it first: tap “Deliver to”, then “Enter address manually”, then
+          “Forget saved location”.
+        </p>
+      </section>
+
+      <section>
+        <h2>Questions</h2>
+        <p>
+          thriftto’s code is public, so you can check all of this. Ask in an
+          issue on GitHub. Issues are public, so leave out anything private.
+        </p>
+        <ReportLink />
+      </section>
+    </main>
+  );
+}
