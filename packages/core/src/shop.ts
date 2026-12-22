@@ -26,7 +26,7 @@ const HOSTS: Record<(typeof STORES)[number], readonly string[]> = {
   myntra: ["myntra.com", "www.myntra.com"],
 };
 
-const text = (max: number) =>
+export const text = (max: number) =>
   z
     .string()
     .min(1)
