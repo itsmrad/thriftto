@@ -706,7 +706,7 @@ function instamart(options: {
     sheet = true,
     before,
     after,
-    locality = area.locality,
+    locality = `${area.locality}, Sample City`,
     reloaded,
     tap,
     extra = "",
@@ -893,7 +893,6 @@ test("Instamart's address match needs the same city whenever the header shows mo
   for (const [header, matched] of [
     ["Sector 5 ⌄ Noida", false],
     ["Sector 5 ⌄ Tower Road, Gurgaon, Haryana", true],
-    ["Sector 5 ⌄", true],
   ] as const)
     assert.equal(
       instamart({ sheet: false, before: header, locality }).includes(
@@ -905,17 +904,99 @@ test("Instamart's address match needs the same city whenever the header shows mo
     );
 });
 
-test("a nested header that shows only the chosen area matches", () => {
-  for (const check of [false, true])
+test("only a whole part of Instamart's header can name the chosen area", () => {
+  const old = "Other Area ⌄ Sample City";
+  for (const [locality, header] of [
+    ["Ashok Nagar, Delhi", "New Ashok Nagar, Delhi"],
+    ["Patel Nagar, New Delhi", "East Patel Nagar, New Delhi"],
+    [
+      "Patel Nagar, New Delhi",
+      "<div>East Patel Nagar</div><div>New Delhi</div>",
+    ],
+    ["Sample Area, Sample City", "Sample Area Extension, Sample City"],
+    ["Sample Area, Sample City", "Old Sample Area Road ⌄ Sample City"],
+    [
+      "Sample Area, Sample City",
+      "12 Far Road, near Sample Area Metro, Sample City",
+    ],
+  ] as const) {
     assert.deepEqual(
-      instamart({
-        check,
-        sheet: false,
-        before: "<div>Sample Area</div>",
-        locality: "Sample Area, Sample City",
-      }),
-      ["point off", "synced"],
+      instamart({ locality, sheet: false, before: header, done: true }),
+      ["open", "share", "manual", "manual"],
+      header,
     );
+    // Renamed to it after Share: usable, never confirmed.
+    assert.deepEqual(
+      instamart({ locality, before: old, after: header, done: true }),
+      ["share", "point off", "unknown", "point off", "unknown"],
+      header,
+    );
+  }
+  for (const [locality, header] of [
+    ["Ashok Nagar, Delhi", "Ashok Nagar, Delhi"],
+    ["Ashok Nagar, Delhi", "<div>Ashok Nagar</div><div>Far Road, Delhi</div>"],
+    ["Patel Nagar, New Delhi", "Patel Nagar ⌄ Main Road, Delhi"],
+  ] as const)
+    for (const check of [false, true])
+      assert.deepEqual(
+        instamart({ locality, check, sheet: false, before: header }),
+        ["point off", "synced"],
+        header,
+      );
+});
+
+test("a header that does not prove the chosen place needs a Share press", () => {
+  for (const [locality, header] of [
+    ["Gurugram", "Far Road ⌄ Gurugram"],
+    ["Sector 5, Gurugram", "<div>Sector 5</div>"],
+  ] as const) {
+    const options = { locality, sheet: false, before: header };
+    assert.deepEqual(
+      instamart(options),
+      ["open", "share", "point off", "synced"],
+      header,
+    );
+    // Done never presses, so it can only leave the location unconfirmed.
+    assert.deepEqual(
+      instamart({ ...options, check: true }),
+      ["point off", "unknown"],
+      header,
+    );
+    assert.ok(!instamart({ ...options, hasPoint: false }).includes("synced"));
+  }
+  // A city chosen alone, shown alone, is all there is to prove.
+  assert.deepEqual(
+    instamart({ locality: "Gurugram", sheet: false, before: "Gurugram" }),
+    ["point off", "synced"],
+  );
+});
+
+test("status texts after Share are not a new area, and the city's own line is not the old one", () => {
+  const old = "<div>Other Area</div><div>Sample City</div>";
+  for (const after of [
+    "Select location",
+    "Getting your location...",
+    "Finding stores near you",
+    "Unable to detect your location",
+    "We don't deliver here",
+    "Location not found",
+    "Location not available",
+    "We are not there yet",
+    "Sorry",
+    "Oops",
+  ])
+    assert.deepEqual(
+      instamart({ before: old, after }),
+      ["share", "manual"],
+      after,
+    );
+  assert.deepEqual(
+    instamart({
+      before: old,
+      after: "<div>Tower Road</div><div>Sample City</div>",
+    }),
+    ["share", "point off", "unknown"],
+  );
 });
 
 test("a header that renders late is never taken for a new area", () => {

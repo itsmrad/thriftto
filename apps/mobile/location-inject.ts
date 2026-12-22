@@ -76,6 +76,30 @@ function label(el: HTMLElement) {
     .trim();
 }
 
+function chosenPlace() {
+  const [area = "", ...more] = target.locality.split(",");
+  return { area: words(area), city: sameCity(words(more.pop() ?? "")) };
+}
+/**
+ * Whether Instamart's header names the chosen area as a whole line or comma part, so that
+ * "New Ashok Nagar" is never "Ashok Nagar". "partial" needs a Share press behind it.
+ */
+function namesChosen(el: HTMLElement) {
+  const { area, city } = chosenPlace();
+  // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
+  const parts = `${el.innerText ?? ""}\n${el.getAttribute("aria-label") ?? ""}`
+    .split(/[\n,⌄|•·]/)
+    .map(words)
+    .filter(Boolean);
+  if (!area || !parts.includes(area)) return;
+  const only = parts.every((part) => part === area);
+  const inCity = parts.some((part) => part !== area && sameCity(part) === city);
+  // "Sector 5" exists in many cities, so anything shown beside it must name the chosen one.
+  if (city && !only && !inCity) return;
+  // The name alone does not prove the city, nor a city chosen alone which road.
+  return (city ? inCity : only) ? "confirmed" : "partial";
+}
+
 function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   const text = words(
     [
@@ -93,10 +117,14 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   );
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
-  if (
-    deliveryChip &&
-    ["zepto", "flipkart-minutes", "instamart"].includes(target.provider)
-  ) {
+  if (deliveryChip && target.provider === "instamart") {
+    const named = namesChosen(el);
+    return (
+      named === "confirmed" ||
+      (named === "partial" && sharedHeader() !== undefined)
+    );
+  }
+  if (deliveryChip && ["zepto", "flipkart-minutes"].includes(target.provider)) {
     const locality = words(target.locality.split(",")[0] ?? "");
     if (target.provider === "flipkart-minutes") {
       const parts = /^(.{4,}) ([a-z0-9]+ block)$/.exec(locality);
@@ -111,17 +139,8 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
       locality.length >= 4 &&
       /\p{L}/u.test(locality) &&
       ` ${text} `.includes(` ${locality} `)
-    ) {
-      if (target.provider !== "instamart") return true;
-      // "Sector 5" exists in many cities, so anything shown after it must name the chosen one.
-      const [, ...more] = target.locality.split(",");
-      const city = sameCity(words(more.pop() ?? ""));
-      // A lookahead, because a nested header repeats the area and the copies share a space.
-      const rest = ` ${text} `
-        .replace(new RegExp(` ${locality}(?= )`, "gu"), "")
-        .trim();
-      return !rest || !city || ` ${sameCity(rest)} `.includes(` ${city} `);
-    }
+    )
+      return true;
   }
   return (
     !saved &&
@@ -173,14 +192,17 @@ function headerLines() {
   return address ? lines(address) : [];
 }
 // shortcut: loading and error headers are known only by their words, as no markup for
-// them has been seen; add to the list what the live page turns out to say.
+// them has been seen; add to the list what the live page turns out to say. An old area
+// with its delivery time in one text node also reads as a new line.
 const unsettled =
   /\b(?:loading|fetching|detecting|locating|please wait|something went wrong|try again|retry|unserviceable|not serviceable|not here yet|coming soon)\b/i;
 /** One fingerprint per address line, so the text never leaves the page; none until the header settles. */
 function headerParts() {
   const lines = headerLines();
   if (unsettled.test(lines.join(" "))) return [];
+  const { city } = chosenPlace();
   return lines
+    .filter((line) => !city || sameCity(words(line)) !== city)
     .map((line) =>
       // A delivery time changes without the address changing.
       line
@@ -224,7 +246,9 @@ function movedAfterShare() {
     from !== "0" &&
     now.length > 0 &&
     !from.split(".").some((part) => now.includes(part)) &&
-    !/\badd your location\b/i.test(headerLines().join(" "))
+    !/\b(?:location|deliver here|near you|sorry|oops|not there yet)\b/i.test(
+      headerLines().join(" "),
+    )
   );
 }
 
@@ -847,7 +871,9 @@ function sync() {
       return finish(
         closed &&
           !pinShown &&
-          (target.provider !== "instamart" || movedAfterShare())
+          (target.provider !== "instamart" ||
+            movedAfterShare() ||
+            (!!chip && namesChosen(chip) === "partial"))
           ? "unknown"
           : "manual",
       );

@@ -324,6 +324,8 @@ export function StorePage({
   displayArea,
   background = false,
   synced,
+  accepted,
+  located,
   pin,
   locality,
   reconcile,
@@ -338,12 +340,21 @@ export function StorePage({
   observe?: ReturnType<typeof useConnected>["observe"];
   background?: boolean;
   synced?: () => void;
+  /** The store took the location; only its prices are left to check. */
+  accepted?: (pinNotShown: boolean) => void;
+  /** Set on a retry after that, to skip the location page. */
+  located?: boolean | undefined;
   pin?: string | undefined;
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
   done: (pinNotShown?: boolean) => void;
-  unverified: (state: Connection, outcome: StoreResult) => void;
+  unverified: (
+    state: Connection,
+    outcome: StoreResult,
+    /** The location script answered this itself. */
+    answer?: boolean,
+  ) => void;
   /** Set while the store list still shows an earlier Instamart refusal. */
   dropRefusal?: (() => void) | undefined;
   close: () => void;
@@ -409,7 +420,7 @@ export function StorePage({
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
   const wasRefused = useRef(!!dropRefusal);
-  function fallback(state: Connection, timeout = false) {
+  function fallback(state: Connection, timeout = false, answer = false) {
     if (settled.current || verification.current) return;
     if (background) {
       settled.current = true;
@@ -424,6 +435,7 @@ export function StorePage({
             reason: state === "login" ? "login" : "location",
             url: page.uri,
           },
+      answer,
     );
   }
   function refused() {
@@ -510,6 +522,7 @@ export function StorePage({
     if (verification.current || (!loaded && !background) || settled.current)
       return;
     if (chooseAddress) return done();
+    if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
     setDiagnostic(undefined);
@@ -556,6 +569,10 @@ export function StorePage({
       },
     });
   }
+  const resume = useEffectEvent(() => {
+    if (located !== undefined && !busy) finish(located);
+  });
+  useEffect(() => resume(), []);
   function beginLocation(url: string) {
     if (
       !sync ||
@@ -695,7 +712,7 @@ export function StorePage({
                 finish(state === "unknown");
                 return;
               }
-              fallback(state === "login" ? "login" : "address");
+              fallback(state === "login" ? "login" : "address", false, true);
               if (!background)
                 setNotice(
                   state === "login"
@@ -827,6 +844,7 @@ export function StorePage({
     </>
   );
   if (background && busy) return null;
+  if (background && located !== undefined) return verificationPages;
   const locating = lookup && point === undefined;
   if (background && locating) return null;
   if (background && jobs.length) return verificationPages;
