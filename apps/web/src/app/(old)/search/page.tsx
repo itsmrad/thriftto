@@ -54,7 +54,8 @@ function Home() {
         <p>
           Where the price file on this server has them, see the same pack on
           Blinkit, Zepto, Instamart, BigBasket, Amazon Now, Flipkart Minutes and
-          JioMart for your PIN.
+          JioMart for your PIN. Instamart isn’t working yet in the thriftto app,
+          but the price file can still have its prices.
         </p>
         <div className="marks" aria-hidden="true">
           {providers.map((id) => (
@@ -100,7 +101,8 @@ function Home() {
           <span className="grow">
             <strong>Paste a shopping list</strong>
             <span className="sub">
-              Check up to 12 items and see a basket total per store.
+              Check up to 12 items. A store gets a total only if it has a recent
+              price for each.
             </span>
           </span>
           <Icon name="next" />
