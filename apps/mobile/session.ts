@@ -1,6 +1,6 @@
 import type { Provider } from "./capture.ts";
 
-/** "unclear" means the page shows both a sign-in and an account marker. */
+/** Signed in needs proof; a sign-in control or page always wins. "unclear" is no longer produced. */
 export type Session = "signed-in" | "guest" | "unclear";
 
 export const accountPages: Partial<Record<Provider, string>> = {
@@ -25,7 +25,7 @@ const controls: Record<Provider, string> = {
   jiomart:
     '[class*="Header__user"],[class*="Header__login"],[data-testid="user-profile"]',
   "amazon-now":
-    "#nav-link-accountList,#nav-button-avatar,#nav-greeting,#nav-link-accountList-nav-line-1",
+    '#nav-link-accountList,#nav-button-avatar,#nav-greeting,#nav-link-accountList-nav-line-1,#nav-logobar-greeting,form[name="signIn"]',
   "flipkart-minutes": `${minutesChip},a[href^="/account/login"]`,
 };
 
@@ -75,8 +75,10 @@ export function observeSession(
     )
       continue;
     const label = (el.getAttribute("aria-label") || el.innerText || "")
-      .trim()
-      .replace(/\s+/g, " ");
+      .replace(/\s+/g, " ")
+      // "Sign in ›" is a sign-in link too.
+      .replace(/[\s›»>→]+$/, "")
+      .trim();
     if (accountPage && provider === "flipkart-minutes") {
       if (/^edit profile$/i.test(label)) edit = true;
       if (/^saved addresses$/i.test(label)) addresses = true;
@@ -87,6 +89,7 @@ export function observeSession(
         (el.nextElementSibling?.matches("ul") &&
           el.nextElementSibling.querySelector('a[href^="/account/?"]')));
     if (
+      el.matches('form[name="signIn"]') ||
       /^(?:hello,?\s*)?(?:log ?in|sign ?in)(?:\s*(?:\/|or)\s*(?:sign ?up|register))?(?: account & lists)?$|^login to see saved addresses$/i.test(
         label,
       )
@@ -96,35 +99,33 @@ export function observeSession(
     else if (
       accountChip &&
       label &&
-      !/guest|sign ?in|log ?in|^account$/i.test(label)
+      !/guest|sign ?in|log ?in|^(?:(?:my|your) )?(?:account|profile)$/i.test(
+        label,
+      )
     )
       signed = true;
-    else if (
-      el.matches(controls[provider]) ||
-      el.closest('header,[role="banner"]')
-    ) {
+    else if (el.matches(controls[provider])) {
       if (provider === "amazon-now") {
+        // Only a greeting by name: the avatar is there for guests too.
         if (
-          (/^hello,\s*\S/i.test(label) ||
-            (el.matches("#nav-button-avatar") &&
-              /^your account$/i.test(label))) &&
+          /^hello,\s*\S/i.test(label) &&
           !/sign ?in|log ?in|guest/i.test(label)
         )
           signed = true;
       } else if (
-        /^(?:my account|my profile|my orders)$/i.test(label) ||
+        (provider !== "flipkart-minutes" &&
+          /^(?:my account|my profile|my orders)$/i.test(label)) ||
         (provider === "jiomart" &&
           /^hi,\s*\S/i.test(label) &&
           !/guest|log ?in|sign ?in/i.test(label)) ||
         (provider === "blinkit" && /^account$/i.test(label)) ||
         (provider === "instamart" &&
           /^profile$/i.test(label) &&
-          el.matches('[data-testid="profile"],a[href="/my-account"]'))
+          el.matches('[data-testid="profile"]'))
       )
         signed = true;
     }
   }
   signed ||= edit && addresses;
-  if (signed && guest) return "unclear";
-  return signed ? "signed-in" : guest ? "guest" : undefined;
+  return guest ? "guest" : signed ? "signed-in" : undefined;
 }
