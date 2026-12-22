@@ -9,7 +9,6 @@
   "scripts": {
     "dev": "corepack pnpm --filter @thriftto/api... run build && node dist/index.js",
     "dev:app": "corepack pnpm --filter @thriftto/api... run build && node dist/app/index.js",
-    "migrate": "node-pg-migrate up --migrations-dir migrations --database-url-var DATABASE_URL_UNPOOLED --no-verbose",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "test": "tsc -p tsconfig.json && node --test test/*.test.ts"

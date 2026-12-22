@@ -42,6 +42,38 @@ physical device.
 EAS builds do not use `infisical run`; they read `apps/mobile/eas.json` and the
 EAS environment.
 
+## Database
+
+Shared shop prices live in Neon Postgres. `neon.ts` names the Neon services we
+use. The `main` branch is production; develop and test on `dev`. Only
+`apps/api` talks to the database.
+
+```sh
+neon link --branch dev   # asks for the project; writes .neon and .env.local, both git-ignored
+neon deploy              # applies neon.ts to the linked branch
+```
+
+`.env.local` then holds the owner's `DATABASE_URL` and `DATABASE_URL_UNPOOLED`.
+Use them only to change tables and to set up the API's own login, which can
+read and write just the rows it needs:
+
+```sh
+cd apps/api
+node --env-file=../../.env.local node_modules/node-pg-migrate/bin/node-pg-migrate.js up --database-url-var DATABASE_URL_UNPOOLED
+node --env-file=../../.env.local scripts/api-login.mjs > ../../.env.api
+infisical secrets set --env=dev --path=/api --file=../../.env.api && rm ../../.env.api
+```
+
+A new Neon branch copies its parent's passwords, so reset the owner's password
+on it and run `api-login.mjs` before use. Then start the price-sharing API:
+
+```sh
+infisical run --path=/ --path=/api -- corepack pnpm --filter @thriftto/api dev:app
+```
+
+Its database tests make and drop their own database. They run in CI, and
+locally when `THRIFTTO_TEST_DATABASE_URL` is an owner's direct address.
+
 ## Variables
 
 Defaults are defined in the code. No variable is required to start an app; a
@@ -58,6 +90,8 @@ feature stays off until the variables it requires are set.
 | `THRIFTTO_AI_DAILY_REQUESTS`  | API      | No     | No, has a default                                      |
 | `THRIFTTO_AI_BUDGET_USD`      | API      | No     | No, has a default                                      |
 | `THRIFTTO_DATA_DIR`           | API      | No     | No, has a default                                      |
+| `THRIFTTO_DATABASE_URL`       | API      | Yes    | For shared prices (`dev:app`)                          |
+| `THRIFTTO_APP_PORT`           | API      | No     | No, has a default                                      |
 | `EXPO_PUBLIC_PRICES_ENDPOINT` | Mobile   | No     | For API prices and the assistant                       |
 | `EXPO_PUBLIC_INGEST_ENDPOINT` | Mobile   | No     | No, has a default                                      |
 | `EXPO_PUBLIC_AMAZON_NOW_URL`  | Mobile   | No     | No, has a default                                      |
