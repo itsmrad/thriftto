@@ -1818,6 +1818,9 @@ export function Results({
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
   ];
   const none = noneConfirmed(connected, unshown);
+  // A store to check needs more than one line, which a sideways strip would cut off.
+  const sideways =
+    hasProducts && !connected.some((provider) => unshown.includes(provider));
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
@@ -1925,8 +1928,8 @@ export function Results({
         </Text>
       )}
       <ScrollView
-        horizontal={hasProducts}
-        contentContainerStyle={[s.chips, !hasProducts && s.wrap]}
+        horizontal={sideways}
+        contentContainerStyle={[s.chips, !sideways && s.wrap]}
       >
         {providers.map((provider) => {
           const name = STORES[provider].name;
@@ -1997,7 +2000,7 @@ export function Results({
                 issue?.address ??
                 (access === "retry" && !retrySetup ? `Retry ${name}` : state)
               }
-              style={[s.chip, s.issue]}
+              style={[s.chip, s.issue, uncertain && s.wrap]}
               onPress={() => openStore(provider)}
             >
               {content}
@@ -2006,7 +2009,7 @@ export function Results({
             <Button
               key={provider}
               accessibilityLabel={`${name}: ${state}. ${UNCONFIRMED}. Check in ${name}`}
-              style={s.chip}
+              style={[s.chip, s.wrap]}
               onPress={() =>
                 fix(
                   provider,

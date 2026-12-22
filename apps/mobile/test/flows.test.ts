@@ -4369,3 +4369,47 @@ test("the technical search line is never shown or spoken, even in development wi
     act(() => renderer.unmount());
   }
 });
+
+test("with a store to check, the strip wraps so its chip keeps whole words and its action on screen", () => {
+  const shown = (unshown: string[]) => {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected: ["blinkit", "zepto"],
+        states: { blinkit: "connected", zepto: "connected" },
+        results: {
+          blinkit: { status: "found", items: [offer] },
+          zepto: { status: "found", items: [offer] },
+        },
+        unshown,
+        hasProducts: true,
+        reduced: true,
+      },
+      {},
+      "Results",
+    );
+    const strip = renderer.root.find((node) => String(node.type) === "scroll");
+    const wraps = (style: unknown) =>
+      [style]
+        .flat()
+        .some((part) => (part as { flexWrap?: string })?.flexWrap === "wrap");
+    const chip = renderer.root.find((node) =>
+      String(node.type) === "button" || String(node.type) === "View"
+        ? /^Zepto: /.test(node.props.accessibilityLabel ?? "")
+        : false,
+    );
+    const layout = {
+      sideways: strip.props.horizontal,
+      strip: wraps(strip.props.contentContainerStyle),
+      chip: wraps(chip.props.style),
+    };
+    act(() => renderer.unmount());
+    return layout;
+  };
+  assert.deepEqual(shown(["zepto"]), {
+    sideways: false,
+    strip: true,
+    chip: true,
+  });
+  assert.deepEqual(shown([]), { sideways: true, strip: false, chip: false });
+});
