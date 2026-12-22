@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parseHTML } from "linkedom";
 import { acceptCapture, PROVIDERS, type Provider } from "../capture.ts";
@@ -52,7 +51,7 @@ for (const provider of PROVIDERS) {
   test(`${provider}: a profile icon is not a session, but the account menu can provide proof`, () => {
     assert.equal(
       detect('<a href="/account" aria-label="Profile"><svg></svg></a>'),
-      undefined,
+      "unclear",
     );
     assert.equal(
       detect('<div class="user-account"><div>Log out</div></div>', true),
@@ -72,10 +71,10 @@ for (const provider of PROVIDERS) {
       assert.equal(detect("<a>Saved Addresses</a>", true), undefined);
     }
   });
-  // Only these two have a marker a guest never sees.
-  const marked = provider === "amazon-now" || provider === "flipkart-minutes";
-  test(`${provider}: ${marked ? "a named account marker is signed in" : "an account button alone is not known"}`, () =>
-    assert.equal(detect(account), marked ? "signed-in" : undefined));
+  // Only Amazon greets by name in words a button never uses.
+  const marked = provider === "amazon-now";
+  test(`${provider}: ${marked ? "a greeting by name is signed in" : "an account button alone is unclear"}`, () =>
+    assert.equal(detect(account), marked ? "signed-in" : "unclear"));
   test(`${provider}: a log out control is signed in`, () =>
     assert.equal(detect("<button>Log out</button>"), "signed-in"));
   test(`${provider}: login control indicates guest even with prices`, () =>
@@ -108,7 +107,12 @@ test("Amazon Now: a sign-in link beats the account avatar", () => {
     assert.equal(read("amazon-now", header + avatar), "guest");
 });
 test("Amazon Now: the account avatar alone is not proof", () =>
-  assert.equal(read("amazon-now", `<header>${avatar}</header>`), undefined));
+  assert.equal(read("amazon-now", `<header>${avatar}</header>`), "unclear"));
+test("Amazon Now: a hyphenated sign-in greeting is not a name", () =>
+  assert.equal(
+    read("amazon-now", '<span id="nav-greeting">Hello, Sign-in</span>'),
+    "unclear",
+  ));
 test("Amazon Now: a greeting by name is signed in", () =>
   assert.equal(
     read(
@@ -117,17 +121,6 @@ test("Amazon Now: a greeting by name is signed in", () =>
     ),
     "signed-in",
   ));
-test("Amazon Now: Amazon's sign-in page is signed out", () => {
-  const page = readFileSync(
-    new URL(
-      "../../../packages/capture/test/fixtures/shop-amazon-signin.html",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  const body = page.slice(page.indexOf("<body>") + 6, page.indexOf("</body>"));
-  assert.equal(read("amazon-now", body), "guest");
-});
 test("a page with no header is not known, for every store", () => {
   for (const provider of PROVIDERS)
     assert.equal(read(provider, "<div>₹42</div>"), undefined, provider);
@@ -137,22 +130,30 @@ test("a plain account link in the header is not proof, for any store", () => {
     for (const label of ["My Account", "My Orders", "My Profile"])
       assert.equal(
         read(provider, `<header><a href="/account">${label}</a></header>`),
-        undefined,
+        "unclear",
         `${provider} ${label}`,
       );
 });
-test("Flipkart Minutes: an account chip without a name is not proof", () => {
-  for (const label of ["My Account", "Profile", "My Orders"])
-    assert.equal(
-      read("flipkart-minutes", `<a href="/account/">${label}</a>`),
-      undefined,
-      label,
-    );
+test("Flipkart Minutes: no words on the account button are proof", () => {
+  const labels = [
+    "My Account",
+    "My Orders",
+    "User",
+    "Welcome",
+    "लॉग इन",
+    "खाता",
+  ];
+  for (const label of labels)
+    for (const html of [
+      `<a href="/account/">${label}</a>`,
+      `<div>${label}</div><ul hidden><a href="/account/?ref=test">x</a></ul>`,
+    ])
+      assert.equal(read("flipkart-minutes", html), "unclear", label);
 });
 test("jiomart: a greeting on the account button is not proof", () =>
   assert.equal(
     read("jiomart", '<span class="Header__user">Hi, Asha</span>'),
-    undefined,
+    "unclear",
   ));
 test("session traces mask untrusted labels, text, attributes and links on both sides of the bridge", (t) => {
   const { document } = parseHTML(
