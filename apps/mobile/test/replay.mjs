@@ -158,7 +158,7 @@ async function locationReplay(page, provider, chip, url) {
     </div>`,
   );
   await page.evaluate(
-    ({ saved, pin, header }) => {
+    ({ saved, header }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -180,11 +180,7 @@ async function locationReplay(page, provider, chip, url) {
       };
     },
     // Instamart's header has to name the area as well as the PIN.
-    {
-      saved,
-      pin,
-      header: provider === "instamart" ? `${locality}, ${pin}` : pin,
-    },
+    { saved, header: provider === "instamart" ? `${locality}, ${pin}` : pin },
   );
   const target = {
     provider,
