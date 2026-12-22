@@ -36,7 +36,8 @@ export type PageJob<T> = PageRequest & {
  * - `refused`: nothing was pressed, always, and this id never will be. The app isn't in front, or the page
  *   isn't the one that gave the result any more. Close it, open it again, and let the user confirm what
  *   the fresh read says. That press needs a new id.
- * - `unknown`: it may have been pressed, for example because the app left the screen meanwhile. Never press again; look at the page or the orders.
+ * - `unknown`: it may have been pressed, also when the app left the screen meanwhile. Never press again;
+ *   look at the page or the orders.
  * - `behind-rides`: nothing was pressed, because ride pages hold the slots. The same id may be used again
  *   once one of them ends. Only the user ends a ride.
  */
@@ -47,7 +48,8 @@ export type OpenPage = {
   run: (command: { id: string; name: string }) => Promise<CommandResult>;
   /**
    * Raises this same page for the user, or loads it again if it is gone. `false` hides it.
-   * The page that was on screen before is hidden. With `paying` it may go to the adapter's `pay` hosts, until it is hidden.
+   * The page that was on screen before is hidden. With `paying` this one may go to the adapter's `pay`
+   * hosts, until it is hidden.
    */
   show: (visible?: boolean, paying?: boolean) => void;
   /** Rides: `searching` while a driver is looked for, `locked` once one is found. */
