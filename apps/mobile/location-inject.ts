@@ -1,4 +1,5 @@
 import type { Provider } from "./capture";
+import { indianPin } from "./location";
 import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
 import { accountPages, observeSession } from "./session";
@@ -76,32 +77,90 @@ function label(el: HTMLElement) {
     .trim();
 }
 
-/** A state or country is no other place, and proves no city when typed as one. */
-// shortcut: any other word typed there counts as the city; telling needs a list of cities.
-const notACity =
-  /^(?:andhra pradesh|arunachal pradesh|assam|bihar|chhattisgarh|goa|gujarat|haryana|himachal pradesh|jharkhand|karnataka|kerala|madhya pradesh|maharashtra|manipur|meghalaya|mizoram|nagaland|odisha|orissa|punjab|rajasthan|sikkim|tamil nadu|telangana|tripura|uttar pradesh|uttarakhand|west bengal|jammu (?:and )?kashmir|ladakh|andaman (?:and )?nicobar islands|dadra (?:and )?nagar haveli.*|daman (?:and )?diu|lakshadweep|delhi ncr|ncr|india|bharat)$/;
-function chosenPlace() {
-  const [area = "", ...more] = target.locality
-    .split(",")
-    .map((part) => sameCity(words(part)));
-  return {
-    area,
-    cities: more.filter((part) => part && !notACity.test(part)),
-  };
+// India Post, PA Induction Ready Reckoner, Annexure X, and All India Pincode Directory.
+// Multiple states can share a postal circle and even the same two digits.
+const statePrefixes: Record<string, number[]> = {
+  delhi: [11],
+  haryana: [12, 13],
+  punjab: [14, 15, 16],
+  chandigarh: [16],
+  "himachal pradesh": [17],
+  "jammu kashmir": [18, 19],
+  ladakh: [19],
+  "uttar pradesh": [20, 21, 22, 23, 24, 25, 26, 27, 28],
+  uttarakhand: [24, 26],
+  rajasthan: [30, 31, 32, 33, 34],
+  gujarat: [36, 37, 38, 39],
+  "dadra nagar haveli": [39],
+  "daman diu": [36, 39],
+  "dadra nagar haveli daman diu": [36, 39],
+  maharashtra: [40, 41, 42, 43, 44],
+  goa: [40],
+  "madhya pradesh": [45, 46, 47, 48],
+  chhattisgarh: [49],
+  telangana: [50],
+  "andhra pradesh": [51, 52, 53],
+  karnataka: [56, 57, 58, 59],
+  "tamil nadu": [60, 61, 62, 63, 64],
+  puducherry: [53, 60, 67],
+  kerala: [67, 68, 69],
+  lakshadweep: [68],
+  "west bengal": [70, 71, 72, 73, 74],
+  sikkim: [73],
+  "andaman nicobar islands": [74],
+  odisha: [75, 76, 77],
+  assam: [78],
+  meghalaya: [78, 79],
+  "arunachal pradesh": [79],
+  manipur: [79],
+  mizoram: [79],
+  nagaland: [79],
+  tripura: [79],
+  bihar: [80, 81, 82, 84, 85],
+  jharkhand: [81, 82, 83],
+};
+const region = /^(?:india|bharat|ncr|delhi ncr)$/;
+const alsoCity = /^(?:delhi|chandigarh|puducherry)$/;
+function stateName(part: string) {
+  const name = part
+    .replace(/^orissa$/, "odisha")
+    .replace(/^(jammu|andaman|dadra|daman) and /, "$1 ")
+    .replace(
+      /^dadra nagar haveli (?:and )?daman (?:and )?diu$/,
+      "dadra nagar haveli daman diu",
+    );
+  return Object.hasOwn(statePrefixes, name) ? name : "";
 }
-/** Instamart's header as whole lines and comma parts, without the chosen PIN. */
+
+// shortcut: reject ambiguous city labels until the picker supplies a separate city field.
+function plausibleCity(part: string) {
+  return (
+    part.replaceAll(" ", "").length > 3 &&
+    !/^dadra (?:and )?nagar haveli|^d n h d d$/.test(part) &&
+    !/[^a-z ]|\b(?:block|sector|phase|stage|pocket|tower|road|street|near|home|north|south|east|west|india|bharat|ncr|dnhdd)\b/.test(
+      part,
+    )
+  );
+}
+
+function chosenPlace() {
+  const [area = "", second = "", ...more] = target.locality
+    .split(",")
+    .map(words);
+  const city =
+    region.test(second) || (stateName(second) && !alsoCity.test(second))
+      ? ""
+      : second;
+  const states = (city ? more : [second, ...more]).filter(Boolean);
+  return { area, city, states };
+}
+
+/** Instamart's header as whole lines and comma parts. */
 function placeParts(el: HTMLElement) {
   // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
   return `${el.innerText ?? ""}\n${el.getAttribute("aria-label") ?? ""}`
     .split(/[\n,⌄|•·]/)
-    .map((part) =>
-      sameCity(
-        words(part)
-          .split(" ")
-          .filter((word) => word !== target.pin)
-          .join(" "),
-      ),
-    )
+    .map(words)
     .filter(Boolean);
 }
 /** The header shows the chosen PIN, or no PIN and the chosen area: usable, not yet proof. */
@@ -109,26 +168,70 @@ function namesChosen(el: HTMLElement) {
   const pins = label(el).match(/\b\d{6}\b/g);
   return pins
     ? pins.every((pin) => pin === target.pin)
-    : placeParts(el).includes(chosenPlace().area);
+    : placeParts(el).map(sameCity).includes(sameCity(chosenPlace().area));
 }
-/**
- * Confirmed only by the chosen area with its city or PIN, each a whole part, and no other
- * place beside them. Anything less is at most "unknown".
- */
+
+/** Aliases apply to a whole city only, never to words inside the area. */
+function cityName(value: string) {
+  return /^(?:bangalore|gurgaon|new delhi)$/.test(value)
+    ? sameCity(value)
+    : value;
+}
+/** After the area and city, only an optional state and country may remain. */
+function stateSuffix(parts: string[]) {
+  if (/^(?:india|bharat)$/.test(parts.at(-1) ?? "")) parts.pop();
+  if (!parts.length) return "";
+  if (parts.length !== 1) return undefined;
+  return stateName(parts[0] ?? "") || undefined;
+}
+
 function provesChosen(el: HTMLElement) {
-  const { area, cities } = chosenPlace();
-  const parts = placeParts(el);
+  const { area, city, states } = chosenPlace();
+  const header = placeParts(el);
+  while (/^(?:home|\d+ ?min(?:s|utes?)?)$/.test(header[0] ?? ""))
+    header.shift();
+
+  // A PIN can follow a name or stand alone, never split a name in two.
+  const validPin = indianPin.test(target.pin);
+  const pins = words(label(el))
+    .split(" ")
+    .filter((word) => /^\d{6}$/.test(word));
+  if (
+    pins.length &&
+    (!validPin ||
+      pins.length !== 1 ||
+      pins[0] !== target.pin ||
+      header[0] === target.pin)
+  )
+    return false;
+  const parts = pins.length
+    ? header
+        .map((part) =>
+          part.endsWith(` ${target.pin}`) ? part.slice(0, -7) : part,
+        )
+        .filter((part) => part !== target.pin)
+    : header;
+  if (!area || parts.shift() !== area || sameCity(area) === sameCity(city))
+    return false;
+  const hasCity = !!city && cityName(parts[0] ?? "") === cityName(city);
+  if (hasCity) parts.shift();
+
+  const typed = stateSuffix(states);
+  const shown = stateSuffix(parts);
+  if (typed === undefined || shown === undefined) return false;
+  if (typed && shown && typed !== shown) return false;
+  // Delhi, Chandigarh and Puducherry can be cities. Never ignore an extra city.
+  if (alsoCity.test(shown) && !typed) return false;
+  const state = typed || shown;
+  if (
+    state &&
+    (!validPin ||
+      !statePrefixes[state]?.includes(Number(target.pin.slice(0, 2))))
+  )
+    return false;
   return (
-    parts.includes(area) &&
-    parts.every(
-      (part) =>
-        part === area ||
-        cities.includes(part) ||
-        notACity.test(part) ||
-        /^(?:home|\d+ ?min(?:s|utes?)?)$/.test(part),
-    ) &&
-    (words(label(el)).split(" ").includes(target.pin) ||
-      (cities.length > 0 && cities.every((city) => parts.includes(city))))
+    pins.length === 1 ||
+    (hasCity && plausibleCity(city) && (!alsoCity.test(typed) || !!shown))
   );
 }
 
@@ -226,11 +329,15 @@ const unsettled =
 function headerParts() {
   const lines = headerLines();
   if (unsettled.test(lines.join(" "))) return [];
-  const { cities } = chosenPlace();
+  const { city } = chosenPlace();
   return lines
     .filter((line) => {
       const part = sameCity(words(line));
-      return !cities.includes(part) && !notACity.test(part);
+      return (
+        part !== sameCity(city) &&
+        !region.test(part) &&
+        (!stateName(part) || alsoCity.test(part))
+      );
     })
     .map((line) =>
       // A delivery time changes without the address changing.

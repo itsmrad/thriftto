@@ -690,6 +690,7 @@ function instamart(options: {
   before?: string;
   after?: string;
   locality?: string;
+  pin?: string;
   /** The page was already told to share before it reloaded. */
   reloaded?: string;
   /** The person taps the store's own button after the script gave up. */
@@ -786,7 +787,7 @@ function instamart(options: {
       document,
       location: { href: url, pathname: "/instamart" },
       target: {
-        pin: area.pin,
+        pin: options.pin ?? area.pin,
         locality,
         provider: "instamart",
         url,
@@ -934,72 +935,518 @@ test("only the area with its city or PIN, and nothing else, ever confirms Instam
     locality: string,
     header: string,
     { after, ...situation }: (typeof situations)[number],
+    pin = area.pin,
   ) =>
     instamart({
       locality,
+      pin,
       ...situation,
       ...(after ? { before: "Other Area", after: header } : { before: header }),
     });
-  for (const [locality, header] of [
-    // The same area name in another city.
-    ["Sector 5, Gurugram", "Sector 5, Noida"],
-    ["Sector 5, Gurugram", "<div>Sector 5</div><div>Faridabad</div>"],
-    ["MG Road, Bangalore", "MG Road, Pune"],
-    // One name inside another.
-    ["Ashok Nagar, Delhi", "New Ashok Nagar, Delhi"],
+  // Chosen place followed by headers that must never prove it.
+  const mismatches: [string, ...string[]][] = [
+    ["MG Road, Bengaluru", "MG Road, Kochi"],
+    ["MG Road, Bangalore", "MG Road, Indore", "MG Road, Pune"],
+    ["Civil Lines, Delhi", "Civil Lines, Jaipur"],
+    ["Civil Lines, Kanpur", "Civil Lines, Prayagraj"],
+    ["Gandhi Nagar, Jammu", "Gandhi Nagar, Bengaluru"],
+    ["Rajendra Nagar, Patna", "Rajendra Nagar, Indore"],
+    ["Model Town, Ludhiana", "Model Town, Jalandhar"],
+    ["Model Town, Delhi", "Model Town, Panipat, Haryana"],
+    ["Shivaji Nagar, Pune", "Shivaji Nagar, Bengaluru"],
+    ["Vijay Nagar, Indore", "Vijay Nagar, Bangalore"],
+    ["Ashok Nagar, Chennai", "Ashok Nagar, Ranchi, Jharkhand"],
+    ["Lajpat Nagar, New Delhi", "Lajpat Nagar, Moradabad"],
+    ["Banjara Hills, Hyderabad", "Banjara Hills, Secunderabad"],
+    ["Sadar Bazar, Agra", "Sadar Bazar, Delhi"],
+    ["Jayanagar, Bengaluru", "Jayanagar, Mysuru"],
+    ["Sector 62, Noida", "Sector 62, Gurugram", "Sector 62, Greater Noida"],
+    ["Sector 1, Greater Noida", "Sector 1, Noida"],
+    ["Vaishali, Ghaziabad", "Vaishali, Bihar"],
+    ["Salt Lake, Kolkata", "Salt Lake, Howrah"],
+    ["Alambagh, Lucknow", "<div>Alambagh</div><div>Kanpur</div>"],
+    ["Park Street, Kolkata", "Park Street ⌄ Pune"],
+    [
+      "Anna Nagar, Chennai",
+      "Anna Nagar • Madurai",
+      "Anna Nagar | Madurai",
+      "Anna Nagar · Madurai",
+    ],
+    [
+      "Ashok Nagar, Delhi",
+      "Ashok Nagar Extension, Delhi",
+      "<div>Ashok Nagar</div><div>Mayur Vihar, Delhi</div>",
+      "<div>Mayur Vihar</div><div>Ashok Nagar, Delhi</div>",
+      "Ashok Nagar, Delhi, Noida",
+      "Ashok Nagar, Noida, 400001",
+      "New Ashok Nagar, Delhi",
+    ],
+    ["Rajouri Garden, Delhi", "Rajouri Garden Extension, Delhi"],
+    ["Rajouri Garden Extension, Delhi", "Rajouri Garden, Delhi"],
+    ["Patel Nagar, Delhi", "West Patel Nagar, Delhi"],
+    ["West Patel Nagar, Delhi", "Patel Nagar, Delhi"],
+    ["Punjabi Bagh, Delhi", "West Punjabi Bagh, Delhi"],
+    ["Andheri, Mumbai", "Andheri East, Mumbai"],
+    ["Andheri West, Mumbai", "Andheri East, Mumbai"],
+    ["Andheri East, Mumbai", "Andheri, Mumbai"],
+    ["Bandra, Mumbai", "Bandra Kurla Complex, Mumbai"],
+    ["Kailash, Delhi", "East of Kailash, Delhi"],
+    ["Greater Kailash, Delhi", "Kailash, Delhi"],
+    ["Vihar, Delhi", "Vasant Vihar, Delhi"],
+    ["Indiranagar, Bengaluru", "Indira Nagar, Bengaluru"],
+    ["Rohini, Delhi", "Rohini West, Delhi", "Sector 5, Rohini, Delhi"],
+    ["Vasant Kunj, Delhi", "Vasant Vihar, Delhi"],
+    ["Noida, Uttar Pradesh", "Greater Noida, Uttar Pradesh"],
+    [
+      "Sector 5, Noida",
+      "Sector 5, Noida Extension",
+      "सेक्टर 5, गुरुग्राम",
+      "Sector 5， Gurugram",
+      "SECTOR 5, GURUGRAM",
+      "  Sector   5 ,  Gurugram  ",
+      "<div>8 MINS</div><div>Sector 5, Gurugram</div>",
+      "8 mins ⌄ Sector 5, Gurugram",
+      "Sector 5, Noida, Unserviceable",
+      "Select location",
+      "",
+    ],
+    ["Sector 5, Noida Extension", "Sector 5, Noida"],
+    ["Kothrud, Pune", "Kothrud, Pune Rural"],
+    ["Sector 5, Mumbai", "Sector 5, Navi Mumbai"],
+    ["Sector 5, Navi Mumbai", "Sector 5, Mumbai"],
+    ["Panvel, Navi Mumbai", "New Panvel, Navi Mumbai"],
+    ["New Panvel, Navi Mumbai", "Panvel, Navi Mumbai"],
+    ["Town, Bengaluru", "Cooke Town, Bengaluru"],
+    ["BTM Layout, Bengaluru", "BTM Layout 2nd Stage, Bengaluru"],
+    ["Sarjapur, Bengaluru", "Sarjapur Road, Bengaluru"],
+    ["Tilak Nagar, Delhi", "Tilak Nagar Metro, Delhi"],
+    ["Rampur, Sitapur", "Rampura, Sitapur", "Sitapur, Rampur"],
+    [
+      "Sector 5, Gurugram",
+      "Sector 55, Gurugram",
+      "Sector 05, Gurugram",
+      "Sector 5A, Gurugram",
+      "Sector 5-A, Gurugram",
+      "Sector-51, Gurgaon",
+      "Sector 5 Gurugram 50",
+      "Sector 5, Block 5, Gurugram",
+      "Sector 5.5, Gurugram",
+      "Sector 5+, 50, Gurugram",
+      "Sector ५, Gurugram",
+      "Sector ⁵, Gurugram",
+      "Sector 5, Sector 6, Gurugram",
+      "Sector 5, Gurugram, Sector 6",
+      "<div>Home</div><div>Tower 5, Sector 5, Gurugram</div>",
+      "<div>Work</div><div>Sector 5, Gurugram</div>",
+      "Sector 5 & Sector 6, Gurugram",
+      "Sector 5/6, Gurugram",
+      "Sector 5; Noida, Gurugram",
+      "Sector 5 → Noida, Gurugram",
+      "Sector 5 - Gurugram, Noida",
+      "Sector 5 Road, Sector 9, Gurugram",
+      "Sector 5, Haryana",
+      "Sector 5, India",
+      "<div>8 mins</div><div>Sector 5</div>",
+      "<div>Home</div><div>Sector 5</div>",
+      "Sector 5, Gurugram, 400002",
+      "Sector 5, Gurugram 400002",
+      "Sector 5 ⌄ 400002",
+      "Sector 5, 40000",
+      "Sector 5, 4000011",
+      "Sector 5, 400 001",
+      "Sector 5, Gurugram 400 002",
+      "Sector 5, Gurugram 40000",
+      "Sector 6, Gurugram 400001",
+      "Gurugram 400001",
+      "400001",
+      "Sector 5, Noida 400001",
+      "Sector 5, Gurugram 400001, 400002",
+      "Sector 5, Gurugram PIN 400002",
+      "Sector 5, Gurugram, ४००००२",
+      "<div>Sector 5</div><div>Faridabad</div>",
+      "Sector 50, Gurugram",
+      "Sector 15, Gurugram",
+      "<div>Sector 5</div><div>Tower Road</div>",
+      "Sector 5, Gurugram 999999",
+      "Sector 5, Gurugram, Haryana 400001",
+      "Gurugram, Sector 5, 400001",
+      "400001, Sector 5, Gurugram",
+      "Sector 400001 5, Gurugram",
+    ],
+    ["Sector 15, Gurugram", "Sector 15 Part 2, Gurugram", "Sector 5, Gurugram"],
+    ["Sector 15 Part 1, Gurugram", "Sector 15 Part 2, Gurugram"],
+    [
+      "DLF Phase 1, Gurugram",
+      "DLF Phase 11, Gurugram",
+      "DLF Phase 2, Gurugram",
+      "DLF Phase II, Gurugram",
+    ],
+    ["DLF Phase 11, Gurugram", "DLF Phase 1, Gurugram"],
+    [
+      "DLF Phase I, Gurugram",
+      "DLF Phase II, Gurugram",
+      "DLF Phase III, Gurugram",
+    ],
+    ["DLF Phase II, Gurugram", "DLF Phase I, Gurugram"],
+    ["DLF, Gurugram", "DLF Phase 1, Gurugram"],
+    ["Janakpuri Block A, Delhi", "Janakpuri Block B, Delhi"],
+    ["Block A Janakpuri, Delhi", "Block A, Janakpuri, Delhi"],
+    ["Block A, Delhi", "Block A, Janakpuri, Delhi"],
+    ["A Block, Delhi", "C Block, Delhi", "AA Block, Delhi"],
+    ["HSR Layout Sector 1, Bengaluru", "HSR Layout Sector 7, Bengaluru"],
+    [
+      "HSR Layout, Bengaluru",
+      "HSR Layout Sector 7, Bengaluru",
+      "Sector 7, HSR Layout, Bengaluru",
+    ],
+    ["Banashankari 1st Stage, Bengaluru", "Banashankari 3rd Stage, Bengaluru"],
+    ["Banashankari Stage 2, Bengaluru", "Banashankari Stage 22, Bengaluru"],
+    [
+      "Jayanagar 4th Block, Bengaluru",
+      "Jayanagar 4th T Block, Bengaluru",
+      "Jayanagar 9th Block, Bengaluru",
+    ],
+    ["Koramangala 1st Block, Bengaluru", "Koramangala 1A Block, Bengaluru"],
+    ["Koramangala, Bengaluru", "5th Block, Koramangala, Bengaluru"],
+    ["Phase 1, Mohali", "Phase 10, Mohali"],
+    ["Phase 3B1, Mohali", "Phase 3B2, Mohali"],
+    ["Gomti Nagar, Lucknow", "Gomti Nagar 5, Lucknow"],
+    ["Dadar, Mumbai", "Dadar, Navi Mumbai"],
+    ["Gurgaon Village, Gurugram", "Gurugram Sector 5"],
+    ["Sector 5, Gurgaon", "Sector 5, Faridabad"],
+    ["Egmore, Madras", "Egmore, Madurai"],
+    [
+      "Bangalore Road, Mysuru",
+      "Bangalore Road, Bengaluru",
+      "Mysuru Road, Bengaluru",
+      "Bengaluru Road, Mysuru",
+    ],
+    ["Yelahanka, Bangalore", "Yelahanka, Bangalore Rural"],
+    ["Connaught Place, Delhi", "Connaught Place, Dehradun"],
+    ["Karol Bagh, New Delhi", "Karol Bagh, Old Delhi"],
+    ["Kalyan, Thane", "Kalyan, Mumbai"],
+    ["Civil Lines, Allahabad", "Civil Lines, Aligarh"],
+    ["New Delhi Railway Station, Delhi", "Delhi Railway Station, Delhi"],
+    [
+      "Delhi Railway Station, New Delhi",
+      "New Delhi Railway Station, New Delhi",
+    ],
+    ["Dwarka, Delhi", "Sector 5, Dwarka, Delhi"],
+    [
+      "Gandhi Nagar, Delhi",
+      "Gandhi Nagar Road, Delhi",
+      "12 Gandhi Nagar Main Road, Shahdara, Delhi",
+      "Gandhi Nagar, Delhi Road, Meerut",
+    ],
+    ["Rajpur, Dehradun", "Rajpur Road, Dehradun"],
+    ["Lucknow, Uttar Pradesh", "Lucknow Road, Hardoi, Uttar Pradesh"],
+    ["Mall Road, Shimla", "Mall Road, Manali"],
+    ["Sohna, Gurugram", "Sohna Road, Gurugram"],
+    ["Gurugram, Gurugram", "Gurugram"],
+    [
+      "Gurugram, Gurgaon",
+      "Gurugram",
+      "Gurgaon, Haryana",
+      "Gurugram, Gurgaon 400001",
+    ],
+    [
+      "New Delhi, Delhi",
+      "Delhi",
+      "New Delhi",
+      "<div>Home</div><div>New Delhi</div>",
+    ],
+    ["Bengaluru, Bangalore", "Bangalore, Karnataka"],
+    ["Delhi, New Delhi", "New Delhi, India"],
+    ["Salem, Erode", "Erode, Salem"],
+    ["Delhi", "Delhi"],
+    ["Mumbai", "Dadar, Mumbai"],
+    ["Noida", "Sector 5, Noida"],
+    ["Delhi, India", "Delhi, India"],
+    ["Pune, Maharashtra", "Pune, Maharashtra"],
+    ["Kota, Rajasthan", "Kota, Chhattisgarh"],
+    ["Kota, Bilaspur", "Kota, Rajasthan"],
+    ["Aurangabad, Bihar", "Aurangabad, Maharashtra"],
+    [
+      "Sector 1, Bilaspur, Chhattisgarh",
+      "Sector 1, Bilaspur, Himachal Pradesh",
+    ],
+    ["Civil Lines, Aurangabad, Bihar", "Civil Lines, Aurangabad, Maharashtra"],
+    ["Ward 5, Hamirpur, Himachal Pradesh", "Ward 5, Hamirpur, Uttar Pradesh"],
+    [
+      "Station Road, Pratapgarh, Rajasthan",
+      "Station Road, Pratapgarh, Uttar Pradesh",
+    ],
+    [
+      "Main Bazar, Balrampur, Uttar Pradesh",
+      "Main Bazar, Balrampur, Chhattisgarh",
+    ],
+    ["Gandhi Chowk, Bijapur, Karnataka", "Gandhi Chowk, Bijapur, Chhattisgarh"],
+    [
+      "Sector 5, Gurugram, Haryana",
+      "Sector 5, Haryana",
+      "Sector 5, Punjab, India",
+      "Sector 5, Faridabad, Haryana",
+      "Sector 5, Gurugram",
+    ],
+    [
+      "Sector 5",
+      "Sector 5",
+      "Sector 5, Haryana, India",
+      "Sector 50, 400001",
+      "Sector 5, Noida, 400001",
+      "Sector 5 ⌄ Noida",
+    ],
+    [
+      "Sector 5, Haryana",
+      "Sector 5, Haryana, India",
+      "Sector 5, Haryana",
+      "Sector 5, Faridabad, Haryana",
+    ],
+    ["Sector 5, NCR", "Sector 5, NCR"],
+    ["Sector 5, Delhi NCR", "Sector 5, Delhi NCR"],
+    ["Sector 5, India", "Sector 5, India", "Sector 5, Noida, India"],
+    ["Gurugram, Haryana", "Gurugram, Haryana"],
+    [", Gurugram", "Gurugram"],
+    ["Sector 5,", "Sector 5"],
+    [
+      "Block A, Sector 5",
+      "Block A, Sector 5",
+      "<div>Block A</div><div>Sector 5</div>",
+    ],
+    [
+      "Sector 5, Block A",
+      "Sector 5, Block A",
+      "<div>8 mins</div><div>Sector 5, Block A</div>",
+    ],
+    ["Sector 5, HR", "Sector 5, HR", "Sector 5, Faridabad, HR"],
+    ["Sector 5, UP", "Sector 5, UP"],
+    ["Sector 5, U.P.", "Sector 5, U.P."],
+    ["Tower 3, Sector 5", "Tower 3, Sector 5"],
+    ["Phase 1, Sector 5", "Phase 1, Sector 5, Haryana"],
+    ["Gandhi Nagar, Main Road", "Gandhi Nagar, Main Road"],
+    ["MG Road, Near Metro", "MG Road, Near Metro"],
+    ["Sector 5, Haryana India", "Sector 5, Haryana India"],
+    ["Sector 5, Home", "Sector 5, Home"],
+    ["Sector 5, Bhārat", "Sector 5, Bhārat"],
+    ["Sector 5, हरियाणा", "Sector 5, हरियाणा"],
+    ["Civil Lines, North", "Civil Lines, North"],
+    ["लाजपत नगर, नई दिल्ली", "लाजपत नगर, मुंबई"],
+    ["सेक्टर 5, नोएडा", "सेक्टर 5, गुरुग्राम", "सेक्टर 50, नोएडा", "न्यू सेक्टर 5, नोएडा"],
+    ["அண்ணா நகர், சென்னை", "அண்ணா நகர், மதுரை"],
+    ["Málaga Nagar, Pune", "Malaga Nagar, Nagpur"],
+    ["Kalā Nagar, Pune", "Kala Nagar, Pune"],
+    ["काला नगर, पुणे", "कला नगर, पुणे"],
     ["New Ashok Nagar, Delhi", "Ashok Nagar, Delhi"],
-    ["Sector 5, Gurugram", "Sector 50, Gurugram"],
-    ["Sector 5, Gurugram", "Sector 15, Gurugram"],
     ["Sector 50, Gurugram", "Sector 5, Gurugram"],
-    ["Sector 15, Gurugram", "Sector 5, Gurugram"],
-    // No city.
-    ["Sector 5, Gurugram", "Sector 5"],
-    ["Sector 5, Gurugram", "<div>Sector 5</div><div>Tower Road</div>"],
-    ["Sector 5", "Sector 5"],
-    ["Sector 5", "Sector 5 ⌄ Noida"],
-    ["Gurugram", "Gurugram"],
-    ["Gurugram", "Far Road ⌄ Gurugram"],
-    // A state or country in place of the city.
-    ["Sector 5, Haryana", "Sector 5, Haryana"],
-    ["Sector 5, Haryana", "Sector 5, Faridabad, Haryana"],
-    ["Sector 5, India", "Sector 5, Noida, India"],
-    ["Sector 5, Gurugram, Haryana", "Sector 5, Faridabad, Haryana"],
+    ["Gurugram", "Gurugram", "Far Road ⌄ Gurugram"],
     ["Sector 5, Gurugram, India", "Sector 5, Noida, India"],
-    // Another place beside the right words.
-    ["Sector 5, Delhi", "Sector 5, Rohini, New Delhi"],
-    ["Sector 5, Delhi", "<div>Sector 5</div><div>Dwarka, New Delhi</div>"],
     [
       "Sector 5, Delhi",
+      "Sector 5, Rohini, New Delhi",
+      "<div>Sector 5</div><div>Dwarka, New Delhi</div>",
       "<div>Home</div><div>Flat 2, Sector 5, R K Puram, New Delhi</div>",
     ],
-    ["Sample Area, Sample City", "Sample Area, Far Town, Sample City"],
-    ["Sample Area, Sample City", `Sample Area, Far Town ${area.pin}`],
-    // Another PIN.
-    ["Sector 5, Gurugram", "Sector 5, Gurugram 999999"],
-  ] as const)
-    for (const situation of situations)
-      assert.ok(
-        !results(locality, header, situation).includes("synced"),
-        `${locality} | ${header} | ${JSON.stringify(situation)}`,
-      );
-  for (const [locality, header] of [
+    [
+      "Sample Area, Sample City",
+      "Sample Area, Far Town, Sample City",
+      "Sample Area, Far Town 400001",
+    ],
+    ["Gurgaon Road, Delhi", "Gurugram Road, Delhi 400001"],
+    ["Civil Lines, Pune, Mumbai", "Civil Lines, Pune, Mumbai"],
+    [
+      "Civil Lines, Pune",
+      "Civil Lines, Maharashtra, Pune",
+      "Civil Lines, Pune, Goa, Maharashtra",
+      "Civil Lines, Pune, Delhi NCR",
+    ],
+  ];
+  for (const [locality, ...headers] of mismatches)
+    for (const header of headers)
+      for (const situation of situations)
+        assert.ok(
+          !results(locality, header, situation).includes("synced"),
+          `${locality} | ${header} | ${JSON.stringify(situation)}`,
+        );
+  for (const [locality, header, pin] of [
+    ["Sector 5, Puducherry", "Sector 5, Puducherry"],
     ["Sector 5, Gurugram", "Sector 5, Gurugram"],
+    ["Sector 5, Gurgaon", "Sector 5, Gurugram"],
+    ["MG Road, Bangalore", "MG Road, Bengaluru, Karnataka, India", "560001"],
+    ["Karol Bagh, New Delhi", "Karol Bagh, Delhi"],
+    ["Sector 5, Gurugram, Haryana", "Sector 5, Gurgaon", "122001"],
+    [
+      "Station Road, Pratapgarh",
+      "Station Road, Pratapgarh, Uttar Pradesh",
+      "230001",
+    ],
+    ["Sector 1, Bilaspur", "Sector 1, Bilaspur, Chhattisgarh", "495001"],
+    ["Dadar, Mumbai", "<div>8 MINS</div><div>Dadar, Mumbai, Maharashtra</div>"],
+    ["SECTOR-5, gurugram", "Sector 5 ⌄ Gurugram..."],
+    ["Block A, Sector 5", "Block A, Sector 5, 400001"],
+    ["सेक्टर 5, नोएडा", "सेक्टर 5, नोएडा, 201301", "201301"],
     ["Sector 5, Gurugram", "<div>Sector 5</div><div>Gurgaon</div>"],
-    ["Sector 5, Gurugram", "Sector 5, Gurugram, Haryana, India"],
-    ["Sector 5, Gurugram", `Sector 5 ⌄ Gurugram, Haryana ${area.pin}`],
-    ["Sector 5, Gurugram, Haryana", "Sector 5, Gurugram, Haryana"],
+    ["Sector 5, Gurugram", "Sector 5, Gurugram, Haryana, India", "122001"],
+    ["Sector 5, Gurugram", "Sector 5 ⌄ Gurugram, Haryana 122001", "122001"],
+    ["Sector 5, Gurugram, Haryana", "Sector 5, Gurugram, Haryana", "122001"],
     [
       "Patel Nagar, New Delhi",
       "<div>8 MINS</div><div>Home</div><div>Patel Nagar, New Delhi</div>",
     ],
-    ["Sector 5", `Sector 5, Haryana ${area.pin}`],
+    ["Sector 5", "Sector 5, Haryana 122001", "122001"],
     ["Ashok Nagar, Delhi", "Ashok Nagar, Delhi"],
   ] as const)
     for (const situation of situations.filter((s) => s.hasPoint !== false))
       assert.ok(
-        results(locality, header, situation).includes("synced"),
+        results(locality, header, situation, pin).includes("synced"),
         `${locality} | ${header} | ${JSON.stringify(situation)}`,
       );
+});
+
+test("Instamart needs the PIN when the second part could be an address label", () => {
+  for (const part of [
+    "ABC",
+    "U.T.",
+    "N.C.T.",
+    "D.N.H.",
+    "D.N.H.D.D.",
+    "J & K",
+    "Haryana India",
+    "Bhārat",
+    "हरियाणा",
+    "Ward 4",
+    "Block A",
+    "Sector A",
+    "Phase I",
+    "Stage II",
+    "Pocket A",
+    "Tower A",
+    "Main Road",
+    "Park Street",
+    "Near Metro",
+    "Home",
+    "North",
+    "South",
+    "East",
+    "West",
+  ]) {
+    const locality = `Civil Lines, ${part}`;
+    const options = { locality, sheet: false, check: true };
+    assert.ok(
+      !instamart({ ...options, before: locality }).includes("synced"),
+      part,
+    );
+    assert.ok(
+      instamart({ ...options, before: "Civil Lines, 400001" }).includes(
+        "synced",
+      ),
+      part,
+    );
+  }
+});
+
+test("Instamart leaves an all-zero PIN unconfirmed", () => {
+  const pin = "0".repeat(6);
+  assert.deepEqual(
+    instamart({
+      locality: "Sample Area",
+      before: `Sample Area, ${pin}`,
+      pin,
+      sheet: false,
+      check: true,
+    }),
+    ["point off", "unknown"],
+  );
+});
+
+test("Instamart rejects a state that conflicts with the PIN or typed state", () => {
+  for (const [locality, before, pin] of [
+    [
+      "Station Road, Pratapgarh",
+      "Station Road, Pratapgarh, Rajasthan",
+      "230001",
+    ],
+    ["Sector 1, Bilaspur", "Sector 1, Bilaspur, Himachal Pradesh", "495001"],
+    [
+      "Sector 1, Bilaspur, Chhattisgarh",
+      "Sector 1, Bilaspur, Himachal Pradesh 495001",
+      "495001",
+    ],
+    ["Civil Lines, Pune, Maharashtra", "Civil Lines, Pune, Goa", "400001"],
+    [
+      "Civil Lines, Pune, Maharashtra",
+      "Civil Lines, Pune, Maharashtra",
+      "560001",
+    ],
+    ["Civil Lines, Pune, Maharashtra", "Civil Lines, Pune 560001", "560001"],
+    ["Civil Lines, Pune", "Civil Lines, Pune, Maharashtra", "999999"],
+    ["Civil Lines, Pune", "Civil Lines, Pune, Maharashtra", ""],
+    ["Civil Lines, Pune", "Civil Lines, Pune, Maharashtra", "40"],
+    ["Civil Lines, Pune", "Civil Lines, Pune, Delhi", "110001"],
+  ] as const)
+    assert.deepEqual(
+      instamart({ locality, before, pin, sheet: false, check: true }),
+      ["point off", "unknown"],
+      before,
+    );
+});
+
+test("each Instamart state accepts its PIN prefixes and rejects another state's PIN", () => {
+  const pins: Record<string, string> = {
+    Delhi: "110001",
+    Haryana: "122001 134001",
+    Punjab: "141001 151001 160055",
+    Chandigarh: "160017",
+    "Himachal Pradesh": "171001",
+    "Jammu and Kashmir": "180001 190001",
+    Ladakh: "194101",
+    "Uttar Pradesh":
+      "201301 211001 226001 230001 243001 250001 261001 271001 282001",
+    Uttarakhand: "248001 263001",
+    Rajasthan: "302001 313001 324001 334001 342001",
+    Gujarat: "360001 370001 380001 390001",
+    "Dadra and Nagar Haveli and Daman and Diu": "362520 396210",
+    "Dadra & Nagar Haveli": "396230",
+    "Daman and Diu": "362520 396210",
+    Maharashtra: "400001 411001 421001 431001 440001",
+    Goa: "403001",
+    "Madhya Pradesh": "452001 462001 474001 482001",
+    Chhattisgarh: "492001",
+    Telangana: "500001",
+    "Andhra Pradesh": "515001 520001 530001",
+    Karnataka: "560001 570001 580001 590001",
+    "Tamil Nadu": "600001 614001 620001 632001 641001",
+    Puducherry: "533464 605001 673310",
+    Kerala: "670001 682001 695001",
+    Lakshadweep: "682555",
+    "West Bengal": "700001 711101 721101 734001 741101",
+    Sikkim: "737101",
+    "Andaman and Nicobar Islands": "744101",
+    Odisha: "751001 760001 770001",
+    Orissa: "751001",
+    Assam: "781001",
+    Meghalaya: "781131 793001",
+    "Arunachal Pradesh": "791111",
+    Manipur: "795001",
+    Mizoram: "796001",
+    Nagaland: "797001",
+    Tripura: "799001",
+    Bihar: "800001 812001 823001 842001 854301",
+    Jharkhand: "814101 826001 834001",
+  };
+  for (const [state, examples] of Object.entries(pins)) {
+    const before = `Sample Area, Sample City, ${state}`;
+    // These names can also be cities. They must already be in the chosen place.
+    const locality = ["Delhi", "Chandigarh", "Puducherry"].includes(state)
+      ? before
+      : "Sample Area, Sample City";
+    const confirms = (pin: string) =>
+      instamart({ locality, before, pin, sheet: false, check: true }).includes(
+        "synced",
+      );
+    for (const pin of examples.split(" "))
+      assert.ok(confirms(pin), `${state} ${pin}`);
+    assert.ok(!confirms(state === "Delhi" ? "560001" : "110001"), state);
+  }
 });
 
 test("a header that names the chosen area without proving it ends as unconfirmed", () => {

@@ -145,7 +145,7 @@ async function inject(page, script) {
 
 async function locationReplay(page, provider, chip, url) {
   const saved = provider === "amazon-now" || provider === "flipkart-minutes";
-  const pin = "0".repeat(6);
+  const pin = provider === "instamart" ? "400001" : "0".repeat(6);
   const locality = "Sample Area";
   await load(
     page,
