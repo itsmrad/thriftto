@@ -303,8 +303,7 @@ export function createEngine(options: {
         if (again) {
           unmount(run);
           queued.add(run);
-        } else if (run.answered) lose(run);
-        else finish(run, { state: "timeout" });
+        } else lose(run);
       },
       refused(retryAt) {
         if (run.owner !== owner) return;
@@ -506,7 +505,8 @@ export function createEngine(options: {
           kind === "held" && run.shown
             ? run.slot?.become("user", true)
             : run.slot?.become(kind);
-        if (!done) return false;
+        // Keeping it can end a ride search, and the limiter then takes this very page down.
+        if (!done || !run.key) return false;
         run.locked = kind !== "held";
         deadline(run);
         changed();
@@ -559,6 +559,7 @@ export function createEngine(options: {
           }
           if (!visible) {
             if (!run.locked && !run.slot?.become("held")) return lose(run);
+            if (!run.key) return;
             run.shown = false;
             run.paying = false;
             deadline(run);

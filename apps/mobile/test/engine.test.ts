@@ -1027,6 +1027,52 @@ test("a caller hears its result before the end, and nothing after it closed the 
   assert.deepEqual(log, ["uber ok", "uber gone"]);
 });
 
+test("a page that has ended is taken down, whoever ended it", async () => {
+  const more = ["bigbasket", "jiomart", "amazon", "zomato", "rapido"] as const;
+  for (const android of [false, true]) {
+    // Two carts hold slots. The others are shown and hidden again before they answer.
+    const p = await phone({ android });
+    for (const id of more) p.sites[id] = "hang";
+    const carts = [
+      p.open("blinkit", { keep: "held" }),
+      p.open("zepto", { keep: "held" }),
+    ];
+    p.time.advance(3_000);
+    for (const cart of carts) assert.equal(cart.become("locked"), true);
+    const pages = more.map((id) => p.open(id));
+    for (const page of pages) {
+      page.show();
+      p.time.advance(100);
+      page.show(false);
+      assert.ok(p.engine.pages().length <= 4);
+      assert.equal(
+        p.engine.pages().length,
+        p.limiter.pages().filter(({ mounted }) => mounted).length,
+      );
+    }
+    p.time.advance(60_000);
+    for (const id of more) assert.equal(state(p.reads[id]), "timeout", id);
+    assert.equal(p.engine.pages().length, 2);
+    assert.ok(p.most() <= 4, `${p.most()} pages`);
+
+    // Let go while the next read of its site waits.
+    const q = await phone({ android });
+    const log: string[] = [];
+    const first = q.open("blinkit");
+    const second = listen(q, "blinkit", log, "once");
+    assert.equal(first.become("locked"), true);
+    assert.equal(first.become("held"), false);
+    assert.equal(state(q.reads.blinkit), "timeout");
+    assert.equal(q.engine.pages().length, 1);
+    q.time.advance(3_000);
+    assert.deepEqual(log, ["blinkit ok"]);
+    assert.deepEqual(q.engine.pages(), []);
+    first.close();
+    second.close();
+    assert.deepEqual(q.limiter.pages(), []);
+  }
+});
+
 test("a page that pressed something can't be closed to make room", async () => {
   const p = await phone();
   const ride = p.open("uber", { keep: "held" });
