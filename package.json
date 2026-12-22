@@ -16,7 +16,7 @@
     "typecheck": "corepack pnpm -r run typecheck",
     "lint": "biome lint .",
     "format": "biome format --write .",
-    "test": "corepack pnpm -r run test",
+    "test": "corepack pnpm -r run test && node --test scripts/mocks/ride.test.mjs",
     "test:replay": "corepack pnpm --filter @thriftto/capture... build && corepack pnpm --filter @thriftto/mobile bundle:capture && node --test apps/mobile/test/replay.mjs",
     "check": "biome ci . && corepack pnpm build && corepack pnpm typecheck && corepack pnpm test"
   },
