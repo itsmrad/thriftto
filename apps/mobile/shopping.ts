@@ -486,8 +486,6 @@ export function autoAdjust(
     stale,
     nudges,
     savesPaise,
-    /** Whether the two may be compared without naming a limit. */
-    plain: !!versus?.plain,
     pinned:
       singleOrder && savesPaise !== null && savesPaise < 0
         ? versus?.difference(

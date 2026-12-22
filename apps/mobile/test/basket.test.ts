@@ -466,12 +466,7 @@ const autoCart = () =>
   );
 
 test("Ask thriftto serializes actual split assignments, delivery and cheapest complete baseline only", () => {
-  const guess = autoAdjust(autoCart(), split, connected, [], now);
-  // The service words the comparison as a plain saving, so it is asked only when every fee was read.
-  assert.equal(guess.plain, false);
-  assert.equal(splitRequest(guess), undefined);
-  assert.ok(splitRequest({ ...guess, single: undefined }));
-  const plan = { ...guess, plain: true };
+  const plan = autoAdjust(autoCart(), split, connected, [], now);
   const payload = splitRequest(plan);
   assert.ok(payload);
   assert.deepEqual(payload.single, {
@@ -600,10 +595,8 @@ test("a price from an unconfirmed store never decides the cheapest basket or its
   const adjust = (unconfirmed: Provider[]) =>
     autoAdjust([line(dear)], offers, connected, unconfirmed, now);
   assert.equal(adjust(["blinkit"]).single?.provider, "zepto");
-  const ask = (unconfirmed: Provider[]) =>
-    splitRequest({ ...adjust(unconfirmed), plain: true });
-  assert.equal(ask(["blinkit"])?.split[0]?.provider, "zepto");
-  assert.equal(ask([])?.split[0]?.provider, "blinkit");
+  assert.equal(splitRequest(adjust(["blinkit"]))?.split[0]?.provider, "zepto");
+  assert.equal(splitRequest(adjust([]))?.split[0]?.provider, "blinkit");
   assert.equal(adjust([...PROVIDERS]).single, undefined);
-  assert.equal(ask([...PROVIDERS]), undefined);
+  assert.equal(splitRequest(adjust([...PROVIDERS])), undefined);
 });

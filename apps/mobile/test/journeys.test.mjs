@@ -402,7 +402,7 @@ test("Ask requires consent and falls back to manual editing at the budget cap", 
   assert.match(ui.text(), /Couldn’t read that line/);
 });
 test("plan explanations stay silent on decline and show an error on failure", async (t) => {
-  const ui = await results(t, "read-fees");
+  const ui = await results(t);
   await ui.press(/^Add Amul/);
   await ui.press(/^Add 1 Amul/);
   await ui.press(/^View cart/);
@@ -454,7 +454,6 @@ test("auto-adjust and pinned choice reach cart", async (t) => {
 test("no screen claims a lowest price or a saving without its limit", async (t) => {
   const ui = await results(t);
   const said = [];
-  // The add sheet is left out: its texts have a change of their own.
   const look = () => said.push(...ui.text().split(" | "), ...ui.labels());
   await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
   look();
@@ -464,7 +463,9 @@ test("no screen claims a lowest price or a saving without its limit", async (t) 
     ["Nandini", "Blinkit"],
   ]) {
     await ui.press(new RegExp(`^Add ${name}`));
+    look();
     await ui.press(new RegExp(`^${store}, `));
+    look();
     await ui.press(new RegExp(`^Add 1 ${name}`));
   }
   await ui.press(/^View cart/);
@@ -498,11 +499,13 @@ test("no screen claims a lowest price or a saving without its limit", async (t) 
   assert.ok(claims.some((text) => /^Apply suggestion.*less than/.test(text)));
   assert.deepEqual(
     claims.filter((text) => !limit.test(text)),
-    // These three are about one item's price at the stores, not about a basket.
+    // These are about one item's price at the stores, not about a basket.
     [
       "Lowest of 2",
       "Lowest of the 2 stores checked",
       "Save ₹1 vs the most expensive store",
+      "Zepto, ₹30, +₹1 more than Blinkit, in stock, Seen just now",
+      "Blinkit, ₹45, +₹13 more than Zepto, in stock, Seen just now",
     ],
   );
 });

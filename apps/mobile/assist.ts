@@ -15,9 +15,7 @@ export function splitRequest(
   plan: ReturnType<typeof autoAdjust> | undefined,
 ): SplitRequest | undefined {
   if (!plan?.split) return;
-  // The service words this comparison as a plain saving, so it is asked only when every fee was read.
   const { single } = plan;
-  if (single && !plan.plain) return;
   const { orders, assignments } = plan.split;
   const split: SplitRequest["split"] = [];
   for (const { provider, itemsPaise, feesPaise, freeAtPaise } of orders) {
