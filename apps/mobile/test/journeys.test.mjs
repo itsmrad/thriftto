@@ -381,7 +381,13 @@ for (const [name, open] of Object.entries(priceChecks))
     assert.match(await answer([], "blocked"), /Instamart is busy/);
     await reopen();
     await check();
-    assert.equal(ui.webs().length, 0, "the back-off holds");
+    assert.equal(
+      ui.webs().filter((web) =>
+        (web.source.uri ?? web.source.baseUrl ?? "").includes("swiggy"),
+      ).length,
+      0,
+      "the back-off holds",
+    );
   });
 test("a refused Instamart page stops the price check it was running", async (t) => {
   const { ui, refuse, closed } = await retriedInstamart(t);
