@@ -8,6 +8,7 @@ import { parseHTML } from "linkedom";
 import type { ReactNode } from "react";
 import type { Provider } from "../capture.ts";
 import type { Job, JobEvent } from "../search.ts";
+import { NONE_CONFIRMED } from "../shopping.ts";
 
 const web = createRequire(new URL("../../web/package.json", import.meta.url));
 const { createElement } = web("react") as typeof import("react");
@@ -43,7 +44,8 @@ function preview(t: TestContext) {
         return {
           Keyboard: { dismiss() {} },
           StyleSheet: { create: Object },
-          Text: () => null,
+          Text: ({ children }: { children: ReactNode }) =>
+            createElement("span", null, children),
           TextInput: ({ value }: { value: string }) =>
             createElement("textarea", { value, readOnly: true }),
           View: "div",
@@ -102,13 +104,18 @@ function preview(t: TestContext) {
     return mod.exports;
   }
   const { Assistant } = load("Assistant") as typeof import("../Assistant");
-  function render(pin: string, connected: Provider[]) {
+  function render(
+    pin: string,
+    connected: Provider[],
+    unconfirmed: Provider[] = [],
+  ) {
     flushSync(() =>
       root.render(
         createElement(Assistant, {
           ask: undefined,
           cart: [],
           connected,
+          unconfirmed,
           pin,
           reduced: true,
           searching: false,
@@ -135,6 +142,7 @@ function preview(t: TestContext) {
   press("Try 500 ml doodh, 1 kg pyaaz");
   press("Preview list");
   return {
+    text: () => document.body.textContent ?? "",
     value: () => document.querySelector("textarea")?.value,
     render,
     press,
@@ -183,7 +191,25 @@ test("H5: changing the PIN or connected stores invalidates list confirmation", (
     ui.jobs().map((job) => job.provider),
     ["blinkit"],
   );
+  ui.render("110001", ["blinkit"], ["blinkit"]);
+  assert.equal(ui.jobs().length, 0, "read before the area was confirmed");
   ui.render("110001", []);
   assert.equal(ui.disabled(action), true);
   assert.equal(ui.jobs().length, 0);
+});
+
+test("a list nobody has searched since an area change doesn't say that nothing was found", (t) => {
+  const ui = preview(t);
+  ui.press("Search stores for 1 × milk 500 ml");
+  ui.finish();
+  assert.match(ui.text(), /No available offers found/);
+  ui.render("560001", ["blinkit", "zepto"], ["blinkit"]);
+  assert.doesNotMatch(ui.text(), /No available offers found/);
+});
+
+test("the list says that no store is confirmed before its choices", (t) => {
+  const ui = preview(t);
+  ui.render("560001", ["blinkit"], ["blinkit"]);
+  const note = ui.text().indexOf(NONE_CONFIRMED);
+  assert.ok(note > 0 && note < ui.text().indexOf("1 × milk"));
 });

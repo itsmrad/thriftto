@@ -15,6 +15,7 @@ import {
 import {
   ActivityIndicator,
   Modal,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Switch,
@@ -72,6 +73,7 @@ import {
 } from "./search";
 import { accountPages, type Session } from "./session";
 import { logSessionTrace } from "./session-trace";
+import { NONE_CONFIRMED, noneConfirmed, UNCONFIRMED } from "./shopping";
 import {
   minutesAddressMap,
   storePoint,
@@ -131,7 +133,12 @@ function LocalWeb({ ref, ...props }: WebProps) {
   const inner = useRef<WebView>(null);
   const prefix = `${mock}/store/`;
   const uri = prefix + encodeURIComponent(props.source.uri);
-  const original = (url: string) => (url === uri ? props.source.uri : "");
+  const original = (url: string) => {
+    if (url === uri) return props.source.uri;
+    // Android messages name only the sender's origin.
+    if (!design.ios && url === mock) return new URL(props.source.uri).origin;
+    return "";
+  };
   function script(code: string) {
     return `if(window.location.href===${JSON.stringify(uri)}){((location)=>{${code}\n})(new URL(${JSON.stringify(props.source.uri)}))}true;`;
   }
@@ -278,15 +285,22 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     states: states ?? {},
     record,
     connect: (provider: Provider, missing = false) => {
-      setUnshown((previous) => [
-        ...previous.filter((p) => p !== provider),
-        ...(missing ? [provider] : []),
-      ]);
+      setUnshown((previous) =>
+        missing && previous.includes(provider)
+          ? previous
+          : [
+              ...previous.filter((p) => p !== provider),
+              ...(missing ? [provider] : []),
+            ],
+      );
       record(provider, "connected");
     },
     disconnect: (provider: Provider) => {
       setSessions(({ [provider]: _, ...rest }) => rest);
-      record(provider, initialConnection(provider));
+      setStates((previous) => {
+        const { [provider]: _, ...rest } = previous ?? {};
+        return rest;
+      });
     },
   };
 }
@@ -631,7 +645,13 @@ export function StorePage({
                 beginLocation(nativeEvent.url);
                 return;
               }
-              if (!channel.current || nativeEvent.url !== activeUrl.current)
+              // Android names only the sender's origin; the one-time code below ties the reply to this page.
+              if (
+                !channel.current ||
+                (nativeEvent.url !== activeUrl.current &&
+                  (design.ios ||
+                    nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
+              )
                 return;
               const prefix = `thriftto-location:${channel.current}:`;
               if (!nativeEvent.data.startsWith(prefix)) return;
@@ -667,7 +687,7 @@ export function StorePage({
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
-                minutesLocationGate(nativeEvent.url)
+                minutesLocationGate(activeUrl.current)
               )
                 observe?.(page.provider, "guest");
               const closed =
@@ -831,10 +851,16 @@ export function StorePage({
   return (
     <Modal
       animationType={reduced ? "none" : "slide"}
+      // iOS stops hidden store pages behind a "fullScreen" screen.
+      presentationStyle="overFullScreen"
       onRequestClose={close}
       statusBarTranslucent
     >
-      <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
+      <SafeAreaView
+        style={s.root}
+        edges={["top", "left", "right"]}
+        accessibilityViewIsModal
+      >
         <StatusBar
           barStyle={scheme === "light" ? "dark-content" : "light-content"}
         />
@@ -1136,6 +1162,9 @@ function JobPage({
         ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
         : searchScript(job.provider);
     injectedCart.current = job.kind === "cart";
+    // Said before the script goes in: until then nothing on the page can have been tapped.
+    if (job.kind === "cart")
+      report(job.id, { type: "loading", url: job.url, switched: true });
     web.current?.injectJavaScript(channel.script(code));
   }
   const injectListing = useEffectEvent(() => inject(job.url));
@@ -1255,7 +1284,9 @@ function JobPage({
         type: "message",
         data,
         url: job.url,
-        ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
+        ...(job.kind === "search" && {
+          listingUrl: design.ios ? nativeEvent.url : started.current,
+        }),
       };
       if (data.includes('"blocked"')) {
         const capture = acceptCapture(data, job.provider, new Date());
@@ -1549,7 +1580,7 @@ export function ConnectStores({
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? ". Location unconfirmed" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
               accessibilityValue={session ? undefined : { text: account }}
               onPress={() => setup(provider)}
               style={s.rowMain}
@@ -1578,14 +1609,14 @@ export function ConnectStores({
                             ? STATUS_TEXT.timed_out
                             : ATTENTION_TEXT[attention.reason]
                           : on && unshown.includes(provider)
-                            ? "Location unconfirmed"
+                            ? `${UNCONFIRMED} · Check in ${name}`
                             : on ||
                                 (synced.includes(provider) &&
                                   (access === "retry" ||
                                     session === "price-gate"))
                               ? `Location synced · ${area.locality}`
                               : session === "price-gate"
-                                ? "Location unconfirmed"
+                                ? UNCONFIRMED
                                 : access === "login"
                                   ? "Sign in to set location"
                                   : `Finish location on ${name}`}
@@ -1666,6 +1697,7 @@ export function Results({
     ...connected,
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
   ];
+  const none = noneConfirmed(connected, unshown);
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
@@ -1701,26 +1733,89 @@ export function Results({
       },
     ];
   });
+  const accessOf = (provider: Provider) => {
+    const on = connected.includes(provider);
+    return states[provider] ?? (on ? "connected" : initialConnection(provider));
+  };
+  const openStore = (provider: Provider) => {
+    const on = connected.includes(provider);
+    const issue = issues.find((entry) => entry.provider === provider);
+    const access = accessOf(provider);
+    if (typeof access === "object") return;
+    const retrySetup = !on && !issue && access === "retry";
+    const address = issue?.address || access === "address" || retrySetup;
+    fix(
+      provider,
+      (provider === "flipkart-minutes" && access === "login"
+        ? minutesLogin
+        : issue?.url) ??
+        (address ? ADDRESS_PAGES[provider] : undefined) ??
+        STORES[provider].start,
+      address ? "address" : "fix",
+    );
+  };
+  const needsUser = providers.filter((provider) => {
+    const access = accessOf(provider);
+    if (typeof access === "object") return false;
+    return (
+      issues.some((entry) => entry.provider === provider) ||
+      !connected.includes(provider)
+    );
+  });
+  const firstNeed = needsUser[0];
+  const secondNeed = needsUser[1];
+  const attention = !firstNeed
+    ? undefined
+    : needsUser.length === 1
+      ? `${STORES[firstNeed].name} needs attention`
+      : needsUser.length === 2 && secondNeed
+        ? `${STORES[firstNeed].name} and ${STORES[secondNeed].name} need attention`
+        : `${needsUser.length} stores need attention`;
+  const heldSlot = useRef(false);
+  if (!hasProducts) heldSlot.current = false;
+  else if (searching) heldSlot.current = true;
+  const reserveAttention =
+    hasProducts && (Boolean(attention) || searching || heldSlot.current);
+  const details = issues.map(({ provider, hint, diagnostic, address }) => (
+    <View key={provider} style={s.detail}>
+      <Text style={[s.note, s.warn]}>
+        {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
+      </Text>
+      {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
+      {provider === "flipkart-minutes" &&
+        address &&
+        !connected.includes(provider) && (
+          <Button
+            accessibilityLabel={minutesSignIn}
+            onPress={() => fix(provider, minutesLogin, "fix")}
+          >
+            <Text style={s.action}>{minutesSignIn}</Text>
+          </Button>
+        )}
+    </View>
+  ));
   return (
-    <View style={s.results}>
-      <Text accessibilityRole="header" style={s.title}>
+    <View style={hasProducts ? s.compactResults : s.results}>
+      <Text accessibilityRole="header" style={hasProducts ? s.name : s.title}>
         Your stores
       </Text>
-      {skipped > 0 && (
+      {none && <Text style={s.note}>{NONE_CONFIRMED}</Text>}
+      {!hasProducts && skipped > 0 && (
         <Text style={s.note}>
           {skipped} {skipped === 1 ? "store needs" : "stores need"} setup. Tap a
           highlighted store to fix it.
         </Text>
       )}
-      <View style={s.chips}>
+      <ScrollView
+        horizontal={hasProducts}
+        contentContainerStyle={[s.chips, !hasProducts && s.wrap]}
+      >
         {providers.map((provider) => {
           const name = STORES[provider].name;
           const on = connected.includes(provider);
           const result = results[provider];
           const issue = issues.find((entry) => entry.provider === provider);
-          const access =
-            states[provider] ??
-            (on ? "connected" : initialConnection(provider));
+          const access = accessOf(provider);
           if (typeof access === "object")
             return (
               <View key={provider} style={s.chip}>
@@ -1731,7 +1826,6 @@ export function Results({
               </View>
             );
           const retrySetup = !on && !issue && access === "retry";
-          const address = issue?.address || access === "address" || retrySetup;
           const state =
             result === "loading"
               ? STATUS_TEXT.loading
@@ -1764,7 +1858,10 @@ export function Results({
                     ? `${name} · Set location`
                     : state}
               </Text>
-              {uncertain && <Text style={s.note}>Location unconfirmed</Text>}
+              {uncertain && !none && <Text style={s.note}>{UNCONFIRMED}</Text>}
+              {uncertain && !issue && (
+                <Text style={s.action}>Check in {name}</Text>
+              )}
               {(issue || !on) && (
                 <Icon name="arrow" size={16} color={c.warning} />
               )}
@@ -1778,15 +1875,20 @@ export function Results({
                 (access === "retry" && !retrySetup ? `Retry ${name}` : state)
               }
               style={[s.chip, s.issue]}
+              onPress={() => openStore(provider)}
+            >
+              {content}
+            </Button>
+          ) : uncertain ? (
+            <Button
+              key={provider}
+              accessibilityLabel={`${name}: ${state}. ${UNCONFIRMED}. Check in ${name}`}
+              style={s.chip}
               onPress={() =>
                 fix(
                   provider,
-                  (provider === "flipkart-minutes" && access === "login"
-                    ? minutesLogin
-                    : issue?.url) ??
-                    (address ? ADDRESS_PAGES[provider] : undefined) ??
-                    STORES[provider].start,
-                  address ? "address" : "fix",
+                  ADDRESS_PAGES[provider] ?? STORES[provider].start,
+                  "address",
                 )
               }
             >
@@ -1796,36 +1898,29 @@ export function Results({
             <View
               key={provider}
               accessible
-              accessibilityLabel={`${name}: ${state}${uncertain ? ". Location unconfirmed" : ""}`}
+              accessibilityLabel={`${name}: ${state}`}
               style={s.chip}
             >
               {content}
             </View>
           );
         })}
-      </View>
-      {issues.map(({ provider, hint, diagnostic, address }) => (
-        <View key={provider} style={s.detail}>
-          <Text style={[s.note, s.warn]}>
-            {hint === INSTAMART_BUSY
-              ? hint
-              : `${STORES[provider].name}: ${hint}`}
-            .
-          </Text>
-          {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
-          {provider === "flipkart-minutes" &&
-            address &&
-            !connected.includes(provider) && (
-              <Button
-                accessibilityLabel={minutesSignIn}
-                onPress={() => fix(provider, minutesLogin, "fix")}
-              >
-                <Text style={s.action}>{minutesSignIn}</Text>
-              </Button>
-            )}
-        </View>
-      ))}
-      {searching ? (
+      </ScrollView>
+      {reserveAttention &&
+        (attention && firstNeed ? (
+          <Button
+            accessibilityLabel={attention}
+            style={s.attention}
+            onPress={() => openStore(firstNeed)}
+          >
+            <Text style={[s.note, s.warn, s.grow]}>{attention}</Text>
+            <Icon name="next" size={16} color={c.warning} />
+          </Button>
+        ) : (
+          <View style={s.attention} />
+        ))}
+      {details}
+      {searching && !hasProducts ? (
         <View
           accessible
           accessibilityLabel="Searching your stores"
@@ -1936,7 +2031,15 @@ const s = StyleSheet.create({
   },
   name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
   results: { marginTop: 24, gap: 12 },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  compactResults: { marginTop: space.s, gap: space.s },
+  chips: { flexDirection: "row", alignItems: "center", gap: 8 },
+  wrap: { flexWrap: "wrap" },
+  attention: {
+    minHeight: design.target,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
   chip: {
     minHeight: design.target,
     flexDirection: "row",
