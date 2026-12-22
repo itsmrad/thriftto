@@ -386,8 +386,14 @@ export function Assistant({
               {plan?.best && plan.best.totalPaise !== null && (
                 <View style={s.card}>
                   <Text style={s.title}>
-                    Suggested plan · {price(plan.best.totalPaise)}
+                    Possible plan · {price(plan.best.totalPaise)}
+                    {plan.best.orders.every((o) => o.feeState === "read")
+                      ? ""
+                      : " · estimated"}
                   </Text>
+                  {(plan.lowest ?? plan.uncompared) && (
+                    <Text style={s.note}>{plan.lowest ?? plan.uncompared}</Text>
+                  )}
                   {plan.best.assignments.map(({ item, offer }) => (
                     <Text key={item.key} style={s.body}>
                       {item.quantity} × {item.label} · {offer.pack} →{" "}

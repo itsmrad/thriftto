@@ -589,12 +589,20 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
     ],
     ["blinkit"],
   );
-  assert.ok(sheet.texts.includes("Save ₹2 vs the most expensive store"));
+  assert.ok(
+    sheet.texts.includes(
+      "₹2 less than the most expensive store on the item price. Fees not included.",
+    ),
+  );
   assert.equal(sheet.texts.filter((text) => text === "Lowest").length, 1);
   assert.equal(count(sheet.texts), 2, "one store row, one pack");
   const bare = show("ProductSheet", both, connected);
   assert.equal(count(bare.texts), 1);
-  assert.ok(!bare.texts.some((text) => /Lowest|Save/.test(text)));
+  assert.ok(!bare.texts.some((text) => /Lowest|less than/.test(text)));
   const confirmed = show("ProductSheet", both, []);
-  assert.ok(confirmed.texts.includes("Save ₹5 vs the most expensive store"));
+  assert.ok(
+    confirmed.texts.includes(
+      "₹5 less than the most expensive store on the item price. Fees not included.",
+    ),
+  );
 });

@@ -90,8 +90,8 @@ const instamartMilk = {
   priceInr: "29",
   available: true,
 };
-async function results(t, realFees = false) {
-  const ui = await launch(t, false, undefined, undefined, realFees);
+async function results(t, fees) {
+  const ui = await launch(t, false, undefined, undefined, fees);
   await ui.search();
   await ui.capture(
     "blinkit",
@@ -144,7 +144,7 @@ test("Ask requires consent and falls back to manual editing at the budget cap", 
   assert.match(ui.text(), /Couldn’t read that line/);
 });
 test("plan explanations stay silent on decline and show an error on failure", async (t) => {
-  const ui = await results(t);
+  const ui = await results(t, "read-fees");
   await ui.press(/^Add Amul/);
   await ui.press(/^Add 1 Amul/);
   await ui.press(/^View cart/);
@@ -193,8 +193,60 @@ test("auto-adjust and pinned choice reach cart", async (t) => {
     ["https://blinkit.com/"],
   );
 });
+test("no screen claims a lowest price or a saving without its limit", async (t) => {
+  const ui = await results(t);
+  const said = [];
+  // The add sheet is left out: its texts have a change of their own.
+  const look = () => said.push(...ui.text().split(" | "), ...ui.labels());
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  look();
+  await ui.press("Close product");
+  for (const [name, store] of [
+    ["Amul", "Zepto"],
+    ["Nandini", "Blinkit"],
+  ]) {
+    await ui.press(new RegExp(`^Add ${name}`));
+    await ui.press(new RegExp(`^${store}, `));
+    await ui.press(new RegExp(`^Add 1 ${name}`));
+  }
+  await ui.press(/^View cart/);
+  look();
+  for (const name of ["Amul", "Nandini"]) {
+    await ui.press(new RegExp(`^${name} .*Switch to auto-adjust`));
+    look();
+  }
+  await ui.press("Close cart");
+  await ui.press("Ask thriftto or paste a list");
+  await ui.change("Shopping list", "milk");
+  await ui.press("Preview list");
+  await ui.press(/^Search stores for/);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)], "ok", "signed-in");
+  await ui.capture("zepto", [milk("zepto", 0, 30)], "ok", "guest");
+  await ui.press(/^Amul Toned Milk · .*Zepto/);
+  look();
+  assert.match(said.join("|"), /Possible plan · ₹/);
+  const limit = /on items and estimated fees\. Other charges not known\./;
+  const claims = [
+    ...new Set(
+      said.filter((text) =>
+        /cheap|recommend|sav(?:e|es|ing|ings) ₹|less than|more than|^lowest \w/i.test(
+          text,
+        ),
+      ),
+    ),
+  ];
+  assert.ok(claims.some((text) => /^Lowest on/.test(text)));
+  assert.ok(claims.some((text) => /^Pinned items cost/.test(text)));
+  assert.ok(claims.some((text) => /^Apply suggestion.*less than/.test(text)));
+  assert.deepEqual(
+    claims.filter((text) => !limit.test(text)),
+    [
+      "₹1 less than the most expensive store on the item price. Fees not included.",
+    ],
+  );
+});
 test("with the real fee settings a Blinkit cart shows no full total, saving or plan", async (t) => {
-  const ui = await results(t, true);
+  const ui = await results(t, null);
   await ui.press(/^Add Nandini/);
   await ui.press(/^Blinkit, ₹45/);
   await ui.press(/^Add 1 Nandini/);

@@ -8,15 +8,18 @@ import { type CartItem, MAX_QUANTITY, needsReview, paise } from "../cart.ts";
 import { quoteAge } from "../quotes.ts";
 import {
   belowMinimum,
+  claim,
   FEE_CONFIG,
   type FeeState,
   feeState,
   feesFor,
   freeAt,
+  rupees,
   type StoreFees,
 } from "./fees.ts";
 
 export {
+  claim,
   FEE_CONFIG,
   feeNote,
   feesFor,
@@ -42,7 +45,6 @@ export type BasketPlan = {
 
 const normalize = (s: string) => s.toLowerCase().trim().replace(/\s+/g, " ");
 const pack = (s: string) => normalize(s).replace(/(\d) (kg|g|ml|l)\b/g, "$1$2");
-const money = (n: number) => `₹${(n / 100).toFixed(n % 100 ? 2 : 0)}`;
 
 export const quoteKey = (offer: ReviewItem) =>
   JSON.stringify([offer.pin, offer.provider, offer.storeId, offer.productId]);
@@ -301,13 +303,46 @@ export function optimizeBasket({
     Number.isInteger(maxOrders) ? maxOrders : 0,
     current,
   );
+  // A store with unknown fees is in no plan, so say so when its items alone cost less than the best one.
+  const floor = rows.reduce((sum, row) => sum + (row[0]?.cost ?? 0), 0);
+  const total = best?.totalPaise ?? null;
+  const uncompared = stores.filter(
+    (p, s) =>
+      total !== null &&
+      !best?.orders.some((order) => order.provider === p) &&
+      rows.some((row) => {
+        const c = row.find(({ store }) => store === s);
+        return (
+          c &&
+          floor + c.cost - (row[0]?.cost ?? 0) < total &&
+          feesFor({ ...fees[p], bill: undefined }, c.cost) === null
+        );
+      }),
+  );
+  const states = best?.orders.map((order) => order.feeState) ?? [];
+  const lowest =
+    exact && total !== null && !uncompared.length
+      ? // Any other plan is an estimate, because a bill holds for one item total.
+        claim(
+          rows.some((row) => row.length > 1)
+            ? [...states, "estimated"]
+            : states,
+        )?.lowest
+      : undefined;
   const savingsPaise =
     current?.totalPaise != null && best?.totalPaise != null
       ? current.totalPaise - best.totalPaise
       : null;
+  const difference =
+    current && savingsPaise
+      ? claim([
+          ...states,
+          ...current.orders.map((o) => o.feeState),
+        ])?.difference(`${rupees(savingsPaise)} less than your cart now`)
+      : undefined;
   const actions: string[] = [];
   const nudges: string[] = [];
-  if (best && savingsPaise !== null && savingsPaise > 0) {
+  if (best && difference && savingsPaise !== null && savingsPaise > 0) {
     const moves = best.assignments.filter(
       ({ item, offer }) => item.provider !== offer.provider,
     );
@@ -326,7 +361,7 @@ export function optimizeBasket({
       )
       .join("; ");
     actions.push(
-      `${text}: save ${money(savingsPaise)}${reached.length ? ` and reach free delivery on ${reached.map((o) => STORES[o.provider].name).join(", ")}` : ""}.`,
+      `${text}. ${difference}${reached.length ? ` Estimated free delivery on ${reached.map((o) => STORES[o.provider].name).join(", ")}.` : ""}`,
     );
   }
   for (const order of best?.orders ?? []) {
@@ -335,8 +370,21 @@ export function optimizeBasket({
     const after = feesFor(fees[order.provider], order.freeAtPaise);
     if (gap > 0 && after !== null && gap < order.feesPaise - after)
       nudges.push(
-        `Add ${money(gap)} more on ${STORES[order.provider].name} to get free delivery.`,
+        `Add ${rupees(gap)} more on ${STORES[order.provider].name} for free delivery, by our estimate.`,
       );
   }
-  return { current, best, stale, savingsPaise, actions, nudges, exact };
+  return {
+    current,
+    best,
+    stale,
+    savingsPaise,
+    difference,
+    lowest,
+    uncompared: uncompared.length
+      ? `Not compared, fees not known: ${uncompared.map((p) => STORES[p].name).join(", ")}.`
+      : undefined,
+    actions,
+    nudges,
+    exact,
+  };
 }

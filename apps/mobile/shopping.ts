@@ -1,5 +1,6 @@
-import { feeLines, feeState, freeAt } from "./basket/fees.ts";
+import { feeLines, feeState, freeAt, rupees } from "./basket/fees.ts";
 import {
+  claim,
   FEE_CONFIG,
   feesFor,
   latestQuotes,
@@ -281,16 +282,22 @@ export function cartSummary(
   const stores = sections(cart).map((store) => {
     const rule = rules[store.provider];
     const lines = feeLines(rule, store.subtotalPaise);
+    const state = feeState(rule, store.subtotalPaise);
+    // With an unknown fee this is the least to pay, so our estimates stay out of it.
     const from = Object.values(lines).reduce<number>(
-      (sum, { paise }) => sum + (paise ?? 0),
+      (sum, fee) =>
+        state === "unknown" && fee.state !== "read"
+          ? sum
+          : sum + (fee.paise ?? 0),
       store.subtotalPaise,
     );
     return {
       ...store,
       lines,
       from,
+      floor: state === "estimated" ? store.subtotalPaise : from,
       fee: feesFor(rule, store.subtotalPaise),
-      state: feeState(rule, store.subtotalPaise),
+      state,
       threshold: freeAt(rule, store.subtotalPaise),
       minimum: rule.bill?.minimum,
     };
@@ -311,7 +318,10 @@ export function cartSummary(
         : stores.every((store) => store.state === "read")
           ? ("read" as const)
           : ("estimated" as const),
-    from: stores.reduce((sum, store) => sum + store.from, 0),
+    from:
+      fees === null
+        ? stores.reduce((sum, store) => sum + store.floor, 0)
+        : items + fees,
     total: fees === null ? null : items + fees,
   };
 }
@@ -374,6 +384,7 @@ export function basketAdvice(
       ? {
           next,
           savingsPaise,
+          difference: result.difference,
           description: [...actions, ...nudges].join(" "),
           moves: best.assignments
             .filter(({ item, offer }) => item.provider !== offer.provider)
@@ -426,7 +437,11 @@ export function autoAdjust(
   const { best, nudges, stale, exact } = result;
   const singleOrder =
     single?.totalPaise != null && single.orders[0]
-      ? { provider: single.orders[0].provider, totalPaise: single.totalPaise }
+      ? {
+          provider: single.orders[0].provider,
+          totalPaise: single.totalPaise,
+          feeState: single.orders[0].feeState,
+        }
       : undefined;
   const split =
     exact && !cart.some(needsReview) && best?.totalPaise != null
@@ -436,13 +451,28 @@ export function autoAdjust(
           assignments: best.assignments,
         }
       : undefined;
+  const savesPaise =
+    singleOrder && split ? singleOrder.totalPaise - split.totalPaise : null;
+  const versus =
+    singleOrder && split
+      ? claim([singleOrder.feeState, ...split.orders.map((o) => o.feeState)])
+      : undefined;
   return {
     single: singleOrder,
     split,
     stale,
     nudges,
-    savesPaise:
-      singleOrder && split ? singleOrder.totalPaise - split.totalPaise : null,
+    savesPaise,
+    /** Whether the two may be compared without naming a limit. */
+    plain: !!versus?.plain,
+    pinned:
+      singleOrder && savesPaise !== null && savesPaise < 0
+        ? versus?.difference(
+            `Pinned items cost ${rupees(-savesPaise)} more than all from ${STORES[singleOrder.provider].name}`,
+          )
+        : undefined,
+    lowest: result.lowest,
+    uncompared: result.uncompared,
   };
 }
 

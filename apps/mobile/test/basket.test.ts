@@ -67,7 +67,7 @@ test("a higher observed item price can reduce the total at exactly free delivery
   assert.equal(result.best?.totalPaise, 45800);
   assert.equal(result.savingsPaise, 2400);
   assert.deepEqual(result.actions, [
-    "Move Milk 500 ml ×2 from Blinkit to Zepto: save ₹24 and reach free delivery on Zepto.",
+    "Move Milk 500 ml ×2 from Blinkit to Zepto. ₹24 less than your cart now on items and estimated fees. Other charges not known. Estimated free delivery on Zepto.",
   ]);
   assert.equal(result.exact, true);
 });
@@ -86,7 +86,7 @@ test("two moves share a single fee saving, never a per-line promise", () => {
   });
   assert.equal(result.savingsPaise, 2000);
   assert.deepEqual(result.actions, [
-    "Move Milk 500 ml ×1 from Blinkit to Zepto; Move Bread 500 ml ×1 from Blinkit to Zepto: save ₹20 and reach free delivery on Zepto.",
+    "Move Milk 500 ml ×1 from Blinkit to Zepto; Move Bread 500 ml ×1 from Blinkit to Zepto. ₹20 less than your cart now on items and estimated fees. Other charges not known. Estimated free delivery on Zepto.",
   ]);
 });
 
@@ -202,7 +202,7 @@ test("ties keep current store; single-store nudges require a strict net benefit"
         offers: [o],
       }).nudges,
       price === 169.01
-        ? ["Add ₹29.99 more on Zepto to get free delivery."]
+        ? ["Add ₹29.99 more on Zepto for free delivery, by our estimate."]
         : [],
     );
   }
@@ -466,10 +466,18 @@ const autoCart = () =>
   );
 
 test("Ask thriftto serializes actual split assignments, delivery and cheapest complete baseline only", () => {
-  const plan = autoAdjust(autoCart(), split, connected, [], now);
+  const guess = autoAdjust(autoCart(), split, connected, [], now);
+  // The service words the comparison as a plain saving, so it is asked only when every fee was read.
+  assert.equal(guess.plain, false);
+  assert.equal(splitRequest(guess), undefined);
+  assert.ok(splitRequest({ ...guess, single: undefined }));
+  const plan = { ...guess, plain: true };
   const payload = splitRequest(plan);
   assert.ok(payload);
-  assert.deepEqual(payload.single, plan.single);
+  assert.deepEqual(payload.single, {
+    provider: "flipkart-minutes",
+    totalPaise: 56900,
+  });
   assert.deepEqual(
     payload.split.map((o) => [o.provider, o.items, o.freeDelivery]),
     [
@@ -494,6 +502,7 @@ test("a ₹500 cart split across Zepto, Blinkit and Flipkart Minutes beats the c
   assert.deepEqual(plan.single, {
     provider: "flipkart-minutes",
     totalPaise: 56900,
+    feeState: "estimated",
   });
   assert.equal(plan.split?.totalPaise, 54400);
   assert.equal(plan.savesPaise, 2500);
@@ -505,7 +514,9 @@ test("a ₹500 cart split across Zepto, Blinkit and Flipkart Minutes beats the c
       ["flipkart-minutes", 9900, 0],
     ],
   );
-  assert.deepEqual(plan.nudges, ["Add ₹3 more on Zepto to get free delivery."]);
+  assert.deepEqual(plan.nudges, [
+    "Add ₹3 more on Zepto for free delivery, by our estimate.",
+  ]);
 });
 
 test("pinned lines stay put while auto lines move around them", () => {
@@ -569,7 +580,7 @@ test("a nudge names the store and the amount to reach free delivery", () => {
   const curd = offer("zepto", 180, "Curd");
   const plan = autoAdjust([line(curd)], [curd], ["zepto"], [], now);
   assert.deepEqual(plan.nudges, [
-    "Add ₹19 more on Zepto to get free delivery.",
+    "Add ₹19 more on Zepto for free delivery, by our estimate.",
   ]);
   assert.equal(plan.split?.totalPaise, 21000);
 });
@@ -589,8 +600,10 @@ test("a price from an unconfirmed store never decides the cheapest basket or its
   const adjust = (unconfirmed: Provider[]) =>
     autoAdjust([line(dear)], offers, connected, unconfirmed, now);
   assert.equal(adjust(["blinkit"]).single?.provider, "zepto");
-  assert.equal(splitRequest(adjust(["blinkit"]))?.split[0]?.provider, "zepto");
-  assert.equal(splitRequest(adjust([]))?.split[0]?.provider, "blinkit");
+  const ask = (unconfirmed: Provider[]) =>
+    splitRequest({ ...adjust(unconfirmed), plain: true });
+  assert.equal(ask(["blinkit"])?.split[0]?.provider, "zepto");
+  assert.equal(ask([])?.split[0]?.provider, "blinkit");
   assert.equal(adjust([...PROVIDERS]).single, undefined);
-  assert.equal(splitRequest(adjust([...PROVIDERS])), undefined);
+  assert.equal(ask([...PROVIDERS]), undefined);
 });

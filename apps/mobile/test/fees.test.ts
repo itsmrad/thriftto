@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   type CartBill,
+  claim,
   FEE_CONFIG,
   feeLines,
+  feeState,
   feesFor,
   freeAt,
   type Minimum,
 } from "../basket/fees.ts";
 import { optimizeBasket } from "../basket/index.ts";
-import type { Provider, ReviewItem } from "../capture.ts";
+import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import { autoAdjust, basketAdvice, cartSummary } from "../shopping.ts";
 
 const now = new Date("2026-12-22T10:00:00Z");
@@ -165,4 +167,81 @@ test("a store with read fees can win a plan, and loses it without its bill", () 
   const without = advice(bill({ itemsPaise: null }));
   assert.equal(without.suggestion, undefined);
   assert.equal(without.plan?.split?.orders[0]?.provider, "zepto");
+});
+
+test("a comparison names its limit unless every fee was read, and an unknown fee says nothing", () => {
+  const limit = "on items and estimated fees. Other charges not known.";
+  assert.equal(claim(["read", "unknown", "estimated"]), undefined);
+  const partly = claim(["read", "estimated"]);
+  assert.equal(partly?.plain, false);
+  assert.equal(partly?.lowest, `Lowest ${limit}`);
+  assert.equal(partly?.difference("₹5 less"), `₹5 less ${limit}`);
+  const full = claim(["read", "read"]);
+  assert.equal(full?.plain, true);
+  assert.equal(full?.lowest, "Lowest in total.");
+  // No store's guide covers other charges, so with the real settings nothing may be claimed plainly.
+  for (const provider of PROVIDERS)
+    for (const amount of [5000, 25000])
+      assert.ok(
+        !claim([feeState(FEE_CONFIG.stores[provider], amount)])?.plain,
+        provider,
+      );
+});
+
+test("a saving and the lowest plan from guide fees name their limit, against the cart and against one store", () => {
+  const jiomart = at("jiomart", "60");
+  const zepto = at("zepto", "36");
+  const connected = ["jiomart", "zepto"] as const;
+  const limit = "on items and estimated fees. Other charges not known.";
+  const { difference, actions, lowest } = optimizeBasket({
+    cart: [line(jiomart)],
+    offers: [jiomart, zepto],
+    connected,
+    unconfirmed: [],
+    now,
+  });
+  assert.equal(difference, `₹24 less than your cart now ${limit}`);
+  assert.ok(actions[0]?.includes(difference));
+  assert.equal(lowest, `Lowest ${limit}`);
+  const pinned = basketAdvice(
+    [{ ...line(jiomart), pinned: true }],
+    [jiomart, zepto],
+    connected,
+    [],
+    now,
+  );
+  assert.equal(
+    pinned.plan?.pinned,
+    `Pinned items cost ₹24 more than all from Zepto ${limit}`,
+  );
+  assert.equal(pinned.plan?.single?.feeState, "estimated");
+});
+
+test("a store with unknown fees that could be lower takes the lowest claim away and is named", () => {
+  const zepto = at("zepto", "60");
+  const plan = (blinkit: string) => {
+    const { lowest, uncompared } = optimizeBasket({
+      cart: [line(zepto)],
+      offers: [zepto, at("blinkit", blinkit)],
+      connected: ["blinkit", "zepto"],
+      unconfirmed: [],
+      now,
+    });
+    return [!!lowest, uncompared];
+  };
+  // Zepto costs ₹90 with its estimated fee.
+  assert.deepEqual(plan("45"), [
+    false,
+    "Not compared, fees not known: Blinkit.",
+  ]);
+  assert.deepEqual(plan("90"), [true, undefined]);
+});
+
+test("a total starts with only what is certain when one store's fees are unknown", () => {
+  const { from, total } = cartSummary([
+    line(at("blinkit", "45")),
+    line(at("jiomart", "60")),
+  ]);
+  // JioMart's ₹30 is our estimate, so it is no part of the least to pay.
+  assert.deepEqual([from, total], [10500, null]);
 });

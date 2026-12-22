@@ -239,7 +239,8 @@ export function ProductSheet({
             )}
             {!stale && savings > 0 && !unsure(item) && value === best && (
               <Text style={s.save}>
-                Save {price(savings)} vs the most expensive store
+                {price(savings)} less than the most expensive store on the item
+                price. Fees not included.
               </Text>
             )}
             <Button
@@ -357,7 +358,7 @@ function StoreOffer({
     <Button
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
-      accessibilityLabel={`${name}, ${price(value)}, ${stock}, ${age.label}, ${unitPrice(item.pack, value)?.label ?? ""}${best ? ", cheapest" : ""}${unsure ? `, ${UNCONFIRMED}` : ""}${item.mrpInr ? `, MRP ${price(paise(item.mrpInr))}` : ""}`}
+      accessibilityLabel={`${name}, ${price(value)}, ${stock}, ${age.label}, ${unitPrice(item.pack, value)?.label ?? ""}${best ? ", lowest item price" : ""}${unsure ? `, ${UNCONFIRMED}` : ""}${item.mrpInr ? `, MRP ${price(paise(item.mrpInr))}` : ""}`}
       disabled={!item.available}
       style={s.offer}
       onPress={() => choose(item)}

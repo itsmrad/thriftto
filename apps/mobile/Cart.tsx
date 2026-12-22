@@ -71,9 +71,9 @@ const TOTAL = {
   estimated: "Estimated total",
   unknown: "Incomplete total",
 };
-/** Only a total whose every fee was read is exact. */
+/** "From" only where it is a floor: an estimate may be too high as well as too low. */
 const fromPrice = (paise: number, state: keyof typeof TOTAL) =>
-  `${state === "read" ? "" : "From "}${price(paise)}`;
+  `${state === "unknown" ? "From " : ""}${price(paise)}`;
 
 function persistCart(items: CartItem[]) {
   return AsyncStorage.setItem(CART_KEY, JSON.stringify(items)).then(
@@ -770,15 +770,16 @@ export function CartSheet({
       {pin && plan?.split && (
         <View style={s.auto}>
           <Text accessibilityRole="header" style={s.save}>
-            {suggestion && !busy
-              ? `Save ${price(suggestion.savingsPaise)} with auto-adjust`
-              : plan.savesPaise !== null && plan.savesPaise < 0
-                ? `Pinned items cost ${price(-plan.savesPaise)} more`
-                : "No cheaper plan found"}
+            {(suggestion && !busy
+              ? suggestion.difference
+              : (plan.pinned ?? plan.lowest)) ?? plan.uncompared}
           </Text>
-          <Text numberOfLines={1} style={s.note}>
+          {(suggestion || plan.pinned) && plan.uncompared && (
+            <Text style={s.note}>{plan.uncompared}</Text>
+          )}
+          <Text style={s.note}>
             {plan.single
-              ? `vs ${price(plan.single.totalPaise)} all from ${STORES[plan.single.provider].name}`
+              ? `All from ${STORES[plan.single.provider].name}: ${price(plan.single.totalPaise)}${plan.single.feeState === "read" ? "" : " · estimated"}`
               : "No single store to compare with"}
           </Text>
           <View style={s.summary}>
@@ -885,9 +886,7 @@ export function CartSheet({
                   setMessage("");
                 }}
               >
-                <Text style={s.primaryLabel}>
-                  Apply · save {price(suggestion.savingsPaise)}
-                </Text>
+                <Text style={s.primaryLabel}>Apply changes</Text>
               </Button>
             </>
           )}
@@ -1266,7 +1265,7 @@ const s = StyleSheet.create({
   splitRow: { flexDirection: "row", alignItems: "center", gap: space.s },
   nudge: { ...type.label, color: c.green },
   pin: { gap: space.xs, minHeight: 36 },
-  save: { ...type.price, color: c.green, ...numerals },
+  save: { ...type.bodyStrong, color: c.green, ...numerals },
   explanation: { ...type.body, color: c.ivory },
   apply: { backgroundColor: c.ink, gap: space.s },
   delivery: { gap: space.s },

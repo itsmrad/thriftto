@@ -1973,7 +1973,7 @@ test("the cart names each fee as read, estimated or unknown", () => {
     return text;
   };
   const estimated = texts();
-  assert.match(estimated, /Estimated total \| From ₹?12900/);
+  assert.match(estimated, /Estimated total \| 12900/);
   assert.match(estimated, /Delivery \| 3000 · estimated/);
   assert.match(estimated, /Other fees \| Unknown, shown at store/);
   assert.match(estimated, /for free delivery · estimated/);
@@ -2744,20 +2744,20 @@ test("the cart shows what auto-adjust saves against one store, applies the split
       .findAll((node) => String(node.type) === "Text")
       .map((node) => [node.props.children].flat().join(""));
   for (const text of [
-    "Save ₹35 with auto-adjust",
-    "vs ₹569 all from Flipkart Minutes",
+    "₹35 less than your cart now on items and estimated fees. Other charges not known.",
+    "All from Flipkart Minutes: ₹569 · estimated",
     "3 orders · estimated",
     "₹544",
-    "Add ₹3 more on Zepto to get free delivery.",
+    "Add ₹3 more on Zepto for free delivery, by our estimate.",
     "See changes (2)",
-    "Apply · save ₹35",
+    "Apply changes",
     "Prices seen just now",
   ])
     assert.ok(texts().includes(text), text);
   assert.equal(
-    texts().filter((text) => /^Save|saves you/.test(text)).length,
+    texts().filter((text) => /less than|[Ss]ave/.test(text)).length,
     1,
-    "one savings headline",
+    "one comparison, with one baseline",
   );
   assert.ok(!texts().includes("Ghee 500 ml ×1: Blinkit → Zepto"));
   press("See changes, 2");
@@ -2770,6 +2770,15 @@ test("the cart shows what auto-adjust saves against one store, applies the split
     renderer.root.findByProps({
       accessibilityLabel: "Refresh cart prices",
     }),
+  );
+  assert.ok(
+    renderer.root
+      .find((node) =>
+        /^Apply suggestion/.test(node.props.accessibilityLabel ?? ""),
+      )
+      .props.accessibilityLabel.includes(
+        "₹35 less than your cart now on items and estimated fees. Other charges not known.",
+      ),
   );
   act(() =>
     renderer.root

@@ -2,6 +2,9 @@ import type { Provider } from "../capture.ts";
 
 export const FEE_NOTICE = "Estimated, the store shows the final amount.";
 
+export const rupees = (paise: number) =>
+  `₹${(paise / 100).toFixed(paise % 100 ? 2 : 0)}`;
+
 export type FeeKind = "delivery" | "handling" | "smallCart" | "other";
 export type FeeState = "read" | "estimated" | "unknown";
 export type FeeLine =
@@ -149,6 +152,24 @@ export function feeState(rule: StoreFees, subtotal: number): FeeState {
     : read(rule, subtotal)
       ? "read"
       : "estimated";
+}
+
+const LIMIT = "on items and estimated fees. Other charges not known.";
+
+/**
+ * The only place that decides what a comparison of baskets may say on screen or aloud: "lowest", "recommended" or a
+ * difference in money. Pass the fee state of every order on both sides. With an unknown fee it may say nothing; with
+ * an estimate only what `lowest` and `difference` say, which hold the limit; only read fees allow a plain claim.
+ */
+export function claim(fees: readonly FeeState[]) {
+  if (fees.includes("unknown")) return;
+  const plain = fees.every((state) => state === "read");
+  const end = plain ? "in total." : LIMIT;
+  return {
+    plain,
+    lowest: `Lowest ${end}`,
+    difference: (text: string) => `${text} ${end}`,
+  };
 }
 
 /** Where the guide says delivery is free. A read bill already shows the real delivery fee. */

@@ -7,7 +7,7 @@ import { act, create } from "react-test-renderer";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
-/** The whole app: with made-up known Blinkit fees where a journey needs a plan, or with the real fee settings. */
+/** The whole app with the fees of one test file, or with the real settings when that is null. */
 const bundle = (inject) =>
   buildSync({
     entryPoints: [require.resolve("../App.tsx")],
@@ -26,10 +26,8 @@ const bundle = (inject) =>
     },
   }).outputFiles[0].text;
 const bundles = {};
-const app = (realFees) =>
-  (bundles[realFees] ??= bundle(
-    realFees ? [] : [require.resolve("./known-fees.ts")],
-  ));
+const app = (fees) =>
+  (bundles[fees] ??= bundle(fees ? [require.resolve(`./${fees}.ts`)] : []));
 const noop = () => {};
 const subscribe = () => ({ remove: noop });
 const native = {
@@ -95,7 +93,7 @@ export async function launch(
   first = false,
   stores = ["blinkit", "zepto"],
   replay,
-  realFees = false,
+  fees = "known-fees",
 ) {
   if (!replay)
     t.mock.timers.enable({
@@ -193,7 +191,7 @@ export async function launch(
     },
   };
   const module = { exports: {} };
-  new Function("module", "require", app(realFees))(
+  new Function("module", "require", app(fees))(
     module,
     (id) => deps[id] ?? require(id),
   );
