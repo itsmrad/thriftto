@@ -5,6 +5,15 @@
     "clientKind": "git",
     "useIgnoreFile": true
   },
+  "files": {
+    "includes": [
+      "**",
+      "!packages/core/themes",
+      "!packages/core/src/themes.ts",
+      "!apps/web/public/themes",
+      "!apps/web/src/app/tokens.css"
+    ]
+  },
   "formatter": {
     "indentStyle": "space"
   }
