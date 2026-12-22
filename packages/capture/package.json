@@ -20,7 +20,8 @@
     "test": "tsc -p tsconfig.json && esbuild src/inject.ts --bundle --format=iife --platform=browser --target=es2022 --outfile=dist/capture.js && node --test test/*.test.ts"
   },
   "dependencies": {
-    "@thriftto/comparison": "workspace:*"
+    "@thriftto/comparison": "workspace:*",
+    "@thriftto/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

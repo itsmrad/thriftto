@@ -505,7 +505,9 @@ export function acceptCapture(raw: unknown, expected: Provider, now: Date) {
   const message = raw as Record<string, unknown>;
   const diagnostic = parserDiagnostic(message.diagnostic);
   const session: import("./session.ts").Session | undefined =
-    message.session === "signed-in" || message.session === "guest"
+    message.session === "signed-in" ||
+    message.session === "guest" ||
+    message.session === "unclear"
       ? message.session
       : undefined;
   if (

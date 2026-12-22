@@ -44,12 +44,14 @@ export function Assistant({
   cart,
   connected,
   add,
+  answered,
   reduced,
   searching,
 }: Props & {
   consent?: React.ReactNode;
   pin: string | undefined;
   add: (lines: Line[]) => boolean;
+  answered: Parameters<typeof startSearch>[0]["update"];
   reduced: boolean;
   searching: boolean;
 }) {
@@ -146,7 +148,7 @@ export function Assistant({
         ? connected.filter((p) => p === line.store)
         : connected,
       mount: setJobs,
-      update: () => {},
+      update: answered,
       done: (items) => {
         run.current = undefined;
         const score = relevance(query);

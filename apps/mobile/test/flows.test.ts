@@ -145,6 +145,7 @@ function renderScreen(
       useConnected: () => ({ connected: stores, states: {}, record: () => {} }),
       HiddenPages: "jobs",
       Results: "results",
+      instamartBusy: () => false,
     },
     "./SwitchPin": { PinConfirmation: "approval" },
     "./search": require("../search.ts"),
@@ -165,6 +166,7 @@ function renderScreen(
   runInNewContext(code, {
     __DEV__: dev,
     AbortController,
+    Date,
     setTimeout,
     clearTimeout,
     URL,
@@ -1053,6 +1055,60 @@ test("Instamart refuses sync without starting a second listing request", () => {
   act(() => renderer.unmount());
 });
 
+test("Instamart setup stays closed while the store is busy, then Retry opens it", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const unverified = t.mock.fn();
+  const page = require("../search.ts").setupPage("instamart", "address");
+  const { renderer, find, press } = renderScreen(
+    "Stores",
+    {
+      page,
+      locality: "Sample Area",
+      pin: "400001",
+      displayArea: { pin: "400001", point: { latitude: 19, longitude: 72 } },
+      unverified,
+    },
+    {},
+    "StorePage",
+    false,
+    { injectJavaScript() {} },
+  );
+  const webs = () =>
+    renderer.root.findAll((node) => String(node.type) === "web").length;
+  const text = () => JSON.stringify(renderer.toJSON());
+  const reopen = (key: string) =>
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { ...renderer.root.props, key },
+        ),
+      ),
+    );
+  act(() =>
+    find("web").props.onHttpError({
+      nativeEvent: { url: page.uri, statusCode: 429 },
+    }),
+  );
+  assert.equal(unverified.mock.calls[0]?.arguments[1].reason, "blocked");
+  assert.equal(webs(), 0);
+  t.mock.timers.tick(59_999);
+  press("Retry Instamart");
+  reopen("from the store list");
+  assert.equal(webs(), 0);
+  assert.match(text(), /Instamart is busy/);
+  assert.ok(
+    renderer.root.findByProps({ accessibilityLabel: "Close Instamart" }),
+  );
+  t.mock.timers.tick(1);
+  press("Retry Instamart");
+  assert.equal(webs(), 1);
+  assert.doesNotMatch(text(), /Instamart is busy/);
+  act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+  assert.match(text(), /Checking Sample Area on Instamart/);
+  act(() => renderer.unmount());
+});
+
 test("parallel lazy listings each have space to render offscreen product photos", () => {
   const jobs = [
     { provider: "blinkit", url: "https://blinkit.com/s/?q=milk" },
@@ -1479,7 +1535,7 @@ test("JioMart explains unconfirmed quick delivery, and says no matches only when
   const url = searchUrl("jiomart", "milk");
   for (const [cards, reason, expected] of [
     [14, "quickServiceUnknown", /quick delivery wasn’t confirmed/],
-    [0, "none", /No matches/],
+    [0, "none", /"JioMart: No matches"/],
   ] as const) {
     const result = settleSearch(
       { id: "jiomart", kind: "search", provider: "jiomart", url },
@@ -2224,6 +2280,47 @@ test("a JioMart location gate opens the same product visibly only on request", a
       uri: productUrl,
       mode: "fix",
     },
+  );
+  act(() => renderer.unmount());
+});
+
+test("a refusal during an Instamart add says to check the store cart, not to retry", async () => {
+  const productUrl = "https://www.swiggy.com/instamart/item/SAMPLE1234";
+  let current = cart.addToCart([], {
+    ...offer,
+    provider: "instamart",
+    productId: "SAMPLE1234",
+    productUrl,
+  });
+  const { renderer, find, press } = renderScreen("Cart", {
+    cart: current,
+    connected: ["instamart"],
+    offers: [],
+    open: () => assert.fail("A refusal must not open the store"),
+    update: async (change: (previous: typeof current) => typeof current) => {
+      current = change(current);
+      return true;
+    },
+  });
+  press("Checkout on Instamart");
+  await act(async () => find("approval").props.onConfirm());
+  const { jobs, report } = find("sheet").props.background.props;
+  await act(async () =>
+    report(jobs[0].id, {
+      type: "message",
+      url: productUrl,
+      data: JSON.stringify({
+        type: "thriftto-cart",
+        status: "attention",
+        page: "blocked",
+        added: 0,
+      }),
+    }),
+  );
+  assert.ok(
+    renderer.root.findByProps({
+      children: "Instamart is busy. Check your cart there before adding again.",
+    }),
   );
   act(() => renderer.unmount());
 });

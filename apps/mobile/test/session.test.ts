@@ -61,7 +61,7 @@ for (const provider of PROVIDERS) {
     assert.equal(detect("<div hidden>Log out</div>", true), undefined);
     assert.equal(
       detect("<div>Log out</div><button>Login</button>", true),
-      undefined,
+      "unclear",
     );
     if (provider === "flipkart-minutes") {
       assert.equal(
@@ -76,7 +76,7 @@ for (const provider of PROVIDERS) {
   test(`${provider}: login control indicates guest even with prices`, () =>
     assert.equal(detect(`${login}<div>₹42</div>`), "guest"));
   test(`${provider}: ambiguous, hidden and missing evidence is not a session`, () => {
-    assert.equal(detect(account + login), undefined);
+    assert.equal(detect(account + login), "unclear");
     assert.equal(
       detect(`<div hidden>${account}</div><div>₹42</div>`),
       undefined,
