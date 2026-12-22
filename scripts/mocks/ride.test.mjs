@@ -210,7 +210,8 @@ test("failure: error, silence, keep ride, fare change, login expiry, crash, mark
   assert.equal(text, "");
 
   await control(mock, { reset: true, flow: "assigned", keepRide: true });
-  await fetch(`${mock.url}/cancel`, { method: "POST" });
+  const cancel = await fetch(`${mock.url}/cancel`, { method: "POST" });
+  assert.match(await cancel.text(), /Driver found/);
   ({ text } = await page(mock));
   assert.match(text, /Driver found/);
   const counts = await control(mock);
@@ -337,6 +338,48 @@ test("request count stays exact across two posts", async (t) => {
   await fetch(`${mock.url}/request`, { method: "POST" });
   const counts = await control(mock);
   assert.equal(counts.requests, 2);
+});
+
+test("claimCancel says cancelled while the ride stays live", async (t) => {
+  const mock = await withMock(t);
+  for (const live of ["searching", "assigned"]) {
+    await control(mock, { reset: true, flow: live, claimCancel: true });
+    const cancel = await fetch(`${mock.url}/cancel`, { method: "POST" });
+    assert.match(await cancel.text(), /Ride cancelled/);
+    const { text } = await page(mock);
+    if (live === "searching") assert.match(text, /Looking for a driver/);
+    else assert.match(text, /Driver found/);
+    const counts = await control(mock);
+    assert.equal(counts.cancels, 1);
+    assert.equal(counts.ride, live);
+  }
+});
+
+test("unknown control switches and bad delayMs answer 400 and change nothing", async (t) => {
+  const mock = await withMock(t);
+  await control(mock, { delayMs: 40, error: true });
+  for (const patch of [
+    { delayMS: 50 },
+    { flow: "asigned" },
+    { fareKind: "rnge" },
+    { drivers: 1 },
+    { delayMs: -1 },
+    { delayMs: "50" },
+    { delayMs: 60001 },
+    { delayMs: 1e12 },
+    [1],
+  ]) {
+    const res = await fetch(`${mock.url}/control`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    assert.equal(res.status, 400, JSON.stringify(patch));
+  }
+  const counts = await control(mock);
+  assert.equal(counts.ride, "idle");
+  const pageRes = await fetch(`${mock.url}/`);
+  assert.equal(pageRes.status, 500);
 });
 
 test("flow fares after completed shows the fare page", async (t) => {
