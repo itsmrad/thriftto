@@ -75,7 +75,14 @@ const lines = cart.addToCart(cart.addToCart([], offer), {
 const stores = ["blinkit", "zepto"];
 
 function renderScreen(
-  name: "App" | "Cart" | "Stores" | "Shop" | "ProductImage" | "MapPicker",
+  name:
+    | "App"
+    | "Cart"
+    | "Stores"
+    | "Shop"
+    | "ProductImage"
+    | "MapPicker"
+    | "SwitchPin",
   props: Record<string, unknown>,
   overrides: Record<string, unknown> = {},
   component?: string,
@@ -207,6 +214,7 @@ function renderScreen(
     },
     "./SwitchPin": { PinConfirmation: "approval" },
     "./search": require("../search.ts"),
+    "./pin-state": require("../pin-state.ts"),
     "./grid": require("../grid.ts"),
     "./tokens": require("../tokens.ts"),
     "./ProductImage": { ProductImage: "image" },
@@ -3154,5 +3162,219 @@ test("prices read before a store's area was confirmed are dropped once it is che
     ["blinkit", false],
   );
   assert.equal(find("list").props.count, 0);
+  act(() => renderer.unmount());
+});
+
+/** App with a live cart, and the real switch dialog once another PIN is chosen. */
+function switchPin(start: typeof lines, before?: (app: Screen) => void) {
+  let current = start;
+  const writes: { cart?: typeof lines; area?: object }[] = [];
+  const { useState } = require("react") as typeof import("react");
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "./Cart.tsx": {
+        CartSheet: "Cart",
+        useCart: () => {
+          const [value, set] = useState(start);
+          const [savedArea, saveArea] = useState<object>({
+            pin: "110001",
+            locality: "Old Area",
+          });
+          return {
+            cart: value,
+            ready: true,
+            savedArea,
+            savePin: async (area: object) => {
+              writes.push({ area });
+              saveArea(area);
+              return true;
+            },
+            update: async (change: (items: typeof lines) => typeof lines) => {
+              current = change(current);
+              writes.push({ cart: current });
+              set(current);
+              return true;
+            },
+          };
+        },
+      },
+      "./SwitchPin": { SwitchPin: "switch-pin" },
+      "./Stores": {
+        useConnected: () => ({
+          connected: stores,
+          states: {},
+          record() {},
+          reset() {},
+          connect() {},
+        }),
+        HiddenPages: "jobs",
+        ConnectStores: "chooser",
+        Results: "results",
+        StorePage: "page",
+      },
+    },
+  );
+  before?.(app);
+  app.press("Delivery PIN 110001. Change PIN");
+  act(() =>
+    app
+      .find("map-picker")
+      .props.select({ pin: "400001", locality: "New Area" }),
+  );
+  const dialog = renderScreen(
+    "SwitchPin",
+    app.find("switch-pin").props,
+    {},
+    "SwitchPin",
+  );
+  return { app, dialog, writes, cart: () => current };
+}
+type Screen = ReturnType<typeof renderScreen>;
+
+/** What a store page still set to the old area answers. */
+const oldAnswer = JSON.stringify({
+  type: "thriftto-capture",
+  page: "ok",
+  candidates: lines.map((line) => ({
+    productUrl: line.productUrl,
+    productId: line.productId,
+    storeId: "branch-a",
+    label: line.label,
+    variant: line.variant,
+    pack: line.pack,
+    priceInr: "29",
+    available: true,
+  })),
+});
+
+test("a PIN switch keeps a full cart but no price from the old area, not even a late one", () => {
+  let late!: () => void;
+  const { app, dialog, cart } = switchPin(
+    [...lines].map((line, i) => ({ ...line, quantity: i + 2 })),
+    (app) => {
+      act(() => app.find("TextInput").props.onChangeText("milk"));
+      app.press("Compare prices");
+      const { jobs, report } = app.find("jobs").props;
+      late = () =>
+        report(jobs[0].id, {
+          type: "message",
+          url: jobs[0].url,
+          data: oldAnswer,
+        });
+    },
+  );
+  // Nothing may be asked before the stores are set to the new area.
+  assert.equal(dialog.find("sheet").props.background, undefined);
+  dialog.press("Switch to 400001");
+  act(late);
+  assert.equal(app.find("list").props.count, 0);
+  assert.deepEqual(
+    cart().map(({ pin, quantity, observedAt }) => [pin, quantity, observedAt]),
+    [
+      ["400001", 2, undefined],
+      ["400001", 3, undefined],
+    ],
+  );
+  const setup = app.renderer.root.findAll(
+    (node) => String(node.type) === "page",
+  );
+  assert.equal(setup[0]?.props.pin, "400001");
+  assert.equal(setup[0]?.props.locality, "New Area");
+  act(() => {
+    dialog.renderer.unmount();
+    app.renderer.unmount();
+  });
+});
+
+test("keeping the current PIN changes nothing", () => {
+  const { app, dialog, writes, cart } = switchPin(lines);
+  dialog.press("Keep 110001");
+  assert.equal(cart(), lines);
+  assert.deepEqual(writes, []);
+  app.renderer.root.findByProps({
+    accessibilityLabel: "Delivery PIN 110001. Change PIN",
+  });
+  act(() => {
+    dialog.renderer.unmount();
+    app.renderer.unmount();
+  });
+});
+
+test("closing the app during a PIN switch leaves the old cart or the new one, never a mix", () => {
+  const { app, dialog, writes } = switchPin(lines);
+  dialog.press("Switch to 400001");
+  assert.equal(writes.length, 2);
+  for (let done = 0; done <= writes.length; done++) {
+    const disk = Object.assign({ cart: lines }, ...writes.slice(0, done));
+    const restored = cart.parseCart(JSON.stringify(disk.cart));
+    assert.equal(restored.length, 2);
+    // The cart's PIN decides after a restart.
+    const pin = cart.restoredPin(restored, disk.area?.pin ?? "110001");
+    assert.equal(pin, done ? "400001" : "110001");
+    for (const line of restored)
+      assert.equal(shopping.currentPrice(line, pin, new Date()), !done);
+  }
+  act(() => {
+    dialog.renderer.unmount();
+    app.renderer.unmount();
+  });
+});
+
+test("the refresh after a PIN switch takes the new branch's price and names what it couldn't find", () => {
+  let current = cart.unconfirmPrices(lines, { pin: "400001" });
+  let refreshed!: (items: ReviewItem[]) => void;
+  const { renderer, find, press } = renderScreen(
+    "Cart",
+    {
+      cart: current,
+      offers: [],
+      connected: ["blinkit"],
+      update: (change: (items: typeof lines) => typeof lines) => {
+        current = change(current);
+      },
+      setOffers: () => {},
+    },
+    {
+      "./basket": {
+        startRecheck: ({ done }: { done: typeof refreshed }) => {
+          refreshed = done;
+          return { cancel() {} };
+        },
+      },
+    },
+  );
+  const checkout = () =>
+    renderer.root.findByProps({ accessibilityLabel: "Checkout on Blinkit" });
+  assert.equal(checkout().props.disabled, true);
+  assert.ok(
+    renderer.root.findByProps({ children: "Some prices need refreshing" }),
+  );
+  assert.ok(renderer.root.findByProps({ children: "Refresh stale prices" }));
+  press("Refresh cart prices");
+  act(() => find("approval").props.onConfirm());
+  const now = new Date().toISOString();
+  act(() =>
+    refreshed([
+      {
+        ...offer,
+        pin: "400001",
+        storeId: "branch-z",
+        priceInr: "33",
+        observedAt: now,
+      },
+    ]),
+  );
+  assert.deepEqual(
+    [current[0]?.priceInr, current[0]?.storeId, current[0]?.observedAt],
+    ["33", "branch-z", now],
+  );
+  assert.equal(current[1]?.observedAt, undefined);
+  assert.ok(
+    renderer.root.findByProps({
+      children: "Couldn’t confirm at 400001: Milk on Blinkit.",
+    }),
+  );
   act(() => renderer.unmount());
 });

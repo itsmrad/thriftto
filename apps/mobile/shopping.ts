@@ -168,58 +168,27 @@ export function addError(
     return "This item is unavailable or already at the cart limit.";
 }
 
-export function repriceAtPin(
-  cart: readonly CartItem[],
-  offers: readonly ReviewItem[],
-  pin: string,
-  now: Date,
-) {
-  const latest = [...latestQuotes(offers).values()];
-  const next: CartItem[] = [];
-  for (const item of cart) {
-    const offer = latest.find(
-      (offer) =>
-        offer.provider === item.provider &&
-        offer.productId === item.productId &&
-        offer.label === item.label &&
-        (item.variant === undefined || offer.variant === item.variant) &&
-        offer.pack === item.pack &&
-        offer.available &&
-        currentPrice(offer, pin, now),
-    );
-    if (
-      !offer ||
-      next.some(
-        (entry) =>
-          entry.provider === offer.provider && entry.storeId !== offer.storeId,
-      )
-    )
-      return;
-    next.push({
-      ...item,
-      storeId: offer.storeId,
-      variant: offer.variant,
-      pin,
-      observedAt: offer.observedAt,
-      priceInr: offer.priceInr,
-    });
-  }
-  return next;
-}
-
 export function refreshPrices(
   cart: readonly CartItem[],
   offers: readonly ReviewItem[],
   results: readonly ReviewItem[],
   now: Date,
 ) {
+  // After an area change a store's first confirmed line picks its new branch; the others must match it.
+  const branches = new Map(
+    cart.flatMap((item) =>
+      item.storeId ? [[item.provider, item.storeId] as const] : [],
+    ),
+  );
   const same = (offer: ReviewItem, item: CartItem) =>
     offer.pin === item.pin &&
     offer.label.toLowerCase() === item.label.toLowerCase() &&
     offer.pack.toLowerCase().replace(/\s/g, "") ===
       item.pack.toLowerCase().replace(/\s/g, "") &&
-    offer.variant === item.variant &&
-    (offer.provider !== item.provider || offer.storeId === item.storeId);
+    (item.variant === undefined || offer.variant === item.variant) &&
+    (offer.provider !== item.provider ||
+      offer.storeId ===
+        (item.storeId ?? branches.get(item.provider) ?? offer.storeId));
   const fresh = [...latestQuotes(results).values()].filter((offer) =>
     cart.some((item) => same(offer, item)),
   );
@@ -243,9 +212,15 @@ export function refreshPrices(
       const { observedAt: _, ...invalid } = item;
       return invalid;
     }
-    return currentPrice(quote, item.pin, now)
-      ? { ...item, priceInr: quote.priceInr, observedAt: quote.observedAt }
-      : item;
+    if (!currentPrice(quote, item.pin, now)) return item;
+    branches.set(quote.provider, quote.storeId);
+    return {
+      ...item,
+      storeId: quote.storeId,
+      variant: quote.variant,
+      priceInr: quote.priceInr,
+      observedAt: quote.observedAt,
+    };
   });
   return { next, offers: [...latest.values()], unavailable };
 }

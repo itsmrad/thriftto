@@ -246,6 +246,18 @@ export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
   return validItem(next) ? [...cart, cleanCartImage(next)] : [...cart];
 }
 
+/** Keeps the lines but not the standing of their prices: the store's area changed, so only a refresh confirms them again. */
+export function unconfirmPrices(
+  cart: readonly CartItem[],
+  change: { provider?: Provider; pin?: string },
+): CartItem[] {
+  return cart.map((entry) => {
+    if (change.provider && entry.provider !== change.provider) return entry;
+    const { observedAt: _, storeId: __, ...line } = entry;
+    return change.pin ? { ...line, pin: change.pin } : line;
+  });
+}
+
 export function setQuantity(
   cart: readonly CartItem[],
   key: string,

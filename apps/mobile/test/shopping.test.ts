@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { optimizeBasket } from "../basket/index.ts";
 import type { ReviewItem } from "../capture.ts";
-import { addToCart, MAX_QUANTITY, parseCart } from "../cart.ts";
+import {
+  addToCart,
+  MAX_QUANTITY,
+  parseCart,
+  unconfirmPrices,
+} from "../cart.ts";
 import { storeCoverage } from "../prices.ts";
 import {
   addError,
@@ -14,9 +19,11 @@ import {
   moveOffers,
   nextOrder,
   productsByName,
-  repriceAtPin,
+  refreshPrices,
+  totalNote,
 } from "../shopping.ts";
 
+const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 const milk: ReviewItem = {
   id: "milk",
   label: "Toned Milk",
@@ -181,36 +188,96 @@ test("saved carts keep one PIN and refuse cross-location and expired offers", ()
   );
 });
 
-test("a PIN switch requires fresh in-stock quotes for the full original cart", () => {
+test("after a PIN switch only prices read at the new PIN count, on one branch per store", () => {
   const now = new Date(milk.observedAt);
   const here = { ...milk, pin: "110001" };
-  const other = {
+  const whole = {
     ...here,
     productId: "102",
     label: "Whole Milk",
     productUrl: "https://blinkit.com/prn/milk/prid/102",
   };
-  const cart = addToCart(addSelection([], here, 2), other);
   const pin = "400001";
-  const fresh = { ...here, pin, priceInr: "32" };
-  const second = { ...other, pin };
-  for (const invalid of [
-    other,
-    { ...second, available: false },
-    { ...second, pack: "1 l" },
-    { ...second, observedAt: "invalid" },
-  ]) {
-    assert.equal(repriceAtPin(cart, [fresh, invalid], pin, now), undefined);
-  }
-  assert.equal(repriceAtPin(cart, [fresh], pin, now), undefined);
-  const switched = repriceAtPin(cart, [fresh, second], pin, now);
-  assert.deepEqual(
-    switched?.map((item) => item.pin),
-    [pin, pin],
+  const cart = unconfirmPrices(addToCart(addSelection([], here, 2), whole), {
+    pin,
+  });
+  const at = (item: ReviewItem, storeId: string, priceInr: string) => ({
+    ...item,
+    pin,
+    storeId,
+    priceInr,
+  });
+  // Late answers from the old area change nothing.
+  assert.deepEqual(refreshPrices(cart, [], [here, whole], now).next, cart);
+  const { next } = refreshPrices(
+    cart,
+    [],
+    [at(here, "new", "32"), at(whole, "elsewhere", "40")],
+    now,
   );
-  assert.equal(switched?.[0]?.quantity, 2);
-  assert.equal(switched?.[0]?.priceInr, "32");
-  assert.equal(cart[0]?.pin, here.pin);
+  assert.deepEqual(
+    next.map((line) => [line.priceInr, line.quantity, line.storeId]),
+    [
+      ["32", 2, "new"],
+      [whole.priceInr, 1, undefined],
+    ],
+  );
+  assert.equal(next[1] && currentPrice(next[1], pin, now), false);
+  const done = refreshPrices(next, [], [at(whole, "new", "40")], now).next;
+  assert.ok(done.every((line) => currentPrice(line, pin, now)));
+
+  // An item added at the new PIN joins the old lines, and one stale line keeps every total back.
+  const added = addToCart(cart, {
+    ...at(here, "new", "55"),
+    productId: "103",
+    productUrl: "https://blinkit.com/prn/milk/prid/103",
+  });
+  assert.equal(parseCart(JSON.stringify(added)).length, 3);
+  const advice = basketAdvice(added, [], ["blinkit"], [], now);
+  assert.equal(advice.stale.length, 2);
+  assert.equal(advice.plan, undefined);
+  // Going back does not revive the first price either.
+  const back = unconfirmPrices(added, { pin: here.pin });
+  assert.ok(back.every((line) => !currentPrice(line, here.pin, now)));
+});
+
+test("when only one of two stores confirms the new PIN, the other never wins", () => {
+  const now = new Date(milk.observedAt);
+  const pin = "400001";
+  const zepto = {
+    ...milk,
+    provider: "zepto" as const,
+    productId: pvid,
+    productUrl: `https://www.zepto.com/pn/milk/pvid/${pvid}`,
+  };
+  const other = { ...zepto, label: "Curd" };
+  const cart = unconfirmPrices(
+    addToCart(addToCart([], { ...milk, pin: "110001" }), {
+      ...other,
+      pin: "110001",
+    }),
+    { pin },
+  );
+  const { next, offers } = refreshPrices(
+    cart,
+    [],
+    [
+      { ...milk, pin },
+      { ...other, pin, priceInr: "10" },
+      { ...zepto, productId: "cheap", pin, priceInr: "1" },
+    ],
+    now,
+  );
+  assert.ok(next.every((line) => currentPrice(line, pin, now)));
+  assert.match(totalNote(next, ["zepto"]) ?? "", /not confirmed on Zepto/);
+  const advice = basketAdvice(
+    next,
+    offers,
+    ["blinkit", "zepto"],
+    ["zepto"],
+    now,
+  );
+  assert.equal(advice.suggestion, undefined);
 });
 
 test("a swap moves the entire quantity or leaves every line intact", () => {

@@ -290,7 +290,7 @@ export function CartSheet({
             ? `Out of stock: ${result.unavailable.join(", ")}.`
             : "",
           missed.length
-            ? `Couldn’t confirm ${missed.length} saved price(s).`
+            ? `Couldn’t confirm at ${pin}: ${missed.map((item) => `${item.label} on ${STORES[item.provider].name}`).join(", ")}.`
             : "",
         ]
           .filter(Boolean)

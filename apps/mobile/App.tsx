@@ -29,7 +29,13 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
-import { needsReview, reconcileStore, setPinned, setQuantity } from "./cart";
+import {
+  needsReview,
+  reconcileStore,
+  setPinned,
+  setQuantity,
+  unconfirmPrices,
+} from "./cart";
 import type { TestAdd } from "./dev-e2e";
 import { brands, byBrand, type Sort, sortProducts, suggest } from "./grid";
 import { Home } from "./Home";
@@ -734,8 +740,13 @@ function Compare() {
     });
   }
 
-  function resetArea() {
+  /** Cart lines stay, but no price read for the old area counts any more. */
+  function resetArea(pin?: string) {
     cancel();
+    if (cart.length)
+      void updateCart((current) =>
+        unconfirmPrices(current, pin ? { pin } : {}),
+      );
     reset();
     setSynced([]);
     setLastStore(undefined);
@@ -753,6 +764,8 @@ function Compare() {
       ...value,
       scope: same && area?.scope ? area.scope : randomUUID(),
     };
+    // The cart goes first: if the app closes in between, its PIN wins and no old price is current.
+    if (!same) resetArea(next.pin);
     savePin(next)?.then((saved) => {
       if (!saved)
         Alert.alert(
@@ -761,9 +774,8 @@ function Compare() {
         );
     });
     setArea(next);
-    if (same) return;
-    resetArea();
-    if (next.locality || area?.locality) setStoresOpen(true);
+    if (!same && (cart.length || next.locality || area?.locality))
+      setStoresOpen(true);
   }
   function markSynced(provider: Provider) {
     setSynced((previous) =>
@@ -1558,20 +1570,16 @@ function Compare() {
         <SwitchPin
           pin={switchTo.pin}
           cart={cart}
-          connected={connected}
           close={() => {
             setPendingStore(undefined);
             setSwitchTo(undefined);
           }}
           reduced={reduced}
-          complete={(updated, offers) => {
+          confirm={() => {
             changeArea(switchTo);
             if (switchTo.locality) syncStores(pendingStore);
             setPendingStore(undefined);
-            updateCart(() => updated);
-            setBasketOffers(offers);
             setSwitchTo(undefined);
-            setCartOpen(!switchTo.locality);
           }}
         />
       )}
