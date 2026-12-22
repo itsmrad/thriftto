@@ -12,10 +12,14 @@ import {
   AppState,
   BackHandler,
   StyleSheet,
+  Text,
   useWindowDimensions,
   View,
 } from "react-native";
 import { WebView } from "react-native-webview";
+import type { SourceId } from "../../../packages/core/src/source.ts";
+import { space, type } from "../tokens";
+import { Button, palette } from "../ui";
 import type { Engine, HostPage } from "./runner";
 
 type NativeEvent<T> = { nativeEvent: T };
@@ -34,7 +38,7 @@ const Web = WebView as unknown as ComponentType<{
     url: string;
     isTopFrame?: boolean;
   }) => boolean;
-  onLoadStart: () => void;
+  onLoadStart: (event: NativeEvent<{ url: string }>) => void;
   onNavigationStateChange: (nav: { canGoBack: boolean }) => void;
   onMessage: (event: NativeEvent<{ data: string; url: string }>) => void;
   onHttpError: (
@@ -77,7 +81,7 @@ export function SourcePage({
       onShouldStartLoadWithRequest={({ url, isTopFrame }) =>
         engine.allow(key, url, isTopFrame)
       }
-      onLoadStart={() => engine.started(key)}
+      onLoadStart={({ nativeEvent }) => engine.started(key, nativeEvent.url)}
       onNavigationStateChange={(nav) => canGoBack(nav.canGoBack)}
       onMessage={({ nativeEvent }) =>
         engine.message(key, nativeEvent.url, nativeEvent.data)
@@ -101,6 +105,7 @@ function Slot({
   visible,
   bar,
   back,
+  name,
 }: {
   engine: Engine;
   page: HostPage;
@@ -108,12 +113,14 @@ function Slot({
   visible: boolean;
   bar: Props["bar"];
   back: Props["back"];
+  name: Props["name"];
 }) {
   const web = useRef<WebView>(null);
   const [canGoBack, setCanGoBack] = useState(false);
   const { width, height } = useWindowDimensions();
   const goBack = canGoBack ? () => web.current?.goBack() : undefined;
-  const onBack = useEffectEvent(() => (goBack ? goBack() : back(page)));
+  const leave = () => (goBack ? goBack() : back(page));
+  const onBack = useEffectEvent(leave);
   useEffect(() => {
     if (!visible) return;
     const listener = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -122,23 +129,20 @@ function Slot({
     });
     return () => listener.remove();
   }, [visible]);
+  // Another site must not look like the store, or take a login meant for it.
+  const open = visible && !page.left;
+  const box = {
+    top: inset.top,
+    width,
+    height: height - inset.top - inset.bottom,
+  };
   return (
     <>
       <View
-        pointerEvents={visible ? "auto" : "none"}
-        accessibilityViewIsModal={visible}
-        accessibilityElementsHidden={!visible}
-        importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
-        style={[
-          s.page,
-          {
-            top: inset.top,
-            width,
-            height: height - inset.top - inset.bottom,
-            opacity: visible ? 1 : 0,
-            zIndex: visible ? 1 : 0,
-          },
-        ]}
+        pointerEvents={open ? "auto" : "none"}
+        accessibilityElementsHidden={!open}
+        importantForAccessibility={open ? "auto" : "no-hide-descendants"}
+        style={[s.page, box, { opacity: open ? 1 : 0, zIndex: open ? 1 : 0 }]}
       >
         <SourcePage
           engine={engine}
@@ -147,6 +151,16 @@ function Slot({
           canGoBack={setCanGoBack}
         />
       </View>
+      {visible && page.left && (
+        <View style={[s.page, s.left, box]}>
+          <Text accessibilityRole="header" style={s.title}>
+            This page left {name(page.source)}
+          </Text>
+          <Button accessibilityLabel="Go back" style={s.back} onPress={leave}>
+            <Text style={s.label}>Go back</Text>
+          </Button>
+        </View>
+      )}
       {visible && <View style={s.bar}>{bar(page, goBack)}</View>}
     </>
   );
@@ -156,10 +170,15 @@ type Props = {
   engine: Engine;
   /** Room for the bar and the safe areas. Every page has this size from the start. */
   inset: { top: number; bottom: number };
-  /** Drawn above the shown page. `goBack` is there when the page has history of its own. */
+  /**
+   * Drawn above the shown page, with a way to close it. It must show `page.host`, where the page really is.
+   * `goBack` is there when the page has history of its own.
+   */
   bar: (page: HostPage, goBack: (() => void) | undefined) => ReactNode;
   /** Android's back button, once the page has no history left. */
   back: (page: HostPage) => void;
+  /** What the user calls this source. */
+  name: (source: SourceId) => string;
 };
 
 /**
@@ -167,19 +186,22 @@ type Props = {
  * It must stay in the app's window. Behind a `fullScreen` or default modal, iOS starts no page and slows
  * down the ones that run, so our own covering screens use `overFullScreen`.
  */
-export function PageHost({ engine, inset, bar, back }: Props) {
+export function PageHost({ engine, inset, bar, back, name }: Props) {
   const pages = useSyncExternalStore(engine.subscribe, engine.pages);
-  const shown = pages.findLast((page) => page.shown);
+  const shown = pages.find((page) => page.shown);
   useEffect(() => {
-    const listener = AppState.addEventListener("change", (state) =>
-      engine.setActive(state !== "background"),
-    );
+    // "inactive" is the app switcher or a system sheet: the user doesn't see the page either.
+    const update = (state?: string | null) =>
+      engine.setActive(state === "active");
+    update(AppState.currentState);
+    const listener = AppState.addEventListener("change", update);
     return () => listener.remove();
   }, [engine]);
   return (
-    // While a page is shown, no touch may reach the screens below.
+    // While a page is shown, no touch and no VoiceOver may reach the screens below. The bar is inside.
     <View
       pointerEvents={shown ? "auto" : "box-none"}
+      accessibilityViewIsModal={!!shown}
       style={StyleSheet.absoluteFill}
     >
       {pages.map((page) => (
@@ -191,6 +213,7 @@ export function PageHost({ engine, inset, bar, back }: Props) {
           visible={page === shown}
           bar={bar}
           back={back}
+          name={name}
         />
       ))}
     </View>
@@ -199,5 +222,16 @@ export function PageHost({ engine, inset, bar, back }: Props) {
 
 const s = StyleSheet.create({
   page: { position: "absolute", left: 0 },
+  left: {
+    zIndex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: space.l,
+    padding: space.xl,
+    backgroundColor: palette.ink,
+  },
+  title: { ...type.heading, color: palette.ivory, textAlign: "center" },
+  back: { paddingHorizontal: space.xl, backgroundColor: palette.mint },
+  label: { ...type.bodyStrong, color: palette.onGreen },
   bar: { position: "absolute", left: 0, right: 0, top: 0, zIndex: 2 },
 });
