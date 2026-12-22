@@ -409,9 +409,25 @@ export function StorePage({
   const channel = useRef("");
   const activeUrl = useRef(page.uri);
   const ownAddress = useRef(page.uri);
+  // The sign-in check has two answers. Without one in time, the page says it couldn't tell.
+  const answered = notice === "Guest" || notice === "Signed in";
+  const [untold, setUntold] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const waiting = accountOnly && !answered && !untold;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(
+      () => setUntold(true),
+      storeTimeout(page.provider),
+    );
+    return () => clearTimeout(timer);
+  }, [waiting, page.provider]);
+  const unsure = untold && !answered;
   // The user can sign out on the store's own page, so an answer read before it changed no longer counts.
   function dropSignIn() {
     if (page.mode !== "session") return;
+    // A dropped answer means waiting for one again.
+    if (answered) setUntold(false);
     setNotice("");
     observe?.(page.provider, "recheck");
   }
@@ -612,6 +628,7 @@ export function StorePage({
       <View style={s.grow}>
         {createElement(Web, {
           ...shared,
+          key: attempt,
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
@@ -924,10 +941,10 @@ export function StorePage({
           )}
         </Bar>
         <View style={s.instructions}>
-          {page.mode !== "buy" && (
+          {page.mode !== "buy" && !unsure && (
             <Text style={s.note}>
               {page.mode === "session"
-                ? `${accountOnly ? `Checking sign-in on ${name}` : `${name}’s own page`}. Close to return to stores.`
+                ? `${accountOnly && !answered ? `Checking sign-in on ${name}` : `${name}’s own page`}. Close to return to stores.`
                 : page.mode === "checkout"
                   ? checkoutLogin
                     ? page.provider === "bigbasket"
@@ -938,6 +955,28 @@ export function StorePage({
                     ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
                     : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
             </Text>
+          )}
+          {unsure && (
+            <>
+              <Text accessibilityLiveRegion="polite" style={s.note}>
+                Couldn’t tell if you’re signed in to {name}.
+              </Text>
+              <Button
+                accessibilityLabel="Try again"
+                onPress={() => {
+                  ownAddress.current = page.uri;
+                  setUri(page.uri);
+                  setNotice("");
+                  setUntold(false);
+                  setAttempt(attempt + 1);
+                }}
+              >
+                <Text style={s.action}>Try again</Text>
+              </Button>
+              <Button accessibilityLabel="Close" onPress={close}>
+                <Text style={s.action}>Close</Text>
+              </Button>
+            </>
           )}
           {guest && (
             <Button

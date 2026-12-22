@@ -809,3 +809,40 @@ test("a connected store that answered with an error says why, never Connected", 
   await ui.press(/^Connect your stores\./);
   ui.label(/^Blinkit, The store page didn’t load/);
 });
+
+test("a sign-in check with no clear answer says it couldn't tell, and a later answer replaces that", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  await openStores(ui);
+  await ui.press("Check sign-in on Blinkit");
+  const web = () => ui.webs()[0];
+  const answer = async () => {
+    const script = await ui.load(web());
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    return (state) =>
+      ui.send(web(), `thriftto-location:${token}:session:${state}`);
+  };
+  await (await answer())("unclear");
+  await ui.tick(14_999);
+  assert.match(ui.text(), /Checking sign-in on Blinkit/);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  await ui.tick(1);
+  assert.match(ui.text(), /Couldn’t tell if you’re signed in to Blinkit\./);
+  assert.doesNotMatch(ui.text(), /Checking sign-in|Signed in|Guest/);
+  await ui.press("Try again");
+  assert.match(ui.text(), /Checking sign-in on Blinkit/);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  const late = await answer();
+  await ui.tick(15_000);
+  assert.match(ui.text(), /Couldn’t tell/);
+  await late("signed-in");
+  assert.match(ui.text(), /Signed in/);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell|Checking sign-in/);
+  await ui.tick(60_000);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  // The store's page moves on: the answer is dropped and the wait starts again.
+  await ui.load(web());
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  await ui.tick(15_000);
+  await ui.press("Close");
+  assert.deepEqual(uris(ui), []);
+});
