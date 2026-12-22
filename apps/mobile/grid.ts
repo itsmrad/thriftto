@@ -52,18 +52,25 @@ export function lowest(
 }
 
 /**
- * The one rule for calling a pack's lowest price "Lowest": plainly if every store in play has answered for a confirmed
- * area, with the number of stores compared if some are left out, and not at all if fewer than two could be compared.
+ * The one rule for calling a pack's lowest price "Lowest": plainly if two or more stores are in play and all have
+ * answered for a confirmed area, with the number of stores compared if some are left out or a price has gone out of
+ * date, and not at all if fewer than two could be compared.
  */
 export function lowestClaim(
   pack: PackGroup,
   now: Date,
+  connected: readonly Provider[],
   missing: readonly Provider[],
   unconfirmed: readonly Provider[],
 ) {
   const low = lowest(pack, now, unconfirmed);
   if (!low) return undefined;
-  if (!missing.length && !unconfirmed.length)
+  if (
+    connected.length > 1 &&
+    !missing.length &&
+    !unconfirmed.length &&
+    !pack.items.some((item) => item.available && !current(item, now))
+  )
     return { all: true, label: "Lowest", short: "Lowest" };
   const count = low.others + 1;
   return count < 2

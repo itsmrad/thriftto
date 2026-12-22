@@ -3655,6 +3655,10 @@ test("every store without an answer is missing from a comparison, except one swi
   for (const state of ["address", "login", "retry"] as const)
     assert.deepEqual(missing({}, ["zepto"], { blinkit: state }), ["blinkit"]);
   assert.deepEqual(missing({}, ["zepto"], {}), []);
+  // A failed check can leave "no products" behind; a store switched off since isn't missing.
+  const none = { blinkit: { status: "no_results" } } as const;
+  assert.deepEqual(missing(none, ["zepto"], { blinkit: "retry" }), ["blinkit"]);
+  assert.deepEqual(missing(none, ["zepto"], {}), []);
 });
 
 test("a store that stays unconfirmed keeps its place in the list", async () => {

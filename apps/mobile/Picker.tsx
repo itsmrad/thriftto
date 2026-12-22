@@ -21,6 +21,7 @@ type Props = {
   refresh: () => void;
   product: ProductPacks;
   cart: readonly CartItem[];
+  connected: readonly Provider[];
   unconfirmed: readonly Provider[];
   missing: readonly Provider[];
   reduced: boolean;
@@ -34,6 +35,7 @@ export function ProductSheet({
   refresh,
   product,
   cart,
+  connected,
   unconfirmed,
   missing,
   reduced,
@@ -69,7 +71,7 @@ export function ProductSheet({
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
   const allUnsure = product.packs.every((pack) => pack.items.every(unsure));
   const best = lowest(group, now, unconfirmed)?.pricePaise;
-  const claim = lowestClaim(group, now, missing, unconfirmed);
+  const claim = lowestClaim(group, now, connected, missing, unconfirmed);
   const savings =
     Math.max(
       0,
