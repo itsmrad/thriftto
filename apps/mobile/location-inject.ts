@@ -150,7 +150,8 @@ function instamartAddress(icon: Element | null | undefined) {
       // A cart, sign-in or app button there is not an address, and must not be pressed.
       const address = beside.filter(
         (el) =>
-          !el.matches("button,a,input") && !el.querySelector("button,a,input"),
+          !el.matches("button,a,input,[role=button]") &&
+          !el.querySelector("button,a,input,[role=button]"),
       );
       return address.length === 1 &&
         label(address[0] as HTMLElement).length < 200
@@ -161,11 +162,35 @@ function instamartAddress(icon: Element | null | undefined) {
   }
 }
 /** Read from the page itself, because the sheet covers the header. */
-function instamartHeader() {
+function headerLines() {
+  const lines = (node: Node): string[] =>
+    node.nodeType === 3
+      ? (node.textContent ?? "").split("\n")
+      : Array.from(node.childNodes).flatMap(lines);
   const address = instamartAddress(
     document.querySelector('[data-testid="user-account-icon"]'),
   );
-  return address ? label(address) : "";
+  return address ? lines(address) : [];
+}
+// shortcut: loading and error headers are known only by their words, as no markup for
+// them has been seen; add to the list what the live page turns out to say.
+const unsettled =
+  /\b(?:loading|fetching|detecting|locating|please wait|something went wrong|try again|retry|unserviceable|not serviceable|not here yet|coming soon)\b/i;
+/** One fingerprint per address line, so the text never leaves the page; none until the header settles. */
+function headerParts() {
+  const lines = headerLines();
+  if (unsettled.test(lines.join(" "))) return [];
+  return lines
+    .map((line) =>
+      // A delivery time changes without the address changing.
+      line
+        .toLowerCase()
+        .replace(/\d+/g, " ")
+        .replace(/\bmin(?:s|utes?)?\b|\s+/g, ""),
+    )
+    .filter((line) => /\p{L}/u.test(line))
+    .slice(0, 12)
+    .map(fingerprint);
 }
 function shareButtons() {
   const share = visible(
@@ -179,33 +204,27 @@ function shareButtons() {
     (el) => !share.some((child) => child !== el && el.contains(child)),
   );
 }
-/** A fingerprint, so the address itself never leaves the page. */
 function fingerprint(text: string) {
-  // A delivery time changes without the address changing.
-  const address = text
-    .replace(/\d+/g, " ")
-    .replace(/\bmin(?:s|utes?)?\b|\s+/gi, "");
   let hash = 0;
-  for (const char of address)
-    hash = (hash * 31 + (char.codePointAt(0) ?? 0)) | 0;
+  for (const char of text) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) | 0;
   return `${hash}`;
 }
-/** The header's fingerprint when "Share location" was first pressed; the app hands it back after a reload. */
+/** The header's fingerprints when "Share location" was first pressed; the app hands it back after a reload. */
 const page = window as Window & { __thrifttoShared?: string };
 function sharedHeader() {
   return page.__thrifttoShared ?? target.shared;
 }
 /** The store took the shared point but calls the place something else: usable, not confirmed. */
-// With no address read at the press there is nothing to compare, so only a name match finishes.
+// "0" means no settled address at the press: nothing to compare, so only a name match finishes.
 function movedAfterShare() {
   const from = sharedHeader();
-  const now = instamartHeader();
+  const now = headerParts();
   return (
     from !== undefined &&
-    from !== fingerprint("") &&
-    !!now &&
-    fingerprint(now) !== from &&
-    !/\badd your location\b|\bunserviceable\b|\bnot serviceable\b/i.test(now)
+    from !== "0" &&
+    now.length > 0 &&
+    !from.split(".").some((part) => now.includes(part)) &&
+    !/\badd your location\b/i.test(headerLines().join(" "))
   );
 }
 
@@ -394,7 +413,7 @@ function sync() {
   }
   function noteShare() {
     if (sharedHeader() !== undefined) return;
-    page.__thrifttoShared = fingerprint(instamartHeader());
+    page.__thrifttoShared = headerParts().join(".") || "0";
     post(`shared:${page.__thrifttoShared}`);
   }
   if (target.provider === "instamart" && target.hasPoint)
@@ -536,7 +555,7 @@ function sync() {
       const leaf = shareButtons();
       if (leaf.length === 1 && leaf[0]) {
         // The header can render after the sheet: wait about 2 s to know the old address.
-        if (!instamartHeader() && headerWaits++ < 6)
+        if (!headerParts().length && headerWaits++ < 6)
           return setTimeout(step, 300);
         noteShare();
         detected = true;

@@ -135,10 +135,10 @@ async function inject(page, script) {
   await page.evaluate(script);
   // A "shared:" note goes ahead of the result and is not one.
   await page.waitForFunction(() =>
-    window.messages.some((m) => !/:shared:-?\d+$/.test(m)),
+    window.messages.some((m) => !/:shared:[-.\d]+$/.test(m)),
   );
   const messages = await page.evaluate(() => window.messages);
-  const results = messages.filter((m) => !/:shared:-?\d+$/.test(m));
+  const results = messages.filter((m) => !/:shared:[-.\d]+$/.test(m));
   assert.equal(results.length, 1);
   return results[0];
 }
@@ -506,7 +506,7 @@ for (const engine of [chromium, webkit]) {
       // 0 is the fingerprint of no text: the address beside the icon was not read.
       assert.match(
         await page.evaluate(() => window.messages[0]),
-        /:shared:(?!0$)-?\d+$/,
+        /:shared:(?!0$)[-.\d]+$/,
       );
       assert.deepEqual(await page.evaluate(() => window.shared), [20, 80]);
     });

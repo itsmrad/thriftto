@@ -656,7 +656,7 @@ export function StorePage({
                 return;
               }
               if (accountOnly || !sync) return;
-              if (/^shared:-?\d{1,10}$/.test(state)) {
+              if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
                 pressed.current = state.slice(7);
                 return;
               }

@@ -693,10 +693,12 @@ function instamart(options: {
   /** The person taps the store's own button after the script gave up. */
   tap?: string;
   extra?: string;
-  /** The header's text sits in a child element. */
-  nested?: boolean;
+  /** The address is not on the account icon's line. */
+  stacked?: boolean;
   /** The header is empty until this many timer steps have run. */
   late?: number;
+  /** Done is pressed on the same page afterwards. */
+  done?: boolean;
 }) {
   const {
     hasPoint = true,
@@ -708,8 +710,9 @@ function instamart(options: {
     reloaded,
     tap,
     extra = "",
-    nested = false,
+    stacked = false,
     late,
+    done = false,
   } = options;
   const { document, window: dom } = parseHTML(
     readFileSync(
@@ -730,9 +733,7 @@ function instamart(options: {
   const address = find("address");
   let steps = 0;
   if (late) address.textContent = "";
-  else if (before !== undefined)
-    if (nested) address.innerHTML = `<div>${before}</div>`;
-    else address.textContent = before;
+  else if (before !== undefined) address.innerHTML = before;
   if (!sheet) dialog.remove();
   address.addEventListener("click", () => {
     actions.push("open");
@@ -745,16 +746,18 @@ function instamart(options: {
   dialog.querySelector("#share")?.addEventListener("click", () => {
     actions.push("share");
     dialog.remove();
-    if (next !== undefined) address.textContent = next;
+    if (next !== undefined) address.innerHTML = next;
   });
   let front: Element;
   Object.assign(dom.HTMLElement.prototype, {
     getBoundingClientRect(this: Element) {
       front = this;
       // The search bar and the promotion are on other lines than the address.
-      const top = /^(?:Search for|Best offers)/.test(this.textContent ?? "")
-        ? 60
-        : 0;
+      const top =
+        /^(?:Search for|Best offers)/.test(this.textContent ?? "") ||
+        (stacked && this.closest("#address"))
+          ? 60
+          : 0;
       return { width: 30, height: 30, left: 0, top };
     },
   });
@@ -793,11 +796,12 @@ function instamart(options: {
       Event: dom.Event,
       HTMLInputElement: dom.HTMLInputElement,
       setTimeout: (fn: () => void) => {
-        if (++steps === late) address.textContent = before ?? "";
+        if (++steps === late) address.innerHTML = before ?? "";
         fn();
       },
     });
   inject(check);
+  if (done) inject(true);
   if (tap !== undefined) {
     next = tap;
     document.body.append(dialog);
@@ -808,7 +812,7 @@ function instamart(options: {
   }
   return actions
     .map((text) => text.replace("thriftto-location:t:", ""))
-    .filter((text) => !/^shared:-?\d+$/.test(text));
+    .filter((text) => !/^shared:[-.\d]+$/.test(text));
 }
 
 test("Instamart's Share location sheet is answered with the chosen delivery point", () => {
@@ -907,8 +911,7 @@ test("a nested header that shows only the chosen area matches", () => {
       instamart({
         check,
         sheet: false,
-        nested: true,
-        before: "Sample Area",
+        before: "<div>Sample Area</div>",
         locality: "Sample Area, Sample City",
       }),
       ["point off", "synced"],
@@ -948,7 +951,50 @@ test("a header that renders late is never taken for a new area", () => {
   ]);
 });
 
+test("an unrecognised header never ends confirmed with a wrong area", () => {
+  const old = "<div>Other Area</div><div>Sample City</div>";
+  const errors = [
+    "<div>Loading...</div>",
+    "<div>Fetching your location...</div>",
+    "<div>Something went wrong</div><div>Retry</div>",
+    "<div>Location Unserviceable</div>",
+    "<div>We are not here yet</div><div>Coming soon</div>",
+  ];
+  // Unread or unsettled at the press: the old area that renders later is not a new one.
+  for (const before of ["", ...errors])
+    assert.deepEqual(
+      instamart({ before, after: old }),
+      ["share", "manual"],
+      before,
+    );
+  // Settled at the press: errors, and the old area with anything added, have not moved.
+  for (const after of [
+    ...errors,
+    `<div>8 MINS</div>${old}`,
+    `<div>Free delivery</div>${old}`,
+  ]) {
+    assert.deepEqual(
+      instamart({ before: old, after, done: true }),
+      ["share", "manual", "manual"],
+      after,
+    );
+  }
+  // Stacked under the icon, nothing is read at all.
+  assert.deepEqual(instamart({ stacked: true, before: old, after: old }), [
+    "share",
+    "manual",
+  ]);
+  assert.deepEqual(
+    instamart({ stacked: true, check: true, sheet: false, before: old }),
+    ["manual"],
+  );
+});
+
 test("a button beside Instamart's account icon is never taken for the address", () => {
+  const role = '<div role="button" id="extra">Cart Sample City</div>';
+  assert.deepEqual(instamart({ sheet: false, before: "", extra: role }), [
+    "manual",
+  ]);
   const cart = '<button type="button" id="extra">Cart Sample City</button>';
   assert.deepEqual(instamart({ sheet: false, before: "", extra: cart }), [
     "manual",

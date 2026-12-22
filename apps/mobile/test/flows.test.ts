@@ -1153,11 +1153,11 @@ test("a reload remembers that Share location was pressed, and the tap message ne
     const target = () => injectJavaScript.mock.calls.at(-1)?.arguments[0] ?? "";
     act(() => find("web").props.onLoad(event));
     assert.doesNotMatch(target(), /"shared":/);
-    send("shared:-123");
+    send("shared:-123.45");
     act(() => find("web").props.onLoadStart(event));
     act(() => find("web").props.onLoad(event));
     assert.equal(injectJavaScript.mock.callCount(), 2);
-    assert.match(target(), /"shared":"-123"/);
+    assert.match(target(), /"shared":"-123\.45"/);
     send(state);
     assert.match(JSON.stringify(renderer.toJSON()), message);
     act(() => renderer.unmount());
