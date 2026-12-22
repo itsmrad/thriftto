@@ -12,7 +12,9 @@ import {
 } from "react";
 import { changeList, type Entry, type Item } from "../list";
 import type { Provider } from "../stores";
+import { priceAge } from "../units";
 import { Icon, Store } from "./icons";
+import { useAging } from "./snapshot";
 
 const List = createContext<{
   items: Entry[];
@@ -226,13 +228,14 @@ export function Header() {
   const active = list?.items[0]?.pin;
   const count =
     list?.items.reduce((total, item) => total + item.quantity, 0) ?? 0;
+  const now = useAging(list?.items.map((item) => item.observedAt) ?? []);
   const pin = params.get("pin") ?? active ?? "";
   const query = params.get("q") ?? "";
   function keepPin() {
     confirm.current?.close();
     if (pinInput.current && active) {
       pinInput.current.value = active;
-      if (pin !== active) pinInput.current.form?.requestSubmit();
+      pinInput.current.form?.requestSubmit();
     }
   }
   return (
@@ -356,6 +359,7 @@ export function Header() {
               <div className="grow">
                 <strong>{item.name}</strong>
                 <p>{item.offer}</p>
+                <p>{priceAge(item.observedAt, now)}</p>
               </div>
               <Add item={item} />
             </div>

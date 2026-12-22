@@ -136,8 +136,9 @@ export default function Privacy() {
           Deleting the app removes what it saved, including store sign-ins. On
           an iPhone the saved delivery location can stay in the keychain, so
           remove it first: tap “Deliver to”, then “Enter address manually”, then
-          “Forget saved location”. That doesn’t sign you out of the stores, and
-          items already in your cart keep their PIN code.
+          “Forget saved location”. If you install thriftto again, it deletes
+          that location when it first starts. Forgetting it doesn’t sign you out
+          of the stores, and items already in your cart keep their PIN code.
         </p>
       </section>
 

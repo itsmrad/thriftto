@@ -462,6 +462,10 @@ function Compare() {
   const syncRun = useRef(0);
   const [retried, setRetried] = useState<Provider[]>([]);
   const activeSync = activeSyncStores(queue);
+  /** Location steps a sync has passed, so that its retry only checks prices. */
+  const located = useRef(new Map<string, boolean>());
+  /** A refusal ends the carrying over of an unconfirmed Instamart, until it connects again. */
+  const turnedAway = useRef(false);
   const [synced, setSynced] = useState<Provider[]>([]);
   const [debug, setDebug] = useState(false);
   const [sku, setSku] = useState<string>();
@@ -608,6 +612,9 @@ function Compare() {
   const loading = Object.values(storeResults).includes("loading");
   const refused =
     !!refusal || instamartRefused("instamart", storeResults.instamart);
+  useEffect(() => {
+    if (refused) turnedAway.current = true;
+  }, [refused]);
   function cancel() {
     syncRun.current++;
     setQueue([]);
@@ -1423,10 +1430,20 @@ function Compare() {
               close={() => complete()}
               done={(missing) => {
                 if (syncRun.current !== runId) return;
+                answered(provider);
+                if (provider === "instamart") turnedAway.current = false;
                 connectStore(provider, missing);
                 complete();
               }}
-              unverified={(state, outcome) => {
+              accepted={(missing) =>
+                located.current.set(`${runId}:${provider}`, missing)
+              }
+              located={
+                retry && provider === "instamart"
+                  ? located.current.get(`${runId}:${provider}`)
+                  : undefined
+              }
+              unverified={(state, outcome, answer) => {
                 if (syncRun.current !== runId) return;
                 if (
                   !retry &&
@@ -1436,8 +1453,17 @@ function Compare() {
                       outcome.reason === "error"))
                 )
                   return complete(true);
-                if (instamartRefused(provider, outcome)) setRefusal(outcome);
-                else record(provider, state);
+                // A renamed area cannot prove itself twice: its header no longer changes.
+                const keep =
+                  answer &&
+                  state === "address" &&
+                  provider === "instamart" &&
+                  states.instamart === "connected" &&
+                  unshown.includes(provider) &&
+                  !turnedAway.current;
+                answered(provider, keep ? undefined : outcome);
+                if (!keep && !instamartRefused(provider, outcome))
+                  record(provider, state);
                 complete();
               }}
             />
@@ -1460,7 +1486,8 @@ function Compare() {
           }
           open={(next) => {
             cancel();
-            if (!area?.locality && !cartPin) {
+            // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
+            if (next.mode !== "session" && !area?.locality && !cartPin) {
               setPendingStore(next);
               setPicker(true);
               return;
@@ -1635,29 +1662,35 @@ function Compare() {
         <Locations
           area={area}
           forget={() => {
+            const forgetSaved = (showStores: boolean) =>
+              void savePin(undefined).then((removed) => {
+                if (!removed)
+                  return Alert.alert(
+                    "Couldn’t delete saved location",
+                    "Try again after unlocking your device.",
+                  );
+                resetArea();
+                setPendingQuery(undefined);
+                setPendingStore(undefined);
+                setManual(false);
+                setPicker(false);
+                setArea(cartPin ? { pin: cartPin } : undefined);
+                if (showStores) setStoresOpen(true);
+              });
             Alert.alert(
               "Forget saved location?",
-              "This removes your delivery details and disconnects stores in thriftto. Store accounts and the PIN on existing cart items are unchanged.",
+              "This removes your delivery details from thriftto and disconnects your stores. You may still be signed in to them on this phone, and they may remember your address. The PIN on items in your cart stays.",
               [
                 { text: "Cancel", style: "cancel" },
                 {
                   text: "Forget",
                   style: "destructive",
-                  onPress: () => {
-                    void savePin(undefined).then((removed) => {
-                      if (!removed)
-                        return Alert.alert(
-                          "Couldn’t delete saved location",
-                          "Try again after unlocking your device.",
-                        );
-                      resetArea();
-                      setPendingQuery(undefined);
-                      setPendingStore(undefined);
-                      setManual(false);
-                      setPicker(false);
-                      setArea(cartPin ? { pin: cartPin } : undefined);
-                    });
-                  },
+                  onPress: () => forgetSaved(false),
+                },
+                {
+                  text: "Forget and show stores",
+                  style: "destructive",
+                  onPress: () => forgetSaved(true),
                 },
               ],
             );
