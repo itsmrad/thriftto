@@ -462,6 +462,10 @@ function Compare() {
   const syncRun = useRef(0);
   const [retried, setRetried] = useState<Provider[]>([]);
   const activeSync = activeSyncStores(queue);
+  /** Location steps a sync has passed, so that its retry only checks prices. */
+  const located = useRef(new Map<string, boolean>());
+  /** A refusal ends the carrying over of an unconfirmed Instamart, until it connects again. */
+  const turnedAway = useRef(false);
   const [synced, setSynced] = useState<Provider[]>([]);
   const [debug, setDebug] = useState(false);
   const [sku, setSku] = useState<string>();
@@ -608,6 +612,9 @@ function Compare() {
   const loading = Object.values(storeResults).includes("loading");
   const refused =
     !!refusal || instamartRefused("instamart", storeResults.instamart);
+  useEffect(() => {
+    if (refused) turnedAway.current = true;
+  }, [refused]);
   function cancel() {
     syncRun.current++;
     setQueue([]);
@@ -1422,10 +1429,20 @@ function Compare() {
               close={() => complete()}
               done={(missing) => {
                 if (syncRun.current !== runId) return;
+                answered(provider);
+                if (provider === "instamart") turnedAway.current = false;
                 connectStore(provider, missing);
                 complete();
               }}
-              unverified={(state, outcome) => {
+              accepted={(missing) =>
+                located.current.set(`${runId}:${provider}`, missing)
+              }
+              located={
+                retry && provider === "instamart"
+                  ? located.current.get(`${runId}:${provider}`)
+                  : undefined
+              }
+              unverified={(state, outcome, answer) => {
                 if (syncRun.current !== runId) return;
                 if (
                   !retry &&
@@ -1435,8 +1452,17 @@ function Compare() {
                       outcome.reason === "error"))
                 )
                   return complete(true);
-                if (instamartRefused(provider, outcome)) setRefusal(outcome);
-                else record(provider, state);
+                // A renamed area cannot prove itself twice: its header no longer changes.
+                const keep =
+                  answer &&
+                  state === "address" &&
+                  provider === "instamart" &&
+                  states.instamart === "connected" &&
+                  unshown.includes(provider) &&
+                  !turnedAway.current;
+                answered(provider, keep ? undefined : outcome);
+                if (!keep && !instamartRefused(provider, outcome))
+                  record(provider, state);
                 complete();
               }}
             />

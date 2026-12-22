@@ -48,7 +48,11 @@ export function interruption(): Page | undefined {
       )
       .join(" ");
     // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden controls in rendered dialogs.
-    const text = `${dialog.innerText ?? dialog.textContent ?? ""} ${labels}`;
+    const shown = `${dialog.innerText ?? dialog.textContent ?? ""} ${labels}`;
+    // Instamart's location sheet only offers sign-in for saved addresses.
+    const text = /\bclosest instamart store\b/i.test(shown)
+      ? shown.replace(/\blogin to see your saved addresses\b/i, "")
+      : shown;
     if (
       /\b(?:log[- ]?in|sign[- ]?in|otp|one.time.code|phone(?: number)?|mobile number|tel|password)\b/i.test(
         text,

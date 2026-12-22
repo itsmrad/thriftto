@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { prices } from "../prices";
+import { prices } from "../../prices";
 import type { Match } from "./basket";
 
 export async function checkItems(

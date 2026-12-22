@@ -10,7 +10,7 @@ never receive them. Everything else belongs in `/`.
 
 ## Run each app
 
-Complete [Setup](../README.md#setup) first.
+Complete [Setup](getting-started.md#setup) first.
 
 ```sh
 infisical run --path=/ --path=/api -- corepack pnpm --filter @thriftto/api dev
@@ -83,23 +83,24 @@ locally when `THRIFTTO_TEST_DATABASE_URL` is an owner's direct address.
 Defaults are defined in the code. No variable is required to start an app; a
 feature stays off until the variables it requires are set.
 
-| Name                          | Read by  | Secret | Required                                               |
-| ----------------------------- | -------- | ------ | ------------------------------------------------------ |
-| `THRIFTTO_API_PORT`           | API, web | No     | No, has a default                                      |
-| `THRIFTTO_CATALOG_PATH`       | API, MCP | No     | For search and ingest                                  |
-| `THRIFTTO_AUTHORIZATION_REF`  | API      | No     | For ingest                                             |
-| `THRIFTTO_INGEST_TOKEN`       | API      | Yes    | For ingest ([rules](../README.md#submit-observations)) |
-| `ANTHROPIC_API_KEY`           | API      | Yes    | For the [assistant](../apps/api/ASSIST.md)             |
-| `THRIFTTO_AI_MODEL`           | API      | No     | No, has a default                                      |
-| `THRIFTTO_AI_DAILY_REQUESTS`  | API      | No     | No, has a default                                      |
-| `THRIFTTO_AI_BUDGET_USD`      | API      | No     | No, has a default                                      |
-| `THRIFTTO_DATA_DIR`           | API      | No     | No, has a default                                      |
-| `THRIFTTO_DATABASE_URL`       | API      | Yes    | For shared prices (`dev:app`)                          |
-| `THRIFTTO_APP_PORT`           | API      | No     | No, has a default                                      |
-| `EXPO_PUBLIC_PRICES_ENDPOINT` | Mobile   | No     | For API prices and the assistant                       |
-| `EXPO_PUBLIC_INGEST_ENDPOINT` | Mobile   | No     | No, has a default                                      |
-| `EXPO_PUBLIC_AMAZON_NOW_URL`  | Mobile   | No     | No, has a default                                      |
-| `EXPO_PUBLIC_BUILD_PROFILE`   | Mobile   | No     | No, set by EAS builds                                  |
+| Name                          | Read by  | Secret | Required                                              |
+| ----------------------------- | -------- | ------ | ----------------------------------------------------- |
+| `THRIFTTO_API_PORT`           | API, web | No     | No, has a default                                     |
+| `THRIFTTO_PREVIEW`            | Web      | No     | No, `1` allows `?theme=<id>`                          |
+| `THRIFTTO_CATALOG_PATH`       | API, MCP | No     | For search and ingest                                 |
+| `THRIFTTO_AUTHORIZATION_REF`  | API      | No     | For ingest                                            |
+| `THRIFTTO_INGEST_TOKEN`       | API      | Yes    | For ingest ([rules](http-api.md#submit-observations)) |
+| `ANTHROPIC_API_KEY`           | API      | Yes    | For the [assistant](../apps/api/ASSIST.md)            |
+| `THRIFTTO_AI_MODEL`           | API      | No     | No, has a default                                     |
+| `THRIFTTO_AI_DAILY_REQUESTS`  | API      | No     | No, has a default                                     |
+| `THRIFTTO_AI_BUDGET_USD`      | API      | No     | No, has a default                                     |
+| `THRIFTTO_DATA_DIR`           | API      | No     | No, has a default                                     |
+| `THRIFTTO_DATABASE_URL`       | API      | Yes    | For shared prices (`dev:app`)                         |
+| `THRIFTTO_APP_PORT`           | API      | No     | No, has a default                                     |
+| `EXPO_PUBLIC_PRICES_ENDPOINT` | Mobile   | No     | For API prices and the assistant                      |
+| `EXPO_PUBLIC_INGEST_ENDPOINT` | Mobile   | No     | No, has a default                                     |
+| `EXPO_PUBLIC_AMAZON_NOW_URL`  | Mobile   | No     | No, has a default                                     |
+| `EXPO_PUBLIC_BUILD_PROFILE`   | Mobile   | No     | No, set by EAS builds                                 |
 
 `catalog:import` reads none of these. `NODE_ENV`,
 `NODE_TEST_CONTEXT` and `EAS_BUILD_PROFILE` are set by the tools themselves.
