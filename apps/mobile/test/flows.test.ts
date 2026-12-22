@@ -893,7 +893,7 @@ test("product thumbnails keep their footprint and a silent placeholder on load f
   );
   act(() => find("Image").props.onError());
   assert.ok(find("icon"));
-  assert.ok(find("View") === tile);
+  assert.ok(find("View") === tile, "the tile stays mounted");
   act(() => renderer.unmount());
 });
 
@@ -1308,7 +1308,7 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
   act(() => {
     release = listingAdd.current?.(cartJob, report);
   });
-  assert.ok(find("web") === page);
+  assert.ok(find("web") === page, "the product page stays mounted");
   assert.equal(page.props.source.uri, url);
   assert.equal(listingAdd.current, undefined);
   assert.equal(injectJavaScript.mock.callCount(), 1);
@@ -2825,8 +2825,8 @@ test("a store that needs the user is named while prices show, and its action sta
       node.props.accessibilityLabel === "Zepto needs attention",
   );
   // Never hand whole React elements to assert: printing a failure walks the entire tree.
-  assert.ok(order[0] === heading);
-  assert.ok(order[1] === strip);
+  assert.ok(order[0] === heading, "heading comes first");
+  assert.ok(order[1] === strip, "strip comes second");
   const line = renderer.root.find(
     (node) =>
       String(node.type) === "Pressable" &&
@@ -3012,7 +3012,9 @@ test("priced results with every store settled show no attention line", () => {
   );
   assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /need attention/);
   assert.equal(
-    renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
+    String(
+      renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
+    ),
     "Your stores",
   );
   act(() => renderer.unmount());
@@ -3035,7 +3037,9 @@ test("a searching store keeps the attention line's height after prices show and 
     "Results",
   );
   assert.equal(
-    renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
+    String(
+      renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
+    ),
     "Your stores",
   );
   assert.equal(
@@ -3088,7 +3092,9 @@ test("an Instamart refusal is named on the attention line while prices show", ()
     "Results",
   );
   assert.equal(
-    renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
+    String(
+      renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
+    ),
     "Your stores",
   );
   assert.ok(

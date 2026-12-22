@@ -274,7 +274,8 @@ including its current one.
 ## Development
 
 Run each app separately. Below, use `corepack pnpm` in place of `pnpm`
-if you don't have the pnpm shim enabled.
+if you don't have the pnpm shim enabled. To load shared variables from
+Infisical, see [Environment variables](docs/environment.md).
 
 ```sh
 pnpm --filter @thriftto/mobile dev
