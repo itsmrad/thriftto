@@ -693,6 +693,10 @@ function instamart(options: {
   /** The person taps the store's own button after the script gave up. */
   tap?: string;
   extra?: string;
+  /** The header's text sits in a child element. */
+  nested?: boolean;
+  /** The header is empty until this many timer steps have run. */
+  late?: number;
 }) {
   const {
     hasPoint = true,
@@ -704,6 +708,8 @@ function instamart(options: {
     reloaded,
     tap,
     extra = "",
+    nested = false,
+    late,
   } = options;
   const { document, window: dom } = parseHTML(
     readFileSync(
@@ -722,7 +728,11 @@ function instamart(options: {
   };
   const dialog = find("sheet");
   const address = find("address");
-  if (before !== undefined) address.textContent = before;
+  let steps = 0;
+  if (late) address.textContent = "";
+  else if (before !== undefined)
+    if (nested) address.innerHTML = `<div>${before}</div>`;
+    else address.textContent = before;
   if (!sheet) dialog.remove();
   address.addEventListener("click", () => {
     actions.push("open");
@@ -782,7 +792,10 @@ function instamart(options: {
       },
       Event: dom.Event,
       HTMLInputElement: dom.HTMLInputElement,
-      setTimeout: (fn: () => void) => fn(),
+      setTimeout: (fn: () => void) => {
+        if (++steps === late) address.textContent = before ?? "";
+        fn();
+      },
     });
   inject(check);
   if (tap !== undefined) {
@@ -836,6 +849,14 @@ test("Instamart's location is never assumed when the sheet stays or the header p
   assert.deepEqual(instamart({ check: true, sheet: false, before: other }), [
     "manual",
   ]);
+  // A delivery time that ticks over is not a new address.
+  assert.deepEqual(
+    instamart({
+      before: `12 mins ⌄ ${other}`,
+      after: `9mins ⌄ ${other}`,
+    }),
+    ["share", "manual"],
+  );
   assert.deepEqual(instamart({ after: "Other Area 560001 ⌄ Sample City" }), [
     "share",
     "manual",
@@ -878,6 +899,53 @@ test("Instamart's address match needs the same city whenever the header shows mo
       matched,
       header,
     );
+});
+
+test("a nested header that shows only the chosen area matches", () => {
+  for (const check of [false, true])
+    assert.deepEqual(
+      instamart({
+        check,
+        sheet: false,
+        nested: true,
+        before: "Sample Area",
+        locality: "Sample Area, Sample City",
+      }),
+      ["point off", "synced"],
+    );
+});
+
+test("a header that renders late is never taken for a new area", () => {
+  const old = "Other Area ⌄ Sample City";
+  const chosen = `${area.locality} ⌄ Sample City`;
+  // In time for the press: the old area is read, and it has not changed.
+  assert.deepEqual(instamart({ before: old, late: 3 }), ["share", "manual"]);
+  assert.deepEqual(instamart({ before: chosen, late: 3 }), [
+    "share",
+    "point off",
+    "synced",
+  ]);
+  // Too late for the press: only the chosen area's name is accepted.
+  assert.deepEqual(instamart({ before: "", after: old }), ["share", "manual"]);
+  assert.deepEqual(instamart({ before: "", after: chosen }), [
+    "share",
+    "point off",
+    "synced",
+  ]);
+  // Done after an unread press, and after a person's own tap on an unread header.
+  assert.deepEqual(
+    instamart({ check: true, sheet: false, before: old, reloaded: "0" }),
+    ["manual"],
+  );
+  assert.deepEqual(
+    instamart({ check: true, sheet: false, before: chosen, reloaded: "0" }),
+    ["point off", "synced"],
+  );
+  assert.deepEqual(instamart({ check: true, before: "", tap: old }), [
+    "tap-share",
+    "share",
+    "manual",
+  ]);
 });
 
 test("a button beside Instamart's account icon is never taken for the address", () => {

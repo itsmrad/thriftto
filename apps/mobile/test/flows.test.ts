@@ -1083,6 +1083,44 @@ test("Instamart's own location button receives the delivery point chosen in thri
   act(() => renderer.unmount());
 });
 
+test("an Instamart page shows Close while the delivery point is looked up", async () => {
+  const page = require("../search.ts").setupPage("instamart", "address");
+  let found = () => {};
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page,
+      locality: "Sample Area",
+      pin: "400001",
+      displayArea: { locality: "Sample Area", pin: "400001" },
+    },
+    {
+      "./store-point": {
+        ...require("../store-point.ts"),
+        storePoint: () =>
+          new Promise<undefined>((resolve) => {
+            found = () => resolve(undefined);
+          }),
+      },
+    },
+    "StorePage",
+    false,
+    { injectJavaScript() {} },
+  );
+  const webs = () =>
+    renderer.root.findAll((node) => String(node.type) === "web").length;
+  assert.equal(webs(), 0);
+  assert.match(JSON.stringify(renderer.toJSON()), /Checking…/);
+  assert.ok(
+    renderer.root.findByProps({ accessibilityLabel: "Close Instamart" }),
+  );
+  await act(async () => found());
+  assert.equal(webs(), 1);
+  assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Checking…/);
+  assert.ok(find("web"));
+  act(() => renderer.unmount());
+});
+
 test("a reload remembers that Share location was pressed, and the tap message needs the button", async () => {
   const injectJavaScript = test.mock.fn((_: string) => {});
   const page = require("../search.ts").setupPage("instamart", "address");
@@ -1093,7 +1131,7 @@ test("a reload remembers that Share location was pressed, and the tap message ne
   };
   for (const [state, message] of [
     ["tap-share", /Tap “Share location” on Instamart/],
-    ["manual", /Finish location on Instamart. Choose Sample Area/],
+    ["manual", /Search for Sample Area by name in Instamart’s location search/],
   ] as const) {
     injectJavaScript.mock.resetCalls();
     const { renderer, find } = renderScreen(

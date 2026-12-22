@@ -133,10 +133,14 @@ async function load(page, href, body) {
 
 async function inject(page, script) {
   await page.evaluate(script);
-  await page.waitForFunction(() => window.messages.length > 0);
+  // A "shared:" note goes ahead of the result and is not one.
+  await page.waitForFunction(() =>
+    window.messages.some((m) => !/:shared:-?\d+$/.test(m)),
+  );
   const messages = await page.evaluate(() => window.messages);
-  assert.equal(messages.length, 1);
-  return messages[0];
+  const results = messages.filter((m) => !/:shared:-?\d+$/.test(m));
+  assert.equal(results.length, 1);
+  return results[0];
 }
 
 async function locationReplay(page, provider, chip, url) {
@@ -498,6 +502,11 @@ for (const engine of [chromium, webkit]) {
           `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
         ),
         "thriftto-location:replay:synced",
+      );
+      // 0 is the fingerprint of no text: the address beside the icon was not read.
+      assert.match(
+        await page.evaluate(() => window.messages[0]),
+        /:shared:(?!0$)-?\d+$/,
       );
       assert.deepEqual(await page.evaluate(() => window.shared), [20, 80]);
     });

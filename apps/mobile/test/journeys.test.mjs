@@ -678,7 +678,7 @@ for (const [name, answer, row] of [
 ])
   test(`a sync that ${name} replaces a refusal Ask thriftto got while it ran`, async (t) => {
     const ui = await launch(t, false, ["instamart"]);
-    let page = await startSync(t, ui);
+    const page = await startSync(t, ui);
     await ui.press("Close store list");
     await ui.press("Ask thriftto or paste a list");
     await ui.change("Shopping list", "500 ml milk");

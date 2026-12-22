@@ -116,7 +116,10 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
       // "Sector 5" exists in many cities, so anything shown after it must name the chosen one.
       const [, ...more] = target.locality.split(",");
       const city = sameCity(words(more.pop() ?? ""));
-      const rest = ` ${text} `.replaceAll(` ${locality} `, " ").trim();
+      // A lookahead, because a nested header repeats the area and the copies share a space.
+      const rest = ` ${text} `
+        .replace(new RegExp(` ${locality}(?= )`, "gu"), "")
+        .trim();
       return !rest || !city || ` ${sameCity(rest)} `.includes(` ${city} `);
     }
   }
@@ -178,8 +181,13 @@ function shareButtons() {
 }
 /** A fingerprint, so the address itself never leaves the page. */
 function fingerprint(text: string) {
+  // A delivery time changes without the address changing.
+  const address = text
+    .replace(/\d+/g, " ")
+    .replace(/\bmin(?:s|utes?)?\b|\s+/gi, "");
   let hash = 0;
-  for (const char of text) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) | 0;
+  for (const char of address)
+    hash = (hash * 31 + (char.codePointAt(0) ?? 0)) | 0;
   return `${hash}`;
 }
 /** The header's fingerprint when "Share location" was first pressed; the app hands it back after a reload. */
@@ -188,11 +196,13 @@ function sharedHeader() {
   return page.__thrifttoShared ?? target.shared;
 }
 /** The store took the shared point but calls the place something else: usable, not confirmed. */
+// With no address read at the press there is nothing to compare, so only a name match finishes.
 function movedAfterShare() {
   const from = sharedHeader();
   const now = instamartHeader();
   return (
     from !== undefined &&
+    from !== fingerprint("") &&
     !!now &&
     fingerprint(now) !== from &&
     !/\badd your location\b|\bunserviceable\b|\bnot serviceable\b/i.test(now)
@@ -332,6 +342,7 @@ function sync() {
     !target.check &&
     sharedHeader() !== undefined;
   let allowed = false;
+  let headerWaits = 0;
   let stable: HTMLElement | undefined;
   let interrupted = false;
   document.addEventListener(
@@ -524,6 +535,9 @@ function sync() {
     ) {
       const leaf = shareButtons();
       if (leaf.length === 1 && leaf[0]) {
+        // The header can render after the sheet: wait about 2 s to know the old address.
+        if (!instamartHeader() && headerWaits++ < 6)
+          return setTimeout(step, 300);
         noteShare();
         detected = true;
         if (__DEV__) trace("detect");

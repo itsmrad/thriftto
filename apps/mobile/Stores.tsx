@@ -702,7 +702,9 @@ export function StorePage({
                     ? "Sign in to set location"
                     : state === "tap-share"
                       ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
-                      : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                      : page.provider === "instamart"
+                        ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                        : `Finish location on ${name}. Choose ${locality} and tap Done.`,
                 );
             },
           }),
@@ -825,7 +827,8 @@ export function StorePage({
     </>
   );
   if (background && busy) return null;
-  if (lookup && point === undefined) return null;
+  const locating = lookup && point === undefined;
+  if (background && locating) return null;
   if (background && jobs.length) return verificationPages;
   if (background)
     return (
@@ -943,6 +946,12 @@ export function StorePage({
             >
               <Text style={s.action}>Open Instamart</Text>
             </Button>
+          </View>
+        ) : locating ? (
+          <View style={[s.grow, s.instructions]}>
+            <Text accessibilityLiveRegion="polite" style={s.note}>
+              Checking…
+            </Text>
           </View>
         ) : (
           browser
