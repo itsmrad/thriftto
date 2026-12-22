@@ -38,15 +38,33 @@ const names = new Map(
     cheeni: "sugar",
   }),
 );
-const amount =
-  /\b(\d+(?:\.\d+)?)\s*(kg|g|l|ml|pcs?|pieces?|dozen|litres?|liters?|ltr|grams?|gm)?\b/i;
+const units = "kg|g|l|ml|pcs?|pieces?|dozen|litres?|liters?|ltr|grams?|gm";
+const amount = new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*(${units})?\\b`, "i");
+// "2 x 500 ml" or "500 ml x 2": the whole number beside the sign is the count, unless it has a unit.
+const times = new RegExp(
+  `(?<![\\p{L}\\d.])(\\d+)\\s*(?:x(?!\\p{L})|[×*])|(?:(?<!\\p{L})x|[×*])\\s*(\\d+)(?![\\p{L}\\d.])(?!\\s*(?:${units})\\b)`,
+  "u",
+);
+// Names that start with a digit, so the digit is never a count.
+const numbered = /(?<![\p{L}\d.])(?:7 ?up|5 ?star)(?![\p{L}\d])/u;
 export function parseLine(raw: string): Intent | undefined {
   if (!request.safeParse({ task: "basket", query: raw }).success) return;
-  const line = raw.toLowerCase().replace(/\s+/g, " ").trim();
+  let line = raw.toLowerCase().replace(/\s+/g, " ").trim();
+  const name = numbered.exec(line)?.[0];
+  // "ǂ" is a letter nobody types in a grocery list: it holds the name's place.
+  if (name) line = line.replace(name, "ǂ");
+  const sign = times.exec(line);
+  const count = sign ? Number(sign[1] ?? sign[2]) : undefined;
+  if (count !== undefined && !(count >= 1 && count <= 10)) return;
+  if (sign)
+    line = `${line.slice(0, sign.index)} ${line.slice(sign.index + sign[0].length)}`;
   const match = amount.exec(line);
+  // A bare number beside a count is a second count: ask, don't pick one.
+  if (sign && match && !match[2]) return;
   const rest = line.replace(amount, " ").trim().replace(/\s+/g, " ");
   if (
     !/^[\p{L}\p{M}][\p{L}\p{M} '-]*$/u.test(rest) ||
+    /(?:^| )x(?: |$)/.test(rest) ||
     rest.length > 60 ||
     rest.split(" ").length > 5 ||
     /\b(for|under|people|budget|days?|week|chahiye|please|with|make|breakfast|dinner|dozen|rs)\b/.test(
@@ -56,18 +74,18 @@ export function parseLine(raw: string): Intent | undefined {
     return;
   const query = rest
     .split(" ")
-    .map((word) => names.get(word) ?? word)
+    .map((word) => (name && word === "ǂ" ? name : (names.get(word) ?? word)))
     .join(" ");
   const n = Number(match?.[1] ?? 1);
   if (!(n > 0 && n <= 10000)) return;
   const unit = match?.[2];
   if (!unit)
     return Number.isInteger(n) && n <= 10
-      ? { query, qty: n, packHint: null }
+      ? { query, qty: count ?? n, packHint: null }
       : undefined;
   const pcs = /^(p|dozen)/.test(unit);
-  const count = unit === "dozen" ? n * 12 : n;
-  if (pcs && !Number.isInteger(count)) return;
+  const size = unit === "dozen" ? n * 12 : n;
+  if (pcs && !Number.isInteger(size)) return;
   const suffix = pcs
     ? "pcs"
     : unit.startsWith("l")
@@ -75,7 +93,7 @@ export function parseLine(raw: string): Intent | undefined {
       : unit.startsWith("g")
         ? "g"
         : unit;
-  return { query, qty: 1, packHint: `${count} ${suffix}` };
+  return { query, qty: count ?? 1, packHint: `${size} ${suffix}` };
 }
 
 export type Line = {

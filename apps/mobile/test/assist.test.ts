@@ -263,6 +263,55 @@ test("local lists handle Hindi, Hinglish, packs, counts and line separators", ()
     assert.equal(parseLine(raw), undefined);
 });
 
+test("a size and a count together are one line; a second number is never guessed", () => {
+  const two = { query: "milk", packHint: "500 ml", qty: 2 };
+  for (const raw of [
+    "500 ml x 2 milk",
+    "milk 500 ml x 2",
+    "2 x 500 ml milk",
+    "milk 2 x 500 ml",
+    "milk 2x500ml",
+    "milk 500ml X 2",
+    "2 × 500 ml milk",
+    "milk 500 ml*2",
+  ])
+    assert.deepEqual(parseLine(raw), two, raw);
+  for (const [raw, query, packHint, qty] of [
+    ["milk x 2", "milk", null, 2],
+    ["2 x milk", "milk", null, 2],
+    ["doodh x10", "milk", null, 10],
+    ["1 dozen x 2 eggs", "eggs", "12 pcs", 2],
+    ["7 up", "7 up", null, 1],
+    ["7 up 2 l", "7 up", "2 l", 1],
+    ["5 star", "5 star", null, 1],
+    ["5 star x 3", "5 star", null, 3],
+    ["2 5 star", "5 star", null, 2],
+    ["maxo", "maxo", null, 1],
+    ["maxo x 2", "maxo", null, 2],
+    ["tex mex", "tex mex", null, 1],
+    ["2 kg atta", "atta", "2 kg", 1],
+    ["2 milk", "milk", null, 2],
+  ] as const)
+    assert.deepEqual(parseLine(raw), { query, packHint, qty }, raw);
+  for (const raw of [
+    "milk x 0",
+    "milk x 11",
+    "milk x 2.5",
+    "500 ml x 2.5 milk",
+    "2.5 x 500 ml milk",
+    "0 ml x 2 milk",
+    "500 ml x 2 l milk",
+    "2 x 500 ml x 2 milk",
+    "2 x 5 milk",
+    "500 x 2 milk",
+    "milk 500 ml x",
+    "2 kg",
+    "dozen eggs",
+    "milk under 200",
+  ])
+    assert.equal(parseLine(raw), undefined, raw);
+});
+
 test("natural language stays together and invalid AI output never drops a line", () => {
   const list = parseList(
     "milk, bread and eggs for 2 people for 3 days under ₹400",
