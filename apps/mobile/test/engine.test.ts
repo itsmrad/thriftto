@@ -15,6 +15,7 @@ import { embeddedCounts } from "../engine/page.ts";
 import {
   COMMAND_MS,
   createEngine,
+  DOUBT_MS,
   OFFLINE_MS,
   type OpenPage,
   type PageJob,
@@ -966,6 +967,49 @@ test("one dead address holds up no other store", async () => {
   later.open("zepto");
   later.time.advance(200);
   assert.equal(state(later.reads.zepto), "changed:load-failed");
+});
+
+test("Android: one address that isn't found delays stores opened after it by a second at most", async () => {
+  const p = await phone({ android: true, sites: { blinkit: "dead" } });
+  p.open("blinkit");
+  p.time.advance(150);
+  p.open("zepto");
+  p.open("jiomart");
+  p.time.advance(20_000);
+  for (const id of ["zepto", "jiomart"] as const)
+    assert.ok(
+      (p.at[id] ?? Number.NaN) <= 150 + 1_705 + DOUBT_MS,
+      `${p.at[id]}`,
+    );
+
+  // Without a network the next one fails too, and then everyone waits the full time.
+  const none = await phone({
+    android: true,
+    sites: { blinkit: "dead", zepto: "dead" },
+  });
+  none.open("blinkit");
+  none.time.advance(150);
+  none.open("zepto");
+  none.time.advance(DOUBT_MS + 100);
+  none.open("jiomart");
+  none.time.advance(OFFLINE_MS - 200);
+  assert.deepEqual(none.loads, ["blinkit", "zepto"]);
+  none.time.advance(500);
+  assert.deepEqual(none.loads, ["blinkit", "zepto", "jiomart"]);
+});
+
+test("Android: a page locked before its answer says it is gone after a shared crash", async () => {
+  const p = await phone({ android: true });
+  const ride = p.open("uber", { keep: "held" });
+  p.open("ola");
+  assert.equal(ride.become("searching"), true);
+  p.time.advance(100);
+  p.crash(p.viewOf("ola") as string);
+  assert.equal(state(p.reads.uber), "changed:page-crashed");
+  assert.deepEqual(p.gone, ["uber"]);
+  p.time.advance(3_000);
+  assert.equal(p.reads.ola?.state, "ok");
+  assert.deepEqual(p.loads, ["uber", "ola", "ola"]);
 });
 
 test("the wait after a failed load starts again with each failure", async () => {

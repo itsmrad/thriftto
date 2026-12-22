@@ -13,6 +13,8 @@ const MAX_MESSAGE = 2_000_000;
 export const COMMAND_MS = 10_000;
 /** After a load failed without a network, the next one waits this long. */
 export const OFFLINE_MS = 5_000;
+/** The first time it may be that one address alone, so others are tried this soon. */
+export const DOUBT_MS = 1_000;
 /** iOS "not connected". */
 const NOT_CONNECTED = -1009;
 /** Android "host not found": no network, or only this address is dead or blocked. */
@@ -182,6 +184,8 @@ export function createEngine(options: {
 
   /** Runs while a failed load says there is no network. */
   let offline: unknown;
+  /** An address wasn't found, and no page has spoken since. */
+  let doubt = false;
 
   const iso = () => new Date(now()).toISOString();
 
@@ -228,11 +232,9 @@ export function createEngine(options: {
     sendTo(run, { ask: run.ask });
   }
 
-  function setOnline(online: boolean) {
+  function setOnline(online: boolean, ms = OFFLINE_MS) {
     timers.clear(offline);
-    offline = online
-      ? undefined
-      : timers.set(() => setOnline(true), OFFLINE_MS);
+    offline = online ? undefined : timers.set(() => setOnline(true), ms);
     limiter.set({ online });
     advance();
   }
@@ -408,9 +410,10 @@ export function createEngine(options: {
 
   function fail(run: Run) {
     if (run.answered) return lose(run);
+    const kept = run.pressed || run.locked;
     release(run);
     finish(run, { state: "changed", code: "page-crashed" });
-    if (run.pressed && run.gone && !run.closed) tell(run.gone);
+    if (kept && run.gone && !run.closed) tell(run.gone);
   }
 
   function crashAll() {
@@ -427,7 +430,9 @@ export function createEngine(options: {
     const back: Run[] = [];
     const lost: Run[] = [];
     for (const run of dead) {
-      if (run.shown || run.pressed || run.answered) lost.push(run);
+      // A read put back in line would no longer be locked, and its owner wouldn't know.
+      if (run.shown || run.pressed || run.answered || run.locked)
+        lost.push(run);
       else if (again && run === last) lost.push(run);
       else {
         release(run);
@@ -684,6 +689,7 @@ export function createEngine(options: {
           run.doc = message.doc;
           run.ask = undefined;
           // A page that speaks came over the network.
+          doubt = false;
           if (offline !== undefined) setOnline(true);
         } else if (
           message.hello === true &&
@@ -723,7 +729,8 @@ export function createEngine(options: {
       const others = mounted.some((other) => other !== run && other.doc);
       if (code !== NOT_CONNECTED && (code !== NOT_FOUND || others))
         return finish(run, { state: "changed", code: "load-failed" });
-      setOnline(false);
+      setOnline(false, code === NOT_FOUND && !doubt ? DOUBT_MS : OFFLINE_MS);
+      doubt = true;
       finish(run, { state: "offline" });
     },
     crashed(key: string) {
