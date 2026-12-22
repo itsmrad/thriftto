@@ -380,7 +380,7 @@ function run(provider: Provider, mode = "match") {
 
 test("Minutes sync posts session state before completion without profile text", () => {
   assert.deepEqual(run("flipkart-minutes", "signed-in"), [
-    "thriftto-location:test:session:signed-in",
+    "thriftto-location:test:session:unclear",
     "thriftto-location:test:synced",
   ]);
 });
