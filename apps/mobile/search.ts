@@ -229,7 +229,11 @@ export function restoreConnections(
         "until" in state
       ) {
         const closed = closedMinutes(`closed:${state.opens}`, new Date());
-        if (closed && closed.until === state.until) states[provider] = closed;
+        // Open again since: it needs a check, but stays known.
+        states[provider] =
+          closed && closed.until === state.until
+            ? closed
+            : initialConnection(provider);
       }
     }
   } catch {
@@ -411,7 +415,10 @@ export type StoreResult = {
   | { status: "timed_out"; url: string }
 );
 
-/** Stores without an answer in these results. One the user never set up, or switched off, has no state and isn't missing. */
+/**
+ * Stores without an answer in these results. One the user never set up, or switched off, has no state and isn't missing;
+ * one that isn't connected never counts as answered, so a failed check that found no products can't hide it.
+ */
 export function missingStores(
   results: Partial<Record<Provider, StoreResult | "loading">>,
   connected: readonly Provider[],
@@ -419,7 +426,8 @@ export function missingStores(
 ) {
   return PROVIDERS.filter((provider) => {
     const result = results[provider];
-    if (!result) return connected.includes(provider) || !!states[provider];
+    if (!result || !connected.includes(provider))
+      return connected.includes(provider) || !!states[provider];
     return (
       result === "loading" ||
       (result.status !== "found" && result.status !== "no_results")

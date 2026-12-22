@@ -63,7 +63,6 @@ The same milk has a different price in every quick-delivery app, and each app sh
 
 None of this can be used yet, even where a part of it is already in the code.
 
-- "Lowest" always says which store is missing. Today it can still leave out a store that answers late.
 - One engine for all store pages. Its [limiter](apps/mobile/engine/limiter.ts) is tested; no screen uses it.
 - Amazon search in a second tab. A [reader](packages/capture/src/parsers/shop-amazon.ts) exists; no screen uses it.
 - Ride fares, Rapido first, then Ola and Uber, with booking inside thriftto after that.
