@@ -2290,6 +2290,152 @@ test("JioMart explains unconfirmed quick delivery, and says no matches only when
   }
 });
 
+/** What a search for "milk" shows for one store, from the page's answer to the store's chip. */
+function milkAt(
+  store: "jiomart" | "bigbasket" | "blinkit",
+  labels: string[],
+  cards: number,
+  reason: string,
+) {
+  const real = require("../search.ts");
+  const url = real.searchUrl(store, "milk");
+  const pages = {
+    jiomart: "https://www.jiomart.com/product/item-abc123-",
+    bigbasket: "https://www.bigbasket.com/pd/",
+    blinkit: "https://blinkit.com/prn/item/prid/",
+  };
+  const answer = real.settleSearch(
+    { id: store, kind: "search", provider: store, url },
+    {
+      type: "message",
+      url,
+      data: JSON.stringify({
+        type: "thriftto-capture",
+        page: "ok",
+        candidates: labels.map((label, i) => {
+          const productId = `${59000000 + i}`;
+          return {
+            productUrl: `${pages[store]}${productId}${store === "bigbasket" ? "/item/" : ""}`,
+            productId,
+            label,
+            variant: label,
+            pack: "500 ml",
+            priceInr: "30",
+            available: true,
+            ...(store === "blinkit" ? {} : { quickService: true }),
+          };
+        }),
+        diagnostic: { cards, reason },
+      }),
+    },
+    new Date(),
+  );
+  let search!: Parameters<typeof startSearch>[0];
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "./search": {
+        ...real,
+        startSearch: (options: typeof search) => {
+          search = options;
+          return { cancel() {} };
+        },
+      },
+    },
+  );
+  act(() => app.find("TextInput").props.onChangeText("milk"));
+  app.press("Compare prices");
+  act(() => search.update(store, answer));
+  const { results } = app.find("results").props;
+  const shown = app.find("list").props.count;
+  act(() => app.renderer.unmount());
+  const chips = renderScreen(
+    "Stores",
+    {
+      connected: [store],
+      states: { [store]: "connected" },
+      results,
+      hasProducts: false,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  const text = JSON.stringify(chips.renderer.toJSON());
+  act(() => chips.renderer.unmount());
+  return {
+    read: answer.items?.length ?? 0,
+    shown,
+    text,
+    counted: !real.missingStores(results, [store]).includes(store),
+  };
+}
+
+test("JioMart with one unrelated price and 13 unconfirmed cards never says no matches", () => {
+  const { read, shown, text, counted } = milkAt(
+    "jiomart",
+    ["Butter Cookies"],
+    14,
+    "quickServiceUnknown",
+  );
+  assert.deepEqual([read, shown, counted], [1, 0, false]);
+  assert.match(text, /JioMart: Prices found, but quick delivery wasn’t conf/);
+  assert.doesNotMatch(text, /JioMart: No matches/);
+});
+
+test("BigBasket without one confirmed card still says quick delivery wasn’t confirmed", () => {
+  const { read, text, counted } = milkAt(
+    "bigbasket",
+    [],
+    14,
+    "quickServiceUnknown",
+  );
+  assert.deepEqual([read, counted], [0, false]);
+  assert.match(text, /BigBasket: Prices found, but quick delivery wasn’t conf/);
+});
+
+test("an unrelated price beside a card whose price can’t be read isn’t no matches in any store", () => {
+  const { read, shown, text, counted } = milkAt(
+    "blinkit",
+    ["Butter Cookies"],
+    2,
+    "priceAmbiguous",
+  );
+  assert.deepEqual([read, shown, counted], [1, 0, false]);
+  assert.match(text, /Blinkit: Prices unverified/);
+  assert.doesNotMatch(text, /quick delivery|Blinkit: No matches/);
+});
+
+test("a store with only unrelated confirmed cards says no matches, even beside adverts", () => {
+  for (const store of ["jiomart", "bigbasket", "blinkit"] as const) {
+    const { read, shown, text, counted } = milkAt(
+      store,
+      ["Butter Cookies", "Brown Bread"],
+      5,
+      "none",
+    );
+    assert.deepEqual([read, shown, counted], [2, 0, true], store);
+    assert.match(text, /: No matches"/, store);
+  }
+});
+
+test("a store with a matching price counts, whatever else can’t be confirmed", () => {
+  for (const [store, reason] of [
+    ["jiomart", "quickServiceUnknown"],
+    ["blinkit", "priceAmbiguous"],
+  ] as const) {
+    const { shown, text, counted } = milkAt(
+      store,
+      ["Toned Milk", "Butter Cookies"],
+      14,
+      reason,
+    );
+    assert.deepEqual([shown, counted], [1, true], store);
+    assert.match(text, /: 1 found"/, store);
+  }
+});
+
 test("a disconnected Minutes location gate offers Flipkart sign-in without replacing the address picker", () => {
   const fix = test.mock.fn();
   const { renderer, press } = renderScreen(

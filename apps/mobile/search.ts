@@ -405,14 +405,25 @@ export function runJobs<T>(options: {
 }
 
 export type Attention =
-  "login" | "location" | "captcha" | "blocked" | "error" | "quickService";
+  | "login"
+  | "location"
+  | "captcha"
+  | "blocked"
+  | "error"
+  | "quickService"
+  | "unverified";
 
 export type StoreResult = {
   diagnostic?: string;
   session?: import("./session.ts").Session;
 } & (
   | Closed
-  | { status: "found"; items: ReviewItem[] }
+  | {
+      status: "found";
+      items: ReviewItem[];
+      /** Other cards couldn't be confirmed: if no item fits the search, this is the answer, not "no matches". */
+      unconfirmed?: { reason: Attention; url: string };
+    }
   | { status: "no_results" }
   | { status: "attention"; reason: Attention; url: string }
   | { status: "timed_out"; url: string }
@@ -450,6 +461,7 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   blocked: "The store blocked this search",
   error: "The store page didn’t load",
   quickService: "Prices found, but quick delivery wasn’t confirmed",
+  unverified: "Prices unverified",
 };
 
 export function instamartRefused(
@@ -525,10 +537,10 @@ export function settleSearch(
     result.diagnostic?.cards ?? result.items.length + result.dropped.length;
   const session = result.session ? { session: result.session } : {};
   const reason = result.diagnostic?.reason ?? "none";
-  const quickMissing =
+  const quickUnknown =
     (job.provider === "bigbasket" || job.provider === "jiomart") &&
-    !result.items.length &&
     (result.dropped.length > 0 || reason === "quickServiceUnknown");
+  const quickMissing = quickUnknown && !result.items.length;
   const synthetic = result.items.filter((item) => item.searchOnly).length;
   const diagnostic = describe(
     result.page,
@@ -585,6 +597,13 @@ export function settleSearch(
     ? {
         status: "found",
         items,
+        // Not the number of cards: that includes adverts the reader skips on purpose.
+        ...((result.dropped.length > 0 || reason !== "none") && {
+          unconfirmed: {
+            reason: quickUnknown ? "quickService" : "unverified",
+            url: job.url,
+          },
+        }),
         diagnostic: diagnostic + counts,
         ...session,
       }

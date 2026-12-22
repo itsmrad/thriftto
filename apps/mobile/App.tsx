@@ -670,7 +670,9 @@ function Compare() {
           result = items.length
             ? { ...outcome, items }
             : {
-                status: "no_results",
+                ...(outcome.unconfirmed
+                  ? { status: "attention", ...outcome.unconfirmed }
+                  : { status: "no_results" }),
                 ...(outcome.diagnostic
                   ? { diagnostic: outcome.diagnostic }
                   : {}),
