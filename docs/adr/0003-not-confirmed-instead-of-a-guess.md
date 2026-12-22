@@ -1,6 +1,6 @@
 # 0003 Say "not confirmed" instead of guessing
 
-**State:** in use. One part is being built, see below.
+**State:** in use.
 
 **Problem.** Store pages are unclear at times: two prices without a label, no pack size, no delivery time, a cart that doesn't show what was added. A wrong price looks exactly like a right one.
 
@@ -8,10 +8,10 @@
 
 - A reader returns a named reason (`priceAmbiguous`, `packUnknown`, `quickServiceUnknown`) and no offer ([`common.ts`](../../packages/capture/src/parsers/common.ts)).
 - Only an in-stock price seen in the last 30 minutes can be the lowest ([`grid.ts`](../../apps/mobile/grid.ts)).
+- A price from a store whose delivery area we couldn't confirm stays visible, marked "Location not confirmed". It never counts as the lowest, in savings or in a suggested basket. A cart total that includes one says so ([`shopping.ts`](../../apps/mobile/shopping.ts)).
+- A comparison names the stores that are missing from it.
 - If the store's cart doesn't show the new quantity, the line says "Quantity not confirmed" and is never added again by itself ([`Cart.tsx`](../../apps/mobile/Cart.tsx)).
-- Fees are marked as estimates. A basket is compared on items and estimated fees. Other charges are not known.
-
-**Being built.** A price from a delivery area we couldn't confirm stays visible, with a label, and never counts as the lowest, in savings or in the cart.
+- Fees are marked as estimates. A basket is compared on items and estimated fees. Other charges are not known. Where a real cart contradicted the estimate, as at Blinkit, the fees are "not known" and no saving is shown.
 
 **Turned down**
 

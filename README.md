@@ -46,9 +46,9 @@ It is in development. It isn't in the App Store or Google Play, and it hasn't be
 
 - **Compares seven stores:** Blinkit, Zepto, Instamart, BigBasket, Amazon Now, Flipkart Minutes and JioMart. Prices appear as each store answers, and one store that fails doesn't take the others with it. [`search.ts`](apps/mobile/search.ts)
 - **Compares equal packs only,** with unit prices, sorting and a brand filter. Sponsored results are left out. [`shopping.ts`](apps/mobile/shopping.ts), [`grid.ts`](apps/mobile/grid.ts)
-- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
+- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in. A store whose area can't be confirmed is marked, and its prices never count as the lowest or as a saving. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
 - **Reads a pasted list,** with common Hindi words such as "doodh". [`list.ts`](apps/mobile/list.ts)
-- **Suggests how to split a basket:** the best single store against up to three orders, on items and estimated fees. Other charges are not known. [`basket/`](apps/mobile/basket/index.ts)
+- **Suggests how to split a basket:** the best single store against up to three orders, on items and estimated fees. Other charges are not known, and Blinkit's fees aren't either, so a basket with Blinkit gets no saving. [`basket/`](apps/mobile/basket/index.ts)
 - **Fills the store's cart,** one item at a time, and says "Quantity not confirmed" when the store doesn't show it. You pay on the store's page. [`cart.ts`](apps/mobile/cart.ts)
 - **Searches a price file you supply,** through a [local website, an HTTP API and an MCP tool](docs/http-api.md). None of them contacts a store, and the website isn't online.
 
@@ -56,7 +56,6 @@ It is in development. It isn't in the App Store or Google Play, and it hasn't be
 
 None of this works yet, even where a part of it is already in the code.
 
-- Prices from a delivery area we couldn't confirm never count as the lowest or as a saving.
 - One engine for all store pages. Its [limiter](apps/mobile/engine/limiter.ts) is tested; no screen uses it.
 - Amazon search in a second tab. A [reader](packages/capture/src/parsers/shop-amazon.ts) exists; no screen uses it.
 - Ride fares from Rapido, Ola and Uber, then booking inside thriftto.
@@ -219,7 +218,7 @@ Each has a longer [record](docs/adr/README.md).
 
 **[One engine and one limiter for all pages](docs/adr/0002-one-engine-and-a-limiter.md)** (being built). Web pages are the heaviest thing the app does. One limiter will count all of them, whatever they are for, and pause a site that refuses. We turned down one engine per kind of search, and opening every store at once. Stores wait for their turn. Measurements on real phones can change the limits.
 
-**["Not confirmed" instead of a guess](docs/adr/0003-not-confirmed-instead-of-a-guess.md).** A wrong price looks like a right one. An unclear price, pack or cart gives a reason, not a number. We turned down showing a best guess with a warning. It means fewer prices. A guess can become a rule once saved pages show how often it is right.
+**["Not confirmed" instead of a guess](docs/adr/0003-not-confirmed-instead-of-a-guess.md).** A wrong price looks like a right one. An unclear price, pack or cart gives a reason, not a number, and a price from an unconfirmed area never counts as the lowest. We turned down showing a best guess with a warning. It means fewer prices. A guess can become a rule once saved pages show how often it is right.
 
 **[Exact packs only](docs/adr/0004-exact-pack-matching.md).** Mixing sizes or similar names invents savings. Offers share a row only with the same name, variant and pack. We turned down matching similar names, and letting an AI decide. The same product can take two rows. Barcodes on store pages would change this.
 

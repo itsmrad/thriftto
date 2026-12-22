@@ -48,7 +48,8 @@ requests approximate location; iOS defaults to reduced accuracy. You can
 search or enter an address manually without granting permission. Check the
 editable PIN before **Confirm location**. The app stores the chosen point,
 area, PIN and optional label in device-only secure storage and starts store
-sync. Existing cart items keep their PIN.
+sync. If you change the area with items in the cart, the items stay and their
+prices need a refresh.
 
 The map uses bundled Leaflet and © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
 tiles. Photon receives search text and settled points. Nominatim is a fallback
