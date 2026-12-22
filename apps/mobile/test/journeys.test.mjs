@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
 import { act } from "react-test-renderer";
+import { PROVIDERS } from "../capture.ts";
 import { observeSession } from "../session.ts";
 import { launch } from "./journey.mjs";
 
@@ -370,11 +371,11 @@ test("grid ranks fresh offers", async (t) => {
   assert.deepEqual(
     ui
       .labels()
-      .filter((l) => /lowest on/.test(l))
+      .filter((l) => /, ₹\d+, .*on (Blinkit|Zepto)/.test(l))
       .map((l) => l.split(",")[0]),
     [names[0], names[1], names[2]],
   );
-  ui.label(/^Mother Dairy Milk, 500 ml, ₹55, lowest on Blinkit/);
+  ui.label(/^Mother Dairy Milk, 500 ml, ₹55, on Blinkit/);
   await ui.press("Filter by brand");
   await ui.press("Amul, 1");
   assert.ok(!ui.labels().some((l) => l.startsWith("Nandini")));
@@ -480,21 +481,24 @@ for (const [name, opener] of [
     await ui.search();
     await ui.capture("zepto", [milk("zepto", 0, 30)]);
     await ui.press(opener);
-    assert.match(ui.text(), /Not compared: Blinkit\./);
+    assert.match(ui.text(), /Not compared: Blinkit, Instamart, /);
     assert.deepEqual(claims(ui), []);
     if (name === "product") {
       await ui.press(/^Add Amul.* from Zepto/);
       await ui.press("Increase quantity");
     }
     await ui.capture("blinkit", [milk("blinkit", 0, 28)]);
-    assert.doesNotMatch(ui.text(), /Not compared/);
+    assert.match(ui.text(), /Not compared: Instamart, BigBasket, /);
+    assert.doesNotMatch(ui.text(), /Not compared: Blinkit/);
     ui.label(
-      name === "add" ? /^Blinkit, ₹28, lowest, / : /^Blinkit, ₹28.*, lowest/,
+      name === "add"
+        ? /^Blinkit, ₹28, lowest of the 2 stores checked, /
+        : /^Blinkit, ₹28.*, lowest of the 2 stores checked/,
     );
     ui.label(name === "add" ? /^Zepto, ₹30, \+₹2/ : /^Zepto, ₹30/);
     // The tile behind the sheet and one row in it.
-    assert.equal(ui.text().match(/\bLowest\b/g)?.length, 2);
-    assert.doesNotMatch(ui.text(), /Lowest of/);
+    assert.match(ui.text(), /Lowest of 2/);
+    assert.match(ui.text(), /Lowest of the 2 stores checked/);
     // What the user had open stays chosen.
     if (name === "product") {
       assert.equal(ui.label(/^Zepto, ₹30/).accessibilityState.checked, true);
@@ -518,7 +522,7 @@ test("a late store turns the lowest of two into the lowest of three", async (t) 
   ui.label(/^Zepto, ₹30, lowest of the 2 stores checked/);
   await ui.capture("swiggy", [instamartMilk]);
   assert.match(ui.text(), /Lowest of 3/);
-  assert.match(ui.text(), /Not compared: JioMart\./);
+  assert.match(ui.text(), /Not compared: BigBasket, [^|]*JioMart\./);
   ui.label(/^Instamart, ₹29, lowest of the 3 stores checked/);
   ui.label(/^Zepto, ₹30, \+₹1 more than Instamart/);
 });
@@ -534,7 +538,7 @@ test("Minutes stays a known store after it opens again", async (t) => {
   await ui.capture("blinkit", [milk("blinkit", 0, 30)]);
   ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Blinkit/);
   await ui.press(/^Add Amul/);
-  assert.match(ui.text(), /Not compared: Flipkart Minutes\./);
+  assert.match(ui.text(), /Not compared: [^|]*Flipkart Minutes[^|]*\./);
   assert.deepEqual(claims(ui), []);
 });
 test("a search during the setup for a new area names the stores that aren't set up yet", async (t) => {
@@ -557,9 +561,55 @@ test("a search during the setup for a new area names the stores that aren't set 
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
   await ui.press(/^Add Amul/);
-  assert.match(ui.text(), /Not compared: Zepto\./);
+  assert.match(ui.text(), /Not compared: Zepto, /);
   assert.deepEqual(claims(ui), []);
 });
+/** Every store's search answers, in the order the pages open; `found` holds what some of them have. */
+async function answerAll(ui, found = {}, stores = all) {
+  const pages = {
+    instamart: "swiggy",
+    "amazon-now": "amazon",
+    "flipkart-minutes": "flipkart",
+  };
+  for (const store of PROVIDERS.filter((store) => stores.includes(store)))
+    await ui.capture(pages[store] ?? store, found[store]);
+}
+const both = () => ({
+  blinkit: [milk("blinkit", 0, 29)],
+  zepto: [milk("zepto", 0, 30)],
+});
+
+test("a store never set up is named as not compared, and no price is plainly lowest", async (t) => {
+  // A fresh install: Instamart was never set up, the other six answer.
+  const six = all.filter((store) => store !== "instamart");
+  const ui = await launch(t, false, six);
+  await ui.search();
+  await answerAll(ui, both(), six);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, lowest of the 2 stores checked on/);
+  assert.match(ui.text(), /Lowest of 2 \| Not compared: Instamart/);
+  await ui.press(/^Add Amul/);
+  assert.match(ui.text(), /Lowest of the 2 stores checked/);
+  assert.match(ui.text(), /Not compared: Instamart\./);
+  assert.ok(!ui.text().split(" | ").includes("Lowest"));
+});
+
+test("a price is plainly lowest once all seven stores have answered", async (t) => {
+  const ui = await launch(t, false, all);
+  await ui.search();
+  await answerAll(ui, both());
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, lowest on Blinkit/);
+  assert.ok(ui.text().split(" | ").includes("Lowest"));
+  assert.doesNotMatch(ui.text(), /Not compared/);
+});
+
+test("someone with two stores is told of both comparisons and the five left out", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await answerAll(ui, both(), ["blinkit", "zepto"]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, lowest of the 2 stores checked on/);
+  assert.match(ui.text(), /Lowest of 2 \| Not compared: 5 stores/);
+});
+
 test("a store whose check finds no products isn't left out of a comparison silently", async (t) => {
   const ui = await launch(t);
   await ui.search();
@@ -579,7 +629,7 @@ test("a store whose check finds no products isn't left out of a comparison silen
   await ui.press("Close Blinkit");
   ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
   await ui.press(/^Add Amul/);
-  assert.match(ui.text(), /Not compared: Blinkit\./);
+  assert.match(ui.text(), /Not compared: Blinkit, /);
   assert.deepEqual(claims(ui), []);
 });
 test("one connected store makes no comparison", async (t) => {
@@ -589,13 +639,15 @@ test("one connected store makes no comparison", async (t) => {
   ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
   await ui.press(/^Add Amul/);
   assert.deepEqual(claims(ui), []);
-  assert.doesNotMatch(ui.text(), /Not compared/);
+  assert.match(ui.text(), /Not compared: 6 stores/);
 });
-test("a pack that only one of two stores has is said to be only there", async (t) => {
-  const ui = await launch(t);
+test("a pack that only one of the seven stores has is said to be only there", async (t) => {
+  const ui = await launch(t, false, all);
   await ui.search();
-  await ui.capture("zepto", [milk("zepto", 0, 30)]);
-  await ui.capture("blinkit", [milk("blinkit", 1, 45)]);
+  await answerAll(ui, {
+    blinkit: [milk("blinkit", 1, 45)],
+    zepto: [milk("zepto", 0, 30)],
+  });
   await ui.press(/^Add Amul/);
   assert.match(ui.text(), /Only on Zepto/);
 });

@@ -445,6 +445,15 @@ export function ProductTile({
           {claim?.short ?? ""}
         </Text>
       )}
+      {/* No line limit, so names wrap and are never cut; two lines are held so the grid stays put. */}
+      {!!missing.length && (
+        <Text
+          maxFontSizeMultiplier={GRID_TEXT_SCALE}
+          style={[s.meta, { minHeight: fixed(t.caption.lineHeight, 2).height }]}
+        >
+          {notCompared(missing, true)}
+        </Text>
+      )}
     </View>
   );
 }

@@ -430,6 +430,67 @@ test("the add sheet never calls a store cheapest for the whole cart", () => {
   act(() => renderer.unmount());
 });
 
+test("a tile names up to two stores left out and counts more; the sheets name them all, uncut", () => {
+  // The longest names, so the longest lines.
+  const out: Provider[] = [
+    "flipkart-minutes",
+    "amazon-now",
+    "bigbasket",
+    "instamart",
+    "jiomart",
+  ];
+  const names = [
+    "Flipkart Minutes",
+    "Amazon Now",
+    "BigBasket",
+    "Instamart",
+    "JioMart",
+  ];
+  const short = [
+    "Not compared: Flipkart Minutes",
+    "Not compared: Flipkart Minutes, Amazon Now",
+    "Not compared: 3 stores",
+    undefined,
+    "Not compared: 5 stores",
+  ];
+  for (const count of [1, 2, 3, 5]) {
+    for (const [component, said] of [
+      ["ProductTile", short[count - 1]],
+      ["AddSheet", `Not compared: ${names.slice(0, count).join(", ")}.`],
+      ["ProductSheet", `Not compared: ${names.slice(0, count).join(", ")}.`],
+    ] as const) {
+      const { renderer } = render(component, {
+        product: product([quote("zepto", "30"), quote("blinkit", "31")]),
+        cart: [],
+        connected: ["zepto", "blinkit"],
+        missing: out.slice(0, count),
+        now,
+        reduced: true,
+        initial: 0,
+        width: 112,
+      });
+      const line = renderer.root.find(
+        (node) =>
+          String(node.type) === "Text" &&
+          String(node.props.children).startsWith("Not compared"),
+      );
+      assert.equal(line.props.children, said, component);
+      // Nothing limits or replaces it: it wraps, and the screen reader reads what is shown.
+      const style = Object.assign({}, ...[line.props.style].flat());
+      for (const limit of [
+        line.props.numberOfLines,
+        line.props.ellipsizeMode,
+        line.props.accessibilityLabel,
+        style.height,
+        style.maxHeight,
+        style.width,
+      ])
+        assert.equal(limit, undefined, component);
+      act(() => renderer.unmount());
+    }
+  }
+});
+
 test("lowest is said plainly, with the number of stores compared, or not at all", () => {
   const all = PROVIDERS;
   const pack = (count: number, ...more: ReviewItem[]) => {
