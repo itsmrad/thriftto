@@ -331,7 +331,7 @@ test("items are added one at a time, once each, for the remaining quantity", () 
     web.mounted().map((job) => [job.id, job.kind === "cart" && job.quantity]),
     [[`zepto:${pvid}`, 2]],
   );
-  assert.equal(web.timers[0]?.ms, 30_000);
+  assert.equal(web.timers[0]?.ms, 36_000);
   web.reply(`zepto:${pvid}`, { status: "added", added: 2, priceInr: "27" });
   web.reply(`zepto:${pvid}`, { status: "added", added: 2, priceInr: "27" });
   assert.deepEqual(
@@ -731,6 +731,105 @@ test("Minutes waits for a settled stepper and surfaces store rejections instead 
   }
 });
 
+test("an add the store takes back is never confirmed or tapped again on any store path", async () => {
+  const fixture = readFileSync(
+    new URL(
+      "../../../packages/capture/test/fixtures/live-instamart-search.html",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const milk = searchIdentity(
+    "instamart",
+    "Nandini GoodLife Toned Milk",
+    "1 l",
+  );
+  assert.ok(milk);
+  const blinkit = blinkitPage();
+  for (const [name, html, href, params] of [
+    [
+      "instamart",
+      fixture,
+      milk.productUrl,
+      {
+        productId: milk.productId,
+        pack: "1 l",
+        priceInr: "80",
+        searchOnly: true,
+      },
+    ],
+    ["blinkit", blinkit.document.toString(), blinkit.href, blinkit.params],
+    [
+      "zepto",
+      `<a data-testid="product-card" href="${url(pvid)}"><div><span>Milk</span><span>500 ml</span><span>₹27</span><button>ADD</button></div></a>`,
+      "https://www.zepto.com/search?query=milk",
+      { ...target, label: "Milk" },
+    ],
+    [
+      "bigbasket",
+      '<li><a href="/pd/123/milk/">Milk</a><span>500 ml</span><span>₹27</span><button>Add</button></li>',
+      "https://www.bigbasket.com/ps/?q=milk",
+      { ...target, productId: "123", label: "Milk" },
+    ],
+  ] as const) {
+    // The store draws the stepper at `shown` ms and takes it back at `undone` ms.
+    for (const [shown, undone, expected] of [
+      [0, Infinity, "added"],
+      [1000, Infinity, "added"],
+      [0, 500, "not_confirmed"],
+      [0, 2250, "not_confirmed"],
+      [1500, 2750, "not_confirmed"],
+    ] as const) {
+      const { document } = parseHTML(html);
+      for (const tag of ["a", "li", "span", "div", "button", "img"])
+        Object.getPrototypeOf(
+          document.createElement(tag),
+        ).getBoundingClientRect = () => ({ width: 40, height: 20 });
+      const add = document.querySelector<HTMLElement>('button,[role="button"]');
+      const slot = document.createElement("div");
+      assert.ok(add);
+      add.replaceWith(slot);
+      slot.append(add);
+      let clicks = 0;
+      let clicked: number | undefined;
+      let now = 0;
+      const draw = () => {
+        if (clicked === undefined) return;
+        const stepper = now - clicked >= shown && now - clicked < undone;
+        if (stepper === !add.isConnected) return;
+        if (stepper)
+          slot.innerHTML =
+            '<button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button>';
+        else slot.replaceChildren(add);
+      };
+      add.addEventListener("click", () => {
+        clicks++;
+        clicked = now;
+        draw();
+      });
+      const result = await runCart(
+        document,
+        href,
+        { ...params, quantity: 1 },
+        [],
+        undefined,
+        (elapsed) => {
+          now = elapsed;
+          draw();
+        },
+      );
+      assert.equal(clicks, 1, name);
+      assert.equal(
+        result.reason ?? result.status,
+        expected,
+        `${name}: shown ${shown}, undone ${undone}`,
+      );
+      if (expected === "added") assert.ok(now >= 2500, name);
+      else assert.equal(result.added, 0);
+    }
+  }
+});
+
 function blinkitPage() {
   const fixture = readFileSync(
     new URL(
@@ -986,6 +1085,7 @@ test("only a visible stepper readback releases the completion receipt", async ()
   };
   const channel = bridge("one", href, params.productId);
   assert.ok(channel.commit(href));
+  let now = 0;
   runInNewContext(
     channel.script(
       `window.__thrifttoCart=${JSON.stringify(params)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage("receipt");${cartScript}`,
@@ -999,7 +1099,11 @@ test("only a visible stepper readback releases the completion receipt", async ()
       location: { href, pathname: new URL(href).pathname },
       getComputedStyle: () => ({ visibility: "visible", display: "block" }),
       addEventListener: (_: string, start: () => void) => start(),
-      setTimeout,
+      Date: { now: () => now },
+      setTimeout: (fn: () => void, ms: number) => {
+        now += ms;
+        queueMicrotask(fn);
+      },
     },
   );
   await new Promise((resolve) => setImmediate(resolve));

@@ -497,7 +497,7 @@ export function startCheckout(options: {
     jobs,
     parallel: 1,
     timeoutMs: jobs.reduce(
-      (ms, job) => Math.max(ms, 24_000 + 3000 * job.quantity),
+      (ms, job) => Math.max(ms, 24_000 + 6000 * job.quantity),
       ITEM_TIMEOUT_MS,
     ),
     mount: (jobs) => {

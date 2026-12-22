@@ -30,7 +30,7 @@ const MINUS =
   /^(?:[-−–]|decrease(?: quantity)?|decrement|remove(?: one| item| from cart)?|minus)$/i;
 const CONTROLS = 'button,[role="button"]';
 const SETTLE_MS = 8000;
-const CONFIRM_MS = 3000;
+const CONFIRM_MS = 6000;
 
 const view = window as CartWindow;
 const params = view.__thrifttoCart as
@@ -753,21 +753,35 @@ function minutesFeedback(card: Element) {
     return "not_confirmed";
 }
 
-async function minutesReadback(id: string, card: Element) {
+/** Stores draw the new quantity before their server accepts it and may take it back, so it must hold. */
+async function settledCount(
+  id: string,
+  before: number,
+  readback: boolean,
+  card: Element,
+) {
+  const minutes = params?.label && url.hostname === "www.flipkart.com";
   const start = Date.now();
-  let stable: number | undefined;
+  let count: number | undefined;
+  let since = start;
   return until(() => {
-    const reason = minutesFeedback(card);
+    const reason = minutes && minutesFeedback(card);
     if (reason) return { reason };
-    const stepper = listingTarget(id, true);
-    if (!stepper || paise(stepper.priceInr) !== paise(params?.priceInr ?? "")) {
-      stable = undefined;
+    const next = target(id, readback);
+    if (
+      !next ||
+      next.count === before ||
+      paise(next.priceInr) !== paise(params?.priceInr ?? "")
+    ) {
+      count = undefined;
       return;
     }
-    stable ??= Date.now();
-    if (Date.now() - start >= 2500 && Date.now() - stable >= 1500)
-      return stepper;
-  }, 6000);
+    if (next.count !== count) {
+      count = next.count;
+      since = Date.now();
+    }
+    if (Date.now() - start >= 2500 && Date.now() - since >= 1500) return next;
+  }, CONFIRM_MS);
 }
 
 async function run(id: string, quantity: number, expected: string) {
@@ -805,14 +819,13 @@ async function run(id: string, quantity: number, expected: string) {
     if (!active()) return;
     const bar = cartBar();
     if (__DEV__ && added > 0) traceTarget(id, "before", current.element);
-    const minutes = params?.label && url.hostname === "www.flipkart.com";
     current.button.click();
-    const result = minutes
-      ? await minutesReadback(id, current.element)
-      : await until(() => {
-          const next = target(id, before + 1 === quantity);
-          return next && next.count !== before ? next : undefined;
-        }, CONFIRM_MS);
+    const result = await settledCount(
+      id,
+      before,
+      before + 1 === quantity,
+      current.element,
+    );
     if (result && "reason" in result) {
       if (__DEV__) traceTarget(id, "after", current.element);
       return post(
@@ -854,12 +867,14 @@ async function run(id: string, quantity: number, expected: string) {
       active()
     ) {
       after.minus.click();
-      after = await until(() => {
-        const next = target(id);
-        return next?.count === quantity && pageState(0) === "ok"
-          ? next
-          : undefined;
-      }, CONFIRM_MS);
+      const reduced = await settledCount(
+        id,
+        after.count,
+        false,
+        current.element,
+      );
+      after = reduced && "count" in reduced ? reduced : undefined;
+      if (pageState(0) !== "ok") after = undefined;
     }
     if (
       !after ||
