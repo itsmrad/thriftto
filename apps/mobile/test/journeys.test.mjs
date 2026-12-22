@@ -214,6 +214,8 @@ test("Forget says what stays, and each button does only its own job", async (t) 
         `Connect your stores. ${kept ? 2 : 0} of 7 connected`,
       );
       assert.equal(has(ui, "Forget saved location"), kept);
+      const list = await ui.storage.getItem("thriftto.storeAccess");
+      assert.equal(list.includes('"connected"'), kept);
       assert.equal(
         has(ui, "Close store list"),
         choice === "Forget and show stores",
