@@ -887,6 +887,22 @@ test("guest onboarding walks through unconnected stores and offers login only wh
   act(() => renderer.unmount());
 });
 
+test("away from iPhone, Disconnect points to the store's page without the iPhone warning", () => {
+  const alert = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    { states: {}, results: {}, connected: ["blinkit"], reduced: true },
+    { alert },
+    "ConnectStores",
+  );
+  press("Disconnect Blinkit");
+  assert.equal(
+    String(alert.mock.calls[0]?.arguments[1]),
+    "thriftto stops comparing Blinkit. You may still be signed in to Blinkit on this phone, and it may remember your address. To sign out, use Blinkit’s own page.",
+  );
+  act(() => renderer.unmount());
+});
+
 test("Minutes offers a login shortcut beside its location setup", () => {
   const open = test.mock.fn();
   const { renderer, press } = renderScreen(
