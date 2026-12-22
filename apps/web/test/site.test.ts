@@ -208,7 +208,7 @@ test("home and the app page show no rupee price, and every picture loads", async
 
 // Nothing is proven yet, sharing isn't built, and searching in the app puts no price here.
 const untrue =
-  /live prices|after someone searches|prices appear here|get the app|will fill up|once people|works? (today|now|in the app)|rides next/i;
+  /live prices|after someone searches|prices appear here|get the app|will fill up|once people|works? (today|now|in the app)|rides next|stores? checked|\} checked/i;
 
 test("no page says that the app fills this website, or that a mode works", async () => {
   // The source covers states a test can't reach, such as a search with no result.

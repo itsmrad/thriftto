@@ -32,6 +32,22 @@ export function FocusMain() {
     // Next has already scrolled, or restored the place on Back.
     document.getElementById("content")?.focus({ preventScroll: true });
   }, [path]);
+  // A link to a part of this page scrolls there but leaves focus behind, so the next Tab jumps back.
+  useEffect(() => {
+    function follow(event: MouseEvent) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+        return;
+      const href = (event.target as Element)
+        .closest('a[href^="#"]')
+        ?.getAttribute("href");
+      const part = href && document.getElementById(href.slice(1));
+      if (!part) return;
+      part.tabIndex = -1;
+      part.focus({ preventScroll: true });
+    }
+    document.addEventListener("click", follow);
+    return () => document.removeEventListener("click", follow);
+  }, []);
   return null;
 }
 

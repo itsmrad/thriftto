@@ -14,7 +14,7 @@ import { changeList, type Entry, type Item } from "../list";
 import type { Provider } from "../stores";
 import { priceAge } from "../units";
 import { Icon, Store } from "./icons";
-import { useAging } from "./snapshot";
+import { ask, useAging } from "./snapshot";
 
 const List = createContext<{
   items: Entry[];
@@ -268,7 +268,7 @@ export function Header() {
                 event.preventDefault();
                 setNextPin(value);
                 confirm.current?.showModal();
-              }
+              } else ask();
             }}
           >
             <label className="field pin-field">

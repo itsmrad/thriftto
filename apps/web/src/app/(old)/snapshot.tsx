@@ -1,7 +1,54 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useReducer, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+
+// Set while something the person asked for is loading; a page opened directly has none.
+let asked: { from: Element | null; typed: string } | null = null;
+
+const typed = (element: Element | null) =>
+  element instanceof HTMLInputElement ? element.value : "";
+
+/** Call when the person starts a request: the heading of what loads takes focus. */
+export function ask() {
+  const from = document.activeElement;
+  asked = { from, typed: typed(from) };
+}
+
+export function Heading({ children }: { children: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!asked) return;
+    const now = document.activeElement;
+    // Focus anywhere else, or new words in the box, means the person has moved on.
+    if (
+      now === document.body ||
+      now?.id === "content" ||
+      (now === asked.from && typed(now) === asked.typed)
+    )
+      heading.current?.focus({ preventScroll: true });
+    asked = null;
+  }, []);
+  // Snapshot can swap this heading for its own: the next one takes over the focus.
+  useLayoutEffect(() => {
+    const element = heading.current;
+    return () => {
+      if (document.activeElement === element) ask();
+    };
+  }, []);
+  return (
+    <h1 ref={heading} tabIndex={-1}>
+      {children}
+    </h1>
+  );
+}
 
 export function Snapshot({
   expires,
@@ -34,12 +81,19 @@ export function Snapshot({
   if (!expired) return children;
   return (
     <section className="panel empty">
-      <h1>Prices need a refresh</h1>
+      <Heading>Prices need a refresh</Heading>
       <p role="status">
         Some offers are now over 15 minutes old. Check again before comparing
         stores.
       </p>
-      <button className="paste" type="button" onClick={() => router.refresh()}>
+      <button
+        className="paste"
+        type="button"
+        onClick={() => {
+          ask();
+          router.refresh();
+        }}
+      >
         Refresh prices
       </button>
     </section>
@@ -73,7 +127,13 @@ export function useAging(times: string[]) {
 export function Retry() {
   const router = useRouter();
   return (
-    <button type="button" onClick={() => router.refresh()}>
+    <button
+      type="button"
+      onClick={() => {
+        ask();
+        router.refresh();
+      }}
+    >
       Try again
     </button>
   );

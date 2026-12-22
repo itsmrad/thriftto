@@ -578,7 +578,7 @@ function Compare() {
     !!query.trim() &&
     (Object.keys(storeResults).length > 0 || !connected.length);
 
-  const missing = missingStores(storeResults, connected, states);
+  const missing = missingStores(storeResults, connected);
 
   const now = useQuoteTime();
   const matches = useProducts(
@@ -1750,7 +1750,6 @@ const s = StyleSheet.create({
     gap: space.s,
   },
   picker: {
-    borderRadius: 0, // the button's round ends would cut the first letters
     flexShrink: 1,
     minWidth: 0,
     alignItems: "flex-start",

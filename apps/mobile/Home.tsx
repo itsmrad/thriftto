@@ -249,9 +249,11 @@ export function Home({
 
 const s = StyleSheet.create({
   home: { paddingTop: space.s },
-  grow: { flex: 1, minWidth: 0 },
+  // Sized by its words, so large text sends the action to the next line instead of squeezing them.
+  grow: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
   section: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "flex-end",
     gap: space.s,
     marginTop: space.l,

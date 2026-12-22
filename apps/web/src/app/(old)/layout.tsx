@@ -3,6 +3,7 @@ import "./styles.css";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
+import { SkipLink } from "../(site)/nav-link";
 import { Header, ShoppingList } from "./shopping";
 
 export const metadata: Metadata = {
@@ -18,9 +19,7 @@ export default async function Layout({ children }: { children: ReactNode }) {
     <html lang="en-IN">
       <body>
         <ShoppingList>
-          <a className="skip" href="#content">
-            Skip to content
-          </a>
+          <SkipLink />
           <Header />
           {children}
         </ShoppingList>

@@ -205,12 +205,22 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     provider: Provider,
     session: Session | "price-gate" | undefined | "recheck",
   ) {
-    if (session === "recheck" || session === "unclear")
+    // Looking at the store again drops what was read, not what a price check asked for.
+    if (session === "recheck")
       setSessions(({ [provider]: old, ...rest }) =>
         old === "price-gate" ? { ...rest, [provider]: old } : rest,
       );
+    else if (session === "unclear")
+      setSessions(({ [provider]: _, ...rest }) => rest);
     else if (session)
       setSessions((previous) => ({ ...previous, [provider]: session }));
+    // A later check that didn't ask for a sign-in ends "Sign in required".
+    else
+      setSessions((previous) => {
+        if (previous[provider] !== "price-gate") return previous;
+        const { [provider]: _, ...rest } = previous;
+        return rest;
+      });
   }
   const [states, setStates] = useState<Connections>();
   const [firstRun, setFirstRun] = useState(false);
@@ -391,7 +401,6 @@ export function StorePage({
       : page.uri;
   const storefront = useRef<WebView>(null);
   const opened = useRef(false);
-  const [diagnostic, setDiagnostic] = useState<string>();
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [notice, setNotice] = useState("");
@@ -420,11 +429,34 @@ export function StorePage({
   const channel = useRef("");
   const activeUrl = useRef(page.uri);
   const ownAddress = useRef(page.uri);
+  // The sign-in check has two answers. Without one in time, the page says it couldn't tell.
+  const answered = notice === "Guest" || notice === "Signed in";
+  const [untold, setUntold] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const waiting = accountOnly && !answered && !untold;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(
+      () => setUntold(true),
+      storeTimeout(page.provider),
+    );
+    return () => clearTimeout(timer);
+  }, [waiting, page.provider]);
+  const unsure = untold && !answered;
   // The user can sign out on the store's own page, so an answer read before it changed no longer counts.
   function dropSignIn() {
     if (page.mode !== "session") return;
+    // A dropped answer means waiting for one again.
+    if (answered) setUntold(false);
     setNotice("");
     observe?.(page.provider, "recheck");
+  }
+  // A store that sends the page to its sign-in form may only want the password again, so neither "Signed in" nor "Guest" is claimed.
+  function noteSignIn(url: string) {
+    // Not when the user opened the sign-in page themselves.
+    const sent = url !== page.uri && signInRedirect(page.uri, url);
+    if (sent) observe?.(page.provider, "recheck");
+    return sent;
   }
   const pressed = useRef<string>(undefined);
   const isLocationPage = (url: string) =>
@@ -557,7 +589,6 @@ export function StorePage({
     if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
-    setDiagnostic(undefined);
     setNotice("Checking for prices…");
     verification.current = startSearch({
       query: "milk",
@@ -573,7 +604,6 @@ export function StorePage({
           unverified(state, outcome);
           if (!background && instamartRefused(provider, outcome))
             return pause();
-          setDiagnostic(state === "retry" ? outcome.diagnostic : undefined);
           setRetry(state === "retry" || state === "login");
           setNotice(
             outcome.status === "attention" && outcome.reason === "quickService"
@@ -633,6 +663,7 @@ export function StorePage({
       <View style={s.grow}>
         {createElement(Web, {
           ...shared,
+          key: attempt,
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
@@ -706,7 +737,7 @@ export function StorePage({
                 return;
               }
               if (state === "session:unclear")
-                return observe?.(page.provider, "unclear");
+                return observe?.(page.provider, "recheck");
               if (state === "session:guest" || state === "session:signed-in") {
                 if (accountOnly)
                   setNotice(state === "session:guest" ? "Guest" : "Signed in");
@@ -778,7 +809,6 @@ export function StorePage({
             verification.current = undefined;
             setJobs([]);
             setLoaded(false);
-            setDiagnostic(undefined);
             setNotice("Couldn’t load the store. Close and retry.");
             fallback("retry");
           },
@@ -799,6 +829,7 @@ export function StorePage({
             pause();
           },
           onLoad: (event) => {
+            noteSignIn(event.nativeEvent.url);
             if (settled.current) return;
             if (
               (background || (sync && dropRefusal)) &&
@@ -856,15 +887,14 @@ export function StorePage({
               signInRedirect(page.uri, request.url)
             ) {
               opened.current = false;
+              observe?.(page.provider, "recheck");
               setUri("https://www.amazon.in/");
               return false;
             }
             if (background) {
               if (request.isTopFrame === false) return false;
               if (isLocationPage(request.url)) return true;
-              fallback(
-                signInRedirect(page.uri, request.url) ? "login" : "address",
-              );
+              fallback(noteSignIn(request.url) ? "login" : "address");
               return false;
             }
             const decision = visibleDecision(
@@ -955,10 +985,10 @@ export function StorePage({
           )}
         </Bar>
         <View style={s.instructions}>
-          {page.mode !== "buy" && (
+          {page.mode !== "buy" && !unsure && (
             <Text style={s.note}>
               {page.mode === "session"
-                ? `${accountOnly ? `Checking sign-in on ${name}` : `${name}’s own page`}. Close to return to stores.`
+                ? `${accountOnly && !answered ? `Checking sign-in on ${name}` : `${name}’s own page`}. Close to return to stores.`
                 : page.mode === "checkout"
                   ? checkoutLogin
                     ? page.provider === "bigbasket"
@@ -969,6 +999,30 @@ export function StorePage({
                     ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
                     : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
             </Text>
+          )}
+          {unsure && (
+            <>
+              <Text accessibilityLiveRegion="polite" style={s.note}>
+                Couldn’t tell if you’re signed in to {name}.
+              </Text>
+              <Button
+                accessibilityLabel="Try again"
+                onPress={() => {
+                  ownAddress.current = page.uri;
+                  setUri(page.uri);
+                  setNotice("");
+                  // The old page's one-time code goes with it.
+                  channel.current = "";
+                  setUntold(false);
+                  setAttempt(attempt + 1);
+                }}
+              >
+                <Text style={s.action}>Try again</Text>
+              </Button>
+              <Button accessibilityLabel="Close" onPress={close}>
+                <Text style={s.action}>Close</Text>
+              </Button>
+            </>
           )}
           {guest && (
             <Button
@@ -993,7 +1047,6 @@ export function StorePage({
               {notice}
             </Text>
           )}
-          {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>
         {busy ? (
           <View style={s.instructions}>
@@ -1516,6 +1569,8 @@ export function ConnectStores({
   close: () => void;
   reduced: boolean;
 }) {
+  // Beside the mark and the actions, large text leaves a column narrower than a word.
+  const large = useWindowDimensions().fontScale > 1.4;
   const remaining = PROVIDERS.filter(
     (provider) =>
       !connected.includes(provider) && typeof states[provider] !== "object",
@@ -1648,11 +1703,6 @@ export function ConnectStores({
             ? result
             : undefined;
         const name = STORES[provider].name;
-        const diagnostic =
-          typeof result === "object" &&
-          (attention || debug || states[provider] === "retry")
-            ? result.diagnostic
-            : undefined;
         const access = on ? "connected" : accessFor(provider);
         const session = sessions[provider];
         const accountPage = accountPages?.[provider];
@@ -1664,35 +1714,43 @@ export function ConnectStores({
               : session === "price-gate" && !on
                 ? "Sign in required for prices"
                 : "Sign-in status unknown";
+        // A failed search never reads "Connected".
+        const failed = on ? attention : undefined;
         const state = pending.includes(provider)
           ? "Syncing…"
-          : typeof access === "object"
-            ? connectionLabel(provider, access)
-            : {
-                address: "Set location",
-                login:
-                  provider === "flipkart-minutes" ? minutesSignIn : "Sign in",
-                retry: "Retry",
-                connected: "Connected",
-              }[access];
+          : failed
+            ? failed.status === "timed_out"
+              ? "Didn’t load. Open to check"
+              : instamartRefused(provider, failed)
+                ? "Didn’t load"
+                : ATTENTION_TEXT[failed.reason]
+            : typeof access === "object"
+              ? connectionLabel(provider, access)
+              : {
+                  address: "Set location",
+                  login:
+                    provider === "flipkart-minutes" ? minutesSignIn : "Sign in",
+                  retry: "Retry",
+                  connected: "Connected",
+                }[access];
         return (
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : ""}`}
               accessibilityValue={session ? undefined : { text: account }}
               onPress={() => setup(provider)}
-              style={s.rowMain}
+              style={[s.rowMain, large && s.stacked]}
             >
               <StoreMark provider={provider} />
-              <View style={s.grow}>
+              <View style={!large && s.grow}>
                 <Text style={s.name}>{name}</Text>
                 <Text style={s.note}>{account}</Text>
                 <Text
                   style={[
                     s.badge,
-                    on && s.bestText,
-                    access === "retry" && s.warn,
+                    on && !failed && s.bestText,
+                    (access === "retry" || failed) && s.warn,
                   ]}
                 >
                   {state}
@@ -1703,25 +1761,20 @@ export function ConnectStores({
                     <Text style={s.note}>
                       {instamartRefused(provider, result)
                         ? INSTAMART_BUSY
-                        : on && provider === "instamart" && attention
-                          ? attention.status === "timed_out"
-                            ? STATUS_TEXT.timed_out
-                            : ATTENTION_TEXT[attention.reason]
-                          : on && unshown.includes(provider)
-                            ? `${UNCONFIRMED} · Check in ${name}`
-                            : on ||
-                                (synced.includes(provider) &&
-                                  (access === "retry" ||
-                                    session === "price-gate"))
-                              ? `Location synced · ${area.locality}`
-                              : session === "price-gate"
-                                ? UNCONFIRMED
-                                : access === "login"
-                                  ? "Sign in to set location"
-                                  : `Finish location on ${name}`}
+                        : on && unshown.includes(provider)
+                          ? `${UNCONFIRMED} · Check in ${name}`
+                          : on ||
+                              (synced.includes(provider) &&
+                                (access === "retry" ||
+                                  session === "price-gate"))
+                            ? `Location synced · ${area.locality}`
+                            : session === "price-gate"
+                              ? UNCONFIRMED
+                              : access === "login"
+                                ? "Sign in to set location"
+                                : `Finish location on ${name}`}
                     </Text>
                   )}
-                {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
@@ -1801,6 +1854,9 @@ export function Results({
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
   ];
   const none = noneConfirmed(connected, unshown);
+  // A store to check needs more than one line, which a sideways strip would cut off.
+  const sideways =
+    hasProducts && !connected.some((provider) => unshown.includes(provider));
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
@@ -1828,7 +1884,6 @@ export function Results({
           : address
             ? (ADDRESS_PAGES[provider] ?? result.url)
             : result.url,
-        diagnostic: result.diagnostic,
         hint:
           result.status === "attention"
             ? (address ?? ATTENTION_TEXT[result.reason])
@@ -1879,12 +1934,11 @@ export function Results({
   else if (searching) heldSlot.current = true;
   const reserveAttention =
     hasProducts && (Boolean(attention) || searching || heldSlot.current);
-  const details = issues.map(({ provider, hint, diagnostic, address }) => (
+  const details = issues.map(({ provider, hint, address }) => (
     <View key={provider} style={s.detail}>
       <Text style={[s.note, s.warn]}>
         {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
       </Text>
-      {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
       {provider === "flipkart-minutes" &&
         address &&
         !connected.includes(provider) && (
@@ -1910,8 +1964,8 @@ export function Results({
         </Text>
       )}
       <ScrollView
-        horizontal={hasProducts}
-        contentContainerStyle={[s.chips, !hasProducts && s.wrap]}
+        horizontal={sideways}
+        contentContainerStyle={[s.chips, !sideways && s.wrap]}
       >
         {providers.map((provider) => {
           const name = STORES[provider].name;
@@ -1932,13 +1986,18 @@ export function Results({
           const state =
             result === "loading"
               ? STATUS_TEXT.loading
-              : on && result?.status === "found"
-                ? `${result.items.length} found`
-                : on && result?.status === "no_results"
-                  ? "No matches"
-                  : retrySetup
-                    ? `${name}: Couldn’t verify prices. Retry`
-                    : connectionLabel(provider, access);
+              : on && issue
+                ? (issue.address ??
+                  (result?.status === "timed_out"
+                    ? `${name} didn’t load. Open to check`
+                    : `${name}: ${issue.hint}`))
+                : on && result?.status === "found"
+                  ? `${result.items.length} found`
+                  : on && result?.status === "no_results"
+                    ? "No matches"
+                    : retrySetup
+                      ? `${name}: Couldn’t verify prices. Retry`
+                      : connectionLabel(provider, access);
           const uncertain = on && unshown.includes(provider);
           const content = (
             <>
@@ -1973,11 +2032,8 @@ export function Results({
           return issue || !on ? (
             <Button
               key={provider}
-              accessibilityLabel={
-                issue?.address ??
-                (access === "retry" && !retrySetup ? `Retry ${name}` : state)
-              }
-              style={[s.chip, s.issue]}
+              accessibilityLabel={`${issue?.address ?? (access === "retry" && !retrySetup ? `Retry ${name}` : state)}${uncertain ? `. ${UNCONFIRMED}` : ""}`}
+              style={[s.chip, s.issue, uncertain && s.wrap]}
               onPress={() => openStore(provider)}
             >
               {content}
@@ -1986,7 +2042,7 @@ export function Results({
             <Button
               key={provider}
               accessibilityLabel={`${name}: ${state}. ${UNCONFIRMED}. Check in ${name}`}
-              style={s.chip}
+              style={[s.chip, s.wrap]}
               onPress={() =>
                 fix(
                   provider,
@@ -2068,13 +2124,6 @@ const s = StyleSheet.create({
     padding: 14,
     borderRadius: design.offer,
   },
-  diagnostic: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: c.muted,
-    marginTop: 6,
-    fontVariant: ["tabular-nums"],
-  },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   spacer: { width: design.target },
@@ -2131,6 +2180,11 @@ const s = StyleSheet.create({
     flexBasis: 175,
     gap: 12,
     justifyContent: "flex-start",
+  },
+  stacked: {
+    flexBasis: "100%",
+    flexDirection: "column",
+    alignItems: "flex-start",
   },
   name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
   results: { marginTop: 24, gap: 12 },
