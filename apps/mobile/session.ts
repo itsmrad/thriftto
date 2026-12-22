@@ -99,7 +99,7 @@ export function observeSession(
     else if (
       accountChip &&
       label &&
-      !/guest|sign ?in|log ?in|^(?:(?:my|your) )?(?:account|profile)$/i.test(
+      !/guest|sign ?in|log ?in|^(?:(?:my|your) )?(?:account|profile|orders)$/i.test(
         label,
       )
     )

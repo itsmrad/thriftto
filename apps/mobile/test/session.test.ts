@@ -141,11 +141,14 @@ test("a plain account link in the header is not proof, for any store", () => {
         `${provider} ${label}`,
       );
 });
-test("Flipkart Minutes: an account chip without a name is not proof", () =>
-  assert.equal(
-    read("flipkart-minutes", '<a href="/account/">My Account</a>'),
-    undefined,
-  ));
+test("Flipkart Minutes: an account chip without a name is not proof", () => {
+  for (const label of ["My Account", "Profile", "My Orders"])
+    assert.equal(
+      read("flipkart-minutes", `<a href="/account/">${label}</a>`),
+      undefined,
+      label,
+    );
+});
 test("jiomart: a greeting on the account button is not proof", () =>
   assert.equal(
     read("jiomart", '<span class="Header__user">Hi, Asha</span>'),
