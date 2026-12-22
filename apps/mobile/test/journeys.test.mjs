@@ -348,8 +348,8 @@ const instamartMilk = {
   priceInr: "29",
   available: true,
 };
-async function results(t) {
-  const ui = await launch(t);
+async function results(t, fees) {
+  const ui = await launch(t, false, undefined, undefined, fees);
   await ui.search();
   await ui.capture(
     "blinkit",
@@ -450,6 +450,128 @@ test("auto-adjust and pinned choice reach cart", async (t) => {
     ui.webs().map((web) => web.source.uri),
     ["https://blinkit.com/"],
   );
+});
+test("no screen claims a lowest price or a saving without its limit", async (t) => {
+  const ui = await results(t);
+  const said = [];
+  const look = () => said.push(...ui.text().split(" | "), ...ui.labels());
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  look();
+  await ui.press("Close product");
+  for (const [name, store] of [
+    ["Amul", "Zepto"],
+    ["Nandini", "Blinkit"],
+  ]) {
+    await ui.press(new RegExp(`^Add ${name}`));
+    look();
+    await ui.press(new RegExp(`^${store}, `));
+    look();
+    await ui.press(new RegExp(`^Add 1 ${name}`));
+  }
+  await ui.press(/^View cart/);
+  look();
+  for (const name of ["Amul", "Nandini"]) {
+    await ui.press(new RegExp(`^${name} .*Switch to auto-adjust`));
+    look();
+  }
+  await ui.press("Close cart");
+  await ui.press("Ask thriftto or paste a list");
+  await ui.change("Shopping list", "milk");
+  await ui.press("Preview list");
+  await ui.press(/^Search stores for/);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)], "ok", "signed-in");
+  await ui.capture("zepto", [milk("zepto", 0, 30)], "ok", "guest");
+  await ui.press(/^Amul Toned Milk · .*Zepto/);
+  look();
+  assert.match(said.join("|"), /Possible plan · ₹/);
+  const limit = /on items and estimated fees\. Other charges not known\./;
+  const claims = [
+    ...new Set(
+      said.filter((text) =>
+        /cheap|recommend|sav(?:e|es|ing|ings) ₹|less than|more than|^lowest \w/i.test(
+          text,
+        ),
+      ),
+    ),
+  ];
+  assert.ok(
+    claims.some((text) => /^Lowest of the 2 stores checked, on/.test(text)),
+  );
+  assert.ok(claims.some((text) => /^Pinned items cost/.test(text)));
+  assert.ok(claims.some((text) => /^Apply suggestion.*less than/.test(text)));
+  assert.deepEqual(
+    claims.filter((text) => !limit.test(text)),
+    // These are about one item's price at the stores, not about a basket.
+    [
+      "Lowest of 2",
+      "Lowest of the 2 stores checked",
+      "Save ₹1 vs the most expensive store",
+      "Zepto, ₹30, +₹1 more than Blinkit, in stock, Seen just now",
+      "Blinkit, ₹45, +₹13 more than Zepto, in stock, Seen just now",
+    ],
+  );
+});
+test("the cart counts the stores it compared and gives the reason for each other one", async (t) => {
+  const five = ["blinkit", "zepto", "bigbasket", "flipkart-minutes", "jiomart"];
+  const ui = await launch(t, false, five, undefined, null);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  await ui.capture("bigbasket", []);
+  await ui.capture("flipkart", [], "blocked");
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Zepto, ₹30/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^View cart/);
+  await ui.press(/^Amul .*Switch to auto-adjust/);
+  const reasons =
+    /Left out: Blinkit \(fees not known\), BigBasket \(0 of 1 item\)\. Not compared: Instamart, Amazon Now, Flipkart Minutes, JioMart\./;
+  assert.match(ui.text(), reasons);
+  // Only Zepto could be compared, so nothing is said to be the lowest.
+  assert.match(ui.text(), /Your plan/);
+  assert.doesNotMatch(ui.text(), /Lowest[^|]* on items/);
+});
+test("a store that timed out on one item's search is not compared, whatever it said about another", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Blinkit, ₹29/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 1, 45)]);
+  await ui.tick(120_000);
+  assert.match(ui.text(), /Didn’t load in time/);
+  await ui.press(/^Add Nandini/);
+  await ui.press(/^Add 1 Nandini/);
+  await ui.press(/^View cart/);
+  assert.match(ui.text(), /Not compared: Zepto, Instamart, BigBasket/);
+  assert.doesNotMatch(ui.text(), /Zepto \(\d of 2 items\)/);
+  // A refresh asks again. Now Zepto answers for both, and has only one.
+  await ui.press("Refresh cart prices");
+  await ui.press(/^Refresh prices/);
+  for (let web = ui.webs()[0]; web; web = ui.webs()[0]) {
+    const index = /Nandini/.test(decodeURIComponent(web.source.uri)) ? 1 : 0;
+    const store = web.source.uri.includes("zepto") ? "zepto" : "blinkit";
+    const found = store === "zepto" && index ? [] : [milk(store, index, 40)];
+    await ui.capture(store, found);
+  }
+  assert.match(ui.text(), /Left out: Zepto \(1 of 2 items\)\. Not compared/);
+});
+test("with the real fee settings a Blinkit cart shows no full total, saving or plan", async (t) => {
+  const ui = await results(t, null);
+  await ui.press(/^Add Nandini/);
+  await ui.press(/^Blinkit, ₹45/);
+  await ui.press(/^Add 1 Nandini/);
+  await ui.press(/^View cart/);
+  const text = ui.text();
+  assert.match(
+    text,
+    /Incomplete total \| From ₹45 \| ₹45 items · fees not known/,
+  );
+  assert.match(text, /Store total \| From ₹45 · fees not known/);
+  assert.match(text, /Delivery \| Unknown, shown at store/);
+  // Zepto sells the same milk for ₹32, but nobody knows what Blinkit adds to its ₹45.
+  assert.doesNotMatch(text, /Save |save |cheaper|estimated|Estimated|₹0/);
+  assert.ok(!ui.labels().some((label) => /^Apply suggestion/.test(label)));
 });
 test("location change invalidates results and session evidence before resync", async (t) => {
   const ui = await results(t);

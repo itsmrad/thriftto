@@ -429,19 +429,19 @@ export type StoreResult = {
   | { status: "timed_out"; url: string }
 );
 
+/** Whether a store answered a search, with products or without. */
+export const replied = (result: StoreResult | "loading" | undefined) =>
+  typeof result === "object" &&
+  (result.status === "found" || result.status === "no_results");
+
 /** Every store in the app without an answer in these results; one that isn't connected never counts as answered. */
 export function missingStores(
   results: Partial<Record<Provider, StoreResult | "loading">>,
   connected: readonly Provider[],
 ) {
-  return PROVIDERS.filter((provider) => {
-    const result = results[provider];
-    return (
-      !connected.includes(provider) ||
-      typeof result !== "object" ||
-      (result.status !== "found" && result.status !== "no_results")
-    );
-  });
+  return PROVIDERS.filter(
+    (provider) => !connected.includes(provider) || !replied(results[provider]),
+  );
 }
 
 export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {

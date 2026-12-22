@@ -4,6 +4,7 @@ import test from "node:test";
 import { splitRequest } from "../assist.ts";
 import {
   FEE_CONFIG,
+  feeNote,
   feesFor,
   optimizeBasket,
   planRecheck,
@@ -67,7 +68,7 @@ test("a higher observed item price can reduce the total at exactly free delivery
   assert.equal(result.best?.totalPaise, 45800);
   assert.equal(result.savingsPaise, 2400);
   assert.deepEqual(result.actions, [
-    "Move Milk 500 ml ×2 from Blinkit to Zepto: save ₹24 and reach free delivery on Zepto.",
+    "Move Milk 500 ml ×2 from Blinkit to Zepto. ₹24 less than your cart now on items and estimated fees. Other charges not known. Estimated free delivery on Zepto.",
   ]);
   assert.equal(result.exact, true);
 });
@@ -86,7 +87,7 @@ test("two moves share a single fee saving, never a per-line promise", () => {
   });
   assert.equal(result.savingsPaise, 2000);
   assert.deepEqual(result.actions, [
-    "Move Milk 500 ml ×1 from Blinkit to Zepto; Move Bread 500 ml ×1 from Blinkit to Zepto: save ₹20 and reach free delivery on Zepto.",
+    "Move Milk 500 ml ×1 from Blinkit to Zepto; Move Bread 500 ml ×1 from Blinkit to Zepto. ₹20 less than your cart now on items and estimated fees. Other charges not known. Estimated free delivery on Zepto.",
   ]);
 });
 
@@ -202,7 +203,7 @@ test("ties keep current store; single-store nudges require a strict net benefit"
         offers: [o],
       }).nudges,
       price === 169.01
-        ? ["Add ₹29.99 more on Zepto to get free delivery."]
+        ? ["Add ₹29.99 more on Zepto for free delivery, by our estimate."]
         : [],
     );
   }
@@ -235,7 +236,7 @@ test("default three orders; no partial plan if impossible", () => {
 
 test("pruned search agrees with exhaustive assignment across delivery tiers and order limits", () => {
   const stores = ["blinkit", "zepto", "bigbasket"] as const;
-  for (let seed = 1; seed <= 16; seed++) {
+  for (let seed = 1; seed <= 32; seed++) {
     const maxOrders = 1 + (seed % 3);
     const rows = Array.from({ length: 6 }, (_, i) =>
       stores.map((provider, j) =>
@@ -247,6 +248,31 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
       ),
     );
     const cart = rows.map(([o]) => line(o as ReviewItem));
+    // Every other round, Blinkit's fees are known only from a bill for some of these items.
+    const { blinkit } = FEE_CONFIG.stores;
+    const some = rows.filter((_, i) => (seed >> 1) & (1 << (i % 3)));
+    const rules = {
+      ...FEE_CONFIG.stores,
+      blinkit:
+        seed % 2
+          ? blinkit
+          : {
+              ...blinkit,
+              ...(seed % 4 ? { freeAtPaise: null, handlingPaise: null } : {}),
+              bill: {
+                observedAt: now.toISOString(),
+                itemsPaise: some.reduce(
+                  (sum, [o]) => sum + Number(o?.priceInr) * 100,
+                  0,
+                ),
+                fees: { delivery: 100, handling: 0, smallCart: 0, other: 0 },
+                minimum:
+                  seed % 8
+                    ? { state: "unclear" as const, paise: 99900 }
+                    : { state: "known" as const, paise: 15000 },
+              },
+            },
+    };
     let minimum = Infinity;
     for (let code = 0; code < 3 ** rows.length; code++) {
       const totals = new Map<Provider, number>();
@@ -258,10 +284,10 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
         );
       });
       if (totals.size > maxOrders) continue;
+      if (seed % 8 === 0 && (totals.get("blinkit") ?? 15000) < 15000) continue;
       let total = 0;
       for (const [p, subtotal] of totals)
-        total +=
-          subtotal + (feesFor(FEE_CONFIG.stores[p], subtotal) ?? Infinity);
+        total += subtotal + (feesFor(rules[p], subtotal) ?? Infinity);
       minimum = Math.min(minimum, total);
     }
     const result = optimizeBasket({
@@ -271,9 +297,79 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
       unconfirmed: [],
       now,
       maxOrders,
+      fees: rules,
     });
     assert.equal(result.best?.totalPaise, minimum);
     assert.ok(result.exact);
+  }
+});
+
+test("a dearer offer of the same store wins when it reaches free delivery", () => {
+  const jiomart = offer("jiomart", 210);
+  const cheap = offer("zepto", 198);
+  const dear = {
+    ...cheap,
+    id: "zepto:dear",
+    productId: "dear",
+    priceInr: "199",
+  };
+  const best = (offers: ReviewItem[]) => {
+    const { best, exact } = optimizeBasket({
+      cart: [line(jiomart)],
+      offers: [jiomart, ...offers],
+      connected,
+      unconfirmed: [],
+      now,
+    });
+    return [best?.assignments[0]?.offer.productId, best?.totalPaise, exact];
+  };
+  assert.deepEqual(best([cheap, dear]), ["dear", 19900, true]);
+  assert.deepEqual(best([dear, cheap]), ["dear", 19900, true]);
+  assert.deepEqual(best([cheap]), ["Milk", 21000, true]);
+});
+
+test("pruned search agrees with every assignment when a store sells a line at two prices", () => {
+  for (let seed = 1; seed <= 24; seed++) {
+    const items = Array.from({ length: 5 }, (_, i) =>
+      (["zepto", "bigbasket"] as const).flatMap((provider, j) =>
+        [0, 1].map((k) => ({
+          ...offer(
+            provider,
+            20 + ((seed * 13 + i * 29 + j * 31 + k * 11 * seed) % 60),
+            `Item ${i}`,
+          ),
+          productId: `${i}-${k}`,
+        })),
+      ),
+    );
+    const start = Array.from({ length: 5 }, (_, i) =>
+      offer("jiomart", 95, `Item ${i}`),
+    );
+    let lowest = Infinity;
+    for (let code = 0; code < 5 ** items.length; code++) {
+      const totals = new Map<Provider, number>();
+      items.forEach((row, i) => {
+        const o = row[Math.floor(code / 5 ** i) % 5] ?? start[i];
+        if (o)
+          totals.set(
+            o.provider,
+            (totals.get(o.provider) ?? 0) + Number(o.priceInr) * 100,
+          );
+      });
+      let total = 0;
+      for (const [p, subtotal] of totals)
+        total +=
+          subtotal + (feesFor(FEE_CONFIG.stores[p], subtotal) ?? Infinity);
+      lowest = Math.min(lowest, total);
+    }
+    const { best, exact } = optimizeBasket({
+      cart: start.map((o) => line(o)),
+      offers: [...start, ...items.flat()],
+      connected,
+      unconfirmed: [],
+      now,
+    });
+    assert.deepEqual([best?.totalPaise, exact], [lowest, true], `seed ${seed}`);
   }
 });
 
@@ -374,7 +470,10 @@ test("Ask thriftto serializes actual split assignments, delivery and cheapest co
   const plan = autoAdjust(autoCart(), split, connected, [], now);
   const payload = splitRequest(plan);
   assert.ok(payload);
-  assert.deepEqual(payload.single, plan.single);
+  assert.deepEqual(payload.single, {
+    provider: "flipkart-minutes",
+    totalPaise: 56900,
+  });
   assert.deepEqual(
     payload.split.map((o) => [o.provider, o.items, o.freeDelivery]),
     [
@@ -399,6 +498,7 @@ test("a ₹500 cart split across Zepto, Blinkit and Flipkart Minutes beats the c
   assert.deepEqual(plan.single, {
     provider: "flipkart-minutes",
     totalPaise: 56900,
+    feeState: "estimated",
   });
   assert.equal(plan.split?.totalPaise, 54400);
   assert.equal(plan.savesPaise, 2500);
@@ -410,7 +510,9 @@ test("a ₹500 cart split across Zepto, Blinkit and Flipkart Minutes beats the c
       ["flipkart-minutes", 9900, 0],
     ],
   );
-  assert.deepEqual(plan.nudges, ["Add ₹3 more on Zepto to get free delivery."]);
+  assert.deepEqual(plan.nudges, [
+    "Add ₹3 more on Zepto for free delivery, by our estimate.",
+  ]);
 });
 
 test("pinned lines stay put while auto lines move around them", () => {
@@ -474,7 +576,7 @@ test("a nudge names the store and the amount to reach free delivery", () => {
   const curd = offer("zepto", 180, "Curd");
   const plan = autoAdjust([line(curd)], [curd], ["zepto"], [], now);
   assert.deepEqual(plan.nudges, [
-    "Add ₹19 more on Zepto to get free delivery.",
+    "Add ₹19 more on Zepto for free delivery, by our estimate.",
   ]);
   assert.equal(plan.split?.totalPaise, 21000);
 });
@@ -498,4 +600,53 @@ test("a price from an unconfirmed store never decides the cheapest basket or its
   assert.equal(splitRequest(adjust([]))?.split[0]?.provider, "blinkit");
   assert.equal(adjust([...PROVIDERS]).single, undefined);
   assert.equal(splitRequest(adjust([...PROVIDERS])), undefined);
+});
+
+test("a search that ran out of steps may have missed a cheaper plan, so it claims and proposes nothing", () => {
+  const offers = Array.from({ length: 20 }, (_, i) =>
+    connected.map((provider, j) =>
+      offer(provider, 5 + ((i * 7 + j * 5) % 11), `Item ${i}`),
+    ),
+  ).flat();
+  const cart = offers
+    .filter(({ provider }) => provider === "zepto")
+    .map((o) => line(o));
+  const { exact, lowest } = optimizeBasket({
+    cart,
+    offers,
+    connected,
+    unconfirmed: [],
+    now,
+  });
+  assert.equal(exact, false);
+  assert.equal(lowest, undefined);
+  assert.equal(autoAdjust(cart, offers, connected, [], now).split, undefined);
+});
+
+test("a cart line with an old price stops the plan and is named", () => {
+  const old = new Date(now.getTime() - 31 * 60_000).toISOString();
+  const pin = "560001";
+  const milk = { ...offer("zepto", 40), pin };
+  const { best, lowest, stale } = optimizeBasket({
+    cart: [{ ...line(milk), observedAt: old }],
+    offers: [milk, { ...offer("jiomart", 30), pin }],
+    connected,
+    unconfirmed: [],
+    now,
+  });
+  assert.deepEqual([best, lowest, stale], [null, undefined, ["zepto:Milk"]]);
+});
+
+test("the note under a total says whether its fees were read, estimated or are left to the store", () => {
+  const read = { state: "read", paise: 900, observedAt: "" } as const;
+  const unknown = { state: "unknown", paise: null } as const;
+  assert.match(feeNote([read, read]), /^Fees read from your store cart/);
+  assert.match(
+    feeNote([read, unknown, { state: "estimated", paise: 900 }]),
+    /fee estimates; other fees unknown/,
+  );
+  assert.equal(
+    feeNote([read, unknown]),
+    "The store shows its fees and the final amount.",
+  );
 });

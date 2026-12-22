@@ -1,10 +1,20 @@
-import { feeLines } from "./basket/fees.ts";
 import {
+  belowMinimum,
+  feeLines,
+  feeState,
+  freeAt,
+  minimumNote,
+  rupees,
+} from "./basket/fees.ts";
+import {
+  claim,
   FEE_CONFIG,
   feesFor,
+  type LeftOut,
   latestQuotes,
   optimizeBasket,
   quoteKey,
+  type Rules,
 } from "./basket/index.ts";
 
 export {
@@ -15,6 +25,7 @@ export {
 
 import {
   confirmPin,
+  PROVIDERS,
   type Provider,
   type ReviewItem,
   STORES,
@@ -268,6 +279,42 @@ export function notCompared(missing: readonly Provider[], short = false) {
   return `Not compared: ${missing.length > 2 ? `${missing.length} stores` : names}`;
 }
 
+/** Records which of the asked stores (all by default) answered the last search for an item. */
+export type Hear = (
+  item: Pick<CartItem, "label" | "pack">,
+  answered: readonly Provider[],
+  asked?: readonly Provider[],
+) => void;
+export const heardKey = (provider: Provider, item: Parameters<Hear>[0]) =>
+  `${provider}:${item.label} ${item.pack}`.toLowerCase().replace(/\s+/g, "");
+
+/** Only a store that answered for every item can be said to lack one. */
+export const answeredAll = (
+  heard: readonly string[],
+  cart: readonly CartItem[],
+) =>
+  PROVIDERS.filter((provider) =>
+    cart.every((item) => heard.includes(heardKey(provider, item))),
+  );
+
+/** Names every store outside a basket's comparison: "Not compared" if it left a search unanswered, else the reason. */
+export function leftOut(
+  left: readonly LeftOut[],
+  answered: readonly Provider[],
+) {
+  const silent = (store: LeftOut) =>
+    !store.sure && !answered.includes(store.provider);
+  const known = left
+    .filter((store) => !silent(store))
+    .map(({ provider, reason }) => `${STORES[provider].name} (${reason})`);
+  return [
+    known.length ? `Left out: ${known.join(", ")}.` : undefined,
+    notCompared(left.filter(silent).map(({ provider }) => provider)),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** Shown beside a cart total that includes prices which may be for another area. */
 export function totalNote(
   cart: readonly Pick<CartItem, "provider">[],
@@ -281,20 +328,37 @@ export function totalNote(
     : undefined;
 }
 
-export function cartSummary(cart: readonly CartItem[]) {
+export function cartSummary(
+  cart: readonly CartItem[],
+  rules: Rules = FEE_CONFIG.stores,
+) {
   const stores = sections(cart).map((store) => {
-    const rule = FEE_CONFIG.stores[store.provider];
+    const rule = rules[store.provider];
     const lines = feeLines(rule, store.subtotalPaise);
+    const state = feeState(rule, store.subtotalPaise);
+    // With an unknown fee this is the least to pay, so our estimates stay out of it.
     const from = Object.values(lines).reduce<number>(
-      (sum, fee) => (fee === null ? sum : sum + fee),
+      (sum, fee) =>
+        state === "unknown" && fee.state !== "read"
+          ? sum
+          : sum + (fee.paise ?? 0),
       store.subtotalPaise,
     );
     return {
       ...store,
       lines,
       from,
+      floor: state === "estimated" ? store.subtotalPaise : from,
       fee: feesFor(rule, store.subtotalPaise),
-      threshold: rule.freeAtPaise,
+      state,
+      threshold: freeAt(rule, store.subtotalPaise),
+      /** The store takes no order this small, so there is no total yet. */
+      short: belowMinimum(rule, store.subtotalPaise),
+      minimumNote: minimumNote(
+        STORES[store.provider].name,
+        rule.bill?.minimum,
+        store.subtotalPaise,
+      ),
     };
   });
   const items = stores.reduce((sum, store) => sum + store.subtotalPaise, 0);
@@ -303,12 +367,23 @@ export function cartSummary(cart: readonly CartItem[]) {
       sum === null || store.fee === null ? null : sum + store.fee,
     0,
   );
+  const short = stores.some((store) => store.short);
   return {
     stores,
     items,
     fees,
-    from: stores.reduce((sum, store) => sum + store.from, 0),
-    total: fees === null ? null : items + fees,
+    short,
+    state:
+      fees === null
+        ? ("unknown" as const)
+        : stores.every((store) => store.state === "read")
+          ? ("read" as const)
+          : ("estimated" as const),
+    from:
+      fees === null
+        ? stores.reduce((sum, store) => sum + store.floor, 0)
+        : items + fees,
+    total: fees === null || short ? null : items + fees,
   };
 }
 
@@ -318,6 +393,7 @@ export function basketAdvice(
   connected: readonly Provider[],
   unconfirmed: readonly Provider[],
   now: Date,
+  rules: Rules = FEE_CONFIG.stores,
 ) {
   const expired = cart.filter(
     (item) => item.pin !== undefined && !currentPrice(item, cart[0]?.pin, now),
@@ -334,6 +410,7 @@ export function basketAdvice(
     connected,
     unconfirmed,
     now,
+    fees: rules,
   });
   const { best, current, savingsPaise, actions, stale, nudges, exact } = result;
   if (
@@ -352,14 +429,23 @@ export function basketAdvice(
     return {
       stale,
       suggestion: undefined,
-      plan: autoAdjust(cart, offers, connected, unconfirmed, now, result),
+      plan: autoAdjust(
+        cart,
+        offers,
+        connected,
+        unconfirmed,
+        now,
+        rules,
+        result,
+      ),
     };
   const next = moveOffers(cart, best.assignments);
   const suggestion =
-    next && cartSummary(next).total === best.totalPaise
+    next && cartSummary(next, rules).total === best.totalPaise
       ? {
           next,
           savingsPaise,
+          difference: result.difference,
           description: [...actions, ...nudges].join(" "),
           moves: best.assignments
             .filter(({ item, offer }) => item.provider !== offer.provider)
@@ -377,7 +463,7 @@ export function basketAdvice(
     stale,
     suggestion,
     plan: suggestion
-      ? autoAdjust(cart, offers, connected, unconfirmed, now, result)
+      ? autoAdjust(cart, offers, connected, unconfirmed, now, rules, result)
       : undefined,
   };
 }
@@ -389,7 +475,15 @@ export function autoAdjust(
   connected: readonly Provider[],
   unconfirmed: readonly Provider[],
   now: Date,
-  result = optimizeBasket({ cart, offers, connected, unconfirmed, now }),
+  rules: Rules = FEE_CONFIG.stores,
+  result = optimizeBasket({
+    cart,
+    offers,
+    connected,
+    unconfirmed,
+    now,
+    fees: rules,
+  }),
 ) {
   const unpinned = cart.map(({ pinned: _, ...item }) => item);
   const single = optimizeBasket({
@@ -399,11 +493,16 @@ export function autoAdjust(
     unconfirmed,
     now,
     maxOrders: 1,
+    fees: rules,
   }).best;
   const { best, nudges, stale, exact } = result;
   const singleOrder =
     single?.totalPaise != null && single.orders[0]
-      ? { provider: single.orders[0].provider, totalPaise: single.totalPaise }
+      ? {
+          provider: single.orders[0].provider,
+          totalPaise: single.totalPaise,
+          feeState: single.orders[0].feeState,
+        }
       : undefined;
   const split =
     exact && !cart.some(needsReview) && best?.totalPaise != null
@@ -413,13 +512,26 @@ export function autoAdjust(
           assignments: best.assignments,
         }
       : undefined;
+  const savesPaise =
+    singleOrder && split ? singleOrder.totalPaise - split.totalPaise : null;
+  const versus =
+    singleOrder && split
+      ? claim([singleOrder.feeState, ...split.orders.map((o) => o.feeState)])
+      : undefined;
   return {
     single: singleOrder,
     split,
     stale,
     nudges,
-    savesPaise:
-      singleOrder && split ? singleOrder.totalPaise - split.totalPaise : null,
+    savesPaise,
+    pinned:
+      singleOrder && savesPaise !== null && savesPaise < 0
+        ? versus?.difference(
+            `Pinned items cost ${rupees(-savesPaise)} more than all from ${STORES[singleOrder.provider].name}`,
+          )
+        : undefined,
+    lowest: result.lowest,
+    left: result.left,
   };
 }
 

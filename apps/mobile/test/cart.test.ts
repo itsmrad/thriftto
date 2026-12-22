@@ -18,12 +18,12 @@ import {
   openCartDrawer,
   parseCart,
   reconcileStore,
-  recordAdds,
   restoredPin,
   sections,
   setQuantity,
   settleAdd,
   startCheckout,
+  untouched,
   updatePrice,
 } from "../cart.ts";
 import { cartDiagnostic, safeNodes } from "../cart-diagnostic.ts";
@@ -344,10 +344,9 @@ test("items are added one at a time, once each, for the remaining quantity", () 
   assert.deepEqual(web.mounted(), []);
   const outcomes = web.outcomes() ?? [];
   assert.ok(outcomes.every(({ result }) => result?.status === "added"));
-  const recorded = recordAdds(threeItems(), outcomes);
   assert.deepEqual(
-    recorded.map((entry) => entry.added),
-    [3, 1, 1],
+    outcomes.map(({ result }) => result && "added" in result && result.added),
+    [2, 1, 1],
   );
 });
 
@@ -427,11 +426,6 @@ test("timeout retains confirmed progress and blocks automatic retries after rest
   web.reply(key, { status: "progress", added: 1, priceInr: "27" });
   web.reply(key, { status: "progress", added: 1, priceInr: "27" });
   assert.equal(web.updates.length, 1);
-  assert.ok(cart[0]);
-  const partial = recordAdds(cart, [
-    { item: cart[0], result: web.updates[0]?.[1] },
-  ]);
-  assert.equal(partial[0]?.added, 2);
   web.timers[0]?.fn();
   assert.deepEqual(web.outcomes()?.[0]?.result, {
     status: "failed",
@@ -439,9 +433,8 @@ test("timeout retains confirmed progress and blocks automatic retries after rest
     added: 1,
   });
   const restored = parseCart(
-    JSON.stringify(recordAdds(partial, web.outcomes() ?? [])),
+    JSON.stringify(cart.map((item) => ({ ...item, uncertain: true }))),
   );
-  assert.equal(restored[0]?.added, 2);
   assert.equal(fakeCheckout(restored).loads.length, 0);
 });
 
@@ -449,11 +442,9 @@ test("stopping before confirmation quarantines only the active item", () => {
   const cart = threeItems();
   const web = fakeCheckout(cart);
   web.run?.cancel();
-  assert.ok(cart[0]);
-  const saved = recordAdds(cart, [
-    { item: cart[0], result: web.updates[0]?.[1] },
+  assert.deepEqual(web.updates, [
+    [`zepto:${pvid}`, { status: "failed", added: 0, reason: "not_confirmed" }],
   ]);
-  assert.equal(fakeCheckout(saved).loads[0]?.id, `zepto:${pvid2}`);
 });
 
 test("an add page that never got the script leaves its line free; one that did stays locked", () => {
@@ -464,8 +455,7 @@ test("an add page that never got the script leaves its line free; one that did s
   slow.timers[0]?.fn();
   const result = slow.outcomes()?.[0]?.result;
   assert.deepEqual(result, { status: "failed", added: 0, reason: "too_slow" });
-  const free = recordAdds(cart, [{ item: cart[0], result }]);
-  assert.equal(fakeCheckout(free).loads.length, 1);
+  assert.equal(untouched(result), true);
 
   const web = fakeCheckout(cart);
   const start = { type: "loading", switched: true, url: url(pvid) } as const;
@@ -481,8 +471,7 @@ test("an add page that never got the script leaves its line free; one that did s
     added: 0,
     reason: "timed_out",
   });
-  const locked = recordAdds(cart, web.outcomes() ?? []);
-  assert.equal(fakeCheckout(locked).loads.length, 0);
+  assert.equal(untouched(web.outcomes()?.[0]?.result), false);
 });
 
 test("ten increments have time to settle and a stopped partial line stays blocked", () => {
@@ -494,12 +483,36 @@ test("ten increments have time to settle and a stopped partial line stays blocke
     web.reply(key, { status: "progress", added, priceInr: "27" });
   web.run?.cancel();
   web.reply(key, { status: "added", added: 10, priceInr: "27" });
-  assert.ok(cart[0]);
-  const stopped = recordAdds(cart, [
-    { item: cart[0], result: web.updates.at(-1)?.[1] },
-  ]);
-  assert.equal(stopped[0]?.added, 3);
-  assert.equal(fakeCheckout(stopped).loads.length, 0);
+  assert.deepEqual(web.updates.at(-1)?.[1], {
+    status: "failed",
+    added: 3,
+    reason: "not_confirmed",
+  });
+});
+
+test("a store's refusal keeps its reason, and one after the first unit ends the add at once and keeps that unit", () => {
+  const key = `zepto:${pvid}`;
+  const cart = setQuantity(addToCart([], review(pvid)), key, 2);
+  for (const reason of ["quantity_limit", "not_deliverable"]) {
+    const none = fakeCheckout(cart);
+    none.reply(key, { status: "failed", reason, added: 0 });
+    assert.deepEqual(none.outcomes()?.[0]?.result, {
+      status: "failed",
+      added: 0,
+      reason,
+    });
+    const one = fakeCheckout(cart);
+    one.reply(key, { status: "progress", added: 1, priceInr: "27" });
+    one.reply(key, { status: "failed", reason, added: 1 });
+    assert.deepEqual(one.outcomes()?.[0]?.result, {
+      status: "failed",
+      added: 1,
+      reason: "not_confirmed",
+    });
+  }
+  const unknown = fakeCheckout(cart);
+  unknown.reply(key, { status: "failed", reason: "Sorry, friend!", added: 0 });
+  assert.equal(unknown.outcomes(), undefined);
 });
 
 function productPage(clicks: { count: number }, price = "27") {
@@ -1126,7 +1139,21 @@ test("an exact cart total never confirms an item that became unavailable", async
 test("a refusal shown after the tap beats a drawn stepper on every store", async () => {
   for (const [before, after, expected] of [
     ["", "Unable to add", "not_confirmed"],
-    ["", "Maximum quantity reached", "not_confirmed"],
+    ["", "Maximum quantity reached", "quantity_limit"],
+    ["", "<b>Maximum quantity</b> reached.", "quantity_limit"],
+    ["Sale ends today", "Maximum quantity reached", "quantity_limit"],
+    // About another item, or an add that worked: nobody knows, so the line says only that.
+    ["", "Item added. Only 2 units allowed per order", "not_confirmed"],
+    ["", "Other item: apples not deliverable", "not_confirmed"],
+    [
+      "",
+      "<p>Apples</p><p>Not deliverable to this location</p>",
+      "not_confirmed",
+    ],
+    ["", "<p>Item added</p><p>Maximum quantity reached</p>", "not_confirmed"],
+    ["", "Only 2 units allowed", "not_confirmed"],
+    ["", "We can’t deliver this item here", "not_deliverable"],
+    ["", "Please confirm your delivery address", "not_confirmed"],
     ["Try again", "Try again", "added"],
     ["", "Item added", "added"],
   ] as const) {
@@ -1148,7 +1175,7 @@ test("a refusal shown after the tap beats a drawn stepper on every store", async
       [],
       undefined,
       (ms) => {
-        if (ms === 2000) alert.textContent = after;
+        if (ms === 2000) alert.innerHTML = after;
       },
     );
     assert.equal(clicks, 1);
@@ -1408,6 +1435,49 @@ test("the first automatic Add never increments a pre-existing remote quantity", 
   assert.equal(result.status, "failed");
 });
 
+test("an old notice never explains a refusal, on Minutes either, and two messages that disagree explain nothing", async () => {
+  const productId = "SAMPLE1234567890";
+  const href = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  for (const [store, old, fresh] of [
+    ["minutes", "Not deliverable to this location", ""],
+    ["blinkit", "Not deliverable to this location", "Something went wrong"],
+    ["blinkit", "", "Maximum quantity reached|Item added"],
+  ] as const) {
+    const page = blinkitPage();
+    const { document } =
+      store === "blinkit"
+        ? page
+        : parseHTML(
+            `<html><body><a href="/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=${productId}"><span>Toned Milk</span><span>500 ml</span><span>₹27</span><div>ADD</div></a></body></html>`,
+          );
+    for (const el of document.querySelectorAll("div,span"))
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 20,
+        height: 20,
+      });
+    const say = (text: string) => {
+      const alert = document.createElement("div");
+      alert.setAttribute("role", "alert");
+      alert.textContent = text;
+      document.body.append(alert);
+    };
+    if (old) say(old);
+    const result = await runCart(
+      document,
+      store === "blinkit" ? page.href : href,
+      store === "blinkit"
+        ? page.params
+        : { ...target, productId, label: "Toned Milk" },
+      [],
+      undefined,
+      (ms) => {
+        if (ms === 2000 && fresh) fresh.split("|").forEach(say);
+      },
+    );
+    assert.equal(result.reason, "not_confirmed", `${store}: ${fresh}`);
+  }
+});
+
 test("a substituted page transport cannot release a native reservation or mark the line added", () => {
   const item = addToCart([], review(pvid))[0];
   assert.ok(item);
@@ -1447,16 +1517,7 @@ test("a substituted page transport cannot release a native reservation or mark t
     const data = op.accept(href, raw);
     assert.ok(data);
     const result = settleAdd(job, { type: "message", url: href, data });
-    const saved = recordAdds(
-      [{ ...item, uncertain: true }],
-      [{ item, result }],
-    );
-    assert.equal(saved[0]?.uncertain, true);
-    assert.equal(saved[0]?.added, 0);
-    assert.equal(
-      fakeCheckout(parseCart(JSON.stringify(saved))).loads.length,
-      0,
-    );
+    assert.equal(untouched(result), false);
   }
 });
 const variant = (content: string) =>

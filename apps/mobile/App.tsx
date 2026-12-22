@@ -98,6 +98,8 @@ import {
 import {
   addError,
   addSelection,
+  type Hear,
+  heardKey,
   nextOrder,
   type OrderSession,
   type ProductPacks,
@@ -453,6 +455,23 @@ function Compare() {
   const [refusal, setRefusal] = useState<StoreResult>();
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
+  const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
+  const hear: Hear = (item, answered, asked = PROVIDERS) =>
+    setBasketHeard((previous) => {
+      const old = asked.map((provider) => heardKey(provider, item));
+      return [
+        ...previous.filter((key) => !old.includes(key)),
+        ...answered.map((provider) => heardKey(provider, item)),
+      ];
+    });
+  const dropOffers = (provider: Provider) => {
+    setBasketOffers((items) =>
+      items.filter((item) => item.provider !== provider),
+    );
+    setBasketHeard((keys) =>
+      keys.filter((key) => !key.startsWith(`${provider}:`)),
+    );
+  };
 
   const [page, setPage] = useState<Visible>();
   const [storesOpen, setStoresOpen] = useState(false);
@@ -775,6 +794,7 @@ function Compare() {
     setStoreResults({});
     setFound([]);
     setBasketOffers([]);
+    setBasketHeard([]);
     setOrders(undefined);
     setResult(undefined);
   }
@@ -849,9 +869,7 @@ function Compare() {
     setSynced((previous) => previous.filter((store) => store !== provider));
     setFound([]);
     setStoreResults({});
-    setBasketOffers((previous) =>
-      previous.filter((offer) => offer.provider !== provider),
-    );
+    dropOffers(provider);
   }
   function addItem(item: ReviewItem, quantity: number, pinned = false) {
     setBasketOffers((previous) => {
@@ -865,6 +883,10 @@ function Compare() {
       }
       return [...offers.values()];
     });
+    hear(
+      item,
+      PROVIDERS.filter((provider) => !missing.includes(provider)),
+    );
     recentItems.remember({
       provider: item.provider,
       label: item.label,
@@ -1017,9 +1039,8 @@ function Compare() {
           ? unconfirmPrices(current, { provider })
           : current,
       );
-      const others = (item: ReviewItem) => item.provider !== provider;
-      setFound((items) => items.filter(others));
-      setBasketOffers((items) => items.filter(others));
+      setFound((items) => items.filter((item) => item.provider !== provider));
+      dropOffers(provider);
     }
     connect(provider, pinNotShown);
   }
@@ -1295,6 +1316,8 @@ function Compare() {
                   ...previous,
                   ...lines.flatMap((line) => line.items ?? []),
                 ]);
+                for (const { chosen, answered } of lines)
+                  if (chosen) hear(chosen, answered ?? []);
                 updateCart(() => next);
                 setCartOpen(true);
                 return true;
@@ -1524,6 +1547,8 @@ function Compare() {
           }}
           setOffers={setBasketOffers}
           offers={basketOffers}
+          heard={basketHeard}
+          hear={hear}
           orders={orders}
           setOrders={setOrders}
           cart={cart}
@@ -1609,9 +1634,7 @@ function Compare() {
             setFound((items) =>
               items.filter((item) => item.provider !== page.provider),
             );
-            setBasketOffers((items) =>
-              items.filter((item) => item.provider !== page.provider),
-            );
+            dropOffers(page.provider);
           }}
           close={() => {
             setPage(undefined);

@@ -716,13 +716,14 @@ function target(id: string, readback = false) {
   }
 }
 
+const MESSAGES =
+  '[role="alert"],[role="status"],[aria-live],[role="dialog"],[aria-modal="true"],dialog[open],[data-testid*="sheet" i],[class*="toast" i],[class*="snackbar" i]';
+
 /** The visible elements with text of their own, in the store's messages and in the card. */
 function notices(card: Element) {
-  const messages = [
-    ...document.querySelectorAll<HTMLElement>(
-      '[role="alert"],[role="status"],[aria-live],[role="dialog"],[aria-modal="true"],dialog[open],[data-testid*="sheet" i],[class*="toast" i],[class*="snackbar" i]',
-    ),
-  ].filter(visible);
+  const messages = [...document.querySelectorAll<HTMLElement>(MESSAGES)].filter(
+    visible,
+  );
   if (card.isConnected) messages.push(card as HTMLElement);
   return messages
     .flatMap((root) => [root, ...root.querySelectorAll("*")])
@@ -734,30 +735,62 @@ function notices(card: Element) {
     );
 }
 
+/** "couldn't", "couldn’t", "couldnt" and "could not" all read as "could not". */
 const words = (els: readonly Element[]) =>
   els
     .map((el) => el.textContent)
     .join(" ")
-    .replace(/\s+/g, " ");
+    .replace(/\s+/g, " ")
+    .replace(
+      /\b(can|could|did|do|does|was|were|is|are|has|have)(?:n?['’‘ʼ`´]?t| ?not)\b/gi,
+      "$1 not",
+    )
+    .trim();
+
+/** Whole messages that refuse the tapped item. Any other word may be about another item or an add that worked. */
+const REFUSALS = [
+  [
+    "not_deliverable",
+    /^(?:sorry, )?(?:(?:(?:this (?:item|product) is )?not (?:deliverable|serviceable|available)|(?:this (?:item|product) can not be|we (?:can|do) not) deliver(?:ed)?(?: this (?:item|product))?)(?: here| (?:to|at|in|for) (?:this|your|the selected) (?:address|location|area|pin ?code)))[.!]?$/i,
+  ],
+  [
+    "quantity_limit",
+    /^(?:sorry, )?(?:maximum quantity|(?:maximum )?quantity limit)(?: is| has been)? (?:reached|exceeded)(?: for this (?:item|product))?[.!]?$/i,
+  ],
+] as const;
+
+/** Why the store refused this item, if every new message says just that. Each message is judged whole and alone. */
+function refusal(fresh: readonly Element[], card: Element) {
+  const reasons = fresh.map((el) => {
+    const inside = card.contains(el);
+    let message = el;
+    if (!inside)
+      for (
+        let outer = el.closest(MESSAGES);
+        outer;
+        outer = outer.parentElement?.closest(MESSAGES) ?? null
+      )
+        message = outer;
+    const text = words([message]);
+    const reason = REFUSALS.find(([, whole]) => whole.test(text))?.[0];
+    // The card's own count and buttons change too, and say nothing about a refusal.
+    return reason ?? (inside ? undefined : ("not_confirmed" as const));
+  });
+  const [reason, other] = new Set(reasons.filter((known) => known));
+  return other ? undefined : reason;
+}
 
 function rejection(lines: readonly Element[], card: Element) {
-  // "couldn't", "couldn’t", "couldnt" and "could not" all read as "could not".
-  const text = words(lines).replace(
-    /\b(can|could|did|do|does|was|were|is|are|has|have)(?:n?['’‘ʼ`´]?t| ?not)\b/gi,
-    "$1 not",
-  );
+  const text = words(lines);
   if (
     /\b(?:not deliverable|not serviceable|(?:can|do|does) not (?:be )?deliver(?:ed)?|not available (?:at|in|for) (?:this|your|the selected) (?:address|location|area|pincode))\b/i.test(
       text,
-    )
-  )
-    return "not_deliverable";
-  if (
+    ) ||
     /\b(?:maximum quantity|quantity limit|limit reached|maximum allowed|only \d+ (?:units?|items?) (?:allowed|per order))\b/i.test(
       text,
     )
   )
-    return "quantity_limit";
+    return "not_confirmed";
   if (
     pageState(0) === "location" ||
     /\b(?:select|set|choose|enter|add|confirm) (?:a |your )?(?:delivery )?(?:address|location|pin ?code)\b/i.test(
@@ -813,7 +846,12 @@ async function tap(
     const fresh = lines.filter((el) => old.get(el) !== el.textContent);
     const reason = rejection(minutes ? lines : fresh, card);
     if (reason)
-      return { reason: minutes ? reason : ("not_confirmed" as const) };
+      return {
+        reason:
+          reason === "location" && minutes
+            ? reason
+            : (refusal(fresh, card) ?? ("not_confirmed" as const)),
+      };
     // A message in words we don't know may still be a rejection, so the quantity must outlast the full wait.
     messaged ||= fresh.some((el) => !card.contains(el));
     const next = target(id, readback);

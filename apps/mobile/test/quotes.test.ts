@@ -99,19 +99,16 @@ test("store fee components preserve unknowns and support links carry no user dat
     const rule = FEE_CONFIG.stores[provider];
     for (const amount of [5000, 9900, 19900]) {
       const lines = feeLines(rule, amount);
-      assert.equal(lines.other, null);
-      assert.ok(
-        lines.delivery !== null &&
-          lines.handling !== null &&
-          lines.smallCart !== null,
-      );
+      assert.equal(lines.other.state, "unknown");
+      const known = [lines.delivery, lines.handling, lines.smallCart];
+      assert.ok(known.every((line) => line.state === "estimated"));
       assert.equal(
-        lines.delivery + lines.handling + lines.smallCart,
+        known.reduce((sum, line) => sum + (line.paise ?? NaN), 0),
         feesFor(rule, amount),
       );
     }
     const missing = { ...rule, handlingPaise: null };
-    assert.equal(feeLines(missing, 5000).handling, null);
+    assert.equal(feeLines(missing, 5000).handling.paise, null);
     assert.equal(feesFor(missing, 5000), null);
   }
 });

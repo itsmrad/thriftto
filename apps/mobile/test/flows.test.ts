@@ -12,6 +12,7 @@ import {
   useEffect,
 } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import * as basket from "../basket/index.ts";
 import type { ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
 import { lowest } from "../grid.ts";
@@ -183,6 +184,7 @@ function renderScreen(
       CartSheet: "Cart",
     },
     "./cart": cart,
+    "./basket": basket,
     "./location": require("../location.ts"),
     "./MapPicker": { MapPicker: "map-picker" },
     "./map-geo": require("../map-geo.ts"),
@@ -288,7 +290,7 @@ function renderScreen(
                   : "CartSheet")
           ];
   assert.ok(Component);
-  props = { unconfirmed: [], ...props };
+  props = { unconfirmed: [], heard: [], hear: () => {}, ...props };
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(createElement(Component, props), {
@@ -2734,6 +2736,63 @@ test("L16: two rendered packs announce separate store, pack and live quantity la
   act(() => renderer.unmount());
 });
 
+test("the cart names each fee as read, estimated or unknown", () => {
+  const { blinkit } = basket.FEE_CONFIG.stores;
+  const texts = () => {
+    const { renderer } = renderScreen("Cart", {
+      cart: lines,
+      pin: "110001",
+      offers: [],
+      connected: stores,
+    });
+    const text = renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => [node.props.children].flat(9).join(""))
+      .join(" | ");
+    act(() => renderer.unmount());
+    return text;
+  };
+  const estimated = texts();
+  assert.match(estimated, /Estimated total \| 12900/);
+  assert.match(estimated, /Delivery \| 3000 · estimated/);
+  assert.match(estimated, /Other fees \| Unknown, shown at store/);
+  assert.match(estimated, /for free delivery · estimated/);
+  const withBill = (
+    other: number | null,
+    minimum: basket.Minimum = { state: "unknown" },
+  ) => {
+    Object.assign(blinkit, {
+      bill: {
+        observedAt: new Date().toISOString(),
+        itemsPaise: 6000,
+        fees: { delivery: 2500, handling: 200, smallCart: 0, other },
+        minimum,
+      },
+    });
+    const text = texts();
+    delete (blinkit as basket.StoreFees).bill;
+    return text;
+  };
+  const read = withBill(0);
+  assert.match(read, /Total with store fees \| 8700/);
+  assert.match(read, /Delivery \| 2500 · from your Blinkit cart/);
+  assert.match(read, /Store total \| 8700 \| Fees: Seen just now/);
+  assert.doesNotMatch(read, /[Ee]stimate|free delivery/);
+  assert.doesNotMatch(read, /minimum|takes orders/);
+  assert.match(
+    withBill(0, { state: "unclear", paise: 19900 }),
+    /Blinkit mentions a minimum order of ₹199\. It may refuse a smaller one\./,
+  );
+  const known = (paise: number) => withBill(0, { state: "known", paise });
+  assert.match(known(19900), /Blinkit takes orders from ₹199\. Add ₹139 more/);
+  assert.match(known(19900), /Subtotal \| 8700 \|.*Subtotal \| 8700/);
+  assert.doesNotMatch(known(19900), /Total with|Store total/);
+  assert.doesNotMatch(known(6000), /takes orders|Subtotal/);
+  const partly = withBill(null);
+  assert.match(partly, /Incomplete total \| From 8700/);
+  assert.match(partly, /Store total \| From 8700 · fees not known/);
+});
+
 test("a store report cannot start another cart line or mark an item as added", async () => {
   let current = lines;
   let job!: Parameters<typeof cart.startCheckout>[0];
@@ -3335,6 +3394,7 @@ test("refresh refuses an otherwise identical price from another branch or varian
       },
       {
         "./basket": {
+          ...basket,
           startRecheck: ({ done }: { done: typeof refreshed }) => {
             refreshed = done;
             return { cancel() {} };
@@ -3376,6 +3436,7 @@ test("stopping refresh keeps completed quotes, shows the remaining count and res
     },
     {
       "./basket": {
+        ...basket,
         startRecheck: (options: typeof run) => {
           run = options;
           return { cancel() {} };
@@ -3462,21 +3523,23 @@ test("the cart shows what auto-adjust saves against one store, applies the split
       .findAll((node) => String(node.type) === "Text")
       .map((node) => [node.props.children].flat().join(""));
   for (const text of [
-    "Save ₹35 with auto-adjust",
-    "vs ₹569 all from Flipkart Minutes",
-    "3 orders",
+    "₹35 less than your cart now on items and estimated fees. Other charges not known.",
+    "Not compared: Instamart, BigBasket, Amazon Now, JioMart.",
+    "All from Flipkart Minutes: ₹569 · estimated",
+    "3 orders · estimated",
     "₹544",
-    "Add ₹3 more on Zepto to get free delivery.",
+    "Add ₹3 more on Zepto for free delivery, by our estimate.",
     "See changes (2)",
-    "Apply · save ₹35",
+    "Apply changes",
     "Prices seen just now",
   ])
     assert.ok(texts().includes(text), text);
   assert.equal(
-    texts().filter((text) => /^Save|saves you/.test(text)).length,
+    texts().filter((text) => /less than|[Ss]ave/.test(text)).length,
     1,
-    "one savings headline",
+    "one comparison, with one baseline",
   );
+  assert.ok(!texts().some((text) => /[Ll]owest/.test(text)));
   assert.ok(!texts().includes("Ghee 500 ml ×1: Blinkit → Zepto"));
   press("See changes, 2");
   for (const text of [
@@ -3488,6 +3551,15 @@ test("the cart shows what auto-adjust saves against one store, applies the split
     renderer.root.findByProps({
       accessibilityLabel: "Refresh cart prices",
     }),
+  );
+  assert.ok(
+    renderer.root
+      .find((node) =>
+        /^Apply suggestion/.test(node.props.accessibilityLabel ?? ""),
+      )
+      .props.accessibilityLabel.includes(
+        "₹35 less than your cart now on items and estimated fees. Other charges not known.",
+      ),
   );
   act(() =>
     renderer.root
@@ -3504,7 +3576,30 @@ test("the cart shows what auto-adjust saves against one store, applies the split
   );
   assert.ok(current.every((item) => !item.pinned));
   act(() => renderer.unmount());
+  const { zepto } = basket.FEE_CONFIG.stores;
+  Object.assign(zepto, {
+    bill: { itemsPaise: null, minimum: { state: "unclear", paise: 29900 } },
+  });
+  current = current.map((item) => ({ ...item, pinned: true }));
+  const warned = open();
+  delete (zepto as basket.StoreFees).bill;
+  assert.equal(
+    warned.renderer.root.findAll(
+      (node) =>
+        String(node.type) === "Text" &&
+        node.props.children ===
+          "Zepto mentions a minimum order of ₹299. It may refuse a smaller one.",
+    ).length,
+    2,
+    "in the plan and at the store",
+  );
+  act(() => warned.renderer.unmount());
+  current = current.map(({ pinned: _, ...item }) => item);
   const after = open();
+  const header = after.renderer.root
+    .findAll((node) => node.props.accessibilityRole === "header")
+    .map((node) => [node.props.children].flat().join(""));
+  assert.ok(header.includes("Your plan"), "three stores share it: no claim");
   after.press("Oil, 500 ml, auto-adjust. Pin to Flipkart Minutes");
   assert.equal(current.find((item) => item.label === "Oil")?.pinned, true);
   act(() => after.renderer.unmount());
@@ -4426,6 +4521,7 @@ test("the refresh after a PIN switch takes the new branch's price and names what
     },
     {
       "./basket": {
+        ...basket,
         startRecheck: ({ done }: { done: typeof refreshed }) => {
           refreshed = done;
           return { cancel() {} };
@@ -4725,6 +4821,7 @@ test("a refresh that was running when a store's area was confirmed saves nothing
     },
     {
       "./basket": {
+        ...basket,
         startRecheck: (options: typeof run) => {
           run = options;
           return { cancel };
@@ -4805,6 +4902,8 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     ],
     ["timed_out", false, "Quantity not confirmed."],
     ["not_confirmed", false, "Quantity not confirmed."],
+    ["quantity_limit", false, "Blinkit: quantity limit reached."],
+    ["not_deliverable", false, "Blinkit: not deliverable to this location."],
   ] as const) {
     let current = lines;
     let options!: Parameters<typeof cart.startCheckout>[0];
@@ -5118,4 +5217,97 @@ test("large text gives a store row's words the whole row, under the mark", () =>
     assert.equal(flat(words?.props.style || {}).flex, grow);
     act(() => renderer.unmount());
   }
+});
+
+test("every amount in the cart can drop below its label at large text, whole, and stays beside it otherwise", () => {
+  const dear = { ...offer, priceInr: "124999.50" };
+  const other = {
+    ...offer,
+    id: "z",
+    provider: "zepto" as const,
+    productId: "0a1b2c3d-1111-2222-3333-000000000001",
+    productUrl:
+      "https://www.zepto.com/pn/item/pvid/0a1b2c3d-1111-2222-3333-000000000001",
+    label: "Bread",
+    variant: "Bread",
+    priceInr: "36",
+  };
+  const lines = [dear, other].reduce<cart.CartItem[]>(
+    (list, o) => cart.addToCart(list, o),
+    [],
+  );
+  assert.equal(lines.length, 2);
+  // Zepto's fees as if its cart had been read: the longest text beside a label.
+  const { zepto } = basket.FEE_CONFIG.stores;
+  Object.assign(zepto, {
+    bill: {
+      observedAt: offer.observedAt,
+      itemsPaise: 3600,
+      fees: { delivery: 3000, handling: 0, smallCart: 0, other: 0 },
+      minimum: { state: "unclear", paise: 29900 },
+    },
+  });
+  const { renderer } = renderScreen(
+    "Cart",
+    {
+      cart: lines,
+      connected: ["blinkit", "zepto"],
+      offers: [dear, other],
+      update: async () => true,
+    },
+    {
+      "./products": {
+        price: (p: number) => `₹${(p / 100).toFixed(p % 100 ? 2 : 0)}`,
+      },
+      fontScale: 3.571,
+    },
+  );
+  delete (zepto as basket.StoreFees).bill;
+  const flat = iosNative.StyleSheet.flatten as (
+    style: unknown,
+  ) => Record<string, unknown>;
+  const words = (node: { props: Record<string, unknown> }) =>
+    [node.props.children].flat(3).join("");
+  const rows = renderer.root.findAll(
+    (node) =>
+      String(node.type) === "View" &&
+      flat(node.props.style ?? {}).justifyContent === "space-between",
+  );
+  const seen = rows.map((row) => {
+    const style = flat(row.props.style);
+    assert.equal(style.flexDirection, "row", "beside the label at normal size");
+    assert.equal(style.flexWrap, "wrap", "below it at large text");
+    assert.deepEqual([style.columnGap, style.rowGap], [8, 2]);
+    const texts = row.findAll((node) => String(node.type) === "Text");
+    const amount = texts.at(-1);
+    assert.ok(amount);
+    const { flex, flexShrink } = flat(amount.props.style);
+    assert.deepEqual([flex, flexShrink], [undefined, undefined]);
+    for (const text of texts) assert.equal(text.props.numberOfLines, undefined);
+    return `${texts.slice(0, -1).map(words).join("")}: ${words(amount)}`;
+  });
+  assert.deepEqual(seen, [
+    "Estimated total: ₹125074.50",
+    "2 orders · estimated: ₹125074.50",
+    "Blinkit: ₹124999.50 + ₹9 fees",
+    "Zepto: ₹36 + ₹30 fees",
+    "Item subtotal: ₹124999.50",
+    "Delivery: ₹0 · estimated",
+    "Handling: ₹9 · estimated",
+    "Small cart: ₹0 · estimated",
+    "Other fees: Unknown, shown at store",
+    "Store estimate: ₹125008.50",
+    "Item subtotal: ₹36",
+    "Delivery: ₹30 · from your Zepto cart",
+    "Handling: ₹0 · from your Zepto cart",
+    "Small cart: ₹0 · from your Zepto cart",
+    "Other fees: ₹0 · from your Zepto cart",
+    "Store total: ₹66",
+  ]);
+  const single = renderer.root.find(
+    (node) =>
+      String(node.type) === "Text" && /^All from|^No single/.test(words(node)),
+  );
+  assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
+  act(() => renderer.unmount());
 });
