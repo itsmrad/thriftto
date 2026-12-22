@@ -73,6 +73,7 @@ import {
 } from "./search";
 import { accountPages, type Session } from "./session";
 import { logSessionTrace } from "./session-trace";
+import { NONE_CONFIRMED, noneConfirmed, UNCONFIRMED } from "./shopping";
 import {
   minutesAddressMap,
   storePoint,
@@ -284,15 +285,22 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     states: states ?? {},
     record,
     connect: (provider: Provider, missing = false) => {
-      setUnshown((previous) => [
-        ...previous.filter((p) => p !== provider),
-        ...(missing ? [provider] : []),
-      ]);
+      setUnshown((previous) =>
+        missing && previous.includes(provider)
+          ? previous
+          : [
+              ...previous.filter((p) => p !== provider),
+              ...(missing ? [provider] : []),
+            ],
+      );
       record(provider, "connected");
     },
     disconnect: (provider: Provider) => {
       setSessions(({ [provider]: _, ...rest }) => rest);
-      record(provider, initialConnection(provider));
+      setStates((previous) => {
+        const { [provider]: _, ...rest } = previous ?? {};
+        return rest;
+      });
     },
   };
 }
@@ -1154,6 +1162,9 @@ function JobPage({
         ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
         : searchScript(job.provider);
     injectedCart.current = job.kind === "cart";
+    // Said before the script goes in: until then nothing on the page can have been tapped.
+    if (job.kind === "cart")
+      report(job.id, { type: "loading", url: job.url, switched: true });
     web.current?.injectJavaScript(channel.script(code));
   }
   const injectListing = useEffectEvent(() => inject(job.url));
@@ -1569,7 +1580,7 @@ export function ConnectStores({
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? ". Location unconfirmed" : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
               accessibilityValue={session ? undefined : { text: account }}
               onPress={() => setup(provider)}
               style={s.rowMain}
@@ -1598,14 +1609,14 @@ export function ConnectStores({
                             ? STATUS_TEXT.timed_out
                             : ATTENTION_TEXT[attention.reason]
                           : on && unshown.includes(provider)
-                            ? "Location unconfirmed"
+                            ? `${UNCONFIRMED} · Check in ${name}`
                             : on ||
                                 (synced.includes(provider) &&
                                   (access === "retry" ||
                                     session === "price-gate"))
                               ? `Location synced · ${area.locality}`
                               : session === "price-gate"
-                                ? "Location unconfirmed"
+                                ? UNCONFIRMED
                                 : access === "login"
                                   ? "Sign in to set location"
                                   : `Finish location on ${name}`}
@@ -1686,6 +1697,7 @@ export function Results({
     ...connected,
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
   ];
+  const none = noneConfirmed(connected, unshown);
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
@@ -1784,16 +1796,10 @@ export function Results({
   ));
   return (
     <View style={hasProducts ? s.compactResults : s.results}>
-      {!hasProducts && (
-        <Text accessibilityRole="header" style={s.title}>
-          Your stores
-        </Text>
-      )}
-      {hasProducts && (
-        <Text accessibilityRole="header" style={s.name}>
-          {attention ?? "Your stores"}
-        </Text>
-      )}
+      <Text accessibilityRole="header" style={hasProducts ? s.name : s.title}>
+        Your stores
+      </Text>
+      {none && <Text style={s.note}>{NONE_CONFIRMED}</Text>}
       {!hasProducts && skipped > 0 && (
         <Text style={s.note}>
           {skipped} {skipped === 1 ? "store needs" : "stores need"} setup. Tap a
@@ -1852,7 +1858,10 @@ export function Results({
                     ? `${name} · Set location`
                     : state}
               </Text>
-              {uncertain && <Text style={s.note}>Location unconfirmed</Text>}
+              {uncertain && !none && <Text style={s.note}>{UNCONFIRMED}</Text>}
+              {uncertain && !issue && (
+                <Text style={s.action}>Check in {name}</Text>
+              )}
               {(issue || !on) && (
                 <Icon name="arrow" size={16} color={c.warning} />
               )}
@@ -1870,11 +1879,26 @@ export function Results({
             >
               {content}
             </Button>
+          ) : uncertain ? (
+            <Button
+              key={provider}
+              accessibilityLabel={`${name}: ${state}. ${UNCONFIRMED}. Check in ${name}`}
+              style={s.chip}
+              onPress={() =>
+                fix(
+                  provider,
+                  ADDRESS_PAGES[provider] ?? STORES[provider].start,
+                  "address",
+                )
+              }
+            >
+              {content}
+            </Button>
           ) : (
             <View
               key={provider}
               accessible
-              accessibilityLabel={`${name}: ${state}${uncertain ? ". Location unconfirmed" : ""}`}
+              accessibilityLabel={`${name}: ${state}`}
               style={s.chip}
             >
               {content}
@@ -2013,7 +2037,6 @@ const s = StyleSheet.create({
   attention: {
     minHeight: design.target,
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
   },

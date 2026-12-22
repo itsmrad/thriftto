@@ -3,7 +3,7 @@ import * as SecureStore from "expo-secure-store";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { FEE_NOTICE, startRecheck } from "./basket";
-import { type Provider, type ReviewItem, STORES } from "./capture";
+import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type AddResult,
   CART_KEY,
@@ -20,6 +20,7 @@ import {
   setPinned,
   setQuantity,
   startCheckout,
+  untouched,
   updatePrice,
 } from "./cart";
 import type { TestAdd } from "./dev-e2e";
@@ -40,6 +41,7 @@ import {
   type Job,
   PRODUCTION_PARALLEL,
   type StoreResult,
+  setupPage,
 } from "./search";
 import {
   basketAdvice,
@@ -51,6 +53,7 @@ import {
   type RecheckJob,
   recheckQueue,
   refreshPrices,
+  totalNote,
 } from "./shopping";
 import { numerals, radius, space, type } from "./tokens";
 import {
@@ -110,7 +113,9 @@ export function useCart() {
       .finally(() => setReady(true));
   }, []);
   function update(change: (current: CartItem[]) => CartItem[]) {
-    const next = change(latest.current).map(cleanCartImage);
+    const changed = change(latest.current);
+    if (changed === latest.current) return writes.current;
+    const next = changed.map(cleanCartImage);
     latest.current = next;
     setCart(next);
     writes.current = writes.current.then(() => persistCart(next));
@@ -163,7 +168,9 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
             : result.observed === item.quantity
               ? `Already in your ${STORES[item.provider].name} cart.`
               : `${STORES[item.provider].name} shows ${result.observed}. You chose ${item.quantity}.`,
-        price_unreadable: "Not added: couldn’t read the price.",
+        price_unreadable:
+          "Not added: couldn’t read the price in time. Try again.",
+        too_slow: `Not added: ${STORES[item.provider].name} was too slow. Try again.`,
         timed_out: "Quantity not confirmed.",
       }[result.reason];
   }
@@ -188,6 +195,7 @@ export function CartSheet({
   answered,
   update,
   connected,
+  unconfirmed,
   open,
   close,
   reduced,
@@ -203,9 +211,10 @@ export function CartSheet({
   setOffers: (next: ReviewItem[]) => void;
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
-  answered?: (provider: Provider, outcome: StoreResult) => void;
+  answered?: (provider: Provider, outcome?: StoreResult) => void;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
+  unconfirmed: readonly Provider[];
   open: (page: Visible) => void;
   close: () => void;
   reduced: boolean;
@@ -240,14 +249,22 @@ export function CartSheet({
   const busy = !!running || refreshing;
   const now = useQuoteTime();
   const expired = cart.some((item) => !currentPrice(item, pin, now));
+  const unset = PROVIDERS.filter(
+    (provider) =>
+      !connected.includes(provider) &&
+      cart.some(
+        (item) => item.provider === provider && !currentPrice(item, pin, now),
+      ),
+  );
   const oldest = cart
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
   const { stores, items: itemsTotal, fees, from } = cartSummary(cart);
+  const note = totalNote(cart, unconfirmed);
   const { suggestion, stale, plan } =
     busy || orders || review || expired
       ? { suggestion: undefined, stale: [] as string[], plan: undefined }
-      : basketAdvice(cart, offers, connected, now);
+      : basketAdvice(cart, offers, connected, unconfirmed, now);
   const explanation = useExplanation(ask, plan);
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
@@ -256,6 +273,26 @@ export function CartSheet({
       ? `Order ${orders.index + 1} of ${orders.providers.length}: ${STORES[active].name}`
       : undefined;
   useEffect(() => () => run.current?.cancel(), []);
+  // A store was connected or its area confirmed meanwhile, so what this refresh has read may be for another area.
+  const areas = JSON.stringify([
+    connected,
+    unconfirmed,
+    cart.map((item) => item.observedAt),
+  ]);
+  const lastAreas = useRef(areas);
+  const dropRefresh = useEffectEvent(() => {
+    if (!stopRefresh.current) return;
+    run.current?.cancel();
+    run.current = undefined;
+    stopRefresh.current = undefined;
+    setProgress(undefined);
+    setMessage("A store was just set up. Refresh again.");
+  });
+  useEffect(() => {
+    if (lastAreas.current === areas) return;
+    lastAreas.current = areas;
+    dropRefresh();
+  }, [areas]);
 
   function refresh(queue: RecheckJob[]) {
     if (run.current || !queue.length || !pin) return;
@@ -286,7 +323,7 @@ export function CartSheet({
             ? `Out of stock: ${result.unavailable.join(", ")}.`
             : "",
           missed.length
-            ? `Couldn’t confirm ${missed.length} saved price(s).`
+            ? `Couldn’t confirm at ${pin}: ${missed.map((item) => `${item.label} on ${STORES[item.provider].name}`).join(", ")}.`
             : "",
         ]
           .filter(Boolean)
@@ -408,22 +445,30 @@ export function CartSheet({
         });
       },
       update: (_, result) => {
+        // A timeout or a page that didn't load is no answer, so it leaves an old refusal alone.
+        if (result.status === "attention") {
+          if (result.reason !== "error") answered?.(provider, result);
+        } else if (result.status !== "failed" || result.observed !== undefined)
+          answered?.(provider);
         if (result.status !== "progress")
           setRunning((state) => state && { ...state, done: state.done + 1 });
       },
       done: (outcomes) => {
         const result = outcomes[0]?.result;
+        const free = untouched(result);
         if (
-          result?.status === "added" &&
-          result.readback &&
           reservation &&
-          result.added === first.quantity - first.added
+          (free ||
+            (result?.status === "added" &&
+              result.readback &&
+              result.added === first.quantity - first.added))
         ) {
           void update((current) =>
             current.map((entry) => {
-              if (entry !== reservation) return entry;
-              const { uncertain: _, ...confirmed } = entry;
-              return { ...confirmed, added: entry.quantity };
+              // By key: a late area confirmation replaces the line while the store takes the add.
+              if (entry.key !== first.key || !entry.uncertain) return entry;
+              const { uncertain: _, ...line } = entry;
+              return free ? line : { ...line, added: entry.quantity };
             }),
           );
         }
@@ -695,6 +740,20 @@ export function CartSheet({
           )}
         </View>
       )}
+      {!busy &&
+        !review &&
+        unset.map((provider) => (
+          <Button
+            key={provider}
+            accessibilityLabel={`Connect ${STORES[provider].name} to refresh its prices.`}
+            onPress={() => open(setupPage(provider, "address"))}
+            style={s.left}
+          >
+            <Text style={s.action}>
+              Connect {STORES[provider].name} to refresh its prices.
+            </Text>
+          </Button>
+        ))}
       {!cart.length && (
         <View style={s.card}>
           <Icon name="bag" size={32} color={c.green} />
@@ -717,9 +776,12 @@ export function CartSheet({
           {!expired && (
             <Text style={s.note}>
               {price(itemsTotal)} items ·{" "}
-              {fees === null ? "Fees —" : `${price(fees)} delivery & fees`}
+              {fees === null
+                ? "fees not known"
+                : `${price(fees)} delivery & fees`}
             </Text>
           )}
+          {!expired && note && <Text style={s.note}>{note}</Text>}
           <Text style={s.fine}>
             Nov 2026 fee estimates; other fees unknown. {FEE_NOTICE}
           </Text>
@@ -732,12 +794,12 @@ export function CartSheet({
               ? `Save ${price(suggestion.savingsPaise)} with auto-adjust`
               : plan.savesPaise !== null && plan.savesPaise < 0
                 ? `Pinned items cost ${price(-plan.savesPaise)} more`
-                : "Your cart is at its best price"}
+                : "No cheaper plan found"}
           </Text>
           <Text numberOfLines={1} style={s.note}>
             {plan.single
               ? `vs ${price(plan.single.totalPaise)} all from ${STORES[plan.single.provider].name}`
-              : "No single store has everything"}
+              : "No single store to compare with"}
           </Text>
           <View style={s.summary}>
             <Text style={s.splitName}>
@@ -825,6 +887,7 @@ export function CartSheet({
                     cart,
                     offers,
                     connected,
+                    unconfirmed,
                     new Date(),
                   );
                   if (!fresh || fresh.description !== suggestion.description) {
@@ -1049,6 +1112,9 @@ export function CartSheet({
               </View>
               {!outdated && (
                 <>
+                  {unconfirmed.includes(provider) && (
+                    <Text style={s.note}>{totalNote(items, unconfirmed)}</Text>
+                  )}
                   {Object.entries({
                     Delivery: lines.delivery,
                     Handling: lines.handling,
@@ -1066,7 +1132,10 @@ export function CartSheet({
                   ))}
                   <View style={s.summary}>
                     <Text style={s.name}>Store estimate</Text>
-                    <Text style={s.name}>From {price(from)}</Text>
+                    <Text style={s.name}>
+                      From {price(from)}
+                      {lines.delivery === null ? " · fees not known" : ""}
+                    </Text>
                   </View>
                 </>
               )}
