@@ -1983,7 +1983,6 @@ test("the cart names each fee as read, estimated or unknown", () => {
   ) => {
     Object.assign(blinkit, {
       bill: {
-        pin: "110001",
         observedAt: new Date().toISOString(),
         itemsPaise: 6000,
         fees: { delivery: 2500, handling: 200, smallCart: 0, other },

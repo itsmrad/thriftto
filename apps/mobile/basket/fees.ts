@@ -14,11 +14,11 @@ export type Minimum =
   { state: "known" | "unclear"; paise: number } | { state: "unknown" };
 
 /**
- * What one real store cart showed. The fees hold for exactly this item total, the minimum for any.
+ * What one real store cart showed. Nothing reads one yet. The fees hold for exactly this item total, the minimum for
+ * any; whoever sets a bill must first check that it is for this PIN and branch and still fresh.
  * A null item total means the page had no bill; a null fee is one we could not read.
  */
 export type CartBill = {
-  pin: string;
   observedAt: string;
   itemsPaise: number | null;
   fees: Record<FeeKind, number | null>;

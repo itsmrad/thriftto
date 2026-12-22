@@ -18,12 +18,12 @@ import {
   openCartDrawer,
   parseCart,
   reconcileStore,
-  recordAdds,
   restoredPin,
   sections,
   setQuantity,
   settleAdd,
   startCheckout,
+  untouched,
   updatePrice,
 } from "../cart.ts";
 import { cartDiagnostic, safeNodes } from "../cart-diagnostic.ts";
@@ -344,10 +344,9 @@ test("items are added one at a time, once each, for the remaining quantity", () 
   assert.deepEqual(web.mounted(), []);
   const outcomes = web.outcomes() ?? [];
   assert.ok(outcomes.every(({ result }) => result?.status === "added"));
-  const recorded = recordAdds(threeItems(), outcomes);
   assert.deepEqual(
-    recorded.map((entry) => entry.added),
-    [3, 1, 1],
+    outcomes.map(({ result }) => result && "added" in result && result.added),
+    [2, 1, 1],
   );
 });
 
@@ -427,11 +426,6 @@ test("timeout retains confirmed progress and blocks automatic retries after rest
   web.reply(key, { status: "progress", added: 1, priceInr: "27" });
   web.reply(key, { status: "progress", added: 1, priceInr: "27" });
   assert.equal(web.updates.length, 1);
-  assert.ok(cart[0]);
-  const partial = recordAdds(cart, [
-    { item: cart[0], result: web.updates[0]?.[1] },
-  ]);
-  assert.equal(partial[0]?.added, 2);
   web.timers[0]?.fn();
   assert.deepEqual(web.outcomes()?.[0]?.result, {
     status: "failed",
@@ -439,9 +433,8 @@ test("timeout retains confirmed progress and blocks automatic retries after rest
     added: 1,
   });
   const restored = parseCart(
-    JSON.stringify(recordAdds(partial, web.outcomes() ?? [])),
+    JSON.stringify(cart.map((item) => ({ ...item, uncertain: true }))),
   );
-  assert.equal(restored[0]?.added, 2);
   assert.equal(fakeCheckout(restored).loads.length, 0);
 });
 
@@ -449,11 +442,9 @@ test("stopping before confirmation quarantines only the active item", () => {
   const cart = threeItems();
   const web = fakeCheckout(cart);
   web.run?.cancel();
-  assert.ok(cart[0]);
-  const saved = recordAdds(cart, [
-    { item: cart[0], result: web.updates[0]?.[1] },
+  assert.deepEqual(web.updates, [
+    [`zepto:${pvid}`, { status: "failed", added: 0, reason: "not_confirmed" }],
   ]);
-  assert.equal(fakeCheckout(saved).loads[0]?.id, `zepto:${pvid2}`);
 });
 
 test("an add page that never got the script leaves its line free; one that did stays locked", () => {
@@ -464,8 +455,7 @@ test("an add page that never got the script leaves its line free; one that did s
   slow.timers[0]?.fn();
   const result = slow.outcomes()?.[0]?.result;
   assert.deepEqual(result, { status: "failed", added: 0, reason: "too_slow" });
-  const free = recordAdds(cart, [{ item: cart[0], result }]);
-  assert.equal(fakeCheckout(free).loads.length, 1);
+  assert.equal(untouched(result), true);
 
   const web = fakeCheckout(cart);
   const start = { type: "loading", switched: true, url: url(pvid) } as const;
@@ -481,8 +471,7 @@ test("an add page that never got the script leaves its line free; one that did s
     added: 0,
     reason: "timed_out",
   });
-  const locked = recordAdds(cart, web.outcomes() ?? []);
-  assert.equal(fakeCheckout(locked).loads.length, 0);
+  assert.equal(untouched(web.outcomes()?.[0]?.result), false);
 });
 
 test("ten increments have time to settle and a stopped partial line stays blocked", () => {
@@ -494,12 +483,11 @@ test("ten increments have time to settle and a stopped partial line stays blocke
     web.reply(key, { status: "progress", added, priceInr: "27" });
   web.run?.cancel();
   web.reply(key, { status: "added", added: 10, priceInr: "27" });
-  assert.ok(cart[0]);
-  const stopped = recordAdds(cart, [
-    { item: cart[0], result: web.updates.at(-1)?.[1] },
-  ]);
-  assert.equal(stopped[0]?.added, 3);
-  assert.equal(fakeCheckout(stopped).loads.length, 0);
+  assert.deepEqual(web.updates.at(-1)?.[1], {
+    status: "failed",
+    added: 3,
+    reason: "not_confirmed",
+  });
 });
 
 test("a store's refusal keeps its reason, and one after the first unit ends the add at once and keeps that unit", () => {
@@ -1475,16 +1463,7 @@ test("a substituted page transport cannot release a native reservation or mark t
     const data = op.accept(href, raw);
     assert.ok(data);
     const result = settleAdd(job, { type: "message", url: href, data });
-    const saved = recordAdds(
-      [{ ...item, uncertain: true }],
-      [{ item, result }],
-    );
-    assert.equal(saved[0]?.uncertain, true);
-    assert.equal(saved[0]?.added, 0);
-    assert.equal(
-      fakeCheckout(parseCart(JSON.stringify(saved))).loads.length,
-      0,
-    );
+    assert.equal(untouched(result), false);
   }
 });
 const variant = (content: string) =>

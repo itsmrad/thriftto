@@ -8,7 +8,6 @@ import { type CartItem, MAX_QUANTITY, needsReview, paise } from "../cart.ts";
 import { quoteAge } from "../quotes.ts";
 import {
   belowMinimum,
-  type CartBill,
   FEE_CONFIG,
   type FeeState,
   feeState,
@@ -64,21 +63,6 @@ export function latestQuotes(offers: readonly ReviewItem[]) {
     if (order > 0) latest.set(key, offer);
   }
   return latest;
-}
-
-/** The fee rules with the bills that still hold: read for this area, at most 30 minutes ago. */
-export function withBills(
-  bills: Partial<Record<Provider, CartBill>>,
-  pin: string | undefined,
-  now: Date,
-): Rules {
-  const rules: Rules = { ...FEE_CONFIG.stores };
-  for (const provider of PROVIDERS) {
-    const bill = bills[provider];
-    if (bill && bill.pin === pin && !quoteAge(bill.observedAt, now).stale)
-      rules[provider] = { ...rules[provider], bill };
-  }
-  return rules;
 }
 
 function plan(choices: readonly Choice[], rules: Rules): BasketPlan {

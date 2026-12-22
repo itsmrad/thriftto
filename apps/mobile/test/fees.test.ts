@@ -8,7 +8,7 @@ import {
   freeAt,
   type Minimum,
 } from "../basket/fees.ts";
-import { optimizeBasket, withBills } from "../basket/index.ts";
+import { optimizeBasket } from "../basket/index.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
 import { autoAdjust, basketAdvice, cartSummary } from "../shopping.ts";
 
@@ -70,30 +70,24 @@ test("unknown Blinkit fees never count as nothing: it wins no plan and has no to
 
 /** Constructed from the labels of one real cart: items ₹86, delivery ₹25, handling ₹2, grand total ₹113. */
 const bill = (change: Partial<CartBill> = {}): CartBill => ({
-  pin: "110001",
   observedAt: now.toISOString(),
   itemsPaise: 8600,
   fees: { delivery: 2500, handling: 200, smallCart: 0, other: 0 },
   minimum: { state: "unknown" },
   ...change,
 });
-const summary = (cart: ReviewItem[], read: CartBill, time = now) => {
-  const { state, total } = cartSummary(
-    cart.map(line),
-    withBills({ blinkit: read }, "110001", time),
-  );
+const rules = (provider: Provider, read: CartBill) => ({
+  ...FEE_CONFIG.stores,
+  [provider]: { ...FEE_CONFIG.stores[provider], bill: read },
+});
+const summary = (cart: ReviewItem[], read: CartBill) => {
+  const { state, total } = cartSummary(cart.map(line), rules("blinkit", read));
   return [state, total];
 };
 
-test("constructed Blinkit cart: a read bill gives the store's own total, for this cart and area and for 30 minutes", () => {
-  const items = [at("blinkit", "86")];
-  assert.deepEqual(summary(items, bill()), ["read", 11300]);
-  const later = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
-  assert.deepEqual(summary(items, bill(), later(30)), ["read", 11300]);
-  const unknown = ["unknown", null];
-  assert.deepEqual(summary(items, bill(), later(31)), unknown);
-  assert.deepEqual(summary(items, bill({ pin: "400001" })), unknown);
-  assert.deepEqual(summary([at("blinkit", "87")], bill()), unknown);
+test("constructed Blinkit cart: a read bill gives the store's own total, for this item total only", () => {
+  assert.deepEqual(summary([at("blinkit", "86")], bill()), ["read", 11300]);
+  assert.deepEqual(summary([at("blinkit", "87")], bill()), ["unknown", null]);
 });
 
 test("one unread fee on a read bill keeps the total unknown, whichever fee it is", () => {
@@ -122,9 +116,8 @@ test("constructed JioMart cart: the estimate stays, and a total of read and esti
 test("constructed JioMart cart: only a minimum known to stop the order keeps a plan from winning", () => {
   const jiomart = at("jiomart", "36");
   const zepto = at("zepto", "60");
-  const best = (minimum: Minimum, pin = "110001", from = zepto) => {
+  const best = (minimum: Minimum, from = zepto) => {
     const read = bill({
-      pin,
       itemsPaise: null,
       fees: { delivery: null, handling: null, smallCart: null, other: null },
       minimum,
@@ -135,7 +128,7 @@ test("constructed JioMart cart: only a minimum known to stop the order keeps a p
       connected: ["jiomart", "zepto"],
       unconfirmed: [],
       now,
-      fees: withBills({ jiomart: read }, "110001", now),
+      fees: rules("jiomart", read),
     });
     const { best, savingsPaise } = result;
     return [best?.orders[0]?.provider, best?.totalPaise, savingsPaise];
@@ -147,9 +140,8 @@ test("constructed JioMart cart: only a minimum known to stop the order keeps a p
   const known = { state: "known", paise: 19900 } as const;
   assert.deepEqual(best(known), ["zepto", 9000, 0]);
   assert.deepEqual(best({ ...known, paise: 3600 }), wins);
-  assert.deepEqual(best(known, "400001"), wins);
   // A cart the store would refuse has no total to save on.
-  assert.deepEqual(best(known, "110001", jiomart), ["zepto", 9000, null]);
+  assert.deepEqual(best(known, jiomart), ["zepto", 9000, null]);
 });
 
 test("a read bill replaces the guide's free-delivery limit", () => {
@@ -158,26 +150,19 @@ test("a read bill replaces the guide's free-delivery limit", () => {
   assert.equal(freeAt(rule, 8700), 19900);
 });
 
-test("a store with read fees can win a plan, and loses it when the bill no longer holds", () => {
+test("a store with read fees can win a plan, and loses it without its bill", () => {
   const blinkit = at("blinkit", "86");
   const zepto = at("zepto", "100");
   const cart = [line(zepto)];
   const offers = [blinkit, zepto];
   const connected = ["blinkit", "zepto"] as const;
   const advice = (read: CartBill) =>
-    basketAdvice(
-      cart,
-      offers,
-      connected,
-      [],
-      now,
-      withBills({ blinkit: read }, "110001", now),
-    );
+    basketAdvice(cart, offers, connected, [], now, rules("blinkit", read));
   const { suggestion, plan } = advice(bill());
   assert.equal(suggestion?.savingsPaise, 1700);
   assert.equal(plan?.single?.provider, "blinkit");
   assert.equal(plan?.split?.totalPaise, 11300);
-  const stale = advice(bill({ observedAt: "2026-12-22T09:29:00Z" }));
-  assert.equal(stale.suggestion, undefined);
-  assert.equal(stale.plan?.split?.orders[0]?.provider, "zepto");
+  const without = advice(bill({ itemsPaise: null }));
+  assert.equal(without.suggestion, undefined);
+  assert.equal(without.plan?.split?.orders[0]?.provider, "zepto");
 });

@@ -259,7 +259,6 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
               ...blinkit,
               ...(seed % 4 ? { freeAtPaise: null, handlingPaise: null } : {}),
               bill: {
-                pin: "110001",
                 observedAt: now.toISOString(),
                 itemsPaise: some.reduce(
                   (sum, [o]) => sum + Number(o?.priceInr) * 100,
