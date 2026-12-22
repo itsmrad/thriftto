@@ -42,7 +42,9 @@ function rupees(paise) {
 function wrap(state, inner) {
   if (state.markup === "changed")
     return `<!doctype html><html><body data-layout="changed"><section class="x">${inner.replaceAll(" data-", " data-x-")}</section></body></html>`;
-  return `<!doctype html><meta name="viewport" content="width=device-width"><body data-company="${state.name}" data-ride="${state.view}">${inner}</body>`;
+  const mark =
+    state.view === "fares" && state.ride !== "idle" ? state.ride : state.view;
+  return `<!doctype html><meta name="viewport" content="width=device-width"><body data-company="${state.name}" data-ride="${mark}">${inner}</body>`;
 }
 
 function fareBlock(state) {
@@ -212,6 +214,10 @@ function apply(state, patch) {
   for (const key of KEYS)
     if (key in patch && key in state) state[key] = patch[key];
   if ("dropAt" in patch) state.dropNext = false;
+  if ("ride" in patch)
+    state.view = patch.ride === "idle" ? "fares" : patch.ride;
+  if (patch.signedIn === true && state.view === "sign-in")
+    state.view = state.ride === "idle" ? "fares" : state.ride;
   if (patch.flow) state.view = patch.flow;
   if (patch.wrongTrip) {
     state.view = "wrong-trip";

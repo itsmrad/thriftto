@@ -480,11 +480,14 @@ test("every control switch keeps counters, live rides, and cancelled honest", as
       await control(mock, { flow: ride === "cancelled" ? "cancelled" : ride });
     }
     for (const key of controlKeys) {
+      await control(mock, { reset: true });
+      sentReq = 0;
+      sentCancel = 0;
+      if (ride !== "idle")
+        await control(mock, {
+          flow: ride === "cancelled" ? "cancelled" : ride,
+        });
       const patch = { [key]: switchValue(key) };
-      if (key === "reset") {
-        sentReq = 0;
-        sentCancel = 0;
-      }
       await control(mock, patch);
       await fetch(`${mock.url}/request`, { method: "POST" }).catch(() => {});
       sentReq += 1;
@@ -534,6 +537,35 @@ test("every control switch keeps counters, live rides, and cancelled honest", as
       }
     }
   }
+});
+
+test("live ride marker follows the ride after no-eta", async (t) => {
+  const mock = await withMock(t);
+  await fetch(`${mock.url}/request`, { method: "POST" });
+  await control(mock, { fareKind: "no-eta" });
+  const { text } = await page(mock);
+  assert.match(text, /data-ride="searching"/);
+  assert.doesNotMatch(text, /data-ride="fares"/);
+});
+
+test("ride control moves the view with it", async (t) => {
+  const mock = await withMock(t);
+  await control(mock, { ride: "assigned" });
+  const counts = await control(mock);
+  assert.equal(counts.ride, "assigned");
+  assert.equal(counts.view, "assigned");
+  const { text } = await page(mock);
+  assert.match(text, /data-ride="assigned"/);
+  assert.match(text, /Driver found/);
+});
+
+test("signedIn true after flow sign-in leaves the sign-in page", async (t) => {
+  const mock = await withMock(t);
+  await control(mock, { flow: "sign-in" });
+  await control(mock, { signedIn: true });
+  const { text } = await page(mock);
+  assert.doesNotMatch(text, /Sign in needed/);
+  assert.match(text, /data-fare="single"/);
 });
 
 test("flow fares after completed shows the fare page", async (t) => {
