@@ -231,6 +231,7 @@ export function createEngine(options: {
       ? undefined
       : timers.set(() => setOnline(true), OFFLINE_MS);
     limiter.set({ online });
+    advance();
   }
 
   /** A page nobody looks at and that isn't locked must answer in time. */
@@ -363,17 +364,25 @@ export function createEngine(options: {
   function advance() {
     if (!recovery || crashing) return;
     const { current, line } = recovery;
-    // A page the user looks at, or a ride, can take for ever. The other stores don't wait for it.
+    // A page the user looks at, or a ride, can take for ever. The other stores don't wait for it, and
+    // also not for a read that waits behind it. Offline or in the background, everyone waits, so that
+    // the pages still come back one at a time.
+    const stuck =
+      active && offline === undefined && current?.slot?.waiting() === true;
     if (
       current?.owner &&
       !current.answered &&
       !current.shown &&
-      !current.locked
+      !current.locked &&
+      !stuck
     )
       return;
     recovery.current = line.shift();
-    if (recovery.current) acquire(recovery.current, "read");
-    else recovery = undefined;
+    if (!recovery.current) recovery = undefined;
+    else {
+      acquire(recovery.current, "read");
+      advance();
+    }
   }
 
   /** One page's process ended. A read loads once more, a page that pressed something never does. */
@@ -722,6 +731,7 @@ export function createEngine(options: {
         for (const run of mounted)
           for (const { settle } of [...run.pending.values()]) settle("unknown");
       limiter.set({ active });
+      advance();
     },
   };
 }

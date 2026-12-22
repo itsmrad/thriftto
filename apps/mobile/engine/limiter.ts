@@ -52,6 +52,8 @@ export type Page = {
    * `unlock` it does become `user`, in one step, so nothing can close it in between.
    */
   become: (kind: Exclude<PageKind, "read">, unlock?: boolean) => boolean;
+  /** It isn't mounted: it waits for a slot, for its site, for the network or for the app to be in front. */
+  waiting: () => boolean;
   /** It waits for ride pages. Once mounted: it can't be locked now, because of them. */
   behindRides: () => boolean;
   /** A second page this one needs, on the same site. It ends with this page and can't have its own. */
@@ -402,6 +404,7 @@ export function createLimiter(options: {
           settle();
           return true;
         },
+        waiting: () => waiting.includes(ticket),
         behindRides() {
           if (isRide(ticket)) return false;
           const up = mounted.includes(ticket);

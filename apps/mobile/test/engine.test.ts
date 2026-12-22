@@ -891,6 +891,61 @@ test("Android: a crash that also ends a ride search leaves every page with one e
   ]);
 });
 
+test("Android: after a shared crash, a held ride stops only its own company", async () => {
+  for (const shown of [true, false]) {
+    const p = await phone({ android: true });
+    const ride = p.open("uber", { keep: "held" });
+    p.time.advance(3_000);
+    if (shown) ride.show();
+    assert.equal(ride.become("locked"), true);
+    const log: string[] = [];
+    listen(p, "uber", log, "once");
+    p.open("blinkit");
+    p.time.advance(100);
+    p.crash(p.viewOf("uber") as string);
+    // Without `show` the ride is gone, so the user opens it again and it is held once more.
+    if (!shown) {
+      ride.show();
+      assert.equal(ride.become("locked"), true);
+    }
+    for (const id of ["zepto", "jiomart", "amazon"] as const) p.open(id);
+    p.time.advance(20_000);
+    for (const id of ["blinkit", "zepto", "jiomart", "amazon"] as const)
+      assert.equal(p.reads[id]?.state, "ok", id);
+    ride.close();
+    p.time.advance(3_000);
+    assert.equal(log.at(-1), "uber ok");
+  }
+});
+
+test("Android: pages come back one at a time after a crash, also from the background or offline", async () => {
+  for (const away of ["background", "offline"]) {
+    const p = await phone({ android: true });
+    for (const id of STORES) p.open(id);
+    p.time.advance(100);
+    if (away === "background") p.engine.setActive(false);
+    p.crash(p.viewOf("zepto") as string);
+    if (away === "offline") p.sites.blinkit = "offline";
+    p.time.advance(600);
+    if (away === "background") {
+      assert.deepEqual(p.engine.pages(), []);
+      p.engine.setActive(true);
+    }
+    let most = 0;
+    for (let step = 0; step < 200; step++) {
+      p.time.advance(100);
+      most = Math.max(most, p.engine.pages().length);
+    }
+    assert.equal(most, 1, away);
+    for (const id of STORES)
+      assert.equal(
+        state(p.reads[id]),
+        away === "offline" && id === "blinkit" ? "offline" : "ok",
+        `${away} ${id}`,
+      );
+  }
+});
+
 test("one dead address holds up no other store", async () => {
   const healthy = await phone({ android: true });
   const p = await phone({ android: true, sites: { blinkit: "dead" } });
