@@ -80,10 +80,15 @@ export function ProductSheet({
   return (
     <Modal
       animationType={reduced ? "none" : "slide"}
-      presentationStyle="fullScreen"
+      // iOS stops hidden store pages behind a "fullScreen" screen.
+      presentationStyle="overFullScreen"
       onRequestClose={close}
     >
-      <SafeAreaView edges={["top", "left", "right"]} style={s.page}>
+      <SafeAreaView
+        edges={["top", "left", "right"]}
+        style={s.page}
+        accessibilityViewIsModal
+      >
         <View style={s.top}>
           <Button
             accessibilityLabel="Close product"

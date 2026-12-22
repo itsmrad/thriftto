@@ -243,7 +243,12 @@ export function MapPicker({
     setMessage("");
   }
   return (
-    <Modal animationType={reduced ? "none" : "slide"} onRequestClose={close}>
+    <Modal
+      animationType={reduced ? "none" : "slide"}
+      // iOS stops hidden store pages behind a "fullScreen" screen.
+      presentationStyle="overFullScreen"
+      onRequestClose={close}
+    >
       <SafeAreaView
         style={s.root}
         accessibilityViewIsModal
