@@ -116,7 +116,7 @@ export function contractProblems(
     let answer: { state?: string } | undefined;
     const setup = {
       token: "contract",
-      waitMs: 10_000,
+      until: time.now() + 10_000,
       seen: [],
       context: { place: null, loadedAfterPlace: true },
     };

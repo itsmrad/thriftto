@@ -82,6 +82,7 @@ test("a script or adapter with a wrong name fails the build", () => {
     "a-inject.js",
     "a.inject.ts",
     "a_inject.ts",
+    "aInject.ts",
   ])
     assert.throws(
       () => bundle({ [`shop/${name}`]: post() }),
@@ -110,6 +111,9 @@ test("adapters are listed by folder", () => {
     assert.throws(() => sourceList(app), /lower-case/);
     rmSync(join(app, "shop/Amazon-source.ts"));
     writeFileSync(join(app, "shop/zepto-Source.ts"), "export default {};");
+    assert.throws(() => sourceList(app), /must end in -source\.ts/);
+    rmSync(join(app, "shop/zepto-Source.ts"));
+    writeFileSync(join(app, "shop/zeptoSource.ts"), "export default {};");
     assert.throws(() => sourceList(app), /must end in -source\.ts/);
   } finally {
     rmSync(app, { recursive: true, force: true });
@@ -154,6 +158,8 @@ const FORBIDDEN = [
   'new Function("1")();',
   'import("https://x.example/x.js");',
   "cookieStore.getAll();",
+  "const { cookie } = document; window.name = cookie;",
+  "const { title, cookie: all } = document; window.name = all + title;",
 ];
 const message = (marker: string) =>
   `window.ReactNativeWebView.postMessage("${marker}");`;
