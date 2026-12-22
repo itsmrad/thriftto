@@ -1486,7 +1486,8 @@ function Compare() {
           }
           open={(next) => {
             cancel();
-            if (!area?.locality && !cartPin) {
+            // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
+            if (next.mode !== "session" && !area?.locality && !cartPin) {
               setPendingStore(next);
               setPicker(true);
               return;
@@ -1661,29 +1662,35 @@ function Compare() {
         <Locations
           area={area}
           forget={() => {
+            const forgetSaved = (showStores: boolean) =>
+              void savePin(undefined).then((removed) => {
+                if (!removed)
+                  return Alert.alert(
+                    "Couldn’t delete saved location",
+                    "Try again after unlocking your device.",
+                  );
+                resetArea();
+                setPendingQuery(undefined);
+                setPendingStore(undefined);
+                setManual(false);
+                setPicker(false);
+                setArea(cartPin ? { pin: cartPin } : undefined);
+                if (showStores) setStoresOpen(true);
+              });
             Alert.alert(
               "Forget saved location?",
-              "This removes your delivery details and disconnects stores in thriftto. Store accounts and the PIN on existing cart items are unchanged.",
+              "This removes your delivery details from thriftto and disconnects your stores. You may still be signed in to them on this phone, and they may remember your address. The PIN on items in your cart stays.",
               [
                 { text: "Cancel", style: "cancel" },
                 {
                   text: "Forget",
                   style: "destructive",
-                  onPress: () => {
-                    void savePin(undefined).then((removed) => {
-                      if (!removed)
-                        return Alert.alert(
-                          "Couldn’t delete saved location",
-                          "Try again after unlocking your device.",
-                        );
-                      resetArea();
-                      setPendingQuery(undefined);
-                      setPendingStore(undefined);
-                      setManual(false);
-                      setPicker(false);
-                      setArea(cartPin ? { pin: cartPin } : undefined);
-                    });
-                  },
+                  onPress: () => forgetSaved(false),
+                },
+                {
+                  text: "Forget and show stores",
+                  style: "destructive",
+                  onPress: () => forgetSaved(true),
                 },
               ],
             );

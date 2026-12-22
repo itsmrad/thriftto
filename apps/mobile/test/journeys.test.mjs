@@ -48,6 +48,260 @@ test("explicit account checks verify sign-in without changing price access or se
   ui.label(/^Zepto, Connected/);
 });
 
+const all = [
+  "blinkit",
+  "zepto",
+  "instamart",
+  "bigbasket",
+  "jiomart",
+  "amazon-now",
+  "flipkart-minutes",
+];
+const count = (ui) => ui.label(/^Connect your stores\./).accessibilityLabel;
+const openStores = (ui) => ui.press(/^Connect your stores\./);
+const uris = (ui) => ui.webs().map((w) => w.source.uri);
+const has = (ui, label) => ui.labels().includes(label);
+/** Press a button of the newest dialog. */
+const answer = (ui, text, dialog = ui.alerts.at(-1)) =>
+  act(async () => dialog.buttons.find((b) => b.text === text).onPress?.());
+
+test("Disconnect asks first: Cancel changes nothing, Disconnect takes the store and its prices out", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [milk("zepto", 1, 31)]);
+  await openStores(ui);
+  await ui.press("Disconnect Blinkit");
+  await answer(ui, "Cancel");
+  assert.equal(count(ui), "Connect your stores. 2 of 7 connected");
+  assert.match(ui.text(), /₹29/);
+  await ui.press("Disconnect Blinkit");
+  await ui.press("Disconnect Blinkit");
+  await answer(ui, "Disconnect", ui.alerts.at(-1));
+  await answer(ui, "Disconnect", ui.alerts.at(-2));
+  assert.equal(count(ui), "Connect your stores. 1 of 7 connected");
+  assert.doesNotMatch(ui.text(), /₹29/);
+  assert.ok(!has(ui, "Disconnect Blinkit"));
+  assert.ok(has(ui, "Check sign-in on Blinkit"));
+  assert.deepEqual(uris(ui), []);
+});
+
+test("Disconnect and open: the store is off before its page opens, and nothing on the page connects it again", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  await openStores(ui);
+  await ui.press("Disconnect Blinkit");
+  await answer(ui, "Disconnect and open Blinkit");
+  await answer(ui, "Disconnect and open Blinkit");
+  assert.equal(count(ui), "Connect your stores. 0 of 7 connected");
+  assert.deepEqual(uris(ui), ["https://blinkit.com/account"]);
+  assert.ok(!has(ui, "Done with Blinkit"));
+  const web = ui.webs()[0];
+  const script = await ui.load(web);
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(web, `thriftto-location:${token}:session:signed-in`);
+  await ui.send(web, `thriftto-location:${token}:synced`);
+  await ui.press("Close Blinkit");
+  await ui.tick(120_000);
+  assert.equal(count(ui), "Connect your stores. 0 of 7 connected");
+  assert.deepEqual(uris(ui), []);
+});
+
+test("Disconnect during a location check stops it and the store stays off", async (t) => {
+  const ui = await launch(t);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  assert.match(ui.text(), /Syncing locations/);
+  await ui.press("Disconnect Blinkit");
+  await answer(ui, "Cancel");
+  assert.match(ui.text(), /Syncing locations/);
+  await ui.press("Disconnect Blinkit");
+  await answer(ui, "Disconnect");
+  await ui.tick(120_000);
+  assert.doesNotMatch(ui.text(), /Syncing locations/);
+  assert.equal(count(ui), "Connect your stores. 1 of 7 connected");
+  assert.deepEqual(uris(ui), []);
+});
+
+test("Instamart's own page opens without Done, sync or search, and not during its pause", async (t) => {
+  const ui = await launch(t, false, ["instamart"]);
+  await openStores(ui);
+  await ui.press("Open Instamart’s page");
+  assert.deepEqual(uris(ui), ["https://www.swiggy.com/instamart"]);
+  assert.ok(!has(ui, "Done with Instamart"));
+  assert.match(ui.text(), /Instamart’s own page\. Close to return to stores\./);
+  const web = ui.webs()[0];
+  assert.equal(web.onMessage, undefined);
+  await ui.load(web);
+  await ui.tick(120_000);
+  assert.deepEqual(uris(ui), ["https://www.swiggy.com/instamart"]);
+  await act(async () =>
+    web.onHttpError({
+      nativeEvent: { statusCode: 429, url: web.source.uri },
+    }),
+  );
+  assert.deepEqual(uris(ui), []);
+  await ui.press("Close Instamart");
+  // A load error on its own page, after the pause, must not disconnect it.
+  await ui.tick(61_000);
+  await ui.press("Open Instamart’s page");
+  const again = ui.webs()[0];
+  await act(async () =>
+    again.onError({ nativeEvent: { url: again.source.uri } }),
+  );
+  await ui.press("Close Instamart");
+  assert.equal(count(ui), "Connect your stores. 1 of 7 connected");
+  await ui.press("Open Instamart’s page");
+  const refused = ui.webs()[0];
+  await act(async () =>
+    refused.onHttpError({
+      nativeEvent: { statusCode: 429, url: refused.source.uri },
+    }),
+  );
+  await ui.press("Close Instamart");
+  await ui.press("Disconnect Instamart");
+  await answer(ui, "Disconnect and open Instamart");
+  assert.equal(count(ui), "Connect your stores. 0 of 7 connected");
+  assert.ok(has(ui, "Retry Instamart"));
+  assert.deepEqual(uris(ui), []);
+});
+
+test("Disconnect names the account it leaves behind and never says signed out", async (t) => {
+  const ui = await launch(t, false, all);
+  await openStores(ui);
+  const names = {};
+  for (const label of ui.labels().filter((l) => l.startsWith("Disconnect "))) {
+    await ui.press(label);
+    const { title, note, buttons } = ui.alerts.at(-1);
+    const said = [title, note, ...buttons.map((b) => b.text)].join(" ");
+    assert.doesNotMatch(said, /signed out/i);
+    // iPhone can bring a sign-out back, so the dialog says it may not last.
+    assert.match(note, /On iPhone that sign-out may not last/);
+    assert.equal(buttons.length, 3);
+    names[label.slice(11)] = [
+      /signed in to (.*?) on this phone/.exec(note)[1],
+      buttons[2].text.slice(20),
+    ];
+  }
+  assert.deepEqual(names, {
+    Blinkit: ["Blinkit", "Blinkit"],
+    Zepto: ["Zepto", "Zepto"],
+    Instamart: ["Instamart", "Instamart"],
+    BigBasket: ["BigBasket", "BigBasket"],
+    JioMart: ["JioMart", "JioMart"],
+    "Amazon Now": ["your Amazon account", "your Amazon account"],
+    "Flipkart Minutes": ["your Flipkart account", "your Flipkart account"],
+  });
+});
+
+test("Forget says what stays, and each button does only its own job", async (t) => {
+  for (const choice of ["Cancel", "Forget", "Forget and show stores"]) {
+    await t.test(choice, async (t) => {
+      const ui = await launch(t);
+      await ui.press(/^Delivery PIN/);
+      await ui.press("Enter address manually");
+      await ui.press("Forget saved location");
+      const { note, buttons } = ui.alerts.at(-1);
+      assert.match(note, /You may still be signed in/);
+      assert.doesNotMatch(note, /signed out/i);
+      assert.deepEqual(
+        buttons.map((b) => b.text),
+        ["Cancel", "Forget", "Forget and show stores"],
+      );
+      await answer(ui, choice);
+      const kept = choice === "Cancel";
+      assert.equal(
+        count(ui),
+        `Connect your stores. ${kept ? 2 : 0} of 7 connected`,
+      );
+      assert.equal(has(ui, "Forget saved location"), kept);
+      const list = await ui.storage.getItem("thriftto.storeAccess");
+      assert.equal(list.includes('"connected"'), kept);
+      assert.equal(
+        has(ui, "Close store list"),
+        choice === "Forget and show stores",
+      );
+      if (choice !== "Forget and show stores") return;
+      // A store's page opens straight from the list: no new location, so no sync that reconnects.
+      await ui.press("Check sign-in on Blinkit");
+      assert.deepEqual(uris(ui), ["https://blinkit.com/account"]);
+      await ui.press("Close Blinkit");
+      await ui.tick(120_000);
+      assert.equal(count(ui), "Connect your stores. 0 of 7 connected");
+      assert.deepEqual(uris(ui), []);
+    });
+  }
+});
+
+test("Forget opens nothing when the saved details can't be deleted", async (t) => {
+  const ui = await launch(t);
+  ui.storage.removeItem = async () => {
+    throw Error("locked");
+  };
+  await ui.press(/^Delivery PIN/);
+  await ui.press("Enter address manually");
+  await ui.press("Forget saved location");
+  await answer(ui, "Forget and show stores");
+  assert.equal(ui.alerts.at(-1).title, "Couldn’t delete saved location");
+  assert.equal(count(ui), "Connect your stores. 2 of 7 connected");
+  assert.ok(has(ui, "Forget saved location"));
+  // The address screen hides the store list, so look behind it.
+  await ui.press("Close PIN picker");
+  assert.ok(!has(ui, "Close store list"));
+});
+
+/** The store's own page goes to an address, with or without loading it. */
+async function visit(ui, url, loads = true) {
+  const event = { nativeEvent: { url } };
+  await act(async () => {
+    const web = ui.webs()[0];
+    if (loads) web.onLoadStart(event);
+    web.onNavigationStateChange?.({ url });
+    if (loads) ui.webs()[0].onLoad(event);
+  });
+}
+const saysSignedIn = (ui) => ui.text().includes("Signed in");
+
+test("a Signed in read on Blinkit's page is dropped when the page loads or moves again", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  const account = "https://blinkit.com/account";
+  await openStores(ui);
+  await ui.press("Check sign-in on Blinkit");
+  const signIn = async () => {
+    const script = await ui.load(ui.webs()[0]);
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    await ui.send(ui.webs()[0], `thriftto-location:${token}:session:signed-in`);
+    assert.ok(saysSignedIn(ui));
+  };
+  for (const loads of [true, false]) {
+    await visit(ui, account);
+    await signIn();
+    // The same address again is not a change.
+    await visit(ui, account, false);
+    assert.ok(saysSignedIn(ui), `loads: ${loads}`);
+    await visit(ui, "https://blinkit.com/", loads);
+    assert.ok(!saysSignedIn(ui), `loads: ${loads}`);
+  }
+  // The account page loading again, now asking for a phone number, drops it too.
+  await visit(ui, account);
+  await signIn();
+  await ui.load(ui.webs()[0]);
+  assert.ok(!saysSignedIn(ui));
+  await ui.press("Close Blinkit");
+  assert.doesNotMatch(ui.label(/^Blinkit,/).accessibilityLabel, /Signed/);
+});
+
+test("opening Instamart's page drops an earlier Signed in", async (t) => {
+  const ui = await launch(t, false, ["instamart"]);
+  await ui.search();
+  await ui.capture("instamart", [], "ok", "signed-in");
+  await openStores(ui);
+  assert.match(ui.label(/^Instamart,/).accessibilityLabel, /Signed in/);
+  await ui.press("Open Instamart’s page");
+  await ui.load(ui.webs()[0]);
+  await ui.press("Close Instamart");
+  assert.doesNotMatch(ui.label(/^Instamart,/).accessibilityLabel, /Signed/);
+});
+
 test("search reports a store refusal and login gate", async (t) => {
   const ui = await launch(t);
   await ui.search();
@@ -619,13 +873,18 @@ test("an Instamart header with the wrong state cannot win the price comparison",
   await ui.search();
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
   await ui.capture("swiggy", [instamartMilk]);
-  ui.label(/^Amul Toned Milk, 500 ml, ₹30, lowest on Zepto/);
+  // Only Zepto's price counts, and one price is no comparison.
+  ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
   await ui.press("Add Amul Toned Milk, 500 ml");
   ui.label(/^Instamart, ₹29, Location not confirmed/);
-  ui.label(/^Zepto, ₹30, lowest price/);
+  ui.label(/^Zepto, ₹30, in stock/);
+  assert.deepEqual(claims(ui), []);
   await ui.press("Add 1 Amul Toned Milk, 500 ml, auto-adjust, ₹30");
   await ui.press(/^View cart/);
   ui.label(/^Amul .*auto-adjust. Pin to Zepto/);
+  ui.label(/^Zepto: items ₹30/);
+  assert.match(ui.text(), /₹30 items/);
+  assert.doesNotMatch(ui.text(), /₹29|Save ₹|₹1 more/);
 });
 
 /** The next sync from an open store list, answered by the location script. */

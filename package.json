@@ -7,7 +7,7 @@
     "node": "24.x"
   },
   "scripts": {
-    "test:integration": "node --test scripts/mock-stores.test.mjs",
+    "test:integration": "node --test scripts/mock-stores.test.mjs apps/web/test/browser.mjs",
     "test:coverage": "node scripts/coverage.mjs",
     "e2e:ios": "bash scripts/e2e-ios.sh",
     "build": "corepack pnpm -r run build",

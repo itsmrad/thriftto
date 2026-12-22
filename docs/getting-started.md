@@ -21,7 +21,7 @@ No environment variable is needed to install, check or start an app. The API ans
 corepack pnpm --filter @thriftto/web dev
 ```
 
-Open [the web app](http://127.0.0.1:5173). `/`, `/help` and `/privacy` are the new website. Today's grocery search is at
+Open [the web app](http://127.0.0.1:5173). `/`, `/app`, `/help` and `/privacy` are the new website. Today's grocery search is at
 `/search`: enter a six-digit Indian PIN and a grocery name. It sends only
 PIN and query to the local API (default `127.0.0.1:3000`; set
 `THRIFTTO_API_PORT` for both processes to change it). Search URLs include

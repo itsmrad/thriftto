@@ -57,7 +57,7 @@ The same milk has a different price in every quick-delivery app, and each app sh
 - **Suggests how to split a basket:** the best single store against up to three orders, on items and estimated fees. Other charges are not known, and Blinkit's fees aren't either, so a basket with Blinkit gets no saving. [`basket/`](apps/mobile/basket/index.ts)
 - **Fills the store's cart,** one item at a time, and says "Quantity not confirmed" when the store doesn't show it. You pay on the store's page. [`cart.ts`](apps/mobile/cart.ts)
 
-**Also in this repository:** a website, an [HTTP API and an MCP tool](docs/http-api.md) that search a price file you supply. None of them contacts a store. The website also has a start, help and privacy page. It isn't online.
+**Also in this repository:** a website, an [HTTP API and an MCP tool](docs/http-api.md) that search a price file you supply. None of them contacts a store. The website also has a start page, a page about the app, and help and privacy pages. It isn't online.
 
 ### What is being built
 
@@ -67,7 +67,7 @@ None of this can be used yet, even where a part of it is already in the code.
 - Amazon search in a second tab. A [reader](packages/capture/src/parsers/shop-amazon.ts) exists; no screen uses it.
 - Ride fares, Rapido first, then Ola and Uber, with booking inside thriftto after that.
 - Shared price history. The [API](docs/http-api.md#price-sharing-api) is tested; it isn't hosted and nothing sends prices to it.
-- The rest of the new website. Its first [three pages](docs/getting-started.md#try-the-website) are here.
+- The rest of the new website. Its first [four pages](docs/getting-started.md#try-the-website) are here.
 
 Planned, not started: optional sign-in, and anonymous usage data with an off switch.
 
@@ -247,7 +247,7 @@ Replay means the app's own code against saved or made-up store pages, in Chromiu
 ## Privacy and security
 
 - **Your delivery area is sent out.** Stores can't show prices without it. Setting it opens the pages of all seven stores, also those you never connected, and gives them your area and PIN. On the first run Instamart waits until you open it. BigBasket, JioMart and Flipkart Minutes also get the exact point. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
-- **On the phone,** the area is saved in secure storage and the cart, saved items, recent searches and recent items in ordinary app storage. A house or flat number, if you type one, is saved with the area and only shown to you.
+- **On the phone,** the area is saved in secure storage and the cart, saved items, recent searches and recent items in ordinary app storage. A house or flat number, if you type one, is saved with the area and only shown to you. Forgetting the saved location doesn't sign you out of the stores.
 - **Permissions:** Android asks for approximate location only; iOS starts with reduced accuracy. You can type an address without giving either.
 - **You sign in on the store's page.** A build check refuses page scripts that touch cookies or page storage, or make their own network calls. On Blinkit, Zepto, BigBasket and JioMart one script also reads the store's own answer to the search, inside the page.
 - **AI helpers are off** unless a build sets an API address and that API has a key. They ask before the first use in a session. They then send the list line, the product names or the basket plan you ask about, with a random id for the app, to that API. The API passes on to Anthropic what the answer needs; for a basket plan that is stores, counts and amounts, not item names.
@@ -284,7 +284,7 @@ Run them from the repository root with `corepack pnpm <name>`.
 | `format`                             | Applies the code style                                          |
 | `test:coverage`                      | Fails when tested lines drop below the limits                   |
 | `test:replay`                        | Page readers against saved pages, in Chromium and WebKit        |
-| `test:integration`                   | Made-up stores in WebKit; run `test:replay` first               |
+| `test:integration`                   | Made-up stores in WebKit and one website check; replay first    |
 | `e2e:ios`                            | Whole flows in the iOS simulator, macOS only                    |
 | `catalog:import`                     | Turns an [authorized feed](docs/catalog.md) into a catalog file |
 

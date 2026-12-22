@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { instamart } from "../modes";
 import { ReportLink } from "../report";
 
 export const metadata: Metadata = {
@@ -26,8 +27,8 @@ export default function Help() {
             <p>
               Search Blinkit, Zepto, Instamart, BigBasket, Amazon Now, Flipkart
               Minutes and JioMart for your delivery location, from your own
-              phone. Where a store needs you to sign in, you do it on the
-              store’s own page.
+              phone. {instamart} Where a store needs you to sign in, you do it
+              on the store’s own page.
             </p>
             <p>
               Paste a shopping list, see what each store has, and add items to a
