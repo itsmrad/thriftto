@@ -13,6 +13,13 @@ const fares = readFileSync(
   ),
   "utf8",
 );
+const closed = readFileSync(
+  new URL(
+    "../../../packages/capture/test/fixtures/rapido-closed.html",
+    import.meta.url,
+  ),
+  "utf8",
+);
 
 const bundled = esbuild.buildSync({
   entryPoints: [
@@ -97,4 +104,19 @@ test("page script posts once, waits for late fares, and gives up after its limit
   };
   assert.equal(last.answer.state, "changed");
   assert.equal(last.answer.code, "timeout");
+});
+
+test("page script posts noService from the closed fixture", () => {
+  const page = run(closed);
+  for (const input of page.document.querySelectorAll("input")) {
+    const value = input.getAttribute("value");
+    if (value) (input as HTMLInputElement).value = value;
+  }
+  page.advance(0);
+  if (page.posts.length === 0) page.advance(250);
+  assert.equal(page.posts.length, 1);
+  const posted = JSON.parse(page.posts[0] ?? "{}") as {
+    answer: { state: string; code?: string };
+  };
+  assert.deepEqual(posted.answer, { state: "changed", code: "noService" });
 });

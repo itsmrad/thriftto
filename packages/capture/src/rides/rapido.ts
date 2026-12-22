@@ -39,7 +39,7 @@ const MAX_PAISE = 2_000_000;
 const AMOUNT = String.raw`(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})`;
 const RANGE = new RegExp(`^₹\\s*(${AMOUNT})\\s*[-–]\\s*₹\\s*(${AMOUNT})$`);
 const EXACT = new RegExp(`^₹\\s*(${AMOUNT})$`);
-const ETA = /\b(\d{1,2})\s*mins?\b/i;
+const ETA = /^(\d{1,2})\s*mins?$/i;
 const PROMO = /save\s+up\s+to|\/\s*km|per\s*km/i;
 const NO_SERVICE =
   "Fare could not be calculated as no services are found for this route or location.";
@@ -116,13 +116,16 @@ function fareOf(text: string): FareQuote["fare"] {
 }
 
 function fareFromCard(card: Element): FareQuote["fare"] {
+  if (struck(card)) return null;
   const copy = card.cloneNode(true) as Element;
   for (const node of [
     ...copy.querySelectorAll(".card-header-wrap, .eta-indication"),
   ])
     node.remove();
   for (const node of [...copy.querySelectorAll("*")]) {
-    if (struck(node) || hidden(node)) node.remove();
+    if (struck(node)) return null;
+    node.before(" ");
+    node.after(" ");
   }
   const text = norm(copy.textContent);
   return text ? fareOf(text) : null;
@@ -186,7 +189,8 @@ function vehiclesOf(doc: Document): FareQuote[] | null {
   const out: FareQuote[] = [];
   for (const row of rows) {
     const name = norm(row.querySelector(".card-content")?.textContent);
-    if (!name || (PROMO.test(name) && !fareFromCard(row))) continue;
+    const fare = fareFromCard(row);
+    if (!name || (PROMO.test(name) && !fare)) continue;
     const id = slug(name);
     if (!id) continue;
     out.push({
@@ -194,7 +198,7 @@ function vehiclesOf(doc: Document): FareQuote[] | null {
       productId: id,
       vehicle: id,
       name,
-      fare: fareFromCard(row),
+      fare,
       etaMin: etaFromCard(row),
     });
   }

@@ -219,6 +219,12 @@ test("half ranges, glued card text, promos and split amounts give no fare", () =
     ["<div>₹ 7,7</div>", null],
     ["<div hidden>₹ 77 - ₹ 90</div>", null],
     ['<div style="display:none">₹ 77 - ₹ 90</div>', null],
+    ["<div>₹ 77</div><div>4</div>", null],
+    ["<div>₹ 77 - ₹ 90</div><div>4</div>", null],
+    ["<div>₹ 77<sup>90</sup></div>", null],
+    ["<div>₹ 77 - ₹ 90<sup>50</sup></div>", null],
+    ['<div>₹ 77 - ₹ 90</div><span aria-hidden="true">0</span>', null],
+    ["<s>₹ 97 - </s>₹ 90", null],
   ];
   for (const [inner, fare] of cases) {
     const answer = read(card(inner));
@@ -254,6 +260,175 @@ test("half ranges, glued card text, promos and split amounts give no fare", () =
     ok(withEta).vehicles.find((row) => row.name === "Bike Direct")?.etaMin,
     5,
   );
+  const badEta = read(
+    card('<div class="eta-indication">1 hr 5 mins</div><div>₹ 77 - ₹ 90</div>'),
+  );
+  assert.equal(
+    ok(badEta).vehicles.find((row) => row.name === "Bike Direct")?.etaMin,
+    null,
+  );
+  const rangeEta = read(
+    card('<div class="eta-indication">12-15 mins</div><div>₹ 77 - ₹ 90</div>'),
+  );
+  assert.equal(
+    ok(rangeEta).vehicles.find((row) => row.name === "Bike Direct")?.etaMin,
+    null,
+  );
+});
+
+test("card mutations keep the original fare or give none", () => {
+  const original: FareQuoteFare = { kind: "range", from: 7700, to: 9000 };
+  const price = "<div>₹ 77 - ₹ 90</div>";
+  const inserts: [string, string, string][] = [
+    ["digit", "4", "<span>4</span>"],
+    ["word", "off", "<span>off</span>"],
+    ["amount", "₹ 20", "<span>₹ 20</span>"],
+    ["hidden", "<span hidden>4</span>", "<span hidden>4</span>"],
+    ["sup", "<sup>4</sup>", "<sup>4</sup>"],
+  ];
+  const same = (fare: FareQuoteFare) =>
+    fare === null ||
+    (fare.kind === "range" &&
+      fare.from === 7700 &&
+      fare.to === 9000 &&
+      original.kind === "range");
+  for (const [kind, raw, node] of inserts) {
+    for (const pos of [
+      "before",
+      "after",
+      "inside-start",
+      "inside-end",
+    ] as const) {
+      for (const spaced of [false, true]) {
+        const gap = spaced ? " " : "";
+        const inside = pos.startsWith("inside");
+        const piece = inside && !spaced ? node : raw;
+        let next = price;
+        if (pos === "before") next = `${piece}${gap}${price}`;
+        else if (pos === "after") next = `${price}${gap}${piece}`;
+        else if (pos === "inside-start")
+          next = `<div>${piece}${gap}₹ 77 - ₹ 90</div>`;
+        else next = `<div>₹ 77 - ₹ 90${gap}${piece}</div>`;
+        const answer = read(card(next));
+        const bike =
+          answer.state === "ok"
+            ? answer.data.vehicles.find((row) => row.name === "Bike Direct")
+            : undefined;
+        const fare = bike?.fare ?? null;
+        assert.equal(
+          same(fare),
+          true,
+          `${kind} ${pos} spaced=${spaced} ${next} -> ${JSON.stringify(fare)}`,
+        );
+        if (fare === null) {
+          assert.equal(
+            rapidoQuotes(answer, trip).some(
+              (row) => row.name === "Bike Direct",
+            ),
+            false,
+            `${kind} ${pos} spaced=${spaced}`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test("place mutations keep the right trip or give no fare", () => {
+  const fares = file("fares");
+  const pickup = "Koramangala, Bengaluru, Karnataka, India";
+  const drop = "Indiranagar, Bengaluru, Karnataka, India";
+  const inserts = ["4", "Village", "Kochi", "₹ 20"];
+  const mutate = (
+    value: string,
+    field: "name" | "city",
+    insert: string,
+    where: "before" | "after" | "inside",
+    spaced: boolean,
+  ) => {
+    const gap = spaced ? " " : "";
+    const parts = value.split(", ");
+    const i = field === "name" ? 0 : 1;
+    const cur = parts[i] ?? "";
+    if (where === "before") parts[i] = `${insert}${gap}${cur}`;
+    else if (where === "after") parts[i] = `${cur}${gap}${insert}`;
+    else {
+      const mid = Math.floor(cur.length / 2);
+      parts[i] = `${cur.slice(0, mid)}${gap}${insert}${gap}${cur.slice(mid)}`;
+    }
+    return parts.join(", ");
+  };
+  for (const which of ["pickup", "drop"] as const) {
+    const orig = which === "pickup" ? pickup : drop;
+    for (const field of ["name", "city"] as const) {
+      for (const insert of inserts) {
+        for (const where of ["before", "after", "inside"] as const) {
+          for (const spaced of [false, true]) {
+            const next = mutate(orig, field, insert, where, spaced);
+            const html = fares.replace(`value="${orig}"`, `value="${next}"`);
+            const quotes = rapidoQuotes(read(html), trip);
+            assert.equal(
+              quotes.length === 0 || quotes.length === 5,
+              true,
+              `${which} ${field} ${insert} ${where} spaced=${spaced} ${next} -> ${quotes.length}`,
+            );
+            if (quotes.length === 5) {
+              assert.equal(
+                quotes.every((row) => row.fare),
+                true,
+                next,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+  for (const next of [
+    {
+      pickup: { name: "Koramangala4", city: "Bengaluru" },
+      drop: trip.drop,
+    },
+    {
+      pickup: { name: "Koramangala", city: "Bengaluru4" },
+      drop: trip.drop,
+    },
+    {
+      pickup: trip.pickup,
+      drop: { name: "Indiranagar Village", city: "Bengaluru" },
+    },
+    {
+      pickup: trip.pickup,
+      drop: { name: "Indiranagar", city: "Kochi" },
+    },
+  ]) {
+    assert.deepEqual(rapidoQuotes(read(fares), next), []);
+  }
+  assert.equal(
+    rapidoQuotes(read(fares), {
+      pickup: { name: "Koramangala", city: "Bangalore" },
+      drop: { name: "Indiranagar", city: "Bangalore" },
+    }).length,
+    5,
+  );
+});
+
+test("a struck or hidden card gives no fare", () => {
+  const html = file("fares")
+    .replace(
+      '<div class="card-wrap selected">',
+      '<del><div class="card-wrap selected">',
+    )
+    .replace(
+      '<div>₹ 77 - ₹ 90</div></div><div class="tag"></div>',
+      '<div>₹ 77 - ₹ 90</div></div></del><div class="tag"></div>',
+    );
+  const answer = read(html);
+  assert.equal(answer.state, "ok");
+  if (answer.state === "ok") {
+    const bike = answer.data.vehicles.find((row) => row.name === "Bike Direct");
+    assert.equal(bike?.fare, null);
+  }
 });
 
 type FareQuoteFare =
