@@ -1,11 +1,12 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { stores } from "../../stores";
-import { money, unitPrice } from "../../units";
+import { money, priceAge, unitPrice } from "../../units";
 import { Store } from "../icons";
 import { useListPin } from "../shopping";
+import { useAging } from "../snapshot";
 import { checkItems } from "./actions";
 import {
   basket,
@@ -28,27 +29,13 @@ export default function ListPage() {
   const [parsed, setParsed] = useState<Line[] | string>([]);
   const lines = typeof parsed === "string" ? [] : parsed;
   const [choices, setChoices] = useState<string[]>([]);
-  const [now, setNow] = useState(0);
-  useEffect(() => {
-    if (!matches.length) return;
-    const refresh = () => setNow(Date.now());
-    const expiries = matches.flatMap((match) =>
+  const now = useAging(
+    matches.flatMap((match) =>
       match.groups.flatMap((group) =>
-        group.offers
-          .filter((offer) => offer.fresh && offer.available)
-          .map((offer) => Date.parse(offer.observedAt) + 900_001),
+        group.offers.map((offer) => offer.observedAt),
       ),
-    );
-    const next = Math.min(...expiries.filter((time) => time > now));
-    const timer = Number.isFinite(next)
-      ? setTimeout(refresh, Math.max(1, next - Date.now()))
-      : undefined;
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [matches, now]);
+    ),
+  );
   const selected = lines.map((line, i) => ({
     ...line,
     pin: matches[i]?.pin ?? "",
@@ -84,7 +71,6 @@ export default function ListPage() {
                   : "",
               ),
             );
-            setNow(Date.now());
           } catch {
             setError("Couldn’t check this list. Please try again.");
           } finally {
@@ -231,7 +217,7 @@ function Basket({
         of {results.length} stores.
       </p>
       <div className="baskets">
-        {results.map(({ provider, count, total, amounts, partial }) => (
+        {results.map(({ provider, count, total, amounts, notes, partial }) => (
           <article className="panel" key={provider}>
             <div className="line">
               <Store id={provider} />
@@ -250,6 +236,7 @@ function Basket({
             </strong>
             {lines.map(({ id, query, quantity, group }, i) => {
               const amount = amounts[i];
+              const note = notes[i];
               return (
                 <div className="line entry" key={id}>
                   <span>
@@ -258,10 +245,16 @@ function Basket({
                       ? `${group.label} · ${group.variant} · ${group.pack}`
                       : query}
                   </span>
-                  {amount === null ? (
+                  {amount === null && !note ? (
                     <strong className="missing">Not checked</strong>
-                  ) : amount === undefined ? (
-                    <strong className="missing">Missing</strong>
+                  ) : amount === undefined || amount === null ? (
+                    <strong className="missing">
+                      {note === "out"
+                        ? "Out of stock"
+                        : note
+                          ? priceAge(note.old, now, false)
+                          : "Missing"}
+                    </strong>
                   ) : (
                     <div>
                       <strong>{money(amount)}</strong>

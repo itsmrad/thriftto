@@ -32,3 +32,20 @@ export function unitPrice(pack: string, pricePaise: number) {
     text: `${paise < 1 ? "<₹0.01" : money(paise)} / ${basis}`,
   };
 }
+
+export function seen(time: string, now: number) {
+  const minutes = Math.floor((now - Date.parse(time)) / 60000);
+  if (minutes < 0) return "Time unavailable";
+  if (!minutes) return "Seen just now";
+  if (minutes < 60) return `Seen ${minutes} min ago`;
+  if (minutes < 1440) return `Seen ${Math.floor(minutes / 60)} hr ago`;
+  return `Seen ${Math.floor(minutes / 1440)} d ago`;
+}
+
+/** A price's age in words. Past 15 minutes, or when it isn't fresh, it says that the price is old. */
+export function priceAge(time: string, now: number, fresh = true) {
+  const text = seen(time, now);
+  return fresh && now - Date.parse(time) <= 900_000
+    ? text
+    : `Price is old, ${text.toLowerCase()}`;
+}

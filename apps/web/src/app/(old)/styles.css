@@ -255,6 +255,14 @@ main {
   font: var(--label);
   font-variant-numeric: tabular-nums;
 }
+/* /list has no search box: the Search link sits beside the bag, and wraps under large text. */
+.bar:has(.ghost) {
+  display: flex;
+  flex-wrap: wrap;
+}
+.bar:has(.ghost) .logo {
+  margin-right: auto;
+}
 @media (min-width: 900px) {
   .bar {
     grid-template-columns: auto 1fr auto;
