@@ -1,6 +1,7 @@
 import type { Provider } from "./capture.ts";
 
-export type Session = "signed-in" | "guest";
+/** "unclear" means the page shows both a sign-in and an account marker. */
+export type Session = "signed-in" | "guest" | "unclear";
 
 export const accountPages: Partial<Record<Provider, string>> = {
   blinkit: "https://blinkit.com/account",
@@ -124,5 +125,6 @@ export function observeSession(
     }
   }
   signed ||= edit && addresses;
-  return signed === guest ? undefined : signed ? "signed-in" : "guest";
+  if (signed && guest) return "unclear";
+  return signed ? "signed-in" : guest ? "guest" : undefined;
 }

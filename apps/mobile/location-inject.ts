@@ -375,7 +375,8 @@ function sync() {
         )
       )
         return;
-      if (!reportSession() && ++ticks < 4) setTimeout(checkAccount, 1200);
+      if (!/^(?:signed-in|guest)$/.test(reportSession() ?? "") && ++ticks < 4)
+        setTimeout(checkAccount, 1200);
     }
     checkAccount();
     return;
