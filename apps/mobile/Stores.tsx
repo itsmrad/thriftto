@@ -631,7 +631,14 @@ export function StorePage({
                 beginLocation(nativeEvent.url);
                 return;
               }
-              if (!channel.current || nativeEvent.url !== activeUrl.current)
+              // Android names only the sender's origin; the one-time code below ties the reply to this page.
+              const origin = design.ios
+                ? undefined
+                : URL.parse(activeUrl.current)?.origin;
+              if (
+                !channel.current ||
+                ![activeUrl.current, origin].includes(nativeEvent.url)
+              )
                 return;
               const prefix = `thriftto-location:${channel.current}:`;
               if (!nativeEvent.data.startsWith(prefix)) return;
@@ -667,7 +674,7 @@ export function StorePage({
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
-                minutesLocationGate(nativeEvent.url)
+                minutesLocationGate(activeUrl.current)
               )
                 observe?.(page.provider, "guest");
               const closed =

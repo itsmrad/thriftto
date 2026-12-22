@@ -440,6 +440,124 @@ test("a verified visible location starts one PIN-bound price check and never sen
   act(() => renderer.unmount());
 });
 
+test("Android location replies carry only the origin and still need the live page's one-time code", () => {
+  const uri = "https://www.swiggy.com/instamart";
+  const origin = "https://www.swiggy.com";
+  function open(ios: boolean) {
+    const startSearch = test.mock.fn((_options: unknown) => ({ cancel() {} }));
+    let jobs = 0;
+    const { renderer, find } = renderScreen(
+      "Stores",
+      {
+        background: true,
+        page: { provider: "instamart", uri, mode: "address" },
+        unverified() {},
+        pin: offer.pin,
+        locality: "Sample Area",
+      },
+      {
+        "./search": { ...require("../search.ts"), startSearch },
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./ui": { design: { ios }, palette: {} },
+        "expo-crypto": { randomUUID: () => `job${++jobs}` },
+      },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    const { props } = find("web");
+    return {
+      load() {
+        act(() => props.onLoadStart({ nativeEvent: { url: uri } }));
+        act(() => props.onLoad({ nativeEvent: { url: uri } }));
+      },
+      leave: () => act(() => props.onLoadStart({ nativeEvent: { url: uri } })),
+      reply: (url: string, token: string) =>
+        act(() =>
+          props.onMessage({
+            nativeEvent: { url, data: `thriftto-location:${token}:synced` },
+          }),
+        ),
+      checks: () => startSearch.mock.callCount(),
+      close: () => act(() => renderer.unmount()),
+    };
+  }
+  const android = open(false);
+  android.load();
+  for (const other of [
+    "https://swiggy.com",
+    "http://www.swiggy.com",
+    "https://www.swiggy.com:8443",
+    `${origin}/`,
+    `${origin}/restaurants`,
+    "https://blinkit.com",
+    "null",
+    "",
+  ])
+    android.reply(other, "job1");
+  android.reply(origin, "another-job");
+  assert.equal(android.checks(), 0);
+  // The old page answers while the next one loads, then again once it is up.
+  android.leave();
+  android.reply(origin, "job1");
+  android.load();
+  android.reply(origin, "job1");
+  assert.equal(android.checks(), 0);
+  android.reply(origin, "job2");
+  android.reply(origin, "job2");
+  assert.equal(android.checks(), 1);
+  android.close();
+
+  const iphone = open(true);
+  iphone.load();
+  iphone.reply(origin, "job1");
+  assert.equal(iphone.checks(), 0);
+  iphone.reply(uri, "job1");
+  assert.equal(iphone.checks(), 1);
+  iphone.close();
+});
+
+test("an Android Minutes sign-in gate is recognised from the opened page, not the origin-only sender", () => {
+  const observe = test.mock.fn();
+  const uri =
+    "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL";
+  const gate =
+    "https://www.flipkart.com/hyperlocal-preview-page?marketplace=HYPERLOCAL&originalUrl=%2Fflipkart-minutes-store";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      background: true,
+      page: { provider: "flipkart-minutes", mode: "address", uri },
+      unverified() {},
+      observe,
+      pin: offer.pin,
+      locality: "Sample Area",
+    },
+    {
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./minutes-hours": require("../minutes-hours.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript() {} },
+  );
+  const { props } = find("web");
+  act(() => props.onNavigationStateChange({ url: gate }));
+  act(() =>
+    props.onMessage({
+      nativeEvent: {
+        url: "https://www.flipkart.com",
+        data: "thriftto-location:job:login",
+      },
+    }),
+  );
+  assert.deepEqual(
+    [...(observe.mock.calls[0]?.arguments ?? [])],
+    ["flipkart-minutes", "guest"],
+  );
+  act(() => renderer.unmount());
+});
+
 test("the visible Minutes sheet supplies the chosen point only when Add New opens", () => {
   const storePoint = require("../store-point.ts");
   const map = "https://www.flipkart.com/address-map/changeShippingAddress/add";
