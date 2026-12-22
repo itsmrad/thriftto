@@ -1516,6 +1516,8 @@ export function ConnectStores({
   close: () => void;
   reduced: boolean;
 }) {
+  // Beside the mark and the actions, large text leaves a column narrower than a word.
+  const large = useWindowDimensions().fontScale > 1.4;
   const remaining = PROVIDERS.filter(
     (provider) =>
       !connected.includes(provider) && typeof states[provider] !== "object",
@@ -1682,10 +1684,10 @@ export function ConnectStores({
               accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
               accessibilityValue={session ? undefined : { text: account }}
               onPress={() => setup(provider)}
-              style={s.rowMain}
+              style={[s.rowMain, large && s.stacked]}
             >
               <StoreMark provider={provider} />
-              <View style={s.grow}>
+              <View style={!large && s.grow}>
                 <Text style={s.name}>{name}</Text>
                 <Text style={s.note}>{account}</Text>
                 <Text
@@ -2131,6 +2133,11 @@ const s = StyleSheet.create({
     flexBasis: 175,
     gap: 12,
     justifyContent: "flex-start",
+  },
+  stacked: {
+    flexBasis: "100%",
+    flexDirection: "column",
+    alignItems: "flex-start",
   },
   name: { color: c.ivory, fontWeight: "600", fontSize: design.body },
   results: { marginTop: 24, gap: 12 },

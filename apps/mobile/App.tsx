@@ -1761,7 +1761,6 @@ const s = StyleSheet.create({
     gap: space.s,
   },
   picker: {
-    borderRadius: 0, // the button's round ends would cut the first letters
     flexShrink: 1,
     minWidth: 0,
     alignItems: "flex-start",
