@@ -1400,6 +1400,62 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
   act(() => renderer.unmount());
 });
 
+test("Android adds from the kept Instamart page at the address the store moved it to", () => {
+  const url = "https://www.swiggy.com/instamart/search?query=milk";
+  const moved = `${url}&custom_back=true`;
+  const search = { kind: "search", id: "i", provider: "instamart", url };
+  const listingAdd: { current?: import("../Stores.tsx").ListingAdd } = {};
+  const searched = test.mock.fn();
+  const { find, renderer } = renderScreen(
+    "Stores",
+    { jobs: [search], report: searched, listingAdd },
+    { "./capture.bundle": require("../capture.bundle.ts") },
+    "HiddenPages",
+    false,
+    { injectJavaScript() {} },
+  );
+  const { props } = find("web");
+  const reply = (body: object) =>
+    find("web").props.onMessage({
+      nativeEvent: {
+        url: "https://www.swiggy.com",
+        data: JSON.stringify({ operation: "job", href: moved, ...body }),
+      },
+    });
+  act(() => {
+    props.onLoadStart({ nativeEvent: { url } });
+    props.onLoadStart({ nativeEvent: { url: moved } });
+    props.onLoad({ nativeEvent: { url: moved } });
+    reply({ data: "prices" });
+    renderer.update(
+      createElement(
+        renderer.root.type as ComponentType<Record<string, unknown>>,
+        { jobs: [], listingAdd, retainListing: true },
+      ),
+    );
+  });
+  assert.equal(searched.mock.calls.at(-1)?.arguments[1].listingUrl, moved);
+  const cartJob = {
+    kind: "cart",
+    id: "line",
+    provider: "instamart",
+    url: moved,
+    productId: "search-aaaaaaaa",
+    quantity: 1,
+    priceInr: "31",
+    searchOnly: true,
+  } as const;
+  const report = test.mock.fn();
+  act(() => {
+    assert.ok(listingAdd.current?.(cartJob, report));
+  });
+  reply({ product: "search-bbbbbbbb", data: "job" });
+  assert.equal(report.mock.callCount(), 0);
+  reply({ product: cartJob.productId, data: "job" });
+  assert.equal(report.mock.calls[0]?.arguments[1].readback, true);
+  act(() => renderer.unmount());
+});
+
 test("Instamart backs off after a main-frame refusal without loading the next listing", () => {
   for (const statusCode of [403, 429]) {
     const url = "https://www.swiggy.com/instamart/search?query=milk";

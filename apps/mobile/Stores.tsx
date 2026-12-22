@@ -637,12 +637,11 @@ export function StorePage({
                 return;
               }
               // Android names only the sender's origin; the one-time code below ties the reply to this page.
-              const origin = design.ios
-                ? undefined
-                : URL.parse(activeUrl.current)?.origin;
               if (
                 !channel.current ||
-                ![activeUrl.current, origin].includes(nativeEvent.url)
+                (nativeEvent.url !== activeUrl.current &&
+                  (design.ios ||
+                    nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
               )
                 return;
               const prefix = `thriftto-location:${channel.current}:`;
@@ -1267,7 +1266,9 @@ function JobPage({
         type: "message",
         data,
         url: job.url,
-        ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
+        ...(job.kind === "search" && {
+          listingUrl: design.ios ? nativeEvent.url : started.current,
+        }),
       };
       if (data.includes('"blocked"')) {
         const capture = acceptCapture(data, job.provider, new Date());
