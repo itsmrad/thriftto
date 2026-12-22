@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./known-fees.ts";
 import test from "node:test";
 import { splitRequest } from "../assist.ts";
 import {

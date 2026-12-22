@@ -366,7 +366,11 @@ export function Assistant({
                   <Text style={s.body}>
                     {STORES[provider].name} · {lines.length - missing.length}/
                     {lines.length} available
-                    {total !== null ? ` · ${price(total)}` : ""}
+                    {total !== null
+                      ? ` · ${price(total)}`
+                      : missing.length
+                        ? ""
+                        : " · fees not known"}
                   </Text>
                   {unsure(provider) && (
                     <Text style={s.note}>{UNCONFIRMED}</Text>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./known-fees.ts";
 import test from "node:test";
 import { assistantEndpoint, matchProducts, withConsent } from "../assist.ts";
 import type { ReviewItem } from "../capture.ts";

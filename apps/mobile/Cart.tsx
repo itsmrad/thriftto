@@ -742,7 +742,9 @@ export function CartSheet({
           {!expired && (
             <Text style={s.note}>
               {price(itemsTotal)} items ·{" "}
-              {fees === null ? "Fees —" : `${price(fees)} delivery & fees`}
+              {fees === null
+                ? "fees not known"
+                : `${price(fees)} delivery & fees`}
             </Text>
           )}
           {!expired && note && <Text style={s.note}>{note}</Text>}
@@ -758,12 +760,12 @@ export function CartSheet({
               ? `Save ${price(suggestion.savingsPaise)} with auto-adjust`
               : plan.savesPaise !== null && plan.savesPaise < 0
                 ? `Pinned items cost ${price(-plan.savesPaise)} more`
-                : "Your cart is at its best price"}
+                : "No cheaper plan found"}
           </Text>
           <Text numberOfLines={1} style={s.note}>
             {plan.single
               ? `vs ${price(plan.single.totalPaise)} all from ${STORES[plan.single.provider].name}`
-              : "No single store has everything"}
+              : "No single store to compare with"}
           </Text>
           <View style={s.summary}>
             <Text style={s.splitName}>
@@ -1096,7 +1098,10 @@ export function CartSheet({
                   ))}
                   <View style={s.summary}>
                     <Text style={s.name}>Store estimate</Text>
-                    <Text style={s.name}>From {price(from)}</Text>
+                    <Text style={s.name}>
+                      From {price(from)}
+                      {lines.delivery === null ? " · fees not known" : ""}
+                    </Text>
                   </View>
                 </>
               )}

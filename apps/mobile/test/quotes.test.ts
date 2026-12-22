@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./known-fees.ts";
 import test from "node:test";
 import { FEE_CONFIG, feeLines, feesFor } from "../basket/fees.ts";
 import { PROVIDERS, type ReviewItem, STORES } from "../capture.ts";

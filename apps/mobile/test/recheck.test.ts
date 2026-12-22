@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./known-fees.ts";
 import test from "node:test";
 import { optimizeBasket, startRecheck } from "../basket/index.ts";
 import { PROVIDERS, type ReviewItem } from "../capture.ts";
