@@ -1,14 +1,12 @@
 import { createServer } from "node:http";
+import { text as readText } from "node:stream/consumers";
 
 const HOST = "127.0.0.1";
-const NAMES = ["Northline", "Eastway", "Southloop"];
 
 function fresh(name) {
   return {
     name,
     signedIn: true,
-    pickup: "Example Park",
-    dropoff: "Sample Station",
     shownPickup: "Example Park",
     shownDrop: "Sample Station",
     fareKind: "single",
@@ -32,6 +30,7 @@ function fresh(name) {
     requests: 0,
     cancels: 0,
     dropNext: false,
+    gen: 0,
   };
 }
 
@@ -41,7 +40,7 @@ function rupees(paise) {
 
 function wrap(state, inner) {
   if (state.markup === "changed")
-    return `<!doctype html><html><body data-layout="changed"><section class="x">${inner}</section></body></html>`;
+    return `<!doctype html><html><body data-layout="changed"><section class="x">${inner.replaceAll(" data-", " data-x-")}</section></body></html>`;
   return `<!doctype html><meta name="viewport" content="width=device-width"><body data-company="${state.name}" data-ride="${state.view}">${inner}</body>`;
 }
 
@@ -59,7 +58,18 @@ function tripLine(state) {
   return `<p data-pickup="${state.shownPickup}" data-drop="${state.shownDrop}">${state.shownPickup} to ${state.shownDrop}</p>`;
 }
 
+function cancelAsk(state) {
+  const fee = state.cancelFeeText
+    ? `<p data-fee="known">${state.cancelFeeText}</p>`
+    : `<p data-fee="none">No fee text</p>`;
+  return wrap(
+    state,
+    `<h1>${state.name}</h1><p data-ride="cancel">Cancel this ride?</p>${fee}<form method="post" action="/cancel"><button>Cancel</button></form>`,
+  );
+}
+
 function render(state) {
+  // shortcut: script throw only, not a WebView process crash; upgrade when a browser crash test exists
   if (state.crash)
     return wrap(
       state,
@@ -80,10 +90,16 @@ function render(state) {
       state,
       `<h1>${state.name}</h1><p data-ride="no-service">No rides in this area</p>${tripLine(state)}`,
     );
+  if (state.view === "cancel") return cancelAsk(state);
   if (state.view === "driver-left")
     return wrap(
       state,
       `<h1>${state.name}</h1><p data-ride="searching">Driver left. Looking again</p>${tripLine(state)}<form method="post" action="/cancel"><button>Cancel</button></form>`,
+    );
+  if (state.view === "fares")
+    return wrap(
+      state,
+      `<h1>${state.name}</h1>${tripLine(state)}${fareBlock(state)}<form method="post" action="/request"><button>Request</button></form>`,
     );
   if (state.view === "searching" || state.ride === "searching")
     return wrap(
@@ -123,15 +139,6 @@ function render(state) {
       `<h1>${state.name}</h1><p data-ride="cancelled">Ride cancelled</p>${fee}`,
     );
   }
-  if (state.view === "cancel") {
-    const fee = state.cancelFeeText
-      ? `<p data-fee="known">${state.cancelFeeText}</p>`
-      : `<p data-fee="none">No fee text</p>`;
-    return wrap(
-      state,
-      `<h1>${state.name}</h1><p data-ride="cancel">Cancel this ride?</p>${fee}<form method="post" action="/cancel"><button>Cancel</button></form>`,
-    );
-  }
   return wrap(
     state,
     `<h1>${state.name}</h1>${tripLine(state)}${fareBlock(state)}<form method="post" action="/request"><button>Request</button></form>`,
@@ -139,11 +146,12 @@ function render(state) {
 }
 
 function apply(state, patch) {
-  if (patch.reset) Object.assign(state, fresh(state.name));
+  if (patch.reset) {
+    const gen = state.gen + 1;
+    Object.assign(state, fresh(state.name), { gen });
+  }
   for (const key of [
     "signedIn",
-    "pickup",
-    "dropoff",
     "shownPickup",
     "shownDrop",
     "fareKind",
@@ -164,7 +172,6 @@ function apply(state, patch) {
     "markup",
   ])
     if (key in patch) state[key] = patch[key];
-  if ("drop" in patch) state.dropAt = patch.drop;
   if (patch.flow) state.view = patch.flow;
   if (patch.wrongTrip) {
     state.view = "wrong-trip";
@@ -205,12 +212,7 @@ function apply(state, patch) {
     state.cancelFeeText = null;
   }
   if (patch.flow === "sign-in") state.signedIn = false;
-}
-
-async function readBody(req) {
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  return Buffer.concat(chunks).toString("utf8");
+  if (patch.flow === "fares") state.view = "fares";
 }
 
 function send(res, status, body, type = "text/html; charset=utf-8") {
@@ -218,12 +220,17 @@ function send(res, status, body, type = "text/html; charset=utf-8") {
   res.end(body);
 }
 
+function bumpFare(state) {
+  state.farePaise += 3000;
+  if (state.fareKind === "range") state.fareToPaise += 3000;
+}
+
 async function handle(state, req, res) {
   const url = new URL(req.url ?? "/", `http://${HOST}`);
   if (url.pathname === "/control") {
     if (req.method === "POST") {
       try {
-        apply(state, JSON.parse((await readBody(req)) || "{}"));
+        apply(state, JSON.parse((await readText(req)) || "{}"));
       } catch {
         return send(res, 400, "bad control", "text/plain; charset=utf-8");
       }
@@ -239,17 +246,34 @@ async function handle(state, req, res) {
         view: state.view,
         signedIn: state.signedIn,
         farePaise: state.farePaise,
+        fareToPaise: state.fareToPaise,
       }),
       "application/json; charset=utf-8",
     );
   }
+
+  const isRequest = req.method === "POST" && url.pathname === "/request";
+  const isCancel = req.method === "POST" && url.pathname === "/cancel";
+  if (isRequest) state.requests += 1;
+  if (isCancel) state.cancels += 1;
+
+  const known =
+    (req.method === "GET" &&
+      (url.pathname === "/" || url.pathname === "/fares")) ||
+    isRequest ||
+    isCancel ||
+    (req.method === "POST" && url.pathname === "/signin");
+  if (!known) return send(res, 404, "not found", "text/plain; charset=utf-8");
 
   if (state.dropNext) {
     state.dropNext = false;
     req.socket.destroy();
     return;
   }
-  if (state.delayMs) await new Promise((r) => setTimeout(r, state.delayMs));
+  const gen = state.gen;
+  if (state.delayMs)
+    await new Promise((r) => setTimeout(r, state.delayMs).unref());
+  if (state.gen !== gen) return;
   if (state.error) return send(res, 500, "error", "text/plain; charset=utf-8");
   if (state.silent) return send(res, 200, "");
 
@@ -258,19 +282,20 @@ async function handle(state, req, res) {
     state.expireLogin = false;
   }
 
-  if (req.method === "POST" && url.pathname === "/request") {
+  if (!state.signedIn && url.pathname !== "/signin")
+    return send(res, 200, render(state));
+
+  if (isRequest) {
     if (state.dropAt === "before") {
       req.socket.destroy();
       return;
     }
-    state.requests += 1;
-    if (state.fareBump && state.fareLooked) state.farePaise += 3000;
+    if (state.fareBump && state.fareLooked) bumpFare(state);
     state.ride = "searching";
     state.view = "searching";
     if (state.dropAt === "during") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.write("<!doctype html><body>partial");
-      req.socket.destroy();
+      res.write("<!doctype html><body>partial", () => req.socket.destroy());
       return;
     }
     send(res, 200, render(state));
@@ -278,9 +303,11 @@ async function handle(state, req, res) {
     return;
   }
 
-  if (req.method === "POST" && url.pathname === "/cancel") {
-    state.cancels += 1;
-    if (!state.keepRide) {
+  if (isCancel) {
+    if (
+      !state.keepRide &&
+      (state.ride === "searching" || state.ride === "assigned")
+    ) {
       state.ride = "cancelled";
       state.view = "cancelled";
       state.drivers = [];
@@ -295,13 +322,13 @@ async function handle(state, req, res) {
   }
 
   if (state.view === "fares" || url.pathname === "/fares") {
-    if (state.fareBump && state.fareLooked) state.farePaise += 3000;
+    if (state.fareBump && state.fareLooked) bumpFare(state);
     state.fareLooked = true;
   }
   send(res, 200, render(state));
 }
 
-export function start({ name = NAMES[0], port = 0 } = {}) {
+export function start({ name = "Northline", port = 0 } = {}) {
   const state = fresh(name);
   const server = createServer((req, res) => {
     handle(state, req, res).catch(() => {
@@ -316,11 +343,12 @@ export function start({ name = NAMES[0], port = 0 } = {}) {
       resolve({
         name,
         port: address.port,
-        url: `http://${HOST}:${address.port}`,
+        url: `http://${address.address}:${address.port}`,
         close: () =>
-          new Promise((done, fail) => {
-            server.closeAllConnections?.();
-            server.close((err) => (err ? fail(err) : done()));
+          new Promise((done) => {
+            state.gen += 1;
+            server.closeAllConnections();
+            server.close(() => done());
           }),
       });
     });

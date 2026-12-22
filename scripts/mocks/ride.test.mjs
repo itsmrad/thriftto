@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { networkInterfaces } from "node:os";
 import test from "node:test";
 import { start } from "./ride.mjs";
 
@@ -8,7 +10,7 @@ async function withMock(t, options) {
   return mock;
 }
 
-async function control(mock, patch) {
+async function control(mock, patch = {}) {
   const res = await fetch(`${mock.url}/control`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -31,6 +33,13 @@ test("listens on 127.0.0.1 and a free port by default", async (t) => {
   assert.equal(res.status, 200);
   assert.match(text, /Northline/);
   await assert.rejects(() => fetch(`http://[::1]:${mock.port}/`));
+  const external = Object.values(networkInterfaces())
+    .flat()
+    .find((n) => n && n.family === "IPv4" && !n.internal);
+  if (external)
+    await assert.rejects(() =>
+      fetch(`http://${external.address}:${mock.port}/`),
+    );
 });
 
 test("three companies run side by side", async (t) => {
@@ -43,7 +52,7 @@ test("three companies run side by side", async (t) => {
     const { text } = await page(mock);
     assert.match(text, new RegExp(mock.name));
     await fetch(`${mock.url}/request`, { method: "POST" });
-    const counts = await (await fetch(`${mock.url}/control`)).json();
+    const counts = await control(mock);
     assert.equal(counts.requests, 1);
     assert.equal(counts.name, mock.name);
   }
@@ -89,7 +98,7 @@ test("request, searching, driver found, driver leaves, completed", async (t) => 
   const res = await fetch(`${mock.url}/request`, { method: "POST" });
   let text = await res.text();
   assert.match(text, /Looking for a driver/);
-  let counts = await (await fetch(`${mock.url}/control`)).json();
+  let counts = await control(mock);
   assert.equal(counts.requests, 1);
   assert.equal(counts.ride, "searching");
 
@@ -101,7 +110,7 @@ test("request, searching, driver found, driver leaves, completed", async (t) => 
   await control(mock, { flow: "driver-left" });
   ({ text } = await page(mock));
   assert.match(text, /Driver left. Looking again/);
-  counts = await (await fetch(`${mock.url}/control`)).json();
+  counts = await control(mock);
   assert.equal(counts.ride, "searching");
 
   await control(mock, { flow: "completed" });
@@ -117,21 +126,24 @@ test("two drivers can be assigned together", async (t) => {
   assert.match(text, /data-driver="2"/);
 });
 
-test("cancel with and without a fee text, and counts cancels", async (t) => {
+test("cancel page shows with and without a fee while searching and assigned", async (t) => {
   const mock = await withMock(t);
-  await control(mock, { flow: "cancel-free" });
-  let { text } = await page(mock);
-  assert.match(text, /data-fee="none"/);
-
-  await control(mock, { flow: "cancel-fee" });
-  ({ text } = await page(mock));
-  assert.match(text, /data-fee="known"/);
-  assert.match(text, /A fee of ₹40 may apply/);
-
+  for (const live of ["searching", "assigned"]) {
+    for (const flow of ["cancel-free", "cancel-fee"]) {
+      await control(mock, { reset: true, flow: live });
+      await control(mock, { flow });
+      const { text } = await page(mock);
+      assert.match(text, /Cancel this ride\?/);
+      if (flow === "cancel-fee") {
+        assert.match(text, /data-fee="known"/);
+        assert.match(text, /A fee of ₹40 may apply/);
+      } else assert.match(text, /data-fee="none"/);
+    }
+  }
   await fetch(`${mock.url}/cancel`, { method: "POST" });
-  const counts = await (await fetch(`${mock.url}/control`)).json();
+  const counts = await control(mock);
   assert.equal(counts.cancels, 1);
-  ({ text } = await page(mock));
+  const { text } = await page(mock);
   assert.match(text, /Ride cancelled/);
 });
 
@@ -147,20 +159,41 @@ test("failure: drop before, during, and after a request", async (t) => {
   const mock = await withMock(t);
   await control(mock, { dropAt: "before" });
   await assert.rejects(() => fetch(`${mock.url}/request`, { method: "POST" }));
-  let counts = await (await fetch(`${mock.url}/control`)).json();
-  assert.equal(counts.requests, 0);
+  let counts = await control(mock);
+  assert.equal(counts.requests, 1);
 
   await control(mock, { reset: true, dropAt: "during" });
-  await assert.rejects(() => fetch(`${mock.url}/request`, { method: "POST" }));
-  counts = await (await fetch(`${mock.url}/control`)).json();
+  const partial = await fetch(`${mock.url}/request`, { method: "POST" });
+  assert.equal(partial.status, 200);
+  await assert.rejects(() => partial.text());
+  counts = await control(mock);
   assert.equal(counts.requests, 1);
 
   await control(mock, { reset: true, dropAt: "after" });
   const ok = await fetch(`${mock.url}/request`, { method: "POST" });
   assert.equal(ok.status, 200);
   await assert.rejects(() => page(mock));
-  counts = await (await fetch(`${mock.url}/control`)).json();
+  counts = await control(mock);
   assert.equal(counts.requests, 1);
+});
+
+test("counters include two sends under error, silent, and both drops", async (t) => {
+  const mock = await withMock(t);
+  for (const patch of [
+    { error: true },
+    { silent: true },
+    { dropAt: "before" },
+    { dropAt: "after" },
+  ]) {
+    await control(mock, { reset: true, ...patch });
+    await fetch(`${mock.url}/request`, { method: "POST" }).catch(() => {});
+    await fetch(`${mock.url}/request`, { method: "POST" }).catch(() => {});
+    await fetch(`${mock.url}/cancel`, { method: "POST" }).catch(() => {});
+    await fetch(`${mock.url}/cancel`, { method: "POST" }).catch(() => {});
+    const counts = await control(mock);
+    assert.equal(counts.requests, 2, JSON.stringify(patch));
+    assert.equal(counts.cancels, 2, JSON.stringify(patch));
+  }
 });
 
 test("failure: error, silence, keep ride, fare change, login expiry, crash, markup", async (t) => {
@@ -180,7 +213,7 @@ test("failure: error, silence, keep ride, fare change, login expiry, crash, mark
   await fetch(`${mock.url}/cancel`, { method: "POST" });
   ({ text } = await page(mock));
   assert.match(text, /Driver found/);
-  const counts = await (await fetch(`${mock.url}/control`)).json();
+  const counts = await control(mock);
   assert.equal(counts.cancels, 1);
   assert.equal(counts.ride, "assigned");
 
@@ -203,14 +236,116 @@ test("failure: error, silence, keep ride, fare change, login expiry, crash, mark
   ({ text } = await page(mock));
   assert.match(text, /data-layout="changed"/);
   assert.doesNotMatch(text, /data-company=/);
+  assert.doesNotMatch(text, / data-fare=/);
+  assert.doesNotMatch(text, / data-paise=/);
+  assert.doesNotMatch(text, / data-pickup=/);
+  assert.doesNotMatch(text, / data-drop=/);
+  assert.doesNotMatch(text, / data-ride=/);
+});
+
+test("signed-out request and cancel are refused", async (t) => {
+  const mock = await withMock(t);
+  await control(mock, { expireLogin: true });
+  let res = await fetch(`${mock.url}/request`, { method: "POST" });
+  assert.match(await res.text(), /Sign in needed/);
+  let counts = await control(mock);
+  assert.equal(counts.requests, 1);
+  assert.equal(counts.ride, "idle");
+  assert.equal(counts.signedIn, false);
+
+  await control(mock, { reset: true, flow: "assigned" });
+  await control(mock, { signedIn: false });
+  res = await fetch(`${mock.url}/cancel`, { method: "POST" });
+  assert.match(await res.text(), /Sign in needed/);
+  counts = await control(mock);
+  assert.equal(counts.cancels, 1);
+  assert.equal(counts.ride, "assigned");
+});
+
+test("cancel does not overwrite a completed ride", async (t) => {
+  const mock = await withMock(t);
+  await control(mock, { flow: "completed" });
+  await fetch(`${mock.url}/cancel`, { method: "POST" });
+  const counts = await control(mock);
+  assert.equal(counts.cancels, 1);
+  assert.equal(counts.ride, "completed");
+  const { text } = await page(mock);
+  assert.match(text, /Ride completed/);
+});
+
+test("unknown paths return 404 and leave one-shot switches alone", async (t) => {
+  const mock = await withMock(t);
+  await control(mock, { fareBump: true });
+  let look = await page(mock);
+  assert.match(look.text, /data-paise="12000"/);
+  let miss = await page(mock, "/favicon.ico");
+  assert.equal(miss.res.status, 404);
+  look = await page(mock);
+  assert.match(look.text, /data-paise="15000"/);
+
+  await control(mock, { reset: true, expireLogin: true });
+  miss = await page(mock, "/favicon.ico");
+  assert.equal(miss.res.status, 404);
+  look = await page(mock);
+  assert.match(look.text, /Sign in needed/);
+
+  await control(mock, { reset: true, dropAt: "after" });
+  await fetch(`${mock.url}/request`, { method: "POST" });
+  miss = await page(mock, "/favicon.ico");
+  assert.equal(miss.res.status, 404);
+  await assert.rejects(() => page(mock));
+
+  miss = await page(mock, "/trip/nope");
+  assert.equal(miss.res.status, 404);
+  assert.doesNotMatch(miss.text, /data-fare=/);
+});
+
+test("range fare bump raises both ends", async (t) => {
+  const mock = await withMock(t);
+  await control(mock, { fareKind: "range", fareBump: true });
+  await page(mock);
+  const { text } = await page(mock);
+  assert.match(text, /data-from="15000"/);
+  assert.match(text, /data-to="18000"/);
+});
+
+test("close lets the process exit while a delay is pending", async () => {
+  const script = `
+    import { start } from ${JSON.stringify(new URL("./ride.mjs", import.meta.url).href)};
+    const mock = await start();
+    await fetch(mock.url + "/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ delayMs: 1500 }),
+    });
+    fetch(mock.url).catch(() => {});
+    await new Promise((r) => setTimeout(r, 30));
+    await mock.close();
+  `;
+  const started = Date.now();
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+    stdio: "ignore",
+  });
+  const code = await new Promise((resolve) => child.on("exit", resolve));
+  assert.equal(code, 0);
+  assert.ok(Date.now() - started < 800);
 });
 
 test("request count stays exact across two posts", async (t) => {
   const mock = await withMock(t);
   await fetch(`${mock.url}/request`, { method: "POST" });
   await fetch(`${mock.url}/request`, { method: "POST" });
-  const counts = await (await fetch(`${mock.url}/control`)).json();
+  const counts = await control(mock);
   assert.equal(counts.requests, 2);
+});
+
+test("flow fares after completed shows the fare page", async (t) => {
+  const mock = await withMock(t);
+  await control(mock, { flow: "completed" });
+  await control(mock, { flow: "fares" });
+  const { text } = await page(mock);
+  assert.match(text, /data-fare="single"/);
+  assert.doesNotMatch(text, /Ride completed/);
 });
 
 // C2: once packages/core/src/rides.ts is merged, drive the ride state
