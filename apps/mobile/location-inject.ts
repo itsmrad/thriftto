@@ -137,7 +137,7 @@ function plausibleCity(part: string) {
   return (
     part.replaceAll(" ", "").length > 3 &&
     !/^dadra (?:and )?nagar haveli|^d n h d d$/.test(part) &&
-    !/[^a-z ]|\b(?:block|sector|phase|stage|pocket|tower|road|street|near|home|north|south|east|west|india|bharat|ncr|dnhdd)\b/.test(
+    !/[^a-z ]|\b(?:block|sector|phase|stage|pocket|tower|road|street|near|home|north|south|east|west|india|bharath?|ncr|nct|dnhdd|rd|lane|market|floor|opposite|opp|behind|state|uttaranchal|uttrakhand|tamilnadu|chh?att?isgarh|telengana|maharastra|andaman)\b/.test(
       part,
     )
   );
@@ -221,7 +221,7 @@ function provesChosen(el: HTMLElement) {
   if (typed === undefined || shown === undefined) return false;
   if (typed && shown && typed !== shown) return false;
   // Delhi, Chandigarh and Puducherry can be cities. Never ignore an extra city.
-  if (alsoCity.test(shown) && !typed) return false;
+  if (alsoCity.test(shown) && !typed && shown !== cityName(city)) return false;
   const state = typed || shown;
   if (
     state &&

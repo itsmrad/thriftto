@@ -1349,6 +1349,54 @@ test("Instamart needs the PIN when the second part could be an address label", (
   }
 });
 
+test("Instamart leaves state spellings and address labels unconfirmed", () => {
+  for (const [locality, pin] of [
+    ["Civil Lines, Uttaranchal", "248001"],
+    ["Gandhi Nagar, Tamilnadu", "600020"],
+    ["Civil Lines, Chattisgarh", "492001"],
+    ["Civil Lines, Chhatisgarh", "492001"],
+    ["Main Bazar, Andaman and Nicobar", "744101"],
+    ["Main Bazar, Jammu and Kashmir State", "180001"],
+    ["Civil Lines, NCT of Delhi", "110054"],
+    ["Main Road, Telengana", "500001"],
+    ["Main Road, Maharastra", "411001"],
+    ["Civil Lines, Uttrakhand", "248001"],
+    ["Gandhi Nagar, Main Rd", "600020"],
+    ["Gandhi Nagar, Opposite Metro", "600020"],
+    ["Gandhi Nagar, Behind Temple", "600020"],
+    ["Gandhi Nagar, First Floor", "600020"],
+    ["Gandhi Nagar, Station Lane", "600020"],
+    ["Gandhi Nagar, Main Market", "600020"],
+    ["Gandhi Nagar, Bharath", "600020"],
+  ] as const)
+    assert.deepEqual(
+      instamart({ locality, pin, before: locality, sheet: false, check: true }),
+      ["point off", "unknown"],
+      locality,
+    );
+});
+
+test("Instamart accepts the chosen city repeated as its territory", () => {
+  for (const [locality, before, pin] of [
+    ["Karol Bagh, New Delhi", "Karol Bagh, New Delhi, Delhi 110005", "110005"],
+    [
+      "Sector 17, Chandigarh",
+      "Sector 17, Chandigarh, Chandigarh 160017",
+      "160017",
+    ],
+    [
+      "White Town, Puducherry",
+      "White Town, Puducherry, Puducherry 605001",
+      "605001",
+    ],
+  ] as const)
+    assert.deepEqual(
+      instamart({ locality, pin, before, sheet: false, check: true }),
+      ["point off", "synced"],
+      before,
+    );
+});
+
 test("Instamart leaves an all-zero PIN unconfirmed", () => {
   const pin = "0".repeat(6);
   assert.deepEqual(

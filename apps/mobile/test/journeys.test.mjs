@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
 import { act } from "react-test-renderer";
@@ -445,7 +446,56 @@ async function answerSync(ui, page, answer) {
   const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
   await ui.send(page(), `thriftto-location:${token}:${answer}`);
 }
-const unconfirmed = /^Instamart, Connected.*Location unconfirmed/;
+const unconfirmed = /^Instamart, Connected.*Location not confirmed/;
+test("an Instamart header with the wrong state cannot win the price comparison", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const ui = await launch(t, false, ["instamart", "zepto"]);
+  await ui.press(/^Connect your stores/);
+  await ui.press(/^Instamart, Connected/);
+  const page = await syncPage(ui);
+  const script = await ui.load(page());
+  // The saved PIN is in Karnataka. Even a matching area and PIN cannot override the state.
+  const { document } = parseHTML(
+    '<html><body><div data-testid="address-bar">Test City, Maharashtra 560001</div></body></html>',
+  );
+  const header = document.querySelector("div");
+  header.getBoundingClientRect = () => ({
+    width: 80,
+    height: 24,
+    top: 0,
+    left: 0,
+  });
+  document.elementFromPoint = () => header;
+  const messages = [];
+  const window = {
+    ReactNativeWebView: { postMessage: (m) => messages.push(m) },
+  };
+  runInNewContext(script, {
+    window,
+    top: window,
+    document,
+    location: new URL(instamart),
+    setTimeout: (fn) => fn(),
+  });
+  assert.match(messages.at(-1), /:unknown$/);
+  for (const message of messages) await ui.send(page(), message);
+  await ui.capture("swiggy", [instamartMilk]);
+  ui.label(unconfirmed);
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  await ui.capture("swiggy", [instamartMilk]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹30, lowest on Zepto/);
+  await ui.press("Add Amul Toned Milk, 500 ml");
+  ui.label(/^Instamart, ₹29, Location not confirmed/);
+  ui.label(/^Zepto, ₹30, lowest price/);
+  await ui.press("Add 1 Amul Toned Milk, 500 ml, auto-adjust, ₹30");
+  await ui.press(/^View cart/);
+  ui.label(/^Amul .*auto-adjust. Pin to Zepto/);
+});
+
 /** The next sync from an open store list, answered by the location script. */
 async function resync(t, ui, answer) {
   await ui.press("Close store list");
