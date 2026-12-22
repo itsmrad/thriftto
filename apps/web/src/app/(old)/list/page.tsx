@@ -245,7 +245,7 @@ function Basket({
                       ? `${group.label} · ${group.variant} · ${group.pack}`
                       : query}
                   </span>
-                  {amount === null && !note ? (
+                  {amount === null && (!note || note === "out") ? (
                     <strong className="missing">Not checked</strong>
                   ) : amount === undefined || amount === null ? (
                     <strong className="missing">
