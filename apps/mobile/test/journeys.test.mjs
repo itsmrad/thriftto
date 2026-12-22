@@ -306,6 +306,45 @@ test("a search during the setup for a new area names the stores that aren't set 
   assert.match(ui.text(), /Not compared: Zepto\./);
   assert.deepEqual(claims(ui), []);
 });
+test("a store whose check finds no products isn't left out of a comparison silently", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  await ui.tick(90000);
+  assert.deepEqual(claims(ui), []);
+  await ui.press(/stores need attention$/);
+  const page = () => ui.webs().find((w) => w.source.uri.includes("blinkit"));
+  await ui.load(page());
+  // Done first asks for the location, then checks prices there.
+  await ui.press("Done with Blinkit");
+  const script = await ui.load(page());
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(page(), `thriftto-location:${token}:synced`);
+  await ui.capture("blinkit");
+  assert.match(ui.text(), /Couldn’t verify prices/);
+  await ui.press("Close Blinkit");
+  ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
+  await ui.press(/^Add Amul/);
+  assert.match(ui.text(), /Not compared: Blinkit\./);
+  assert.deepEqual(claims(ui), []);
+});
+test("one connected store makes no comparison", async (t) => {
+  const ui = await launch(t, false, ["zepto"]);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
+  await ui.press(/^Add Amul/);
+  assert.deepEqual(claims(ui), []);
+  assert.doesNotMatch(ui.text(), /Not compared/);
+});
+test("a pack that only one of two stores has is said to be only there", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  await ui.capture("blinkit", [milk("blinkit", 1, 45)]);
+  await ui.press(/^Add Amul/);
+  assert.match(ui.text(), /Only on Zepto/);
+});
 test("sign-in can always be rechecked and the old label goes when a check starts", async (t) => {
   const ui = await results(t);
   await ui.press(/^Connect your stores/);

@@ -260,6 +260,7 @@ test("a grid card leads with the photo, lowest price, store and an ADD that open
   const { renderer, label, texts } = render("ProductTile", {
     product: product(quotes),
     cart: [],
+    connected: ["blinkit", "zepto", "flipkart-minutes"],
     now,
     width: 120,
     open,
@@ -441,7 +442,7 @@ test("lowest is said plainly, with the number of stores compared, or not at all"
   };
   const claim = (count: number, unconfirmed: Provider[] = []) => {
     const missing = all.slice(count).filter((p) => !unconfirmed.includes(p));
-    const found = grid.lowestClaim(pack(count), now, missing, unconfirmed);
+    const found = grid.lowestClaim(pack(count), now, all, missing, unconfirmed);
     return [found?.label, found?.short];
   };
   assert.equal(all.length, 7);
@@ -452,14 +453,31 @@ test("lowest is said plainly, with the number of stores compared, or not at all"
   // An unconfirmed store is never counted, cheaper or not.
   const last = all[6] as Provider;
   const count = (items: number) =>
-    grid.lowestClaim(pack(items, quote(last, "10")), now, [], [last])?.label;
+    grid.lowestClaim(pack(items, quote(last, "10")), now, all, [], [last])
+      ?.label;
   assert.equal(count(2), "Lowest of the 2 stores checked");
   assert.equal(count(1), undefined);
   // Nor is one that has the pack but no price to compare.
   const sold = quote(last, "10", { available: false });
   assert.equal(
-    grid.lowestClaim(pack(1, sold), now, ["jiomart"], [])?.label,
+    grid.lowestClaim(pack(1, sold), now, all, ["jiomart"], [])?.label,
     undefined,
+  );
+  // One store is no comparison; two that answered are, even if one has no price for the pack.
+  const answered = (stores: number, ...more: ReviewItem[]) =>
+    grid.lowestClaim(pack(1, ...more), now, all.slice(0, stores), [], [])
+      ?.label;
+  assert.equal(answered(1), undefined);
+  assert.equal(answered(2), "Lowest");
+  // A price that has just gone out of date may still be the lowest.
+  const second = all[1] as Provider;
+  assert.equal(
+    answered(2, quote(second, "10", { observedAt: old })),
+    undefined,
+  );
+  assert.equal(
+    answered(3, quote(second, "35"), quote(last, "10", { observedAt: old })),
+    "Lowest of the 2 stores checked",
   );
 });
 
@@ -548,6 +566,12 @@ test("tile and sheets say how many stores were compared, and nothing with fewer 
   for (const component of ["ProductTile", "AddSheet", "ProductSheet"])
     assert.ok(claims(component, full).texts.includes("Lowest"), component);
   assert.ok(!claims("AddSheet", full).texts.join().includes("Not compared"));
+  const single = { connected: ["zepto"], product: product(two.slice(0, 1)) };
+  for (const component of ["ProductTile", "AddSheet", "ProductSheet"]) {
+    const { shown, spoken, texts } = claims(component, single);
+    assert.deepEqual([...shown, ...spoken], [], component);
+    assert.match(texts.join(), /₹30/);
+  }
 });
 
 test("the chosen pack stays chosen when a late store changes the order", () => {
