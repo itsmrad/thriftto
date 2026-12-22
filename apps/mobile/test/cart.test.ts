@@ -798,7 +798,7 @@ async function drawnAdd(
   shown: number,
   undone: number,
   message = "",
-) {
+): Promise<Record<string, unknown> & { waited: number }> {
   const { document } = parseHTML(
     /<html/i.test(html) ? html : `<html><body>${html}</body></html>`,
   );
@@ -1076,6 +1076,22 @@ test("a stale cart total never confirms an item the card has rolled back", async
   });
   assert.equal(result.reason, "not_confirmed");
   assert.equal(result.added, 0);
+});
+
+test("an exact cart total never confirms an item that became unavailable", async () => {
+  for (const [label, expected] of [
+    ["Notify me", "not_confirmed"],
+    ["Sold out", "not_confirmed"],
+    ["", "added"],
+  ]) {
+    const { document, href, add, bar, params } = blinkitPage();
+    add.onclick = () => {
+      add.outerHTML = `<div role="button"><div>${label}</div></div>`;
+      bar.textContent = "View cart · 3 items · ₹151";
+    };
+    const result = await runCart(document, href, params);
+    assert.equal(result.reason ?? result.status, expected, label);
+  }
 });
 
 test("a refusal shown after the tap beats a drawn stepper on every store", async () => {

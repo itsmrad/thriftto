@@ -628,19 +628,20 @@ function listingTarget(id: string, readback: boolean) {
   }
 }
 
+const itemCard = (id: string) =>
+  params?.searchOnly ? searchCard(id) : productCard(id);
+const UNAVAILABLE =
+  /out of stock|sold out|unavailable|not available|notify me/i;
+
 function target(id: string, readback = false) {
   if (!active()) return;
   if (params?.label && !params.searchOnly)
     return listingTarget(id, readback) ?? scopedListing(id, readback);
-  const card = params?.searchOnly ? searchCard(id) : productCard(id);
+  const card = itemCard(id);
   if (!card) return;
   const { element, priceInr } = card;
-  if (
-    /out of stock|sold out|unavailable|not available|notify me|sponsored|\bmrp\b/i.test(
-      element.textContent ?? "",
-    )
-  )
-    return;
+  const text = element.textContent ?? "";
+  if (UNAVAILABLE.test(text) || /sponsored|\bmrp\b/i.test(text)) return;
   const buttons = [...element.querySelectorAll<HTMLElement>(CONTROLS)].filter(
     (el) => ADD.test(label(el)) || PLUS.test(label(el)),
   );
@@ -826,6 +827,10 @@ async function tap(
       !params?.label &&
       readback &&
       !control.isConnected &&
+      // A sold-out card has no control either, and its cart total may be out of date.
+      ![card, itemCard(id)?.element].some((el) =>
+        UNAVAILABLE.test(el?.textContent ?? ""),
+      ) &&
       gained() === 1;
     const evidence =
       page !== "ok"
