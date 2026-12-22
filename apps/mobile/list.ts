@@ -38,15 +38,44 @@ const names = new Map(
     cheeni: "sugar",
   }),
 );
-const amount =
-  /\b(\d+(?:\.\d+)?)\s*(kg|g|l|ml|pcs?|pieces?|dozen|litres?|liters?|ltr|grams?|gm)?\b/i;
+const units = "kg|g|l|ml|pcs?|pieces?|dozen|litres?|liters?|ltr|grams?|gm";
+const amount = new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*(${units})?\\b`, "i");
+// "2 x 500 ml" or "500 ml x 2": the whole number beside the sign is the count, unless it has a unit.
+const times = new RegExp(
+  `(?<![\\p{L}\\d.])(\\d+)\\s*(?:x(?!\\p{L})|[×*])|(?:(?<!\\p{L})x|[×*])\\s*(\\d+)(?![\\p{L}\\d.])(?!\\s*(?:${units})\\b)`,
+  "u",
+);
+const sizeBefore = new RegExp(`\\d\\s*(?:${units})$`);
+const sizeAfter = new RegExp(`^\\d+(?:\\.\\d+)?\\s*(?:${units})\\b`);
+// Names that start with a digit, so the digit is never a count.
+const numbered =
+  /(?<![\p{L}\d.])(?:7 ?up|5 ?star(?! (?:anise|fruit)))(?![\p{L}\d])/u;
 export function parseLine(raw: string): Intent | undefined {
   if (!request.safeParse({ task: "basket", query: raw }).success) return;
-  const line = raw.toLowerCase().replace(/\s+/g, " ").trim();
+  let line = raw.toLowerCase().replace(/\s+/g, " ").trim();
+  const name = numbered.exec(line)?.[0];
+  // "ǂ" is a letter nobody types in a grocery list: it holds the name's place.
+  if (name) line = line.replace(name, "ǂ");
+  // A second such name would have its digit read as a count.
+  if (numbered.test(line)) return;
+  const sign = times.exec(line);
+  const count = sign ? Number(sign[1] ?? sign[2]) : undefined;
+  if (count !== undefined && !(count >= 1 && count <= 10)) return;
+  if (sign) {
+    const before = line.slice(0, sign.index).trim();
+    const after = line.slice(sign.index + sign[0].length).trim();
+    // "buldak 2x spicy": words on both sides and no size beside it, so the sign may be part of the name.
+    if (before && after && !sizeBefore.test(before) && !sizeAfter.test(after))
+      return;
+    line = `${before} ${after}`;
+  }
   const match = amount.exec(line);
+  // A bare number beside a count is a second count: ask, don't pick one.
+  if (sign && match && !match[2]) return;
   const rest = line.replace(amount, " ").trim().replace(/\s+/g, " ");
   if (
     !/^[\p{L}\p{M}][\p{L}\p{M} '-]*$/u.test(rest) ||
+    /(?:^| )x(?: |$)/.test(rest) ||
     rest.length > 60 ||
     rest.split(" ").length > 5 ||
     /\b(for|under|people|budget|days?|week|chahiye|please|with|make|breakfast|dinner|dozen|rs)\b/.test(
@@ -56,18 +85,18 @@ export function parseLine(raw: string): Intent | undefined {
     return;
   const query = rest
     .split(" ")
-    .map((word) => names.get(word) ?? word)
+    .map((word) => (name && word === "ǂ" ? name : (names.get(word) ?? word)))
     .join(" ");
   const n = Number(match?.[1] ?? 1);
   if (!(n > 0 && n <= 10000)) return;
   const unit = match?.[2];
   if (!unit)
     return Number.isInteger(n) && n <= 10
-      ? { query, qty: n, packHint: null }
+      ? { query, qty: count ?? n, packHint: null }
       : undefined;
   const pcs = /^(p|dozen)/.test(unit);
-  const count = unit === "dozen" ? n * 12 : n;
-  if (pcs && !Number.isInteger(count)) return;
+  const size = unit === "dozen" ? n * 12 : n;
+  if (pcs && !Number.isInteger(size)) return;
   const suffix = pcs
     ? "pcs"
     : unit.startsWith("l")
@@ -75,7 +104,7 @@ export function parseLine(raw: string): Intent | undefined {
       : unit.startsWith("g")
         ? "g"
         : unit;
-  return { query, qty: 1, packHint: `${count} ${suffix}` };
+  return { query, qty: count ?? 1, packHint: `${size} ${suffix}` };
 }
 
 export type Line = {
@@ -219,6 +248,7 @@ export function selection(
 export function compareList(
   lines: Line[],
   connected: readonly Provider[],
+  unconfirmed: readonly Provider[],
   now: Date,
   pin: string | undefined,
 ) {
@@ -280,7 +310,18 @@ export function compareList(
   const cart = selection(lines, [], pin, now);
   const plan =
     cart?.length && rows.every((row) => row.length)
-      ? optimizeBasket({ cart, offers: eligible, connected, now })
+      ? optimizeBasket({ cart, offers: eligible, connected, unconfirmed, now })
       : undefined;
+  // Complete baskets first, a confirmed area before an unconfirmed one, then fewest missing,
+  // then by total; unknown fees last.
+  stores.sort(
+    (a, b) =>
+      Number(!!a.missing.length) - Number(!!b.missing.length) ||
+      Number(unconfirmed.includes(a.provider)) -
+        Number(unconfirmed.includes(b.provider)) ||
+      a.missing.length - b.missing.length ||
+      (a.total ?? Number.MAX_SAFE_INTEGER) -
+        (b.total ?? Number.MAX_SAFE_INTEGER),
+  );
   return { stores, plan };
 }

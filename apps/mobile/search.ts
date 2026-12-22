@@ -229,7 +229,11 @@ export function restoreConnections(
         "until" in state
       ) {
         const closed = closedMinutes(`closed:${state.opens}`, new Date());
-        if (closed && closed.until === state.until) states[provider] = closed;
+        // Open again since: it needs a check, but stays known.
+        states[provider] =
+          closed && closed.until === state.until
+            ? closed
+            : initialConnection(provider);
       }
     }
   } catch {
@@ -371,8 +375,8 @@ export function runJobs<T>(options: {
         event.type === "loading" &&
         event.switched &&
         !run.switched &&
-        run.job.kind === "search" &&
-        (run.job.provider === "flipkart-minutes" ||
+        (run.job.kind === "cart" ||
+          run.job.provider === "flipkart-minutes" ||
           run.job.provider === "amazon-now") &&
         event.url === run.job.url
       ) {
@@ -410,6 +414,26 @@ export type StoreResult = {
   | { status: "attention"; reason: Attention; url: string }
   | { status: "timed_out"; url: string }
 );
+
+/**
+ * Stores without an answer in these results. One the user never set up, or switched off, has no state and isn't missing;
+ * one that isn't connected never counts as answered, so a failed check that found no products can't hide it.
+ */
+export function missingStores(
+  results: Partial<Record<Provider, StoreResult | "loading">>,
+  connected: readonly Provider[],
+  states: Connections,
+) {
+  return PROVIDERS.filter((provider) => {
+    const result = results[provider];
+    if (!result || !connected.includes(provider))
+      return connected.includes(provider) || !!states[provider];
+    return (
+      result === "loading" ||
+      (result.status !== "found" && result.status !== "no_results")
+    );
+  });
+}
 
 export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
   loading: "Searching…",
@@ -627,11 +651,11 @@ export type PackGroup = {
   imageProvider?: Provider;
   pack: string;
   items: ReviewItem[];
-  best: ReadonlySet<string>;
 };
 
 export function groupByPack(
   items: readonly ReviewItem[],
+  unconfirmed: readonly Provider[],
   normalize = (pack: string) => pack.toLowerCase().replace(/\s+/g, " ").trim(),
 ): PackGroup[] {
   const groups = new Map<string, ReviewItem[]>();
@@ -640,23 +664,14 @@ export function groupByPack(
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   const paise = (item: ReviewItem) => Math.round(Number(item.priceInr) * 100);
+  const rank = (item?: ReviewItem) =>
+    !item?.available ? 2 : Number(unconfirmed.includes(item.provider));
   return [...groups.entries()]
     .map(([pack, group]) => {
       const sorted = [...group].sort(
-        (a, b) =>
-          Number(b.available) - Number(a.available) || paise(a) - paise(b),
+        (a, b) => rank(a) - rank(b) || paise(a) - paise(b),
       );
-      const cheapest = sorted.find((item) => item.available);
-      const best = new Set(
-        cheapest
-          ? sorted
-              .filter(
-                (item) => item.available && paise(item) === paise(cheapest),
-              )
-              .map((item) => item.id)
-          : [],
-      );
-      const result: PackGroup = { pack, items: sorted, best };
+      const result: PackGroup = { pack, items: sorted };
       for (const item of sorted) {
         const image = mediaUrl(item.provider, item.imageUrl);
         if (image) {
@@ -669,8 +684,12 @@ export function groupByPack(
     })
     .sort((a, b) => {
       const low = (group: PackGroup) =>
-        group.best.size ? paise(group.items[0] as ReviewItem) : Infinity;
-      return low(a) - low(b) || b.items.length - a.items.length;
+        group.items[0]?.available ? paise(group.items[0]) : Infinity;
+      return (
+        rank(a.items[0]) - rank(b.items[0]) ||
+        low(a) - low(b) ||
+        b.items.length - a.items.length
+      );
     });
 }
 

@@ -5,12 +5,12 @@ Use the Node version in `.node-version`, `corepack enable`, then `pnpm install -
 ## Fast to slow
 
 1. **Unit and component tests** — `pnpm check` runs Biome, builds the workspace, type-checks and runs the workspace test suites. On macOS use `TMPDIR=$(realpath "$TMPDIR") pnpm check`. Once built, use `node --test apps/mobile/test/cart.test.ts` or another individual test while iterating. Test a regression first at the lowest layer that can reproduce it.
-2. **Integration** — after building, install browsers once with `pnpm exec playwright install chromium webkit`. `pnpm test:integration` runs the loopback server in WebKit, exercises all seven location and listing readers plus cart readback and gate handling, and checks live-smoke price rules. No accounts or upstream requests are needed.
+2. **Integration** — after building, install browsers once with `pnpm exec playwright install chromium webkit`. `pnpm test:integration` runs the loopback server in WebKit, exercises all seven location and listing readers plus cart readback and gate handling, and checks live-smoke price rules. It also opens the built website in Chromium and checks that Back keeps the page after the skip link and after a link within the page. No accounts or upstream requests are needed.
 3. **Replay** — `pnpm test:replay` rebuilds the capture bundle and exercises injected scripts against saved redacted pages in Chromium and WebKit. When changing a store reader, add a minimal failing example under `packages/capture/test/fixtures` and an assertion in `apps/mobile/test/replay.mjs`. Never replace an expected price with a loose existence check.
 4. **iOS UI** — run `pnpm e2e:ios` locally for UI, bridge, or navigation changes. See below.
 5. **Live smoke** — optional, manual only. Use it to detect upstream changes a fixture cannot predict. Do not put real-store probes in CI.
 
-Linux CI runs `check`, `test:coverage`, `test:integration` and `test:replay` in the `check` job. After `pnpm check`, `pnpm test:coverage` reports lines, branches, functions and uncovered lines and enforces independent line floors in `scripts/coverage.mjs`. Node normally misses anonymous VM scripts. The coverage preload names the exact release cart/location strings used in the VM tests, excluding debug variants. The capture report measures compiled library modules; basket uses the TypeScript sources. Empty reports fail. Review changes in coverage before raising floors; don't lower them to pass a PR.
+Linux CI has three jobs. `check` runs `pnpm check` and `pnpm test:coverage`. `browser` runs `test:replay` and then `test:integration` in the Playwright image that matches the lockfile. `database` runs the [price-sharing API tests](../apps/api/test/app.test.ts) against a throwaway Postgres. After `pnpm check`, `pnpm test:coverage` reports lines, branches, functions and uncovered lines and enforces independent line floors in `scripts/coverage.mjs`. Node normally misses anonymous VM scripts. The coverage preload names the exact release cart/location strings used in the VM tests, excluding debug variants. The capture report measures compiled library modules; basket uses the TypeScript sources. Empty reports fail. Review changes in coverage before raising floors; don't lower them to pass a PR.
 
 ## Simulator run
 
@@ -32,7 +32,7 @@ The script obtains the ephemeral dev session from Metro's local debugger, opens 
 
 ## Release checklist
 
-- Regression test and redacted replay updated; CI `check` green for the release commit.
+- Regression test and redacted replay updated; CI jobs `check`, `browser` and `database` green for the release commit.
 - Local iOS suite passed for mobile changes; inspect photo, handoff and dark mode.
 - Review the diff and any attached artifacts for privacy. Keep local logs private.
 - If store behavior changed, record the manual smoke verdict and investigate failures before release. Never submit an order or payment as a test.

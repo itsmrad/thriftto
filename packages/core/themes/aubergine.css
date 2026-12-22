@@ -1,0 +1,40 @@
+/* Aubergine and pistachio: Deep aubergine with fresh pistachio. light-dark(light, dark); colours only. */
+:root{
+  /* page, cards, picture tiles, pressed, hairlines, control edges */
+  --bg: light-dark(#F7F7F2, #160F14);
+  --card: light-dark(#FEFEFD, #21181E);
+  --tile: light-dark(#EEEFE8, #2B2128);
+  --press: light-dark(#E4E5DC, #382D35);
+  --line: light-dark(#DEDFD6, #352B32);
+  --ctl: light-dark(#867D84, #847781);
+  /* text */
+  --ink: light-dark(#251A23, #F4EEF3);
+  --ink2: light-dark(#645861, #B4A8B1);
+  /* main action, selection, savings */
+  --brand: light-dark(#541F47, #CCDA8E);
+  --onbrand: light-dark(#FFFFFF, #33152D);
+  --soft: light-dark(#E2EABD, #4B2E45);
+  /* warning and error */
+  --warn: light-dark(#845F10, #FBA95B);
+  --warnbg: light-dark(#FCE9C2, #432E14);
+  --bad: light-dark(#9B1111, #F9837C);
+  --badbg: light-dark(#FEE7E4, #4C221F);
+  /* mode tiles: groceries, shopping, rides, food */
+  --tint1: light-dark(#CFD9A9, #3A4324);
+  --tint2: light-dark(#E7DFD9, #482E42);
+  --tint3: light-dark(#DFD6DD, #303529);
+  --tint4: light-dark(#E8DED0, #383229);
+  /* behind sheets; near and far shadow */
+  --scrim: light-dark(rgba(22,22,18,.44), rgba(0,0,0,.62));
+  --shade: light-dark(rgba(51,35,47,.07), rgba(0,0,0,.38));
+  --shade2: light-dark(rgba(51,35,47,.10), rgba(0,0,0,.42));
+  /* map */
+  --land: light-dark(#EFF0E9, #231B21);
+  --block: light-dark(#E6E7E0, #292027);
+  --road: light-dark(#FEFEFD, #40363D);
+  --main: light-dark(#FFFFFF, #554952);
+  --case: light-dark(#D2D4CA, #1A1218);
+  --park: light-dark(#D0E2C3, #263627);
+  --water: light-dark(#BCD8E5, #1B3743);
+  --maptext: light-dark(#61555E, #A99EA6);
+}

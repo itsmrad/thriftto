@@ -9,6 +9,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
 const code = buildSync({
   entryPoints: [require.resolve("../App.tsx")],
+  inject: [require.resolve("./known-fees.ts")],
   resolveExtensions: [".ts", ".tsx", ".js"],
   loader: { ".png": "empty" },
   bundle: true,
@@ -109,6 +110,7 @@ export async function launch(
     );
   }
   const storage = {
+    getAllKeys: async () => [...saved.keys()],
     getItem: async (k) => saved.get(k) ?? null,
     setItem: async (k, v) => {
       saved.set(k, v);
@@ -145,6 +147,7 @@ export async function launch(
     "expo-secure-store": {
       getItemAsync: storage.getItem,
       setItemAsync: storage.setItem,
+      deleteItemAsync: storage.removeItem,
     },
     "expo-crypto": { randomUUID },
     "expo-glass-effect": {
@@ -261,12 +264,15 @@ export async function launch(
       web,
       JSON.stringify({
         ...context,
-        data: JSON.stringify({
-          type: "thriftto-capture",
-          page,
-          candidates,
-          session,
-        }),
+        data:
+          typeof candidates === "string"
+            ? candidates
+            : JSON.stringify({
+                type: "thriftto-capture",
+                page,
+                candidates,
+                session,
+              }),
       }),
     );
   }
@@ -276,6 +282,7 @@ export async function launch(
   }
   return {
     alerts,
+    storage,
     requests,
     search,
     labels,

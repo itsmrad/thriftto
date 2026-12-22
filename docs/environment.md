@@ -10,7 +10,7 @@ never receive them. Everything else belongs in `/`.
 
 ## Run each app
 
-Complete [Setup](../README.md#setup) first.
+Complete [Setup](getting-started.md#setup) first.
 
 ```sh
 infisical run --path=/ --path=/api -- corepack pnpm --filter @thriftto/api dev
@@ -42,26 +42,65 @@ physical device.
 EAS builds do not use `infisical run`; they read `apps/mobile/eas.json` and the
 EAS environment.
 
+## Database
+
+Shared shop prices live in Neon Postgres. `neon.ts` names the Neon services we
+use. The `main` branch is production; develop and test on `dev`. Only
+`apps/api` talks to the database.
+
+```sh
+neon link --branch dev   # asks for the project; writes .neon and .env.local, both git-ignored
+neon deploy              # applies neon.ts to the linked branch
+```
+
+`.env.local` then holds the owner's `DATABASE_URL` and `DATABASE_URL_UNPOOLED`.
+Use them only to change tables and to set up the API's own login, which can
+read and write just the rows it needs:
+
+```sh
+cd apps/api
+node --env-file=../../.env.local node_modules/node-pg-migrate/bin/node-pg-migrate.js up --database-url-var DATABASE_URL_UNPOOLED
+node --env-file=../../.env.local scripts/api-login.mjs > ../../.env.api
+infisical secrets set --env=dev --path=/api --file=../../.env.api && rm ../../.env.api
+```
+
+Undoing the first migration (`down`) deletes all shared prices, devices and
+reports, and leaves the `thriftto_api` login behind. Never run it where real
+prices are kept.
+
+A new Neon branch copies its parent's passwords, so reset the owner's password
+on it and run `api-login.mjs` before use. Then start the price-sharing API:
+
+```sh
+infisical run --path=/ --path=/api -- corepack pnpm --filter @thriftto/api dev:app
+```
+
+Its database tests make and drop their own database. They run in CI, and
+locally when `THRIFTTO_TEST_DATABASE_URL` is an owner's direct address.
+
 ## Variables
 
 Defaults are defined in the code. No variable is required to start an app; a
 feature stays off until the variables it requires are set.
 
-| Name                          | Read by  | Secret | Required                                               |
-| ----------------------------- | -------- | ------ | ------------------------------------------------------ |
-| `THRIFTTO_API_PORT`           | API, web | No     | No, has a default                                      |
-| `THRIFTTO_CATALOG_PATH`       | API, MCP | No     | For search and ingest                                  |
-| `THRIFTTO_AUTHORIZATION_REF`  | API      | No     | For ingest                                             |
-| `THRIFTTO_INGEST_TOKEN`       | API      | Yes    | For ingest ([rules](../README.md#submit-observations)) |
-| `ANTHROPIC_API_KEY`           | API      | Yes    | For the [assistant](../apps/api/ASSIST.md)             |
-| `THRIFTTO_AI_MODEL`           | API      | No     | No, has a default                                      |
-| `THRIFTTO_AI_DAILY_REQUESTS`  | API      | No     | No, has a default                                      |
-| `THRIFTTO_AI_BUDGET_USD`      | API      | No     | No, has a default                                      |
-| `THRIFTTO_DATA_DIR`           | API      | No     | No, has a default                                      |
-| `EXPO_PUBLIC_PRICES_ENDPOINT` | Mobile   | No     | For API prices and the assistant                       |
-| `EXPO_PUBLIC_INGEST_ENDPOINT` | Mobile   | No     | No, has a default                                      |
-| `EXPO_PUBLIC_AMAZON_NOW_URL`  | Mobile   | No     | No, has a default                                      |
-| `EXPO_PUBLIC_BUILD_PROFILE`   | Mobile   | No     | No, set by EAS builds                                  |
+| Name                          | Read by  | Secret | Required                                              |
+| ----------------------------- | -------- | ------ | ----------------------------------------------------- |
+| `THRIFTTO_API_PORT`           | API, web | No     | No, has a default                                     |
+| `THRIFTTO_PREVIEW`            | Web      | No     | No, `1` allows `?theme=<id>`                          |
+| `THRIFTTO_CATALOG_PATH`       | API, MCP | No     | For search and ingest                                 |
+| `THRIFTTO_AUTHORIZATION_REF`  | API      | No     | For ingest                                            |
+| `THRIFTTO_INGEST_TOKEN`       | API      | Yes    | For ingest ([rules](http-api.md#submit-observations)) |
+| `ANTHROPIC_API_KEY`           | API      | Yes    | For the [assistant](../apps/api/ASSIST.md)            |
+| `THRIFTTO_AI_MODEL`           | API      | No     | No, has a default                                     |
+| `THRIFTTO_AI_DAILY_REQUESTS`  | API      | No     | No, has a default                                     |
+| `THRIFTTO_AI_BUDGET_USD`      | API      | No     | No, has a default                                     |
+| `THRIFTTO_DATA_DIR`           | API      | No     | No, has a default                                     |
+| `THRIFTTO_DATABASE_URL`       | API      | Yes    | For shared prices (`dev:app`)                         |
+| `THRIFTTO_APP_PORT`           | API      | No     | No, has a default                                     |
+| `EXPO_PUBLIC_PRICES_ENDPOINT` | Mobile   | No     | For API prices and the assistant                      |
+| `EXPO_PUBLIC_INGEST_ENDPOINT` | Mobile   | No     | No, has a default                                     |
+| `EXPO_PUBLIC_AMAZON_NOW_URL`  | Mobile   | No     | No, has a default                                     |
+| `EXPO_PUBLIC_BUILD_PROFILE`   | Mobile   | No     | No, set by EAS builds                                 |
 
 `catalog:import` reads none of these. `NODE_ENV`,
 `NODE_TEST_CONTEXT` and `EAS_BUILD_PROFILE` are set by the tools themselves.

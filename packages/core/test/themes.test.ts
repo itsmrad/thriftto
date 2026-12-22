@@ -52,6 +52,16 @@ test("a broken theme file is refused, naming the variable", () => {
   broken("#5C6165", "teal", /unreadable: --ink2/);
   broken("#A5ABAE)", "#A5ABAE)) ", /unreadable: --ink2/);
   broken(/$/, ":root{}", /one :root block/);
+  const scrim = "rgba(15,20,20,.42)";
+  for (const bad of [
+    "rgba(256,20,20,.42)",
+    "rgba(15,999,20,.42)",
+    "rgba(15,20,-1,.42)",
+    "rgba(15,20,20,1.5)",
+    "rgba(15,20,20,-.1)",
+  ])
+    broken(scrim, bad, /unreadable: --scrim/);
+  parseTheme("x.css", current.replace(scrim, "rgba(255,0,249,1)"));
 });
 
 /** WCAG contrast of two opaque #RRGGBB colours. */
@@ -68,19 +78,24 @@ function contrast(a: string, b: string) {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-const PAIRS: [string, string, number][] = [
-  ...["ink", "ink2"].flatMap((ink) =>
-    ["bg", "card", "tile"].map((on): [string, string, number] => [
-      ink,
-      on,
-      4.5,
-    ]),
-  ),
-  ["brand", "bg", 4.5],
-  ["onbrand", "brand", 4.5],
-  ["warn", "warnbg", 4.5],
-  ["bad", "badbg", 4.5],
-  ["ctl", "bg", 3],
+/** Each of `fores` on each of `backs`. */
+const on = (fores: string, backs: string, least = 4.5) =>
+  fores
+    .split(" ")
+    .flatMap((fore) =>
+      backs
+        .split(" ")
+        .map((back): [string, string, number] => [fore, back, least]),
+    );
+
+const PAIRS = [
+  ...on("ink ink2", "bg card tile press soft tint1 tint2 tint3 tint4"),
+  ...on("brand", "bg card soft"),
+  ...on("onbrand", "brand"),
+  ...on("warn", "bg card warnbg"),
+  ...on("bad", "bg card badbg"),
+  ...on("maptext", "land block park water"),
+  ...on("ctl", "bg", 3),
 ];
 
 test("contrast in every theme, light and dark", () => {

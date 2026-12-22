@@ -155,15 +155,16 @@ function useAction<T>(
 export function useProducts(
   items: readonly ReviewItem[],
   connected: readonly Provider[],
+  unconfirmed: readonly Provider[],
   ask: Ask | undefined,
   query: string,
 ) {
   const groups = useMemo(
-    () => productsByName(items, connected, query),
-    [items, connected, query],
+    () => productsByName(items, connected, unconfirmed, query),
+    [items, connected, unconfirmed, query],
   );
   const action = useAction(groups, (signal) =>
-    matchProducts(groups, async (input) => {
+    matchProducts(groups, unconfirmed, async (input) => {
       if (!ask || input.task !== "match") return;
       const answer = await ask(input, signal);
       if (signal.aborted || !match.safeParse(answer).data?.same) return answer;

@@ -1,5 +1,5 @@
-import type { Group } from "../prices";
-import { type Provider, stores } from "../stores.ts";
+import type { Group } from "../../prices";
+import { type Provider, stores } from "../../stores.ts";
 
 export type Line = { id: string; query: string; quantity: number };
 export type Match = {
@@ -47,6 +47,11 @@ export type Selection = Line & {
   unchecked?: boolean;
 };
 
+function current(offer: Group["offers"][number], now: number) {
+  const age = now - Date.parse(offer.observedAt);
+  return offer.fresh && age >= 0 && age <= 900_000;
+}
+
 export function basket(pin: string, lines: Selection[], now: number) {
   const truncated = lines.some((line) => line.group?.truncated);
   return (Object.keys(stores) as Provider[])
@@ -55,12 +60,10 @@ export function basket(pin: string, lines: Selection[], now: number) {
       lines.forEach((line, index) => {
         if (line.pin !== pin) return;
         for (const offer of line.group?.offers ?? []) {
-          const age = now - Date.parse(offer.observedAt);
           if (
             offer.provider !== provider ||
-            !offer.fresh ||
             !offer.available ||
-            !(age >= 0 && age <= 900000)
+            !current(offer, now)
           )
             continue;
           const amount = offer.pricePaise * line.quantity;
@@ -83,6 +86,22 @@ export function basket(pin: string, lines: Selection[], now: number) {
           (a.matches.size === lines.length ? a.subtotal - b.subtotal : 0),
       );
       const best = options[0];
+      // Why a store with an offer gives no amount: it is old, or out of stock.
+      const notes = lines.map((line) => {
+        const offers =
+          (line.pin === pin &&
+            line.group?.offers.filter((o) => o.provider === provider)) ||
+          [];
+        const old = offers
+          .filter((offer) => !current(offer, now))
+          .map((offer) => offer.observedAt)
+          .sort()
+          .at(-1);
+        if (old) return { old };
+        return offers.length && offers.every((offer) => !offer.available)
+          ? ("out" as const)
+          : undefined;
+      });
       const count = best?.matches.size ?? 0;
       const amounts = lines.map(
         (line, i) =>
@@ -101,6 +120,7 @@ export function basket(pin: string, lines: Selection[], now: number) {
             ? best.subtotal
             : null,
         amounts,
+        notes,
         partial: amounts.includes(null),
       };
     })
