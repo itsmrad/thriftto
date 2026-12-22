@@ -20,6 +20,7 @@ import {
   setPinned,
   setQuantity,
   startCheckout,
+  untouched,
   updatePrice,
 } from "./cart";
 import type { TestAdd } from "./dev-e2e";
@@ -164,7 +165,9 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
             : result.observed === item.quantity
               ? `Already in your ${STORES[item.provider].name} cart.`
               : `${STORES[item.provider].name} shows ${result.observed}. You chose ${item.quantity}.`,
-        price_unreadable: "Not added: couldn’t read the price.",
+        price_unreadable:
+          "Not added: couldn’t read the price in time. Try again.",
+        too_slow: `Not added: ${STORES[item.provider].name} was too slow. Try again.`,
         timed_out: "Quantity not confirmed.",
       }[result.reason];
   }
@@ -437,18 +440,20 @@ export function CartSheet({
       },
       done: (outcomes) => {
         const result = outcomes[0]?.result;
+        const free = untouched(result);
         if (
-          result?.status === "added" &&
-          result.readback &&
           reservation &&
-          result.added === first.quantity - first.added
+          (free ||
+            (result?.status === "added" &&
+              result.readback &&
+              result.added === first.quantity - first.added))
         ) {
           void update((current) =>
             current.map((entry) => {
               // By key: a late area confirmation replaces the line while the store takes the add.
               if (entry.key !== first.key || !entry.uncertain) return entry;
-              const { uncertain: _, ...confirmed } = entry;
-              return { ...confirmed, added: entry.quantity };
+              const { uncertain: _, ...line } = entry;
+              return free ? line : { ...line, added: entry.quantity };
             }),
           );
         }

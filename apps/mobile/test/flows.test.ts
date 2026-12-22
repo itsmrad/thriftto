@@ -1300,12 +1300,14 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
   page.props.onLoad({ nativeEvent: { url: canonical } });
   assert.equal(injectJavaScript.mock.callCount(), 1);
   page.props.onMessage(message({ href: url, data: "job" }));
-  assert.equal(report.mock.callCount(), 0);
+  // Only the note that the script went in, no result.
+  assert.equal(report.mock.callCount(), 1);
+  assert.equal(report.mock.calls[0]?.arguments[1].type, "loading");
   page.props.onMessage(
     message({ href: canonical, product: cartJob.productId, data: "job" }),
   );
-  assert.equal(report.mock.calls[0]?.arguments[1].readback, true);
-  assert.equal(JSON.parse(report.mock.calls[0]?.arguments[1].data).added, 1);
+  assert.equal(report.mock.calls[1]?.arguments[1].readback, true);
+  assert.equal(JSON.parse(report.mock.calls[1]?.arguments[1].data).added, 1);
   act(() => release?.());
   assert.equal(
     renderer.root.findAll((node) => String(node.type) === "web").length,
@@ -1510,7 +1512,7 @@ test("Instamart permits one exact listing reload before cart injection, never af
     }
     web.onLoad(event);
     assert.equal(web.onShouldStartLoadWithRequest(request), false);
-    assert.equal(report.mock.calls[0]?.arguments[1].reason, "navigation");
+    assert.equal(report.mock.calls[1]?.arguments[1].reason, "navigation");
     act(() => renderer.unmount());
   }
 });
@@ -1544,12 +1546,15 @@ test("JioMart cart history finishes keep a single committed job; a real navigati
   web.onLoad(event);
   web.onLoad({ ...event, nativeEvent: { url, navigationType: "other" } });
   web.onLoad(event);
-  assert.equal(report.mock.callCount(), 0);
+  assert.deepEqual(
+    report.mock.calls.map((call) => call.arguments[1].type),
+    ["loading"],
+  );
   assert.equal(
     web.onShouldStartLoadWithRequest({ url, isTopFrame: true }),
     false,
   );
-  assert.equal(report.mock.calls[0]?.arguments[1].reason, "navigation");
+  assert.equal(report.mock.calls[1]?.arguments[1].reason, "navigation");
   act(() => renderer.unmount());
 });
 
@@ -3660,4 +3665,58 @@ test("an add still counts when its store's area is confirmed meanwhile", async (
     [1, undefined, undefined],
   );
   act(() => renderer.unmount());
+});
+
+test("a cart line stays free after a page too slow to tap, and locked when a tap was possible", async () => {
+  for (const [reason, free, text] of [
+    ["too_slow", true, "Not added: Blinkit was too slow. Try again."],
+    [
+      "price_unreadable",
+      true,
+      "Not added: couldn’t read the price in time. Try again.",
+    ],
+    ["timed_out", false, "Quantity not confirmed."],
+    ["not_confirmed", false, "Quantity not confirmed."],
+  ] as const) {
+    let current = lines;
+    let options!: Parameters<typeof cart.startCheckout>[0];
+    const { renderer, find, press } = renderScreen(
+      "Cart",
+      {
+        cart: current,
+        connected: stores,
+        offers: [],
+        update: async (change: (previous: typeof lines) => typeof lines) => {
+          current = change(current);
+          return true;
+        },
+      },
+      {
+        "./cart": {
+          ...cart,
+          startCheckout: (next: typeof options) => {
+            options = next;
+            const [item] = next.cart;
+            assert.ok(item);
+            next.mount([
+              { ...item, kind: "cart", id: item.key, url: item.productUrl },
+            ]);
+            return { cancel() {} };
+          },
+        },
+      },
+    );
+    press("Checkout on Blinkit");
+    await act(async () => find("approval").props.onConfirm());
+    assert.equal(current[0]?.uncertain, true);
+    const [item] = options.cart;
+    assert.ok(item);
+    act(() =>
+      options.done([{ item, result: { status: "failed", added: 0, reason } }]),
+    );
+    assert.equal(current[0]?.uncertain, free ? undefined : true);
+    assert.equal(current[0]?.added, 0);
+    renderer.root.findByProps({ children: text });
+    act(() => renderer.unmount());
+  }
 });

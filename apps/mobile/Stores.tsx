@@ -1138,6 +1138,9 @@ function JobPage({
         ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
         : searchScript(job.provider);
     injectedCart.current = job.kind === "cart";
+    // Said before the script goes in: until then nothing on the page can have been tapped.
+    if (job.kind === "cart")
+      report(job.id, { type: "loading", url: job.url, switched: true });
     web.current?.injectJavaScript(channel.script(code));
   }
   const injectListing = useEffectEvent(() => inject(job.url));

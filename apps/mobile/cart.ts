@@ -350,6 +350,7 @@ export type AddResult =
         | "not_confirmed"
         | "price_unreadable"
         | "timed_out"
+        | "too_slow"
         | "not_deliverable"
         | "quantity_limit";
     }
@@ -505,6 +506,8 @@ export function startCheckout(options: {
   const byKey = new Map(items.map((item) => [item.key, item]));
   let active: Job | undefined;
   let confirmed = 0;
+  /** The page has the script, so a tap is possible. */
+  let started = false;
   const run = runJobs<AddResult>({
     jobs,
     parallel: 1,
@@ -515,9 +518,11 @@ export function startCheckout(options: {
     mount: (jobs) => {
       active = jobs[0];
       confirmed = 0;
+      started = false;
       options.mount(jobs);
     },
     settle: (job, event) => {
+      if (event.type !== "error") started = true;
       const result = settleAdd(job, event);
       if (result?.status === "progress") {
         const item = byKey.get(job.id);
@@ -546,7 +551,7 @@ export function startCheckout(options: {
     timeout: () => ({
       status: "failed",
       added: confirmed,
-      reason: "timed_out",
+      reason: started ? "timed_out" : "too_slow",
     }),
     abort: (result) => result.status === "attention",
     update: (job, result) => {
@@ -572,6 +577,15 @@ export function startCheckout(options: {
       run.cancel();
     },
   };
+}
+
+/** The page gave up before any tap, so the line stays free to try again. */
+export function untouched(result: AddResult | undefined) {
+  return (
+    result?.status === "failed" &&
+    result.added === 0 &&
+    (result.reason === "too_slow" || result.reason === "price_unreadable")
+  );
 }
 
 export function recordAdds(cart: readonly CartItem[], outcomes: Outcome[]) {
