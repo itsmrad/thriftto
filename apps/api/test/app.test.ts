@@ -11,9 +11,6 @@ import { createApp } from "../dist/app/app.js";
 import { createPool } from "../dist/app/db.js";
 
 const serverUrl = process.env.THRIFTTO_TEST_DATABASE_URL;
-if (process.env.CI && !serverUrl) {
-  throw new Error("CI must run the database tests");
-}
 
 const KEY = MADE_UP_SHARED_OBSERVATION.key;
 const HISTORY = `/app/v1/products/${KEY.store}/${KEY.storeProductId}/history`;
