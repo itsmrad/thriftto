@@ -38,7 +38,9 @@ const adapterOf = (id: SourceId): Adapter => ({
   site: SITE[id] ?? (id as Adapter["site"]),
   hosts: [`${id}.example`],
   frames: ["frames.example"],
+  pay: ["bank.example"],
 });
+const urlOf = (source: string) => `https://${source}.example/s?q=milk`;
 
 const HEADER = '<header data-pin="110001">Shop</header>';
 const OK = `${HEADER}<div class="card" data-paise="3000">Milk</div><button id="book">Book</button>`;
@@ -117,7 +119,7 @@ async function phone(
     const view = views.get(key);
     if (!page || !view) return;
     // iOS says "started" while the old page is still there, Android once the new one is.
-    if (!options.android) engine.started(key);
+    if (!options.android) engine.started(key, page.url);
     view.doc?.end();
     const origin = new URL(page.url).origin;
     view.doc = loadDocument(
@@ -136,7 +138,7 @@ async function phone(
     view.doc.document
       .querySelector("#book")
       ?.addEventListener("click", () => booked++);
-    if (options.android) later(() => engine.started(key));
+    if (options.android) later(() => engine.started(key, page.url));
     finished(key);
   }
   /** The page has loaded, so the script goes in. Android also says this for a jump inside a page. */
@@ -199,7 +201,7 @@ async function phone(
     engine.open<number[]>(
       {
         source,
-        url: `https://${source}.example/s?q=milk`,
+        url: urlOf(source),
         keep: "once",
         timeoutMs: 15_000,
         answer,
@@ -529,7 +531,7 @@ test("Android: a page that changes its own address keeps its job and its code", 
   const key = p.viewOf("uber") as string;
   // The library says "started" for each of these, and "finished" for a jump inside the page.
   for (let step = 0; step < 4; step++) {
-    p.engine.started(key);
+    p.engine.started(key, urlOf("uber"));
     p.finished(key);
     p.time.advance(300);
   }
@@ -537,12 +539,12 @@ test("Android: a page that changes its own address keeps its job and its code", 
   assert.equal(p.reads.uber?.state, "ok");
   assert.equal(p.at.uber, 1_705);
   assert.equal(p.loads.length, 1);
-  p.engine.started(key);
+  p.engine.started(key, urlOf("uber"));
   p.finished(key);
   p.time.advance(50);
   assert.equal(await p.press(page, "a"), "accepted");
   assert.equal(p.booked(), 1);
-  p.engine.started(key);
+  p.engine.started(key, urlOf("uber"));
   p.time.advance(50);
   assert.equal(await p.press(page, "a"), "accepted");
   assert.equal(p.booked(), 1);
@@ -561,7 +563,7 @@ test("Android: an answer given while the address changes is not lost", async () 
   p.engine.attach(key, (code) => {
     late = () => run(code);
   });
-  p.engine.started(key);
+  p.engine.started(key, urlOf("blinkit"));
   p.time.advance(3_000);
   assert.equal(state(p.reads.blinkit), undefined);
   late?.();
@@ -612,7 +614,7 @@ test("a press that moves the page on still counts as accepted", async () => {
   // "Started" for the new address comes before the page's own answer, and the page hasn't said yet who it is.
   p.engine.attach(key, (code) => {
     if (!code.includes("book")) return;
-    p.engine.started(key);
+    p.engine.started(key, urlOf("uber"));
     run(code);
   });
   const result = page.run({ id: "a", name: "book" });
@@ -670,8 +672,8 @@ test("Android: two quick address changes don't leave a page unknown for good", a
   const page = p.open("uber", { keep: "held" });
   p.time.advance(600);
   const key = p.viewOf("uber") as string;
-  p.engine.started(key);
-  p.engine.started(key);
+  p.engine.started(key, urlOf("uber"));
+  p.engine.started(key, urlOf("uber"));
   p.time.advance(20_000);
   assert.equal(p.reads.uber?.state, "ok");
   assert.equal(p.at.uber, 1_705);
@@ -810,14 +812,14 @@ test("iOS: a load that brings no new page doesn't silence the one that is there"
   const page = p.open("uber", { keep: "held" });
   p.time.advance(3_000);
   const key = p.viewOf("uber") as string;
-  p.engine.started(key);
+  p.engine.started(key, urlOf("uber"));
   assert.equal(await p.press(page, "early"), "refused");
   // A jump inside the page.
   p.runIn(key)('window.dispatchEvent(new CustomEvent("hashchange"))');
   p.time.advance(50);
   assert.equal(await p.press(page, "a"), "accepted");
   // A download, or an empty reply.
-  p.engine.started(key);
+  p.engine.started(key, urlOf("uber"));
   p.time.advance(ASK_AGAIN_MS + 50);
   assert.equal(await p.press(page, "b"), "accepted");
   assert.equal(p.booked(), 2);
@@ -917,7 +919,7 @@ test("messages count only from this page, this document and its own hosts", asyn
     say(sender, { ...price(5), padding: "x".repeat(2_000_000) });
     say(sender, price(6), "another");
     // A new document of the same origin: whatever the old one still says is refused.
-    p.engine.started(key);
+    p.engine.started(key, urlOf("blinkit"));
     say(sender, price(7));
     say(sender, { hello: true });
     say(sender, { hello: first });
@@ -965,6 +967,77 @@ test("a page can go only to its own hosts", async () => {
   bad.show();
   wrong.time.advance(1_000);
   assert.deepEqual(wrong.loads, []);
+});
+
+test("Android: a page that left the store is marked, asked nothing and never pressed", async () => {
+  const EVIL = "https://blinkit.example.evil.example/login";
+  const p = await phone({ android: true });
+  const page = p.open("blinkit", { keep: "held" });
+  p.time.advance(3_000);
+  const key = p.viewOf("blinkit") as string;
+  const at = () => p.engine.pages().map(({ host, left }) => [host, left]);
+  page.show();
+  assert.deepEqual(at(), [["blinkit.example", false]]);
+  // The library waited too long for our "no", or a form was sent.
+  const sent = p.sent();
+  p.engine.started(key, EVIL);
+  assert.deepEqual(at(), [["blinkit.example.evil.example", true]]);
+  assert.equal(p.sent(), sent);
+  assert.equal(await p.press(page, "a"), "refused");
+  // A blank page it writes itself is still its own.
+  p.engine.started(key, "about:blank");
+  assert.equal(at()[0]?.[1], true);
+  // Hiding and raising it later changes nothing about where it is.
+  page.show(false);
+  page.show();
+  assert.equal(at()[0]?.[1], true);
+  p.engine.started(key, urlOf("blinkit"));
+  assert.deepEqual(at(), [["blinkit.example", false]]);
+  assert.equal(p.booked(), 0);
+
+  // It left while nobody looked.
+  const hidden = await phone({ android: true });
+  const held = hidden.open("blinkit", { keep: "held" });
+  hidden.time.advance(3_000);
+  hidden.engine.started(hidden.viewOf("blinkit") as string, EVIL);
+  held.show();
+  assert.equal(hidden.engine.pages()[0]?.left, true);
+
+  const read = await phone({ android: true });
+  read.open("blinkit");
+  read.time.advance(600);
+  read.engine.started(read.viewOf("blinkit") as string, EVIL);
+  assert.equal(state(read.reads.blinkit), "changed:other-site");
+  assert.deepEqual(read.engine.pages(), []);
+});
+
+test("a bank page may show only while the user pays, and only a listed one", async () => {
+  const BANK = "https://bank.example/3ds";
+  for (const android of [false, true]) {
+    const p = await phone({ android });
+    const page = p.open("blinkit", { keep: "held" });
+    p.time.advance(3_000);
+    const key = p.viewOf("blinkit") as string;
+    const left = () => p.engine.pages()[0]?.left;
+    page.show();
+    assert.equal(p.engine.allow(key, BANK, true), false);
+    page.show(true, true);
+    assert.equal(p.engine.allow(key, BANK, true), true);
+    assert.equal(p.engine.allow(key, "https://other.example/", true), false);
+    const sent = p.sent();
+    p.engine.started(key, BANK);
+    assert.equal(left(), false);
+    assert.equal(p.engine.pages()[0]?.host, "bank.example");
+    assert.equal(p.sent(), sent);
+    assert.equal(await p.press(page, "a"), "refused");
+    p.engine.started(key, "http://bank.example/3ds");
+    assert.equal(left(), true);
+    p.engine.started(key, BANK);
+    page.show(false);
+    page.show();
+    assert.equal(left(), true);
+    assert.equal(p.engine.allow(key, BANK, true), false);
+  }
 });
 
 test("showing a page keeps the same view, also during a pause", async () => {

@@ -43,8 +43,11 @@ export type CommandResult = "accepted" | "refused" | "unknown" | "behind-rides";
 export type OpenPage = {
   /** Presses one of the page's named buttons, once per id. The same id again gives the same result again. */
   run: (command: { id: string; name: string }) => Promise<CommandResult>;
-  /** Raises this same page for the user, or loads it again if it is gone. `false` hides it. */
-  show: (visible?: boolean) => void;
+  /**
+   * Raises this same page for the user, or loads it again if it is gone. `false` hides it.
+   * With `paying` it may go to the adapter's `pay` hosts, until it is hidden.
+   */
+  show: (visible?: boolean, paying?: boolean) => void;
   /** Rides: `searching` while a driver is looked for, `locked` once one is found. */
   become: (kind: "held" | "locked" | "searching") => boolean;
   /**
@@ -61,6 +64,11 @@ export type HostPage = {
   url: string;
   script: string;
   shown: boolean;
+  source: SourceId;
+  /** Where the page really is. The bar must show it. */
+  host: string;
+  /** It stands on a site that isn't the source's. Nobody may see or touch it. */
+  left: boolean;
 };
 
 type Run = {
@@ -82,6 +90,9 @@ type Run = {
   answered: boolean;
   closed: boolean;
   shown: boolean;
+  paying: boolean;
+  /** The address of the last load. */
+  at: string;
   locked: boolean;
   pressed: boolean;
   reloaded: boolean;
@@ -104,6 +115,13 @@ function onHost(url: string, hosts: readonly string[]) {
     hosts.includes(parsed.hostname)
   );
 }
+
+/** Hosts this page itself may show now. */
+const ownHosts = ({ adapter, shown, paying }: Run) =>
+  shown && paying ? [...adapter.hosts, ...(adapter.pay ?? [])] : adapter.hosts;
+
+const isBlank = (url: string) =>
+  url === "about:blank" || url === "about:srcdoc";
 
 export function createEngine(options: {
   limiter: Limiter;
@@ -161,6 +179,9 @@ export function createEngine(options: {
         url: run.job.url,
         script: `(()=>{if(window!==top||!${JSON.stringify(run.adapter.hosts)}.includes(location.hostname))return;((thrifttoPage)=>{${options.script(run.job.source)}})(${JSON.stringify(setup)});})();true;`,
         shown: run.shown,
+        source: run.job.source,
+        host: URL.parse(run.at)?.host ?? "",
+        left: !onHost(run.at, ownHosts(run)),
       };
     });
     notify();
@@ -229,6 +250,7 @@ export function createEngine(options: {
     run.owner = undefined;
     run.locked = false;
     run.shown = false;
+    run.paying = false;
     const slot = run.slot;
     run.slot = undefined;
     slot?.release();
@@ -240,6 +262,7 @@ export function createEngine(options: {
     queued.delete(run);
     run.key = options.id();
     run.token = options.id();
+    run.at = run.job.url;
     run.mountedAt = now();
     mounted.push(run);
     deadline(run);
@@ -442,6 +465,8 @@ export function createEngine(options: {
         answered: false,
         closed: false,
         shown: false,
+        paying: false,
+        at: job.url,
         locked: false,
         pressed: false,
         reloaded: false,
@@ -494,17 +519,25 @@ export function createEngine(options: {
           sendTo(run, { id, name, doc });
           return result;
         },
-        show(visible = true) {
-          if (run.closed || visible === run.shown) return;
-          if (!onHost(job.url, adapter.hosts)) return;
+        show(visible = true, paying = false) {
+          if (run.closed || !onHost(job.url, adapter.hosts)) return;
+          if (visible === run.shown) {
+            if (visible && paying !== run.paying) {
+              run.paying = paying;
+              changed();
+            }
+            return;
+          }
           if (!visible) {
             if (!run.locked && !run.slot?.become("held")) return lose(run);
             run.shown = false;
+            run.paying = false;
             deadline(run);
             return changed();
           }
           if (run.key && run.slot?.become("user")) {
             run.shown = true;
+            run.paying = paying;
             deadline(run);
             changed();
             return advance();
@@ -513,6 +546,7 @@ export function createEngine(options: {
           if (recovery)
             recovery.line = recovery.line.filter((other) => other !== run);
           run.shown = true;
+          run.paying = paying;
           run.reloaded = false;
           acquire(run, "user");
           advance();
@@ -540,19 +574,34 @@ export function createEngine(options: {
     allow(key: string, url: string, topFrame: boolean | undefined) {
       const run = byKey(key);
       if (!run) return false;
-      if (url === "about:blank" || url === "about:srcdoc") return true;
+      if (isBlank(url)) return true;
       if (topFrame === false)
         return onHost(url, [...run.adapter.hosts, ...run.adapter.frames]);
-      if (onHost(url, run.adapter.hosts)) return true;
+      if (onHost(url, ownHosts(run))) return true;
       // An app link is only refused. Leaving for another site ends a read.
       if (/^https?:/i.test(url) && !run.shown)
         finish(run, { state: "changed", code: "other-site" });
       return false;
     },
-    /** A new document, or on Android perhaps the same one at a new address. */
-    started(key: string) {
+    /**
+     * A new document, or on Android perhaps the same one at a new address. Android also loads addresses
+     * that `allow` refused too late or never saw (a form that is sent), so this one counts.
+     */
+    started(key: string, url: string) {
       const run = byKey(key);
       if (!run) return;
+      // A blank page can be written by the one before it, so it changes nothing about where we are.
+      if (!isBlank(url) && url !== run.at) {
+        run.at = url;
+        changed();
+      }
+      if (!onHost(run.at, run.adapter.hosts)) {
+        // Another site gets no question from us, and can't answer or be pressed.
+        run.doc = undefined;
+        run.ask = undefined;
+        if (!run.shown) finish(run, { state: "changed", code: "other-site" });
+        return;
+      }
       // Without a deadline of ours, each new page gets the full time.
       if ((run.shown || run.locked) && !run.answered) {
         deadline(run);
