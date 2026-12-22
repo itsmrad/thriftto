@@ -1977,13 +1977,17 @@ test("the cart names each fee as read, estimated or unknown", () => {
   assert.match(estimated, /Delivery \| 3000 · estimated/);
   assert.match(estimated, /Other fees \| Unknown, shown at store/);
   assert.match(estimated, /for free delivery · estimated/);
-  const withBill = (other: number | null) => {
+  const withBill = (
+    other: number | null,
+    minimum: basket.Minimum = { state: "unknown" },
+  ) => {
     Object.assign(blinkit, {
       bill: {
         pin: "110001",
         observedAt: new Date().toISOString(),
         itemsPaise: 6000,
         fees: { delivery: 2500, handling: 200, smallCart: 0, other },
+        minimum,
       },
     });
     const text = texts();
@@ -1995,6 +1999,17 @@ test("the cart names each fee as read, estimated or unknown", () => {
   assert.match(read, /Delivery \| 2500 · from your Blinkit cart/);
   assert.match(read, /Store total \| 8700 \| Fees: Seen just now/);
   assert.doesNotMatch(read, /[Ee]stimate|free delivery/);
+  assert.doesNotMatch(read, /minimum|takes orders/);
+  assert.match(
+    withBill(0, { state: "unclear", paise: 19900 }),
+    /Blinkit mentions a minimum order of 19900\. It may refuse a smaller one\./,
+  );
+  const known = (paise: number) => withBill(0, { state: "known", paise });
+  assert.match(
+    known(19900),
+    /Blinkit takes orders from 19900\. Add 13900 more/,
+  );
+  assert.doesNotMatch(known(6000), /takes orders/);
   const partly = withBill(null);
   assert.match(partly, /Incomplete total \| From 8700/);
   assert.match(partly, /Store total \| From 8700 · fees not known/);

@@ -940,7 +940,8 @@ export function CartSheet({
       {stores
         .filter((store) => !active || active === store.provider)
         .map((store) => {
-          const { provider, items, subtotalPaise, lines, threshold } = store;
+          const { provider, items, subtotalPaise, lines, threshold, minimum } =
+            store;
           const read = Object.values(lines).find((fee) => fee.state === "read");
           const name = STORES[provider].name;
           const pending = items.filter((item) => !needsReview(item));
@@ -1132,6 +1133,16 @@ export function CartSheet({
                   )}
                 </>
               )}
+              {!outdated &&
+                minimum &&
+                minimum.state !== "unknown" &&
+                subtotalPaise < minimum.paise && (
+                  <Text style={s.note}>
+                    {minimum.state === "known"
+                      ? `${name} takes orders from ${price(minimum.paise)}. Add ${price(minimum.paise - subtotalPaise)} more.`
+                      : `${name} mentions a minimum order of ${price(minimum.paise)}. It may refuse a smaller one.`}
+                  </Text>
+                )}
               {!outdated && threshold !== null && threshold > 0 && (
                 <View style={s.delivery}>
                   <Text style={s.note}>

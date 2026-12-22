@@ -7,6 +7,7 @@ import {
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "../cart.ts";
 import { quoteAge } from "../quotes.ts";
 import {
+  belowMinimum,
   type CartBill,
   FEE_CONFIG,
   type FeeState,
@@ -20,6 +21,7 @@ export {
   FEE_CONFIG,
   feeNote,
   feesFor,
+  type Minimum,
   type StoreFees,
 } from "./fees.ts";
 export { planRecheck, startRecheck } from "./recheck.ts";
@@ -95,7 +97,9 @@ function plan(choices: readonly Choice[], rules: Rules): BasketPlan {
     orders,
     totalPaise: orders.reduce<number | null>(
       (total, o) =>
-        total === null || o.feesPaise === null
+        total === null ||
+        o.feesPaise === null ||
+        belowMinimum(rules[o.provider], o.itemsPaise)
           ? null
           : total + o.itemsPaise + o.feesPaise,
       0,
@@ -133,9 +137,9 @@ function solve(
   const rates = stores.map((p) => ({ ...rules[p], bill: undefined }));
   // A bill holds for one item total only, so its fee may lie below what the estimate allows.
   const bills = stores.map((p) => {
-    const at = rules[p].bill?.itemsPaise;
-    const fee = at === undefined ? null : feesFor(rules[p], at);
-    return at === undefined || fee === null ? undefined : { at, fee };
+    const at = rules[p].bill?.itemsPaise ?? null;
+    const fee = at === null ? null : feesFor(rules[p], at);
+    return at === null || fee === null ? undefined : { at, fee };
   });
   const paidRates = rates.map((rule) =>
     feesFor(rule, (rule.freeAtPaise ?? 0) - 1),
@@ -159,7 +163,8 @@ function solve(
       let required = 0;
       for (const s of active) {
         const potential = (sums[s] ?? 0) + (remaining[s] ?? 0);
-        if (!potential) return;
+        if (!potential || belowMinimum(rules[stores[s] as Provider], potential))
+          return;
         const rule = rates[s] as StoreFees;
         const bill = bills[s];
         const read =

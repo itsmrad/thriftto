@@ -292,6 +292,7 @@ export function cartSummary(
       fee: feesFor(rule, store.subtotalPaise),
       state: feeState(rule, store.subtotalPaise),
       threshold: freeAt(rule, store.subtotalPaise),
+      minimum: rule.bill?.minimum,
     };
   });
   const items = stores.reduce((sum, store) => sum + store.subtotalPaise, 0);

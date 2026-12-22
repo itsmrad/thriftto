@@ -6,6 +6,7 @@ import {
   feeLines,
   feesFor,
   freeAt,
+  type Minimum,
 } from "../basket/fees.ts";
 import { optimizeBasket, withBills } from "../basket/index.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
@@ -73,6 +74,7 @@ const bill = (change: Partial<CartBill> = {}): CartBill => ({
   observedAt: now.toISOString(),
   itemsPaise: 8600,
   fees: { delivery: 2500, handling: 200, smallCart: 0, other: 0 },
+  minimum: { state: "unknown" },
   ...change,
 });
 const summary = (cart: ReviewItem[], read: CartBill, time = now) => {
@@ -115,6 +117,39 @@ test("constructed JioMart cart: the estimate stays, and a total of read and esti
     "estimated",
     17900,
   ]);
+});
+
+test("constructed JioMart cart: only a minimum known to stop the order keeps a plan from winning", () => {
+  const jiomart = at("jiomart", "36");
+  const zepto = at("zepto", "60");
+  const best = (minimum: Minimum, pin = "110001", from = zepto) => {
+    const read = bill({
+      pin,
+      itemsPaise: null,
+      fees: { delivery: null, handling: null, smallCart: null, other: null },
+      minimum,
+    });
+    const result = optimizeBasket({
+      cart: [line(from)],
+      offers: [jiomart, zepto],
+      connected: ["jiomart", "zepto"],
+      unconfirmed: [],
+      now,
+      fees: withBills({ jiomart: read }, "110001", now),
+    });
+    const { best, savingsPaise } = result;
+    return [best?.orders[0]?.provider, best?.totalPaise, savingsPaise];
+  };
+  const wins = ["jiomart", 6600, 2400];
+  // The page showed "Minimum order value ₹199" next to "To Pay ₹66.00" and no bill, so the estimate stays.
+  assert.deepEqual(best({ state: "unclear", paise: 19900 }), wins);
+  assert.deepEqual(best({ state: "unknown" }), wins);
+  const known = { state: "known", paise: 19900 } as const;
+  assert.deepEqual(best(known), ["zepto", 9000, 0]);
+  assert.deepEqual(best({ ...known, paise: 3600 }), wins);
+  assert.deepEqual(best(known, "400001"), wins);
+  // A cart the store would refuse has no total to save on.
+  assert.deepEqual(best(known, "110001", jiomart), ["zepto", 9000, null]);
 });
 
 test("a read bill replaces the guide's free-delivery limit", () => {

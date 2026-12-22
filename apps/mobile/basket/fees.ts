@@ -9,12 +9,20 @@ export type FeeLine =
   | { state: "estimated"; paise: number }
   | { state: "unknown"; paise: null };
 
-/** The fees on one real store cart. They hold for exactly this item total; null is a fee we could not read. */
+/** Known: the store takes no smaller order. Unclear: it names an amount, but not whether a smaller order is refused. */
+export type Minimum =
+  { state: "known" | "unclear"; paise: number } | { state: "unknown" };
+
+/**
+ * What one real store cart showed. The fees hold for exactly this item total, the minimum for any.
+ * A null item total means the page had no bill; a null fee is one we could not read.
+ */
 export type CartBill = {
   pin: string;
   observedAt: string;
-  itemsPaise: number;
+  itemsPaise: number | null;
   fees: Record<FeeKind, number | null>;
+  minimum: Minimum;
 };
 
 export type StoreFees = {
@@ -146,6 +154,10 @@ export function feeState(rule: StoreFees, subtotal: number): FeeState {
 /** Where the guide says delivery is free. A read bill already shows the real delivery fee. */
 export const freeAt = (rule: StoreFees, subtotal: number) =>
   read(rule, subtotal) ? null : rule.freeAtPaise;
+
+/** Only a minimum known to stop the order counts; an unclear one is just shown. */
+export const belowMinimum = (rule: StoreFees, subtotal: number) =>
+  rule.bill?.minimum.state === "known" && subtotal < rule.bill.minimum.paise;
 
 export function feeNote(lines: readonly FeeLine[]) {
   if (lines.some((line) => line.state === "estimated"))

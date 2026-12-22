@@ -266,6 +266,10 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
                   0,
                 ),
                 fees: { delivery: 100, handling: 0, smallCart: 0, other: 0 },
+                minimum:
+                  seed % 8
+                    ? { state: "unclear" as const, paise: 99900 }
+                    : { state: "known" as const, paise: 15000 },
               },
             },
     };
@@ -280,6 +284,7 @@ test("pruned search agrees with exhaustive assignment across delivery tiers and 
         );
       });
       if (totals.size > maxOrders) continue;
+      if (seed % 8 === 0 && (totals.get("blinkit") ?? 15000) < 15000) continue;
       let total = 0;
       for (const [p, subtotal] of totals)
         total += subtotal + (feesFor(rules[p], subtotal) ?? Infinity);
