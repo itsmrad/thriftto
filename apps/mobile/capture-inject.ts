@@ -31,8 +31,8 @@ const left =
   typeof view.__thrifttoEnds === "number"
     ? view.__thrifttoEnds - started
     : Infinity;
-/** The whole wait, with its last look, would run past the app's limit. */
-const cut = full + 500 > left;
+/** The whole wait would run past the app's limit. */
+const cut = full > left;
 // Cards first seen later than this couldn't hold steady before the limit anyway.
 const wait = full && (cut ? Math.max(1, left - STABLE_MS) : full);
 const href = location.href;

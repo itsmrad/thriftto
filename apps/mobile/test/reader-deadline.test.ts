@@ -209,8 +209,8 @@ test("cards that keep changing are read just before the limit", (t) => {
 });
 
 test("knowing the limit never costs a card, nor an earlier answer outside the last moments", (t) => {
-  for (const end of [1_000, 6_000, 6_400, 8_000])
-    for (let first = end; first < 20_000; first += 1_300)
+  for (const end of [1_000, 6_000, 6_400, 6_750, 8_000])
+    for (let first = end; first < 20_000; first += 700)
       for (const gap of [0, 700, 1_100]) {
         const options: Play = {
           provider: "zepto",
@@ -223,7 +223,7 @@ test("knowing the limit never costs a card, nor an earlier answer outside the la
         const name = `ready ${end}, cards ${first} + ${gap}: ${before.count} at ${before.ms}, now ${after.count} at ${after.ms}`;
         assert.ok(after.count >= before.count, name);
         assert.ok(after.ms === before.ms || after.ms >= 18_750, name);
-        assert.ok(after.ms < 19_750, name);
+        assert.ok(after.ms < 20_000, name);
       }
 });
 
