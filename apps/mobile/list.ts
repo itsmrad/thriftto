@@ -45,19 +45,30 @@ const times = new RegExp(
   `(?<![\\p{L}\\d.])(\\d+)\\s*(?:x(?!\\p{L})|[×*])|(?:(?<!\\p{L})x|[×*])\\s*(\\d+)(?![\\p{L}\\d.])(?!\\s*(?:${units})\\b)`,
   "u",
 );
+const sizeBefore = new RegExp(`\\d\\s*(?:${units})$`);
+const sizeAfter = new RegExp(`^\\d+(?:\\.\\d+)?\\s*(?:${units})\\b`);
 // Names that start with a digit, so the digit is never a count.
-const numbered = /(?<![\p{L}\d.])(?:7 ?up|5 ?star)(?![\p{L}\d])/u;
+const numbered =
+  /(?<![\p{L}\d.])(?:7 ?up|5 ?star(?! (?:anise|fruit)))(?![\p{L}\d])/u;
 export function parseLine(raw: string): Intent | undefined {
   if (!request.safeParse({ task: "basket", query: raw }).success) return;
   let line = raw.toLowerCase().replace(/\s+/g, " ").trim();
   const name = numbered.exec(line)?.[0];
   // "ǂ" is a letter nobody types in a grocery list: it holds the name's place.
   if (name) line = line.replace(name, "ǂ");
+  // A second such name would have its digit read as a count.
+  if (numbered.test(line)) return;
   const sign = times.exec(line);
   const count = sign ? Number(sign[1] ?? sign[2]) : undefined;
   if (count !== undefined && !(count >= 1 && count <= 10)) return;
-  if (sign)
-    line = `${line.slice(0, sign.index)} ${line.slice(sign.index + sign[0].length)}`;
+  if (sign) {
+    const before = line.slice(0, sign.index).trim();
+    const after = line.slice(sign.index + sign[0].length).trim();
+    // "buldak 2x spicy": words on both sides and no size beside it, so the sign may be part of the name.
+    if (before && after && !sizeBefore.test(before) && !sizeAfter.test(after))
+      return;
+    line = `${before} ${after}`;
+  }
   const match = amount.exec(line);
   // A bare number beside a count is a second count: ask, don't pick one.
   if (sign && match && !match[2]) return;
@@ -301,12 +312,14 @@ export function compareList(
     cart?.length && rows.every((row) => row.length)
       ? optimizeBasket({ cart, offers: eligible, connected, unconfirmed, now })
       : undefined;
-  // Complete baskets first, a confirmed area before an unconfirmed one, then by total; unknown fees last.
+  // Complete baskets first, a confirmed area before an unconfirmed one, then fewest missing,
+  // then by total; unknown fees last.
   stores.sort(
     (a, b) =>
       Number(!!a.missing.length) - Number(!!b.missing.length) ||
       Number(unconfirmed.includes(a.provider)) -
         Number(unconfirmed.includes(b.provider)) ||
+      a.missing.length - b.missing.length ||
       (a.total ?? Number.MAX_SAFE_INTEGER) -
         (b.total ?? Number.MAX_SAFE_INTEGER),
   );

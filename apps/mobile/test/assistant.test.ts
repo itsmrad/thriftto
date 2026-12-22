@@ -279,8 +279,14 @@ test("the pasted list sets a store with only some items apart, below the complet
   assert.doesNotMatch(text, /Blinkit · 1 of 2 items · ₹|No store has all/);
 });
 
-test("the pasted list says when no store has all the items", (t) => {
-  const text = preview(t).text();
-  assert.match(text, /No store has all your items yet\./);
-  assert.match(text, /Blinkit · 0 of 2 items/);
+test("the pasted list says no store has all the items only once every line is searched", (t) => {
+  const ui = preview(t);
+  assert.match(ui.text(), /Blinkit · 0 of 2 items/);
+  assert.doesNotMatch(ui.text(), /No store has all/);
+  ui.press("Search stores for 1 × milk 500 ml");
+  ui.finish(() => []);
+  assert.doesNotMatch(ui.text(), /No store has all/);
+  ui.press("Search stores for 1 × onion 1 kg");
+  ui.finish(() => []);
+  assert.match(ui.text(), /No store has all your items yet\./);
 });
