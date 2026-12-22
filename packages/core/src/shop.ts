@@ -26,14 +26,16 @@ const HOSTS: Record<(typeof STORES)[number], readonly string[]> = {
   myntra: ["myntra.com", "www.myntra.com"],
 };
 
-const text = (max: number) =>
+export const text = (max: number) =>
   z
     .string()
     .min(1)
     .max(max)
     .refine(
       (value) =>
-        value === value.trim() && !/[\p{Cc}\p{Bidi_Control}]/u.test(value),
+        // Cs is half a character, which a database refuses.
+        value === value.trim() &&
+        !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(value),
     );
 
 export const paiseSchema = z.int().nonnegative();

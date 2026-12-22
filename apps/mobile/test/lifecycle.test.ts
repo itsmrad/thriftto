@@ -60,3 +60,14 @@ test("M15: the production pool is bounded and results use a virtualized list", (
   assert.match(source("App"), /<FlatList/);
   assert.doesNotMatch(source("Stores"), /products\.map\(/);
 });
+
+test("full-screen screens leave hidden store pages running on iOS and keep VoiceOver inside", () => {
+  for (const name of ["Picker", "Stores", "Shop", "MapPicker"]) {
+    const [, screen = ""] = source(name).split("<Modal");
+    assert.match(
+      screen.split(/>\n/)[0] ?? "",
+      /presentationStyle="overFullScreen"/,
+    );
+    assert.match(screen.split(/>\n/)[1] ?? "", /accessibilityViewIsModal/);
+  }
+});

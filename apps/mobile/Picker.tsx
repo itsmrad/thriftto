@@ -3,11 +3,16 @@ import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, paise } from "./cart";
-import { current, lowest } from "./grid";
+import { current, lowest, lowestClaim } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
-import { availableQuantity, type ProductPacks, UNCONFIRMED } from "./shopping";
+import {
+  availableQuantity,
+  notCompared,
+  type ProductPacks,
+  UNCONFIRMED,
+} from "./shopping";
 import { numerals, radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, StoreMark } from "./ui";
 
@@ -16,7 +21,9 @@ type Props = {
   refresh: () => void;
   product: ProductPacks;
   cart: readonly CartItem[];
+  connected: readonly Provider[];
   unconfirmed: readonly Provider[];
+  missing: readonly Provider[];
   reduced: boolean;
   buy: (item: ReviewItem) => void;
   add: (item: ReviewItem, count: number) => void;
@@ -28,7 +35,9 @@ export function ProductSheet({
   refresh,
   product,
   cart,
+  connected,
   unconfirmed,
+  missing,
   reduced,
   buy,
   add,
@@ -62,6 +71,7 @@ export function ProductSheet({
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
   const allUnsure = product.packs.every((pack) => pack.items.every(unsure));
   const best = lowest(group, now, unconfirmed)?.pricePaise;
+  const claim = lowestClaim(group, now, connected, missing, unconfirmed);
   const savings =
     Math.max(
       0,
@@ -76,10 +86,15 @@ export function ProductSheet({
   return (
     <Modal
       animationType={reduced ? "none" : "slide"}
-      presentationStyle="fullScreen"
+      // iOS stops hidden store pages behind a "fullScreen" screen.
+      presentationStyle="overFullScreen"
       onRequestClose={close}
     >
-      <SafeAreaView edges={["top", "left", "right"]} style={s.page}>
+      <SafeAreaView
+        edges={["top", "left", "right"]}
+        style={s.page}
+        accessibilityViewIsModal
+      >
         <View style={s.top}>
           <Button
             accessibilityLabel="Close product"
@@ -140,7 +155,7 @@ export function ProductSheet({
                       <Button
                         key={pack.pack}
                         accessibilityRole="radio"
-                        accessibilityLabel={pack.pack}
+                        accessibilityLabel={`${pack.pack}, ${from ? price(from.pricePaise) : "No fresh price"}${from && !low && !allUnsure ? `, ${UNCONFIRMED}` : ""}`}
                         accessibilityState={{ checked: pack === group }}
                         style={[s.pack, pack === group && s.packOn]}
                         onPress={() => {
@@ -200,6 +215,9 @@ export function ProductSheet({
             <Text accessibilityRole="header" style={s.heading}>
               Prices at your stores
             </Text>
+            {!!missing.length && (
+              <Text style={s.meta}>{notCompared(missing)}</Text>
+            )}
             <View
               accessibilityRole="radiogroup"
               accessibilityLabel="Choose a store"
@@ -209,10 +227,12 @@ export function ProductSheet({
                   now={now}
                   key={entry.id}
                   item={entry}
-                  best={
+                  claim={
                     current(entry, now) &&
                     !unsure(entry) &&
                     paise(entry.priceInr) === best
+                      ? claim
+                      : undefined
                   }
                   unsure={unsure(entry) && !allUnsure}
                   delta={
@@ -239,8 +259,7 @@ export function ProductSheet({
             )}
             {!stale && savings > 0 && !unsure(item) && value === best && (
               <Text style={s.save}>
-                {price(savings)} less than the most expensive store on the item
-                price. Fees not included.
+                Save {price(savings)} vs the most expensive store
               </Text>
             )}
             <Button
@@ -336,14 +355,14 @@ export function ProductSheet({
 function StoreOffer({
   now,
   item,
-  best,
+  claim,
   unsure,
   delta,
   selected,
   choose,
 }: {
   item: ReviewItem;
-  best: boolean;
+  claim: ReturnType<typeof lowestClaim>;
   unsure: boolean;
   delta: number;
   now: Date;
@@ -358,7 +377,7 @@ function StoreOffer({
     <Button
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
-      accessibilityLabel={`${name}, ${price(value)}, ${stock}, ${age.label}, ${unitPrice(item.pack, value)?.label ?? ""}${best ? ", lowest item price" : ""}${unsure ? `, ${UNCONFIRMED}` : ""}${item.mrpInr ? `, MRP ${price(paise(item.mrpInr))}` : ""}`}
+      accessibilityLabel={`${name}, ${price(value)}, ${stock}, ${age.label}, ${unitPrice(item.pack, value)?.label ?? ""}${claim ? `, ${claim.label.toLowerCase()}` : ""}${unsure ? `, ${UNCONFIRMED}` : ""}${item.mrpInr ? `, MRP ${price(paise(item.mrpInr))}` : ""}`}
       disabled={!item.available}
       style={s.offer}
       onPress={() => choose(item)}
@@ -373,13 +392,14 @@ function StoreOffer({
           {stock} · {age.label}
         </Text>
         {unsure && <Text style={s.meta}>{UNCONFIRMED}</Text>}
+        {claim && !claim.all && <Text style={s.lowest}>{claim.label}</Text>}
       </View>
       <View style={s.end}>
         <Text style={[s.rowText, !item.available && s.muted]}>
           {item.available ? price(value) : "—"}
         </Text>
-        {best ? (
-          <Text style={s.lowest}>Lowest</Text>
+        {claim?.all ? (
+          <Text style={s.lowest}>{claim.label}</Text>
         ) : item.available && delta > 0 && !selected ? (
           <Text style={s.meta}>+{price(delta)}</Text>
         ) : null}

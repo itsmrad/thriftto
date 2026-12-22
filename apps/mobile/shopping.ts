@@ -269,6 +269,14 @@ export function noneConfirmed(
   return !!connected.length && connected.every((p) => unconfirmed.includes(p));
 }
 
+/** Never leaves a store out silently: a sheet names them all, a tile names at most two and counts more. */
+export function notCompared(missing: readonly Provider[], short = false) {
+  if (!missing.length) return undefined;
+  const names = missing.map((p) => STORES[p].name).join(", ");
+  if (!short) return `Not compared: ${names}.`;
+  return `Not compared: ${missing.length > 2 ? `${missing.length} stores` : names}`;
+}
+
 /** Shown beside a cart total that includes prices which may be for another area. */
 export function totalNote(
   cart: readonly Pick<CartItem, "provider">[],

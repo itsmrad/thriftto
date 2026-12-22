@@ -116,6 +116,7 @@ export async function launch(
     );
   }
   const storage = {
+    getAllKeys: async () => [...saved.keys()],
     getItem: async (k) => saved.get(k) ?? null,
     setItem: async (k, v) => {
       saved.set(k, v);
@@ -152,6 +153,7 @@ export async function launch(
     "expo-secure-store": {
       getItemAsync: storage.getItem,
       setItemAsync: storage.setItem,
+      deleteItemAsync: storage.removeItem,
     },
     "expo-crypto": { randomUUID },
     "expo-glass-effect": {
@@ -251,7 +253,10 @@ export async function launch(
     );
   async function capture(store, candidates = [], page = "ok", session) {
     const web = webs().find(
-      (w) => w.source.uri.includes(store) && w.source.uri.includes("?"),
+      // Amazon Now searches from its home page, so its address carries no query.
+      (w) =>
+        w.source.uri.includes(store) &&
+        (w.source.uri.includes("?") || store === "amazon"),
     );
     assert.ok(
       web,
@@ -268,12 +273,15 @@ export async function launch(
       web,
       JSON.stringify({
         ...context,
-        data: JSON.stringify({
-          type: "thriftto-capture",
-          page,
-          candidates,
-          session,
-        }),
+        data:
+          typeof candidates === "string"
+            ? candidates
+            : JSON.stringify({
+                type: "thriftto-capture",
+                page,
+                candidates,
+                session,
+              }),
       }),
     );
   }
@@ -283,6 +291,7 @@ export async function launch(
   }
   return {
     alerts,
+    storage,
     requests,
     search,
     labels,

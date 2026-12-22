@@ -31,6 +31,8 @@ const expected = { point, locality: "Sample Area, Sample City", pin: "400001" };
 test("the isolated map accepts only bounded coordinate messages from its document", () => {
   const valid = JSON.stringify({ lat: 20, lng: 80 });
   assert.deepEqual(mapMessage(mapOrigin, valid), point);
+  // Android names only the origin.
+  assert.deepEqual(mapMessage(new URL(mapOrigin).origin, valid), point);
   assert.equal(mapMessage("https://example.org/", valid), undefined);
   for (const raw of [
     "null",

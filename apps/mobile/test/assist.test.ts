@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import "./known-fees.ts";
 import test from "node:test";
 import { assistantEndpoint, matchProducts, withConsent } from "../assist.ts";
+import { FEE_CONFIG } from "../basket/index.ts";
 import type { ReviewItem } from "../capture.ts";
 import {
   compareList,
@@ -263,6 +264,55 @@ test("local lists handle Hindi, Hinglish, packs, counts and line separators", ()
     assert.equal(parseLine(raw), undefined);
 });
 
+test("a size and a count together are one line; a second number is never guessed", () => {
+  const two = { query: "milk", packHint: "500 ml", qty: 2 };
+  for (const raw of [
+    "500 ml x 2 milk",
+    "milk 500 ml x 2",
+    "2 x 500 ml milk",
+    "milk 2 x 500 ml",
+    "milk 2x500ml",
+    "milk 500ml X 2",
+    "2 × 500 ml milk",
+    "milk 500 ml*2",
+  ])
+    assert.deepEqual(parseLine(raw), two, raw);
+  for (const [raw, query, packHint, qty] of [
+    ["milk x 2", "milk", null, 2],
+    ["2 x milk", "milk", null, 2],
+    ["doodh x10", "milk", null, 10],
+    ["1 dozen x 2 eggs", "eggs", "12 pcs", 2],
+    ["7 up", "7 up", null, 1],
+    ["7 up 2 l", "7 up", "2 l", 1],
+    ["5 star", "5 star", null, 1],
+    ["5 star x 3", "5 star", null, 3],
+    ["2 5 star", "5 star", null, 2],
+    ["maxo", "maxo", null, 1],
+    ["maxo x 2", "maxo", null, 2],
+    ["tex mex", "tex mex", null, 1],
+    ["2 kg atta", "atta", "2 kg", 1],
+    ["2 milk", "milk", null, 2],
+  ] as const)
+    assert.deepEqual(parseLine(raw), { query, packHint, qty }, raw);
+  for (const raw of [
+    "milk x 0",
+    "milk x 11",
+    "milk x 2.5",
+    "500 ml x 2.5 milk",
+    "2.5 x 500 ml milk",
+    "0 ml x 2 milk",
+    "500 ml x 2 l milk",
+    "2 x 500 ml x 2 milk",
+    "2 x 5 milk",
+    "500 x 2 milk",
+    "milk 500 ml x",
+    "2 kg",
+    "dozen eggs",
+    "milk under 200",
+  ])
+    assert.equal(parseLine(raw), undefined, raw);
+});
+
 test("natural language stays together and invalid AI output never drops a line", () => {
   const list = parseList(
     "milk, bread and eggs for 2 people for 3 days under ₹400",
@@ -331,6 +381,127 @@ test("no incomplete totals or splits; full baskets count quantities, fees and ex
     ).stores[0]?.total,
     null,
   );
+});
+
+test("a digit in a name is never read as a count", () => {
+  for (const raw of [
+    "buldak 2x spicy 140 g",
+    "surf excel 2x power 1 kg",
+    "cheese x 2 slices",
+    "7 up 5 star",
+    "5 star 7 up",
+    "7 up 7 up",
+  ])
+    assert.equal(parseLine(raw), undefined, raw);
+  for (const [raw, query, packHint, qty] of [
+    ["5 star anise", "star anise", null, 5],
+    ["5 star fruit", "star fruit", null, 5],
+    // The same form as "2x milk": accepted.
+    ["2x spicy noodles", "spicy noodles", null, 2],
+    ["2x milk", "milk", null, 2],
+    ["milk 2x", "milk", null, 2],
+    ["milk 2x500ml", "milk", "500 ml", 2],
+    ["500 ml x 2 milk", "milk", "500 ml", 2],
+  ] as const)
+    assert.deepEqual(parseLine(raw), { query, packHint, qty }, raw);
+});
+
+test("a complete store comes first also with unknown fees or unconfirmed, then the fullest", (t) => {
+  const zepto = { ...other, priceInr: "95" };
+  // Blinkit, connected first, lacks the second item.
+  const lines = parseList("milk,bread").map((line, i) => ({
+    ...line,
+    chosen: zepto,
+    items: i ? [zepto] : [milk, zepto],
+  }));
+  const order = (
+    list: typeof lines,
+    stores: readonly ReviewItem["provider"][] = connected,
+    unconfirmed: ReviewItem["provider"][] = [],
+  ) =>
+    compareList(list, stores, unconfirmed, now, milk.pin).stores.map(
+      (store) => store.provider,
+    );
+  assert.deepEqual(order(lines, connected, ["zepto"]), ["zepto", "blinkit"]);
+  // Nobody has everything: Zepto lacks one item of three, Blinkit two, Instamart all.
+  const three = parseList("milk,bread,eggs").map((line, i) => ({
+    ...line,
+    chosen: zepto,
+    items: i === 0 ? [milk, zepto] : i === 1 ? [zepto] : [],
+  }));
+  assert.deepEqual(order(three, ["instamart", "blinkit", "zepto"]), [
+    "zepto",
+    "blinkit",
+    "instamart",
+  ]);
+  const fee = FEE_CONFIG.stores.zepto.handlingPaise;
+  Object.assign(FEE_CONFIG.stores.zepto, { handlingPaise: null });
+  t.after(() => {
+    Object.assign(FEE_CONFIG.stores.zepto, { handlingPaise: fee });
+  });
+  assert.deepEqual(order(lines), ["zepto", "blinkit"]);
+});
+
+test("the pasted list puts complete stores first, by total, never an unconfirmed one ahead", (t) => {
+  const zepto = { ...other, priceInr: "95" };
+  const order = (
+    lines: ReturnType<typeof parseList>,
+    unconfirmed: ReviewItem["provider"][] = [],
+    stores: readonly ReviewItem["provider"][] = connected,
+  ) =>
+    compareList(lines, stores, unconfirmed, now, milk.pin).stores.map(
+      (store) => [store.provider, store.missing.length, store.total !== null],
+    );
+  const ten = parseList("a,b,c,d,e,f,g,h,i,j").map((line) => ({
+    ...line,
+    chosen: zepto,
+    items: [zepto],
+  }));
+  // Blinkit is connected first and is cheaper, with 3 of the 10 items.
+  const three = ten.map((line, i) =>
+    i < 3 ? { ...line, items: [milk, zepto] } : line,
+  );
+  assert.deepEqual(order(three), [
+    ["zepto", 0, true],
+    ["blinkit", 7, false],
+  ]);
+
+  const both = parseList("milk").map((line) => ({
+    ...line,
+    chosen: zepto,
+    items: [milk, zepto],
+  }));
+  assert.deepEqual(order(both), [
+    ["blinkit", 0, true],
+    ["zepto", 0, true],
+  ]);
+  assert.deepEqual(order(both, ["blinkit"]), [
+    ["zepto", 0, true],
+    ["blinkit", 0, true],
+  ]);
+  // Nobody confirmed: the total still decides.
+  assert.deepEqual(order(both, [...connected], ["zepto", "blinkit"]), [
+    ["blinkit", 0, true],
+    ["zepto", 0, true],
+  ]);
+
+  const none = parseList("milk,bread").map((line, i) =>
+    i ? line : { ...line, chosen: zepto, items: [zepto] },
+  );
+  assert.deepEqual(order(none), [
+    ["zepto", 1, false],
+    ["blinkit", 2, false],
+  ]);
+
+  const fee = FEE_CONFIG.stores.blinkit.handlingPaise;
+  FEE_CONFIG.stores.blinkit.handlingPaise = null;
+  t.after(() => {
+    FEE_CONFIG.stores.blinkit.handlingPaise = fee;
+  });
+  assert.deepEqual(order(both), [
+    ["zepto", 0, true],
+    ["blinkit", 0, false],
+  ]);
 });
 
 test("fallback compares only ambiguous same-size offers and sends only product descriptions", async () => {

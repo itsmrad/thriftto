@@ -14,6 +14,7 @@ import {
 } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Modal,
   ScrollView,
   StatusBar,
@@ -133,7 +134,12 @@ function LocalWeb({ ref, ...props }: WebProps) {
   const inner = useRef<WebView>(null);
   const prefix = `${mock}/store/`;
   const uri = prefix + encodeURIComponent(props.source.uri);
-  const original = (url: string) => (url === uri ? props.source.uri : "");
+  const original = (url: string) => {
+    if (url === uri) return props.source.uri;
+    // Android messages name only the sender's origin.
+    if (!design.ios && url === mock) return new URL(props.source.uri).origin;
+    return "";
+  };
   function script(code: string) {
     return `if(window.location.href===${JSON.stringify(uri)}){((location)=>{${code}\n})(new URL(${JSON.stringify(props.source.uri)}))}true;`;
   }
@@ -272,23 +278,38 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     observe,
     firstRun,
     unshown,
-    reset: () => {
+    /** `forget` drops the stores too; otherwise each stays known but has to be set up for the new area. */
+    reset: (forget = false) => {
       setSessions({});
       setUnshown([]);
-      setStates({});
+      setStates((previous) =>
+        Object.fromEntries(
+          PROVIDERS.filter((provider) => !forget && previous?.[provider]).map(
+            (provider) => [provider, initialConnection(provider)],
+          ),
+        ),
+      );
     },
     states: states ?? {},
     record,
     connect: (provider: Provider, missing = false) => {
-      setUnshown((previous) => [
-        ...previous.filter((p) => p !== provider),
-        ...(missing ? [provider] : []),
-      ]);
+      setUnshown((previous) =>
+        missing && previous.includes(provider)
+          ? previous
+          : [
+              ...previous.filter((p) => p !== provider),
+              ...(missing ? [provider] : []),
+            ],
+      );
       record(provider, "connected");
     },
     disconnect: (provider: Provider) => {
       setSessions(({ [provider]: _, ...rest }) => rest);
-      record(provider, initialConnection(provider));
+      setUnshown((previous) => previous.filter((p) => p !== provider));
+      setStates((previous) => {
+        const { [provider]: _, ...rest } = previous ?? {};
+        return rest;
+      });
     },
   };
 }
@@ -326,6 +347,8 @@ export function StorePage({
   displayArea,
   background = false,
   synced,
+  accepted,
+  located,
   pin,
   locality,
   reconcile,
@@ -340,12 +363,21 @@ export function StorePage({
   observe?: ReturnType<typeof useConnected>["observe"];
   background?: boolean;
   synced?: () => void;
+  /** The store took the location; only its prices are left to check. */
+  accepted?: (pinNotShown: boolean) => void;
+  /** Set on a retry after that, to skip the location page. */
+  located?: boolean | undefined;
   pin?: string | undefined;
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
   done: (pinNotShown?: boolean) => void;
-  unverified: (state: Connection, outcome: StoreResult) => void;
+  unverified: (
+    state: Connection,
+    outcome: StoreResult,
+    /** The location script answered this itself. */
+    answer?: boolean,
+  ) => void;
   /** Set while the store list still shows an earlier Instamart refusal. */
   dropRefusal?: (() => void) | undefined;
   close: () => void;
@@ -387,13 +419,23 @@ export function StorePage({
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
   const activeUrl = useRef(page.uri);
+  const ownAddress = useRef(page.uri);
+  // The user can sign out on the store's own page, so an answer read before it changed no longer counts.
+  function dropSignIn() {
+    if (page.mode !== "session") return;
+    setNotice("");
+    observe?.(page.provider, "recheck");
+  }
+  const pressed = useRef<string>(undefined);
   const isLocationPage = (url: string) =>
     url === addressUrl ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
     sync &&
-    (page.provider === "bigbasket" || page.provider === "jiomart") &&
+    (page.provider === "bigbasket" ||
+      page.provider === "jiomart" ||
+      page.provider === "instamart") &&
     displayArea;
   useEffect(() => {
     if (!lookup) return;
@@ -408,8 +450,10 @@ export function StorePage({
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
   const wasRefused = useRef(!!dropRefusal);
-  function fallback(state: Connection, timeout = false) {
-    if (settled.current || verification.current) return;
+  function fallback(state: Connection, timeout = false, answer = false) {
+    // A store's own page is only for looking: nothing that fails there is a store check.
+    if (settled.current || verification.current || page.mode === "session")
+      return;
     if (background) {
       settled.current = true;
       channel.current = "";
@@ -423,6 +467,7 @@ export function StorePage({
             reason: state === "login" ? "login" : "location",
             url: page.uri,
           },
+      answer,
     );
   }
   function refused() {
@@ -475,6 +520,7 @@ export function StorePage({
           url: activeUrl.current,
           token: channel.current,
           ...(point && { hasPoint: true }),
+          ...(pressed.current && { shared: pressed.current }),
           check,
         };
     if (!accountOnly) {
@@ -508,6 +554,7 @@ export function StorePage({
     if (verification.current || (!loaded && !background) || settled.current)
       return;
     if (chooseAddress) return done();
+    if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
     setDiagnostic(undefined);
@@ -554,6 +601,10 @@ export function StorePage({
       },
     });
   }
+  const resume = useEffectEvent(() => {
+    if (located !== undefined && !busy) finish(located);
+  });
+  useEffect(() => resume(), []);
   function beginLocation(url: string) {
     if (
       !sync ||
@@ -585,9 +636,14 @@ export function StorePage({
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
-          ...(mapPoint && {
+          ...((mapPoint || page.mode === "session") && {
             onNavigationStateChange: ({ url }: { url: string }) => {
-              if (url.split("?")[0] === minutesAddressMap)
+              // Not every change of address is a load, so this is watched too.
+              if (url !== ownAddress.current) {
+                ownAddress.current = url;
+                dropSignIn();
+              }
+              if (mapPoint && url.split("?")[0] === minutesAddressMap)
                 storefront.current?.injectJavaScript(
                   storePositionScript(minutesAddressMap, mapPoint),
                 );
@@ -603,6 +659,7 @@ export function StorePage({
               geolocationEnabled: false,
             }),
           onLoadStart: () => {
+            dropSignIn();
             setLoaded(false);
             if (page.provider === "instamart" && channel.current)
               opened.current = false;
@@ -633,7 +690,13 @@ export function StorePage({
                 beginLocation(nativeEvent.url);
                 return;
               }
-              if (!channel.current || nativeEvent.url !== activeUrl.current)
+              // Android names only the sender's origin; the one-time code below ties the reply to this page.
+              if (
+                !channel.current ||
+                (nativeEvent.url !== activeUrl.current &&
+                  (design.ios ||
+                    nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
+              )
                 return;
               const prefix = `thriftto-location:${channel.current}:`;
               if (!nativeEvent.data.startsWith(prefix)) return;
@@ -654,6 +717,10 @@ export function StorePage({
                 return;
               }
               if (accountOnly || !sync) return;
+              if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
+                pressed.current = state.slice(7);
+                return;
+              }
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
                   logLocationTrace(
@@ -669,7 +736,7 @@ export function StorePage({
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
-                minutesLocationGate(nativeEvent.url)
+                minutesLocationGate(activeUrl.current)
               )
                 observe?.(page.provider, "guest");
               const closed =
@@ -689,12 +756,16 @@ export function StorePage({
                 finish(state === "unknown");
                 return;
               }
-              fallback(state === "login" ? "login" : "address");
+              fallback(state === "login" ? "login" : "address", false, true);
               if (!background)
                 setNotice(
                   state === "login"
                     ? "Sign in to set location"
-                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                    : state === "tap-share"
+                      ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
+                      : page.provider === "instamart"
+                        ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                        : `Finish location on ${name}. Choose ${locality} and tap Done.`,
                 );
             },
           }),
@@ -817,7 +888,9 @@ export function StorePage({
     </>
   );
   if (background && busy) return null;
-  if (lookup && point === undefined) return null;
+  if (background && located !== undefined) return verificationPages;
+  const locating = lookup && point === undefined;
+  if (background && locating) return null;
   if (background && jobs.length) return verificationPages;
   if (background)
     return (
@@ -833,10 +906,16 @@ export function StorePage({
   return (
     <Modal
       animationType={reduced ? "none" : "slide"}
+      // iOS stops hidden store pages behind a "fullScreen" screen.
+      presentationStyle="overFullScreen"
       onRequestClose={close}
       statusBarTranslucent
     >
-      <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
+      <SafeAreaView
+        style={s.root}
+        edges={["top", "left", "right"]}
+        accessibilityViewIsModal
+      >
         <StatusBar
           barStyle={scheme === "light" ? "dark-content" : "light-content"}
         />
@@ -858,7 +937,9 @@ export function StorePage({
             >
               <Text style={s.action}>Open externally</Text>
             </Button>
-          ) : page.mode === "buy" || page.mode === "checkout" || accountOnly ? (
+          ) : page.mode === "buy" ||
+            page.mode === "checkout" ||
+            page.mode === "session" ? (
             <View style={s.spacer} />
           ) : (
             <Button
@@ -876,8 +957,8 @@ export function StorePage({
         <View style={s.instructions}>
           {page.mode !== "buy" && (
             <Text style={s.note}>
-              {accountOnly
-                ? `Checking sign-in on ${name}. Close to return to stores.`
+              {page.mode === "session"
+                ? `${accountOnly ? `Checking sign-in on ${name}` : `${name}’s own page`}. Close to return to stores.`
                 : page.mode === "checkout"
                   ? checkoutLogin
                     ? page.provider === "bigbasket"
@@ -935,6 +1016,12 @@ export function StorePage({
             >
               <Text style={s.action}>Open Instamart</Text>
             </Button>
+          </View>
+        ) : locating ? (
+          <View style={[s.grow, s.instructions]}>
+            <Text accessibilityLiveRegion="polite" style={s.note}>
+              Checking…
+            </Text>
           </View>
         ) : (
           browser
@@ -1260,7 +1347,9 @@ function JobPage({
         type: "message",
         data,
         url: job.url,
-        ...(job.kind === "search" && { listingUrl: nativeEvent.url }),
+        ...(job.kind === "search" && {
+          listingUrl: design.ios ? nativeEvent.url : started.current,
+        }),
       };
       if (data.includes('"blocked"')) {
         const capture = acceptCapture(data, job.provider, new Date());
@@ -1444,6 +1533,42 @@ export function ConnectStores({
     (area?.locality && provider === "amazon-now"
       ? "address"
       : initialConnection(provider));
+  const ownPage = (provider: Provider): Visible => ({
+    provider,
+    uri: accountPages?.[provider] ?? STORES[provider].start,
+    mode: "session",
+  });
+  // Disconnect only changes our own list, so it says so and offers the store's page.
+  function confirmDisconnect(provider: Provider) {
+    const name = STORES[provider].name;
+    // These two share their sign-in with a shop of the same company.
+    const owner =
+      provider === "amazon-now"
+        ? "Amazon"
+        : provider === "flipkart-minutes"
+          ? "Flipkart"
+          : name;
+    const account = owner === name ? name : `your ${owner} account`;
+    // shortcut: iPhone pages copy cookies back from a list the app never prunes, so a sign-out may not last. Fix with a native sign-out.
+    const caveat = design.ios
+      ? " On iPhone that sign-out may not last inside thriftto, so open the page again later to check."
+      : "";
+    Alert.alert(
+      `Disconnect ${name}?`,
+      `thriftto stops comparing ${name}. You may still be signed in to ${account} on this phone, and it may remember your address. To sign out, use ${owner}’s own page.${caveat}`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Disconnect", onPress: () => disconnect(provider) },
+        {
+          text: `Disconnect and open ${account}`,
+          onPress: () => {
+            disconnect(provider);
+            open(ownPage(provider));
+          },
+        },
+      ],
+    );
+  }
   function setup(provider: Provider) {
     const access = accessFor(provider);
     if (provider === "flipkart-minutes" && access === "login")
@@ -1600,14 +1725,18 @@ export function ConnectStores({
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
-            {accountPage && !pending.includes(provider) && (
+            {!pending.includes(provider) && (
               <Button
-                accessibilityLabel={`Check sign-in on ${name}`}
-                onPress={() =>
-                  open({ provider, uri: accountPage, mode: "session" })
+                accessibilityLabel={
+                  accountPage
+                    ? `Check sign-in on ${name}`
+                    : `Open ${name}’s page`
                 }
+                onPress={() => open(ownPage(provider))}
               >
-                <Text style={s.action}>Check sign-in</Text>
+                <Text style={s.action}>
+                  {accountPage ? "Check sign-in" : `Open ${name}’s page`}
+                </Text>
               </Button>
             )}
             {provider === "flipkart-minutes" &&
@@ -1625,7 +1754,7 @@ export function ConnectStores({
             {on && (
               <Button
                 accessibilityLabel={`Disconnect ${name}`}
-                onPress={() => disconnect(provider)}
+                onPress={() => confirmDisconnect(provider)}
               >
                 <Text style={s.action}>Disconnect</Text>
               </Button>

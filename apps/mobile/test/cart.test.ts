@@ -218,7 +218,7 @@ test("payment handoffs use cart routes or a single visible storefront control", 
           }),
         });
         node.addEventListener("click", () => {
-          assert.equal(node, first);
+          assert.ok(node === first, "only the first control is clicked");
           clicks++;
         });
       }

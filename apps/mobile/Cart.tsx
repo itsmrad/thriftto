@@ -3,7 +3,13 @@ import * as SecureStore from "expo-secure-store";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { feeNote, startRecheck } from "./basket";
-import { type Provider, type ReviewItem, STORES } from "./capture";
+import {
+  PROVIDERS,
+  type Provider,
+  type ReviewItem,
+  STORES,
+  TOKEN_KEY,
+} from "./capture";
 import {
   type AddResult,
   CART_KEY,
@@ -41,6 +47,7 @@ import {
   type Job,
   PRODUCTION_PARALLEL,
   type StoreResult,
+  setupPage,
 } from "./search";
 import {
   basketAdvice,
@@ -87,7 +94,35 @@ const protectedArea = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
+const INSTALLED_KEY = "thriftto.installed";
+const ERASE_KEY = "thriftto.eraseEarlierInstall";
+
+// iOS keeps the Keychain when the app is deleted, but not AsyncStorage: with no
+// mark and no key of ours there, what the Keychain holds is from before.
+async function forgetEarlierInstall() {
+  const keys = await AsyncStorage.getAllKeys();
+  if (keys.includes(INSTALLED_KEY)) return;
+  if (
+    keys.includes(ERASE_KEY) ||
+    !keys.some((k) => k.startsWith("thriftto.") || k === "swiftto:saved")
+  ) {
+    // Keys written after a failed delete must not pass for an update.
+    await AsyncStorage.setItem(ERASE_KEY, "1").catch(() => {});
+    await SecureStore.deleteItemAsync(PIN_KEY);
+    await SecureStore.deleteItemAsync(TOKEN_KEY);
+  }
+  await AsyncStorage.setItem(INSTALLED_KEY, "1").catch(() => {});
+}
+
+// A newly saved address has replaced the old one: a pending erase would take it.
+async function keepSavedArea() {
+  await AsyncStorage.setItem(INSTALLED_KEY, "1").catch(() => {});
+  await AsyncStorage.removeItem(ERASE_KEY).catch(() => {});
+  await SecureStore.deleteItemAsync(TOKEN_KEY).catch(() => {});
+}
+
 async function readArea() {
+  await forgetEarlierInstall();
   const secure = await SecureStore.getItemAsync(PIN_KEY);
   const legacy = await AsyncStorage.getItem(PIN_KEY).catch(() => null);
   if (legacy !== null) {
@@ -122,7 +157,9 @@ export function useCart() {
       .finally(() => setReady(true));
   }, []);
   function update(change: (current: CartItem[]) => CartItem[]) {
-    const next = change(latest.current).map(cleanCartImage);
+    const changed = change(latest.current);
+    if (changed === latest.current) return writes.current;
+    const next = changed.map(cleanCartImage);
     latest.current = next;
     setCart(next);
     writes.current = writes.current.then(() => persistCart(next));
@@ -132,7 +169,11 @@ export function useCart() {
     if (area) setSavedArea(area);
     writes.current = writes.current.then(() =>
       (area
-        ? SecureStore.setItemAsync(PIN_KEY, JSON.stringify(area), protectedArea)
+        ? SecureStore.setItemAsync(
+            PIN_KEY,
+            JSON.stringify(area),
+            protectedArea,
+          ).then(keepSavedArea)
         : AsyncStorage.removeItem(PIN_KEY)
             .then(() => SecureStore.deleteItemAsync(PIN_KEY))
             .then(() => setSavedArea(undefined))
@@ -256,6 +297,13 @@ export function CartSheet({
   const busy = !!running || refreshing;
   const now = useQuoteTime();
   const expired = cart.some((item) => !currentPrice(item, pin, now));
+  const unset = PROVIDERS.filter(
+    (provider) =>
+      !connected.includes(provider) &&
+      cart.some(
+        (item) => item.provider === provider && !currentPrice(item, pin, now),
+      ),
+  );
   const oldest = cart
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
@@ -275,7 +323,11 @@ export function CartSheet({
       : undefined;
   useEffect(() => () => run.current?.cancel(), []);
   // A store was connected or its area confirmed meanwhile, so what this refresh has read may be for another area.
-  const areas = JSON.stringify([connected, unconfirmed]);
+  const areas = JSON.stringify([
+    connected,
+    unconfirmed,
+    cart.map((item) => item.observedAt),
+  ]);
   const lastAreas = useRef(areas);
   const dropRefresh = useEffectEvent(() => {
     if (!stopRefresh.current) return;
@@ -283,6 +335,7 @@ export function CartSheet({
     run.current = undefined;
     stopRefresh.current = undefined;
     setProgress(undefined);
+    setMessage("A store was just set up. Refresh again.");
   });
   useEffect(() => {
     if (lastAreas.current === areas) return;
@@ -736,6 +789,20 @@ export function CartSheet({
           )}
         </View>
       )}
+      {!busy &&
+        !review &&
+        unset.map((provider) => (
+          <Button
+            key={provider}
+            accessibilityLabel={`Connect ${STORES[provider].name} to refresh its prices.`}
+            onPress={() => open(setupPage(provider, "address"))}
+            style={s.left}
+          >
+            <Text style={s.action}>
+              Connect {STORES[provider].name} to refresh its prices.
+            </Text>
+          </Button>
+        ))}
       {!cart.length && (
         <View style={s.card}>
           <Icon name="bag" size={32} color={c.green} />

@@ -1,0 +1,40 @@
+/* Current: the teal the prototypes started with. light-dark(light, dark); colours only. */
+:root{
+  /* page, cards, picture tiles, pressed, hairlines, control edges */
+  --bg: light-dark(#FFFFFF, #121415);
+  --card: light-dark(#FFFFFF, #1D2021);
+  --tile: light-dark(#F4F4F2, #272B2C);
+  --press: light-dark(#ECECEA, #303536);
+  --line: light-dark(#E6E6E3, #2E3334);
+  --ctl: light-dark(#85898C, #73797C);
+  /* text */
+  --ink: light-dark(#1B1D1F, #F3F4F4);
+  --ink2: light-dark(#5C6165, #A5ABAE);
+  /* main action, selection, savings */
+  --brand: light-dark(#00696F, #5CCFCB);
+  --onbrand: light-dark(#FFFFFF, #04292A);
+  --soft: light-dark(#E2F1F0, #17383A);
+  /* warning and error */
+  --warn: light-dark(#8F5200, #F0BD6A);
+  --warnbg: light-dark(#FDF1DD, #35291A);
+  --bad: light-dark(#B3261E, #FF9C92);
+  --badbg: light-dark(#FCEBE9, #3C211F);
+  /* mode tiles: groceries, shopping, rides, food */
+  --tint1: light-dark(#E9F2DF, #27331F);
+  --tint2: light-dark(#FBE9D8, #3A2B20);
+  --tint3: light-dark(#DDEEF0, #1C3437);
+  --tint4: light-dark(#FAE5E0, #3B2623);
+  /* behind sheets; near and far shadow */
+  --scrim: light-dark(rgba(15,20,20,.42), rgba(0,0,0,.6));
+  --shade: light-dark(rgba(20,25,25,.09), rgba(0,0,0,.4));
+  --shade2: light-dark(rgba(20,25,25,.12), rgba(0,0,0,.45));
+  /* map */
+  --land: light-dark(#EFEFEA, #1D2122);
+  --block: light-dark(#E7E7E0, #23282A);
+  --road: light-dark(#FFFFFF, #343B3D);
+  --main: light-dark(#FFFFFF, #465053);
+  --case: light-dark(#D9D9D1, #181B1C);
+  --park: light-dark(#D3E6C6, #24382A);
+  --water: light-dark(#BFDDE6, #17333D);
+  --maptext: light-dark(#5A5F62, #959D9F);
+}

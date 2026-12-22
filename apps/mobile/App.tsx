@@ -85,8 +85,10 @@ import {
   ADDRESS_PAGES,
   activeSyncStores,
   connectionState,
+  initialConnection,
   instamartRefused,
   type Job,
+  missingStores,
   openStoreCount,
   PRODUCTION_PARALLEL,
   type StoreResult,
@@ -460,6 +462,10 @@ function Compare() {
   const syncRun = useRef(0);
   const [retried, setRetried] = useState<Provider[]>([]);
   const activeSync = activeSyncStores(queue);
+  /** Location steps a sync has passed, so that its retry only checks prices. */
+  const located = useRef(new Map<string, boolean>());
+  /** A refusal ends the carrying over of an unconfirmed Instamart, until it connects again. */
+  const turnedAway = useRef(false);
   const [synced, setSynced] = useState<Provider[]>([]);
   const [debug, setDebug] = useState(false);
   const [sku, setSku] = useState<string>();
@@ -495,7 +501,8 @@ function Compare() {
     if (typeof minutes !== "object") return;
     const timer = setTimeout(
       () => {
-        disconnect("flipkart-minutes");
+        // Open again, so it needs a check. It stays known, unlike a store the user disconnects.
+        record("flipkart-minutes", initialConnection("flipkart-minutes"));
         if (savedArea?.locality)
           setQueue((current) =>
             current.includes("flipkart-minutes")
@@ -506,7 +513,7 @@ function Compare() {
       Math.max(1000, minutes.until - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [minutes, savedArea?.locality, disconnect]);
+  }, [minutes, savedArea?.locality, record]);
   const onboarded = useRef(false);
   useEffect(() => {
     if (firstRun && ready && !onboarded.current) {
@@ -571,6 +578,8 @@ function Compare() {
     !!query.trim() &&
     (Object.keys(storeResults).length > 0 || !connected.length);
 
+  const missing = missingStores(storeResults, connected);
+
   const now = useQuoteTime();
   const matches = useProducts(
     found,
@@ -580,6 +589,9 @@ function Compare() {
     query,
   );
   const products = showing && searched ? matches.products : [];
+  /** An open sheet shows the current offers, so a store that answers late counts. */
+  const latest = (opened: ProductPacks) =>
+    matches.products.find((product) => product.key === opened.key) ?? opened;
   const brandList = brands(products);
   const sorted = sortProducts(
     byBrand(
@@ -600,6 +612,9 @@ function Compare() {
   const loading = Object.values(storeResults).includes("loading");
   const refused =
     !!refusal || instamartRefused("instamart", storeResults.instamart);
+  useEffect(() => {
+    if (refused) turnedAway.current = true;
+  }, [refused]);
   function cancel() {
     syncRun.current++;
     setQueue([]);
@@ -618,7 +633,7 @@ function Compare() {
   function searchStores(
     next: string,
     pin: string | undefined,
-    providers = connected,
+    providers: readonly Provider[] = connected,
     report?: (result: StoreResult) => void,
     verify = false,
   ) {
@@ -676,7 +691,7 @@ function Compare() {
     run.current = current;
   }
 
-  function submit(next: string, location = area) {
+  function submit(next: string, location = area, providers = connected) {
     if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
@@ -696,16 +711,20 @@ function Compare() {
       setResult("Enter a grocery to compare.");
       return;
     }
-    if (!connected.length && !live) return;
+    if (!providers.length && !live) return;
     if (!location || cart.some((item) => item.pin !== location.pin)) {
       setPendingQuery(next);
       setPicker(true);
       return;
     }
-    beginSearch(next, location.pin);
+    beginSearch(next, location.pin, providers);
   }
-  function beginSearch(next: string, pin: string) {
-    searchStores(next, pin);
+  function beginSearch(
+    next: string,
+    pin: string,
+    providers: readonly Provider[],
+  ) {
+    searchStores(next, pin, providers);
     scroll.current?.scrollToOffset({ offset: 0, animated: !reduced });
     if (!live) return;
     const controller = new AbortController();
@@ -747,7 +766,7 @@ function Compare() {
       void updateCart((current) =>
         unconfirmPrices(current, pin ? { pin } : {}),
       );
-    reset();
+    reset(!pin);
     setSynced([]);
     setLastStore(undefined);
     setRefusal(undefined);
@@ -990,8 +1009,12 @@ function Compare() {
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
     if (unshown.includes(provider) || !connected.includes(provider)) {
-      if (cart.some((item) => item.provider === provider))
-        void updateCart((current) => unconfirmPrices(current, { provider }));
+      // The latest cart: a line may have been added while the store was being checked.
+      void updateCart((current) =>
+        current.some((item) => item.provider === provider && item.observedAt)
+          ? unconfirmPrices(current, { provider })
+          : current,
+      );
       const others = (item: ReviewItem) => item.provider !== provider;
       setFound((items) => items.filter(others));
       setBasketOffers((items) => items.filter(others));
@@ -1012,10 +1035,23 @@ function Compare() {
     if (page && page.mode !== "buy") {
       if (page.provider === "instamart") setRefusal(undefined);
       connectStore(page.provider, pinNotShown);
-      setStoreResults((all) => {
-        const { [page.provider]: _, ...rest } = all;
-        return rest;
-      });
+      if (!showing || queue.length) {
+        // No search now, so old results without this store must not come back.
+        setStoreResults({});
+        setFound([]);
+      } else if (
+        query.trim() &&
+        (unshown.includes(page.provider) || storeResults[page.provider])
+      )
+        // A failed check may have disconnected it, and this render doesn't know it is back.
+        submit(
+          query,
+          area,
+          PROVIDERS.filter(
+            (provider) =>
+              provider === page.provider || connected.includes(provider),
+          ),
+        );
     }
     setPage(undefined);
   }
@@ -1092,6 +1128,7 @@ function Compare() {
             cart={cart}
             connected={connected}
             unconfirmed={unshown}
+            missing={missing}
             now={now}
             width={tileWidth}
             open={() => {
@@ -1322,7 +1359,8 @@ function Compare() {
       />
       {addFor && (
         <AddSheet
-          product={addFor}
+          product={latest(addFor)}
+          missing={missing}
           cart={cart}
           connected={connected}
           unconfirmed={unshown}
@@ -1343,7 +1381,9 @@ function Compare() {
       )}
       {details && (
         <ProductSheet
-          product={details}
+          product={latest(details)}
+          connected={connected}
+          missing={missing}
           initial={0}
           now={now}
           cart={cart}
@@ -1390,10 +1430,20 @@ function Compare() {
               close={() => complete()}
               done={(missing) => {
                 if (syncRun.current !== runId) return;
+                answered(provider);
+                if (provider === "instamart") turnedAway.current = false;
                 connectStore(provider, missing);
                 complete();
               }}
-              unverified={(state, outcome) => {
+              accepted={(missing) =>
+                located.current.set(`${runId}:${provider}`, missing)
+              }
+              located={
+                retry && provider === "instamart"
+                  ? located.current.get(`${runId}:${provider}`)
+                  : undefined
+              }
+              unverified={(state, outcome, answer) => {
                 if (syncRun.current !== runId) return;
                 if (
                   !retry &&
@@ -1403,8 +1453,17 @@ function Compare() {
                       outcome.reason === "error"))
                 )
                   return complete(true);
-                if (instamartRefused(provider, outcome)) setRefusal(outcome);
-                else record(provider, state);
+                // A renamed area cannot prove itself twice: its header no longer changes.
+                const keep =
+                  answer &&
+                  state === "address" &&
+                  provider === "instamart" &&
+                  states.instamart === "connected" &&
+                  unshown.includes(provider) &&
+                  !turnedAway.current;
+                answered(provider, keep ? undefined : outcome);
+                if (!keep && !instamartRefused(provider, outcome))
+                  record(provider, state);
                 complete();
               }}
             />
@@ -1427,7 +1486,8 @@ function Compare() {
           }
           open={(next) => {
             cancel();
-            if (!area?.locality && !cartPin) {
+            // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
+            if (next.mode !== "session" && !area?.locality && !cartPin) {
               setPendingStore(next);
               setPicker(true);
               return;
@@ -1602,29 +1662,35 @@ function Compare() {
         <Locations
           area={area}
           forget={() => {
+            const forgetSaved = (showStores: boolean) =>
+              void savePin(undefined).then((removed) => {
+                if (!removed)
+                  return Alert.alert(
+                    "Couldn’t delete saved location",
+                    "Try again after unlocking your device.",
+                  );
+                resetArea();
+                setPendingQuery(undefined);
+                setPendingStore(undefined);
+                setManual(false);
+                setPicker(false);
+                setArea(cartPin ? { pin: cartPin } : undefined);
+                if (showStores) setStoresOpen(true);
+              });
             Alert.alert(
               "Forget saved location?",
-              "This removes your delivery details and disconnects stores in thriftto. Store accounts and the PIN on existing cart items are unchanged.",
+              "This removes your delivery details from thriftto and disconnects your stores. You may still be signed in to them on this phone, and they may remember your address. The PIN on items in your cart stays.",
               [
                 { text: "Cancel", style: "cancel" },
                 {
                   text: "Forget",
                   style: "destructive",
-                  onPress: () => {
-                    void savePin(undefined).then((removed) => {
-                      if (!removed)
-                        return Alert.alert(
-                          "Couldn’t delete saved location",
-                          "Try again after unlocking your device.",
-                        );
-                      resetArea();
-                      setPendingQuery(undefined);
-                      setPendingStore(undefined);
-                      setManual(false);
-                      setPicker(false);
-                      setArea(cartPin ? { pin: cartPin } : undefined);
-                    });
-                  },
+                  onPress: () => forgetSaved(false),
+                },
+                {
+                  text: "Forget and show stores",
+                  style: "destructive",
+                  onPress: () => forgetSaved(true),
                 },
               ],
             );

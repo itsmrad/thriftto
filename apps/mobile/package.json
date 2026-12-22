@@ -7,7 +7,7 @@
   "scripts": {
     "bundle:capture": "node scripts/bundle-capture.mjs",
     "eas-build-post-install": "pnpm run predev",
-    "predev": "pnpm --filter @thriftto/capture... --fail-if-no-match run build",
+    "predev": "corepack pnpm --filter @thriftto/capture... --fail-if-no-match run build",
     "prebuild": "node scripts/bundle-capture.mjs",
     "pretest": "node scripts/bundle-capture.mjs",
     "pretypecheck": "node scripts/bundle-capture.mjs",

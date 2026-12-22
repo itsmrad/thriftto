@@ -23,3 +23,6 @@ credentials.json
 catalog.json
 *.catalog.json
 assist.sqlite*
+
+# Neon CLI link (holds project ids)
+.neon
