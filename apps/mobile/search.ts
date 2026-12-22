@@ -91,6 +91,8 @@ const separatePickers = new Set<Provider>([
 
 export function activeSyncStores(queue: readonly Provider[]) {
   const active = queue.slice(0, PRODUCTION_PARALLEL);
+  // JioMart's location check stays alone, as it did before this branch.
+  if (active.includes("jiomart")) return active.slice(0, 1);
   return active.filter((store) => separatePickers.has(store)).length > 1
     ? active.slice(0, 1)
     : active;
