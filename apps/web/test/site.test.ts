@@ -139,7 +139,8 @@ function assertScriptsAllowed(response: Response, html: string) {
 }
 
 const pages = [
-  ["/", 200, "thriftto"],
+  ["/", 200, "Compare before you buy, order or ride."],
+  ["/app", 200, "Stores side by side. More on the way."],
   ["/help", 200, "Help"],
   ["/privacy", 200, "Privacy"],
   ["/nothing-here", 404, "This page doesn’t exist"],
@@ -169,9 +170,56 @@ test("no link on the new pages is dead", async () => {
       else assert.match(href, /^https:\/\/github\.com\/itsmrad\/thriftto\//);
     }
   }
-  assert.deepEqual([...seen].sort(), ["/", "/help", "/privacy"]);
-  for (const path of [...seen, `/themes/${defaultTheme}.css`])
-    assert.equal((await get(path)).response.status, 200, path);
+  assert.deepEqual(
+    [...new Set([...seen].map((href) => href.split("#")[0]))].sort(),
+    ["/", "/app", "/help", "/privacy"],
+  );
+  for (const href of [...seen, `/themes/${defaultTheme}.css`]) {
+    const [path = "", id] = href.split("#");
+    const { response, html } = await get(path);
+    assert.equal(response.status, 200, href);
+    if (id) assert.ok(html.includes(`id="${id}"`), href);
+  }
+});
+
+test("home and the app page show no rupee price, and every picture loads", async () => {
+  for (const path of ["/", "/app"]) {
+    const { html } = await get(path);
+    const text = html.replace(/<script\b[\s\S]*?<\/script>|<[^>]*>/g, " ");
+    assert.equal(/₹|&#8377;|&#x20b9;/i.test(text), false, path);
+
+    const images = html.match(/<img\b[^>]*>/g) ?? [];
+    assert.ok(images.length, path);
+    for (const tag of images) {
+      // An empty alt is for a drawing beside its name; an app screen says what it shows.
+      const alt = /\salt="([^"]*)"/.exec(tag)?.[1];
+      assert.equal(alt === "", tag.includes('src="/art/'), tag);
+      assert.match(tag, /\swidth="\d+"/, tag);
+      assert.match(tag, /\sheight="\d+"/, tag);
+    }
+    const files = [
+      ...html.matchAll(/(?:src|srcSet)="(\/(?:art|shots)\/[^"]+)"/g),
+    ];
+    assert.ok(files.length, path);
+    for (const [, file = ""] of files)
+      assert.equal((await fetch(`${site}${file}`)).status, 200, file);
+  }
+});
+
+// Nothing is proven yet, sharing isn't built, and searching in the app puts no price here.
+const untrue =
+  /live prices|after someone searches|prices appear here|get the app|will fill up|once people|works? (today|now|in the app)|rides next/i;
+
+test("no page says that the app fills this website, or that a mode works", async () => {
+  // The source covers states a test can't reach, such as a search with no result.
+  const app = join(web, "src/app");
+  for (const file of readdirSync(app, { recursive: true, encoding: "utf8" }))
+    if (/\.tsx?$/.test(file)) {
+      const text = readFileSync(join(app, file), "utf8").replace(/\s+/g, " ");
+      assert.equal(untrue.exec(text)?.[0], undefined, file);
+    }
+  for (const path of ["/", "/app", "/help", "/privacy", "/search", "/list"])
+    assert.equal(untrue.exec((await get(path)).html)?.[0], undefined, path);
 });
 
 test("today's search and list work at their addresses", async () => {
