@@ -20,7 +20,7 @@ export function Checking() {
 
 export default function Loading() {
   return (
-    <main className="wrap">
+    <main id="content" className="wrap" tabIndex={-1}>
       <Checking />
     </main>
   );
