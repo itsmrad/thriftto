@@ -407,13 +407,14 @@ test("reopening the ride screen during a held ride stops no other mode", async (
 });
 
 test("a read put back in line during a pause is refused, not kept waiting", async () => {
-  const { open, take, limiter } = await setup();
+  const { open, take, limiter, time } = await setup();
   for (const source of [S.blinkit, S.zepto, S.bigbasket])
     open(source.id, source);
   const fares = open("fares", S.uber);
   take();
   limiter.pause("bigbasket");
   assert.equal(fares.become("user"), true);
+  time.advance(0);
   assert.equal(take(), "again bigbasket, refused bigbasket");
   assert.equal(limiter.pages().length, 3);
 });
@@ -467,6 +468,108 @@ test("a cart job knows when it waits for rides, and when only for other carts", 
   assert.equal(third.behindRides(), true);
   third.release();
   assert.equal(third.behindRides(), false);
+});
+
+test("a start left over from an earlier turn never runs before the page it replaces has stopped", async () => {
+  const { open, take, limiter } = await setup();
+  const old = open("old", S.blinkit);
+  limiter.set({ online: false });
+  open("read", S.zepto);
+  take();
+  limiter.acquire(S.jiomart, "user", {
+    start: () => {
+      // The read gets a slot, loses it to a user page, and gets the old page's slot, all before it is told.
+      limiter.set({ online: true });
+      open("user", S.minutes, "user");
+      old.become("held");
+    },
+    stop() {},
+    refused() {},
+  });
+  assert.equal(take(), "+user, stop old, +read");
+});
+
+test("a background page doesn't start when an owner just paused its site or went offline", async () => {
+  for (const offline of [false, true]) {
+    const { open, take, limiter, time } = await setup();
+    limiter.set({ online: false });
+    limiter.acquire(S.blinkit, "read", {
+      start: (page) => {
+        if (offline) limiter.set({ online: false });
+        else limiter.pause("zepto");
+        // With a slot free for the user's page, nothing else pushes the read out.
+        page.release();
+        open("user", S.zepto, "user");
+      },
+      stop() {},
+      refused() {},
+    });
+    open("read", S.zepto);
+    open("cart", S.bigbasket, "locked");
+    limiter.set({ online: true });
+    time.advance(0);
+    // The cart job was told first. After that only the user's page may start.
+    assert.equal(
+      take(),
+      offline ? "+cart, +user" : "+cart, +user, refused read",
+    );
+    limiter.set({ online: true });
+    assert.equal(take(), offline ? "+read" : "");
+  }
+});
+
+test("asking again and again for a paused site can't freeze the app, and ends with the pause", async () => {
+  for (const wait of [false, true]) {
+    const { limiter, time, open, take } = await setup();
+    for (const [step, most] of [
+      [0, 6],
+      [1, 11],
+      [2, 40],
+    ] as const) {
+      const until = limiter.pause("zepto");
+      let refused = 0;
+      let started: number | undefined;
+      const ask = () =>
+        void limiter.acquire(S.zepto, "read", {
+          start: (page) => {
+            started = time.now();
+            page.release();
+          },
+          stop() {},
+          refused: () => {
+            refused++;
+            assert.ok(refused <= most, `${refused} refusals in step ${step}`);
+            if (wait) void Promise.resolve().then(ask);
+            else ask();
+          },
+        });
+      ask();
+      await flush();
+      assert.equal(refused, 0);
+      time.advance(0);
+      await flush();
+      // The first answer comes at once. A loop that goes on into the next pause keeps its longer wait.
+      if (step === 0) assert.equal(refused, 1);
+      while (started === undefined && time.now() < until) {
+        time.advance(500);
+        await flush();
+      }
+      assert.equal(started, until);
+      assert.ok(refused > 3, `${refused} refusals in step ${step}`);
+    }
+    // Someone who waits a little hears at once each time.
+    limiter.pause("zepto");
+    for (let round = 0; round < 5; round++) {
+      time.advance(60_000);
+      open("patient", S.zepto);
+      time.advance(0);
+      assert.equal(take(), "refused patient");
+    }
+    // A good read helps whoever still waits for an answer.
+    open("late", S.zepto);
+    limiter.good("zepto");
+    assert.equal(take(), "+late");
+  }
 });
 
 test("a held ride that ends the search as it starts leaves three pages", async () => {
@@ -540,12 +643,15 @@ test("a pause refuses background pages of the whole site, not a user page or ano
   take();
   const until = limiter.pause("amazon");
   assert.equal(until, time.now() + 60_000);
+  assert.equal(take(), "");
+  time.advance(0);
   assert.equal(take(), "refused amazon");
   now.release();
   open("again", S.now);
   open("a", S.blinkit);
   open("user", S.now, "user");
-  assert.equal(take(), "refused again, +a, +user");
+  time.advance(1_000);
+  assert.equal(take(), "+a, +user, refused again");
   time.advance(60_000);
   open("later", S.amazon);
   assert.equal(take(), "+later");
@@ -586,7 +692,8 @@ test("a pause and its step survive a restart, and nothing starts before they are
   assert.equal(after.take(), "+user");
   answer(storage.value);
   await flush();
-  assert.equal(after.take(), "refused instamart, +a");
+  time.advance(0);
+  assert.equal(after.take(), "+a, refused instamart");
   time.advance(60_000);
   assert.equal(after.limiter.pause("swiggy") - time.now(), 5 * 60_000);
 });
@@ -644,6 +751,7 @@ test("a clock set back a day doesn't make a pause longer", async () => {
   limiter.pause("zepto");
   time.back(86_400_000);
   open("early", S.zepto);
+  time.advance(0);
   assert.equal(take(), "refused early");
   time.advance(60_000);
   open("a", S.zepto);
@@ -781,6 +889,10 @@ test("any order of events keeps the limit, loses no page and tells each owner on
       parent?: Seen;
     };
     const all: Seen[] = [];
+    let online = true;
+    // At the end owners only release, and everyone must get a turn.
+    let settling = false;
+    let tries = 200;
     const sources = Object.values(S);
     const isLocked = (seen: Seen) =>
       seen.kind === "locked" || seen.kind === "searching";
@@ -840,10 +952,22 @@ test("any order of events keeps the limit, loses no page and tells each owner on
           assert.equal(seen.status, "waiting", `seed ${seed}: started twice`);
           seen.status = "mounted";
           check();
+          if (kind !== "user")
+            assert.ok(
+              online && !limiter.pausedUntil(source.site as "zepto"),
+              `seed ${seed}: ${source.id} started during a pause or offline`,
+            );
           // Some owners call straight back in.
-          if (random(8) === 0) {
+          const what = settling ? 16 : random(16);
+          if (what < 2) {
             seen.status = "over";
             page.release();
+          } else if (what === 2) {
+            const other = sources[random(sources.length)] as PageSource;
+            limiter.pause(other.site as "zepto");
+          } else if (what === 3) {
+            online = false;
+            limiter.set({ online });
           }
         },
         stop: (again: boolean) => {
@@ -854,6 +978,7 @@ test("any order of events keeps the limit, loses no page and tells each owner on
         refused: () => {
           assert.equal(seen.status, "waiting");
           seen.status = "over";
+          if (!settling && random(4) === 0) add(source, "read");
         },
       };
       const page = parent?.page
@@ -899,16 +1024,12 @@ test("any order of events keeps the limit, loses no page and tells each owner on
         }
         default:
           if (random(3) === 0) limiter.pause(source.site as "zepto");
-          else if (random(2)) limiter.set({ online: random(2) === 0 });
-          else time.advance(random(90_000));
+          else if (random(2)) {
+            online = random(2) === 0;
+            limiter.set({ online });
+          } else time.advance(random(90_000));
       }
       check();
-      for (const one of all)
-        assert.ok(
-          one.status !== "waiting" ||
-            !limiter.pausedUntil(one.source.site as "zepto"),
-          `seed ${seed}: ${one.source.id} waits during a pause`,
-        );
       assert.deepEqual(
         limiter.pages().filter((page) => page.mounted).length,
         all.filter((one) => one.status === "mounted").length,
@@ -921,28 +1042,45 @@ test("any order of events keeps the limit, loses no page and tells each owner on
       );
     }
     // Held rides go on for an hour. Whoever doesn't need their company or a locked slot still gets a turn.
-    limiter.set({ online: true });
+    settling = true;
+    online = true;
+    limiter.set({ online });
+    time.advance(60_000);
     const held = (seen: Seen) =>
       seen.source.mode === "rides" && seen.kind === "locked";
     for (;;) {
       const up = all.find((one) => one.status === "mounted" && !held(one));
-      if (!up) break;
+      if (!up) {
+        // Refusals can take a minute, and a pause that ends then lets a page start.
+        if (
+          all.every(
+            (one) =>
+              one.status !== "waiting" ||
+              one.kind === "locked" ||
+              waitsForRide(one),
+          )
+        )
+          break;
+        assert.ok(tries-- > 0, `seed ${seed}: a page waits for a ride`);
+        time.advance(60_000);
+        continue;
+      }
       up.status = "over";
       up.page?.release();
     }
-    for (const one of all)
-      assert.ok(
-        one.status !== "waiting" || one.kind === "locked" || waitsForRide(one),
-        `seed ${seed}: ${one.source.id} waits for a ride`,
-      );
     // Once every page gives its slot back, every waiting one gets its turn.
     for (let round = 0; round < 400 && limiter.pages().length; round++) {
       const up = all.find((one) => one.status === "mounted");
-      assert.ok(up, `seed ${seed}: pages wait for ever`);
+      if (!up) {
+        assert.ok(tries-- > 0, `seed ${seed}: pages wait for ever`);
+        time.advance(60_000);
+        continue;
+      }
       up.status = "over";
       up.page?.release();
     }
     assert.deepEqual(limiter.pages(), [], `seed ${seed}`);
+    time.advance(60_000);
     assert.equal(time.pending(), 0, `seed ${seed}: timers left`);
     assert.deepEqual(failed.mock.calls[0]?.arguments, undefined);
   }
