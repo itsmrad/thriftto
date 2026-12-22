@@ -18,7 +18,13 @@ const file = (name: string) =>
     new URL(`./fixtures/shop-amazon-${name}.html`, import.meta.url),
     "utf8",
   );
-const parse = (html: string) => parseHTML(html).document as unknown as Document;
+// Bare fragments become an English page, as the store's own pages are.
+const parse = (html: string) =>
+  parseHTML(
+    html.includes("<html")
+      ? html
+      : `<html lang="en-in"><body>${html}</body></html>`,
+  ).document as unknown as Document;
 const search = (html: string, url = searchUrl) =>
   readAmazonSearch(parse(html), url, at);
 const product = (html: string, url = productUrl) =>
@@ -123,7 +129,7 @@ test("empty, sign-in, blocked, check and changed", () => {
   assert.deepEqual(search(file("blocked")), { state: "blocked" });
   assert.deepEqual(
     product(
-      '<html><body><form action="/errors/validateCaptcha"><input id="captchacharacters"></form></body></html>',
+      '<html lang="en-in"><body><form action="/errors/validateCaptcha"><input id="captchacharacters"></form></body></html>',
     ),
     { state: "needs-user", why: "check" },
   );
@@ -134,7 +140,8 @@ test("empty, sign-in, blocked, check and changed", () => {
 });
 
 test("damaged and unknown pages are changed, never empty or priced", () => {
-  const unknown = "<html><body><h1>Deals</h1><p>₹99</p></body></html>";
+  const unknown =
+    '<html lang="en-in"><body><h1>Deals</h1><p>₹99</p></body></html>';
   assert.deepEqual(search(unknown), { state: "changed", code: "noCards" });
   assert.deepEqual(product(unknown), { state: "changed", code: "noTitle" });
   const full = file("product");
@@ -366,9 +373,16 @@ function money(read: AmazonRead) {
 }
 
 /** A page that stops at any point shows only what the whole page shows. */
-function cutsSafely(html: string, read: (part: string) => AmazonRead) {
+function cutsSafely(
+  html: string,
+  read: (part: string) => AmazonRead,
+  priced = true,
+) {
   const whole = new Map(money(read(html)).map((o) => [o.id, o.amounts]));
-  assert.ok([...whole.values()].some((a) => a.some((v) => /^price/.test(v))));
+  assert.equal(
+    [...whole.values()].some((a) => a.some((v) => /^price/.test(v))),
+    priced,
+  );
   // Parsing every prefix is slow: every offset where an amount is drawn or
   // repeated, every 50th elsewhere.
   const blocks = [
@@ -414,7 +428,54 @@ test("a product page cut anywhere never shows another amount", () => {
     cutsSafely(page, product);
     cutsSafely(page.replace(hiddenAmount, ""), product);
   }
+  // Out of stock, said only below a price with every copy and the page's id.
+  for (const notice of [
+    '<div id="outOfStock">Currently unavailable.</div>',
+    '<div id="availability">Temporarily out of stock.</div>',
+  ]) {
+    cutsSafely(
+      desktop
+        .replace(/<input id="add-to-cart-button"[^>]*>/, "")
+        .replace("</body>", `${notice}</body>`),
+      product,
+      false,
+    );
+  }
 });
+test("a product page with two different amounts has no price", () => {
+  const full = file("product");
+  const second = (amount: string) =>
+    full.replace(
+      '<span id="taxInclusiveMessage"',
+      `<span>-</span><span class="a-price"><span aria-hidden="true">${amount}</span></span><span id="taxInclusiveMessage"`,
+    );
+  assert.equal(offersOf(product(second("₹16,499")))[0]?.pricePaise, 1649900);
+  assert.deepEqual(product(second("₹18,999")), {
+    state: "changed",
+    code: "noPrice",
+  });
+});
+
+test("a page that is not in English is changed", () => {
+  for (const [name, read] of [
+    ["search", search],
+    ["product", product],
+  ] as const) {
+    const hindi = file(name).replace('lang="en-in"', 'lang="hi-in"');
+    assert.deepEqual(read(hindi), { state: "changed", code: "language" });
+  }
+});
+
+test("a product title is not the no-results heading", () => {
+  const title = card("TESTASIN01", price("₹10"), {
+    title: "No Results for Love",
+  });
+  assert.deepEqual(
+    pricesOf(`<span data-component-type="s-search-results">${title}</span>`),
+    [["TESTASIN01", 1000]],
+  );
+});
+
 test("only a signed-out page vouches for a public price", () => {
   const hidden = file("search").replace("navm_hdr_signin", "navm_hdr_other");
   assert.ok(offersOf(search(hidden)).every((o) => o.audience === null));

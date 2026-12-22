@@ -230,13 +230,21 @@ function gate(doc: Document, url: URL): AmazonRead | undefined {
   if (/^\/(?:ap\/|ax\/claim)/.test(url.pathname)) {
     return { state: "needs-user", why: "sign-in" };
   }
-  if (
-    doc.querySelector(
-      '#title, #productTitle, [data-component-type="s-search-results"]',
-    )
-  ) {
-    return;
-  }
+  const content = doc.querySelector(
+    '#title, #productTitle, [data-component-type="s-search-results"]',
+  );
+  return (content ? undefined : wall(doc)) ?? unreadable(doc);
+}
+
+/** Stock, seller and "From" wording is only understood in English. */
+function unreadable(doc: Document): AmazonRead | undefined {
+  return /^en\b/i.test(doc.documentElement?.getAttribute("lang") ?? "")
+    ? undefined
+    : { state: "changed", code: "language" };
+}
+
+/** A check, sign-in or refusal served where the content should be. */
+function wall(doc: Document): AmazonRead | undefined {
   if (
     doc.querySelector('form[action*="validateCaptcha"], #captchacharacters')
   ) {
@@ -382,7 +390,12 @@ export function readAmazonSearch(
   // What follows "No results for …" is a suggestion, not a result.
   const none = [
     ...doc.querySelectorAll('[data-component-type="s-search-results"] h2'),
-  ].some((h) => /^no results for\b/i.test(clean(h.textContent) ?? ""));
+  ].some(
+    (h) =>
+      // A product may be called "No Results for Love".
+      !h.closest('[data-component-type="s-search-result"]') &&
+      /^no results for\b/i.test(clean(h.textContent) ?? ""),
+  );
   if (none) return { state: "empty", at };
   const cards = doc.querySelectorAll(
     'div[data-component-type="s-search-result"][data-asin]',
@@ -531,19 +544,34 @@ export function readAmazonProduct(
   const title = cut(doc.querySelector("#productTitle, #title")?.textContent);
   if (!title) return { state: "changed", code: "noTitle" };
 
-  const prices = doc.querySelector(
-    "#corePriceDisplay_mobile_feature_div, #corePriceDisplay_desktop_feature_div",
-  );
-  const pay = prices?.querySelector(".priceToPay, .apexPriceToPay");
-  const shown = pay ? drawnAmount(pay) : null;
+  const blocks = [
+    ...doc.querySelectorAll(
+      "#corePriceDisplay_mobile_feature_div, #corePriceDisplay_desktop_feature_div",
+    ),
+  ];
+  const prices = blocks[0];
+  // Every selling amount drawn there (the MRP and unit price are .a-text-price).
+  const amounts = blocks.flatMap((block) => [
+    ...block.querySelectorAll(
+      ".a-price:not(.a-text-price), .priceToPay, .apexPriceToPay",
+    ),
+  ]);
+  const drawnAmounts = new Set(amounts.map(drawnAmount));
+  const shown =
+    amounts.some((el) => el.matches(".priceToPay, .apexPriceToPay")) &&
+    drawnAmounts.size === 1
+      ? ([...drawnAmounts][0] ?? null)
+      : null;
   // The page may repeat the price: in .a-offscreen (blank on mobile) and in the
   // add-to-cart form. A copy that differs or cannot be read means unknown.
-  const hidden = pay?.querySelector(".a-offscreen")?.textContent?.trim();
   const sent = doc
     .querySelector('input[name="items[0.base][customerVisiblePrice][amount]"]')
     ?.getAttribute("value");
   const copies = [
-    ...(hidden ? [paise(hidden)] : []),
+    ...amounts
+      .map((el) => el.querySelector(".a-offscreen")?.textContent?.trim())
+      .filter((copy) => !!copy)
+      .map(paise),
     ...(sent == null
       ? []
       : [/^\d+(\.\d+)?$/.test(sent) ? Math.round(Number(sent) * 100) : null]),
@@ -553,11 +581,12 @@ export function readAmazonProduct(
     availabilityFromText(text(doc, "#availability") ?? "") === false;
   const buyable = !!doc.querySelector("#add-to-cart-button, #buy-now-button");
   // A price needs the page to name its own variant (which also shows that the
-  // price block above is complete), and a second copy or a buy button.
+  // price block above is complete) and a buy button: without one, an
+  // out-of-stock notice may simply not have loaded yet.
   const price =
     !gone &&
     drawn.length > 0 &&
-    (copies.length > 0 || buyable) &&
+    buyable &&
     copies.every((copy) => copy === shown)
       ? shown
       : null;
