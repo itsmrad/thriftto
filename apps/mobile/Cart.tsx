@@ -145,7 +145,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
       return `Price changed from ${price(paise(item.priceInr))} to ${price(paise(result.priceInr))}.`;
     case "attention":
       if (item.provider === "instamart" && result.reason === "blocked")
-        return INSTAMART_BUSY;
+        return "Instamart is busy. Check your cart there before adding again.";
       if (result.reason === "login")
         return `You'll sign in on ${STORES[item.provider].name} to check out.`;
       if (result.reason === "location")

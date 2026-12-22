@@ -145,6 +145,7 @@ function renderScreen(
       useConnected: () => ({ connected: stores, states: {}, record: () => {} }),
       HiddenPages: "jobs",
       Results: "results",
+      instamartBusy: () => false,
     },
     "./SwitchPin": { PinConfirmation: "approval" },
     "./search": require("../search.ts"),
@@ -2279,6 +2280,47 @@ test("a JioMart location gate opens the same product visibly only on request", a
       uri: productUrl,
       mode: "fix",
     },
+  );
+  act(() => renderer.unmount());
+});
+
+test("a refusal during an Instamart add says to check the store cart, not to retry", async () => {
+  const productUrl = "https://www.swiggy.com/instamart/item/SAMPLE1234";
+  let current = cart.addToCart([], {
+    ...offer,
+    provider: "instamart",
+    productId: "SAMPLE1234",
+    productUrl,
+  });
+  const { renderer, find, press } = renderScreen("Cart", {
+    cart: current,
+    connected: ["instamart"],
+    offers: [],
+    open: () => assert.fail("A refusal must not open the store"),
+    update: async (change: (previous: typeof current) => typeof current) => {
+      current = change(current);
+      return true;
+    },
+  });
+  press("Checkout on Instamart");
+  await act(async () => find("approval").props.onConfirm());
+  const { jobs, report } = find("sheet").props.background.props;
+  await act(async () =>
+    report(jobs[0].id, {
+      type: "message",
+      url: productUrl,
+      data: JSON.stringify({
+        type: "thriftto-cart",
+        status: "attention",
+        page: "blocked",
+        added: 0,
+      }),
+    }),
+  );
+  assert.ok(
+    renderer.root.findByProps({
+      children: "Instamart is busy. Check your cart there before adding again.",
+    }),
   );
   act(() => renderer.unmount());
 });
