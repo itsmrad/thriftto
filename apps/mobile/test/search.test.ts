@@ -3,6 +3,7 @@ import test from "node:test";
 import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import { minutesClosure } from "../minutes-hours.ts";
 import {
+  activeSyncStores,
   connectionState,
   deliver,
   groupByPack,
@@ -21,6 +22,44 @@ import {
 } from "../search.ts";
 
 const now = new Date("2026-12-15T10:00:00.000Z");
+
+test("location sync keeps pickers apart while unrelated stores fill the second slot", () => {
+  assert.deepEqual(activeSyncStores([]), []);
+  assert.deepEqual(activeSyncStores(PROVIDERS), ["blinkit", "zepto"]);
+  for (const picker of ["bigbasket", "flipkart-minutes"] as const) {
+    for (const other of ["amazon-now", "blinkit", "zepto"] as const) {
+      assert.deepEqual(activeSyncStores([picker, other, "instamart"]), [
+        picker,
+        other,
+      ]);
+      assert.deepEqual(activeSyncStores([other, picker, "instamart"]), [
+        other,
+        picker,
+      ]);
+    }
+    for (const next of [
+      "bigbasket",
+      "jiomart",
+      "flipkart-minutes",
+      "instamart",
+    ] as const) {
+      if (next !== picker) {
+        assert.deepEqual(activeSyncStores([picker, next, "zepto"]), [picker]);
+        assert.deepEqual(activeSyncStores([next, picker]), [next]);
+      }
+    }
+  }
+});
+
+test("no other store's setup runs beside JioMart's", () => {
+  for (const other of PROVIDERS) {
+    if (other === "jiomart") continue;
+    assert.deepEqual(activeSyncStores(["jiomart", other, "zepto"]), [
+      "jiomart",
+    ]);
+    assert.deepEqual(activeSyncStores([other, "jiomart", "zepto"]), [other]);
+  }
+});
 
 test("Minutes closure excludes prices and expires at the next opening in India", () => {
   const provider = "flipkart-minutes";
