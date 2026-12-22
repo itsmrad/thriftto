@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
 import { act } from "react-test-renderer";
+import { PROVIDERS } from "../capture.ts";
 import { observeSession } from "../session.ts";
 import { launch } from "./journey.mjs";
 
@@ -370,11 +371,11 @@ test("grid ranks fresh offers", async (t) => {
   assert.deepEqual(
     ui
       .labels()
-      .filter((l) => /lowest on/.test(l))
+      .filter((l) => /, ₹\d+, .*on (Blinkit|Zepto)/.test(l))
       .map((l) => l.split(",")[0]),
     [names[0], names[1], names[2]],
   );
-  ui.label(/^Mother Dairy Milk, 500 ml, ₹55, lowest on Blinkit/);
+  ui.label(/^Mother Dairy Milk, 500 ml, ₹55, on Blinkit/);
   await ui.press("Filter by brand");
   await ui.press("Amul, 1");
   assert.ok(!ui.labels().some((l) => l.startsWith("Nandini")));
@@ -480,21 +481,24 @@ for (const [name, opener] of [
     await ui.search();
     await ui.capture("zepto", [milk("zepto", 0, 30)]);
     await ui.press(opener);
-    assert.match(ui.text(), /Not compared: Blinkit\./);
+    assert.match(ui.text(), /Not compared: Blinkit, Instamart, /);
     assert.deepEqual(claims(ui), []);
     if (name === "product") {
       await ui.press(/^Add Amul.* from Zepto/);
       await ui.press("Increase quantity");
     }
     await ui.capture("blinkit", [milk("blinkit", 0, 28)]);
-    assert.doesNotMatch(ui.text(), /Not compared/);
+    assert.match(ui.text(), /Not compared: Instamart, BigBasket, /);
+    assert.doesNotMatch(ui.text(), /Not compared: Blinkit/);
     ui.label(
-      name === "add" ? /^Blinkit, ₹28, lowest, / : /^Blinkit, ₹28.*, lowest/,
+      name === "add"
+        ? /^Blinkit, ₹28, lowest of the 2 stores checked, /
+        : /^Blinkit, ₹28.*, lowest of the 2 stores checked/,
     );
     ui.label(name === "add" ? /^Zepto, ₹30, \+₹2/ : /^Zepto, ₹30/);
     // The tile behind the sheet and one row in it.
-    assert.equal(ui.text().match(/\bLowest\b/g)?.length, 2);
-    assert.doesNotMatch(ui.text(), /Lowest of/);
+    assert.match(ui.text(), /Lowest of 2/);
+    assert.match(ui.text(), /Lowest of the 2 stores checked/);
     // What the user had open stays chosen.
     if (name === "product") {
       assert.equal(ui.label(/^Zepto, ₹30/).accessibilityState.checked, true);
@@ -518,7 +522,7 @@ test("a late store turns the lowest of two into the lowest of three", async (t) 
   ui.label(/^Zepto, ₹30, lowest of the 2 stores checked/);
   await ui.capture("swiggy", [instamartMilk]);
   assert.match(ui.text(), /Lowest of 3/);
-  assert.match(ui.text(), /Not compared: JioMart\./);
+  assert.match(ui.text(), /Not compared: BigBasket, [^|]*JioMart\./);
   ui.label(/^Instamart, ₹29, lowest of the 3 stores checked/);
   ui.label(/^Zepto, ₹30, \+₹1 more than Instamart/);
 });
@@ -534,7 +538,7 @@ test("Minutes stays a known store after it opens again", async (t) => {
   await ui.capture("blinkit", [milk("blinkit", 0, 30)]);
   ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Blinkit/);
   await ui.press(/^Add Amul/);
-  assert.match(ui.text(), /Not compared: Flipkart Minutes\./);
+  assert.match(ui.text(), /Not compared: [^|]*Flipkart Minutes[^|]*\./);
   assert.deepEqual(claims(ui), []);
 });
 test("a search during the setup for a new area names the stores that aren't set up yet", async (t) => {
@@ -557,9 +561,55 @@ test("a search during the setup for a new area names the stores that aren't set 
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
   await ui.press(/^Add Amul/);
-  assert.match(ui.text(), /Not compared: Zepto\./);
+  assert.match(ui.text(), /Not compared: Zepto, /);
   assert.deepEqual(claims(ui), []);
 });
+/** Every store's search answers, in the order the pages open; `found` holds what some of them have. */
+async function answerAll(ui, found = {}, stores = all) {
+  const pages = {
+    instamart: "swiggy",
+    "amazon-now": "amazon",
+    "flipkart-minutes": "flipkart",
+  };
+  for (const store of PROVIDERS.filter((store) => stores.includes(store)))
+    await ui.capture(pages[store] ?? store, found[store]);
+}
+const both = () => ({
+  blinkit: [milk("blinkit", 0, 29)],
+  zepto: [milk("zepto", 0, 30)],
+});
+
+test("a store never set up is named as not compared, and no price is plainly lowest", async (t) => {
+  // A fresh install: Instamart was never set up, the other six answer.
+  const six = all.filter((store) => store !== "instamart");
+  const ui = await launch(t, false, six);
+  await ui.search();
+  await answerAll(ui, both(), six);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, lowest of the 2 stores checked on/);
+  assert.match(ui.text(), /Lowest of 2 \| Not compared: Instamart/);
+  await ui.press(/^Add Amul/);
+  assert.match(ui.text(), /Lowest of the 2 stores checked/);
+  assert.match(ui.text(), /Not compared: Instamart\./);
+  assert.ok(!ui.text().split(" | ").includes("Lowest"));
+});
+
+test("a price is plainly lowest once all seven stores have answered", async (t) => {
+  const ui = await launch(t, false, all);
+  await ui.search();
+  await answerAll(ui, both());
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, lowest on Blinkit/);
+  assert.ok(ui.text().split(" | ").includes("Lowest"));
+  assert.doesNotMatch(ui.text(), /Not compared/);
+});
+
+test("someone with two stores is told of both comparisons and the five left out", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await answerAll(ui, both(), ["blinkit", "zepto"]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, lowest of the 2 stores checked on/);
+  assert.match(ui.text(), /Lowest of 2 \| Not compared: 5 stores/);
+});
+
 test("a store whose check finds no products isn't left out of a comparison silently", async (t) => {
   const ui = await launch(t);
   await ui.search();
@@ -579,7 +629,7 @@ test("a store whose check finds no products isn't left out of a comparison silen
   await ui.press("Close Blinkit");
   ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
   await ui.press(/^Add Amul/);
-  assert.match(ui.text(), /Not compared: Blinkit\./);
+  assert.match(ui.text(), /Not compared: Blinkit, /);
   assert.deepEqual(claims(ui), []);
 });
 test("one connected store makes no comparison", async (t) => {
@@ -589,13 +639,15 @@ test("one connected store makes no comparison", async (t) => {
   ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
   await ui.press(/^Add Amul/);
   assert.deepEqual(claims(ui), []);
-  assert.doesNotMatch(ui.text(), /Not compared/);
+  assert.match(ui.text(), /Not compared: 6 stores/);
 });
-test("a pack that only one of two stores has is said to be only there", async (t) => {
-  const ui = await launch(t);
+test("a pack that only one of the seven stores has is said to be only there", async (t) => {
+  const ui = await launch(t, false, all);
   await ui.search();
-  await ui.capture("zepto", [milk("zepto", 0, 30)]);
-  await ui.capture("blinkit", [milk("blinkit", 1, 45)]);
+  await answerAll(ui, {
+    blinkit: [milk("blinkit", 1, 45)],
+    zepto: [milk("zepto", 0, 30)],
+  });
   await ui.press(/^Add Amul/);
   assert.match(ui.text(), /Only on Zepto/);
 });
@@ -647,7 +699,8 @@ test("a refused Instamart sync keeps the store connected and says it is busy", a
   await act(async () =>
     page().onHttpError({ nativeEvent: { url: instamart, statusCode: 403 } }),
   );
-  ui.label(/^Instamart, Connected/);
+  ui.label(/^Instamart, Didn’t load/);
+  assert.ok(ui.labels().includes("Disconnect Instamart"));
   assert.match(ui.text(), /Instamart is busy/);
   assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
   await ui.press("Close store list");
@@ -674,7 +727,7 @@ async function refusedInstamart(t, before) {
 /** Then its Instamart row, opened and retried after the pause. */
 async function retriedInstamart(t, answer = "synced") {
   const { ui, page, refuse } = await refusedInstamart(t);
-  await ui.press(/^Instamart, Connected/);
+  await ui.press(/^Instamart, Didn’t load/);
   await ui.tick(60_000);
   await ui.press("Retry Instamart");
   const script = await ui.load(page());
@@ -735,7 +788,7 @@ test("closing a retried Instamart page before it answers keeps the refusal", asy
   const { ui, closed } = await retriedInstamart(t, "");
   await closed();
   assert.match(ui.text(), /Instamart is busy/);
-  ui.label(/^Instamart, Connected/);
+  ui.label(/^Instamart, Didn’t load/);
 });
 const priceChecks = {
   "Ask thriftto": async (t) => {
@@ -969,7 +1022,7 @@ test("a refused Instamart page stops the price check it was running", async (t) 
   await ui.tick(59_000);
   await closed();
   assert.match(ui.text(), /Instamart is busy/);
-  ui.label(/^Instamart, Connected/);
+  ui.label(/^Instamart, Didn’t load/);
 });
 test("a page that shows both sign-in and account clears only its own store's label", async (t) => {
   const ui = await launch(t, false, ["instamart", "zepto"]);
@@ -1009,7 +1062,136 @@ test("timeouts show retry", async (t) => {
   await ui.press("Compare prices");
   await ui.tick(90000);
   assert.match(ui.text(), /Didn’t load in time/);
+  ui.label("Blinkit didn’t load. Open to check");
+  ui.label("Zepto didn’t load. Open to check");
   await ui.press("Connect your stores. 2 of 7 connected");
-  ui.label(/^Blinkit, Connected. Signed in/);
-  ui.label(/^Zepto, Connected. Guest/);
+  ui.label(/^Blinkit, Didn’t load. Open to check. Signed in/);
+  ui.label(/^Zepto, Didn’t load. Open to check. Guest/);
+  assert.doesNotMatch([...ui.labels(), ui.text()].join(" "), /\bConnected\b/);
+  assert.doesNotMatch(
+    [...ui.labels(), ui.text()].join(" "),
+    /cards|no response| ms /,
+  );
+});
+
+test("a connected store that answered with an error says why, never Connected", async (t) => {
+  const ui = await results(t);
+  await ui.press("Compare prices");
+  await ui.capture(
+    "blinkit",
+    JSON.stringify({
+      type: "thriftto-capture",
+      page: "ok",
+      candidates: [],
+      diagnostic: { cards: 0, reason: "parserError" },
+    }),
+  );
+  ui.label("Blinkit: The store page didn’t load");
+  await ui.press(/^Connect your stores\./);
+  ui.label(/^Blinkit, The store page didn’t load/);
+});
+
+test("a sign-in check with no clear answer says it couldn't tell, and a later answer replaces that", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  await openStores(ui);
+  await ui.press("Check sign-in on Blinkit");
+  const web = () => ui.webs()[0];
+  const answer = async () => {
+    const script = await ui.load(web());
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    return (state) =>
+      ui.send(web(), `thriftto-location:${token}:session:${state}`);
+  };
+  await (await answer())("unclear");
+  await ui.tick(14_999);
+  assert.match(ui.text(), /Checking sign-in on Blinkit/);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  await ui.tick(1);
+  assert.match(ui.text(), /Couldn’t tell if you’re signed in to Blinkit\./);
+  assert.doesNotMatch(ui.text(), /Checking sign-in|Signed in|Guest/);
+  await ui.press("Try again");
+  assert.match(ui.text(), /Checking sign-in on Blinkit/);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  const late = await answer();
+  await ui.tick(15_000);
+  assert.match(ui.text(), /Couldn’t tell/);
+  await late("signed-in");
+  assert.match(ui.text(), /Signed in/);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell|Checking sign-in/);
+  await ui.tick(60_000);
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  // The store's page moves on: the answer is dropped and the wait starts again.
+  await ui.load(web());
+  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
+  await ui.tick(15_000);
+  await ui.press("Close");
+  assert.deepEqual(uris(ui), []);
+});
+
+for (const [name, account, signIn] of [
+  ["Zepto", "https://www.zepto.com/account", "https://www.zepto.com/login"],
+  [
+    "Amazon Now",
+    "https://www.amazon.in/",
+    "https://www.amazon.in/ax/claim?arb=1",
+  ],
+])
+  test(`${name} sending a signed-in user to its sign-in page leaves sign-in unknown`, async (t) => {
+    const store = name === "Zepto" ? "zepto" : "amazon-now";
+    const ui = await launch(t, false, [store]);
+    await openStores(ui);
+    await ui.press(`Check sign-in on ${name}`);
+    const web = () => ui.webs().find((w) => w.source.uri === account);
+    const script = await ui.load(web());
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    await ui.send(web(), `thriftto-location:${token}:session:signed-in`);
+    const page = web();
+    await act(async () => {
+      page.onNavigationStateChange({ url: signIn });
+      page.onLoad({ nativeEvent: { url: signIn } });
+    });
+    assert.doesNotMatch(ui.text(), /Guest|Signed in/);
+    await ui.press(`Close ${name}`);
+    const row = ui.label(new RegExp(`^${name}, Connected`));
+    assert.equal(row.accessibilityValue.text, "Sign-in status unknown");
+  });
+
+test("a signed-in user asked for the password again at checkout is not called a guest", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^View cart/);
+  await ui.press(/^Checkout on/);
+  await ui.press(/^Review on/);
+  const [job] = ui.webs();
+  await act(async () => job.onError({ nativeEvent: { url: job.source.uri } }));
+  await ui.press(/^Continue to/);
+  const [page] = ui.webs();
+  assert.equal(page.source.uri, "https://blinkit.com/");
+  await act(async () =>
+    page.onLoad({ nativeEvent: { url: "https://blinkit.com/login" } }),
+  );
+  assert.match(ui.text(), /You'll sign in on Blinkit to check out/);
+  await ui.press("Close Blinkit");
+  await ui.press("Close cart");
+  await openStores(ui);
+  const row = ui.label(/^Blinkit, /);
+  assert.doesNotMatch(row.accessibilityLabel, /Guest|Signed in/);
+  assert.equal(row.accessibilityValue.text, "Sign-in status unknown");
+});
+
+test("a background sync sent to the sign-in page leaves sign-in unknown", async (t) => {
+  const ui = await launch(t, false, ["zepto"]);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 30)], "ok", "signed-in");
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  const web = ui.webs().find((w) => w.source.uri.includes("zepto"));
+  await act(async () => {
+    web.onShouldStartLoadWithRequest({
+      url: "https://www.zepto.com/login",
+      isTopFrame: true,
+    });
+  });
+  assert.ok(!ui.labels().some((l) => /^Zepto, .*(Guest|Signed in)/.test(l)));
 });

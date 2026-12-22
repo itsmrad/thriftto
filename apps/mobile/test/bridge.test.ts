@@ -108,8 +108,15 @@ test("a same-store login redirect is positive sign-in evidence, not a generic fa
     "https://www.zepto.com/search",
     "https://www.zepto.com/checkout",
     "https://other.example/login",
+    "https://www.zepto.com/ax/claim",
   ])
     assert.equal(signInRedirect(start, other), false);
+  assert.ok(
+    signInRedirect(
+      "https://www.amazon.in/",
+      "https://www.amazon.in/ax/claim?policy=1",
+    ),
+  );
 });
 
 test("H3: only a matching live operation and document can settle once", () => {

@@ -36,7 +36,11 @@ const native = {
   },
   AppState: { addEventListener: subscribe },
   Keyboard: { dismiss: noop },
-  StyleSheet: { create: (x) => x, hairlineWidth: 1 },
+  StyleSheet: {
+    create: (x) => x,
+    flatten: (x) => Object.assign({}, ...[x].flat(Number.POSITIVE_INFINITY)),
+    hairlineWidth: 1,
+  },
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
   Animated: {
     Value: class {
@@ -247,7 +251,10 @@ export async function launch(
     );
   async function capture(store, candidates = [], page = "ok", session) {
     const web = webs().find(
-      (w) => w.source.uri.includes(store) && w.source.uri.includes("?"),
+      // Amazon Now searches from its home page, so its address carries no query.
+      (w) =>
+        w.source.uri.includes(store) &&
+        (w.source.uri.includes("?") || store === "amazon"),
     );
     assert.ok(
       web,

@@ -1,10 +1,18 @@
 "use client";
 
+import { ask, Heading } from "./snapshot";
+
 export default function ErrorPage({ reset }: { reset: () => void }) {
   return (
-    <main className="empty">
-      <h1>Prices couldn’t load</h1>
-      <button type="button" onClick={reset}>
+    <main id="content" className="empty" tabIndex={-1}>
+      <Heading>Prices couldn’t load</Heading>
+      <button
+        type="button"
+        onClick={() => {
+          ask();
+          reset();
+        }}
+      >
         Try again
       </button>
     </main>

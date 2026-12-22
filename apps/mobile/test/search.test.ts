@@ -449,6 +449,29 @@ test("a queued store's diagnostic measures only its own load time", () => {
   assert.match(updates[1]?.diagnostic ?? "", / · 1000 ms · /);
 });
 
+test("the technical search line goes to the development log only", (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  const search = () => {
+    const run = startSearch({
+      connected: ["blinkit"],
+      query: "milk",
+      mount: () => {},
+      update: () => {},
+      done: () => {},
+      now: () => new Date(0),
+    });
+    run.event("blinkit", { type: "error", url: searchUrl("blinkit", "milk") });
+  };
+  search();
+  assert.equal(log.mock.callCount(), 0);
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  search();
+  assert.deepEqual(log.mock.calls[0]?.arguments, [
+    "[thriftto-search] blinkit: blinkit.com/s/ · error · 0 ms · 0 cards · not parsed · loads 0",
+  ]);
+});
+
 test("no connected store means no page loads", () => {
   const web = fakeWebViews([]);
   assert.equal(web.loads.length, 0);

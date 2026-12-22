@@ -10,7 +10,7 @@ import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
 import * as grid from "../grid.ts";
 import { groupByPack } from "../search.ts";
-import type { ProductPacks } from "../shopping.ts";
+import { addSelection, type ProductPacks } from "../shopping.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
@@ -194,7 +194,6 @@ function render(component: string, props: Record<string, unknown>) {
     },
     "./capture": require("../capture.ts"),
     "./cart": cart,
-    "./basket": require("../basket/index.ts"),
     "./grid": grid,
     "./tokens": require("../tokens.ts"),
     "./quotes": require("../quotes.ts"),
@@ -344,7 +343,7 @@ test("a card with only stale prices offers a re-check instead of a price", () =>
   act(() => renderer.unmount());
 });
 
-test("the add sheet recommends auto-adjust, lists stores with deltas and pins a chosen store", () => {
+test("the add sheet offers auto-adjust, lists stores with deltas and pins a chosen store", () => {
   const add = test.mock.fn();
   const close = test.mock.fn();
   const { renderer, label, texts, haptics } = render("AddSheet", {
@@ -356,7 +355,8 @@ test("the add sheet recommends auto-adjust, lists stores with deltas and pins a 
     close,
     add,
   });
-  const auto = label(/^Auto-adjust, recommended/);
+  const auto = label(/^Auto-adjust, from ₹25/);
+  assert.ok(!texts().includes("Recommended"));
   assert.equal(auto.props.accessibilityState.checked, true);
   assert.ok(texts().includes("+₹4"));
   assert.ok(texts().includes("Lowest"));
@@ -410,6 +410,86 @@ test("auto-adjust promises nothing when the cheapest store is unsure or its fees
     label("Auto-adjust, from ₹20");
     assert.ok(!texts().some((text) => /Recommended|Cheapest/.test(text)));
     act(() => renderer.unmount());
+  }
+});
+
+test("the add sheet never calls a store cheapest for the whole cart", () => {
+  // The cart holds atta that only Zepto has; milk is cheapest at JioMart.
+  const atta = quote("zepto", "250", { label: "Atta", pack: "5 kg" });
+  const { renderer, label, texts } = render("AddSheet", {
+    product: product([quote("jiomart", "20"), quote("zepto", "30")]),
+    cart: addSelection([], atta, 1),
+    connected: ["jiomart", "zepto"],
+    now,
+    reduced: true,
+    close: () => {},
+    add: () => {},
+  });
+  label("Auto-adjust, from ₹20");
+  assert.ok(
+    !texts().some((text) => /Recommended|Cheapest|whole cart/i.test(text)),
+  );
+  act(() => renderer.unmount());
+});
+
+test("a tile names up to two stores left out and counts more; the sheets name them all, uncut", () => {
+  // The longest names, so the longest lines.
+  const out: Provider[] = [
+    "flipkart-minutes",
+    "amazon-now",
+    "bigbasket",
+    "instamart",
+    "jiomart",
+  ];
+  const names = [
+    "Flipkart Minutes",
+    "Amazon Now",
+    "BigBasket",
+    "Instamart",
+    "JioMart",
+  ];
+  const short = [
+    "Not compared: Flipkart Minutes",
+    "Not compared: Flipkart Minutes, Amazon Now",
+    "Not compared: 3 stores",
+    undefined,
+    "Not compared: 5 stores",
+  ];
+  for (const count of [1, 2, 3, 5]) {
+    for (const [component, said] of [
+      ["ProductTile", short[count - 1]],
+      ["AddSheet", `Not compared: ${names.slice(0, count).join(", ")}.`],
+      ["ProductSheet", `Not compared: ${names.slice(0, count).join(", ")}.`],
+    ] as const) {
+      const { renderer } = render(component, {
+        product: product([quote("zepto", "30"), quote("blinkit", "31")]),
+        cart: [],
+        connected: ["zepto", "blinkit"],
+        missing: out.slice(0, count),
+        now,
+        reduced: true,
+        initial: 0,
+        width: 112,
+      });
+      const line = renderer.root.find(
+        (node) =>
+          String(node.type) === "Text" &&
+          String(node.props.children).startsWith("Not compared"),
+      );
+      assert.equal(line.props.children, said, component);
+      // Nothing limits or replaces it: it wraps, and the screen reader reads what is shown.
+      const style = Object.assign({}, ...[line.props.style].flat());
+      for (const limit of [
+        line.props.numberOfLines,
+        line.props.ellipsizeMode,
+        line.props.accessibilityLabel,
+        style.height,
+        style.maxHeight,
+        style.width,
+      ])
+        assert.equal(limit, undefined, component);
+      act(() => renderer.unmount());
+    }
   }
 });
 

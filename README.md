@@ -347,12 +347,14 @@ App Store and Google Play releases come later. Not planned: live store prices on
 
 ## Contributing
 
-Open an [issue](https://github.com/itsmrad/thriftto/issues) before a larger change. For a pull request:
-
-- Run `corepack pnpm check`, and fill in the [checklist](.github/pull_request_template.md).
-- A store change needs a small saved page that fails first. Remove names, addresses and account data from it.
-- A change to the structure, a service, a command or a decision updates this README and its [decision record](docs/adr/README.md) in the same pull request.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to propose a change, the checks to run and the terms for contributions.
 
 ## Licence
 
-This repository has no licence file yet. Until it has one, no permission to use, copy or sell the code is given.
+thriftto is source-available: the [GNU Affero General Public License v3.0](https://www.gnu.org/licenses/agpl-3.0.html) with the [Commons Clause](https://commonsclause.com/) condition. In short:
+
+- **You may** use, read, study, change and share the code.
+- **You may not** sell it. That includes charging for a hosted, consulting or support service whose value comes entirely or substantially from what thriftto does.
+- **Sharing the source:** if you give a copy to others, or let others use your changed version over a network, you must offer them its source under the same terms.
+
+This is only a summary. [LICENSE](LICENSE) is what counts. Parts made by others, such as the libraries and the website's [Figtree font](apps/web/src/app/%28site%29/_font/OFL.txt), keep their own licences.
