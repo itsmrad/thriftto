@@ -791,6 +791,10 @@ test("timeouts show retry", async (t) => {
   ui.label(/^Blinkit, Didn’t load. Try again. Signed in/);
   ui.label(/^Zepto, Didn’t load. Try again. Guest/);
   assert.doesNotMatch([...ui.labels(), ui.text()].join(" "), /\bConnected\b/);
+  assert.doesNotMatch(
+    [...ui.labels(), ui.text()].join(" "),
+    /cards|no response| ms /,
+  );
 });
 
 test("a connected store that answered with an error says why, never Connected", async (t) => {

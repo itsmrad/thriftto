@@ -127,6 +127,7 @@ function renderScreen(
       Image: "Image",
       Text: "Text",
       TextInput: "TextInput",
+      Switch: "Switch",
       StatusBar: "StatusBar",
       Modal: "Modal",
       ScrollView: "scroll",
@@ -2102,13 +2103,7 @@ test("Done verifies only the selected store, rejects unpriced pages and offers a
             : "Couldn’t verify prices. Check the store and retry.",
       }),
     );
-    if (provider === "zepto")
-      assert.ok(
-        modal.renderer.root.findByProps({
-          children:
-            "www.zepto.com/search · timeout · 15000 ms · 0 cards · no response",
-        }),
-      );
+    assert.doesNotMatch(JSON.stringify(modal.renderer.toJSON()), /0 cards/);
     modal.press(`Retry ${name} sign-in check`);
     assert.equal(attempts.length, 2);
     act(() => attempts[1]?.done([{ ...offer, provider }]));
@@ -4343,4 +4338,34 @@ test("a later check that asks for no sign-in ends Sign in required, and nothing 
     { blinkit: "guest", jiomart: "signed-in" },
   );
   act(() => renderer.unmount());
+});
+
+test("the technical search line is never shown or spoken, even in development with debug on", () => {
+  const line =
+    "www.zepto.com/search · timeout · 20001 ms · 0 cards · no response";
+  const results = {
+    zepto: {
+      status: "timed_out",
+      url: "https://www.zepto.com/",
+      diagnostic: line,
+    },
+  };
+  const on = { connected: ["zepto"], states: { zepto: "connected" } };
+  for (const [component, props] of [
+    ["ConnectStores", { ...on, debug: true }],
+    ["ConnectStores", { connected: [], states: { zepto: "retry" } }],
+    ["Results", { ...on, hasProducts: false }],
+  ] as const) {
+    const { renderer } = renderScreen(
+      "Stores",
+      { ...props, results, reduced: true },
+      {},
+      component,
+      true,
+    );
+    const shown = JSON.stringify(renderer.toJSON());
+    assert.match(shown, /Zepto/);
+    assert.doesNotMatch(shown, /0 cards|20001|no response/);
+    act(() => renderer.unmount());
+  }
 });

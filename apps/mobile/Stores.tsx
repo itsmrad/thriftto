@@ -387,7 +387,6 @@ export function StorePage({
       : page.uri;
   const storefront = useRef<WebView>(null);
   const opened = useRef(false);
-  const [diagnostic, setDiagnostic] = useState<string>();
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [notice, setNotice] = useState("");
@@ -577,7 +576,6 @@ export function StorePage({
     if (chooseAddress) return done();
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
-    setDiagnostic(undefined);
     setNotice("Checking for prices…");
     verification.current = startSearch({
       query: "milk",
@@ -593,7 +591,6 @@ export function StorePage({
           unverified(state, outcome);
           if (!background && instamartRefused(provider, outcome))
             return pause();
-          setDiagnostic(state === "retry" ? outcome.diagnostic : undefined);
           setRetry(state === "retry" || state === "login");
           setNotice(
             outcome.status === "attention" && outcome.reason === "quickService"
@@ -788,7 +785,6 @@ export function StorePage({
             verification.current = undefined;
             setJobs([]);
             setLoaded(false);
-            setDiagnostic(undefined);
             setNotice("Couldn’t load the store. Close and retry.");
             fallback("retry");
           },
@@ -1023,7 +1019,6 @@ export function StorePage({
               {notice}
             </Text>
           )}
-          {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
         </View>
         {busy ? (
           <View style={s.instructions}>
@@ -1672,11 +1667,6 @@ export function ConnectStores({
             ? result
             : undefined;
         const name = STORES[provider].name;
-        const diagnostic =
-          typeof result === "object" &&
-          (attention || debug || states[provider] === "retry")
-            ? result.diagnostic
-            : undefined;
         const access = on ? "connected" : accessFor(provider);
         const session = sessions[provider];
         const accountPage = accountPages?.[provider];
@@ -1711,7 +1701,7 @@ export function ConnectStores({
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : ""}${diagnostic ? `. ${diagnostic}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : ""}`}
               accessibilityValue={session ? undefined : { text: account }}
               onPress={() => setup(provider)}
               style={s.rowMain}
@@ -1749,7 +1739,6 @@ export function ConnectStores({
                                 : `Finish location on ${name}`}
                     </Text>
                   )}
-                {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
@@ -1856,7 +1845,6 @@ export function Results({
           : address
             ? (ADDRESS_PAGES[provider] ?? result.url)
             : result.url,
-        diagnostic: result.diagnostic,
         hint:
           result.status === "attention"
             ? (address ?? ATTENTION_TEXT[result.reason])
@@ -1907,12 +1895,11 @@ export function Results({
   else if (searching) heldSlot.current = true;
   const reserveAttention =
     hasProducts && (Boolean(attention) || searching || heldSlot.current);
-  const details = issues.map(({ provider, hint, diagnostic, address }) => (
+  const details = issues.map(({ provider, hint, address }) => (
     <View key={provider} style={s.detail}>
       <Text style={[s.note, s.warn]}>
         {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
       </Text>
-      {diagnostic && <Text style={s.diagnostic}>{diagnostic}</Text>}
       {provider === "flipkart-minutes" &&
         address &&
         !connected.includes(provider) && (
@@ -2100,13 +2087,6 @@ const s = StyleSheet.create({
     backgroundColor: c.surface,
     padding: 14,
     borderRadius: design.offer,
-  },
-  diagnostic: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: c.muted,
-    marginTop: 6,
-    fontVariant: ["tabular-nums"],
   },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
