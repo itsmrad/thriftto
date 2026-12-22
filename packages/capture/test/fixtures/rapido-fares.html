@@ -1,21 +1,89 @@
 <!-- biome-ignore-all lint: store markup, trimmed as captured -->
-<!-- Rebuilt from a saved signed-out fare page, its visible text, and saved template markers. Not a saved DOM dump. -->
+<!-- Real signed-out fare page, cut to the parts the reader needs. Ids, hashes and image addresses removed. Place values are the live input values shown on the page. -->
 <!doctype html>
-<html>
-<body>
-  <div class="unup-home">
-    <div>My Rides</div>
-    <div>Logout</div>
-    <input type="text" name="pickup" placeholder="Enter your pickup" class="form-control location-ip" value="Koramangala, Bengaluru, Karnataka, India">
-    <input type="text" name="drop" placeholder="Where are you going?" class="form-control location-ip" value="Indiranagar, Bengaluru, Karnataka, India">
-    <div class="select-service">Select service</div>
-    <div class="card-wrap">Cab XL ₹ 199 - ₹ 242</div>
-    <div class="card-wrap selected">Bike Direct ₹ 79 - ₹ 92</div>
-    <div class="card-wrap">Auto ₹ 157 - ₹ 178</div>
-    <div class="card-wrap">Cab Non AC ₹ 127 - ₹ 154</div>
-    <div class="card-wrap">Cab Premium ₹ 165 - ₹ 202</div>
-    <div class="cash-payment">Cash</div>
-    <button class="next-button">Continue Booking</button>
-  </div>
+<html lang="en">
+<body class="mat-typography">
+  <app-root>
+    <app-menu>
+      <div class="sidenav">
+        <div class="user-info">
+          <div class="row font-16">Hey there!</div>
+          <div class="row user-number">+91</div>
+        </div>
+        <div class="list-items-wrapper">
+          <div class="list-items"><div class="list-item">My Rides</div></div>
+          <div class="list-items"><div class="list-item">Logout</div></div>
+        </div>
+      </div>
+      <unup-home>
+        <div class="unup-home">
+          <div class="location-wrap fare-estimate-location-wrap">
+            <div class="location">
+              <div class="row rounded-9">
+                <div class="col d-flex align-items-center">
+                  <div class="location-ip-wrap-pick has-value fare-estimate-ip">
+                    <input type="text" placeholder="Enter your pickup" name="pickup" class="form-control location-ip fare-estimate-ip" value="Koramangala, Bengaluru, Karnataka, India">
+                  </div>
+                </div>
+              </div>
+              <div class="row">
+                <div class="col d-flex align-items-center">
+                  <div class="location-ip-wrap-drop has-value fare-estimate-ip">
+                    <input type="text" name="drop" placeholder="Where are you going?" class="form-control location-ip fare-estimate-ip" value="Indiranagar, Bengaluru, Karnataka, India">
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="container-fluid eta-wrapper">
+            <div class="rounded-wrapper fare-estimate-wrapper add-marding-top">
+              <div class="select-service">Select service</div>
+              <div class="card-wrap">
+                <div class="card-header-wrap">
+                  <div class="card-content">Cab XL</div>
+                </div>
+                <div>₹ 197 - ₹ 240</div>
+              </div>
+              <div class="tag"></div>
+              <div class="card-wrap selected">
+                <div class="card-header-wrap">
+                  <div class="card-content item-selected">Bike Direct</div>
+                </div>
+                <div>₹ 77 - ₹ 90</div>
+              </div>
+              <div class="tag"></div>
+              <div class="card-wrap">
+                <div class="card-header-wrap">
+                  <div class="card-content">Auto</div>
+                </div>
+                <div>₹ 157 - ₹ 178</div>
+              </div>
+              <div class="tag"></div>
+              <div class="card-wrap">
+                <div class="card-header-wrap">
+                  <div class="card-content">Cab Non AC</div>
+                </div>
+                <div>₹ 126 - ₹ 153</div>
+              </div>
+              <div class="tag"></div>
+              <div class="card-wrap">
+                <div class="card-header-wrap">
+                  <div class="card-content">Cab Premium</div>
+                </div>
+                <div>₹ 164 - ₹ 201</div>
+              </div>
+              <div class="tag"></div>
+              <div class="booking-option-wrap">
+                <div class="next-button-wrap">
+                  <div class="cash-payment">Cash</div>
+                  <button class="next-button">Continue Booking</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </unup-home>
+    </app-menu>
+  </app-root>
 </body>
 </html>

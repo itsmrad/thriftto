@@ -30,11 +30,11 @@ test("saved fare page: ranges, places, Logout is not a login", () => {
   assert.deepEqual(
     data.vehicles.map((row) => [row.name, row.fare, row.etaMin, row.bookable]),
     [
-      ["Cab XL", { kind: "range", from: 19900, to: 24200 }, null, true],
-      ["Bike Direct", { kind: "range", from: 7900, to: 9200 }, null, true],
+      ["Cab XL", { kind: "range", from: 19700, to: 24000 }, null, true],
+      ["Bike Direct", { kind: "range", from: 7700, to: 9000 }, null, true],
       ["Auto", { kind: "range", from: 15700, to: 17800 }, null, true],
-      ["Cab Non AC", { kind: "range", from: 12700, to: 15400 }, null, true],
-      ["Cab Premium", { kind: "range", from: 16500, to: 20200 }, null, true],
+      ["Cab Non AC", { kind: "range", from: 12600, to: 15300 }, null, true],
+      ["Cab Premium", { kind: "range", from: 16400, to: 20100 }, null, true],
     ],
   );
   assert.equal(rapidoQuotes(read(file("fares")), trip).length, 5);
@@ -81,8 +81,11 @@ test("remove or rename each marker: no price", () => {
       'placeholder="Destination"',
     ),
     full.replace("Select service", "Choose ride"),
+    full.replace('class="select-service"', 'class="choose-ride"'),
     full.replace("Continue Booking", "Book now"),
+    full.replace('class="next-button"', 'class="go-button"'),
     full.replaceAll("card-wrap", "ride-row"),
+    full.replaceAll("card-content", "ride-name"),
     full.replace(
       'value="Koramangala, Bengaluru, Karnataka, India"',
       'value=""',
@@ -103,8 +106,8 @@ test("remove or rename each marker: no price", () => {
 test("struck-out prices, promos and per-km rates are never fares", () => {
   const full = file("fares");
   const struck = full.replace(
-    "Bike Direct ₹ 79 - ₹ 92",
-    "Bike Direct <s>₹ 79 - ₹ 92</s>",
+    "<div>₹ 77 - ₹ 90</div>",
+    "<div><s>₹ 77 - ₹ 90</s></div>",
   );
   const struckAnswer = read(struck);
   assert.equal(struckAnswer.state, "ok");
@@ -115,11 +118,11 @@ test("struck-out prices, promos and per-km rates are never fares", () => {
     assert.equal(bike?.fare, null);
   }
   const promo = full.replace(
-    '</div>\n    <div class="cash-payment">',
-    '</div>\n    <div class="card-wrap">Save up to ₹50</div>\n    <div class="cash-payment">',
+    '<div class="cash-payment">Cash</div>',
+    '<div class="card-wrap"><div class="card-content">Save up to ₹50</div></div><div class="cash-payment">Cash</div>',
   );
   assert.equal(ok(read(promo)).vehicles.length, 5);
-  const perKm = full.replace("Bike Direct ₹ 79 - ₹ 92", "Bike Direct ₹ 12/km");
+  const perKm = full.replace("<div>₹ 77 - ₹ 90</div>", "<div>₹ 12/km</div>");
   const perKmAnswer = read(perKm);
   assert.equal(perKmAnswer.state, "ok");
   if (perKmAnswer.state === "ok") {
@@ -136,20 +139,28 @@ test("struck-out prices, promos and per-km rates are never fares", () => {
 
 test("via app keeps the fare and is not bookable here", () => {
   const html = file("fares").replace(
-    "Cab XL ₹ 199 - ₹ 242",
-    "Cab XL ₹ 199 - ₹ 242 via app",
+    "<div>₹ 197 - ₹ 240</div>",
+    "<div>₹ 197 - ₹ 240 via app</div>",
   );
   const cab = ok(read(html)).vehicles.find((row) => row.name === "Cab XL");
-  assert.deepEqual(cab?.fare, { kind: "range", from: 19900, to: 24200 });
+  assert.deepEqual(cab?.fare, { kind: "range", from: 19700, to: 24000 });
   assert.equal(cab?.bookable, false);
 });
 
-test("fixtures hold no phone number, token or street address", () => {
+test("fixtures hold no leftover ids, tokens, cookies, coordinates or personal data", () => {
   const dir = new URL("./fixtures/", import.meta.url);
   for (const name of readdirSync(dir).filter((n) => n.startsWith("rapido-"))) {
     const text = readFileSync(new URL(name, dir), "utf8");
     assert.doesNotMatch(text, /\b[6-9]\d{9}\b/);
-    assert.doesNotMatch(text, /token|cookie|authorization/i);
-    assert.doesNotMatch(text, /\b\d{1,4}\s+\w+\s+(street|road|nagar)\b/i);
+    assert.doesNotMatch(
+      text,
+      /token|cookie|authorization|localStorage|sessionStorage/i,
+    );
+    assert.doesNotMatch(text, /\b(?:lat|lng|latitude|longitude)\b/i);
+    assert.doesNotMatch(text, /\b\d{1,2}\.\d{3,}\b/);
+    assert.doesNotMatch(text, /\bid="/i);
+    assert.doesNotMatch(text, /_ngcontent|_nghost|deviceId|clevertap/i);
+    assert.doesNotMatch(text, /storage\.googleapis\.com|[a-f0-9]{32}/i);
+    assert.doesNotMatch(text, /\b\d{1,4}\s+\w+\s+(street|road)\b/i);
   }
 });

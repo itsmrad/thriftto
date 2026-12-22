@@ -138,15 +138,8 @@ function vehiclesOf(doc: Document): FareQuote[] | null {
     const text = shown(row);
     if (!text) continue;
     const fare = fareOf(text);
-    const name = clean(
-      text
-        .replace(RANGE, " ")
-        .replace(EXACT, " ")
-        .replace(ETA, " ")
-        .replace(/\bvia app\b/gi, " ")
-        .replace(PROMO, " ")
-        .replace(/\/\s*km/gi, " "),
-    );
+    const name = clean(row.querySelector(".card-content")?.textContent);
+    if (name && PROMO.test(name) && !fare) continue;
     if (!name) continue;
     const id = slug(name);
     if (!id) continue;
@@ -175,9 +168,12 @@ export function readRapidoPage(doc: Document): RapidoAnswer {
   const pickupInput = doc.querySelector(PICKUP);
   const dropInput = doc.querySelector(DROP);
   if (!pickupInput || !dropInput) return { state: "changed", code: "noPlaces" };
-  if (!text.includes("Select service"))
+  if (!doc.querySelector(".select-service") || !text.includes("Select service"))
     return { state: "changed", code: "noSelect" };
-  if (!text.includes("Continue Booking"))
+  if (
+    !doc.querySelector("button.next-button") ||
+    !text.includes("Continue Booking")
+  )
     return { state: "changed", code: "noContinue" };
 
   const pickup = placeOf(pickupInput);

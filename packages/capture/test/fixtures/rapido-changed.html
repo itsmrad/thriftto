@@ -1,13 +1,20 @@
 <!-- biome-ignore-all lint: store markup, trimmed as captured -->
-<!-- Fares page with the "Select service" marker removed. -->
+<!-- Real fares page with the Select service marker removed. -->
 <!doctype html>
-<html>
-<body>
-  <div class="unup-home">
-    <input type="text" name="pickup" placeholder="Enter your pickup" class="form-control location-ip" value="Koramangala, Bengaluru, Karnataka, India">
-    <input type="text" name="drop" placeholder="Where are you going?" class="form-control location-ip" value="Indiranagar, Bengaluru, Karnataka, India">
-    <div class="card-wrap">Bike Direct ₹ 79 - ₹ 92</div>
-    <button class="next-button">Continue Booking</button>
-  </div>
+<html lang="en">
+<body class="mat-typography">
+  <unup-home>
+    <div class="unup-home">
+      <input type="text" placeholder="Enter your pickup" name="pickup" class="form-control location-ip fare-estimate-ip" value="Koramangala, Bengaluru, Karnataka, India">
+      <input type="text" name="drop" placeholder="Where are you going?" class="form-control location-ip fare-estimate-ip" value="Indiranagar, Bengaluru, Karnataka, India">
+      <div class="card-wrap">
+        <div class="card-header-wrap">
+          <div class="card-content">Bike Direct</div>
+        </div>
+        <div>₹ 77 - ₹ 90</div>
+      </div>
+      <button class="next-button">Continue Booking</button>
+    </div>
+  </unup-home>
 </body>
 </html>
