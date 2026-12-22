@@ -3378,3 +3378,90 @@ test("the refresh after a PIN switch takes the new branch's price and names what
   );
   act(() => renderer.unmount());
 });
+
+test("an add to the Instamart cart clears an old refusal only with a real answer", async () => {
+  const url = "https://www.swiggy.com/instamart/item/SAMPLE1234";
+  const line = {
+    ...offer,
+    provider: "instamart" as const,
+    productId: "SAMPLE1234",
+    productUrl: url,
+  };
+  const refusal = {
+    status: "attention",
+    reason: "blocked",
+    url: "https://www.swiggy.com/instamart",
+  };
+  const reply = (message: object) => ({
+    type: "message",
+    url,
+    data: JSON.stringify({ type: "thriftto-cart", added: 0, ...message }),
+  });
+  for (const [event, left] of [
+    [reply({ status: "added", added: 1, priceInr: "30" }), undefined],
+    [reply({ status: "price_changed", priceInr: "31" }), undefined],
+    [
+      reply({ status: "failed", reason: "not_confirmed", observed: 2 }),
+      undefined,
+    ],
+    [reply({ status: "attention", page: "location" }), "location"],
+    [reply({ status: "failed", reason: "price_unreadable" }), "blocked"],
+    [{ type: "error", url }, "blocked"],
+  ] as const) {
+    let current = cart.addToCart([], line);
+    const app = renderScreen(
+      "App",
+      {},
+      {
+        "./Cart.tsx": {
+          useCart: () => ({ cart: current, ready: true }),
+          CartSheet: "Cart",
+        },
+        "./Stores": {
+          useConnected: () => ({
+            connected: ["instamart"],
+            states: {},
+            record() {},
+          }),
+          HiddenPages: "jobs",
+          Results: "results",
+          StorePage: "page",
+          ConnectStores: "chooser",
+        },
+      },
+    );
+    const refused = () => app.find("chooser").props.results.instamart?.reason;
+    app.press("Connect your stores. 1 of 7 connected");
+    act(() =>
+      app.find("chooser").props.open({
+        provider: "instamart",
+        uri: refusal.url,
+        mode: "address",
+      }),
+    );
+    act(() => app.find("page").props.unverified("address", refusal));
+    act(() => app.find("page").props.close());
+    assert.equal(refused(), "blocked");
+    app.press("View cart, 1 items");
+    const sheet = renderScreen("Cart", {
+      cart: current,
+      connected: ["instamart"],
+      offers: [],
+      answered: app.find("Cart").props.answered,
+      update: async (change: (items: typeof current) => typeof current) => {
+        current = change(current);
+        return true;
+      },
+    });
+    sheet.press("Checkout on Instamart");
+    await act(async () => sheet.find("approval").props.onConfirm());
+    const { jobs, report } = sheet.find("sheet").props.background.props;
+    await act(async () => report(jobs[0].id, event));
+    act(() => app.find("Cart").props.close());
+    assert.equal(refused(), left);
+    act(() => {
+      sheet.renderer.unmount();
+      app.renderer.unmount();
+    });
+  }
+});

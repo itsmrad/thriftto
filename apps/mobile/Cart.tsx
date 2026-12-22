@@ -205,7 +205,7 @@ export function CartSheet({
   setOffers: (next: ReviewItem[]) => void;
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
-  answered?: (provider: Provider, outcome: StoreResult) => void;
+  answered?: (provider: Provider, outcome?: StoreResult) => void;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
   unconfirmed: readonly Provider[];
@@ -412,6 +412,11 @@ export function CartSheet({
         });
       },
       update: (_, result) => {
+        // A timeout or a page that didn't load is no answer, so it leaves an old refusal alone.
+        if (result.status === "attention") {
+          if (result.reason !== "error") answered?.(provider, result);
+        } else if (result.status !== "failed" || result.observed !== undefined)
+          answered?.(provider);
         if (result.status !== "progress")
           setRunning((state) => state && { ...state, done: state.done + 1 });
       },
