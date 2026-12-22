@@ -112,6 +112,8 @@ export type Line = {
   source: string;
   intent?: Intent;
   items?: ReviewItem[];
+  /** The stores that answered this line's search, with products or without. */
+  answered?: Provider[];
   chosen?: ReviewItem;
   store?: Provider;
 };
@@ -191,7 +193,7 @@ function identical(item: ReviewItem, chosen: ReviewItem) {
 export function latestLines(lines: Line[]) {
   const quotes = latestQuotes(lines.flatMap((line) => line.items ?? []));
   return lines.map((line): Line => {
-    const { id, source, intent, chosen, items, store } = line;
+    const { id, source, intent, chosen, items, answered, store } = line;
     if (!items || !intent) return line;
     const latest = chosen && quotes.get(quoteKey(chosen));
     const current = [
@@ -202,6 +204,7 @@ export function latestLines(lines: Line[]) {
       source,
       intent,
       items: current,
+      ...(answered ? { answered } : {}),
       ...(store ? { store } : {}),
       ...(latest?.available && chosen && identical(latest, chosen)
         ? { chosen: latest }

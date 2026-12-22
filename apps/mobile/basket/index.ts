@@ -46,6 +46,9 @@ export type BasketPlan = {
   totalPaise: number | null;
 };
 
+/** A store that is not in the number of stores compared, and why. Without a price it may not have answered at all. */
+export type LeftOut = { provider: Provider; reason: string; priced: boolean };
+
 const normalize = (s: string) => s.toLowerCase().trim().replace(/\s+/g, " ");
 const pack = (s: string) => normalize(s).replace(/(\d) (kg|g|ml|l)\b/g, "$1$2");
 
@@ -229,6 +232,7 @@ export function optimizeBasket({
   const quotes = [
     ...latestQuotes(offers.filter((o) => o.pin === pin)).values(),
   ];
+  const clash = new Set<Provider>();
   for (const provider of stores) {
     const candidates = quotes.filter((o) => o.provider === provider);
     const branches = new Set(
@@ -237,6 +241,7 @@ export function optimizeBasket({
         .map((i) => i.storeId),
     );
     if (!branches.size) for (const o of candidates) branches.add(o.storeId);
+    if (branches.size > 1) clash.add(provider);
     if (branches.size !== 1) continue;
     for (const o of candidates)
       if (branches.has(o.storeId)) latest.set(`${provider}:${o.productId}`, o);
@@ -249,6 +254,9 @@ export function optimizeBasket({
     if (group) group.push(offer);
     else byLabel.set(key, [offer]);
   }
+  // What each store alone could deliver, pins aside.
+  const alone = new Map<number, { items: number; paise: number }>();
+  const old = new Set<number>();
   const currentChoices: Choice[] = [];
   const rows = cart.map((item) => {
     if (item.pin !== pin) return [];
@@ -257,6 +265,7 @@ export function optimizeBasket({
       return [];
     }
     const row = new Map<string, Choice>();
+    const cheapest = new Map<number, number>();
     if (
       !Number.isInteger(item.quantity) ||
       item.quantity < 1 ||
@@ -273,15 +282,11 @@ export function optimizeBasket({
         normalize(offer.variant) !== variant
       )
         continue;
-      if (
-        (needsReview(item) ||
-          item.pinned ||
-          offer.provider === item.provider) &&
-        original !== offer
-      )
-        continue;
+      if (offer.provider === item.provider && original !== offer) continue;
+      const movable = original === offer || !(needsReview(item) || item.pinned);
       if (quoteAge(offer.observedAt, now).stale) {
-        if (!stale.includes(item.key)) stale.push(item.key);
+        old.add(store);
+        if (movable && !stale.includes(item.key)) stale.push(item.key);
         continue;
       }
       if (
@@ -291,12 +296,18 @@ export function optimizeBasket({
         continue;
       const cost = paise(offer.priceInr) * item.quantity;
       if (!cost) continue;
+      cheapest.set(store, Math.min(cost, cheapest.get(store) ?? cost));
+      if (!movable) continue;
       const c = { item, offer, cost, store };
       if (original === offer) currentChoices.push(c);
       // A dearer offer of the same store may lift its order to free delivery, so each price stays.
       const key = `${store}:${cost}`;
       const prior = row.get(key);
       if (!prior || offer.productId < prior.offer.productId) row.set(key, c);
+    }
+    for (const [store, cost] of cheapest) {
+      const { items = 0, paise = 0 } = alone.get(store) ?? {};
+      alone.set(store, { items: items + 1, paise: paise + cost });
     }
     return [...row.values()].sort(
       (a, b) => a.cost - b.cost || a.store - b.store,
@@ -311,31 +322,45 @@ export function optimizeBasket({
     Number.isInteger(maxOrders) ? maxOrders : 0,
     current,
   );
-  // A store with unknown fees is in no plan, so say so when its items alone cost less than the best one.
-  const floor = rows.reduce((sum, row) => sum + (row[0]?.cost ?? 0), 0);
-  const total = best?.totalPaise ?? null;
-  const uncompared = stores.filter(
-    (p, s) =>
-      total !== null &&
-      !best?.orders.some((order) => order.provider === p) &&
-      rows.some((row) => {
-        const c = row.find(({ store }) => store === s);
-        return (
-          c &&
-          floor + c.cost - (row[0]?.cost ?? 0) < total &&
-          feesFor({ ...fees[p], bill: undefined }, c.cost) === null
-        );
-      }),
-  );
+  const compared: FeeState[] = [];
+  const left: LeftOut[] = [];
+  for (const provider of PROVIDERS) {
+    const store = stores.indexOf(provider);
+    const { items, paise } = alone.get(store) ?? { items: 0, paise: 0 };
+    const state = feeState(fees[provider], paise);
+    const reason = unconfirmed.includes(provider)
+      ? "location not confirmed"
+      : clash.has(provider)
+        ? "prices from two branches"
+        : items < cart.length
+          ? old.has(store)
+            ? "prices out of date"
+            : `${items} of ${cart.length} ${cart.length === 1 ? "item" : "items"}`
+          : state === "unknown"
+            ? "fees not known"
+            : belowMinimum(fees[provider], paise)
+              ? "order too small"
+              : undefined;
+    if (!reason) compared.push(state);
+    else
+      left.push({
+        provider,
+        reason,
+        priced:
+          connected.includes(provider) &&
+          quotes.some((offer) => offer.provider === provider),
+      });
+  }
   const states = best?.orders.map((order) => order.feeState) ?? [];
+  // The number counts single stores, so a plan split over several, or held by a pin, is not called the lowest.
+  const [only, ...more] = best?.orders ?? [];
   const lowest =
-    exact && total !== null && !uncompared.length
-      ? // Any other plan is an estimate, because a bill holds for one item total.
-        claim(
-          rows.some((row) => row.length > 1)
-            ? [...states, "estimated"]
-            : states,
-        )?.lowest
+    exact &&
+    only &&
+    !more.length &&
+    !cart.some((item) => item.pinned) &&
+    !left.some(({ provider }) => provider === only.provider)
+      ? claim(compared)?.lowest
       : undefined;
   const savingsPaise =
     current?.totalPaise != null && best?.totalPaise != null
@@ -388,9 +413,7 @@ export function optimizeBasket({
     savingsPaise,
     difference,
     lowest,
-    uncompared: uncompared.length
-      ? `Not compared, fees not known: ${uncompared.map((p) => STORES[p].name).join(", ")}.`
-      : undefined,
+    left,
     actions,
     nudges,
     exact,

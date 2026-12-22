@@ -1,4 +1,4 @@
-import type { Provider } from "../capture.ts";
+import { PROVIDERS, type Provider } from "../capture.ts";
 
 export const FEE_NOTICE = "Estimated, the store shows the final amount.";
 
@@ -156,18 +156,29 @@ export function feeState(rule: StoreFees, subtotal: number): FeeState {
 
 const LIMIT = "on items and estimated fees. Other charges not known.";
 
+/** The one wording of "Lowest", for a price and for a basket: plain, with the number of stores compared, or none. */
+export function lowestOf(count: number, all: boolean) {
+  if (all) return { all, label: "Lowest", short: "Lowest" };
+  return count < 2
+    ? undefined
+    : {
+        all,
+        label: `Lowest of the ${count} stores checked`,
+        short: `Lowest of ${count}`,
+      };
+}
+
 /**
- * The only place that decides what a comparison of baskets may say on screen or aloud: "lowest", "recommended" or a
- * difference in money. Pass the fee state of every order on both sides. With an unknown fee it may say nothing; with
- * an estimate only what `lowest` and `difference` say, which hold the limit; only read fees allow a plain claim.
+ * The only place that decides what a comparison of baskets may say on screen or aloud. With an unknown fee it may say
+ * nothing; with an estimate only with the limit; only read fees allow a plain claim.
+ * `difference` wants the fee state of every order on both sides, `lowest` one for each store that was compared.
  */
 export function claim(fees: readonly FeeState[]) {
   if (fees.includes("unknown")) return;
-  const plain = fees.every((state) => state === "read");
-  const end = plain ? "in total." : LIMIT;
+  const end = fees.every((state) => state === "read") ? "in total." : LIMIT;
+  const low = lowestOf(fees.length, fees.length === PROVIDERS.length);
   return {
-    plain,
-    lowest: `Lowest ${end}`,
+    lowest: low && `${low.label}${low.all ? "" : ","} ${end}`,
     difference: (text: string) => `${text} ${end}`,
   };
 }

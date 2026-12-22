@@ -46,6 +46,7 @@ import {
   INSTAMART_BUSY,
   type Job,
   PRODUCTION_PARALLEL,
+  replied,
   type StoreResult,
   setupPage,
 } from "./search";
@@ -53,6 +54,7 @@ import {
   basketAdvice,
   cartSummary,
   currentPrice,
+  leftOut,
   nextOrder,
   type OrderSession,
   RECHECK_LIMIT,
@@ -241,6 +243,8 @@ export function CartSheet({
   setOrders,
   cart,
   answered,
+  heard,
+  hear,
   update,
   connected,
   unconfirmed,
@@ -260,6 +264,9 @@ export function CartSheet({
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
   answered?: (provider: Provider, outcome?: StoreResult) => void;
+  /** The stores that answered a search for something in this cart. */
+  heard: readonly Provider[];
+  hear: (stores: readonly Provider[]) => void;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
   unconfirmed: readonly Provider[];
@@ -399,6 +406,7 @@ export function CartSheet({
       update: (job, result) => {
         completed.add(job.id);
         answered?.(job.provider, result);
+        if (replied(result)) hear([job.provider]);
         if (result.status === "found") partial.push(...result.items);
         setProgress({ done: completed.size, total: batch.length });
       },
@@ -843,10 +851,10 @@ export function CartSheet({
           <Text accessibilityRole="header" style={s.save}>
             {(suggestion && !busy
               ? suggestion.difference
-              : (plan.pinned ?? plan.lowest)) ?? plan.uncompared}
+              : (plan.pinned ?? plan.lowest)) ?? "Your plan"}
           </Text>
-          {(suggestion || plan.pinned) && plan.uncompared && (
-            <Text style={s.note}>{plan.uncompared}</Text>
+          {!!plan.left.length && (
+            <Text style={s.note}>{leftOut(plan.left, heard)}</Text>
           )}
           <Text style={s.note}>
             {plan.single

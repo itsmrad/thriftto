@@ -276,7 +276,7 @@ function renderScreen(
                   : "CartSheet")
           ];
   assert.ok(Component);
-  props = { unconfirmed: [], ...props };
+  props = { unconfirmed: [], heard: [], hear: () => {}, ...props };
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(createElement(Component, props), {
@@ -3270,6 +3270,7 @@ test("the cart shows what auto-adjust saves against one store, applies the split
       .map((node) => [node.props.children].flat().join(""));
   for (const text of [
     "₹35 less than your cart now on items and estimated fees. Other charges not known.",
+    "Not compared: Instamart, BigBasket, Amazon Now, JioMart.",
     "All from Flipkart Minutes: ₹569 · estimated",
     "3 orders · estimated",
     "₹544",
@@ -3284,6 +3285,7 @@ test("the cart shows what auto-adjust saves against one store, applies the split
     1,
     "one comparison, with one baseline",
   );
+  assert.ok(!texts().some((text) => /[Ll]owest/.test(text)));
   assert.ok(!texts().includes("Ghee 500 ml ×1: Blinkit → Zepto"));
   press("See changes, 2");
   for (const text of [
@@ -3340,6 +3342,10 @@ test("the cart shows what auto-adjust saves against one store, applies the split
   act(() => warned.renderer.unmount());
   current = current.map(({ pinned: _, ...item }) => item);
   const after = open();
+  const header = after.renderer.root
+    .findAll((node) => node.props.accessibilityRole === "header")
+    .map((node) => [node.props.children].flat().join(""));
+  assert.ok(header.includes("Your plan"), "three stores share it: no claim");
   after.press("Oil, 500 ml, auto-adjust. Pin to Flipkart Minutes");
   assert.equal(current.find((item) => item.label === "Oil")?.pinned, true);
   act(() => after.renderer.unmount());

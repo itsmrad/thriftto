@@ -494,7 +494,9 @@ test("no screen claims a lowest price or a saving without its limit", async (t) 
       ),
     ),
   ];
-  assert.ok(claims.some((text) => /^Lowest on/.test(text)));
+  assert.ok(
+    claims.some((text) => /^Lowest of the 2 stores checked, on/.test(text)),
+  );
   assert.ok(claims.some((text) => /^Pinned items cost/.test(text)));
   assert.ok(claims.some((text) => /^Apply suggestion.*less than/.test(text)));
   assert.deepEqual(
@@ -508,6 +510,26 @@ test("no screen claims a lowest price or a saving without its limit", async (t) 
       "Blinkit, ₹45, +₹13 more than Zepto, in stock, Seen just now",
     ],
   );
+});
+test("the cart counts the stores it compared and gives the reason for each other one", async (t) => {
+  const five = ["blinkit", "zepto", "bigbasket", "flipkart-minutes", "jiomart"];
+  const ui = await launch(t, false, five, undefined, null);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  await ui.capture("bigbasket", []);
+  await ui.capture("flipkart", [], "blocked");
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Zepto, ₹30/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^View cart/);
+  await ui.press(/^Amul .*Switch to auto-adjust/);
+  const reasons =
+    /Left out: Blinkit \(fees not known\), BigBasket \(0 of 1 item\)\. Not compared: Instamart, Amazon Now, Flipkart Minutes, JioMart\./;
+  assert.match(ui.text(), reasons);
+  // Only Zepto could be compared, so nothing is said to be the lowest.
+  assert.match(ui.text(), /Your plan/);
+  assert.doesNotMatch(ui.text(), /Lowest[^|]* on items/);
 });
 test("with the real fee settings a Blinkit cart shows no full total, saving or plan", async (t) => {
   const ui = await results(t, null);

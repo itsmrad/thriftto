@@ -13,8 +13,9 @@ import {
 } from "./list";
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
-import { type Job, PRODUCTION_PARALLEL, startSearch } from "./search";
+import { type Job, PRODUCTION_PARALLEL, replied, startSearch } from "./search";
 import {
+  leftOut,
   NONE_CONFIRMED,
   noneConfirmed,
   relevance,
@@ -81,7 +82,9 @@ export function Assistant({
       setBusy("");
       setJobs([]);
     }
-    setLines((current) => current.map(({ items, chosen, ...line }) => line));
+    setLines((current) =>
+      current.map(({ items, chosen, answered, ...line }) => line),
+    );
   }, [scope]);
   useEffect(
     () => () => {
@@ -152,6 +155,7 @@ export function Assistant({
     if (!line.intent || !searchPin) return;
     setBusy(`Searching for ${query}…`);
     setMessage("");
+    const heard: Provider[] = [];
     run.current = startSearch({
       parallel: PRODUCTION_PARALLEL,
       pin: searchPin,
@@ -160,7 +164,10 @@ export function Assistant({
         ? connected.filter((p) => p === line.store)
         : connected,
       mount: setJobs,
-      update: answered,
+      update: (provider, result) => {
+        if (replied(result)) heard.push(provider);
+        answered(provider, result);
+      },
       done: (items) => {
         run.current = undefined;
         const score = relevance(query);
@@ -169,6 +176,7 @@ export function Assistant({
           source: line.source,
           ...(line.store ? { store: line.store } : {}),
           ...(line.intent ? { intent: line.intent } : {}),
+          answered: heard,
           items: items.filter(score).sort((a, b) => score(b) - score(a)),
         });
         setBusy("");
@@ -412,7 +420,11 @@ export function Assistant({
                       : " · estimated"}
                   </Text>
                   {[
-                    plan.lowest ?? plan.uncompared,
+                    plan.lowest,
+                    leftOut(
+                      plan.left,
+                      lines.flatMap((line) => line.answered ?? []),
+                    ),
                     ...plan.best.orders.map((o) => o.minimumNote),
                   ].map(
                     (note) =>

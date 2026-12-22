@@ -10,6 +10,7 @@ import {
   claim,
   FEE_CONFIG,
   feesFor,
+  type LeftOut,
   latestQuotes,
   optimizeBasket,
   quoteKey,
@@ -277,6 +278,24 @@ export function notCompared(missing: readonly Provider[], short = false) {
   return `Not compared: ${missing.length > 2 ? `${missing.length} stores` : names}`;
 }
 
+/** Names every store outside a basket's comparison: "Not compared" only if it gave no answer, else the true reason. */
+export function leftOut(
+  left: readonly LeftOut[],
+  answered: readonly Provider[],
+) {
+  const silent = (store: LeftOut) =>
+    !store.priced && !answered.includes(store.provider);
+  const known = left
+    .filter((store) => !silent(store))
+    .map(({ provider, reason }) => `${STORES[provider].name} (${reason})`);
+  return [
+    known.length ? `Left out: ${known.join(", ")}.` : undefined,
+    notCompared(left.filter(silent).map(({ provider }) => provider)),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** Shown beside a cart total that includes prices which may be for another area. */
 export function totalNote(
   cart: readonly Pick<CartItem, "provider">[],
@@ -493,7 +512,7 @@ export function autoAdjust(
           )
         : undefined,
     lowest: result.lowest,
-    uncompared: result.uncompared,
+    left: result.left,
   };
 }
 
