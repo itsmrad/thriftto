@@ -687,6 +687,12 @@ function instamart(options: {
   sheet?: boolean;
   before?: string;
   after?: string;
+  locality?: string;
+  /** The page was already told to share before it reloaded. */
+  reloaded?: string;
+  /** The person taps the store's own button after the script gave up. */
+  tap?: string;
+  extra?: string;
 }) {
   const {
     hasPoint = true,
@@ -694,6 +700,10 @@ function instamart(options: {
     sheet = true,
     before,
     after,
+    locality = area.locality,
+    reloaded,
+    tap,
+    extra = "",
   } = options;
   const { document, window: dom } = parseHTML(
     readFileSync(
@@ -718,42 +728,74 @@ function instamart(options: {
     actions.push("open");
     document.body.append(dialog);
   });
+  address.insertAdjacentHTML("afterend", extra);
+  for (const el of document.querySelectorAll("#extra"))
+    el.addEventListener("click", () => actions.push("pressed something else"));
+  let next = after;
   dialog.querySelector("#share")?.addEventListener("click", () => {
     actions.push("share");
     dialog.remove();
-    if (after) address.textContent = after;
+    if (next !== undefined) address.textContent = next;
   });
   let front: Element;
   Object.assign(dom.HTMLElement.prototype, {
     getBoundingClientRect(this: Element) {
       front = this;
-      return { width: 30, height: 30, left: 0, top: 0 };
+      // The search bar and the promotion are on other lines than the address.
+      const top = /^(?:Search for|Best offers)/.test(this.textContent ?? "")
+        ? 60
+        : 0;
+      return { width: 30, height: 30, left: 0, top };
     },
   });
-  Object.assign(document, { elementFromPoint: () => front });
+  // linkedom has no capture phase, so a person's tap reaches these first by hand.
+  const captured: ((event: object) => void)[] = [];
+  const listen = document.addEventListener.bind(document);
+  Object.assign(document, {
+    elementFromPoint: () => front,
+    addEventListener: (
+      type: string,
+      fn: (event: object) => void,
+      options: unknown,
+    ) => (type === "click" ? captured.push(fn) : listen(type, fn, options)),
+  });
   const url = setupPage("instamart", "address").uri;
   const window = {
     ReactNativeWebView: { postMessage: (text: string) => actions.push(text) },
     dispatchEvent: () => actions.push("point off"),
   };
-  runInNewContext(locationScript, {
-    window,
-    top: window,
-    document,
-    location: { href: url, pathname: "/instamart" },
-    target: {
-      ...area,
-      provider: "instamart",
-      url,
-      token: "t",
-      hasPoint,
-      check,
-    },
-    Event: dom.Event,
-    HTMLInputElement: dom.HTMLInputElement,
-    setTimeout: (fn: () => void) => fn(),
-  });
-  return actions.map((text) => text.replace("thriftto-location:t:", ""));
+  const inject = (check: boolean) =>
+    runInNewContext(locationScript, {
+      window,
+      top: window,
+      document,
+      location: { href: url, pathname: "/instamart" },
+      target: {
+        pin: area.pin,
+        locality,
+        provider: "instamart",
+        url,
+        token: "t",
+        hasPoint,
+        check,
+        ...(reloaded && { shared: reloaded }),
+      },
+      Event: dom.Event,
+      HTMLInputElement: dom.HTMLInputElement,
+      setTimeout: (fn: () => void) => fn(),
+    });
+  inject(check);
+  if (tap !== undefined) {
+    next = tap;
+    document.body.append(dialog);
+    const share = dialog.querySelector<HTMLElement>("#share");
+    for (const fn of captured) fn({ target: share });
+    share?.click();
+    inject(true);
+  }
+  return actions
+    .map((text) => text.replace("thriftto-location:t:", ""))
+    .filter((text) => !/^shared:-?\d+$/.test(text));
 }
 
 test("Instamart's Share location sheet is answered with the chosen delivery point", () => {
@@ -777,23 +819,78 @@ test("Instamart's Share location sheet is answered with the chosen delivery poin
   ]);
 });
 
-test("Instamart's location is never assumed when the sheet stays or changes nothing", () => {
+test("Instamart's location is never assumed when the sheet stays or the header proves nothing", () => {
   // Without a chosen point the button would send the phone's own location.
   assert.deepEqual(instamart({ hasPoint: false }), ["manual"]);
-  // The chosen point stays available, so one tap on the store page can still finish it.
   assert.deepEqual(instamart({}), ["share", "manual"]);
-  assert.deepEqual(instamart({ check: true }), ["manual"]);
+  // Done names the button only while it is there to tap.
+  assert.deepEqual(instamart({ check: true }), ["tap-share"]);
   assert.deepEqual(instamart({ check: true, sheet: false }), ["manual"]);
-  assert.deepEqual(
-    instamart({
-      check: true,
-      sheet: false,
-      before: "Tower Road ⌄ Sample City",
-    }),
-    ["point off", "unknown"],
-  );
+  const other = "Other Area ⌄ Sample City";
+  for (const after of [other, "", "Location Unserviceable"])
+    assert.deepEqual(
+      instamart({ before: other, after }),
+      ["share", "manual"],
+      after,
+    );
+  assert.deepEqual(instamart({ check: true, sheet: false, before: other }), [
+    "manual",
+  ]);
   assert.deepEqual(instamart({ after: "Other Area 560001 ⌄ Sample City" }), [
     "share",
     "manual",
   ]);
+});
+
+test("a person's own tap on Share location counts like ours, but only if the header changes", () => {
+  const other = "Other Area ⌄ Sample City";
+  for (const [tap, expected] of [
+    ["Tower Road ⌄ Sample City", ["point off", "unknown"]],
+    [other, ["manual"]],
+  ] as const)
+    assert.deepEqual(
+      instamart({ check: true, before: other, tap }),
+      ["tap-share", "share", ...expected],
+      tap,
+    );
+});
+
+test("a reload after Share location never presses or reopens the sheet again", () => {
+  assert.deepEqual(instamart({ reloaded: "1" }), ["tap-share"]);
+  assert.deepEqual(
+    instamart({ reloaded: "1", sheet: false, before: "Tower Road" }),
+    ["point off", "unknown"],
+  );
+});
+
+test("Instamart's address match needs the same city whenever the header shows more", () => {
+  const locality = "Sector 5, Gurugram";
+  for (const [header, matched] of [
+    ["Sector 5 ⌄ Noida", false],
+    ["Sector 5 ⌄ Tower Road, Gurgaon, Haryana", true],
+    ["Sector 5 ⌄", true],
+  ] as const)
+    assert.equal(
+      instamart({ sheet: false, before: header, locality }).includes(
+        "synced",
+      ) &&
+        !instamart({ sheet: false, before: header, locality }).includes("open"),
+      matched,
+      header,
+    );
+});
+
+test("a button beside Instamart's account icon is never taken for the address", () => {
+  const cart = '<button type="button" id="extra">Cart Sample City</button>';
+  assert.deepEqual(instamart({ sheet: false, before: "", extra: cart }), [
+    "manual",
+  ]);
+  assert.deepEqual(
+    instamart({
+      sheet: false,
+      before: `${area.locality} ⌄ Sample City`,
+      extra: cart,
+    }),
+    ["point off", "synced"],
+  );
 });

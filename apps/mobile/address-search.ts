@@ -47,13 +47,12 @@ export function interruption(): Page | undefined {
         ].map((attr) => node.getAttribute(attr)),
       )
       .join(" ");
-    // Instamart's location sheet also offers sign-in for saved addresses.
-    const text =
-      // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden controls in rendered dialogs.
-      `${dialog.innerText ?? dialog.textContent ?? ""} ${labels}`.replace(
-        /share location to find the closest instamart store[\s\S]*login to see your saved addresses/i,
-        "location",
-      );
+    // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden controls in rendered dialogs.
+    const shown = `${dialog.innerText ?? dialog.textContent ?? ""} ${labels}`;
+    // Instamart's location sheet only offers sign-in for saved addresses.
+    const text = /\bclosest instamart store\b/i.test(shown)
+      ? shown.replace(/\blogin to see your saved addresses\b/i, "")
+      : shown;
     if (
       /\b(?:log[- ]?in|sign[- ]?in|otp|one.time.code|phone(?: number)?|mobile number|tel|password)\b/i.test(
         text,

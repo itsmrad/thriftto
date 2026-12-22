@@ -378,6 +378,7 @@ export function StorePage({
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
   const activeUrl = useRef(page.uri);
+  const pressed = useRef<string>(undefined);
   const isLocationPage = (url: string) =>
     url === addressUrl ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
@@ -456,6 +457,7 @@ export function StorePage({
           url: activeUrl.current,
           token: channel.current,
           ...(point && { hasPoint: true }),
+          ...(pressed.current && { shared: pressed.current }),
           check,
         };
     if (!accountOnly) {
@@ -631,6 +633,10 @@ export function StorePage({
                 return;
               }
               if (accountOnly || !sync) return;
+              if (/^shared:-?\d{1,10}$/.test(state)) {
+                pressed.current = state.slice(7);
+                return;
+              }
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
                   logLocationTrace(
@@ -669,7 +675,7 @@ export function StorePage({
                 setNotice(
                   state === "login"
                     ? "Sign in to set location"
-                    : page.provider === "instamart" && point
+                    : state === "tap-share"
                       ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
                       : `Finish location on ${name}. Choose ${locality} and tap Done.`,
                 );

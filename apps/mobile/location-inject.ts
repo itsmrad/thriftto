@@ -12,6 +12,7 @@ type Target = {
   token: string;
   check: boolean;
   hasPoint?: boolean;
+  shared?: string;
   accountOnly?: boolean;
 };
 declare const target: Target;
@@ -61,6 +62,13 @@ function words(value: string) {
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 }
+/** Stores still use the older names of these cities. */
+function sameCity(value: string) {
+  return value
+    .replace(/\bbangalore\b/g, "bengaluru")
+    .replace(/\bgurgaon\b/g, "gurugram")
+    .replace(/\bnew delhi\b/g, "delhi");
+}
 function label(el: HTMLElement) {
   // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
   return `${el.innerText ?? ""} ${el.getAttribute("aria-label") ?? ""}`
@@ -103,13 +111,91 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
       locality.length >= 4 &&
       /\p{L}/u.test(locality) &&
       ` ${text} `.includes(` ${locality} `)
-    )
-      return true;
+    ) {
+      if (target.provider !== "instamart") return true;
+      // "Sector 5" exists in many cities, so anything shown after it must name the chosen one.
+      const [, ...more] = target.locality.split(",");
+      const city = sameCity(words(more.pop() ?? ""));
+      const rest = ` ${text} `.replaceAll(` ${locality} `, " ").trim();
+      return !rest || !city || ` ${sameCity(rest)} `.includes(` ${city} `);
+    }
   }
   return (
     !saved &&
     !!words(target.locality) &&
     ` ${text} `.includes(` ${words(target.locality)} `)
+  );
+}
+
+/** Instamart's address has no marker of its own; it sits on the account icon's line. */
+function instamartAddress(icon: Element | null | undefined) {
+  const line = icon?.getBoundingClientRect();
+  let inner = icon;
+  for (let i = 0; line && inner && i < 4; i++) {
+    const row: Element | null = inner.parentElement;
+    if (!row || row.matches("body,main")) break;
+    const beside = Array.from(row.children).filter((el): el is HTMLElement => {
+      const box = el.getBoundingClientRect();
+      return (
+        el !== inner &&
+        /\p{L}/u.test(label(el as HTMLElement)) &&
+        box.top < line.top + line.height &&
+        box.top + box.height > line.top
+      );
+    });
+    if (beside.length) {
+      // A cart, sign-in or app button there is not an address, and must not be pressed.
+      const address = beside.filter(
+        (el) =>
+          !el.matches("button,a,input") && !el.querySelector("button,a,input"),
+      );
+      return address.length === 1 &&
+        label(address[0] as HTMLElement).length < 200
+        ? address[0]
+        : undefined;
+    }
+    inner = row;
+  }
+}
+/** Read from the page itself, because the sheet covers the header. */
+function instamartHeader() {
+  const address = instamartAddress(
+    document.querySelector('[data-testid="user-account-icon"]'),
+  );
+  return address ? label(address) : "";
+}
+function shareButtons() {
+  const share = visible(
+    'button,[role=button],[data-testid="set-gps-button"]',
+  ).filter(
+    (el) =>
+      /^(?:share(?: your)?|use (?:my )?current) location$/i.test(label(el)) &&
+      !el.closest("a,form"),
+  );
+  return share.filter(
+    (el) => !share.some((child) => child !== el && el.contains(child)),
+  );
+}
+/** A fingerprint, so the address itself never leaves the page. */
+function fingerprint(text: string) {
+  let hash = 0;
+  for (const char of text) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) | 0;
+  return `${hash}`;
+}
+/** The header's fingerprint when "Share location" was first pressed; the app hands it back after a reload. */
+const page = window as Window & { __thrifttoShared?: string };
+function sharedHeader() {
+  return page.__thrifttoShared ?? target.shared;
+}
+/** The store took the shared point but calls the place something else: usable, not confirmed. */
+function movedAfterShare() {
+  const from = sharedHeader();
+  const now = instamartHeader();
+  return (
+    from !== undefined &&
+    !!now &&
+    fingerprint(now) !== from &&
+    !/\badd your location\b|\bunserviceable\b|\bnot serviceable\b/i.test(now)
   );
 }
 
@@ -142,22 +228,10 @@ function deliveryChips(selector: string) {
     if (addresses.length) return addresses;
   }
   if (target.provider === "instamart" && !chips.length) {
-    // The address has no marker of its own; it sits beside the account icon.
-    let inner: Element | null | undefined = visible(
-      '[data-testid="user-account-icon"]',
-    )[0];
-    for (let i = 0; inner && i < 4; i++) {
-      const row: Element | null = inner.parentElement;
-      if (!row || row.matches("body,main")) break;
-      const beside = Array.from(row.children).filter(
-        (el): el is HTMLElement =>
-          el !== inner &&
-          /\p{L}/u.test(label(el as HTMLElement)) &&
-          label(el as HTMLElement).length < 200,
-      );
-      if (beside.length) return beside.length === 1 ? beside : [];
-      inner = row;
-    }
+    const address = instamartAddress(
+      visible('[data-testid="user-account-icon"]')[0],
+    );
+    return address ? [address] : [];
   }
   if (
     !["amazon-now", "flipkart-minutes", "bigbasket", "zepto"].includes(
@@ -252,7 +326,11 @@ function sync() {
   let before: string[] = [];
   let changed = "";
   let confirmed = false;
-  let detected = false;
+  // One press per sync: after a reload the sheet is not opened or answered again.
+  let detected =
+    target.provider === "instamart" &&
+    !target.check &&
+    sharedHeader() !== undefined;
   let allowed = false;
   let stable: HTMLElement | undefined;
   let interrupted = false;
@@ -302,12 +380,28 @@ function sync() {
     checkAccount();
     return;
   }
+  function noteShare() {
+    if (sharedHeader() !== undefined) return;
+    page.__thrifttoShared = fingerprint(instamartHeader());
+    post(`shared:${page.__thrifttoShared}`);
+  }
+  if (target.provider === "instamart" && target.hasPoint)
+    document.addEventListener(
+      "click",
+      ({ target: el }) => {
+        if (shareButtons().some((share) => share.contains(el as Node)))
+          noteShare();
+      },
+      true,
+    );
   function finish(state: string) {
     // A tap on Instamart's own "Share location" must still get the chosen point.
-    if (
-      target.hasPoint &&
-      !(target.provider === "instamart" && state === "manual")
-    )
+    const tappable =
+      target.provider === "instamart" &&
+      !!target.hasPoint &&
+      state === "manual";
+    if (tappable && shareButtons().length) state = "tap-share";
+    if (target.hasPoint && !tappable)
       window.dispatchEvent?.(new Event("thriftto-location-finished"));
     if (__DEV__) trace(state);
     reportSession();
@@ -420,17 +514,9 @@ function sync() {
       !target.check &&
       !detected
     ) {
-      const share = visible(
-        'button,[role=button],[data-testid="set-gps-button"]',
-      ).filter(
-        (el) =>
-          /^(?:share|use (?:my )?current) location$/i.test(label(el)) &&
-          !el.closest("a,form"),
-      );
-      const leaf = share.filter(
-        (el) => !share.some((child) => child !== el && el.contains(child)),
-      );
+      const leaf = shareButtons();
       if (leaf.length === 1 && leaf[0]) {
+        noteShare();
         detected = true;
         if (__DEV__) trace("detect");
         leaf[0].click();
@@ -720,9 +806,7 @@ function sync() {
       return finish(
         closed &&
           !pinShown &&
-          (target.provider !== "instamart" ||
-            ((target.check || detected) &&
-              !/\badd your location\b/i.test(label(document.body))))
+          (target.provider !== "instamart" || movedAfterShare())
           ? "unknown"
           : "manual",
       );
