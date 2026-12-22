@@ -36,19 +36,22 @@ function describeSplit(
       items.length === 1
         ? last
         : `${items.slice(0, -1).join(", ")} and ${last}`;
-    return `${products} on ${stores[o.provider]} (${rupees(o.itemsPaise + o.feesPaise)}${o.freeDelivery ? ", free delivery" : ""})`;
+    return `${products} on ${stores[o.provider]} (${rupees(o.itemsPaise + o.feesPaise)}${o.freeDelivery ? ", estimated free delivery" : ""})`;
   });
   const plan = `Buy ${orders.join("; ")}.`;
   const estimate = `Estimated total: ${rupees(total)}.`;
   if (!single) return `${plan} ${estimate} No single store covered the list.`;
   const difference = single.totalPaise - total;
   const baseline = `buying everything on ${stores[single.provider]}`;
-  const comparison =
+  // Stores have charges we don't know: every comparison states its limit.
+  const limit = "on items and estimated fees";
+  const comparison = `${
     difference > 0
-      ? `You save ${rupees(difference)} versus ${baseline}.`
+      ? `You save ${rupees(difference)} ${limit} versus ${baseline}.`
       : difference < 0
-        ? `That’s ${rupees(-difference)} more than ${baseline}.`
-        : `That matches the cost of ${baseline}.`;
+        ? `That’s ${rupees(-difference)} more ${limit} than ${baseline}.`
+        : `On items and estimated fees, that matches ${baseline}.`
+  } Other charges not known.`;
   if (emphasis === "saving" && difference > 0)
     return `${comparison} ${plan} ${estimate}`;
   return emphasis === "total"
@@ -164,11 +167,16 @@ export function createAssistant(
           total = rupees(input.totalPaise),
           orders = `${input.orders} order${input.orders === 1 ? "" : "s"}`;
         const sentence = {
-          saving: `Save ${saving} with ${orders} for an estimated ${total}.`,
-          total: `Your estimated total is ${total} across ${orders}, saving ${saving}.`,
-          orders: `With ${orders}, you could save ${saving} and pay about ${total}.`,
+          saving: `Save ${saving} on items and estimated fees with ${orders} for an estimated ${total}.`,
+          total: `Your estimated total is ${total} across ${orders}, saving ${saving} on items and estimated fees.`,
+          orders: `With ${orders}, you could save ${saving} on items and estimated fees and pay about ${total}.`,
         }[result.object.emphasis];
-        return { status: 200, body: explanation.parse({ sentence }) };
+        return {
+          status: 200,
+          body: explanation.parse({
+            sentence: `${sentence} Other charges not known.`,
+          }),
+        };
       } catch (error) {
         if (NoObjectGeneratedError.isInstance(error) && error.usage)
           settle(error.usage);

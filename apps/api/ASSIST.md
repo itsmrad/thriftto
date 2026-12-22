@@ -6,11 +6,11 @@ Set `ANTHROPIC_API_KEY` **only on the API**. The mobile client derives
 without generating tokens. Missing credentials return 503 `assistant unavailable`;
 local list parsing and comparisons still work.
 
-| Request                                                                                                                          | Response                                                       |
-| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `{"task":"basket","query":"doodh for two days"}`                                                                                 | `{"intents":[{"query":"milk","packHint":"500 ml","qty":2}]}`   |
-| `{"task":"match","offers":[{"title":"Amul Taaza Milk","pack":"500ml"},{"title":"Amul Taaza Homogenised Milk","pack":"500 ml"}]}` | `{"same":true}` or `{"same":false}`                            |
-| `{"task":"savings","totalPaise":24900,"savingsPaise":3000,"orders":2}`                                                           | `{"sentence":"Save ₹30 with 2 orders for an estimated ₹249."}` |
+| Request                                                                                                                          | Response                                                                                                            |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `{"task":"basket","query":"doodh for two days"}`                                                                                 | `{"intents":[{"query":"milk","packHint":"500 ml","qty":2}]}`                                                        |
+| `{"task":"match","offers":[{"title":"Amul Taaza Milk","pack":"500ml"},{"title":"Amul Taaza Homogenised Milk","pack":"500 ml"}]}` | `{"same":true}` or `{"same":false}`                                                                                 |
+| `{"task":"savings","totalPaise":24900,"savingsPaise":3000,"orders":2}`                                                           | `{"sentence":"Save ₹30 on items and estimated fees with 2 orders for an estimated ₹249. Other charges not known."}` |
 
 Inputs and outputs are strict. Spend and request counts are the only persisted
 assistant data. Never paste personal details. The matcher sends only product
@@ -27,6 +27,8 @@ For auto-adjust, send `task: "savings"` with `single` (cheapest complete
 `itemsPaise`, `feesPaise`, and `freeDelivery`). Product names stay out of
 the model prompt. The server renders the assignments and calculates the
 difference against the single-store estimate, not the current cart.
+Stores have charges we don't know, so every comparison says it covers items and
+estimated fees, followed by "Other charges not known."
 
 ## Production deployment
 
