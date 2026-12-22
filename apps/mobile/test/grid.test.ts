@@ -194,6 +194,7 @@ function render(component: string, props: Record<string, unknown>) {
     },
     "./capture": require("../capture.ts"),
     "./cart": cart,
+    "./basket": require("../basket/index.ts"),
     "./grid": grid,
     "./tokens": require("../tokens.ts"),
     "./quotes": require("../quotes.ts"),
@@ -388,6 +389,27 @@ test("the add sheet recommends auto-adjust, lists stores with deltas and pins a 
   assert.equal(close.mock.callCount(), 2);
   assert.deepEqual(haptics, ["success", "success"]);
   act(() => renderer.unmount());
+});
+
+test("auto-adjust promises nothing when the cheapest store is unsure or its fees are unknown", () => {
+  for (const [cheapest, unconfirmed] of [
+    ["blinkit", []],
+    ["zepto", ["zepto", "jiomart"]],
+  ] as const) {
+    const { renderer, label, texts } = render("AddSheet", {
+      product: product([quote(cheapest, "20"), quote("jiomart", "30")]),
+      cart: [],
+      connected: ["blinkit", "zepto", "jiomart"],
+      unconfirmed,
+      now,
+      reduced: true,
+      close: () => {},
+      add: () => {},
+    });
+    label("Auto-adjust, from ₹20");
+    assert.ok(!texts().some((text) => /Recommended|Cheapest/.test(text)));
+    act(() => renderer.unmount());
+  }
 });
 
 test("a product sold by one store hides auto-adjust and names the store", () => {
@@ -592,6 +614,7 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
   assert.ok(sheet.texts.includes("Save ₹2 vs the most expensive store"));
   assert.equal(sheet.texts.filter((text) => text === "Lowest").length, 1);
   assert.equal(count(sheet.texts), 2, "one store row, one pack");
+  assert.ok(sheet.labels.includes(`1 l, ₹35, ${note}`));
   const bare = show("ProductSheet", both, connected);
   assert.equal(count(bare.texts), 1);
   assert.ok(!bare.texts.some((text) => /Lowest|Save/.test(text)));

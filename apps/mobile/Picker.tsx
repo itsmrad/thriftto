@@ -140,7 +140,7 @@ export function ProductSheet({
                       <Button
                         key={pack.pack}
                         accessibilityRole="radio"
-                        accessibilityLabel={pack.pack}
+                        accessibilityLabel={`${pack.pack}, ${from ? price(from.pricePaise) : "No fresh price"}${from && !low && !allUnsure ? `, ${UNCONFIRMED}` : ""}`}
                         accessibilityState={{ checked: pack === group }}
                         style={[s.pack, pack === group && s.packOn]}
                         onPress={() => {

@@ -8,6 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { FEE_CONFIG, feesFor } from "./basket";
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import {
@@ -462,6 +463,9 @@ export function AddSheet({
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
+  const recommended =
+    !!best &&
+    feesFor(FEE_CONFIG.stores[best.item.provider], best.pricePaise) !== null;
   const labelled = !noneConfirmed(connected, unconfirmed);
   const options = storeOptions(pack, connected, unconfirmed, cart, now);
   const selectable = options.filter((o) => !o.reason);
@@ -587,7 +591,7 @@ export function AddSheet({
           <Button
             accessibilityRole="radio"
             accessibilityState={{ checked: choice === "auto", disabled: !low }}
-            accessibilityLabel={`Auto-adjust${unsure ? "" : ", recommended"}${low ? `, from ${price(low.pricePaise)}` : ""}. Cheapest store for your whole cart, picked at checkout`}
+            accessibilityLabel={`Auto-adjust${recommended ? ", recommended" : ""}${low ? `, from ${price(low.pricePaise)}` : ""}${recommended ? ". Cheapest store for your whole cart, picked at checkout" : ""}`}
             disabled={!low}
             onPress={() => setChoice("auto")}
             style={[s.option, choice === "auto" && s.optionOn]}
@@ -601,15 +605,19 @@ export function AddSheet({
               <Text numberOfLines={1} style={s.optionTitle}>
                 Auto-adjust
               </Text>
-              <Text numberOfLines={2} style={s.meta}>
-                Cheapest store for your whole cart
-              </Text>
+              {recommended && (
+                <Text numberOfLines={2} style={s.meta}>
+                  Cheapest store for your whole cart
+                </Text>
+              )}
             </View>
             <View style={s.end}>
               <Text style={s.optionPrice}>
                 {low ? price(low.pricePaise) : "—"}
               </Text>
-              {!unsure && <Text style={[s.meta, s.lowest]}>Recommended</Text>}
+              {recommended && (
+                <Text style={[s.meta, s.lowest]}>Recommended</Text>
+              )}
             </View>
           </Button>
         )}
