@@ -792,6 +792,40 @@ test("the pack size named in the search takes over a shown card once, and then s
   await ui.press("Close");
   assert.deepEqual(card(ui), ["Amul Toned Milk, 1 l, ₹58, on Zepto"]);
 });
+/** With these packs in the cart, a search for the litre shows Blinkit's half litre, then Zepto brings the litre. */
+const lateSearchedPack = async (t, ...packs) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", []);
+  await ui.capture("zepto", [milk("zepto", 0, 32), litre("zepto", 58)]);
+  for (const pack of packs) {
+    await ui.press(/^Add Amul Toned Milk, 500 ml, 2 options/);
+    await ui.press(pack);
+    await ui.press(/^Add 1 Amul/);
+  }
+  await ui.search("Amul Toned Milk 1 l");
+  await ui.capture("blinkit", [milk("blinkit", 0, 32)]);
+  assert.deepEqual(card(ui), ["Amul Toned Milk, 500 ml, ₹32, on Blinkit"]);
+  await ui.capture("zepto", [litre("zepto", 58)]);
+  return ui;
+};
+const quantities = (ui) =>
+  saved(ui).map(([, pack, , quantity]) => [pack, quantity]);
+test("ADD doesn't turn into the searched pack's stepper when that pack is in the cart", async (t) => {
+  const ui = await lateSearchedPack(t, "1 l");
+  assert.ok(!ui.labels().some((l) => /^(Add one more|Remove one)/.test(l)));
+  await ui.press("Add Amul Toned Milk, 500 ml, 2 options, 1 l in cart");
+  assert.ok(ui.label("500 ml").accessibilityState.checked);
+  assert.deepEqual(quantities(ui), [["1 l", 1]]);
+});
+test("a pack's + doesn't turn into the searched pack's + when both are in the cart", async (t) => {
+  const ui = await lateSearchedPack(t, "1 l", "500 ml");
+  await ui.press(/^Add one more Amul/);
+  assert.deepEqual(quantities(ui), [
+    ["1 l", 1],
+    ["500 ml", 2],
+  ]);
+});
 test("a searched pack size that is out of stock doesn't replace a shown card's pack", async (t) => {
   const ui = await launch(t);
   await ui.search("Amul Toned Milk 1 l");

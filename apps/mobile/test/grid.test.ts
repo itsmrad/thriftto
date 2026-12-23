@@ -700,6 +700,7 @@ test("a shown card in the searched size keeps its pack when another pack of that
       packs("500 ml", "1 l", "2 x 500 ml"),
       packs(...before),
       query,
+      [],
     )[0]?.packs[0]?.pack;
   assert.equal(shown("milk 1 l", "1 l"), "1 l");
   assert.equal(shown("milk 500ml", "1 l"), "500 ml");

@@ -102,12 +102,14 @@ export function sortProducts(
 
 /**
  * Cards already shown keep their place and their pack, so a store that answers late can't put another product or pack
- * under a finger. New ones follow. A pack gives way if no store has it in stock, or once to the size named in the search.
+ * under a finger. New ones follow. A pack gives way if no store has it in stock, or once to the size named in the search,
+ * but not while the product is in the cart: ADD or a pack's "+" would become another pack's "+".
  */
 export function keepPlaces(
   products: readonly ProductPacks[],
   shown: readonly ProductPacks[],
   query: string,
+  cart: readonly CartItem[],
 ) {
   const searched = searchedSize(query);
   const inStock = (pack: PackGroup) =>
@@ -123,6 +125,7 @@ export function keepPlaces(
       if (!kept || !inStock(kept)) return product;
       const pack =
         (!searched?.(kept.pack) &&
+          !productLines(cart, product).length &&
           product.packs.find((p) => searched?.(p.pack) && inStock(p))) ||
         kept;
       const others = product.packs.filter((entry) => entry !== pack);
@@ -143,6 +146,18 @@ export function cartLines(
       text(entry.pack) === text(pack) &&
       (entry.variant === undefined ||
         text(entry.variant) === text(item.variant)),
+  );
+}
+
+/** Cart lines for this product in any pack, oldest first. */
+export function productLines(
+  cart: readonly CartItem[],
+  { packs }: ProductPacks,
+) {
+  return cart.filter((line) =>
+    packs.some(
+      ({ items: [item] }) => item && cartLines([line], item, line.pack).length,
+    ),
   );
 }
 
