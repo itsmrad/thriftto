@@ -12,6 +12,8 @@ type Target = {
   locality: string;
   url: string;
   token: string;
+  /** Android: sends under the code of the moment. */
+  say?: (state: string) => void;
   /** Only read the page: open and choose nothing. */
   check: boolean;
   /** A check on a page that has only just loaded, so the header may still come. */
@@ -612,6 +614,7 @@ function sync() {
   let ticks = 0;
   let previous = "";
   function post(state: string) {
+    if (target.say) return target.say(state);
     (
       window as Window & {
         ReactNativeWebView?: { postMessage: (value: string) => void };
