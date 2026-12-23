@@ -332,7 +332,7 @@ test("a page being read out of sight isn't in our window, where a key could reac
     for (let at = page.parent; at; at = at.parent)
       assert.equal((at.type as unknown) === "Modal", false);
     // Home's scroll view takes a page away that lies outside it, and it never answers.
-    const { left, top, opacity } = page.parent?.props.style ?? {};
+    const { left, top, opacity } = holder(page)?.style ?? {};
     assert.deepEqual([left, top, opacity], [0, 0, 0]);
   }
 });
@@ -533,7 +533,7 @@ test("the normal build: one hidden Rapido load, one honest line each for Ola and
     "https://m.rapido.bike/unup-home/seo/Lime%20Street%2CBengaluru/Fern%20Park%2CBengaluru?version=v3",
   );
   assert.ok(String(page?.props.injectedJavaScript).includes("thriftto-page"));
-  assert.equal(page?.parent?.props.pointerEvents, "none");
+  assert.equal(holder(page)?.pointerEvents, "none");
   assert.doesNotMatch(app.words(), /Alder|Birch|Cedar|Test build/);
   for (const name of ["Ola", "Uber"]) {
     assert.ok(
@@ -557,6 +557,13 @@ test("the normal build: one hidden Rapido load, one honest line each for Ola and
   assert.match(app.words(), /switched off in this version/);
 });
 
+/** Our own view right around a page. */
+function holder(page: ReactTestInstance | undefined) {
+  let at = page?.parent;
+  while (at && typeof at.type !== "string") at = at.parent;
+  return at?.props;
+}
+
 /** Both native layers of the cover: a window of ours over the page, and a page deaf to touches. */
 function assertCovered(app: ReturnType<typeof phone>, what: string) {
   assert.equal(
@@ -565,17 +572,17 @@ function assertCovered(app: ReturnType<typeof phone>, what: string) {
     `our window: ${what}`,
   );
   for (const page of app.all("WebView")) {
-    const holder = page.parent?.props;
-    assert.equal(holder?.pointerEvents, "none", `deaf: ${what}`);
+    const around = holder(page);
+    assert.equal(around?.pointerEvents, "none", `deaf: ${what}`);
     assert.equal(
-      holder?.importantForAccessibility,
+      around?.importantForAccessibility,
       "no-hide-descendants",
       `a screen reader can't press either: ${what}`,
     );
   }
 }
 const isOpen = (app: ReturnType<typeof phone>) =>
-  app.all("WebView")[0]?.parent?.props.pointerEvents === "auto" &&
+  holder(app.all("WebView")[0])?.pointerEvents === "auto" &&
   app.all("Modal").every(({ props }) => !props.onShow);
 
 const TRIP = { pickup: PLACES[0], drop: PLACES[1] };
@@ -769,6 +776,11 @@ test("a test build refuses to open over a real company's page", async (t) => {
   assert.match(app.words(), /switched off in this version/);
   await app.wait(60_000);
   assertCovered(app, "a real company");
+});
+
+test("a page without a host becomes an empty one, as an iPhone closes the app over it", async (t) => {
+  const app = await companyPage(t, "about:blank");
+  assert.deepEqual(app.all("WebView")[0]?.props.source, { html: "" });
 });
 
 test("at the limit a company's page isn't opened either", async (t) => {

@@ -82,6 +82,8 @@ export function PlaceField({
         }
         placeholderTextColor={c.placeholder}
         selectionColor={c.selection}
+        cursorColor={c.ivory}
+        selectionHandleColor={c.ivory}
         style={s.input}
       />
       {found === "searching" && <Text style={s.under}>Searching…</Text>}

@@ -1,6 +1,6 @@
 /** The one way a ride company's page is put on screen. */
 import type { ComponentType } from "react";
-import { WebView } from "react-native-webview";
+import { WebView } from "../WebView";
 
 type Loaded = { nativeEvent: { url: string } };
 
