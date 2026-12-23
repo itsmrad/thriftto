@@ -78,12 +78,13 @@ const names = (p: Plain) => ({
   greenSoft: p.bg,
   onGreen: p.onbrand,
   glass: p.card,
-  hint: p.soft,
   pack: p.pack,
   onpack: p.onpack,
   blank: p.blank,
   edge: p.edge,
   press: p.press,
+  /** Ink at 8 %, seen on every ground. */
+  hint: `${p.ink}14`,
   /** Ink at 25 %. */
   selection: `${p.ink}40`,
 });

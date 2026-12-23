@@ -40,7 +40,7 @@ test("every colour except error and warning is a pure grey", () => {
   for (const mode of ["light", "dark"] as const)
     for (const [name, value] of Object.entries(themes[mode])) {
       if (name === "warning" || name === "amber") continue;
-      assert.match(value, /^#([0-9A-F]{2})\1\1(40)?$/, `${mode} ${name}`);
+      assert.match(value, /^#([0-9A-F]{2})\1\1(14|40)?$/, `${mode} ${name}`);
     }
 });
 
@@ -60,7 +60,6 @@ test("the palette is plain's", () => {
     amber: "warn",
     tinted: "soft",
     band: "soft",
-    hint: "soft",
     tile: "tile",
     mint: "brand",
     green: "brand",
@@ -74,7 +73,7 @@ test("the palette is plain's", () => {
   } as const;
   for (const mode of ["light", "dark"] as const) {
     const plain = shared.plain[mode];
-    const { selection, ...colours } = themes[mode];
+    const { selection, hint, ...colours } = themes[mode];
     assert.deepEqual(
       colours,
       Object.fromEntries(
@@ -82,6 +81,7 @@ test("the palette is plain's", () => {
       ),
     );
     assert.equal(selection, `${plain.ink}40`);
+    assert.equal(hint, `${plain.ink}14`);
     assert.ok(contrast(colours.onGreen, colours.amber) >= 4.5, `${mode} sign`);
   }
   assert.equal(themes.light.selection, "#00000040");

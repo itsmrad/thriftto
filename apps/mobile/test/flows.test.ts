@@ -21,14 +21,16 @@ import * as shopping from "../shopping.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
-function loadUiButton(native: Record<string, unknown>) {
+function loadUi(native: Record<string, unknown>) {
   const source = readFileSync(new URL("../ui.tsx", import.meta.url), "utf8");
   const { code } = transformSync(source, {
     loader: "tsx",
     jsx: "automatic",
     format: "cjs",
   });
-  const module = { exports: {} as { Button: ComponentType } };
+  const module = {
+    exports: {} as { Button: ComponentType; palette: Record<string, string> },
+  };
   runInNewContext(code, {
     module,
     exports: module.exports,
@@ -55,8 +57,9 @@ function loadUiButton(native: Record<string, unknown>) {
                       ? { default: "Svg", Path: "Path" }
                       : {},
   });
-  return module.exports.Button;
+  return module.exports;
 }
+const loadUiButton = (native: Record<string, unknown>) => loadUi(native).Button;
 const iosNative = {
   Pressable: "Pressable",
   Platform: { OS: "ios" },
@@ -5737,6 +5740,37 @@ test("a loaded picture stands on white, a missing one doesn't, in dark", () => {
   act(() => find("Image").props.onError());
   assert.equal(ground(), dark.tile);
   act(() => renderer.unmount());
+});
+
+test("Android shows selected words and a pressed button through a see-through colour", () => {
+  for (const mode of ["light", "dark"] as const) {
+    const { Button, palette } = loadUi({
+      ...iosNative,
+      Platform: { OS: "android" },
+      Appearance: { getColorScheme: () => mode },
+    });
+    const { ivory, onGreen } = require("../tokens.ts").themes[mode];
+    assert.equal(palette.selection, `${ivory}40`, `${mode} selection`);
+    const ripple = (style: object) => {
+      let renderer!: ReactTestRenderer;
+      act(() => {
+        renderer = create(
+          createElement(Button as ComponentType<{ style: object }>, { style }),
+        );
+      });
+      const { color } = renderer.root.find(
+        (node) => String(node.type) === "Pressable",
+      ).props.android_ripple;
+      act(() => renderer.unmount());
+      return color;
+    };
+    assert.equal(ripple({}), `${ivory}40`, `${mode} plain button`);
+    assert.equal(
+      ripple({ backgroundColor: palette.green }),
+      `${onGreen}40`,
+      `${mode} filled button`,
+    );
+  }
 });
 
 test("round button ends don't cut the guest sign-in line or a wrapped filled button", () => {

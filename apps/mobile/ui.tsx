@@ -332,7 +332,13 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
-      android_ripple={{ color: palette.selection, foreground: true }}
+      android_ripple={{
+        color:
+          backgroundColor === palette.green
+            ? `${palette.onGreen}40`
+            : palette.selection,
+        foreground: true,
+      }}
       {...props}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
