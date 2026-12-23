@@ -182,6 +182,8 @@ export function storePage(provider, opts = {}) {
     /** Runs what the app injects, all its waits at once, and gives back what the page said. */
     run(script, href, extraGlobals = {}) {
       const said = [];
+      // The app's clock, which its waits move on.
+      let now = Date.now();
       const window = {
         ReactNativeWebView: { postMessage: (text) => said.push(text) },
         dispatchEvent() {},
@@ -193,7 +195,9 @@ export function storePage(provider, opts = {}) {
         location: { href, pathname: new URL(href).pathname },
         Event: dom.Event,
         HTMLInputElement: dom.HTMLInputElement,
-        setTimeout: (fn) => {
+        Date: { now: () => now },
+        setTimeout: (fn, ms) => {
+          now += ms;
           for (const timer of timers) if (!--timer.n) timer.run();
           if (waiting && !--waiting.n) {
             document.querySelector("[role=dialog]")?.append(waiting.button);
