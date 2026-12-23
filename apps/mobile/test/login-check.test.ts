@@ -1,167 +1,398 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { parseHTML } from "linkedom";
-import { loginLookScript } from "../capture.bundle.ts";
-import {
-  allowInWebView,
-  blockedLabel,
-  type Company,
-  lookScript,
-  readAnswers,
-} from "../login-check.ts";
+import { transformSync } from "esbuild";
+import { type ComponentType, createElement } from "react";
+import { act, create, type ReactTestInstance } from "react-test-renderer";
+import { isBookingAddress } from "../login-address.ts";
+import * as check from "../login-check.ts";
 
-const RAW = process.env.RIDES_RAW;
+const BOOK = "https://book.olacabs.com/";
+const SIGN_IN = "https://accounts.olacabs.com/?cid=x";
+const form = { x: 0, y: 100, w: 390, h: 500, id: 1 };
+const top = (over: object = {}) =>
+  JSON.stringify({ t: "top", form, signedIn: "no", page: 1, ...over });
+const frame = (shows = true) => JSON.stringify({ t: "frame", form: shows });
 
-function companyOf(name: string): Company | undefined {
-  if (name.includes("uber")) return "uber";
-  if (name.includes("ola")) return "ola";
-  if (name.includes("rapido")) return "rapido";
+function open(at = 1000) {
+  let state = check.freshCover();
+  state = check.coverMessage(state, top(), BOOK, at);
+  state = check.coverMessage(state, frame(), SIGN_IN, at);
+  return check.coverMessage(state, top(), BOOK, at);
 }
 
-function sampleVisibleText(sample: Record<string, unknown>) {
-  const parts: string[] = [];
-  for (const key of [
-    "body",
-    "bodyPlain",
-    "visibleFromScreenshot",
-    "loginWall",
-    "loginLine",
-    "fares",
-  ]) {
-    if (typeof sample[key] === "string") parts.push(sample[key]);
+test("covered until the page and the form have both answered", () => {
+  let state = check.freshCover();
+  assert.equal(check.coverView(state, 0).hole, undefined);
+  state = check.coverMessage(state, top(), BOOK, 1000);
+  state = check.coverMessage(state, top(), BOOK, 1000);
+  assert.equal(check.coverView(state, 1000).hole, undefined);
+  state = check.coverMessage(state, frame(), SIGN_IN, 1000);
+  assert.deepEqual(check.coverView(state, 1000).hole, {
+    x: 0,
+    y: 100,
+    w: 390,
+    h: 500,
+  });
+});
+
+test("covered again for every doubt", () => {
+  const state = open();
+  assert.ok(check.coverView(state, 1500).hole);
+  const covered = [
+    check.coverView(state, 2500),
+    check.coverView(
+      check.coverMessage(state, top({ form: null }), BOOK, 1200),
+      1200,
+    ),
+    check.coverView(
+      check.coverMessage(state, frame(false), SIGN_IN, 1200),
+      1200,
+    ),
+    check.coverView(
+      check.coverMessage(state, top({ page: 2 }), BOOK, 1200),
+      1200,
+    ),
+    check.coverView(
+      check.coverMessage(state, top({ form: { ...form, id: 2 } }), BOOK, 1200),
+      1200,
+    ),
+    check.coverView(check.coverMessage(state, "nonsense", BOOK, 1200), 1200),
+    check.coverView(check.coverChanged(state), 1000),
+    check.coverView(check.coverFailed(state), 1000),
+    check.coverView(check.coverActive(state, false), 1000),
+    check.coverView(
+      check.coverActive(check.coverActive(state, false), true),
+      1000,
+    ),
+  ];
+  for (const view of covered) {
+    assert.equal(view.hole, undefined);
+    assert.ok(view.reason);
   }
-  if (Array.isArray(sample.visibleProductsNoPrice))
-    parts.push(
-      sample.visibleProductsNoPrice
-        .filter((item) => typeof item === "string")
-        .join("\n"),
+});
+
+test("after sign-in it stays covered, whatever the page says next", () => {
+  let state = check.coverMessage(open(), top({ signedIn: "yes" }), BOOK, 1200);
+  state = check.coverChanged(state);
+  for (const data of [top(), top(), frame(), top()])
+    state = check.coverMessage(
+      state,
+      data,
+      data.includes('"frame"') ? SIGN_IN : BOOK,
+      1300,
     );
-  if (Array.isArray(sample.markers)) {
-    for (const marker of sample.markers) {
-      if (
-        marker &&
-        typeof marker === "object" &&
-        "text" in marker &&
-        typeof marker.text === "string"
-      )
-        parts.push(marker.text);
-    }
+  assert.equal(check.coverView(state, 1300).hole, undefined);
+  assert.equal(check.coverView(state, 1300).signedIn, "yes");
+});
+
+test("an answer counts only from the address it claims to be", () => {
+  for (const [data, url] of [
+    [frame(), BOOK],
+    [frame(), "https://accounts.olacabs.com.example.test/"],
+    [top(), SIGN_IN],
+    [top(), "https://example.test/"],
+    [top(), ""],
+  ] as const) {
+    let state = check.coverChanged(open());
+    state = check.coverMessage(state, data, url, 1000);
+    state = check.coverMessage(state, data, url, 1000);
+    assert.equal(check.coverView(state, 1000).hole, undefined, url);
   }
-  return parts.join("\n");
+  for (const data of [
+    top({ form: { ...form, w: -1 } }),
+    top({ form: { ...form, x: "0" } }),
+    top({ extra: "typed text" }),
+    JSON.stringify({ t: "frame", form: true, extra: 1 }),
+  ]) {
+    const state = check.coverMessage(open(), data, BOOK, 1000);
+    assert.equal(check.coverView(state, 1000).hole, undefined, data);
+  }
+});
+
+test("a booking address is refused and the cancel address is not", () => {
+  for (const url of [
+    "/web-api/book",
+    "/web-api/book?x=1",
+    "/web-api/book/retry?silent=true",
+    "/web-api/%62ook",
+    "/WEB-API/BOOK/",
+    "/data-api/prebook?silent=true",
+    "https://book.olacabs.com/web-api/book",
+    "/web-api/%zz",
+  ])
+    assert.equal(isBookingAddress(url, BOOK), true, url);
+  for (const url of [
+    "/web-api/book/abort",
+    "/pwa-api/book/abort",
+    "/pwa-api/profile",
+    "/data-api/category-fare/p2p",
+    "/getAuthToken",
+    BOOK,
+  ])
+    assert.equal(isBookingAddress(url, BOOK), false, url);
+});
+
+test("only Ola's two addresses load as the page", () => {
+  for (const url of [BOOK, SIGN_IN, check.START_URL])
+    assert.equal(check.allowInWebView(url, true), true, url);
+  for (const url of [
+    "https://m.uber.com/go/home",
+    "https://m.rapido.bike/",
+    "https://olacabs.com/",
+    "https://book.olacabs.com/app/launch",
+    "https://book.olacabs.com/web-api/book",
+    "https://book.olacabs.com.example.test/",
+    "https://user@book.olacabs.com/",
+    "http://book.olacabs.com/",
+    "olacabs://book",
+    "about:blank",
+    "not a url",
+  ])
+    assert.equal(check.allowInWebView(url, true), false, url);
+  assert.equal(check.allowInWebView("about:blank", false), true);
+  assert.equal(check.allowInWebView("olacabs://book", false), false);
+  assert.equal(
+    check.allowInWebView("https://book.olacabs.com/web-api/book", false),
+    false,
+  );
+});
+
+test("nothing names Uber or Rapido, and nothing reads or keeps input", () => {
+  for (const name of [
+    "LoginCheck.tsx",
+    "login-check.ts",
+    "login-address.ts",
+    "login-look-inject.ts",
+    "login-taps-inject.ts",
+    "login-calls-inject.ts",
+  ]) {
+    const source = readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /uber|rapido/i, name);
+    assert.doesNotMatch(
+      source,
+      /\.value\b|\.key\b|keyCode|clipboardData/,
+      name,
+    );
+    assert.doesNotMatch(
+      source,
+      /cookie\b(?!sEnabled)|localStorage|sessionStorage|indexedDB|console\.|SecureStore|AsyncStorage/i,
+      name,
+    );
+  }
+});
+
+// The screen itself, with React Native stood in for.
+function screen() {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const require = createRequire(import.meta.url);
+  const source = readFileSync(
+    new URL("../LoginCheck.tsx", import.meta.url),
+    "utf8",
+  );
+  const { code } = transformSync(source, {
+    loader: "tsx",
+    jsx: "automatic",
+    format: "cjs",
+  });
+  const seen = { injected: [] as string[], focus: 0, blur: 0, dismiss: 0 };
+  let appState: (state: string) => void = () => {};
+  let tick: () => void = () => {};
+  let clock = 1000;
+  const module = { exports: {} as { default?: ComponentType } };
+  runInNewContext(code, {
+    module,
+    exports: module.exports,
+    Date: { now: () => clock },
+    setInterval: (run: () => void) => {
+      tick = run;
+      return 1;
+    },
+    clearInterval: () => {},
+    require: (id: string) => {
+      if (id === "react" || id.startsWith("react/")) return require(id);
+      if (id === "./login-check") return check;
+      if (id === "./ui")
+        return { palette: {}, scheme: "dark", Button: "button", Bar: "bar" };
+      if (id === "react-native-webview") return { WebView: "web" };
+      if (id === "react-native-safe-area-context")
+        return { SafeAreaProvider: "provider", SafeAreaView: "safe" };
+      return {
+        StyleSheet: { create: (styles: unknown) => styles },
+        View: "view",
+        Text: "text",
+        TextInput: "input",
+        StatusBar: "statusbar",
+        Platform: { OS: "ios" },
+        Keyboard: { dismiss: () => seen.dismiss++ },
+        AppState: {
+          currentState: "active",
+          addEventListener: (_: string, run: (state: string) => void) => {
+            appState = run;
+            return { remove: () => {} };
+          },
+        },
+      };
+    },
+  });
+  assert.ok(module.exports.default);
+  const Component = module.exports.default;
+  let renderer!: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(createElement(Component), {
+      createNodeMock: (node) => {
+        if (node.type === "web")
+          return {
+            injectJavaScript: (script: string) => seen.injected.push(script),
+          };
+        if (node.type === "input")
+          return { focus: () => seen.focus++, blur: () => seen.blur++ };
+        return null;
+      },
+    });
+  });
+  const all = (type: string) =>
+    renderer.root.findAll((node) => String(node.type) === type);
+  const button = (label: string) =>
+    all("button").find((node) => node.props.accessibilityLabel === label);
+  const web = () => all("web")[0] as ReactTestInstance;
+  const by = (id: string) =>
+    renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.testID === id,
+    );
+  return {
+    seen,
+    all,
+    button,
+    web,
+    by,
+    press: (label: string) => act(() => button(label)?.props.onPress()),
+    send: (data: string, url: string) =>
+      act(() => web().props.onMessage({ nativeEvent: { data, url } })),
+    run: (fn: () => void) => act(fn),
+    appState: (state: string) => act(() => appState(state)),
+    wait: (ms: number) =>
+      act(() => {
+        clock += ms;
+        tick();
+      }),
+    text: () =>
+      all("text")
+        .flatMap((node) => node.children)
+        .join(" "),
+  };
 }
 
-function runLook(html: string, company: Company) {
-  const { document, window } = parseHTML(
-    `<html><body>${html.replaceAll("<", "&lt;")}</body></html>`,
-  );
-  let posted = "";
-  const fakeWindow = window as typeof window & {
-    ReactNativeWebView: { postMessage: (data: string) => void };
-    __thrifttoLoginCompany?: Company;
-    __thrifttoLoginLook?: boolean;
-  };
-  fakeWindow.ReactNativeWebView = {
-    postMessage: (data: string) => {
-      posted = data;
-    },
-  };
-  const script = lookScript(company);
-  assert.match(script, /ReactNativeWebView/);
-  assert.match(script, /thriftto-login-look/);
-  assert.doesNotMatch(script, /\[bytecode\]/);
-  runInNewContext(script, {
-    window: fakeWindow,
-    document,
-    location: {
-      hostname:
-        company === "ola"
-          ? "book.olacabs.com"
-          : company === "rapido"
-            ? "m.rapido.bike"
-            : "m.uber.com",
-    },
-    setInterval: () => 1,
-  });
-  assert.ok(posted, "bundled look script posted nothing");
-  return JSON.parse(posted) as { signedIn: string; faresSeen: string };
+function uncover(s: ReturnType<typeof screen>) {
+  s.send(top(), BOOK);
+  s.send(frame(), SIGN_IN);
+  s.send(top(), BOOK);
 }
 
-test("bundled look script reads a signed-out Uber page", () => {
-  assert.ok(loginLookScript.length > 40);
-  assert.match(loginLookScript, /function detectPage|detectPage/);
-  const answers = runLook("Uber\nLogin\nPickup location", "uber");
-  assert.equal(answers.signedIn, "no");
-  assert.equal(answers.faresSeen, "no");
+test("the screen is covered at once and opens a hole only over the form", () => {
+  const s = screen();
+  s.press("Open Ola");
+  assert.equal(s.by("cover").length, 1);
+  assert.equal(s.by("page")[0]?.props.accessibilityElementsHidden, true);
+  uncover(s);
+  const covers = s.by("cover").map((node) => node.props.style.at(-1));
+  assert.equal(covers.length, 4);
+  // No cover reaches into the form; together they are everything around it.
+  assert.deepEqual(JSON.parse(JSON.stringify(covers)), [
+    { left: 0, right: 0, top: 0, height: 100 },
+    { left: 0, right: 0, top: 600, bottom: 0 },
+    { left: 0, width: 0, top: 100, height: 500 },
+    { left: 390, right: 0, top: 100, height: 500 },
+  ]);
+  assert.equal(s.by("page")[0]?.props.accessibilityElementsHidden, false);
 });
 
-test("allowInWebView keeps login hosts and blocks app and store links", () => {
-  assert.equal(allowInWebView("https://m.uber.com/go/home", true), true);
-  assert.equal(allowInWebView("https://auth.uber.com/v2/", true), true);
-  assert.equal(
-    allowInWebView("https://auth.uber.com/login/stage/phone", true),
-    true,
-  );
-  assert.equal(allowInWebView("https://auth.uber.com/oauth/token", true), true);
-  assert.equal(allowInWebView("https://accounts.olacabs.com/", true), true);
-  assert.equal(allowInWebView("https://m.rapido.bike/", true), true);
-  assert.equal(allowInWebView("https://accounts.google.com/", true), true);
-  assert.equal(allowInWebView("https://play.google.com/store", true), false);
-  assert.equal(allowInWebView("https://apps.apple.com/app/id1", true), false);
-  assert.equal(allowInWebView("https://m.uber.com/looking", true), false);
-  assert.equal(allowInWebView("https://m.uber.com/ul", true), false);
-  assert.equal(allowInWebView("https://www.uber.com/go/reserve", true), false);
-  assert.equal(allowInWebView("https://book.olacabs.com/app/launch", true), false);
-  assert.equal(allowInWebView("uber://riderequest", true), false);
-  assert.equal(allowInWebView("intent://scan/#Intent;end", true), false);
-  assert.equal(allowInWebView("not a url", true), false);
-  assert.equal(allowInWebView("blob:https://auth.uber.com/1", false), true);
-  assert.equal(allowInWebView("about:srcdoc", false), true);
-  assert.equal(blockedLabel("uber://riderequest"), "uber");
-  assert.equal(blockedLabel("https://play.google.com/store"), "play.google.com");
-  assert.equal(blockedLabel(":::"), "unknown link");
-});
-
-test("readAnswers accepts only the two fixed fields", () => {
-  assert.deepEqual(readAnswers('{"signedIn":"no","faresSeen":"yes"}'), {
-    signedIn: "no",
-    faresSeen: "yes",
-  });
-  assert.equal(readAnswers('{"signedIn":"no","faresSeen":"yes","url":"x"}'), undefined);
-  assert.equal(readAnswers("nope"), undefined);
-});
-
-test("signed-out samples stay signed out and only Rapido shows fares", {
-  skip: !RAW || !existsSync(RAW),
-}, () => {
-  const files = readdirSync(RAW).filter(
-    (name) =>
-      name.startsWith("signed-out-") &&
-      name.endsWith(".json") &&
-      companyOf(name),
-  );
-  assert.ok(files.length > 0);
-  for (const name of files) {
-    const sample = JSON.parse(readFileSync(join(RAW, name), "utf8")) as Record<
-      string,
-      unknown
-    >;
-    const company = companyOf(name);
-    assert.ok(company);
-    const answers = runLook(sampleVisibleText(sample), company);
-    assert.notEqual(answers.signedIn, "yes", name);
-    if (company === "rapido" && name.includes("iPhone"))
-      assert.equal(answers.faresSeen, "yes", name);
-    else assert.equal(answers.faresSeen, "no", name);
-    if (name.includes("uber") || name.includes("second-ola"))
-      assert.equal(answers.signedIn, "no", name);
+test("cover returns, and takes the keyboard with it, on each change", () => {
+  const changes: ((s: ReturnType<typeof screen>) => void)[] = [
+    (s) => s.send(top({ form: null }), BOOK),
+    (s) => s.send(frame(false), SIGN_IN),
+    (s) => s.wait(1500),
+    (s) => s.run(() => s.web().props.onLoadStart()),
+    (s) => s.run(() => s.web().props.onNavigationStateChange()),
+    (s) => s.run(() => s.web().props.onContentProcessDidTerminate()),
+    (s) => s.run(() => s.web().props.onError()),
+    (s) => s.appState("background"),
+    (s) => s.appState("inactive"),
+  ];
+  for (const change of changes) {
+    const s = screen();
+    s.press("Open Ola");
+    uncover(s);
+    assert.equal(s.by("cover").length, 4);
+    const before = s.seen.blur;
+    change(s);
+    assert.equal(s.by("cover").length, 1);
+    assert.equal(s.seen.blur, before + 1);
+    assert.equal(s.seen.focus, s.seen.blur);
   }
-  assert.equal(runLook("Save up to ₹50\nHatchback\nSedan", "uber").faresSeen, "no");
-  assert.equal(runLook("Bike Direct\n₹ 79 - ₹ 92", "rapido").faresSeen, "yes");
+});
+
+test("back from another app stays covered until the form answers again", () => {
+  const s = screen();
+  s.press("Open Ola");
+  uncover(s);
+  s.appState("background");
+  s.appState("active");
+  assert.equal(s.by("cover").length, 1);
+  uncover(s);
+  assert.equal(s.by("cover").length, 4);
+});
+
+test("the page is guarded in every frame and never opens a window", () => {
+  const s = screen();
+  s.press("Open Ola");
+  const props = s.web().props;
+  assert.equal(props.injectedJavaScriptBeforeContentLoaded, check.PAGE_SCRIPT);
   assert.equal(
-    runLook("My Rides\nLogout\nBike Direct\n₹ 79", "rapido").signedIn,
-    "unknown",
+    props.injectedJavaScriptBeforeContentLoadedForMainFrameOnly,
+    false,
   );
+  assert.equal(props.setSupportMultipleWindows, false);
+  assert.equal(props.javaScriptCanOpenWindowsAutomatically, false);
+  assert.equal(props.allowsBackForwardNavigationGestures, false);
+  assert.equal(props.allowsLinkPreview, false);
+  assert.equal(props.webviewDebuggingEnabled, false);
+  s.run(() =>
+    props.onOpenWindow({ nativeEvent: { targetUrl: `${BOOK}ride` } }),
+  );
+  assert.deepEqual({ ...s.web().props.source }, { uri: check.START_URL });
+  let allowed: boolean | undefined;
+  s.run(() => {
+    allowed = props.onShouldStartLoadWithRequest({
+      url: "https://book.olacabs.com/web-api/book",
+      isTopFrame: true,
+    });
+  });
+  assert.equal(allowed, false);
+});
+
+test("one company, one sign-in button, no reload, and Back closes the page", () => {
+  const s = screen();
+  assert.deepEqual(
+    s.all("button").map((node) => node.props.accessibilityLabel),
+    ["Open Ola"],
+  );
+  s.press("Open Ola");
+  assert.deepEqual(
+    s.all("button").map((node) => node.props.accessibilityLabel),
+    ["Back", "Sign in to Ola"],
+  );
+  s.press("Sign in to Ola");
+  assert.deepEqual(s.seen.injected, [check.PRESS_LOGIN_SCRIPT]);
+  s.send(JSON.stringify({ t: "press", pressed: false }), BOOK);
+  assert.match(s.text(), /LOG IN/);
+  s.send(top({ signedIn: "yes" }), BOOK);
+  assert.match(s.text(), /signed in:\s+yes/);
+  assert.equal(s.by("cover").length, 1);
+  s.press("Back");
+  assert.equal(s.all("web").length, 0);
+  s.press("Open Ola");
+  assert.match(s.text(), /signed in:\s+unknown/);
 });
