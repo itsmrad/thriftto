@@ -53,3 +53,101 @@ jobs:
           name: emulator-log
           path: ${{ runner.temp }}/emulator-public.log
           if-no-files-found: warn
+
+  check:
+    needs: boot
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    env:
+      FIX: 715f62f5196d38ffce00975d96f40503097da1c0
+      OLD: 04a1af2d8b3c3bf8aba439cfd1d59542870d0cfe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        timeout-minutes: 5
+        with:
+          node-version-file: .node-version
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        timeout-minutes: 5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Test the harness judge
+        timeout-minutes: 2
+        run: node --test android-check/summarize.test.mjs
+
+      - name: Prepare both builds
+        timeout-minutes: 15
+        run: |
+          bash android-check/prepare.sh fix "$FIX"
+          bash android-check/prepare.sh old "$OLD"
+
+      - name: APK cache key
+        id: key
+        timeout-minutes: 2
+        run: |
+          hash=$({ git rev-parse "$FIX:pnpm-lock.yaml" "$FIX:apps/mobile/app.json" "$FIX:apps/mobile/package.json" "$FIX:apps/mobile/plugins"; cat android-check/apk.sh; } | sha256sum | cut -c1-32)
+          echo "key=apk-x86_64-$hash" >>"$GITHUB_OUTPUT"
+
+      - name: Restore the APK
+        id: apk
+        timeout-minutes: 5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/app-debug.apk
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Install emulator and image
+        timeout-minutes: 10
+        run: bash android-check/sdk.sh "$IMAGE" emulator platform-tools
+
+      - name: Build the debug APK
+        if: steps.apk.outputs.cache-hit != 'true'
+        timeout-minutes: 40
+        run: |
+          bash android-check/sdk.sh "platforms;android-37.0" "build-tools;37.0.0" ||
+            bash android-check/sdk.sh "platforms;android-37" "build-tools;37.0.0"
+          bash android-check/apk.sh .builds/fix "$RUNNER_TEMP/app-debug.apk"
+
+      - name: Save the APK
+        if: steps.apk.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/app-debug.apk
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Start emulator
+        timeout-minutes: 8
+        run: bash android-check/boot.sh "$IMAGE" "$RUNNER_TEMP/emulator.log"
+
+      - name: Block outside addresses
+        timeout-minutes: 5
+        run: bash android-check/block-net.sh
+
+      - name: Install the app
+        timeout-minutes: 5
+        run: adb -s emulator-5554 install -r "$RUNNER_TEMP/app-debug.apk"
+
+      - name: Checks
+        timeout-minutes: 75
+        run: bash android-check/checks.sh "$RUNNER_TEMP/results"
+
+      - name: Upload results
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: android-check-results
+          path: |
+            ${{ runner.temp }}/results/summary.txt
+            ${{ runner.temp }}/results/*.log
+            ${{ runner.temp }}/results/*.png
+          if-no-files-found: warn

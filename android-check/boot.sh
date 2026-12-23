@@ -40,7 +40,7 @@ timeout 60 emulator -list-avds | grep -x thriftto >/dev/null || fail "the emulat
 
 timeout 60 adb start-server
 nohup emulator -avd thriftto -port 5554 -no-window -accel on -gpu swiftshader_indirect \
-  -noaudio -no-boot-anim -no-snapshot -camera-back none >"$log" 2>&1 &
+  -noaudio -no-boot-anim -no-snapshot -camera-back none -no-metrics >"$log" 2>&1 &
 pid=$!
 
 start=$SECONDS

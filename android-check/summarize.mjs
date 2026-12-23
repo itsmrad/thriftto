@@ -1,73 +1,77 @@
 import { readFileSync } from "node:fs";
 
 const RUNS = 3;
-const line =
-  /^.*\[android-check\] 1b store=([a-z0-9-]+) run=(\d+) outcome=(confirmed|timed_out|other) ms=(\d+)/;
+const result =
+  /^APP result store=([a-z-]+) run=(\d+) location=(\S+) ms=(\d+) search=(\S+) total=(\d+)/;
 
 export function parse(text) {
   const rows = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const match = line.exec(raw);
-    if (!match) continue;
-    rows.push({
-      store: match[1],
-      run: Number(match[2]),
-      outcome: match[3],
-      ms: Number(match[4]),
-    });
+  const loads = {};
+  const pushed = {};
+  for (const line of text.split(/\r?\n/)) {
+    const match = result.exec(line);
+    if (match)
+      rows.push({
+        store: match[1],
+        location: match[3],
+        ms: Number(match[4]),
+        search: match[5],
+      });
+    else if (line.startsWith("LOAD ")) {
+      const url = line.slice(5);
+      loads[url] = (loads[url] ?? 0) + 1;
+    } else if (line.startsWith("PUSHED ")) {
+      const url = line.split(" ")[2];
+      pushed[url] = (pushed[url] ?? 0) + 1;
+    }
   }
-  return rows;
+  return { rows, loads, pushed };
 }
 
-export function judge(rows, expect) {
-  const stores = [...new Set(rows.map((row) => row.store))];
-  const findings = [];
-  if (!stores.length) {
-    return { verdict: "NOT RUN", findings: ["no 1b lines"], stores: [] };
-  }
+/** kind: confirmed (with the fix), timed_out (without it) or push (the address changes). */
+export function judge({ rows, loads, pushed }, kind, stores) {
+  const lines = [];
+  let failed = false;
+  let missing = false;
   for (const store of stores) {
     const got = rows.filter((row) => row.store === store);
-    if (got.length !== RUNS) {
-      findings.push(`${store}: ${got.length}/${RUNS} runs`);
-      continue;
-    }
-    const outcomes = got.map((row) => row.outcome);
-    if (new Set(outcomes).size !== 1) {
-      findings.push(`${store}: runs disagree ${outcomes.join(",")}`);
-      continue;
-    }
-    const outcome = outcomes[0];
-    const ms = got.map((row) => row.ms);
-    if (expect === "confirmed") {
-      if (outcome !== "confirmed" || ms.some((value) => value > 20_000))
-        findings.push(`${store}: ${outcome} ${ms.join("/")} ms`);
-    } else if (outcome !== "timed_out") {
-      findings.push(`${store}: ${outcome} ${ms.join("/")} ms`);
-    }
+    lines.push(
+      `${store} ${got.map((row) => `location=${row.location}:${row.ms}ms,search=${row.search}`).join(" | ") || "no result"}`,
+    );
+    if (got.length !== RUNS) missing = true;
+    else if (kind === "confirmed")
+      failed ||= got.some(
+        (row) => row.location !== "confirmed" || row.ms > 20_000,
+      );
+    else if (kind === "timed_out")
+      failed ||= got.some((row) => row.location !== "timed_out");
+    else
+      failed ||= got.some(
+        (row) => row.location !== "confirmed" || row.search !== "found",
+      );
   }
-  return {
-    verdict: findings.length ? "FAIL" : "PASS",
-    findings,
-    stores,
-    rows,
-  };
+  if (kind === "push") {
+    const count = Object.values(pushed).reduce((sum, n) => sum + n, 0);
+    lines.push(`address changes made: ${count} of ${stores.length * RUNS}`);
+    if (count !== stores.length * RUNS) missing = true;
+    for (const [url, n] of Object.entries(loads))
+      if (n > RUNS) {
+        failed = true;
+        lines.push(`second load: ${url} loaded ${n} times in ${RUNS} runs`);
+      }
+  }
+  // A missing result is never a pass, and never hides a failure.
+  const verdict = failed ? "FAIL" : missing ? "NOT RUN" : "PASS";
+  return { verdict, lines };
 }
 
 if (import.meta.main) {
-  const expect = process.argv[2];
-  const file = process.argv[3];
-  if (!expect || !file || !["confirmed", "timed_out"].includes(expect)) {
-    console.error("usage: summarize.mjs confirmed|timed_out logcat.txt");
-    process.exit(2);
-  }
-  const result = judge(parse(readFileSync(file, "utf8")), expect);
-  console.log(`1b ${result.verdict}`);
-  for (const store of result.stores) {
-    const got = result.rows.filter((row) => row.store === store);
-    console.log(
-      `1b ${store} ${got.map((row) => `${row.outcome}:${row.ms}`).join(" ")}`,
-    );
-  }
-  for (const finding of result.findings) console.log(`1b finding ${finding}`);
-  process.exit(result.verdict === "PASS" ? 0 : 1);
+  const [name, kind, stores, file] = process.argv.slice(2);
+  let text = "";
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {}
+  const { verdict, lines } = judge(parse(text), kind, stores.split(","));
+  console.log(`${name} ${verdict}`);
+  for (const line of lines) console.log(`  ${line}`);
 }

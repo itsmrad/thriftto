@@ -25,3 +25,4 @@ credentials.json
 catalog.json
 *.catalog.json
 assist.sqlite*
+.builds/

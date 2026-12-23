@@ -2,23 +2,31 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { judge, parse } from "./summarize.mjs";
 
-const sample = `
-I ReactNativeJS: [android-check] 1b store=blinkit run=1 outcome=confirmed ms=1200
-I ReactNativeJS: [android-check] 1b store=blinkit run=2 outcome=confirmed ms=1100
-I ReactNativeJS: [android-check] 1b store=blinkit run=3 outcome=confirmed ms=1300
-`;
+const runs = (location, search, ms = 1200) =>
+  [1, 2, 3]
+    .map(
+      (run) =>
+        `APP result store=blinkit run=${run} location=${location} ms=${ms} search=${search} total=${ms}`,
+    )
+    .join("\n");
+const verdict = (text, kind) => judge(parse(text), kind, ["blinkit"]).verdict;
 
-test("three matching confirmed runs pass", () => {
-  const result = judge(parse(sample), "confirmed");
-  assert.equal(result.verdict, "PASS");
+test("location results are judged by what each build should do", () => {
+  assert.equal(verdict(runs("confirmed", "found"), "confirmed"), "PASS");
+  assert.equal(verdict(runs("confirmed", "found", 25000), "confirmed"), "FAIL");
+  assert.equal(verdict(runs("confirmed", "found"), "timed_out"), "FAIL");
+  assert.equal(verdict(runs("timed_out", "not_run"), "timed_out"), "PASS");
+  assert.equal(verdict("", "confirmed"), "NOT RUN");
 });
 
-test("a confirmed run on the old build fails the timeout expectation", () => {
-  const result = judge(parse(sample), "timed_out");
-  assert.equal(result.verdict, "FAIL");
-});
-
-test("missing lines are NOT RUN", () => {
-  const result = judge(parse("nothing"), "confirmed");
-  assert.equal(result.verdict, "NOT RUN");
+test("an address change passes only if it happened and nothing was lost", () => {
+  const pushed = "PUSHED same-location https://blinkit.com/\n".repeat(3);
+  const ok = `${runs("confirmed", "found")}\n${pushed}`;
+  assert.equal(verdict(ok, "push"), "PASS");
+  assert.equal(verdict(runs("confirmed", "found"), "push"), "NOT RUN");
+  assert.equal(verdict(`${runs("timed_out", "not_run")}\n${pushed}`, "push"), "FAIL");
+  assert.equal(
+    verdict(`${ok}\n${"LOAD https://blinkit.com/\n".repeat(4)}`, "push"),
+    "FAIL",
+  );
 });

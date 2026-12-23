@@ -1,69 +1,60 @@
 #!/bin/bash
-# Run the Android emulator checks against an already installed development build.
-# Usage: android-check/run.sh <confirmed|timed_out> <results-dir>
-set -euo pipefail
-expect=${1:?expect confirmed or timed_out}
-out=${2:?results directory}
-root=$(cd "$(dirname "$0")/.." && pwd)
-mkdir -p "$out"
-cd "$root"
+# One app launch against the mock stores, on a booted emulator with outside addresses blocked.
+# Needs Metro on 8081 and MOCK_ROOT (the checkout whose mock pages are served).
+# Usage: CHECK_STORES=a,b [CHECK_PROBE=1] [CHECK_PUSH=mode] android-check/run.sh <results-file>
+set -uo pipefail
+export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
+export CHECK_LOG=${1:?results file}
+: "${MOCK_ROOT:?}" "${CHECK_STORES:?}"
+: >"$CHECK_LOG"
 
-if [[ -z "${ANDROID_SERIAL:-}" ]]; then
-  export ANDROID_SERIAL
-  ANDROID_SERIAL=$(adb devices | awk '/emulator-/{print $1; exit}')
-fi
-[[ -n "${ANDROID_SERIAL:-}" ]] || { echo "no emulator"; exit 1; }
+node android-check/server.mjs >"${CHECK_LOG%.log}.server-error.txt" 2>&1 &
+server=$!
+trap 'kill $server 2>/dev/null; wait $server 2>/dev/null; timeout 30 adb shell am force-stop com.itsmrad.thriftto >/dev/null 2>&1' EXIT
 
-adb wait-for-device
-adb reverse tcp:9089 tcp:9089
-adb reverse tcp:8081 tcp:8081
-
-# Block every outside address on the emulator. Loopback stays open for adb reverse.
-adb root >/dev/null
-adb wait-for-device
-adb shell "iptables -F OUTPUT || true"
-adb shell "iptables -A OUTPUT -o lo -j ACCEPT"
-adb shell "iptables -P OUTPUT DROP"
-outside_ok=0
-if adb shell "toybox wget -T 8 -O /dev/null https://example.com" >/dev/null 2>&1; then
-  outside_ok=1
-elif adb shell "toybox nc -w 5 example.com 443" </dev/null >/dev/null 2>&1; then
-  outside_ok=1
-fi
-if [[ "$outside_ok" == "1" ]]; then
-  echo "outside address was reachable"
-  exit 1
-fi
-echo "outside address example.com failed as required"
-
-if ! curl -fsS --max-time 2 http://127.0.0.1:9089/store/https%3A%2F%2Fblinkit.com%2F >/dev/null; then
-  node scripts/mock-stores.mjs >/tmp/android-check-mock.log 2>&1 &
-  echo $! >/tmp/android-check-mock.pid
-  for _ in $(seq 1 30); do
-    curl -fsS --max-time 1 http://127.0.0.1:9089/store/https%3A%2F%2Fblinkit.com%2F >/dev/null && break
-    sleep 1
+diagnose() {
+  echo "--- app and crash lines from logcat"
+  timeout 30 adb logcat -d -t 400 ReactNativeJS:V ReactNative:V AndroidRuntime:E '*:S' |
+    tail -n 60 | cut -c1-300 | sed -E -f android-check/public-log.sed
+  echo "--- results so far"
+  tail -n 20 "$CHECK_LOG"
+  cat "${CHECK_LOG%.log}.server-error.txt"
+  timeout 30 adb exec-out screencap -p >"${CHECK_LOG%.log}.png"
+}
+wait_for() {
+  local line=$1 until=$((SECONDS + $2))
+  while ((SECONDS < until)); do
+    grep -qxF "APP $line" "$CHECK_LOG" && return 0
+    sleep 3
   done
-fi
+  return 1
+}
 
-adb logcat -c
-adb shell am force-stop com.itsmrad.thriftto >/dev/null || true
-adb shell am start -n com.itsmrad.thriftto/.MainActivity >/dev/null
-
-# Seven stores, three runs. Timeouts on the old build need about 20 s each.
-deadline=$((SECONDS + 900))
-: >"$out/logcat.txt"
-while (( SECONDS < deadline )); do
-  adb logcat -d -s ReactNativeJS:V >"$out/logcat.txt" || true
-  if grep -q "\[android-check\] done" "$out/logcat.txt"; then
-    break
-  fi
-  sleep 5
+for _ in $(seq 1 30); do
+  curl -fsS --max-time 1 http://127.0.0.1:9089/check.json >/dev/null && break
+  sleep 1
 done
+curl -fsS --max-time 2 http://127.0.0.1:9089/check.json || { cat "${CHECK_LOG%.log}.server-error.txt"; exit 1; }
+echo
+timeout 30 adb reverse tcp:9089 tcp:9089
+timeout 30 adb reverse tcp:8081 tcp:8081
+# The app would look for Metro at 10.0.2.2, which is blocked; this sends it through adb instead.
+timeout 30 adb shell setprop metro.host localhost
+timeout 30 adb shell am force-stop com.itsmrad.thriftto
+timeout 30 adb logcat -c
+timeout 60 adb shell am start -n com.itsmrad.thriftto/.MainActivity >/dev/null
 
-if ! grep -q "\[android-check\] done" "$out/logcat.txt"; then
-  echo "1b NOT RUN"
-  echo "harness did not finish"
+if ! wait_for start 240; then
+  echo "the harness did not start within 240 s"
+  diagnose
   exit 1
 fi
-
-node android-check/summarize.mjs "$expect" "$out/logcat.txt" | tee "$out/1b.txt"
+echo "harness started"
+sleep 5
+timeout 30 adb exec-out screencap -p >"${CHECK_LOG%.log}.png"
+if ! wait_for "done" 1500; then
+  echo "the harness did not finish within 1500 s"
+  diagnose
+  exit 1
+fi
+echo "harness finished"
