@@ -14,7 +14,7 @@ export default function Privacy() {
       <h1>Privacy</h1>
       <p className="lead">
         What the thriftto app and this website do with your information today.
-        Last updated 22 December 2026.
+        Last updated 23 December 2026.
       </p>
 
       <section>
@@ -64,6 +64,13 @@ export default function Privacy() {
           grocery stores, also ones you haven’t connected, and gives them your
           area and PIN code, and some of them the map point. (On first use,
           Instamart waits until you open it.)
+        </p>
+        <p>
+          To show the stores’ icons, the app asks Apple’s picture server for
+          them, also before you connect a store, and keeps them on your phone.
+          That server sees your phone’s internet address, as with any picture.
+          Nothing about you, your location or your searches is sent with the
+          request.
         </p>
         <p>
           A store also sees what you search there and what you add to its cart.

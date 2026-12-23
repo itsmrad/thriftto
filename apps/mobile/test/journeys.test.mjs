@@ -2428,3 +2428,20 @@ test("a background sync sent to the sign-in page leaves sign-in unknown", async 
   });
   assert.ok(!ui.labels().some((l) => /^Zepto, .*(Guest|Signed in)/.test(l)));
 });
+
+test("Home says every store's full name beside its mark", async (t) => {
+  const names = [
+    ...["Blinkit", "Zepto", "Instamart", "BigBasket"],
+    ...["Amazon Now", "Flipkart Minutes", "JioMart"],
+  ];
+  await t.test("the first run lists them under the marks", async (t) => {
+    const ui = await launch(t, false, []);
+    assert.match(ui.text(), /Compare your grocery apps/);
+    assert.ok(ui.text().split(" | ").includes(names.join(", ")), ui.text());
+  });
+  await t.test("the store row labels each tile", async (t) => {
+    const ui = await launch(t, false, ["blinkit"]);
+    const shown = ui.text().split(" | ");
+    for (const name of names) assert.ok(shown.includes(name), ui.text());
+  });
+});

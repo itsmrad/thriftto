@@ -1,14 +1,17 @@
-import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  Image,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { mediaUrl, PROVIDERS, type Provider, STORES } from "./capture";
 import { groceries, type RecentItem } from "./products";
 import { type Connections, openStoreCount } from "./search";
 import { radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, StoreMark } from "./ui";
 
-const short: Partial<Record<Provider, string>> = {
-  "amazon-now": "Amazon",
-  "flipkart-minutes": "Flipkart",
-};
 const COLUMNS = 4;
 const GAP = space.l;
 
@@ -56,6 +59,9 @@ function StoreStrip({
   connected: readonly Provider[];
   manage: () => void;
 }) {
+  // The tile grows with the text, so that no word of a store's name is cut.
+  const { fontScale } = useWindowDimensions();
+  const width = Math.round(60 * Math.max(1, fontScale));
   const order = [
     ...connected,
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
@@ -89,7 +95,7 @@ function StoreStrip({
               key={provider}
               accessibilityLabel={`${STORES[provider].name}, ${typeof state === "object" ? `closed · opens ${state.opens}` : on ? "connected" : attention ? "needs attention" : "not connected"}`}
               onPress={manage}
-              style={s.store}
+              style={[s.store, { width }]}
             >
               <View style={!on && !attention && s.off}>
                 <StoreMark provider={provider} size={52} />
@@ -98,6 +104,8 @@ function StoreStrip({
                 <View
                   style={[
                     s.status,
+                    // At the corner of the 52-point mark, however wide the tile is.
+                    { right: (width - 60) / 2 },
                     { backgroundColor: on ? c.green : c.amber },
                   ]}
                 >
@@ -110,11 +118,12 @@ function StoreStrip({
                   )}
                 </View>
               )}
-              <Text numberOfLines={1} style={[s.storeName, !on && s.muted]}>
-                {typeof state === "object"
-                  ? `Opens ${state.opens}`
-                  : (short[provider] ?? STORES[provider].name)}
+              <Text numberOfLines={2} style={[s.storeName, !on && s.muted]}>
+                {STORES[provider].name}
               </Text>
+              {typeof state === "object" && (
+                <Text style={[s.storeName, s.muted]}>Opens {state.opens}</Text>
+              )}
             </Button>
           );
         })}
@@ -131,6 +140,9 @@ function FirstRun({ manage }: { manage: () => void }) {
           <StoreMark key={provider} provider={provider} small />
         ))}
       </View>
+      <Text style={s.introBody}>
+        {PROVIDERS.map((provider) => STORES[provider].name).join(", ")}
+      </Text>
       <Text accessibilityRole="header" style={s.introTitle}>
         Compare your grocery apps in one search
       </Text>
