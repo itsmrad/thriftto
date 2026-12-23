@@ -1527,8 +1527,11 @@ function savedList(box: Element): Element[] {
   const list: Element[] = [head];
   for (let el = head.nextElementSibling; el; el = el.nextElementSibling)
     list.push(el);
-  // A line or a gap without words is no entry, and nothing to stop for.
-  const entries = list.slice(1).filter((el) => texts(el).some(clean));
+  // A bare line or gap is no entry, and nothing to stop for. A drawing, a button or a field could say something.
+  const gap = (el: Element) =>
+    el.matches("hr,div:empty") &&
+    [...el.attributes].every(({ name }) => /^(?:class|style)$/.test(name));
+  const entries = list.slice(1).filter((el) => !gap(el));
   return entries.length && entries.every(savedEntry) ? list : [];
 }
 /** What a window says besides the `known` words and the user's own address list. */
