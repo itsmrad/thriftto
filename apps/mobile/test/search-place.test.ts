@@ -414,7 +414,8 @@ test("a check that comes while the header is wrong is seen before the press", as
 });
 
 test("an add isn't confirmed once the page shows another place, and the line isn't free either", async (t) => {
-  for (const from of [300, 500, 1_500]) {
+  // The press comes after 2 s.
+  for (const from of [2_300, 2_500, 3_500]) {
     const answer = await read(t, {
       provider: "zepto",
       header: (ms) => (ms < from ? ours : other),
