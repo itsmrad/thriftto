@@ -198,6 +198,24 @@ const shared = {
   webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
 };
 
+/** The same stores, each still to be set up. */
+const toSetUp = (states: Connections | null | undefined): Connections =>
+  Object.fromEntries(
+    PROVIDERS.filter((provider) => states?.[provider]).map((provider) => [
+      provider,
+      initialConnection(provider),
+    ]),
+  );
+
+/** The stores of a list saved for another area. */
+function knownStores(raw: string | null | undefined) {
+  try {
+    return toSetUp(JSON.parse(raw ?? "null"));
+  } catch {
+    return {};
+  }
+}
+
 export function useConnected(ready: boolean, area: Area | undefined) {
   const [sessions, setSessions] = useState<
     Partial<Record<Provider, Session | "price-gate">>
@@ -226,6 +244,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   const [states, setStates] = useState<Connections>();
   /** Only a list that was read, or replaced on purpose, may be written. */
   const [list, setList] = useState<"read" | "unread">();
+  /** The area changed before the list could be read. */
+  const moved = useRef(false);
   const [firstRun, setFirstRun] = useState(false);
   const scope = area?.scope;
   const [unshown, setUnshown] = useState<Provider[]>([]);
@@ -254,6 +274,13 @@ export function useConnected(ready: boolean, area: Area | undefined) {
                 legacy?.[1] ?? null,
                 scope,
               );
+        if (moved.current) {
+          moved.current = false;
+          return setStates((previous) => ({
+            ...knownStores(raw),
+            ...previous,
+          }));
+        }
         if (raw && Object.keys(saved).length) {
           const restored = JSON.parse(raw);
           if (restored?.scope !== scope)
@@ -304,16 +331,11 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     readAgain: () => setList((now) => (now === "unread" ? undefined : now)),
     /** `forget` drops the stores too; otherwise each stays known but has to be set up for the new area. */
     reset: (forget = false) => {
-      setList("read");
+      moved.current = !forget && list !== "read";
+      setList(moved.current ? undefined : "read");
       setSessions({});
       setUnshown([]);
-      setStates((previous) =>
-        Object.fromEntries(
-          PROVIDERS.filter((provider) => !forget && previous?.[provider]).map(
-            (provider) => [provider, initialConnection(provider)],
-          ),
-        ),
-      );
+      setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
     states: states ?? {},
     record,

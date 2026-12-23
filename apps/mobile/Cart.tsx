@@ -125,6 +125,8 @@ async function keepSavedArea() {
   await AsyncStorage.setItem(INSTALLED_KEY, "1").catch(() => {});
   await AsyncStorage.removeItem(ERASE_KEY).catch(() => {});
   await SecureStore.deleteItemAsync(TOKEN_KEY).catch(() => {});
+  // An old address outside the secure storage that was broken.
+  await AsyncStorage.removeItem(PIN_KEY).catch(() => {});
 }
 
 async function readArea() {
@@ -185,6 +187,8 @@ export function useCart() {
       }
       setCartBroken(true);
     }
+    // A second tap on "Try again" may have been faster.
+    if (!held.current) return true;
     const waiting = held.current;
     held.current = undefined;
     latest.current = items;

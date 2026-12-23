@@ -543,7 +543,13 @@ const lockedLines = lines.map((line, i) =>
 /** The whole app on a phone whose saved data can be unreadable. `fail` counts the reads that go wrong. */
 async function startApp(
   fail: { cart?: number; area?: number; list?: number; save?: number } = {},
-  saved: { cart?: string; copy?: string; area?: string; list?: string } = {
+  saved: {
+    cart?: string;
+    copy?: string;
+    area?: string;
+    oldArea?: string;
+    list?: string;
+  } = {
     cart: JSON.stringify(lockedLines),
     area: JSON.stringify(home),
     list: storeList,
@@ -553,6 +559,7 @@ async function startApp(
   if (saved.cart) disk.set(cart.CART_KEY, saved.cart);
   if (saved.copy) disk.set("thriftto.cartUnreadable", saved.copy);
   if (saved.list) disk.set("thriftto.storeAccess", saved.list);
+  if (saved.oldArea) disk.set(cart.PIN_KEY, saved.oldArea);
   const keychain = new Map<string, string>();
   if (saved.area) keychain.set(cart.PIN_KEY, saved.area);
   const before = new Map([...disk, ...keychain]);
@@ -838,7 +845,7 @@ test("saved data: a new area waits for the cart, and replaces an address that ca
   assert.equal(locked.unread(), false);
   assert.equal(locked.cart().savedArea?.locality, elsewhere.locality);
   assert.equal(locked.list().scope, "job");
-  assert.equal(locked.list().blinkit, undefined);
+  assert.equal(locked.list().blinkit, "address");
   assert.equal(locked.access().connected.length, 0);
   locked.end();
 
@@ -860,6 +867,60 @@ test("saved data: a new area waits for the cart, and replaces an address that ca
   assert.equal(restarted.access().connected.length, 0);
   assert.equal(restarted.cart().savedArea?.pin, elsewhere.pin);
   restarted.end();
+});
+
+test("saved data: a new area keeps the stores of a list or address that couldn't be read", async () => {
+  for (const what of ["list", "area"] as const) {
+    const app = await startApp(
+      { [what]: 2 },
+      { area: JSON.stringify(home), list: storeList },
+    );
+    await app.choose(elsewhere);
+    assert.equal(app.list().blinkit, "address", what);
+    assert.equal(app.list().zepto, "address", what);
+    assert.notEqual(app.list().scope, homeScope);
+    assert.equal(app.access().connected.length, 0);
+    assert.equal(app.unread(), false);
+    app.end();
+  }
+  // Still unreadable: nothing is written over it until it is read.
+  const app = await startApp(
+    { list: 4 },
+    { area: JSON.stringify(home), list: storeList },
+  );
+  await app.choose(elsewhere);
+  assert.equal(app.unread(), true);
+  assert.equal(app.disk.get("thriftto.storeAccess"), storeList);
+  await app.retry();
+  assert.equal(app.list().blinkit, "address");
+  app.end();
+});
+
+test("saved data: Try again tapped twice on a broken cart opens it once", async () => {
+  const app = await startApp(
+    { cart: 2 },
+    { cart: "[broken", area: JSON.stringify(home) },
+  );
+  await act(async () => {
+    await Promise.all([app.cart().readSaved(), app.cart().readSaved()]);
+  });
+  assert.equal(app.unread(), false);
+  assert.equal(app.broken(), true);
+  assert.equal(app.disk.get("thriftto.cartUnreadable"), "[broken");
+  app.end();
+});
+
+test("saved data: a broken address of the old format goes once a new one is saved", async () => {
+  const app = await startApp({}, { oldArea: '{"pin":"11"}' });
+  assert.equal(app.unread(), true);
+  assert.ok(app.disk.has(cart.PIN_KEY));
+  await app.choose(elsewhere);
+  assert.ok(!app.disk.has(cart.PIN_KEY));
+  assert.equal(
+    JSON.parse(app.keychain.get(cart.PIN_KEY) ?? "").pin,
+    elsewhere.pin,
+  );
+  app.end();
 });
 
 test("saved data: a new cart is offered after a failed retry, asked for, and leaves the stores alone", async () => {
