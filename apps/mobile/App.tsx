@@ -920,6 +920,8 @@ function Compare() {
           setFound((previous) => [...previous, ...items]);
         }
         noteStop(provider, result);
+        // What the set-up said of its delivery no longer holds.
+        if (outcome.status === "found") noteLate(provider);
         setStoreResults((all) => ({ ...all, [provider]: result }));
         report?.(result);
       },

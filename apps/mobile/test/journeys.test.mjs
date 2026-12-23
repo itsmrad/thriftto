@@ -5780,6 +5780,32 @@ for (const [store, reason, row] of laterRows)
     assert.equal(loadsByStore(again)[store], 0);
   });
 
+test("the row stops saying hours once a search finds BigBasket's quick prices", async (t) => {
+  const ui = await lateSetup(t, "bigbasket", proven("bigbasket"));
+  await ui.capture("bigbasket", priceCheck("hoursOnly:5-5"));
+  ui.label(/^BigBasket, .*5 hours here/);
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("bigbasket", [
+    {
+      ...milk("blinkit", 0, 29),
+      productUrl: "https://www.bigbasket.com/pd/400101/milk/",
+      productId: "400101",
+      quickService: true,
+    },
+  ]);
+  await ui.press("Clear search");
+  await openStores(ui);
+  // Another store's set-up clears the results of that search.
+  await ui.press(/^Blinkit, /);
+  await answerSync(ui, () => pageOf(ui, "blinkit"), "synced");
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await openStores(ui);
+  ui.label(/^Blinkit, Connected/);
+  ui.label(/^BigBasket, Connected/);
+  assert.doesNotMatch(ui.text(), /hours here/);
+});
+
 test("BigBasket's hours never prove its place: the user is asked, also without a quick price", async (t) => {
   for (const reason of ["hoursOnly:5-5", "quickServiceUnknown"])
     await t.test(reason, async (t) => {

@@ -258,7 +258,7 @@ test("BigBasket cards in hours give the hours read, never a price", () => {
     0,
     "hoursOnly:5-5",
   ]);
-  assert.deepEqual(hoursPage(badge("5 hrs"), "⚡3 hours", ""), [
+  assert.deepEqual(hoursPage(badge("5 hrs"), "⚡3 hours"), [
     0,
     "hoursOnly:3-5",
   ]);
@@ -269,9 +269,35 @@ test("BigBasket's hours are not given beside a quick card, another day or no tim
   assert.equal(hoursPage("10 mins", badge("5 hrs"))[0], 1);
   assert.doesNotMatch(`${hoursPage("10 mins", badge("5 hrs"))[1]}`, /hours/);
   assert.doesNotMatch(`${hoursPage("Tomorrow", badge("5 hrs"))[1]}`, /hours/);
+  // One card doesn't speak for the others.
+  for (const other of ["", "10 minutes"])
+    assert.doesNotMatch(
+      `${hoursPage(badge("5 hrs"), other, other)[1]}`,
+      /hours/,
+    );
   for (const time of ["", "0 hrs", "Pack for 5 hrs"]) {
     const [quick, code] = hoursPage(time, time);
     assert.equal(quick, 0);
     assert.doesNotMatch(`${code}`, /hours/, time);
   }
+});
+
+test("a BigBasket card in hours is not quick, whatever bbnow mark it also has", () => {
+  assert.deepEqual(hoursPage(`${badge("5 hrs")}<span>bbnow</span>`), [
+    0,
+    "hoursOnly:5-5",
+  ]);
+  assert.equal(hoursPage("<span>bbnow</span>")[0], 1);
+  const quick = (body: string) => {
+    const { document, url } = page(`${jsonLd(offer)}${body}`);
+    return readBigbasket(document, url).candidates.map(
+      (row) => row.quickService,
+    );
+  };
+  assert.deepEqual(quick("<span>bbnow</span>"), [true]);
+  assert.deepEqual(quick("<span>bbnow</span><p>5 hrs</p>"), [false]);
+  // A related product's hours say nothing of this one.
+  const related = '<a href="/pd/40175999/other-milk/">Other</a><p>5 hrs</p>';
+  const flag = `<script id="__NEXT_DATA__" type="application/json">{"is_bbnow":true}</script>`;
+  assert.deepEqual(quick(`${flag}${related}`), [true]);
 });
