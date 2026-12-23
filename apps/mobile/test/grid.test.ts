@@ -637,6 +637,23 @@ test("tile and sheets say how many stores were compared, and nothing with fewer 
   }
 });
 
+test("the product page names the product once and compares stores before packs", () => {
+  const { renderer, texts } = render("ProductSheet", {
+    product: product([...quotes, quote("blinkit", "50", { pack: "1 l" })]),
+    cart: [],
+    connected: ["blinkit", "zepto", "flipkart-minutes"],
+    now,
+    initial: 0,
+  });
+  const shown = texts();
+  const at = (text: string) => shown.indexOf(text);
+  assert.equal(shown.filter((x) => x === "Amul Taaza Toned Milk").length, 1);
+  assert.ok(at("Prices at your stores") > 0);
+  assert.ok(at("Prices at your stores") < at("Zepto"));
+  assert.ok(at("Zepto") < at("Compare packs by unit price"));
+  act(() => renderer.unmount());
+});
+
 test("the chosen pack stays chosen when a late store changes the order", () => {
   const litre = quote("zepto", "50", { pack: "1 l" });
   const packs = (...items: ReviewItem[]) => ({

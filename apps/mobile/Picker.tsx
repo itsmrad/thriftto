@@ -1,5 +1,12 @@
 import { useState } from "react";
-import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, paise } from "./cart";
@@ -31,7 +38,7 @@ type Props = {
   add: (item: ReviewItem, count: number) => void;
 };
 
-/** Full-page product view: photo, packs, every store's price and a sticky add bar. */
+/** Full-page product view: every store's price on the first screen, over a sticky add bar. */
 export function ProductSheet({
   now,
   refresh,
@@ -50,6 +57,7 @@ export function ProductSheet({
   const [selected, setSelected] = useState(product.packs[0]?.items[0]?.id);
   const [compare, setCompare] = useState(false);
   const [quantity, setQuantity] = useState(initial);
+  const large = useWindowDimensions().fontScale >= LARGE_TEXT;
   const group =
     product.packs.find((pack) =>
       pack.items.some((item) => item.id === selected),
@@ -106,114 +114,69 @@ export function ProductSheet({
           >
             <Icon name="back" size={22} />
           </Button>
-          <Text numberOfLines={1} style={s.topTitle}>
-            {item.label}
-          </Text>
         </View>
         <ScrollView contentContainerStyle={s.scroll}>
-          <View style={s.photo}>
-            <View style={s.photoInner}>
+          <View style={[s.head, large && s.stacked]}>
+            <View style={s.photo}>
               <ProductImage
                 large
-                bare
                 provider={item.imageUrl ? item.provider : group.imageProvider}
                 uri={item.imageUrl ?? group.imageUrl}
               />
             </View>
-          </View>
-          <View style={s.body}>
-            <Text accessibilityRole="header" style={s.name}>
-              {item.label}
-            </Text>
-            <Text style={s.meta}>{group.pack}</Text>
-            <View style={s.amount}>
-              <Text style={s.price}>{price(value)}</Text>
-              {mrp > value && <Text style={s.mrp}>MRP {price(mrp)}</Text>}
-              {discount > 0 && <Text style={s.discount}>{discount}% off</Text>}
+            <View style={large ? s.words : [s.words, s.grow]}>
+              <Text accessibilityRole="header" style={s.name}>
+                {item.label}
+              </Text>
+              <Text style={s.meta}>{group.pack}</Text>
+              <View style={s.amount}>
+                <Text style={s.price}>{price(value)}</Text>
+                {mrp > value && <Text style={s.mrp}>MRP {price(mrp)}</Text>}
+                {discount > 0 && (
+                  <Text style={s.discount}>{discount}% off</Text>
+                )}
+              </View>
+              <Text style={[s.meta, stale && s.warning]}>
+                {unit ? `${unit.label} · ` : ""}
+                {name} · {age.label}
+                {unsure(item) ? ` · ${UNCONFIRMED}` : ""}
+              </Text>
             </View>
-            <Text style={[s.meta, stale && s.warning]}>
-              {unit ? `${unit.label} · ` : ""}
-              {name} · {age.label}
-              {unsure(item) ? ` · ${UNCONFIRMED}` : ""}
-            </Text>
           </View>
           {product.packs.length > 1 && (
-            <>
-              <View style={s.divider} />
-              <View style={s.section}>
-                <Text accessibilityRole="header" style={s.heading}>
-                  Select unit
-                </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel="Choose pack size"
-                  contentContainerStyle={s.packs}
-                >
-                  {product.packs.map((pack) => {
-                    const low = lowest(pack, now, unconfirmed);
-                    const from = low ?? lowest(pack, now, []);
-                    return (
-                      <Button
-                        key={pack.pack}
-                        accessibilityRole="radio"
-                        accessibilityLabel={`${pack.pack}, ${from ? price(from.pricePaise) : "No fresh price"}${from && !low && !allUnsure ? `, ${UNCONFIRMED}` : ""}`}
-                        accessibilityState={{ checked: pack === group }}
-                        style={[s.pack, pack === group && s.packOn]}
-                        onPress={() => {
-                          if (pack.items[0]) choose(pack.items[0]);
-                        }}
-                      >
-                        <Text style={s.packName}>{pack.pack}</Text>
-                        <Text style={s.meta}>
-                          {from ? price(from.pricePaise) : "No fresh price"}
-                        </Text>
-                        {from && !low && !allUnsure && (
-                          <Text style={s.meta}>{UNCONFIRMED}</Text>
-                        )}
-                      </Button>
-                    );
-                  })}
-                </ScrollView>
-                {ranked.length > 1 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Choose pack size"
+              contentContainerStyle={s.packs}
+            >
+              {product.packs.map((pack) => {
+                const low = lowest(pack, now, unconfirmed);
+                const from = low ?? lowest(pack, now, []);
+                return (
                   <Button
-                    accessibilityLabel="Compare different packs by unit price"
-                    accessibilityState={{ expanded: compare }}
-                    onPress={() => setCompare(!compare)}
-                    style={s.link}
+                    key={pack.pack}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`${pack.pack}, ${from ? price(from.pricePaise) : "No fresh price"}${from && !low && !allUnsure ? `, ${UNCONFIRMED}` : ""}`}
+                    accessibilityState={{ checked: pack === group }}
+                    style={[s.pack, pack === group && s.packOn]}
+                    onPress={() => {
+                      if (pack.items[0]) choose(pack.items[0]);
+                    }}
                   >
-                    <Text style={s.linkText}>
-                      {compare
-                        ? "Hide unit comparison"
-                        : "Compare packs by unit price"}
+                    <Text style={s.packName}>{pack.pack}</Text>
+                    <Text style={s.meta}>
+                      {from ? price(from.pricePaise) : "No fresh price"}
                     </Text>
-                    <Icon name={compare ? "up" : "down"} size={16} />
+                    {from && !low && !allUnsure && (
+                      <Text style={s.meta}>{UNCONFIRMED}</Text>
+                    )}
                   </Button>
-                )}
-                {compare &&
-                  ranked.length > 1 &&
-                  ranked.map(({ item: entry, unit: each }) => (
-                    <Button
-                      key={entry.id}
-                      style={s.row}
-                      accessibilityLabel={`Select ${entry.pack} at ${each.label}`}
-                      onPress={() => {
-                        choose(entry);
-                        setCompare(false);
-                      }}
-                    >
-                      <Text style={[s.rowText, s.grow]}>{entry.pack}</Text>
-                      <Text style={s.meta}>{each.label}</Text>
-                      <Text style={s.rowText}>
-                        {price(paise(entry.priceInr))}
-                      </Text>
-                    </Button>
-                  ))}
-              </View>
-            </>
+                );
+              })}
+            </ScrollView>
           )}
-          <View style={s.divider} />
           <View style={s.section}>
             <Text accessibilityRole="header" style={s.heading}>
               Prices at your stores
@@ -257,7 +220,7 @@ export function ProductSheet({
                   accessibilityLabel={`${STORES[provider].name}, ${NO_PRICE}`}
                   style={[s.offer, s.away]}
                 >
-                  <StoreMark provider={provider} size={36} />
+                  <StoreMark provider={provider} size={32} />
                   <View style={s.grow}>
                     <Text style={s.rowText}>{STORES[provider].name}</Text>
                     <Text style={s.meta}>{NO_PRICE}</Text>
@@ -281,6 +244,38 @@ export function ProductSheet({
                 Save {price(savings)} vs the most expensive store
               </Text>
             )}
+            {ranked.length > 1 && (
+              <Button
+                accessibilityLabel="Compare different packs by unit price"
+                accessibilityState={{ expanded: compare }}
+                onPress={() => setCompare(!compare)}
+                style={s.link}
+              >
+                <Text style={s.linkText}>
+                  {compare
+                    ? "Hide unit comparison"
+                    : "Compare packs by unit price"}
+                </Text>
+                <Icon name={compare ? "up" : "down"} size={16} />
+              </Button>
+            )}
+            {compare &&
+              ranked.length > 1 &&
+              ranked.map(({ item: entry, unit: each }) => (
+                <Button
+                  key={entry.id}
+                  style={s.row}
+                  accessibilityLabel={`Select ${entry.pack} at ${each.label}`}
+                  onPress={() => {
+                    choose(entry);
+                    setCompare(false);
+                  }}
+                >
+                  <Text style={[s.rowText, s.grow]}>{entry.pack}</Text>
+                  <Text style={s.meta}>{each.label}</Text>
+                  <Text style={s.rowText}>{price(paise(entry.priceInr))}</Text>
+                </Button>
+              ))}
             <Button
               accessibilityLabel={`Buy ${item.label} on ${name}`}
               onPress={() => {
@@ -404,7 +399,7 @@ function StoreOffer({
       <View style={[s.radio, selected && s.radioOn]}>
         {selected && <Icon name="check" size={12} color={c.onGreen} />}
       </View>
-      <StoreMark provider={item.provider} size={36} />
+      <StoreMark provider={item.provider} size={32} />
       <View style={s.grow}>
         <Text style={s.rowText}>{name}</Text>
         <Text style={[s.meta, age.stale && s.warning]}>
@@ -427,6 +422,9 @@ function StoreOffer({
   );
 }
 
+/** From this text size on, the words need the whole width. */
+const LARGE_TEXT = 1.4;
+
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: c.ink },
   top: {
@@ -437,25 +435,17 @@ const s = StyleSheet.create({
     minHeight: 48,
   },
   back: { minWidth: 44, minHeight: 44, borderRadius: 22 },
-  topTitle: { ...t.label, color: c.ivory, flex: 1, marginRight: space.l },
   scroll: { paddingBottom: space.xl },
-  photo: {
-    marginHorizontal: space.l,
-    paddingVertical: space.s,
-    borderRadius: radius.l,
-    overflow: "hidden",
-    backgroundColor: c.tile,
-    alignItems: "center",
-  },
-  photoInner: { width: "66%" },
-  body: { paddingHorizontal: space.l, paddingTop: space.l, gap: space.xs },
-  name: { ...t.heading, color: c.ivory },
+  head: { flexDirection: "row", gap: space.l, paddingHorizontal: space.l },
+  stacked: { flexDirection: "column" },
+  photo: { width: 112 },
+  words: { gap: space.xs },
+  name: { ...t.title, color: c.ivory },
   amount: {
     flexDirection: "row",
     alignItems: "baseline",
     flexWrap: "wrap",
     gap: space.s,
-    marginTop: space.s,
   },
   price: { ...t.display, color: c.ivory, ...numerals },
   mrp: {
@@ -468,17 +458,12 @@ const s = StyleSheet.create({
   meta: { ...t.caption, color: c.muted, flexShrink: 1, ...numerals },
   muted: { color: c.muted },
   warning: { color: c.warning },
-  divider: { height: space.s, backgroundColor: c.band, marginTop: space.l },
-  section: { paddingHorizontal: space.l, paddingTop: space.l, gap: space.m },
+  section: { paddingHorizontal: space.l, paddingTop: space.xl, gap: space.s },
   heading: { ...t.title, color: c.ivory },
-  packs: { gap: space.s },
+  packs: { gap: space.s, paddingHorizontal: space.l, paddingTop: space.l },
   pack: {
-    flexDirection: "column",
-    alignItems: "flex-start",
-    gap: 2,
-    minWidth: 96,
+    gap: space.s,
     paddingHorizontal: space.m,
-    paddingVertical: space.s,
     borderRadius: radius.m,
     borderWidth: 1,
     borderColor: c.border,
@@ -490,7 +475,7 @@ const s = StyleSheet.create({
     alignSelf: "flex-start",
     justifyContent: "flex-start",
     gap: space.xs,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 0,
   },
   linkText: { ...t.label, color: c.ivory, flexShrink: 1 },
@@ -505,7 +490,7 @@ const s = StyleSheet.create({
   offer: {
     justifyContent: "flex-start",
     gap: space.m,
-    minHeight: 64,
+    minHeight: 56,
     borderRadius: 0,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: c.border,
@@ -539,11 +524,11 @@ const s = StyleSheet.create({
   stepper: {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: 48,
-    borderRadius: radius.m,
+    minHeight: 52,
+    borderRadius: radius.l,
     backgroundColor: c.raised,
   },
-  step: { minWidth: 40, minHeight: 48, borderRadius: radius.m },
+  step: { minWidth: 44, minHeight: 52, borderRadius: radius.l },
   count: {
     ...t.bodyStrong,
     color: c.ivory,
@@ -552,17 +537,17 @@ const s = StyleSheet.create({
     ...numerals,
   },
   primary: {
-    minHeight: 48,
+    minHeight: 52,
     minWidth: 112,
-    paddingHorizontal: space.l,
-    borderRadius: radius.m,
+    paddingHorizontal: space.xl,
+    borderRadius: radius.l,
     backgroundColor: c.green,
   },
   primaryText: { ...t.bodyStrong, color: c.onGreen },
   outline: {
-    minHeight: 48,
-    paddingHorizontal: space.l,
-    borderRadius: radius.m,
+    minHeight: 52,
+    paddingHorizontal: space.xl,
+    borderRadius: radius.l,
     borderWidth: 1.5,
     borderColor: c.green,
   },
