@@ -30,6 +30,7 @@ const app = (fees) =>
   (bundles[fees] ??= bundle(fees ? [require.resolve(`./${fees}.ts`)] : []));
 const noop = () => {};
 const subscribe = () => ({ remove: noop });
+const watching = new Set();
 const native = {
   Platform: { OS: "ios" },
   Easing: { out: noop },
@@ -39,7 +40,12 @@ const native = {
     isReduceMotionEnabled: async () => true,
     addEventListener: subscribe,
   },
-  AppState: { addEventListener: subscribe },
+  AppState: {
+    addEventListener: (_, listener) => {
+      watching.add(listener);
+      return { remove: () => watching.delete(listener) };
+    },
+  },
   Keyboard: { dismiss: noop },
   StyleSheet: {
     create: (x) => x,
@@ -111,6 +117,9 @@ export async function launch(
       apis: ["setTimeout", "setInterval", "Date"],
       now: Date.parse("2026-01-01T09:00:00Z"),
     });
+  // Without this the lookup of a store's position asks the real service. Its late answer clears a timer of a later test.
+  if (!replay && !globalThis.fetch.mock)
+    t.mock.method(globalThis, "fetch", async () => reply(null, 404));
   const saved = new Map();
   const scope = randomUUID();
   if (!first) {
@@ -308,6 +317,11 @@ export async function launch(
     press,
     change,
     tick,
+    /** The phone puts the app in the background or shows it again. */
+    appState: (state) =>
+      act(async () => {
+        for (const listener of [...watching]) listener(state);
+      }),
     webs,
     load,
     send,

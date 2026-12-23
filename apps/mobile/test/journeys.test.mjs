@@ -962,7 +962,7 @@ test("a store tapped while it waits for the setup leaves it and never has two pa
   await ui.press("Close Zepto");
   // What is left for it is a look at its place, and then it is done.
   await reread(ui, "zepto");
-  assert.deepEqual(syncing(ui), ["blinkit.com"]);
+  assert.deepEqual(syncing(ui), ["blinkit.com", "www.swiggy.com"]);
 });
 
 test("an address page left open holds the setup, which goes on as soon as it closes", async (t) => {
@@ -1000,7 +1000,7 @@ test("Done on a store's page during the setup keeps the search on the screen", a
   await ui.capture("zepto", [milk("zepto", 0, 27)]);
   assert.match(ui.text(), /₹27/);
   assert.match(ui.text(), /Lowest of 2/);
-  assert.deepEqual(syncing(ui), ["blinkit.com"]);
+  assert.deepEqual(syncing(ui), ["blinkit.com", "www.swiggy.com"]);
 });
 
 test("a store that connects after a search counts as not compared until the next one", async (t) => {
