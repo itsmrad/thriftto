@@ -890,6 +890,14 @@ async function overlayReplay(page, mine) {
     "a list with a newsletter in its footer":
       head +
       box("fixed;top:50px", `${link}<footer><input type="tel"></footer>`),
+    "a list with a bar on it, marked as a dialog":
+      head +
+      box("fixed;top:50px", link) +
+      sheet(
+        low,
+        "<button>Login for offers</button>",
+        'role="dialog" aria-modal="true"',
+      ),
     "the whole app in a box": `<p>Fresh food at home</p>${box("fixed;top:0", `<header>${link}</header>`)}`,
     "the whole app in a box without a header": `<p>Fresh food at home</p>${box("fixed;top:0", link)}`,
   };
