@@ -1343,6 +1343,10 @@ test("a line the page writes itself is held back unless it is ours to the last s
     String(show('{"step":"open","layerOpened":true,"pressedInner":false}')),
     /held back/,
   );
+  // "Done" on a page without the store's header.
+  assert.deepEqual(show('{"step":"away"}'), [
+    '[thriftto-location] {"provider":"zepto","step":"away"}',
+  ]);
   const held = ["thriftto-location", "thriftto-session"].map(
     (tag) => `[${tag}] zepto: a line was held back`,
   );
