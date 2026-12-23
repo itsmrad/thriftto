@@ -508,11 +508,18 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
 }
 
 const zeptoPicker = '[data-testid="address-modal"]';
+/** Zepto's list of places by its mark or, without one, by the words of its window beside a field. */
+function zeptoLists(): HTMLElement[] {
+  const marked = document.querySelectorAll<HTMLElement>(zeptoPicker);
+  if (marked.length) return [...marked];
+  const own = zeptoWindow();
+  return own?.querySelector("input") ? [own] : [];
+}
+const zeptoParts = () =>
+  zeptoLists().flatMap((list) => [...list.querySelectorAll<HTMLElement>("*")]);
 /** Zepto's rows carry no mark, only a name and "area, city, state, India". This is the address, which a press reaches the row by. */
 function zeptoRows() {
-  const ends = Array.from(
-    document.querySelectorAll<HTMLElement>(`${zeptoPicker} *`),
-  ).filter((el) => /, ?india$/i.test(label(el)));
+  const ends = zeptoParts().filter((el) => /, ?india$/i.test(label(el)));
   return ends.filter(
     (el) => !ends.some((child) => child !== el && el.contains(child)),
   );
@@ -539,13 +546,18 @@ function rowClear(address: HTMLElement) {
   );
 }
 /** The row's own name is our area, and its city is ours: a market or a sector in another city isn't. */
-function namesOurs(address: HTMLElement, list: string) {
+function namesOurs(
+  address: HTMLElement,
+  list: string,
+  own: HTMLElement[] = [],
+) {
   const { area, within, city } = chosenPlace();
   const lines = shownPlace(address).length;
   let row = address;
   while (
     row.parentElement &&
     !row.matches(list) &&
+    !own.includes(row) &&
     shownPlace(row).length === lines
   )
     row = row.parentElement;
@@ -859,7 +871,7 @@ function zeptoStood(row: HTMLElement, line: string) {
 }
 /** The row stands in one box with a heading over addresses of the user's own, and after it. */
 function zeptoOwnHeading(row: HTMLElement) {
-  const all = [...document.querySelectorAll(`${zeptoPicker} *`)];
+  const all = zeptoParts();
   return all
     .slice(0, all.indexOf(row))
     .some(
@@ -905,6 +917,43 @@ function blinkitOwnHeading(row: HTMLElement) {
       box = box.parentElement;
     return !!box?.contains(row);
   });
+}
+/**
+ * Zepto's window for a place, known by its words whatever marks it has: the outermost box around "Your Location"
+ * without the page's own place and without a price. A line that isn't drawn on top is none.
+ */
+function zeptoWindow() {
+  const line = [...document.querySelectorAll<HTMLElement>("body *")].find(
+    (el) => {
+      if (
+        ![...el.childNodes].some(
+          (node) =>
+            node.nodeType === 3 &&
+            /^(?:your location|use my current location)$/.test(
+              words(node.textContent ?? ""),
+            ),
+        )
+      )
+        return false;
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + box.height / 2,
+      );
+      return !!hit && el.contains(hit);
+    },
+  );
+  let box: HTMLElement | undefined;
+  for (
+    let up = line?.closest(headers.zepto) ? null : line;
+    up &&
+    !up.matches("body,main") &&
+    !up.querySelector(`main,${headers.zepto}`) &&
+    !up.textContent?.includes("\u20B9");
+    up = up.parentElement
+  )
+    box = up;
+  return box;
 }
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
@@ -1440,6 +1489,9 @@ function deliveryChips(selector: string) {
 }
 
 const signInRoute = /\/(?:log-?in|sign-?in|sign-?up|register|auth)(?:\/|$)/i;
+/** A line that only opens Zepto's search, in words for a place alone: a saved address can begin with "Search", too. */
+const zeptoSearch =
+  /^search(?: (?:a|an|by|for|in|or|the|your|new|delivery|address(?:es)?|area|building|landmark|locality|locations?|name|pin ?code|place|society|street))+$/;
 const guestCue = /log ?in to (?:see|view) (?:your )?saved address/i;
 const headerOf = (provider: Provider) =>
   `${headers[provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
@@ -1995,6 +2047,7 @@ export function watch() {
         chip &&
         !visible(`[role=dialog],[aria-modal=true],dialog[open],${zeptoPicker}`)
           .length &&
+        !(target.provider === "zepto" && zeptoWindow()) &&
         !interruption() &&
         !covered() &&
         matches(chip, needsPin(), true) &&
@@ -2035,7 +2088,12 @@ export function sync() {
   let pressedInner = false;
   let dismissed = false;
   let retried = false;
+  /** Zepto: its window was no part of the page before our press, so that a second one would shut it. */
+  let windowless = false;
   let typed = false;
+  /** Zepto: the line that opens its search was pressed, and in how many looks it stood there before. */
+  let searchTapped = false;
+  let searchLooks = 0;
   let query = "";
   let applied = false;
   let pinShown = false;
@@ -2511,6 +2569,7 @@ export function sync() {
     if (target.moved && !chips.length && !visible("input[type=tel]").length)
       return ++headerWaits < 4 ? setTimeout(step, 300) : verdict("away");
     if (chip) elsewhere = otherPlace(chip) && !target.done && !target.waits;
+    const zepto = target.provider === "zepto" ? zeptoLists() : [];
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
@@ -2536,7 +2595,7 @@ export function sync() {
       }
     }
     if (target.provider === "zepto" && !dialogs.length)
-      dialogs.push(...visible(zeptoPicker));
+      dialogs.push(...visible("body *").filter((el) => zepto.includes(el)));
     const hint = (el: HTMLElement) =>
       ["placeholder", "aria-label", "data-testid", "autocomplete", "name"]
         .map((attr) => el.getAttribute(attr))
@@ -2636,6 +2695,45 @@ export function sync() {
         )
       );
     });
+    // Signed in, Zepto's field may say nothing about itself, or be only a line to tap: its window says what it is for.
+    const own =
+      target.provider === "zepto" && opened && !selected
+        ? zeptoWindow()
+        : undefined;
+    if (own && !fields.length)
+      fields.push(
+        ...visible(
+          "input:not([type]),input[type=text],input[type=search]",
+          own,
+        ).filter(
+          (el) =>
+            !/password|one-time-code|security|otp|phone|mobile|\bname|flat|house|floor|coupon|product/i.test(
+              hint(el),
+            ),
+        ),
+      );
+    if (
+      own &&
+      !typed &&
+      !searchTapped &&
+      (!fields.length || fields[0]?.matches("[readonly]"))
+    ) {
+      const lines = fields.length
+        ? fields.filter(
+            (el) => own.contains(el) && !(el as HTMLInputElement).value,
+          )
+        : innermost(
+            visible("*", own).filter((el) =>
+              zeptoSearch.test(words(label(el))),
+            ),
+          );
+      // The window may still be on its way.
+      if (lines.length === 1 && lines[0] && ++searchLooks > 3) {
+        searchTapped = true;
+        if (!press(lines[0], "step")) return verdict("manual");
+        return setTimeout(step, 300);
+      }
+    }
     const field = fields[0] as HTMLInputElement | undefined;
     // Amazon Now lists the user's own addresses. They are never pressed: such a list only says who is signed in.
     const savedShown =
@@ -2923,7 +3021,8 @@ export function sync() {
       !typed &&
       !selected &&
       closed &&
-      ticks >= 16
+      ticks >= 16 &&
+      !(windowless && zeptoWindow())
     ) {
       opened = answered = false;
       retried = true;
@@ -3007,6 +3106,7 @@ export function sync() {
           before = layers();
         }
         opened = true;
+        windowless = target.provider === "zepto" && !zeptoWindow();
         if (
           !control.closest("form,[disabled],[aria-disabled=true]") &&
           !press(spot, "opener")
@@ -3090,7 +3190,7 @@ export function sync() {
           (row) =>
             (byName
               ? namedRow(row)
-              : namesOurs(row, zeptoPicker) && rowClear(row)) &&
+              : namesOurs(row, zeptoPicker, zepto) && rowClear(row)) &&
             // What stood there before we typed is the user's own.
             !stoodBefore(row, wholeRow(row, rows), stood) &&
             // One that comes late has a label beside it or stands under "Saved addresses".
@@ -3195,7 +3295,7 @@ export function sync() {
       if (choices.length > 1 || (found && !choices.length))
         return finish("manual");
       const choice = unmarked
-        ? visible(`${zeptoPicker} *`).find((el) => el === choices[0])
+        ? visible("body *").find((el) => el === choices[0])
         : choices[0];
       if (
         !rows.length &&
@@ -3263,7 +3363,11 @@ export function sync() {
       dialogs.length === 1 &&
       dialogs[0] &&
       // Its button there may take one of the user's own addresses.
-      !dialogs[0].matches(zeptoPicker)
+      !dialogs[0].matches(zeptoPicker) &&
+      !zepto.some(
+        (list) =>
+          list.contains(dialogs[0] ?? null) || dialogs[0]?.contains(list),
+      )
     ) {
       const buttons = visible(
         "button[type=button],[role=button]",
