@@ -604,6 +604,29 @@ test("an add page that never got the script leaves its line free; one that did s
   assert.equal(untouched(web.outcomes()?.[0]?.result), false);
 });
 
+test("an add page without a network leaves its line free; a refusal, another page or an error after the script doesn't", () => {
+  const cart = addToCart([], review(pvid));
+  const key = `zepto:${pvid}`;
+  const after = (...events: Omit<JobEvent & { type: "error" }, "url">[]) => {
+    const web = fakeCheckout(cart);
+    const url = web.loads[0]?.url ?? "";
+    for (const event of events) web.run?.event(key, { ...event, url });
+    assert.equal(web.loads.length, 1);
+    return web.outcomes()?.[0]?.result;
+  };
+  assert.equal(untouched(after({ type: "error" })), true);
+  for (const statusCode of [403, 404, 405, 429, 503])
+    assert.equal(untouched(after({ type: "error", statusCode })), false);
+  for (const reason of ["blocked", "captcha", "navigation", "login"] as const)
+    assert.equal(untouched(after({ type: "error", reason })), false);
+
+  const web = fakeCheckout(cart);
+  const url = web.loads[0]?.url ?? "";
+  web.run?.event(key, { type: "loading", switched: true, url });
+  web.run?.event(key, { type: "error", url });
+  assert.equal(untouched(web.outcomes()?.[0]?.result), false);
+});
+
 test("a price that changed before any tap leaves the line free at every store, and one told after a tap doesn't", () => {
   const pages = {
     blinkit: "https://blinkit.com/prn/milk/prid/101",

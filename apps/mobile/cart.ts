@@ -391,7 +391,13 @@ export type AddResult =
         | "another_place"
         | "quantity_limit";
     }
-  | { status: "attention"; reason: Attention; url: string };
+  | {
+      status: "attention";
+      reason: Attention;
+      url: string;
+      /** The page itself didn't load, so our script never went in. */
+      untapped?: true;
+    };
 
 const REASONS = [
   "no_button",
@@ -589,6 +595,15 @@ export function startCheckout(options: {
     settle: (job, event) => {
       if (event.type !== "error") started = true;
       const result = settleAdd(job, event);
+      // No network. A refusal or another page names a status or a reason, and keeps the line locked.
+      if (
+        result?.status === "attention" &&
+        event.type === "error" &&
+        !started &&
+        !event.statusCode &&
+        !event.reason
+      )
+        return { ...result, untapped: true };
       if (result?.status === "progress") {
         const item = byKey.get(job.id);
         if (item && result.added === confirmed + 1) {
@@ -647,7 +662,8 @@ export function startCheckout(options: {
 /** The page gave up before any tap, so the line stays free to try again. */
 export function untouched(result: AddResult | undefined) {
   // The word of the page alone isn't enough here: it could say so after a tap.
-  if (result?.status === "price_changed") return !!result.untapped;
+  if (result?.status === "price_changed" || result?.status === "attention")
+    return !!result.untapped;
   return (
     result?.status === "failed" &&
     result.added === 0 &&
