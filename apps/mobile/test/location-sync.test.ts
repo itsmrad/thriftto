@@ -5620,7 +5620,7 @@ const zeptoSigned = (
         else if (id === "open")
           document.body.insertAdjacentHTML(
             "beforeend",
-            `<div id="window" ${marks} box="${box}" style="${white}"><p box="20 110 300 30">Your Location</p><div id="search" box="20 160 360 40">${late ? "Loading" : field}</div><button id="gps" box="20 210 300 30">Use My Current Location</button><button id="add" box="20 245 300 30">Add New Address</button>${more}<div id="results" box="20 400 360 60"></div></div>`,
+            `<div><div id="window" ${marks} box="${box}" style="${white}"><p box="20 110 300 30">Your Location</p><div id="search" box="20 160 360 40">${late ? "Loading" : field}</div><button id="gps" box="20 210 300 30">Use My Current Location</button><button id="add" box="20 245 300 30">Add New Address</button>${more}<div id="results" box="20 400 360 60"></div></div></div>`,
           );
         const search = document.querySelector("#search");
         if (id === "line" && tapped && search) search.innerHTML = tapped;
@@ -5745,7 +5745,12 @@ test("Zepto's rows are read in its window whatever mark that has, and nothing el
   const saved = (name: string, address: string) =>
     `<div box="20 300 360 60"><p box="20 300 300 20">${name}</p><p id="own" box="20 325 300 20">${address}, India</p></div>`;
   const ours = "Sample City, Maharashtra";
-  for (const marks of ["", 'data-testid="places-page"', 'class="sheet"'])
+  for (const marks of [
+    "",
+    'data-testid="places-page"',
+    'class="sheet"',
+    'role="dialog"',
+  ])
     for (const more of [
       "",
       saved("Home", `Other Area, ${ours}`),

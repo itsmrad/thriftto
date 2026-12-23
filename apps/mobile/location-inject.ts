@@ -3053,7 +3053,11 @@ export function sync() {
       dialogs.length === 1 &&
       dialogs[0] &&
       // Its button there may take one of the user's own addresses.
-      !zepto.includes(dialogs[0])
+      !dialogs[0].matches(zeptoPicker) &&
+      !zepto.some(
+        (list) =>
+          list.contains(dialogs[0] ?? null) || dialogs[0]?.contains(list),
+      )
     ) {
       const buttons = visible(
         "button[type=button],[role=button]",
