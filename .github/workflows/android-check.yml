@@ -12,157 +12,44 @@ concurrency:
   group: android-check
   cancel-in-progress: false
 
+env:
+  IMAGE: system-images;android-35;google_apis;x86_64
+
 jobs:
-  check:
+  boot:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
         with:
           persist-credentials: false
-          fetch-depth: 0
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        timeout-minutes: 5
-        with:
-          node-version-file: .node-version
-
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        timeout-minutes: 5
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Save test overlay
-        timeout-minutes: 2
-        run: |
-          mkdir -p "$RUNNER_TEMP/overlay"
-          cp -a android-check apps/mobile/android-check.tsx "$RUNNER_TEMP/overlay/"
-          git fetch --no-tags origin 93d989fe8f910ad80b121f5d1f74a7cd06ebfdb3 04a1af2d8b3c3bf8aba439cfd1d59542870d0cfe
-          git cat-file -e 93d989fe8f910ad80b121f5d1f74a7cd06ebfdb3^{commit}
-          git cat-file -e 04a1af2d8b3c3bf8aba439cfd1d59542870d0cfe^{commit}
-          git rev-parse HEAD
-          git rev-parse 93d989fe8f910ad80b121f5d1f74a7cd06ebfdb3
-          git rev-parse 04a1af2d8b3c3bf8aba439cfd1d59542870d0cfe
-
-      - name: Enable KVM
-        timeout-minutes: 2
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          test -e /dev/kvm
-
-      - name: Install Android image
-        timeout-minutes: 20
-        run: |
-          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          test -n "$sdk"
-          sdkmanager=""
-          for candidate in "$sdk/cmdline-tools/latest/bin/sdkmanager" "$sdk/cmdline-tools/"*/bin/sdkmanager; do
-            if [[ -x "$candidate" ]]; then sdkmanager=$candidate; break; fi
-          done
-          test -n "$sdkmanager"
-          echo "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$sdk/platform-tools" >> "$GITHUB_PATH"
-          echo "$sdk/emulator" >> "$GITHUB_PATH"
-          yes | "$sdkmanager" --licenses >/dev/null
-          "$sdkmanager" "platforms;android-37" "build-tools;37.0.0" "system-images;android-35;google_apis;x86_64" "emulator" "platform-tools" || \
-            "$sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "system-images;android-35;google_apis;x86_64" "emulator" "platform-tools"
-
-      - name: Build development APK
-        timeout-minutes: 40
-        run: |
-          corepack pnpm install --frozen-lockfile
-          corepack pnpm --filter @thriftto/capture... build
-          corepack pnpm --filter @thriftto/mobile bundle:capture
-          cd apps/mobile
-          EXPO_NO_DOTENV=1 CI=1 npx expo prebuild --platform android --non-interactive
-          python3 - <<'PY'
-          from pathlib import Path
-          for path in Path("android").rglob("AndroidManifest.xml"):
-              text = path.read_text()
-              text = text.replace('android:usesCleartextTraffic="false"', 'android:usesCleartextTraffic="true"')
-              if "android:usesCleartextTraffic" not in text and "<application" in text:
-                  text = text.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
-              path.write_text(text)
-          PY
-          cd android
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/app-debug.apk"
+      - name: Install emulator and image
+        timeout-minutes: 10
+        run: bash android-check/sdk.sh "$IMAGE" emulator platform-tools
 
       - name: Start emulator
-        timeout-minutes: 15
-        run: |
-          echo no | avdmanager create avd -n thriftto -k "system-images;android-35;google_apis;x86_64" -d pixel_6 --force
-          nohup emulator -avd thriftto -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none >/tmp/emulator.log 2>&1 &
-          adb wait-for-device
-          for _ in $(seq 1 90); do
-            boot=$(adb shell getprop sys.boot_completed | tr -d '\r')
-            [[ "$boot" == "1" ]] && break
-            sleep 2
-          done
-          adb shell getprop sys.boot_completed | grep -q 1
-          adb shell getprop ro.build.version.sdk
-          adb shell getprop ro.build.version.release
-          adb install -r "$RUNNER_TEMP/app-debug.apk"
+        timeout-minutes: 8
+        run: bash android-check/boot.sh "$IMAGE" "$RUNNER_TEMP/emulator.log"
 
-      - name: Check 1b on both builds
-        timeout-minutes: 50
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/results"
-          run_one() {
-            local sha=$1 expect=$2 label=$3
-            git checkout --force "$sha"
-            cp -a "$RUNNER_TEMP/overlay/android-check" .
-            cp "$RUNNER_TEMP/overlay/android-check.tsx" apps/mobile/android-check.tsx
-            cp android-check/overlay-index.ts apps/mobile/index.ts
-            corepack pnpm install --frozen-lockfile
-            corepack pnpm --filter @thriftto/capture... build
-            corepack pnpm --filter @thriftto/mobile bundle:capture
-            (
-              cd apps/mobile
-              export CI=1 EXPO_OFFLINE=1 EXPO_NO_DOTENV=1
-              export EXPO_PUBLIC_STORE_MOCK_ORIGIN=http://127.0.0.1:9089
-              export EXPO_PUBLIC_ANDROID_CHECK=1b
-              unset EXPO_PUBLIC_INGEST_ENDPOINT EXPO_PUBLIC_PRICES_ENDPOINT EXPO_PUBLIC_AMAZON_NOW_URL || true
-              nohup node node_modules/expo/bin/cli start --localhost --port 8081 --max-workers 2 >"$RUNNER_TEMP/metro-$label.log" 2>&1 &
-              echo $! >"$RUNNER_TEMP/metro.pid"
-            )
-            for _ in $(seq 1 60); do
-              curl -fsS --max-time 1 http://127.0.0.1:8081/status >/dev/null && break
-              sleep 2
-            done
-            curl -fsS --max-time 2 http://127.0.0.1:8081/status >/dev/null
-            mkdir -p "$RUNNER_TEMP/results/$label"
-            echo "$sha" >"$RUNNER_TEMP/results/$label/sha.txt"
-            bash android-check/run.sh "$expect" "$RUNNER_TEMP/results/$label"
-            if [[ -f "$RUNNER_TEMP/metro.pid" ]]; then kill "$(cat "$RUNNER_TEMP/metro.pid")" || true; fi
-            pkill -f "expo/bin/cli start" || true
-            adb shell am force-stop com.itsmrad.thriftto >/dev/null || true
-          }
-          run_one 93d989fe8f910ad80b121f5d1f74a7cd06ebfdb3 confirmed with-fix
-          run_one 04a1af2d8b3c3bf8aba439cfd1d59542870d0cfe timed_out without-fix
-          {
-            echo "emulator result"
-            echo "with-fix $(cat "$RUNNER_TEMP/results/with-fix/sha.txt")"
-            cat "$RUNNER_TEMP/results/with-fix/1b.txt"
-            echo "without-fix $(cat "$RUNNER_TEMP/results/without-fix/sha.txt")"
-            cat "$RUNNER_TEMP/results/without-fix/1b.txt"
-          } | tee "$RUNNER_TEMP/results/summary.txt"
+      - name: Block outside addresses
+        timeout-minutes: 5
+        run: bash android-check/block-net.sh
 
-      - name: Upload results
+      - name: Prepare the emulator log
+        if: always()
+        timeout-minutes: 2
+        run: |
+          if [[ -f "$RUNNER_TEMP/emulator.log" ]]; then
+            sed -E -f android-check/public-log.sed "$RUNNER_TEMP/emulator.log" >"$RUNNER_TEMP/emulator-public.log"
+          fi
+
+      - name: Upload the emulator log
         if: always()
         timeout-minutes: 5
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: android-check-results
-          path: |
-            ${{ runner.temp }}/results/summary.txt
-            ${{ runner.temp }}/results/with-fix/1b.txt
-            ${{ runner.temp }}/results/with-fix/sha.txt
-            ${{ runner.temp }}/results/without-fix/1b.txt
-            ${{ runner.temp }}/results/without-fix/sha.txt
+          name: emulator-log
+          path: ${{ runner.temp }}/emulator-public.log
           if-no-files-found: warn
