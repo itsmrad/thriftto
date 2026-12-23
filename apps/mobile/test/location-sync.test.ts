@@ -26,9 +26,13 @@ const headers: Record<Provider, string> = {
 const area = { locality: "Sample Area", pin: "400001" };
 const named = `${area.locality}, Sample City`;
 
-/** Instamart's search results stand there only once something is typed. The answer puts them back. */
+/** A store's search results stand there only once something is typed. The answer puts them back. */
 function resultsLater(provider: Provider, root: ParentNode, rows: string) {
-  if (!["instamart", "zepto", "jiomart", "bigbasket"].includes(provider))
+  if (
+    !["instamart", "zepto", "jiomart", "blinkit", "bigbasket"].includes(
+      provider,
+    )
+  )
     return () => {};
   const waiting = [...root.querySelectorAll(rows)].map((el) => {
     const nodes = [...el.childNodes];
@@ -377,7 +381,7 @@ function run(provider: Provider, mode = "match", places?: string[]) {
     const showResults = resultsLater(
       provider,
       section,
-      "[role=option],.AddressListModal__search-result-item,.chakra-modal__body > div > div",
+      '[role=option],.AddressListModal__search-result-item,[class*="LocationListItem"],.chakra-modal__body > div > div',
     );
     section.querySelector("input")?.addEventListener("input", () => {
       actions.push(section.querySelector("input")?.value ?? "");
@@ -5207,7 +5211,7 @@ function setUp(
   const showResults = resultsLater(
     provider,
     page.document,
-    '[data-testid="location-suggestion"],[data-later]',
+    '[data-testid="location-suggestion"],[class*="LocationListItem"],[data-later]',
   );
   // Amazon's controls are known on its own place page only.
   const href = provider === "amazon-now" ? nowHome : "https://example.com/";
@@ -6274,8 +6278,28 @@ test("JioMart confirms only on its map step, never on an address of the user's o
             assert.deepEqual(pressed, ["row", "confirm"], name);
             assert.equal(state, "synced", name);
           }
-  // No map, other words, or a list or a heading over saved addresses: not its map step. Nor is its question again.
+  // What is only left over in the map's window, faded out, empty or under the map, holds nothing back.
+  const typed = (at: string, style = "") =>
+    `<input type="text" value="Sample Area, Sample City" box="${at}" style="${style}">`;
+  const result = (at: string) =>
+    `<div class="AddressListModal__search-result-item" box="${at}">Mum, ${address}</div>`;
+  const under = "20 200 340 40";
+  const beside = "20 535 340 20";
+  for (const left of [
+    `<div style="opacity:0" box="0 530 400 30">${typed(beside)}${result(beside)}</div>`,
+    `<div role="listbox" box="${beside}"></div>`,
+  ]) {
+    const { pressed, state } = go({ next: step(google, undefined, left) });
+    assert.deepEqual(pressed, ["row", "confirm"], left);
+    assert.equal(state, "synced", left);
+  }
+  const covered = go({ next: step(typed(under) + google) });
+  assert.deepEqual(covered.pressed, ["row", "confirm"]);
+  // No map, other words, a list with rows, our search or a heading over saved addresses: not its map step. Nor is its
+  // question again.
   for (const next of [
+    step(result(under) + google),
+    step(google, undefined, typed(beside)),
     `<div role="dialog" box="0 300 400 500" style="${over}"><h2 box="20 310 300 30">Select your location</h2><button type="button" id="manual" box="20 460 300 40">Select manually</button></div>`,
     step(""),
     step(google, "Deliver here"),
@@ -6742,7 +6766,8 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
           undefined,
           listGoes(provider),
         ).pressed,
-        rowAt(provider, "confirm"),
+        // Blinkit takes a row at once: a button that is left there is on a saved address.
+        provider === "blinkit" ? rowAt(provider) : rowAt(provider, "confirm"),
         `${provider} ${words}`,
       );
     for (const words of [
@@ -6889,8 +6914,9 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
             provider,
           ).pressed,
           // At these stores "Home" beside it makes it one of the user's own.
-          ["instamart", "jiomart", "zepto", "bigbasket"].includes(provider) &&
-            name.startsWith("a name")
+          ["instamart", "jiomart", "zepto", "blinkit", "bigbasket"].includes(
+            provider,
+          ) && name.startsWith("a name")
             ? []
             : pressed,
           `${provider} ${name}`,
