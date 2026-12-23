@@ -226,7 +226,13 @@ function render(component: string, props: Record<string, unknown>) {
   });
   const Component = module.exports[component];
   assert.ok(Component);
-  props = { connected: [], unconfirmed: [], missing: [], ...props };
+  props = {
+    connected: [],
+    unconfirmed: [],
+    missing: [],
+    results: {},
+    ...props,
+  };
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(createElement(Component, props));
@@ -468,7 +474,6 @@ test("a tile names up to two stores left out and counts more; the sheets name th
         missing: out.slice(0, count),
         now,
         reduced: true,
-        initial: 0,
         width: 112,
       });
       const line = renderer.root.find(
@@ -550,7 +555,6 @@ test("tile and sheets say how many stores were compared, and nothing with fewer 
       cart: [],
       now,
       reduced: true,
-      initial: 0,
       width: 160,
       ...props,
     });
@@ -635,6 +639,49 @@ test("tile and sheets say how many stores were compared, and nothing with fewer 
     assert.deepEqual([...shown, ...spoken], [], component);
     assert.match(texts.join(), /₹30/);
   }
+});
+
+test("the product page's button is as wide in the cart as before, also with large text", () => {
+  const props = { product: product(quotes), now, reduced: true };
+  const width = (lines: cart.CartItem[], name: RegExp, ems: number) => {
+    const { renderer, label } = render("ProductSheet", {
+      ...props,
+      cart: lines,
+    });
+    const button = label(name);
+    const { minWidth, paddingHorizontal } = button.props.style;
+    const { style, maxFontSizeMultiplier = Infinity } = button.findByType(
+      "Text" as unknown as ComponentType,
+    ).props;
+    act(() => renderer.unmount());
+    return Math.max(
+      minWidth,
+      ems * style.fontSize * Math.min(2, maxFontSizeMultiplier) +
+        2 * paddingHorizontal,
+    );
+  };
+  // The words' widths in Helvetica Bold.
+  assert.equal(
+    width([], /^Add Amul.* from Zepto/, 5.28),
+    width(cart.addToCart([], quote("zepto", "25")), /In cart from Zepto/, 3.35),
+  );
+});
+
+test("a refused tap on the product page can be repeated", () => {
+  const add = test.mock.fn(() => false);
+  const { renderer, label } = render("ProductSheet", {
+    product: product(quotes),
+    cart: [],
+    now,
+    reduced: true,
+    add,
+  });
+  const press = () =>
+    act(() => label("Add Amul Taaza Toned Milk from Zepto").props.onPress());
+  press();
+  press();
+  assert.equal(add.mock.callCount(), 2);
+  act(() => renderer.unmount());
 });
 
 test("the chosen pack stays chosen when a late store changes the order", () => {
@@ -822,7 +869,6 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
       unconfirmed,
       now,
       width: 120,
-      initial: 0,
     });
     const texts = view.texts();
     const labels = view.renderer.root

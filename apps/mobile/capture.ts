@@ -135,7 +135,7 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
   const cards = record.cards;
   const facts =
     typeof record.facts === "string" &&
-    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?(?: window-(?:question|place|advert|other))?$/.test(
+    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?(?: window-(?:question|place|advert|other))?(?: advert-(?:closed(?: line-(?:text|link|button))? page-(?:same|changed)|left(?: button\d)?(?: link\d)?(?: box\d)?(?: field\d)?))?$/.test(
       record.facts,
     )
       ? record.facts

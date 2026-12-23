@@ -17,7 +17,7 @@ import {
 } from "./bridge";
 import { type Provider, storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
-import { lookAway, SURE_MS } from "./location-inject";
+import { closeAdvert, lookAway, SURE_MS } from "./location-inject";
 import { minutesBanner } from "./minutes-hours";
 import {
   addressPrompt,
@@ -27,6 +27,7 @@ import {
   pageState,
 } from "./page-state";
 import { capturePath } from "./paths";
+import { press } from "./press";
 import { observeSession } from "./session";
 import { stopWords } from "./stop-words";
 import { readerFor } from "./store-parser";
@@ -83,6 +84,8 @@ let observer: MutationObserver | undefined;
 let dirty = true;
 let wasAway = false;
 let previousListing: ListingMap | undefined;
+/** What became of JioMart's advert over the products, for the development log. */
+let advert: string | undefined;
 /** JioMart's window: when it was first seen, and what it was. */
 let over: { since: number; what: ReturnType<typeof jiomartWindow> } | undefined;
 /** The app knows that nothing came so far. It decides how long this page stays open. */
@@ -163,6 +166,10 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
     ...more,
     gate === "location" && "address",
     over && `window-${over.what}`,
+    advert,
+    // One that leads off the search ends it as "navigation".
+    advert?.startsWith("advert-closed") &&
+      `page-${location.href === href ? "same" : "changed"}`,
   ]
     .filter(Boolean)
     .join(" ");
@@ -234,6 +241,15 @@ function poll() {
   let report: PageRead | undefined;
   const elapsed = Date.now() - started;
   const gate = interruption(elapsed >= full);
+  // An advert that hides nothing stays, and a check is read before anything is pressed.
+  if (gate && gate !== "captcha" && gate !== "blocked") {
+    const { became, again } = closeAdvert(press);
+    advert = became ?? advert;
+    if (again) {
+      steady = undefined;
+      return later(250);
+    }
+  }
   if (minutes && (!gate || gate === "location")) {
     const hours = minutesBanner();
     if (hours) return post(hours);
@@ -383,7 +399,7 @@ function poll() {
               !seen &&
               rendered().includes("₹") && { unread: true }),
             ...(page === "ok" && !seen && saysNone && { empty: true }),
-            ...((page !== "ok" || !seen || over) && {
+            ...((page !== "ok" || !seen || over || advert) && {
               facts: facts(
                 rule,
                 gate,
