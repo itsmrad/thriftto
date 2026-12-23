@@ -153,4 +153,13 @@ A device can send 300 rows a day (prices, repeats and reports), and everyone tog
 A [scheduled function](../apps/api/src/app/upkeep.ts) is written and tested, but runs nowhere yet. Once it runs, every 6 hours, it will:
 
 - build the daily prices of the last four days in India time. A price will be confirmed when two devices, each at least a day old, saw it that day; other prices of that day will then be left out.
-- delete grocery readings after 7 days, observations after 30, reports after 90, and devices with everything they sent after 90 days without a call.
+- delete grocery readings after 7 days, observations after 30, reports after 90, and devices after about 90 days without a call. A device's observations and reports go with it. Product names, brands, picture addresses and daily prices, which name no device, stay.
+
+Known limits: if the job does not run for more than 3 days, those days get no daily prices. If building the daily prices fails, that run deletes nothing.
+
+Before the API is hosted:
+
+- Make the storage last. Products and daily prices are never deleted, so at the full limit the 1 GB plan is full in under three months.
+- Stop one sender from using up a day for everybody.
+- Check that the job runs.
+- Check on Neon itself that it removes `X-Neon-*` headers from outside requests, because the function trusts such a header. This has not been checked for production.

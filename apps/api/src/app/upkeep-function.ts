@@ -3,8 +3,8 @@ import { parseTriggerDelivery } from "@neon/functions/triggers";
 import { createPool } from "./db.js";
 import { runUpkeep } from "./upkeep.js";
 
-// Neon gives this function the owner's login. Only Neon's own schedule can
-// start the work: its proxy drops the trigger header from anyone else.
+// Neon gives this function the owner's login. The work starts only with the
+// header of Neon's schedule: we rely on Neon to drop it from outside requests.
 const pool = createPool(
   (process.env.DATABASE_URL ?? "").replace(
     "sslmode=require",
