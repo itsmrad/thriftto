@@ -105,6 +105,8 @@ const headers: Record<Provider, string> = {
     '[data-testid="delivery-pincode"],[data-testid="address-selector"],[data-testid="pincode"],[aria-label^="Deliver to" i]',
 };
 
+/** What a look goes through: only what dims the page for BigBasket's question, while its header is read. */
+let sheer: Element[] = [];
 function visible(selector: string, root: Element | Document = document) {
   return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
     (el) => {
@@ -115,14 +117,17 @@ function visible(selector: string, root: Element | Document = document) {
       )
         return false;
       const box = el.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
       return (
         box.width > 0 &&
         box.height > 0 &&
         el.contains(
-          document.elementFromPoint(
-            box.left + box.width / 2,
-            box.top + box.height / 2,
-          ),
+          sheer.length
+            ? (document
+                .elementsFromPoint(x, y)
+                .find((hit) => !sheer.includes(hit)) ?? null)
+            : document.elementFromPoint(x, y),
         )
       );
     },
@@ -1826,6 +1831,57 @@ function onlyAsksForPlace(control: Element, known: string[]) {
   );
 }
 
+/**
+ * What lies over the page beside BigBasket's question, if that is only what dims the page for it or holds its window:
+ * it says nothing and has nothing else in it.
+ */
+function aroundQuestion(prompt: Element) {
+  const known = placeQuestions.bigbasket ?? [];
+  const box = placeWindow(prompt);
+  if (!box || !onlyAsksForPlace(prompt, known) || interruption() === "login")
+    return;
+  const rest = [
+    ...standing(`${sheets},[role=alertdialog]`),
+    ...pageLayers().filter((layer) => !ownPage(layer)),
+  ].filter((el) => !box.contains(el));
+  return rest.every(
+    (el) =>
+      !otherWords(el, known) &&
+      (el.contains(box)
+        ? !el.querySelector(`${boxes},iframe,input`)
+        : el.matches("div:empty")),
+  )
+    ? rest
+    : undefined;
+}
+/** The header behind BigBasket's question proves our place, by its PIN and with no other place's name. */
+function provenBehind(prompt: Element) {
+  const around = aroundQuestion(prompt);
+  if (!around) return false;
+  const holders: Element[] = [];
+  for (let up = placeWindow(prompt)?.parentElement; up; up = up.parentElement)
+    holders.push(up);
+  // Nothing is seen through a layer that isn't half transparent, nor through the question's own window.
+  sheer = [...around, ...holders].filter(
+    (el) =>
+      typeof getComputedStyle === "function" &&
+      /^(?:transparent|rgba\(.*, ?0?(?:\.\d+)?\))$/.test(
+        getComputedStyle(el).backgroundColor,
+      ),
+  );
+  try {
+    const chip = onlyChip(deliveryChips(headerOf(target.provider)));
+    return (
+      !!chip &&
+      matches(chip, true, true) &&
+      !namesElsewhere(chip) &&
+      (!target.confirmed || namesBoth(chip))
+    );
+  } finally {
+    sheer = [];
+  }
+}
+
 /** For the development log only: the rule that left "Share location" to the user, never the window's words. */
 function whyNoShare(): ShareRule | undefined {
   const [share, second] = shareButtons();
@@ -2087,6 +2143,8 @@ export function sync() {
     !target.check &&
     sharedHeader() !== undefined;
   let allowed = false;
+  /** BigBasket's question was there at an earlier look. */
+  let questioned = false;
   let headerWaits = 0;
   let signIns = 0;
   /** The header, as last seen, names another place. */
@@ -2601,13 +2659,23 @@ export function sync() {
         return;
       }
     }
-    if (target.provider === "bigbasket" && target.hasPoint && !target.check) {
+    if (target.provider === "bigbasket") {
       const prompts = visible("[role=alertdialog]").filter((el) =>
         /allow bigbasket to detect the current location of this device/i.test(
           label(el),
         ),
       );
-      if (prompts.length) {
+      // After a restart it may ask again over a header that proves our place: nothing is left to answer. Only at the
+      // first look, as a header that changes under the question proves nothing.
+      if (
+        prompts[0] &&
+        !questioned &&
+        !target.placed &&
+        provenBehind(prompts[0])
+      )
+        return finish("synced");
+      questioned ||= prompts.length > 0;
+      if (prompts.length && target.hasPoint && !target.check) {
         if (allowed)
           return ticks > 32 ? finish("manual") : setTimeout(step, 300);
         const buttons = visible("button,[role=button]", prompts[0]).filter(
