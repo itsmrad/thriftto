@@ -16,6 +16,7 @@ import {
   dialogs as sheets,
   sheetsOn,
   shown as standing,
+  visible as stands,
 } from "./cover";
 import { indianPin } from "./location";
 import { placeShape, type ShareRule, traceLine } from "./location-trace";
@@ -700,52 +701,119 @@ function wholeRow(row: HTMLElement, rows: readonly HTMLElement[]) {
   return box;
 }
 
-/** An address of the user's own, by its label, a phone number, a way to change it, or the heading of such a list. */
-function ownAddress(el: Element) {
-  if (el.childElementCount && !el.hasAttribute("aria-label")) return false;
-  const own = el.childElementCount ? "" : (el.textContent ?? "");
-  return [own, el.getAttribute("aria-label") ?? ""].some(
-    (text) =>
-      // A guest is only told to sign in for them.
-      !/\b(?:log|sign) ?in\b/.test(words(text)) &&
-      (/^(?:home|work|office)\b|\b(?:home|work|office|others?)$|\b(?:saved|edit|delete|remove)\b/.test(
-        words(text),
-      ) ||
-        /(?:\d[ -]?){10}/.test(text)),
+/** The two lines of an entry in BigBasket's list. */
+function basketLines(row: Element) {
+  const lines = [...row.children].filter((el) => el.matches("p"));
+  return lines.length === 2
+    ? lines.map((el) => words(el.textContent ?? ""))
+    : [];
+}
+/** What may stand in BigBasket's list beside its entries, and on a card beside the place. No address is called so. */
+const basketListWords = [
+  "use my current location",
+  "use current location",
+  "detect my location",
+  "clear",
+  "close",
+];
+const basketCardWords = [
+  "confirm location",
+  "confirm",
+  "use this location",
+  "deliver here",
+  "your order will be delivered here",
+];
+/** Something to choose or press without a word that could be judged, or a name kept elsewhere. */
+function wordless(box: Element) {
+  return (
+    !!box.querySelector(
+      `${boxes},input,iframe,svg[aria-label],svg title,[aria-labelledby]`,
+    ) ||
+    [...box.querySelectorAll("button,a,[role=button]")].some(
+      (el) => !otherWords(el, []),
+    ) ||
+    /\p{Extended_Pictographic}/u.test(box.textContent ?? "")
   );
 }
-const holdsOwn = (box: Element) =>
-  [box, ...box.querySelectorAll("*")].some(ownAddress);
+/** All that stands behind the search field, up to the end of the list this row is in. */
+function basketList(row: Element, field: Element) {
+  let list = row;
+  while (list.parentElement && !list.parentElement.contains(field))
+    list = list.parentElement;
+  const parts: Node[] = [];
+  for (
+    let at = list.previousSibling;
+    at && !at.contains(field);
+    at = at.previousSibling
+  )
+    parts.push(at);
+  for (
+    let up = field;
+    up.parentElement && !up.parentElement.contains(row);
+    up = up.parentElement
+  )
+    for (let at = up.nextSibling; at; at = at.nextSibling) parts.push(at);
+  return { list, parts };
+}
 /**
- * BigBasket's window can hold the user's own addresses, too. A search result is a row of two lines that begins
- * with the typed PIN and ends in "India", wasn't there `earlier`, and has no mark or heading of theirs.
+ * BigBasket's window can hold the user's own addresses, too. A search result has two lines, begins with the
+ * typed PIN, ends in "India" and wasn't there `earlier`; from the field to the end of its list stand only such
+ * entries, and no list of addresses is named above it.
+ * Limit: an own address drawn after the typing, in exactly this shape and without any mark, can't be told apart.
  */
-function basketResult(
-  row: HTMLElement,
-  rows: readonly HTMLElement[],
-  earlier: string,
-) {
-  const lines = [...row.children].filter((el) => el.matches("p"));
-  const [title = "", detail = ""] = lines.map((el) =>
-    words(el.textContent ?? ""),
-  );
+function basketResult(row: HTMLElement, field: Element, earlier: string) {
+  const [title = "", detail = ""] = basketLines(row);
   const text = `${title} ${detail}`;
-  const list = row.closest(sheets) ?? document.body;
+  const { list, parts } = basketList(row, field);
+  const entries = [list, ...list.querySelectorAll("*")]
+    .map((el) => basketLines(el).join(" "))
+    .filter((entry) => /^\d{6} .* india$/.test(entry))
+    .sort((a, b) => b.length - a.length);
   return (
-    lines.length === 2 &&
     title.split(" ")[0] === target.pin &&
     detail.endsWith(" india") &&
-    words(label(row)) === text &&
     !earlier.includes(text) &&
-    !holdsOwn(wholeRow(row, rows)) &&
-    ![...list.querySelectorAll("*")].some(
+    // 4: the row stands behind it.
+    !!(field.compareDocumentPosition(row) & 4) &&
+    !wordless(list) &&
+    !otherWords(list, [...entries, ...basketListWords]) &&
+    parts.every((part) => !otherWords(part, basketListWords)) &&
+    // The window's own title isn't known, so before the field only the name of such a list counts.
+    ![...document.querySelectorAll("body *")].some(
       (el) =>
-        // 4: the row stands behind it.
         el.compareDocumentPosition(row) & 4 &&
-        !el.contains(row) &&
-        !rows.some((other) => other.contains(el)) &&
-        /\bsaved\b/.test(words(el.textContent ?? "")) &&
-        ownAddress(el),
+        [
+          el.getAttribute("aria-label") ?? "",
+          ...[...el.childNodes].map((node) =>
+            node.nodeType === 3 ? (node.textContent ?? "") : "",
+          ),
+        ].some((name) =>
+          /\b(?:addresses|address book)\b|^saved(?: places| locations)?$/.test(
+            words(name),
+          ),
+        ) &&
+        stands(el),
+    )
+  );
+}
+/** The card of a button at BigBasket shows the two lines of the pressed result, and else only the store's own words. */
+function showsResult(button: HTMLElement, lines: readonly string[]) {
+  const shows = (box: Element) =>
+    lines.every((line) =>
+      [...box.querySelectorAll("*")].some(
+        (el) => words(el.textContent ?? "") === line,
+      ),
+    );
+  let card = button.parentElement;
+  while (card && !shows(card)) card = card.parentElement;
+  return (
+    lines.length === 2 &&
+    !!card &&
+    !card.matches("body,main,html") &&
+    !wordless(card) &&
+    !otherWords(
+      card,
+      [...lines].sort((a, b) => b.length - a.length).concat(basketCardWords),
     )
   );
 }
@@ -1090,7 +1158,7 @@ function placeWindow(control: Element) {
   return box;
 }
 /** What a window says besides the `known` words. */
-function otherWords(box: Element, known: string[]) {
+function otherWords(box: Node, known: readonly string[]) {
   const texts = (node: Node): string[] => {
     if (node.nodeType === 3) return [node.textContent ?? ""];
     const el = node as Element;
@@ -1350,6 +1418,8 @@ export function sync() {
   let query = "";
   /** What the page said before the PIN was typed. */
   let earlier = "";
+  /** The two lines of the search result this script pressed at BigBasket. */
+  let result: string[] = [];
   let applied = false;
   let pinShown = false;
   let selected = false;
@@ -1535,7 +1605,7 @@ export function sync() {
    */
   function press(
     control: HTMLElement,
-    kind: "opener" | "step" | "close" | "permission",
+    kind: "opener" | "row" | "step" | "close" | "permission",
     before?: () => void,
   ) {
     if (stopSign() || !known(control)) return false;
@@ -1577,15 +1647,13 @@ export function sync() {
     )
       return false;
     if (answersOrSends(control) || leaves(control)) return false;
-    // A button at BigBasket could take one of the user's own addresses.
+    // Any other button at BigBasket could take one of the user's own addresses.
     if (
       target.provider === "bigbasket" &&
       kind === "step" &&
-      control.matches("button,[role=button]")
-    ) {
-      const sheet = sheetAround(control);
-      if (sheet && holdsOwn(sheet)) return false;
-    }
+      !showsResult(control, result)
+    )
+      return false;
     if (!pressable(control)) return false;
     // Before a permission press the app hears both: where the store stood, and that a place is being set.
     if (kind === "permission") {
@@ -2239,7 +2307,11 @@ export function sync() {
           ? target.pin
           : target.locality;
       if (__DEV__) trace("type");
-      earlier = words(label(document.body));
+      if (target.provider === "bigbasket")
+        // Also what isn't shown yet.
+        earlier = [document.body, ...document.querySelectorAll("[hidden] > *")]
+          .map((el) => otherWords(el, []))
+          .join(" ");
       field.focus();
       Object.getOwnPropertyDescriptor(
         HTMLInputElement.prototype,
@@ -2265,7 +2337,7 @@ export function sync() {
       if (__DEV__ && !stable) trace("suggestions");
       const offered =
         target.provider === "bigbasket"
-          ? rows.filter((row) => basketResult(row, rows, earlier))
+          ? rows.filter((row) => field && basketResult(row, field, earlier))
           : rows;
       const matchingPin = offered.filter((row) => matches(row, true));
       let choices = matchingPin.length
@@ -2345,7 +2417,14 @@ export function sync() {
       const choice = unmarked
         ? visible(`${zeptoPicker} *`).find((el) => el === choices[0])
         : choices[0];
-      if (!rows.length && field && query === target.pin && !applied) {
+      // BigBasket answers what is typed by itself.
+      if (
+        target.provider !== "bigbasket" &&
+        !rows.length &&
+        field &&
+        query === target.pin &&
+        !applied
+      ) {
         const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
         if (root && !root.matches("body,html,main")) {
           const buttons = visible("button,[role=button]", root).filter(
@@ -2379,7 +2458,8 @@ export function sync() {
           '[class*="LocationSearchList__LocationLabel"]',
           choice,
         )[0];
-        if (!press(name ?? choice, "step", choosing)) return verdict("manual");
+        if (!press(name ?? choice, "row", choosing)) return verdict("manual");
+        result = basketLines(choice);
       }
       stable = choice;
     } else if (
