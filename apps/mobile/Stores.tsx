@@ -377,9 +377,11 @@ export function useConnected(ready: boolean, area: Area | undefined) {
             return setStates((previous) => previous ?? {});
           // Saved before rule 1, the area's name alone confirmed these two: once more.
           // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
+          // Without a place name no store's place was ever read, whatever an older version saved.
           const listed = Array.isArray(restored.unshown);
           const doubted: readonly string[] =
-            !listed && ("unshown" in restored || "placeRule" in restored)
+            !area?.locality ||
+            (!listed && ("unshown" in restored || "placeRule" in restored))
               ? PROVIDERS
               : [
                   ...(listed ? restored.unshown : []),
@@ -405,7 +407,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           setElsewhere((previous) =>
             PROVIDERS.filter((p) => previous.includes(p) || away.includes(p)),
           );
-          if (listed && restored.placeRule === 1)
+          if (area?.locality && listed && restored.placeRule === 1)
             setYes((previous) => ({
               ...savedYes(restored.byYou, restored.unshown, area?.pin),
               ...previous,
@@ -417,7 +419,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     return () => {
       active = false;
     };
-  }, [ready, scope, list, area?.pin]);
+  }, [ready, scope, list, area?.pin, area?.locality]);
   useEffect(() => {
     if (ready && list === "read" && states)
       void AsyncStorage.setItem(

@@ -4060,15 +4060,16 @@ test("with only a PIN as the area, a store's price counts in the total with the 
   await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
   assert.deepEqual(claims(ui), []);
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
-  ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
-  await ui.press(/^Amul Toned Milk, 500 ml, ₹30/);
+  await ui.press(
+    /^Amul Toned Milk, 500 ml, ₹20, on Blinkit, Location not confirmed/,
+  );
   assert.match(ui.text(), /₹20/);
   assert.deepEqual(claims(ui), []);
   await ui.press("Close product");
   await ui.press(/^View cart/);
   await refreshCart(ui);
   assert.equal(total(ui), "₹183");
-  assert.match(ui.text(), /Location not confirmed on Blinkit/);
+  assert.match(ui.text(), /Location not confirmed on Blinkit, Zepto/);
   assert.deepEqual(claims(ui), []);
   assert.doesNotMatch(ui.text(), /[Ss]av(?:e|ing)|Apply suggestion/);
 });
@@ -4456,4 +4457,80 @@ test("an app without any area asks for a place, as before", async (t) => {
   await answer(ui, "Forget");
   await connects["the store list"](ui);
   assert.ok(asksForPlace(ui));
+});
+
+/** Blinkit is the cheapest of two stores that answer a search. */
+async function searchBoth(ui) {
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+}
+const older = {
+  "": (list) => list,
+  " from before the place rule": ({ placeRule: _, unshown: __, ...list }) =>
+    list,
+  " with a yes of the user": (list) => ({
+    ...list,
+    unshown: ["blinkit"],
+    byYou: {
+      blinkit: {
+        digest: "0".repeat(64),
+        salt: "0",
+        pin: "122009",
+        held: false,
+      },
+    },
+  }),
+};
+for (const [name, change] of Object.entries(older))
+  test(`a saved area without a place name confirms no store of an old list${name} after a restart`, async (t) => {
+    const ui = await restart(t, await mixedCart(t), change, bare);
+    await openStores(ui);
+    for (const store of ["Blinkit", "Zepto"])
+      ui.label(new RegExp(`^${store}, Connected.*Location not confirmed$`));
+    await ui.press("Close store list");
+    // They still answer a search.
+    await searchBoth(ui);
+    assert.deepEqual(claims(ui), []);
+    assert.match(ui.text(), /₹20/);
+    await ui.press(/^View cart/);
+    assert.match(ui.text(), /Location not confirmed on Blinkit, Zepto/);
+  });
+
+for (const [end, parts, state] of [
+  ["the store is confirmed and counts again", undefined, "synced"],
+  ["a store in another city counts nowhere", bagh, "unknown"],
+])
+  test(`from an old area without a place name, “Set your delivery place” leads out: ${end}`, async (t) => {
+    const ui = await restart(t, await mixedCart(t), undefined, bare);
+    await openStores(ui);
+    assert.match(ui.text(), /Set your delivery place first/);
+    await ui.press("Set your delivery place");
+    await choosePlace(ui, "DLF Phase 5");
+    await shows(ui, "blinkit", parts, state);
+    await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
+    await shows(ui, "zepto", undefined, "synced");
+    await ui.capture("zepto", [milk("zepto", 0, 30)]);
+    if (parts) assert.deepEqual(markedIn(ui), ["blinkit"]);
+    else ui.label(/^Blinkit, Connected$/);
+    ui.label(/^Zepto, Connected$/);
+    await ui.press("Close store list");
+    await searchBoth(ui);
+    if (parts) assert.doesNotMatch(ui.text(), /₹20/);
+    else ui.label(/^Amul Toned Milk, 500 ml, ₹20, lowest of the 2 stores/);
+    // And it stays so after the next start.
+    const again = await restart(t, ui, undefined, dlf);
+    await openStores(again);
+    again.label(
+      parts ? /^Blinkit, .*Location not confirmed$/ : /^Blinkit, Connected$/,
+    );
+  });
+
+test("a saved area with a place name keeps confirmed stores confirmed after a restart", async (t) => {
+  const ui = await restart(t, await mixedCart(t), undefined, dlf);
+  await openStores(ui);
+  ui.label(/^Blinkit, Connected$/);
+  await ui.press("Close store list");
+  await searchBoth(ui);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹20, lowest of the 2 stores/);
 });

@@ -5387,7 +5387,7 @@ test("places saved under the name-only rule are unconfirmed once, and nothing el
   async function start() {
     const screen = renderScreen(
       "Stores",
-      { area: { scope: "home" } },
+      { area: { scope: "home", locality: "Test City" } },
       {
         "@react-native-async-storage/async-storage": {
           multiGet: async (keys: string[]) => {
