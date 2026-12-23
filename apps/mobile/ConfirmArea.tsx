@@ -10,7 +10,7 @@ import {
 import { type Provider, STORES } from "./capture";
 import { type Header, placeOf } from "./confirm-area";
 import type { Area } from "./location";
-import { anotherPlace, BY_YOU, UNCONFIRMED } from "./shopping";
+import { anotherPlace, BY_YOU, byMapText, UNCONFIRMED } from "./shopping";
 import { Button, palette as c, design } from "./ui";
 
 /** Its text, what a screen reader says, and what it does. */
@@ -29,6 +29,7 @@ export function ConfirmArea({
   area,
   header,
   byYou,
+  byMap,
   differs,
   elsewhere,
   looking,
@@ -45,6 +46,8 @@ export function ConfirmArea({
   header: Header | null | undefined;
   /** The user's yes counts at the moment. */
   byYou: boolean;
+  /** That yes was the store's map's, not the user's. */
+  byMap?: boolean;
   /** It ended because the store shows something else now. */
   differs: boolean;
   /** Its page showed another place, so its prices count nowhere. */
@@ -95,7 +98,7 @@ export function ConfirmArea({
   const row = ((): Row => {
     if (byYou)
       return {
-        lines: [BY_YOU],
+        lines: [byMap ? byMapText(provider) : BY_YOU],
         ...(header && { shown: header.text }),
         actions: [
           [

@@ -5,7 +5,12 @@ import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
 import { bridge, NOW_SEARCH } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
-import { searchTarget, settleSearch } from "../search.ts";
+import {
+  searchTarget,
+  settleMs,
+  settleSearch,
+  storeTimeout,
+} from "../search.ts";
 
 const results = readFileSync(
   new URL(
@@ -37,8 +42,11 @@ function storefront(
     stopped?: string;
     /** "Verify you are human" beside whatever the page shows: at once, or after so many ms. */
     check?: boolean | number;
+    /** A slow page, in ms: ready so long after the search opened it, results so long after "Search". */
+    slow?: { ready: number; results: number };
   } = {},
 ) {
+  const { slow } = options;
   const { document, window: dom } = parseHTML(`<html><body>
   <div role="search">
     <input type="search" data-testid="search-input" role="searchbox">
@@ -91,7 +99,11 @@ function storefront(
     clicks.push("submit");
     assert.equal(field.value, "milk");
     if (options.reroute) location.href = "https://www.amazon.in/cart";
-    document.body.innerHTML = parseHTML(results).document.body.innerHTML;
+    const show = () => {
+      document.body.innerHTML = parseHTML(results).document.body.innerHTML;
+    };
+    if (slow) shows.push({ at: ms + slow.results, show });
+    else show();
     if (options.sheet === "after")
       document.body.insertAdjacentHTML("beforeend", sheet);
     if (options.overResults) {
@@ -125,7 +137,8 @@ function storefront(
   });
   const channel = bridge("test", target.url, undefined, target.storefrontQuery);
   assert.ok(channel.commit(target.url));
-  let ms = 0;
+  let ms = slow?.ready ?? 0;
+  const shows: { at: number; show: () => void }[] = [];
   const replies: string[] = [];
   const timers: (() => void)[] = [];
   const window = {
@@ -156,14 +169,18 @@ function storefront(
         )
           check();
         ms += delay;
+        if (shows[0] && ms >= shows[0].at) shows.shift()?.show();
         fn();
       }),
   };
   runInNewContext(
-    channel.script(`window.__thrifttoSettle=8000;${captureScript}`),
+    channel.script(
+      `window.__thrifttoSettle=${slow ? settleMs(provider) : 8000};${slow ? `window.__thrifttoEnds=${storeTimeout(provider)};` : ""}${captureScript}`,
+    ),
     context,
   );
-  while (timers.length && ms <= 8000) timers.shift()?.();
+  const limit = slow ? storeTimeout(provider) : 8000;
+  while (timers.length && ms <= limit) timers.shift()?.();
   const raw = channel.accept(location.href, replies[0] ?? "");
   const result =
     raw &&
@@ -258,6 +275,23 @@ test("Now opens and submits a visible product search once; no adjacent controls 
     [["Sample Toned Milk", "500 ml", "32", "38", true]],
   );
 });
+
+test("Now's page that is only ready 13 s after the search opened it still gives its prices, with one search", () => {
+  for (const [ready, wait] of [
+    [13_000, 6_000],
+    [15_000, 10_000],
+  ] as const) {
+    const { clicks, result, ms, replies } = storefront({
+      slow: { ready, results: wait },
+    });
+    const name = `ready at ${ready}, results ${wait} later: ${ms} ms`;
+    assert.deepEqual(clicks, ["open", "input", "submit"], name);
+    assert.equal(replies.length, 1, name);
+    assert.ok(result && result.status === "found", name);
+    assert.ok(ms < storeTimeout(provider), name);
+  }
+});
+
 test("Now stops at a location gate, a covered control or navigation away", () => {
   const { clicks, result } = storefront({ gate: true });
   assert.deepEqual(clicks, []);
