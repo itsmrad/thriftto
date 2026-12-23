@@ -237,6 +237,7 @@ function renderScreen(
       instamartBusy: () => false,
     },
     "./SwitchPin": { PinConfirmation: "approval" },
+    "./location-trace": require("../location-trace.ts"),
     "./search": require("../search.ts"),
     "./pin-state": require("../pin-state.ts"),
     "./grid": require("../grid.ts"),
@@ -959,7 +960,7 @@ test("an unshown PIN keeps priced results without a confirmation tap", () => {
       uri: "https://blinkit.com/",
       mode: "address",
     };
-    const { renderer, find } = renderScreen(
+    const { renderer, find, press } = renderScreen(
       "Stores",
       {
         background,
@@ -995,11 +996,198 @@ test("an unshown PIN keeps priced results without a confirmation tap", () => {
       }),
     );
     assert.equal(done.mock.callCount(), 0);
+    if (!background) {
+      // The open page first lets the user set the place; "Done" says that it is set.
+      assert.equal(search, undefined);
+      press("Done with Blinkit");
+      act(() =>
+        web.props.onMessage({
+          nativeEvent: { url: page.uri, data: "thriftto-location:job:unknown" },
+        }),
+      );
+    }
     act(() => search.done([offer]));
     assert.equal(done.mock.callCount(), 1);
     assert.equal(done.mock.calls[0]?.arguments[0], true);
     assert.equal(unverified.mock.callCount(), 0);
     act(() => renderer.unmount());
+  }
+});
+
+/** Zepto's page in the setup or opened by the user, with every look the app takes at it. */
+function zeptoPage(props: Record<string, unknown> = {}) {
+  const uri = "https://www.zepto.com/";
+  const looks: boolean[] = [];
+  const searches: Parameters<typeof startSearch>[0][] = [];
+  const done = test.mock.fn();
+  const screen = renderScreen(
+    "Stores",
+    {
+      page: { provider: "zepto", uri, mode: "address" },
+      done,
+      unverified() {},
+      pin: offer.pin,
+      locality: "Sample Area",
+      ...props,
+    },
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: (typeof searches)[0]) => {
+          searches.push(options);
+          return { cancel() {} };
+        },
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
+    "StorePage",
+    false,
+    {
+      injectJavaScript: (script: string) =>
+        looks.push(/"check":true/.test(script)),
+    },
+  );
+  const web = () => screen.find("web").props;
+  return {
+    ...screen,
+    looks,
+    searches,
+    done,
+    web,
+    uri,
+    start: () => act(() => web().onLoadStart()),
+    load: (url = uri) => act(() => web().onLoad({ nativeEvent: { url } })),
+    answer: (state: string) =>
+      act(() =>
+        web().onMessage({
+          nativeEvent: { url: uri, data: `thriftto-location:job:${state}` },
+        }),
+      ),
+  };
+}
+
+test("Zepto's open page stays when no place could be chosen, and a milk price never confirms one", () => {
+  for (const state of ["manual", "unknown"]) {
+    const zepto = zeptoPage();
+    zepto.load();
+    zepto.answer(state);
+    assert.ok(
+      zepto.renderer.root.findByProps({
+        children: "Finish location on Zepto. Choose Sample Area and tap Done.",
+      }),
+    );
+    assert.equal(zepto.searches.length, 0);
+    assert.equal(zepto.done.mock.callCount(), 0);
+    // Done reads the place again and changes nothing on the page.
+    zepto.press("Done with Zepto");
+    assert.deepEqual(zepto.looks, [false, true]);
+    zepto.answer("unknown");
+    act(() => zepto.searches[0]?.done([{ ...offer, provider: "zepto" }]));
+    assert.equal(zepto.done.mock.calls[0]?.arguments[0], true);
+    act(() => zepto.renderer.unmount());
+  }
+  const proven = zeptoPage();
+  proven.load();
+  proven.answer("manual");
+  proven.press("Done with Zepto");
+  proven.answer("synced");
+  act(() => proven.searches[0]?.done([{ ...offer, provider: "zepto" }]));
+  assert.equal(proven.done.mock.calls[0]?.arguments[0], false);
+  act(() => proven.renderer.unmount());
+});
+
+test("a price alone never confirms a PIN whose area has no name", () => {
+  const zepto = zeptoPage({ locality: undefined });
+  zepto.load();
+  zepto.press("Done with Zepto");
+  act(() => zepto.searches[0]?.done([{ ...offer, provider: "zepto" }]));
+  assert.equal(zepto.done.mock.calls[0]?.arguments[0], true);
+  act(() => zepto.renderer.unmount());
+});
+
+test("Zepto's place is read again after another page load, and chosen again only once", () => {
+  const cut = zeptoPage();
+  for (const _ of [1, 2, 3, 4]) {
+    cut.start();
+    cut.load();
+  }
+  assert.deepEqual(cut.looks, [false, false, true, true]);
+  act(() => cut.renderer.unmount());
+  // A place the user has set by then is only read.
+  const set = zeptoPage();
+  set.load();
+  set.answer("manual");
+  set.start();
+  set.load();
+  assert.deepEqual(set.looks, [false, true]);
+  set.answer("unknown");
+  assert.equal(set.searches.length, 0);
+  act(() => set.renderer.unmount());
+});
+
+test("a store that leaves the setup says why in one development line, without its address", () => {
+  const lines: string[] = [];
+  const log = console.log;
+  Object.assign(globalThis, { __DEV__: true });
+  console.log = (text: string) => lines.push(text);
+  try {
+    const moved = "https://www.zepto.com/private-area/400001";
+    for (const [leave, reason] of [
+      [(z) => z.load(moved), "page address differs"],
+      [
+        (z) =>
+          act(() => {
+            z.web().onShouldStartLoadWithRequest({ url: moved });
+          }),
+        "page address differs",
+      ],
+      [(z) => act(() => z.web().onError()), "page didn't load"],
+      [
+        (z) => {
+          z.load();
+          z.answer("manual");
+        },
+        "no place chosen",
+      ],
+      [
+        (z) => {
+          z.load();
+          z.answer("login");
+        },
+        "sent to sign-in",
+      ],
+      [
+        (z) => {
+          z.load();
+          z.answer("unknown");
+          act(() => {
+            z.searches[0]?.update("zepto", {
+              status: "attention",
+              reason: "login",
+              url: moved,
+            });
+            z.searches[0]?.done([]);
+          });
+        },
+        "prices: login",
+      ],
+    ] as [(zepto: ReturnType<typeof zeptoPage>) => void, string][]) {
+      const zepto = zeptoPage({ background: true });
+      leave(zepto);
+      act(() => zepto.renderer.unmount());
+      assert.deepEqual(lines.splice(0), [
+        `[thriftto-location] zepto left the sync: ${reason}`,
+      ]);
+    }
+    // A page the user opened hasn't left anything.
+    const open = zeptoPage();
+    open.load();
+    open.answer("manual");
+    act(() => open.renderer.unmount());
+    assert.deepEqual(lines, []);
+  } finally {
+    console.log = log;
+    Reflect.deleteProperty(globalThis, "__DEV__");
   }
 });
 

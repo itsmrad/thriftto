@@ -170,7 +170,7 @@ function run(provider: Provider, mode = "match") {
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Sample City, Sample State</span></button>
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
         </div>`
-        : `<div role="option">${area.locality}, ${area.pin}</div>`;
+        : `<div${mode === "unmarked-rows" ? "" : ' role="option"'}>${area.locality}, ${area.pin}</div>`;
   const accountOnly = mode.startsWith("account-");
   const url = accountOnly
     ? accountPages[provider]
@@ -266,7 +266,7 @@ function run(provider: Provider, mode = "match") {
       ?.addEventListener("click", () => assert.fail("unrelated control"));
     section
       .querySelector(
-        "[role=option],[data-testid=saved-address],.AddressListModal__search-result-item,.chakra-modal__body > div > div",
+        "[role=option],[role=listbox] > div,[data-testid=saved-address],.AddressListModal__search-result-item,.chakra-modal__body > div > div",
       )
       ?.addEventListener("click", () => {
         actions.push("pick");
@@ -580,6 +580,14 @@ test("a user interaction stops the picker before it selects a location", () => {
   ]);
 });
 
+test("Zepto's rows without a known mark are never guessed at", () => {
+  assert.deepEqual(run("zepto", "unmarked-rows"), [
+    "open",
+    area.locality,
+    "thriftto-location:test:unknown",
+  ]);
+});
+
 test("account checks wait for visible session evidence but ignore phone login pages", () => {
   assert.deepEqual(run("jiomart", "account-delayed"), [
     "thriftto-location:test:session:signed-in",
@@ -750,6 +758,135 @@ test("the development log says what a header shows, as yes or no", () => {
     "pinShown pinOurs cityShown cityOurs areaPart",
   );
   assert.equal(facts("Sector 5, 201301"), "pinShown areaPart");
+});
+
+/** The user picks a place in Zepto's own list by hand, then "Done" reads the header. */
+function pickByHand(options: {
+  /** What stands in the list; the tap goes to `[data-tap]`. */
+  list: string;
+  after: string;
+  before?: string;
+  /** Tapped afterwards. */
+  next?: string;
+  reload?: boolean;
+  /** The header comes only after so many waits of the second look. */
+  late?: number;
+}) {
+  const { document, window: dom } = parseHTML(
+    `<html><body><h3 data-testid="user-address">${options.before ?? "Select Location"}</h3><main>${options.list}</main>${options.next ?? ""}</body></html>`,
+  );
+  const posted: string[] = [];
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  const look = (window: object, wait = () => {}) =>
+    runInNewContext(locationScript, {
+      window,
+      top: window,
+      document,
+      location: { href: "https://example.com/", pathname: "/" },
+      target: {
+        provider: "zepto",
+        pin: "122009",
+        locality: "DLF 5, Gurugram",
+        url: "https://example.com/",
+        token: "test",
+        check: true,
+      },
+      Event: dom.Event,
+      HTMLInputElement: dom.HTMLInputElement,
+      setTimeout: (fn: () => void) => {
+        wait();
+        fn();
+      },
+    });
+  const page = () => ({
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  });
+  const window = page();
+  look(window);
+  const click = (selector: string) => {
+    const el = document.querySelector(selector);
+    assert.ok(el);
+    el.dispatchEvent(new dom.Event("click", { bubbles: true }));
+  };
+  click("[data-tap]");
+  const header = document.querySelector("h3");
+  assert.ok(header);
+  document.querySelector("main")?.remove();
+  if (options.next) click("[data-then]");
+  document.querySelector("[data-then]")?.remove();
+  header.innerHTML = options.after;
+  let waits = options.late ?? 0;
+  if (waits) header.remove();
+  look(options.reload ? page() : window, () => {
+    if (waits && !--waits) document.body.append(header);
+  });
+  return posted.at(-1)?.replace("thriftto-location:test:", "");
+}
+
+test("a place tapped in Zepto's list is proof only with our PIN in the row and exactly its name in the header", () => {
+  const row = (text: string) =>
+    `<button data-tap><b>DLF Phase 5</b><p>${text}</p></button>`;
+  const ours = row("Sector 43, Gurugram, Haryana 122009, India");
+  for (const after of [
+    "DLF Phase 5",
+    "Home · DLF Phase 5",
+    "DLF Phase 5, Sector 43",
+    "<span>8 mins</span><span>DLF Phase 5</span>",
+  ])
+    assert.equal(pickByHand({ list: ours, after }), "synced", after);
+  // The store asks once more after the row.
+  assert.equal(
+    pickByHand({
+      list: ours,
+      after: "DLF Phase 5",
+      next: "<button data-then>Confirm location</button>",
+    }),
+    "synced",
+  );
+  const after = "DLF Phase 5";
+  for (const [why, options] of [
+    ["no PIN in the row", { list: row("Sector 43, Gurugram"), after }],
+    ["another PIN", { list: row("Sector 43, Gurugram 122002"), after }],
+    ["two PINs", { list: row("Gurugram 122009, 122002"), after }],
+    ["another place", { list: ours, after: "DLF Phase 4" }],
+    ["only a piece of its name", { list: ours, after: "DLF Phase" }],
+    ["a longer name", { list: ours, after: "DLF Phase 5 Extension" }],
+    ["another city behind it", { list: ours, after: "DLF Phase 5, Noida" }],
+    ["its city alone", { list: ours, after: "Gurugram" }],
+    ["no place yet", { list: ours, after: "" }],
+    ["a header that never changed", { list: ours, after, before: after }],
+    [
+      "something else tapped later",
+      { list: ours, after, next: "<button data-then>Milk</button>" },
+    ],
+    ["another page load", { list: ours, after, reload: true }],
+    [
+      "a row without a mark, tapped on its name",
+      {
+        list: "<div><div data-tap>DLF Phase 5</div><div>Sector 43, Gurugram 122009</div></div>",
+        after,
+      },
+    ],
+  ] as const)
+    assert.equal(pickByHand(options), "unknown", why);
+  assert.equal(
+    pickByHand({ list: ours, after: "DLF Phase 5, 122002" }),
+    "manual",
+  );
+});
+
+test("Zepto's header may come late after another page load", () => {
+  const list = "<button data-tap>DLF 5</button>";
+  const after = "DLF 5, Gurugram";
+  assert.equal(pickByHand({ list, after, late: 5 }), "synced");
+  assert.equal(pickByHand({ list, after, late: 50 }), "unknown");
 });
 
 test("saved-address stores recognize a visible delivery PIN without a selector", () => {
