@@ -122,8 +122,13 @@ export async function launch(
   stores = ["blinkit", "zepto"],
   replay,
   fees = "known-fees",
-  /** What an earlier start of the app left on the phone. */
-  kept,
+  {
+    area = { pin: "560001", locality: "Test City" },
+    /** What the phone kept from an earlier start. */
+    kept,
+    /** What the map says of the point the user picks. */
+    picked = { city: "Test City", postcode: "560002" },
+  } = {},
 ) {
   if (!replay && !kept)
     t.mock.timers.enable({
@@ -133,13 +138,10 @@ export async function launch(
   // Without this the lookup of a store's position asks the real service. Its late answer clears a timer of a later test.
   if (!replay && !globalThis.fetch.mock)
     t.mock.method(globalThis, "fetch", async () => reply(null, 404));
-  const saved = kept ?? new Map();
+  const saved = new Map(kept);
   const scope = randomUUID();
   if (!first && !kept) {
-    saved.set(
-      "thriftto.confirmedPin",
-      JSON.stringify({ pin: "560001", locality: "Test City", scope }),
-    );
+    saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));
     saved.set(
       "thriftto.storeAccess",
       JSON.stringify({
@@ -222,8 +224,7 @@ export async function launch(
             lon: 77,
             address: {
               country_code: "in",
-              city: "Test City",
-              postcode: "560002",
+              ...picked,
             },
           });
         return reply(null, 404);
