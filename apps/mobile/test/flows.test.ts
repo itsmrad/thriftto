@@ -2921,8 +2921,11 @@ for (const provider of PROVIDERS)
         page.answer("synced", page.address);
         page.priced();
         assert.equal(page.done.mock.callCount(), 1, moved);
-        // The place was shown to be the user's, not only priced.
-        assert.equal(String(page.done.mock.calls[0]?.arguments), "false,false");
+        // The place was shown to be the user's, not only priced, and nothing was late.
+        assert.equal(
+          String(page.done.mock.calls[0]?.arguments),
+          "false,false,",
+        );
         page.close();
       }
     for (const moved of [
@@ -4494,7 +4497,9 @@ test("JioMart's own words answer a search without a price, and it counts as aske
       const at = milkAt("jiomart", labels, 14, reason);
       const { shown, counted, answer, text } = at;
       assert.deepEqual([shown, counted], [0, true], reason);
-      assert.ok(text.includes(`"${expected}"`), text);
+      // The chip names its store, and only once.
+      const chip = reason === "notHere" ? expected : `JioMart · ${expected}`;
+      assert.ok(text.includes(`"${chip}"`), text);
       assert.doesNotMatch(text, /No matches/);
       assert.equal(
         storeCoverage(
@@ -4506,6 +4511,10 @@ test("JioMart's own words answer a search without a price, and it counts as aske
         expected,
       );
     }
+  assert.match(
+    milkAt("bigbasket", [], 14, "hoursOnly:5-5").text,
+    /"BigBasket delivers in about 5 hours here"/,
+  );
   // Only JioMart says these: another store's page can't borrow them.
   assert.equal(milkAt("blinkit", [], 14, "laterOnly").counted, false);
   // A later card never hides a quick one that fits.

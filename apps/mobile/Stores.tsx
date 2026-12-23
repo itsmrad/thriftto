@@ -2701,7 +2701,9 @@ export function Results({
                       ? `${name} · Set location`
                       : on && !issue && result && result !== "loading"
                         ? // Only the mark tells the store otherwise.
-                          `${name} · ${state}`
+                          state.startsWith(name)
+                          ? state
+                          : `${name} · ${state}`
                         : state}
               </Text>
               {uncertain && !none && !moved && (
