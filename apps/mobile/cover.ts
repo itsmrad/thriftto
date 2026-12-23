@@ -156,7 +156,7 @@ export function pageLayers() {
   return [...new Set(roots)];
 }
 
-/** Whether a layer lies on words of the page or on prices further down. One that leaves them free is a part of the page. */
+/** Whether a layer lies on words of the page. */
 function hides(layer: Element) {
   const painted = layers(() => false)
     .map(({ paint }) => paint)
@@ -165,7 +165,6 @@ function hides(layer: Element) {
     if (el.childElementCount || !el.textContent?.trim() || layer.contains(el))
       return false;
     const [x, y] = middle(el);
-    if (!onScreen([x, y])) return el.textContent.includes("₹");
     return painted.some((paint) => {
       const box = paint.getBoundingClientRect();
       return (
@@ -181,17 +180,23 @@ function hides(layer: Element) {
 
 const landmarks =
   'header,nav,main,footer,[role="banner"],[role="navigation"],[role="main"]';
-/** A store can place its list below the header, or its whole app over a few words of the document. */
+/** Words such as "Free delivery above ₹199": no product's price. */
+const promise = /\b(?:free|above|over|off|save|minimum)\b/i;
+/**
+ * A store can place its list below the header, or its whole app over a few words of the document. Once a product
+ * stands beside it, a layer is a sheet.
+ */
 export const ownPage = (layer: Element) =>
-  !hides(layer) ||
-  (shown(landmarks).length > 0 &&
-    shown(landmarks).every((el) => layer.contains(el)) &&
-    !shown("body *").some(
-      (el) =>
-        !el.childElementCount &&
-        el.textContent?.includes("₹") &&
-        !layer.contains(el),
-    ));
+  !shown("body *").some(
+    (el) =>
+      !el.childElementCount &&
+      el.textContent?.includes("₹") &&
+      !promise.test(el.textContent) &&
+      !layer.contains(el),
+  ) &&
+  (!hides(layer) ||
+    (shown(landmarks).length > 0 &&
+      shown(landmarks).every((el) => layer.contains(el))));
 
 /** The outermost placed boxes with words that lie on a layer: a sheet beside what dims the page for it. */
 export function sheetsOn(layer: Element) {
