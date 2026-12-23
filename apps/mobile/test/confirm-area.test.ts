@@ -285,8 +285,65 @@ test("another PIN, a whole city between commas or a state that doesn't fit is su
     ["DLF Phase 5, Gurugram", "122009", "Jaipur Road, Mumbai"],
     ["DLF Phase 5, Gurugram", "122009", "Mumbai Road, Jaipur"],
     ["Karol Bagh, New Delhi", "110005", "DLF Phase 5, Gurgaon"],
+    // What stands before a place on its line, or after it, is no part of its name.
+    [
+      "Kothrud, Pune",
+      "411038",
+      "Delivery in 8 minutes\nMumbai, Maharashtra, India",
+    ],
+    ["DLF Phase 5", "122009", "Delivery in 8 minutes\nNew Delhi"],
+    ["Kothrud, Pune", "411038", "Home - Mumbai, Maharashtra"],
+    ["Kothrud, Pune", "411038", "8 mins\nHome\nMumbai"],
+    ["Kothrud, Pune", "411038", "Work\nMumbai ⌄"],
+    ["Kothrud, Pune", "411038", "Deliver to\nMumbai"],
+    ["Kothrud, Pune", "411038", "Delivering to Mumbai"],
+    ["Kothrud, Pune", "411038", "Andheri West | Mumbai"],
+    ["Kothrud, Pune", "411038", "Andheri West • Mumbai"],
+    ["Kothrud, Pune", "411038", "Andheri West · Mumbai"],
+    ["Kothrud, Pune", "411038", "Andheri West - Mumbai"],
+    ["Kothrud, Pune", "411038", "Andheri West – Mumbai"],
+    ["Vijay Nagar, Indore", "452010", "8 mins\nBhopal, Madhya Pradesh"],
+    ["Lalbagh, Mysuru", "570001", "8 mins\nBengaluru, Karnataka"],
+    [undefined, "122009", "8 mins\nKerala, India"],
+    // An area typed without a comma ends in its city.
+    ["Indiranagar Bengaluru", "560038", "Lalbagh, Mysuru"],
+    // A PIN at the end of its part.
+    ["DLF Phase 5", "122009", "Deliver to New Delhi 110005"],
+    ["DLF Phase 5", "122009", "Deliver to 110005"],
+    ["DLF Phase 5", "122009", "Sample Colony - 110005"],
+    ["DLF Phase 5", "122009", "Sample Colony 110005, India"],
+    ["DLF Phase 5", "122009", "Sample Colony 110005 India"],
+    // A doubtful number hides neither a city nor a state.
+    ["DLF Phase 5, Gurugram", "122009", "SCO 121-122, Sector 5, Jaipur"],
+    ["DLF Phase 5, Gurugram", "122009", "SCO 121-122, Kerala"],
   ] as const)
     assert.ok(sure(locality, pin, text).every(Boolean), text);
+});
+
+test("a number that may be a house's, or that the page doesn't show, is never surely another PIN", () => {
+  for (const text of [
+    "SCO 121-122, Sector 43, Gurugram, Haryana",
+    "Flat 301-302, Sample Heights, Gurugram",
+    "Tower 104 105, Sample Heights, Gurugram",
+    "Tower B 104 105, Sample Heights",
+    "Plot 123456, Sample Road",
+    "Plot No. 123456, Sample Road",
+    "House 123456",
+    "Plot - 123456",
+    "Sample Colony 012345",
+    "Sample Colony 110-005",
+    "Sample Colony 110005 Sample Road, Gurugram",
+    "Sample Colony 122009, Sample Road 110005",
+  ])
+    for (const place of says(text, { locality: "DLF Phase 5", pin: "122009" }))
+      assert.ok(place.says === "other" && !place.sure, text);
+  for (const place of says({
+    ...header("Sector 5"),
+    parts: ["Sector 5", "Sample Colony 110005"],
+  }))
+    assert.ok(place.says === "other" && !place.sure);
+  for (const place of says({ ...header("Sector 5"), label: "Agra 282001" }))
+    assert.ok(place.says === "other" && place.sure);
 });
 
 test("a road, a landmark or a second name is never surely another place", () => {
@@ -314,6 +371,10 @@ test("a road, a landmark or a second name is never surely another place", () => 
     ["HSR Layout", "560102", "HSR Layout, Bengaluru"],
     ["Ghansoli, Navi Mumbai", "400701", "Ghansoli, Navi Mumbai, Thane"],
     [undefined, "560102", "HSR Layout, Bengaluru"],
+    ["Sector 14, Gurugram", "122001", "Sector 14, Gurugram, Delhi"],
+    ["Sector 14, Gurugram", "122001", "Sector 14, Gurugram, New Delhi"],
+    // A road between two cities.
+    ["Wakad, Pune", "411057", "Mumbai - Pune Highway, Wakad"],
   ] as const)
     assert.ok(!sure(locality, pin, text).some(Boolean), text);
 });
