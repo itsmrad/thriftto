@@ -2095,6 +2095,10 @@ export function sync() {
   let shownAtPress = "";
   let lineAtPress: HTMLElement | undefined;
   let changed = false;
+  /** Zepto: what its header showed in the look before, in how many looks since it hasn't changed, and how many the first press has waited. */
+  let shownBefore = "";
+  let still = 0;
+  let heldBack = 0;
   /** The look in which Blinkit's own question was answered with "Select manually". */
   let asked = 0;
   /** In how many looks in a row the header has shown our place. */
@@ -3014,6 +3018,22 @@ export function sync() {
         !!control &&
         retried &&
         (shows !== shownAtPress || placeLine(control) !== lineAtPress);
+      // Zepto draws its header before its code hears a press, and fills it in later. So the first press waits for the
+      // loaded page and 1.5 s of the same words there (a PIN counts, grey boxes don't). That takes no looks from the
+      // window and the search, and 7 s at most: the app gives Zepto 20 s in all.
+      if (target.provider === "zepto" && !retried) {
+        const loaded = !/^(?:loading|interactive)$/.test(document.readyState);
+        still =
+          control && label(control) && loaded && shows === shownBefore
+            ? still + 1
+            : 0;
+        shownBefore = (loaded && shows) || "";
+        if (control && still < 5) {
+          if (++heldBack > 24) return verdict("manual");
+          ticks--;
+          return setTimeout(step, 300);
+        }
+      }
       const spot =
         control &&
         !changed &&
