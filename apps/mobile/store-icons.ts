@@ -48,10 +48,11 @@ async function download(url: string): Promise<string | null> {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), TIMEOUT_MS);
   try {
-    // No cookies, no headers of ours, and no other address than the one in the list.
+    // No cookies, no headers of ours, and no other address than the one in the list:
+    // "manual" hands a redirect back unfollowed, as an answer that is no picture.
     const response = await fetch(url, {
       credentials: "omit",
-      redirect: "error",
+      redirect: "manual",
       signal: stop.signal,
     });
     let bytes = "";
@@ -95,7 +96,7 @@ async function load(provider: Provider) {
   try {
     data = await download(url);
   } catch {
-    // Offline, too slow or sent elsewhere: the next app start may try again.
+    // Offline or too slow: the next app start may try again.
     return;
   }
   if (data) show(provider, data);

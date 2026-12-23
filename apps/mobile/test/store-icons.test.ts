@@ -35,6 +35,12 @@ const body = (text: string, status = 200): Answer => {
     body: new Response(Buffer.from(text, "latin1")).body,
   });
 };
+/** A 302 as expo/fetch treats it: handed back, rejected, or followed to the other picture. */
+const redirected: Answer = async (options) => {
+  if (options.redirect === "manual") return body("", 302)(options);
+  if (options.redirect === "error") throw new Error("redirect");
+  return body(PNG)(options);
+};
 const phone = () => new Map<string, string>();
 const settle = () =>
   act(async () => {
@@ -153,8 +159,9 @@ test("the icon is asked for without cookies, headers or redirects", async (t) =>
   await show(t);
   assert.equal(asked.length, 1);
   const { signal, ...options } = { ...asked[0]?.options };
-  // Without "omit" the store gets its sign-in cookies; without "error" another host can be asked.
-  assert.deepEqual(options, { credentials: "omit", redirect: "error" });
+  // Without "omit" the store gets its sign-in cookies; without "manual" a redirect is
+  // followed to another host, or rejects and leaves no note to rest the address.
+  assert.deepEqual(options, { credentials: "omit", redirect: "manual" });
 });
 
 test("the letter stands until the icon has drawn, in the same outer size", async (t) => {
@@ -185,6 +192,7 @@ test("a picture that won't draw leaves the letter", async (t) => {
 for (const [name, answer] of [
   ["a refusal", body(PNG, 403)],
   ["a rate limit", body(PNG, 429)],
+  ["a redirect", redirected],
   ["a page instead of a picture", body("<!doctype html>")],
   ["a picture that is too large", body(PNG + "x".repeat(200_000))],
 ] as const)
