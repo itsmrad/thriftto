@@ -1952,6 +1952,121 @@ test("a new price taken over at checkout in doubt goes when the store's page ope
 });
 
 const access = "thriftto.storeAccess";
+/** The saved line of Blinkit. */
+const blinkitLine = (ui) =>
+  JSON.parse(ui.saved.get("thriftto.cart")).find(
+    (item) => item.provider === "blinkit",
+  );
+/** Checkout on Blinkit up to the page with the script in it. */
+async function adding(ui) {
+  await ui.press("Checkout on Blinkit");
+  await ui.press(/^Review on/);
+  const [job] = ui.webs();
+  assert.ok(job, "the line is asked for");
+  const script = await ui.load(job);
+  const { priceInr, quantity } = JSON.parse(
+    /__thrifttoCart=({.*?});/.exec(script)[1],
+  );
+  const context = JSON.parse(/const context=(.*?);/.exec(script)[1]);
+  return {
+    asked: [priceInr, quantity],
+    /** `code`: what the script puts before an answer that it gives before any tap. */
+    says: (
+      message,
+      code = message.status === "price_changed"
+        ? /__thrifttoUntapped="(.*?)";/.exec(script)?.[1]
+        : "",
+    ) =>
+      ui.send(
+        job,
+        JSON.stringify({
+          ...context,
+          data: code + JSON.stringify({ type: "thriftto-cart", ...message }),
+        }),
+      ),
+  };
+}
+const nowCosts = (priceInr) => ({
+  status: "price_changed",
+  added: 0,
+  priceInr,
+});
+
+test("a line whose price changed is added at the new price once the user takes it, and asks again at the next change", async (t) => {
+  const ui = await mixedCart(t);
+  await ui.press(/^View cart/);
+  const first = await adding(ui);
+  assert.deepEqual(first.asked, ["20", 1]);
+  assert.equal(blinkitLine(ui).uncertain, true, "locked while the page is on");
+  await first.says(nowCosts("22"));
+  assert.match(ui.text(), /Price changed from ₹20 to ₹22\./);
+  assert.equal(blinkitLine(ui).uncertain, undefined);
+  assert.equal(blinkitLine(ui).priceInr, "20", "only the user takes a price");
+  await ui.press(/^Use the new price for/);
+  const second = await adding(ui);
+  assert.deepEqual(second.asked, ["22", 1]);
+  await second.says(nowCosts("25"));
+  assert.match(ui.text(), /Price changed from ₹22 to ₹25\./);
+  assert.equal(blinkitLine(ui).priceInr, "22");
+  // Not taken: the next checkout still asks for the price of the last yes.
+  const third = await adding(ui);
+  assert.deepEqual(third.asked, ["22", 1]);
+  await third.says(nowCosts("25"));
+  await ui.press(/^Use the new price for/);
+  const fourth = await adding(ui);
+  assert.deepEqual(fourth.asked, ["25", 1]);
+  // The store may have it now, so nothing asks for it a second time.
+  await fourth.says({ status: "added", added: 1, priceInr: "25" });
+  assert.equal(blinkitLine(ui).uncertain, true);
+  assert.ok(!has(ui, "Checkout on Blinkit"));
+  ui.label("Check cart on Blinkit");
+});
+
+test("a restart between two checkouts of a line whose price changed adds it no more than once", async (t) => {
+  let ui = await mixedCart(t);
+  await ui.press(/^View cart/);
+  await (await adding(ui)).says(nowCosts("22"));
+  await ui.press(/^Use the new price for/);
+  const again = () => {
+    t.mock.timers.reset();
+    t.mock.timers.enable({
+      apis: ["setTimeout", "setInterval", "Date"],
+      now: Date.parse("2026-01-01T09:01:00Z"),
+    });
+    return restart(t, ui, undefined, dlf);
+  };
+  ui = await again();
+  await ui.press(/^View cart/);
+  const { asked } = await adding(ui);
+  assert.deepEqual(asked, ["22", 1]);
+  // The app ends while the page may be pressing.
+  ui = await again();
+  assert.equal(blinkitLine(ui).uncertain, true);
+  await ui.press(/^View cart/);
+  assert.ok(!has(ui, "Checkout on Blinkit"));
+  ui.label("Check cart on Blinkit");
+});
+
+test("a price that changed after a possible press keeps its line locked, also when the new price is taken", async (t) => {
+  for (const answer of [
+    [{ status: "added", added: 1, priceInr: "22" }],
+    // The page itself can say this after a tap, but without our script's code.
+    [nowCosts("22"), ""],
+    [nowCosts("22"), "00000000-0000-4000-8000-000000000000"],
+  ]) {
+    const ui = await mixedCart(t);
+    await ui.press(/^View cart/);
+    const { says } = await adding(ui);
+    await says(...answer);
+    assert.equal(blinkitLine(ui).uncertain, true);
+    if (has(ui, "Use the new price for Amul Toned Milk"))
+      await ui.press("Use the new price for Amul Toned Milk");
+    assert.equal(blinkitLine(ui).uncertain, true);
+    assert.ok(!has(ui, "Checkout on Blinkit"));
+    t.mock.timers.reset();
+  }
+});
+
 const zeptoPlace = ["8 mins", "Home", "Sample Heights, Flat 1"];
 /** A look at a store's page that doesn't prove the place, with the header it shows. */
 async function shows(ui, store, parts, state = "unknown", get = ui.load) {

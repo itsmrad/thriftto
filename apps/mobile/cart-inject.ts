@@ -24,6 +24,7 @@ type CartWindow = Window & {
   ReactNativeWebView?: { postMessage: (message: string) => void };
   __thrifttoCart?: unknown;
   __thrifttoConfirmed?: () => void;
+  __thrifttoUntapped?: string;
 };
 
 /** shortcut: ADD and + controls are found by visible label text; unverified on every store until a phone test. */
@@ -71,6 +72,8 @@ function post(message: Record<string, unknown>, before = "") {
     before + JSON.stringify({ type: "thriftto-cart", ...message }),
   );
 }
+/** Goes only with an answer that ends the script before its first tap. The page can't know it earlier. */
+const untapped = view.__thrifttoUntapped ?? "";
 /** `tapped`: something was pressed that nobody confirmed, so the line isn't free to try again. */
 const postAway = (tapped = false) =>
   post(
@@ -1009,6 +1012,7 @@ async function run(id: string, quantity: number, expected: string) {
         reason: "price_unreadable",
         added: 0,
       },
+      untapped,
     );
   }
   if (__DEV__) traceTarget(id, "before", ready.element);
@@ -1021,7 +1025,10 @@ async function run(id: string, quantity: number, expected: string) {
       observed: ready.count,
     });
   if (paise(seen) !== paise(expected))
-    return post({ status: "price_changed", added: 0, priceInr: seen });
+    return post(
+      { status: "price_changed", added: 0, priceInr: seen },
+      untapped,
+    );
   let before = ready.count;
   while (added < quantity) {
     if (!(await mayTap())) return;
