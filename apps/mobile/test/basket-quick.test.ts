@@ -5,6 +5,8 @@ import { runInNewContext } from "node:vm";
 import { readBigbasket, readJiomart } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
 import { cartScript } from "../capture.bundle.ts";
+import type { Provider } from "../capture.ts";
+import { type CartItem, startCheckout, untouched } from "../cart.ts";
 import { type ListingMap, listingRows } from "../listing.ts";
 
 // Redacted from a hydrated www.bigbasket.com/ps/ card, as in packages/capture/test/bigbasket.test.ts.
@@ -231,5 +233,109 @@ test("a neighbour of the same brand is never pressed: another flavour, pack or p
     const { result, pressed } = await add("jiomart", { html });
     assert.deepEqual(pressed, [], html);
     assert.notEqual(result.status, "added");
+  }
+});
+
+for (const store of names)
+  test(`${store}: products that come after 10 or 25 s are waited for, and pressed at once and once`, async () => {
+    for (const comes of [10_000, 25_000]) {
+      const { result, pressed, elapsed } = await add(store, { comes });
+      assert.equal(result.status, "added", `${comes}`);
+      assert.deepEqual(pressed, [first[store]], `${comes}`);
+      assert.ok(elapsed < comes + 5_000, `${elapsed}`);
+    }
+  });
+
+test("a page without our product ends 8 s after its other products, or after 30 s without any", async () => {
+  for (const store of names) {
+    const without =
+      store === "bigbasket" ? taaza : jiomartCards.toSpliced(1, 1).join("");
+    // A menu with offers is no list of products.
+    const before = '<ul><li><a href="/offers">Under ₹99</a></li></ul>';
+    const other = await add(store, { html: without, comes: 12_000, before });
+    assert.equal(other.result.reason, "price_unreadable");
+    assert.ok(
+      other.elapsed >= 20_000 && other.elapsed < 21_000,
+      `${store}: ${other.elapsed}`,
+    );
+    const never = await add(store, { comes: Number.POSITIVE_INFINITY, before });
+    assert.equal(never.result.reason, "price_unreadable");
+    assert.ok(never.elapsed >= 30_000 && never.elapsed < 31_000);
+    assert.ok(never.coded);
+    assert.deepEqual([other.pressed, never.pressed], [[], []]);
+  }
+});
+
+/** One line at the store's checkout, with timers that only run when told to. */
+function checkout(provider: Provider) {
+  const { href } = stores[provider as Store] ?? {
+    href: "https://www.zepto.com/search?query=milk",
+  };
+  const productUrl = {
+    bigbasket: `https://www.bigbasket.com/pd/${GOLD}/amul-milk/`,
+    jiomart: `https://www.jiomart.com/product/${first.jiomart}`,
+  }[provider as Store];
+  const timers: { fn: () => void; ms: number }[] = [];
+  let outcome: Parameters<typeof untouched>[0];
+  let url = href;
+  const run = startCheckout({
+    provider,
+    cart: [
+      {
+        ...saved(provider as Store),
+        key: "line",
+        provider,
+        productUrl,
+        added: 0,
+      } as CartItem,
+    ],
+    connected: [provider],
+    mount: ([job]) => {
+      url = job?.url ?? url;
+    },
+    update: (_, result) => {
+      outcome = result;
+    },
+    done: () => {},
+    timers: {
+      set: (fn, ms) => timers.push({ fn, ms }) - 1,
+      clear: (n) => {
+        timers[n as number] = { fn: () => {}, ms: 0 };
+      },
+    },
+  });
+  return {
+    timers,
+    outcome: () => outcome,
+    started: () =>
+      run?.event("line", { type: "loading", switched: true, alive: true, url }),
+    says: (message: object) =>
+      run?.event("line", {
+        type: "message",
+        data: JSON.stringify({ type: "thriftto-cart", ...message }),
+        url,
+      }),
+  };
+}
+
+test("the app keeps the page open until the script has waited, pressed and read the proof", () => {
+  for (const store of names) {
+    const page = checkout(store);
+    page.started();
+    page.timers[1]?.fn();
+    assert.equal(page.outcome(), undefined, `${store}: still at work`);
+    assert.ok((page.timers[2]?.ms ?? 0) >= 60_000);
+    page.says({
+      status: "added",
+      added: 1,
+      priceInr: saved(store).priceInr,
+    });
+    assert.equal(page.outcome()?.status, "added");
+
+    // A page that never got the script is given up as early as before.
+    const dead = checkout(store);
+    assert.equal(dead.timers[0]?.ms, 30_000);
+    dead.timers[0]?.fn();
+    assert.ok(untouched(dead.outcome()));
   }
 });

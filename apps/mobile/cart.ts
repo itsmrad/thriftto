@@ -571,8 +571,8 @@ export function startCheckout(options: {
   const run = runJobs<AddResult>({
     jobs,
     parallel: 1,
-    // Its products may come a minute after the page: the script waits for them and says when it gives up.
-    patient: options.provider === "instamart",
+    // Their products may come long after the page: the script waits for them and says when it gives up.
+    patient: ["instamart", "bigbasket", "jiomart"].includes(options.provider),
     timeoutMs: jobs.reduce(
       (ms, job) => Math.max(ms, 24_000 + 6000 * job.quantity),
       ITEM_TIMEOUT_MS,

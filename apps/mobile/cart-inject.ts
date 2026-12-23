@@ -39,6 +39,8 @@ const SETTLE_MS = 8000;
 const CONFIRM_MS = 6000;
 /** Instamart shows placeholders for up to a minute and more. The app gives the page 120 s, so a tap still has time. */
 const SLOW_MS = 90_000;
+/** BigBasket's products came up to 26 s after its page. The app gives these pages 120 s as well. */
+const LATE_MS = 30_000;
 const CARDS =
   '[data-testid="item-collection-card-full"],[data-testid="buttonpair-add"]';
 
@@ -977,8 +979,24 @@ async function mayTap(tapped = false) {
   }
 }
 
+/** Whether products stand in BigBasket's or JioMart's list, ours or others. */
+const listed = () =>
+  [
+    ...document.querySelectorAll(
+      'li,article,[role="listitem"],[data-product-slug]',
+    ),
+  ].some(
+    (card) =>
+      card.textContent?.includes("₹") &&
+      (card.hasAttribute("data-product-slug") ||
+        card.querySelector('a[href*="/pd/"]')),
+  );
+
 async function run(id: string, quantity: number, expected: string) {
   const slow = url.origin === "https://www.swiggy.com";
+  const late =
+    !!params?.label &&
+    ["bigbasket", "jiomart"].includes(hostProvider(url) ?? "");
   let drawn: number | undefined;
   const ready = await until(
     () => {
@@ -991,12 +1009,13 @@ async function run(id: string, quantity: number, expected: string) {
       // A sheet over the page may still close.
       if (page === "ok" && found && pressable(found.button)) return found;
       // Products stand there: ours gets the usual time from then on.
-      if (slow && document.querySelector(CARDS)) drawn ??= Date.now();
+      if (slow ? document.querySelector(CARDS) : late && listed())
+        drawn ??= Date.now();
       return drawn !== undefined && Date.now() - drawn >= SETTLE_MS
         ? "missing"
         : undefined;
     },
-    slow ? SLOW_MS : SETTLE_MS,
+    slow ? SLOW_MS : late ? LATE_MS : SETTLE_MS,
   );
   if (!active()) return;
   const page = pageState(0);
