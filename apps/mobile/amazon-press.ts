@@ -17,14 +17,23 @@ export const samePlacePage = (a: string, b: string) =>
   a === b ||
   (!!amazonPlacePage(a) && amazonPlacePage(a) === amazonPlacePage(b));
 
-const said = (el: Element) =>
-  (el.getAttribute("aria-label") || el.textContent || "")
+/** The control's own words. Amazon's submit buttons have theirs in the label beside them. */
+const said = (el: Element) => {
+  const by = el.getAttribute("aria-labelledby");
+  return (
+    el.getAttribute("aria-label") ||
+    el.getAttribute("value") ||
+    (by && el.ownerDocument.getElementById(by)?.textContent) ||
+    el.textContent ||
+    ""
+  )
     .replace(/\s+/g, " ")
     .trim();
+};
 
 /**
  * Every control thriftto presses to set Amazon Now's place, by its own marks. Anything else is not pressed there,
- * whatever it looks like. The search field, "Add" and "Go to cart" have their marks where they are pressed.
+ * whatever it looks like, nor one that says something else. The search field, "Add" and "Go to cart" have their marks where they are pressed.
  */
 export function amazonKnows(control: Element, href: string) {
   const page = amazonPlacePage(href);
@@ -42,8 +51,17 @@ export function amazonKnows(control: Element, href: string) {
     return true;
   // amazon.in, for a guest: the PIN link and the button beside the PIN field.
   if (page === "front")
-    return control.matches(
-      "#GLUXMobilePostalCodeLink,#GLUXMobilePostalCodeLink a,#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
+    return (
+      (control.matches(
+        "#GLUXMobilePostalCodeLink,#GLUXMobilePostalCodeLink a",
+      ) &&
+        /^(?:(?:or )?(?:enter|use|change|update|choose|select|add) )?(?:an? |your )?(?:indian |delivery |different |new )?(?:pin ?code|pin|location)$/i.test(
+          said(control),
+        )) ||
+      (control.matches(
+        "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
+      ) &&
+        /^(?:apply|submit|update)$/i.test(said(control)))
     );
   // Now's home: a saved address, and the button that confirms it.
   return (

@@ -307,7 +307,7 @@ function run(provider: Provider, mode = "match", places?: string[]) {
         '<div id="GLUXMobilePostalCodeLink"><a>Enter PIN</a></div><button>Sign in</button>';
       const showInput = () => {
         section.innerHTML =
-          '<input id="GLUXZipUpdateInput"><div class="GLUX_Full_Width_Mobile_Zip"><input type="submit"></div>';
+          '<input id="GLUXZipUpdateInput"><div class="GLUX_Full_Width_Mobile_Zip"><input type="submit" value="Apply"></div>';
         section
           .querySelector("[type=submit]")
           ?.addEventListener("click", () => {
@@ -430,7 +430,10 @@ function run(provider: Provider, mode = "match", places?: string[]) {
     location,
     target: {
       ...area,
-      hasPoint: mode === "point-map" || mode === "allow",
+      hasPoint:
+        mode === "point-map" || mode === "allow" || mode === "allow-off",
+      // The switch is off in the app; the press behind it stays tested.
+      ...(mode.startsWith("allow") && mode !== "allow-off" && { permit: true }),
       ...(/^(?:jiomart|locality|mobile|zepto-header|minutes-chip)/.test(
         mode,
       ) && {
@@ -587,7 +590,6 @@ test("BigBasket continues on web; JioMart recognizes its mobile result buttons",
     "open",
     area.pin,
     "pick",
-    "detect",
     "confirm",
     "thriftto-location:test:synced",
   ]);
@@ -1461,8 +1463,11 @@ function instamart(options: {
   late?: number;
   /** Done is pressed on the same page afterwards. */
   done?: boolean;
+  /** The switch for the script's own press of "Share location". */
+  permit?: boolean;
 }) {
   const {
+    permit = true,
     hasPoint = true,
     check = false,
     sheet = true,
@@ -1552,6 +1557,7 @@ function instamart(options: {
         url,
         token: "t",
         hasPoint,
+        ...(permit && { permit }),
         check,
         ...(reloaded && { shared: reloaded }),
         ...(options.say && {
@@ -1648,6 +1654,17 @@ test("a person's own tap on Share location counts like ours, but only if the hea
       ["tap-share", "share", ...expected],
       tap,
     );
+});
+
+test("with the switches off both permission buttons are the user's, and their tap still ends as synced", () => {
+  assert.deepEqual(run("bigbasket", "allow-off"), [
+    "thriftto-location:test:manual",
+  ]);
+  assert.deepEqual(instamart({ permit: false }), ["tap-share"]);
+  assert.deepEqual(
+    instamart({ permit: false, tap: `${area.locality} ⌄ Sample City` }),
+    ["tap-share", "share", "point off", "synced"],
+  );
 });
 
 test("a reload after Share location never presses or reopens the sheet again", () => {
@@ -2653,7 +2670,7 @@ function onAmazon(
     check = false,
     readAgain = false,
     provider = "amazon-now",
-    link = '<a id="GLUXMobilePostalCodeLink">Choose</a>',
+    link = '<a id="GLUXMobilePostalCodeLink">Enter a pincode</a>',
   }: Partial<{
     url: string;
     at: string;
@@ -2840,6 +2857,42 @@ test("on Now's home nothing that agrees to something is pressed, for a guest nei
     }
 });
 
+test("amazon.in's PIN link and Apply are pressed only while they say so themselves", () => {
+  const press = (link: string, apply: string) => {
+    const { document } = parseHTML(
+      `<html><body><p id="GLUXMobilePostalCodeLink"><a id="link">${link}</a></p><div id="GLUXZipUpdate"><input type="submit" id="apply" ${apply}><span id="says">Accept terms</span></div></body></html>`,
+    );
+    return ["#link", "#apply"].map((id) => {
+      const control = document.querySelector(id);
+      assert.ok(control);
+      return amazonKnows(control, "https://www.amazon.in/");
+    });
+  };
+  assert.deepEqual(press("Enter a pincode", 'value="Apply"'), [true, true]);
+  assert.deepEqual(press("Update location", 'aria-label="Submit"'), [
+    true,
+    true,
+  ]);
+  for (const [link, apply] of [
+    ["Accept terms", 'value="Accept terms"'],
+    ["Place order", 'value="Place order"'],
+    ["Open app", 'value="Open app"'],
+    ["Sign in to see your addresses", 'value="Sign in"'],
+    ["Enter a pincode and accept terms", 'aria-labelledby="says"'],
+    ["", ""],
+  ] as const) {
+    assert.deepEqual(press(link, apply), [false, false], link);
+    // The step itself leaves such a link alone, too.
+    assert.deepEqual(
+      onAmazon(signIn, {
+        link: `<a id="GLUXMobilePostalCodeLink">${link}</a>`,
+      }).tapped,
+      [],
+      link,
+    );
+  }
+});
+
 test("what Amazon adds behind its place pages' address changes nothing, and another page is none", () => {
   const front = "https://www.amazon.in/";
   const row =
@@ -2889,7 +2942,7 @@ test("at Amazon only a control with known marks is pressed", () => {
     <button id="wrap"><span id="glow-ingress-block">Deliver to 400001</span></button>
     <div id="block"><div data-testid="delivery-address" id="place">400001</div></div>
     <p id="GLUXMobilePostalCodeLink"><a id="pin">Enter a pincode</a></p>
-    <div id="GLUXZipUpdate"><input type="submit" id="apply"><button id="more">Apply</button></div>
+    <div id="GLUXZipUpdate"><input type="submit" aria-labelledby="says" id="apply"><span id="says">Apply</span><button id="more">Apply</button></div>
     <div role="dialog"><button id="confirm">Deliver here</button><button id="order">Place order</button></div>
     <div data-testid="saved-address" id="saved">Sample Area 400001</div>
   </body></html>`);
@@ -3307,7 +3360,7 @@ test("under a sheet that covers the page nothing of Amazon's place step is press
     [nowHome]:
       '<div id="glow-ingress-block" box="0 60 400 40">Delivery to somewhere</div>',
     "https://www.amazon.in/": `<a id="nav-link-accountList" box="300 0 100 40">Hello, sign in</a>
-      <a id="GLUXMobilePostalCodeLink" box="0 60 400 40">Choose</a>`,
+      <a id="GLUXMobilePostalCodeLink" box="0 60 400 40">Enter a pincode</a>`,
     // The PIN entry is open already.
     "https://www.amazon.in/#open": `<a id="nav-link-accountList" box="300 0 100 40">Hello, sign in</a>
       <div id="GLUXZipUpdate" box="0 200 400 100"><input id="GLUXZipUpdateInput" box="20 210 200 40"><input type="submit" value="Apply" box="240 210 100 40"></div>`,
@@ -3401,11 +3454,13 @@ function looked(
   header = true,
   pathname = "/",
   moved = false,
+  mark = "",
 ) {
   const place = "Sector 5, Gurugram, Haryana 122009";
   const page = layout(
     `${header ? `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">${place}</div></header>` : ""}${body}`,
   );
+  if (mark) page.document.body.setAttribute("class", mark);
   const posted: string[] = [];
   const pressed = test.mock.fn();
   page.document.addEventListener("click", pressed, true);
@@ -3495,8 +3550,14 @@ test("a number on the page proves no place without the store's delivery header",
 });
 
 /** The set-up, not "Done", on a saved-address page at Minutes: what was pressed and how it ended. */
-function setUp(body: string) {
+function setUp(
+  body: string,
+  provider: Provider = "flipkart-minutes",
+  locality = "Sample Area, Sample City",
+) {
   const page = layout(body);
+  // Amazon's controls are known on its own place page only.
+  const href = provider === "amazon-now" ? nowHome : "https://example.com/";
   const posted: string[] = [];
   const pressed: string[] = [];
   page.document.addEventListener(
@@ -3512,12 +3573,14 @@ function setUp(body: string) {
     ...page,
     window,
     top: window,
-    location: { href: "https://example.com/", pathname: "/" },
+    Event: page.document.defaultView?.Event ?? Event,
+    HTMLInputElement: page.document.createElement("input").constructor,
+    location: { href, pathname: new URL(href).pathname },
     target: {
-      provider: "flipkart-minutes",
+      provider,
       pin: "400001",
-      locality: "Sample Area, Sample City",
-      url: "https://example.com/",
+      locality,
+      url: href,
       token: "test",
       check: false,
     },
@@ -3618,4 +3681,226 @@ test("a page the store moved on to proves the place only by its delivery header"
       provider,
     );
   }
+});
+
+const PROVIDERS_HERE = Object.keys(headers) as Provider[];
+/** A sheet with one row of the store's own kind of list. */
+const listed = (provider: Provider, words: string, inside = "") => {
+  const kind =
+    provider === "amazon-now" || provider === "flipkart-minutes"
+      ? "saved-address"
+      : "location-suggestion";
+  // Where the store has no saved list, a row follows what was typed into its search.
+  const search =
+    kind === "saved-address"
+      ? ""
+      : '<input type="text" placeholder="Search delivery location" box="20 260 300 30">';
+  return `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div data-testid="${kind}" id="row" box="20 300 300 60">${words}${inside}</div></div>`;
+};
+
+test("a row that orders, pays, agrees or installs is never pressed, though it names our area and PIN", () => {
+  const ours = "Sample Area, Sample City 400001";
+  for (const provider of PROVIDERS_HERE) {
+    assert.deepEqual(
+      setUp(listed(provider, ours), provider).pressed,
+      ["row"],
+      provider,
+    );
+    for (const words of [
+      "Place order",
+      "Order now",
+      "Checkout",
+      "Payment",
+      "Terms and conditions",
+      "I consent",
+      "Install app",
+      "Use app",
+    ])
+      for (const row of [
+        listed(provider, `${words} ${ours}`),
+        listed(provider, ours, `<span aria-label="${words}"></span>`),
+      ]) {
+        const result = setUp(row, provider);
+        assert.deepEqual(result.pressed, [], `${provider} ${words}`);
+        assert.equal(result.state, "manual", `${provider} ${words}`);
+      }
+  }
+});
+
+test("a street with such a word in its name is still chosen", () => {
+  for (const provider of PROVIDERS_HERE)
+    assert.deepEqual(
+      setUp(
+        listed(provider, "Mehrauli By Pass Road, Sample City 400001"),
+        provider,
+        "Mehrauli By Pass Road, Sample City",
+      ).pressed,
+      ["row"],
+      provider,
+    );
+});
+
+test("a place opener that also agrees or orders is not pressed", () => {
+  const opener = (provider: Provider, words: string) =>
+    `<header box="0 0 400 60"><div ${headers[provider]} id="open" box="20 10 300 40">${words}</div></header>`;
+  for (const provider of [
+    "zepto",
+    "bigbasket",
+    "amazon-now",
+    "flipkart-minutes",
+  ] as const) {
+    assert.ok(
+      setUp(opener(provider, "Select location"), provider).pressed.includes(
+        "open",
+      ),
+      provider,
+    );
+    for (const words of [
+      "Deliver to 560001 and accept terms",
+      "Delivery in 8 minutes, order now / Download app",
+    ])
+      assert.deepEqual(
+        setUp(opener(provider, words), provider).pressed,
+        [],
+        `${provider} ${words}`,
+      );
+  }
+});
+
+test("a check marked in any of these ways ends the place step at every store", () => {
+  const badge =
+    '<div class="grecaptcha-badge" box="300 700 90 60"><iframe src="https://www.google.com/recaptcha/api2/anchor" box="300 700 90 60"></iframe></div>';
+  for (const provider of PROVIDERS_HERE) {
+    for (const body of [
+      '<div class="cf-turnstile" box="20 100 300 60">Complete the puzzle</div>',
+      '<form action="/errors/validateCaptcha"></form>',
+      '<iframe src="https://example.com/Captcha/frame" box="20 100 300 60"></iframe>',
+    ])
+      assert.equal(looked(provider, body), "captcha", `${provider} ${body}`);
+    assert.equal(
+      looked(provider, "<p>Wait</p>", true, "/", false, "captcha-page"),
+      "captcha",
+      provider,
+    );
+    // A page with things to buy is not a check for its mark alone, nor for the unseen check's badge.
+    for (const [body, mark] of [
+      ['<p box="20 100 150 40">Milk ₹27</p>', "captcha-page"],
+      [badge, ""],
+    ] as const)
+      assert.equal(
+        looked(provider, body, true, "/", false, mark),
+        "synced",
+        `${provider} ${body}`,
+      );
+  }
+});
+
+test("a refusal or a press-and-hold on a sheet over prices ends the step at every store", () => {
+  for (const provider of PROVIDERS_HERE)
+    for (const [words, state] of [
+      ["Too many requests", "blocked"],
+      ["Press & hold", "captcha"],
+    ] as const)
+      assert.equal(
+        looked(
+          provider,
+          `<p box="20 100 150 40">Milk ₹27</p><div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${words}</div>`,
+        ),
+        state,
+        `${provider} ${words}`,
+      );
+});
+
+test("a moved page with a phone field is a sign-in page, and a product's own header proves no place", () => {
+  for (const provider of PROVIDERS_HERE) {
+    assert.equal(
+      looked(
+        provider,
+        '<input type="tel" box="20 100 300 40">',
+        false,
+        "/login",
+        true,
+      ),
+      "login",
+      provider,
+    );
+    assert.notEqual(
+      looked(
+        provider,
+        '<main><section><header box="0 100 400 40"><p box="20 110 230 30">122009</p></header></section></main>',
+        false,
+      ),
+      "synced",
+      provider,
+    );
+  }
+});
+
+test("the script presses through its one gate and in no other way", () => {
+  const source = readFileSync(
+    new URL("../location-inject.ts", import.meta.url),
+    "utf8",
+  );
+  assert.equal(source.match(/\.click\(/g)?.length, 1);
+  assert.doesNotMatch(
+    source,
+    /requestSubmit|\.submit\(|KeyboardEvent|MouseEvent|PointerEvent|TouchEvent|new Event\("(?:click|submit|key)/,
+  );
+});
+
+test("no kind of press lands on a bad page, at any store", () => {
+  const over = (words: string, attrs = 'role="dialog"') =>
+    `<div ${attrs} box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${words}</div>`;
+  const bad = [
+    '<div class="h-captcha" box="20 100 300 60">Complete the puzzle</div>',
+    over("Access denied"),
+    over("Slide to verify it is you", ""),
+    over("Security check. Complete the puzzle", ""),
+    over("Accept our terms to go on", ""),
+    over('<input type="tel" box="20 300 300 40">', ""),
+    over('Login to continue<input type="tel" box="20 300 300 40">', ""),
+    over("Sign in<input type='password' box='20 300 300 40'>"),
+    // A sheet from a quarter down, its cross above it; and one that is only absolute.
+    ...[
+      "Security check. Complete the puzzle",
+      "Accept our terms to go on",
+      'Login to continue<input type="tel" box="20 300 300 40">',
+    ].flatMap((words) => [
+      `<div box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><button box="340 140 40 40">×</button>${words}</div>`,
+      `<div box="0 200 400 600" style="position:absolute;z-index:10;background-color:rgb(255, 255, 255)">${words}</div>`,
+    ]),
+  ];
+  const targets = (provider: Provider) => [
+    `<header box="0 0 400 60"><div ${headers[provider]} id="open" box="20 10 300 40">Select location</div></header>`,
+    `<button id="manual" box="20 70 200 30">Select manually</button>`,
+    `<div class="chakra-modal__content"><button id="web" box="20 110 200 30">Continue with web</button></div>`,
+    `<button id="share" box="20 150 200 30">Share location</button>`,
+    `<div role="alertdialog" box="0 180 400 60">Allow bigbasket to detect the current location of this device<button id="allow" box="20 190 80 30">Allow</button></div>`,
+  ];
+  for (const provider of PROVIDERS_HERE)
+    for (const target of targets(provider))
+      for (const page of bad)
+        assert.deepEqual(
+          setUp(target + page, provider).pressed,
+          [],
+          `${provider} ${target} ${page}`,
+        );
+});
+
+test("none of those pages ends as synced under its sheet, at any store", () => {
+  for (const provider of PROVIDERS_HERE)
+    for (const words of [
+      "Security check. Complete the puzzle",
+      "Accept our terms to go on",
+      'Login to continue<input type="tel" box="20 300 300 40">',
+    ])
+      for (const position of ["fixed", "absolute"])
+        assert.notEqual(
+          looked(
+            provider,
+            `<div box="0 200 400 600" style="position:${position};z-index:10;background-color:rgb(255, 255, 255)">${words}</div>`,
+          ),
+          "synced",
+          `${provider} ${position} ${words}`,
+        );
 });

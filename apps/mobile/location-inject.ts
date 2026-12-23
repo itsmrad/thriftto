@@ -27,9 +27,19 @@ import {
   unsettled,
   words,
 } from "./place-words";
+import { refuses, saying } from "./press";
 import { accountPages, observeSession } from "./session";
 import { sessionTrace } from "./session-trace";
-import { stopWords } from "./stop-words";
+import {
+  CHALLENGE_WORDS,
+  CHECK_WORDS,
+  HOLD_WORDS,
+  ourWords,
+  REFUSAL_WORDS,
+  SIGN_IN_WORDS,
+  stopWords,
+  TERMS_WORDS,
+} from "./stop-words";
 
 type Target = {
   provider: Provider;
@@ -49,6 +59,8 @@ type Target = {
   shared?: string;
   accountOnly?: boolean;
   askAccount?: boolean;
+  /** A test's way past the permission switch. */
+  permit?: boolean;
 };
 declare const target: Target;
 
@@ -516,6 +528,9 @@ function deliveryChips(selector: string) {
         )
       )
         return false;
+      // The header of a part of the page, such as a product's, is not the page's.
+      if (el.closest("header,[role=banner]")?.closest("main,section,article"))
+        return false;
       // On a page the store moved on to, only its header speaks of where it delivers.
       if (target.moved && !el.closest("header,[role=banner]")) return false;
       const box = el.getBoundingClientRect();
@@ -580,71 +595,90 @@ function deliveryChips(selector: string) {
 
 const signInRoute = /\/(?:log-?in|sign-?in|sign-?up|register|auth)(?:\/|$)/i;
 const guestCue = /log ?in to (?:see|view) (?:your )?saved address/i;
-/** Words of a control that agrees to something or leads elsewhere. */
-const agrees =
-  /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app|accept|agree|allow|join|continue|offers?|pass|subscribe|buy|pay)\b/i;
+/** Nor does a suggestion or saved row say these: they lead elsewhere. */
+const leadsOff =
+  /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|allow|join|continue|offers?|pass)\b/i;
 
-/** Every press in this script goes through here. */
-function press(control: HTMLElement) {
-  // At Amazon only what carries its known marks is pressed.
-  if (target.provider !== "amazon-now" || amazonKnows(control, target.url))
-    control.click();
-}
+/**
+ * A permission is the user's to give: the script leaves both questions to them. One switch for each store.
+ */
+const permissionPress: Partial<Record<Provider, boolean>> = {
+  bigbasket: false,
+  instamart: false,
+};
+const permitted = () => target.permit ?? !!permissionPress[target.provider];
 
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
+  // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
+  const priced = !!document.body?.innerText?.includes("\u20B9");
   if (
-    document.querySelector(
-      // The last is Amazon's "Continue shopping" page, at whatever address it is served.
-      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],form[action*="/errors/validateCaptcha" i]',
-    ) ||
-    // A check drawn on the page wins over anything else there, even under a sheet; the badge of an unseen
-    // one is none.
-    standing('[class*="captcha" i]:not(html):not(body)').some(
+    // The badge of an unseen check, and what it holds, is none.
+    [
+      ...document.querySelectorAll(
+        'iframe[src*="captcha" i],iframe[src*="challenge" i],[id*="captcha" i],form[action*="captcha" i]',
+      ),
+    ].some((el) => !el.closest(".grecaptcha-badge")) ||
+    // A check drawn on the page wins over anything else there, even under a sheet.
+    standing(
+      '[class*="captcha" i]:not(html):not(body),[class*="turnstile" i]:not(html):not(body)',
+    ).some(
       (el) =>
         !el.closest(".grecaptcha-badge") &&
         el.getBoundingClientRect().width > 0 &&
         el.getBoundingClientRect().height > 0,
-    )
+    ) ||
+    // A page marked so as a whole is a check where it shows nothing to buy.
+    (!priced &&
+      [document.documentElement, document.body].some((el) =>
+        /captcha|turnstile/i.test(el?.getAttribute?.("class") ?? ""),
+      ))
   )
     return "captcha";
   // A refusal on a sheet over the page is one, with prices behind it, too.
+  const over = [...standing(sheets).filter(covers), ...pageLayers()].map((el) =>
+    // biome-ignore lint/performance/useDomNodeTextContent: only what the sheet shows.
+    ourWords(el.innerText ?? el.textContent ?? ""),
+  );
   if (
-    [...standing(sheets).filter(covers), ...pageLayers()].some((el) =>
-      /access denied|request blocked|403 forbidden|you have been blocked/i.test(
-        // biome-ignore lint/performance/useDomNodeTextContent: only what the sheet shows.
-        (el.innerText ?? el.textContent ?? "").replace(
-          /\blocation access denied\b/gi,
-          "",
-        ),
-      ),
-    )
-  )
-    return "blocked";
-  // A store's home page shows prices beside its place, where "denied" may be a product.
-  // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
-  const stop = stopWords(!!document.body?.innerText?.includes("₹"));
-  if (stop || target.provider !== "amazon-now") return stop;
-  // Amazon's own words, also beside prices: after a miss the app would go on to amazon.in.
-  const page = label(document.body);
-  if (
-    /(?:enter|type) the characters (?:you see|shown|below)|not a robot|press (?:&|and) hold/i.test(
-      page,
+    over.some(
+      (text) =>
+        CHECK_WORDS.test(text) ||
+        HOLD_WORDS.test(text) ||
+        (!priced && CHALLENGE_WORDS.test(text)),
     )
   )
     return "captcha";
-  if (/too many requests/i.test(page)) return "blocked";
-  // In a sheet such a word is no product's, whatever prices stand behind it.
-  const refused = visible(
-    "[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]",
-  ).some((el) => {
-    const words = label(el);
-    return (
-      /access denied|forbidden|\bblocked\b/i.test(words) &&
-      !/location/i.test(words)
-    );
-  });
-  return refused ? "blocked" : undefined;
+  if (over.some((text) => REFUSAL_WORDS.test(text))) return "blocked";
+  // A store's home page shows prices beside its place, where "denied" may be a product.
+  const stop = stopWords(priced);
+  if (stop) return stop;
+  if (target.provider === "amazon-now") {
+    // Amazon's own words, also beside prices: after a miss the app would go on to amazon.in.
+    const page = label(document.body);
+    if (
+      /(?:enter|type) the characters (?:you see|shown|below)|not a robot|press (?:&|and) hold/i.test(
+        page,
+      )
+    )
+      return "captcha";
+    if (/too many requests/i.test(page)) return "blocked";
+    // In a sheet such a word is no product's, whatever prices stand behind it.
+    const refused = visible(
+      "[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]",
+    ).some((el) => {
+      const words = label(el);
+      return (
+        /access denied|forbidden|\bblocked\b/i.test(words) &&
+        !/location/i.test(words)
+      );
+    });
+    if (refused) return "blocked";
+  }
+  // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
+  const asked = priced ? "" : (document.body?.innerText ?? "");
+  if (SIGN_IN_WORDS.test(asked)) return "login";
+  if (TERMS_WORDS.test(asked)) return "manual";
 }
 
 function sync() {
@@ -763,6 +797,57 @@ function sync() {
     if (place) post(`place:${place}`);
     post(state);
   }
+  /** At Amazon only what carries its known marks is pressed. */
+  const known = (control: HTMLElement) =>
+    target.provider !== "amazon-now" || amazonKnows(control, target.url);
+  /**
+   * The one way this script presses anything, and everything is asked fresh. The caller has recognised the
+   * control by its place on the page and its words; anything unclear about the page or it, and it stays.
+   */
+  function press(
+    control: HTMLElement,
+    kind: "opener" | "step" | "close" | "permission",
+    before?: () => void,
+  ) {
+    if (stopSign() || !known(control)) return false;
+    // A check nobody sees is none: the stop sign judged what shows.
+    const over = interruption();
+    if (over && over !== "captcha") {
+      if (kind === "opener") return false;
+      // A store's own place sheet may offer a sign-in beside its PIN field; a field for it is another thing.
+      if (
+        over === "login" &&
+        visible(
+          'input[type=password],input[type=tel],input[autocomplete="one-time-code"]',
+        ).length
+      )
+        return false;
+      // A sheet that asks for something: only its own controls are pressed, nothing behind it.
+      if (over === "covered" && !control.closest(sheets)) return false;
+    }
+    if (kind === "opener" && covered()) return false;
+    if (kind === "permission") {
+      // Two buttons at two stores, by their exact words.
+      const its = { bigbasket: "allow", instamart: "share location" };
+      if (
+        !permitted() ||
+        words(label(control)) !== its[target.provider as keyof typeof its]
+      )
+        return false;
+    } else if (
+      refuses.test(
+        saying(
+          control.closest<HTMLElement>("button,[role=button]") ?? control,
+          target.locality,
+        ),
+      )
+    )
+      return false;
+    if (!pressable(control)) return false;
+    before?.();
+    control.click();
+    return true;
+  }
   /** A sheet over the page, a harmless one too: what lies under it proves no place. */
   const covered = () =>
     pageLayers().some((layer) => !ownPage(layer)) ||
@@ -823,9 +908,9 @@ function sync() {
     ) {
       const links = visible("#GLUXMobilePostalCodeLink");
       const link = links[0]?.querySelector("a") ?? links[0];
-      if (links.length === 1 && link && pressable(link)) {
+      if (links.length === 1 && link && known(link) && pressable(link)) {
         selected = true;
-        press(link);
+        if (!press(link, "step")) return verdict("manual");
         return setTimeout(step, 600);
       }
     }
@@ -837,7 +922,7 @@ function sync() {
       const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];
       if (dismiss && !dismissed) {
         dismissed = true;
-        press(dismiss);
+        if (!press(dismiss, "close")) return verdict("manual");
         return setTimeout(step, 300);
       }
       const manual =
@@ -852,7 +937,7 @@ function sync() {
           .at(-1);
       if (!opened && manual && pressable(manual)) {
         opened = true;
-        press(manual);
+        if (!press(manual, "step")) return verdict("manual");
         return setTimeout(step, 300);
       }
     }
@@ -860,7 +945,7 @@ function sync() {
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
     const chip = chips.length === 1 ? chips[0] : undefined;
     // Without the header nothing there says where the store delivers.
-    if (target.moved && !chips.length)
+    if (target.moved && !chips.length && !visible("input[type=tel]").length)
       return ++headerWaits < 4 ? setTimeout(step, 300) : verdict("away");
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
@@ -883,7 +968,7 @@ function sync() {
       );
       if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         dismissed = true;
-        press(buttons[0]);
+        if (!press(buttons[0], "close")) return verdict("manual");
         setTimeout(step, 300);
         return;
       }
@@ -895,6 +980,7 @@ function sync() {
         ),
       );
       if (prompts.length) {
+        if (!permitted()) return finish("manual");
         const buttons = visible("button,[role=button]", prompts[0]).filter(
           (el) => /^(allow|yes)$/i.test(label(el)) && !el.closest("a,form"),
         );
@@ -906,7 +992,7 @@ function sync() {
           pressable(buttons[0])
         ) {
           allowed = detected = true;
-          press(buttons[0]);
+          if (!press(buttons[0], "permission")) return finish("manual");
         }
         return setTimeout(step, 300);
       }
@@ -922,10 +1008,10 @@ function sync() {
         // The header can render after the sheet: wait about 2 s to know the old address.
         if (!headerParts().length && headerWaits++ < 6)
           return setTimeout(step, 300);
-        noteShare();
         detected = true;
         if (__DEV__) trace("detect");
-        leaf[0].click();
+        // The user's own tap still gets the chosen point: see the listener above.
+        if (!press(leaf[0], "permission", noteShare)) return finish("manual");
         return setTimeout(step, 300);
       }
     }
@@ -1093,10 +1179,10 @@ function sync() {
         (node) =>
           !detect.some((child) => child !== node && node.contains(child)),
       );
-      if (leaf.length === 1 && leaf[0] && pressable(leaf[0])) {
+      // "Use my location" is the user's to tap; the gate presses it at no store.
+      if (leaf.length === 1 && leaf[0] && press(leaf[0], "permission")) {
         detected = true;
         if (__DEV__) trace("detect");
-        leaf[0].click();
         setTimeout(step, 300);
         return;
       }
@@ -1147,7 +1233,7 @@ function sync() {
       ) {
         confirmed = true;
         if (__DEV__) trace("confirm");
-        press(button);
+        if (!press(button, "step")) return verdict("manual");
       }
     }
     if (detected && (!closed || map)) {
@@ -1217,11 +1303,19 @@ function sync() {
         control?.closest<HTMLElement>(
           "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
         ) ?? control;
-      if (controls.length === 1 && trigger && pressable(trigger)) {
+      if (
+        controls.length === 1 &&
+        trigger &&
+        known(trigger) &&
+        pressable(trigger)
+      ) {
         if (__DEV__) trace("open");
         opened = true;
-        if (!trigger.closest("form,[disabled],[aria-disabled=true]"))
-          press(trigger);
+        if (
+          !trigger.closest("form,[disabled],[aria-disabled=true]") &&
+          !press(trigger, "opener")
+        )
+          return verdict("manual");
       }
     } else if (
       (!saved || guestPin) &&
@@ -1252,10 +1346,15 @@ function sync() {
         const apply = visible(
           "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
         );
-        if (apply.length === 1 && apply[0] && pressable(apply[0])) {
+        if (
+          apply.length === 1 &&
+          apply[0] &&
+          known(apply[0]) &&
+          pressable(apply[0])
+        ) {
           applied = true;
           if (__DEV__) trace("apply");
-          press(apply[0]);
+          if (!press(apply[0], "step")) return verdict("manual");
         }
       }
     } else if (!selected && (saved || (typed && field?.value === query))) {
@@ -1296,7 +1395,8 @@ function sync() {
       const area = words(target.locality.split(",")[0] ?? "");
       choices = choices.filter(
         (row) =>
-          !agrees.test(label(row)) &&
+          !refuses.test(saying(row, target.locality)) &&
+          !leadsOff.test(saying(row, target.locality)) &&
           (!saved ||
             guestPin ||
             (!!area && ` ${words(label(row))} `.includes(` ${area} `))),
@@ -1316,7 +1416,7 @@ function sync() {
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
             applied = true;
             if (__DEV__) trace("apply");
-            press(buttons[0]);
+            if (!press(buttons[0], "step")) return verdict("manual");
           }
         }
       }
@@ -1330,7 +1430,7 @@ function sync() {
           return finish("manual");
         selected = true;
         if (__DEV__) trace("choose", rows.indexOf(choice));
-        press(choice);
+        if (!press(choice, "step")) return verdict("manual");
       }
       stable = choice;
     } else if (selected && !confirmed && dialogs.length === 1 && dialogs[0]) {
@@ -1346,7 +1446,7 @@ function sync() {
       if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         confirmed = true;
         if (__DEV__) trace("confirm");
-        press(buttons[0]);
+        if (!press(buttons[0], "step")) return verdict("manual");
       }
     }
     setTimeout(step, 300);
