@@ -4359,6 +4359,8 @@ function setUp(
     navigator?: object;
     /** What the page does after a press. */
     after?: (id: string, document: Document) => void;
+    /** What the page does by itself before each look. */
+    look?: (document: Document) => void;
   } = {},
 ) {
   const page = layout(body);
@@ -4405,6 +4407,7 @@ function setUp(
     setTimeout: (fn: () => void) => {
       // Instamart waits up to 200 looks for a page that shows nothing yet.
       assert.ok(++looks <= 200);
+      more.look?.(page.document);
       fn();
     },
   });
@@ -4895,6 +4898,121 @@ test("BigBasket and JioMart confirm our place under a map with a bubble on its m
         pressed,
         `${provider} ${words}`,
       );
+});
+
+test("BigBasket's and JioMart's map: what its card asks, and what only looks like our card", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const button = (attrs = "") =>
+    `<button id="confirm" ${attrs} box="20 720 360 50">Confirm Location</button>`;
+  const card = (words: string, inside = button()) =>
+    `<div box="0 560 400 230"><p box="20 600 360 80">${words}</p>${inside}</div>`;
+  const map = (inside: string, attrs = "") =>
+    `<div ${attrs} box="0 0 400 800" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><div class="gm-style" box="0 100 400 450"><a box="360 530 30 15">Terms</a></div><p box="80 250 240 150" style="position:absolute;z-index:25">Your order will be delivered here</p>${inside}</div>`;
+  const elsewhere = '<p box="20 600 360 80">Other Area, Other City</p>';
+  for (const provider of ["bigbasket", "jiomart"] as const)
+    for (const [name, page, presses] of [
+      ["ours", map(card(ours)), true],
+      ["marked as a dialog", map(card(ours), 'role="dialog"'), true],
+      [
+        "a label that repeats the button",
+        map(card(ours, button('aria-label="Confirm Location"'))),
+        true,
+      ],
+      [
+        "a box around the button marked as one",
+        map(card(ours, `<div role="button">${button()}</div>`)),
+        true,
+      ],
+      ["a sign-in", map(card(`${ours}. Sign in to save it`)), false],
+      ["a code", map(card(`${ours}. Enter OTP`)), false],
+      ["a fee", map(card(`${ours}. Delivery fee \u20B940`)), false],
+      ["an order", map(card(`${ours}. Continue order`)), false],
+      [
+        "a label that says something else",
+        map(card(ours, button('aria-label="Pay now"'))),
+        false,
+      ],
+      [
+        "a tick box",
+        map(card(ours, `<input type="checkbox">${button()}`)),
+        false,
+      ],
+      [
+        "terms beside the card",
+        map(`${card(ours)}<p box="0 780 400 20">You accept the terms</p>`),
+        false,
+      ],
+      [
+        "our PIN only in the page's header",
+        `<div box="0 0 400 800"><header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Deliver to 400001</div></header>${elsewhere}${button()}</div>`,
+        false,
+      ],
+      [
+        "our PIN only in a row of the list",
+        map(
+          `<div data-testid="location-suggestion" box="0 62 400 30">${ours}</div>${elsewhere}${button()}`,
+        ),
+        false,
+      ],
+    ] as const)
+      assert.deepEqual(
+        setUp(listed(provider, ours), provider, undefined, undefined, {
+          after: (id, document) => {
+            if (id === "row") document.body.innerHTML = page;
+          },
+        }).pressed,
+        presses ? ["row", "confirm"] : ["row"],
+        `${provider} ${name}`,
+      );
+});
+
+test("a page held still under the map is no sheet: its footer's terms don't stop our card", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const held = "position:fixed";
+  for (const provider of ["bigbasket", "jiomart"] as const) {
+    const page = `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Deliver to 400002</div></header><footer box="0 780 400 20">Terms and policy <input type="checkbox"></footer><div box="0 0 400 800" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><div box="0 560 400 230"><p box="20 600 360 80">${ours}</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
+    for (const root of [false, true])
+      assert.deepEqual(
+        setUp(listed(provider, ours), provider, undefined, undefined, {
+          after: (id, document) => {
+            if (id !== "row") return;
+            if (!root) document.body.setAttribute("style", held);
+            document.body.innerHTML = root
+              ? `<div box="0 0 400 800" style="${held}">${page}</div>`
+              : page;
+          },
+        }).pressed,
+        ["row", "confirm"],
+        `${provider} ${root}`,
+      );
+  }
+});
+
+test("a header that shows our PIN ends nothing while the store still asks to confirm it", () => {
+  for (const provider of ["bigbasket", "jiomart"] as const) {
+    let looks = 0;
+    const { pressed, state } = setUp(
+      listed(provider, "Sample Area, Sample City 400001"),
+      provider,
+      undefined,
+      undefined,
+      {
+        after: (id, document) => {
+          if (id === "row") {
+            looks = 1;
+            document.body.innerHTML = `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Deliver to 400001</div></header><div id="map" box="0 60 400 740" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><p id="card" box="20 600 360 80">Loading</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div>`;
+          } else document.getElementById("map")?.remove();
+        },
+        look: (document) => {
+          const card = document.getElementById("card");
+          if (looks && ++looks > 5 && card)
+            card.textContent = "Sample Area, Sample City 400001";
+        },
+      },
+    );
+    assert.deepEqual(pressed, ["row", "confirm"], provider);
+    assert.equal(state, "synced", provider);
+  }
 });
 
 test("no store's card is confirmed that agrees, orders or costs, or that shows another PIN", () => {
