@@ -401,6 +401,8 @@ export function StorePage({
   synced,
   accepted,
   located,
+  checkOnly = false,
+  movedAway,
   pin,
   locality,
   reconcile,
@@ -419,11 +421,16 @@ export function StorePage({
   accepted?: (pinNotShown: boolean) => void;
   /** Set on a retry after that, to skip the location page. */
   located?: boolean | undefined;
+  /** Only reads whether the store still shows the chosen place. It changes nothing there and searches nothing. */
+  checkOnly?: boolean;
+  /** The store is changing its address by itself during the price check. */
+  movedAway?: () => void;
   pin?: string | undefined;
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
-  done: (pinNotShown?: boolean) => void;
+  /** `moved`: the place was confirmed, but the store changed its address after that. */
+  done: (pinNotShown?: boolean, moved?: boolean) => void;
   unverified: (
     state: Connection,
     outcome: StoreResult,
@@ -507,6 +514,7 @@ export function StorePage({
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
     sync &&
+    !checkOnly &&
     (page.provider === "bigbasket" ||
       page.provider === "jiomart" ||
       page.provider === "instamart") &&
@@ -604,7 +612,8 @@ export function StorePage({
           token: channel.current,
           ...(point && { hasPoint: true }),
           ...(pressed.current && { shared: pressed.current }),
-          check,
+          check: check || checkOnly,
+          ...(checkOnly && { waits: true }),
         };
     if (!accountOnly) {
       setSyncing(true);
@@ -637,16 +646,25 @@ export function StorePage({
     if (verification.current || (!loaded && !background) || settled.current)
       return;
     if (chooseAddress) return done();
+    if (checkOnly) {
+      settled.current = true;
+      return done(pinNotShown);
+    }
     if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
     setNotice("Checking for prices…");
+    let moved = false;
     verification.current = startSearch({
       query: "milk",
       ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
       ...(pin && { pin }),
       connected: [page.provider],
       mount: setJobs,
+      moved: () => {
+        moved = true;
+        movedAway?.();
+      },
       update: (provider, outcome) => {
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
@@ -679,7 +697,7 @@ export function StorePage({
           )
         ) {
           settled.current = true;
-          done(pinNotShown);
+          done(pinNotShown || moved, moved && !pinNotShown);
         } else if (background) fallback("retry");
       },
     });
@@ -1240,7 +1258,14 @@ function HiddenPage({
         }
         report(id, event);
       }}
-      switchAddress={returned ? undefined : setSwitching}
+      switchAddress={
+        returned
+          ? undefined
+          : (url) => {
+              report(job.id, { type: "loading", url: job.url, moved: true });
+              setSwitching(url);
+            }
+      }
     />
   );
 }

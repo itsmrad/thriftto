@@ -296,6 +296,13 @@ export function setPinned(
   });
 }
 
+/** When each store's prices were last dropped. Lists and sheets may still hold some from before. */
+export type Drops = Partial<Record<Provider, string>>;
+export const dropped = (
+  item: { provider: Provider; observedAt: string },
+  drops: Drops,
+) => item.observedAt <= (drops[item.provider] ?? "");
+
 export function updatePrice(
   cart: readonly CartItem[],
   key: string,
