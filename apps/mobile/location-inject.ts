@@ -604,6 +604,43 @@ function blinkitHeader(line: HTMLElement) {
   return !!place && provesChosen(line, place);
 }
 
+/** The parts of a place without our own PIN. Another number stays, and then nothing fits. */
+const partsBare = (el: Element, parts = shownPlace(el)) =>
+  parts
+    .map((part) =>
+      part
+        .split(" ")
+        .filter((word) => word !== target.pin)
+        .join(" "),
+    )
+    .filter(Boolean);
+/** Every text on the page, each as the words of its element. It stays in the page. */
+const pageTexts = () =>
+  new Set(
+    [...document.body.querySelectorAll("*")].map((el) =>
+      words(el.textContent ?? ""),
+    ),
+  );
+/** The row, from its name on, or any box around it up to the whole row, stood there before we typed. */
+function stoodBefore(row: HTMLElement, whole: HTMLElement, stood: Set<string>) {
+  const { area } = chosenPlace();
+  for (let el: HTMLElement | null = row; el; el = el.parentElement) {
+    const text = words(el.textContent ?? "");
+    if (stood.has(text) && (el === whole || text.startsWith(area))) return true;
+    if (el === whole) return false;
+  }
+  return false;
+}
+/** A row that begins with exactly our area, then our city, with nothing but a sector or a street between them. */
+function namedRow(row: HTMLElement) {
+  const place = blinkitParts(partsBare(row));
+  return (
+    place?.[0] === chosenPlace().area &&
+    // A row named "Home" shows our area only further on.
+    words(label(row)).startsWith(place[0]) &&
+    provesChosen(row, place)
+  );
+}
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
 const costs =
   /\b(?:pay|payment|agree|agreeing|accept|accepting|consent|consenting|terms|policy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
@@ -1495,6 +1532,8 @@ export function sync() {
   let asked = 0;
   /** In how many looks in a row the header has shown our place. */
   let held = 0;
+  /** Every text of the page before thriftto typed. */
+  let stood = new Set<string>();
   /** Instamart: what stood around the search field before thriftto typed. */
   let beforeTyping = "";
   /** Instamart: "Share location" was pressed on this page for a guest. */
@@ -2359,13 +2398,15 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
+      if (target.provider === "jiomart") stood = pageTexts();
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
         guestPin ||
-        target.provider === "jiomart" ||
-        basketPicker ||
-        pinHint.test(hint(field))
+        // JioMart's search finds an area by its name with the city. For a PIN it lists others.
+        (target.provider === "jiomart"
+          ? /^(?:tel|number)$/.test(field.type) || !chosenPlace().city
+          : basketPicker || pinHint.test(hint(field)))
           ? target.pin
           : target.locality;
       if (__DEV__) trace("type");
@@ -2401,6 +2442,16 @@ export function sync() {
         // Two that could be ours are a doubt, also where one of them would not be pressed.
         if (choices.length === 1) choices = choices.filter(rowClear);
       }
+      // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
+      // What stood there before we typed is the user's own.
+      const byName = target.provider === "jiomart" && query !== target.pin;
+      if (byName)
+        choices = rows
+          .filter(
+            (row) =>
+              namedRow(row) && !stoodBefore(row, wholeRow(row, rows), stood),
+          )
+          .slice(0, 1);
       if (basketPicker || target.provider === "jiomart") {
         const exact = choices.filter((row) => {
           const title = row.querySelector<HTMLElement>(
