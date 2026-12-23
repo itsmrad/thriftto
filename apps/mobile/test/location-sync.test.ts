@@ -2147,6 +2147,10 @@ function instamart(options: {
   placed?: boolean;
   /** "real": the phone's own position is still in place; "none": there is no geolocation. */
   position?: "real" | "none";
+  /** Signed in: this stands where the guest's "Login to see your saved addresses" was. */
+  list?: string;
+  /** The sheet stays open after the press. */
+  stays?: boolean;
   /** More words in the sheet, or other words on its button. */
   words?: string;
   button?: string;
@@ -2187,6 +2191,16 @@ function instamart(options: {
   const dialog = find("sheet");
   if (options.words)
     dialog.insertAdjacentHTML("beforeend", `<p>${options.words}</p>`);
+  if (options.list !== undefined) {
+    const login = [...dialog.querySelectorAll("div")].find(
+      (el) => el.textContent === "Login to see your saved addresses",
+    );
+    assert.ok(login);
+    login.insertAdjacentHTML("afterend", options.list);
+    login.remove();
+    for (const el of dialog.querySelectorAll(".row"))
+      el.addEventListener("click", () => actions.push("pressed an address"));
+  }
   if (options.button) {
     const button = dialog.querySelector('[data-testid="set-gps-button"]');
     assert.ok(button);
@@ -2219,6 +2233,7 @@ function instamart(options: {
     actions.push("share");
     // The store asks where we are, as its own button does.
     (navigator as ReturnType<typeof standIn>).geolocation?.getCurrentPosition();
+    if (options.stays) return;
     dialog.remove();
     if (next !== undefined) address.innerHTML = next;
   });
@@ -2413,6 +2428,145 @@ test("Instamart's Share location is pressed once, only within the user's limits"
   }
 });
 
+/** A made-up address list, as a signed-in user may see it beside Instamart's "Share location". */
+const savedRow = (label: string, address: string) =>
+  `<div class="row" role="button"><div>${label}</div><div>${address}</div></div>`;
+const savedHome = savedRow(
+  "Home",
+  "42, Quibble Street, Sample City, Karnataka 560042",
+);
+const savedList = (rows: string) =>
+  `<div><div>Saved addresses</div><div>${rows}</div></div>`;
+
+test("signed in, Share location is pressed beside the user's own address list, within the same limits", () => {
+  const work = savedRow(
+    "Work",
+    "7th Floor, Zorblax Tower, Sample City, Karnataka",
+  );
+  const after = `${area.locality} ⌄ Sample City`;
+  for (const list of [
+    savedList(savedHome),
+    savedList(savedHome + work),
+    savedList(savedRow("Other", "42, Quibble Street, New Delhi 110001")),
+    // The heading and its entries side by side in the window's own block.
+    `<div>Saved Addresses</div>${savedHome}${work}`,
+  ]) {
+    assert.deepEqual(instamart({ list, after }), ["share", "synced"]);
+    const limits: [string, Parameters<typeof instamart>[0]][] = [
+      ["no place just set", { placed: false }],
+      ["no chosen point", { hasPoint: false }],
+      ["Done or a look", { check: true }],
+      ["pressed before a reload", { reloaded: "1" }],
+      ["the phone's position in place", { position: "real" }],
+      ["no geolocation", { position: "none" }],
+      ["other words", { button: "Use my current location" }],
+      ["other words", { button: "Share your location" }],
+      ["terms beside it", { words: "By sharing you accept the terms" }],
+      ["notifications", { words: "Get notifications" }],
+      ["ordering", { words: "Order faster" }],
+      ["paying", { words: "Pay later" }],
+      ["anything else", { words: "Welcome" }],
+    ];
+    for (const [why, limit] of limits) {
+      const actions = instamart({ list, after, ...limit });
+      for (const never of [
+        "share",
+        "the phone's position",
+        "pressed an address",
+      ])
+        assert.ok(!actions.includes(never), `${why}: ${never}`);
+    }
+  }
+});
+
+test("only what is clearly an address counts as the user's list: anything else leaves Share location to the user", () => {
+  const address = "12, Sample Street, Sample City, Karnataka 560001";
+  const beside = `<div>Home</div><div>${address}</div>`;
+  const line = (words: string) =>
+    savedList(savedHome + savedRow("Home", `${words}, ${address}`));
+  const stops: [string, string][] = [
+    ["entries without the heading", savedHome],
+    ["the heading alone", "<div>Saved addresses</div>"],
+    ["another word in the list", savedList(`${savedHome}<div>Welcome</div>`)],
+    ["a word after the list", `${savedList(savedHome)}<div>Welcome</div>`],
+    [
+      "a word after entries beside the heading",
+      `<div>Saved addresses</div>${savedHome}<div>Welcome</div>`,
+    ],
+    ["a new address", savedList(`${savedHome}<div>Add new address</div>`)],
+    ["a word beside an address", savedList(savedRow("Hurry", address))],
+    ["a label read out", savedList(`<div aria-label="Agree">${beside}</div>`)],
+    ["a title", savedList(`<div title="Hurry">${beside}</div>`)],
+    ["a choice", savedList(`${savedHome}<input type="radio">`)],
+    ["a tick box", savedList(`${savedHome}<input type="checkbox">`)],
+    [
+      "a frame",
+      savedList(`${savedHome}<iframe src="https://example.com/"></iframe>`),
+    ],
+    ["a sentence with a PIN", savedList(`${savedHome}<p>Now in 560001</p>`)],
+    [
+      "the button in the list",
+      savedList(
+        `${savedHome}<button data-testid="set-gps-button">Share location</button>`,
+      ),
+    ],
+    // Words of an address line itself.
+    ...[
+      "Accept the terms",
+      "Conditions apply",
+      "T&amp;C",
+      "Privacy",
+      "Agreeing to all",
+      "Notifications on",
+      "Order alerts",
+      "Ordering 2 items",
+      "Orders",
+      "Paying now",
+      "Payments",
+      "Paid",
+      "₹20",
+      "20% less",
+      "Continue as you are",
+    ].map((words): [string, string] => [words, line(words)]),
+  ];
+  const after = `${area.locality} ⌄ Sample City`;
+  assert.deepEqual(instamart({ list: line("Flat 2"), after }), [
+    "share",
+    "synced",
+  ]);
+  for (const [why, list] of stops)
+    assert.deepEqual(instamart({ list, after }), ["tap-share"], why);
+});
+
+test("a saved address at Instamart is never pressed, sent or logged, whatever becomes of the window", () => {
+  // The list even holds the chosen area itself, in rows marked as a list to choose from.
+  const list = savedList(
+    savedHome +
+      savedRow("Work", `42, ${named}, Karnataka ${area.pin}`).replace(
+        'role="button"',
+        'role="option"',
+      ),
+  );
+  const cases: [boolean, Parameters<typeof instamart>[0]][] = [
+    [true, { after: `${area.locality} ⌄ Sample City` }],
+    [true, { after: "Tower Road ⌄ Sample City" }],
+    [true, { stays: true }],
+    [false, { placed: false }],
+    [false, { check: true }],
+    [false, { hasPoint: false }],
+    [false, { words: "Welcome" }],
+  ];
+  for (const script of [locationScript, locationDebugScript])
+    for (const [shares, options] of cases) {
+      const all = instamart({ list, marks: true, script, ...options });
+      const why = JSON.stringify(options);
+      assert.equal(all.includes("share"), shares, why);
+      assert.ok(!all.includes("pressed an address"), why);
+      assert.doesNotMatch(all.join("\n"), leak, why);
+      assert.doesNotMatch(all.join("\n"), /karnataka/i, why);
+    }
+});
+
 test("the development log names the rule that left Share location to the user, never the window's words", () => {
   const row = "<div>Asha Zorblax, 42 Quibble Street 400001</div>";
   const cases: [string, Parameters<typeof instamart>[0]][] = [
@@ -2430,6 +2584,10 @@ test("the development log names the rule that left Share location to the user, n
     ["saved addresses", { words: `Saved addresses${row}` }],
     ["saved addresses", { words: `Home${row}` }],
     ["other text", { words: row }],
+    // Beside a list that counts as one, and one that doesn't.
+    ["other text", { list: savedList(savedHome), words: "Asha" }],
+    ["terms", { list: savedList(savedHome), words: "Asha accepts the terms" }],
+    ["saved addresses", { list: savedList(`${savedHome}<p>Asha</p>`) }],
   ];
   const ruled = (options: Parameters<typeof instamart>[0]) =>
     printed(
@@ -2444,7 +2602,9 @@ test("the development log names the rule that left Share location to the user, n
     assert.match(lines[0] ?? "", new RegExp(`"step":"no share, ${rule}"`));
     assert.doesNotMatch(lines[0] ?? "", leak);
   }
-  assert.deepEqual(ruled({ after: `${area.locality} ⌄ Sample City` }), []);
+  const after = `${area.locality} ⌄ Sample City`;
+  assert.deepEqual(ruled({ after }), []);
+  assert.deepEqual(ruled({ after, list: savedList(savedHome) }), []);
   // A release page script has no such line.
   assert.doesNotMatch(locationScript, /no share|not just set/);
 });
@@ -5457,6 +5617,7 @@ test("BigBasket's Allow is pressed once, only within the user's limits", () => {
     ["notifications", { words: "<p>Get notifications about offers</p>" }],
     ["ordering", { words: "<p>Order faster</p>" }],
     ["an app", { words: "<p>Better on the app</p>" }],
+    ["an address list", { words: savedList(savedHome) }],
     ["anything else", { words: "<p>Welcome</p>" }],
     ["a tick box", { words: '<input type="checkbox" aria-label="News">' }],
     ["a title", { words: '<span title="Accept our terms"></span>' }],

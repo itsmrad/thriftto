@@ -1039,21 +1039,88 @@ function placeWindow(control: Element) {
     box = outer;
   return box;
 }
-/** What a window says besides the `known` words. */
+/** What an element says, its hidden words included, without the elements in `skip`. */
+function texts(node: Node, skip: Node[] = []): string[] {
+  if (skip.includes(node)) return [];
+  if (node.nodeType === 3) return [node.textContent ?? ""];
+  const el = node as Element;
+  if (el.matches?.("[hidden],svg,style,script")) return [];
+  return [
+    // Words a window shows or reads out without a text of their own count as well.
+    ...["aria-label", "alt", "title", "placeholder", "value"].map(
+      (name) => el.getAttribute?.(name) ?? "",
+    ),
+    ...Array.from(el.childNodes).flatMap((child) => texts(child, skip)),
+  ];
+}
+/** Words no address has: they ask, offer or bind, or speak to the user. An entry with one is no address. */
+const notAnAddress =
+  /[₹%!?]|\b(?:terms|conditions?|t ?& ?c|policy|privacy|agree\w*|accept\w*|consent\w*|notif\w*|alerts?|updates?|subscri\w*|offers?|allow\w*|log ?in|sign ?(?:in|up)|order\w*|pay|pays|paying|payments?|paid|buy|buying|purchas\w*|check ?out|cart|add|edit|delete|share|sharing|you|your|we|our)\b/i;
+/**
+ * An entry of the user's own address list, or several: each has a number, a PIN or a state, and three parts or
+ * more between commas. It is read here only: nothing of it is kept, sent or named in a log.
+ */
+function savedEntry(node: Node): boolean {
+  const said = texts(node)
+    .map((text) => text.trim())
+    .filter(Boolean);
+  if (notAnAddress.test(said.join(" "))) return false;
+  const parts = Array.from(node.childNodes).filter((child) =>
+    texts(child).some((text) => text.trim()),
+  );
+  // Every part counts, so nothing hides beside an address.
+  if (parts.length > 1 || (parts[0] && said.length > 1)) {
+    const entries = parts.filter(savedEntry);
+    return (
+      entries.length > 0 &&
+      parts.every(
+        (part) =>
+          entries.includes(part) ||
+          /^(?:home|work|office|other)$/.test(words(texts(part).join(" "))),
+      ) &&
+      // Words of the entry itself that are only read out stop it, too.
+      said.length ===
+        parts.flatMap((part) => texts(part)).filter((text) => text.trim())
+          .length
+    );
+  }
+  if (parts[0]?.nodeType === 1) return savedEntry(parts[0]);
+  const text = said[0] ?? "";
+  return (
+    said.length === 1 &&
+    /\d/.test(text) &&
+    text.length < 200 &&
+    text.split(",").length > 2 &&
+    (/\b[1-9]\d{5}\b/.test(text) ||
+      text.split(",").some((part) => !!stateName(words(part))))
+  );
+}
+/** At Instamart "Saved addresses" and all that follows it in its block, if that is only addresses. None is ever pressed. */
+function savedList(box: Element): Element[] {
+  if (target.provider !== "instamart") return [];
+  const heads = [...box.querySelectorAll("*")].filter(
+    (el) =>
+      !el.childElementCount &&
+      words(el.textContent ?? "") === "saved addresses",
+  );
+  let head: Element | null = heads[0] ?? null;
+  if (heads.length !== 1 || !head) return [];
+  while (head && head !== box && !head.nextElementSibling)
+    head = head.parentElement;
+  if (
+    !head ||
+    head === box ||
+    words(texts(head).join(" ")) !== "saved addresses"
+  )
+    return [];
+  const list: Element[] = [head];
+  for (let el = head.nextElementSibling; el; el = el.nextElementSibling)
+    list.push(el);
+  return list.slice(1).every(savedEntry) ? list : [];
+}
+/** What a window says besides the `known` words and the user's own address list. */
 function otherWords(box: Element, known: string[]) {
-  const texts = (node: Node): string[] => {
-    if (node.nodeType === 3) return [node.textContent ?? ""];
-    const el = node as Element;
-    if (el.matches?.("[hidden],svg,style,script")) return [];
-    return [
-      // Words a window shows or reads out without a text of their own count as well.
-      ...["aria-label", "alt", "title", "placeholder", "value"].map(
-        (name) => el.getAttribute?.(name) ?? "",
-      ),
-      ...Array.from(el.childNodes).flatMap(texts),
-    ];
-  };
-  let rest = ` ${texts(box).map(words).filter(Boolean).join(" ")} `;
+  let rest = ` ${texts(box, savedList(box)).map(words).filter(Boolean).join(" ")} `;
   for (const part of known)
     while (rest.includes(` ${part} `)) rest = rest.replace(` ${part} `, " ");
   return rest.trim();
