@@ -33,12 +33,6 @@ const headers: Record<Provider, string> = {
     '[data-testid="delivery-pincode"],[data-testid="address-selector"],[data-testid="pincode"],[aria-label^="Deliver to" i]',
 };
 
-// Zepto's own rows were never read on its live page: once their marks are known, add them here.
-const suggestionRows =
-  '[role=listbox] [role=option],[role=dialog] [role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[class*="LocationSearchList__LocationListItem"],.pac-item,[aria-label*="location suggestion" i],[class*="AddressSearch"] li,[class*="LocationSearch"] li,[data-testid*="location-result" i],.AddressListModal__search-results .AddressListModal__search-result-item';
-const confirmLabel =
-  /^(?:confirm location|confirm|use this location|deliver here)$/i;
-
 function visible(selector: string, root: Element | Document = document) {
   return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
     (el) => {
@@ -311,38 +305,6 @@ function mentionsArea(el: HTMLElement) {
       (!!block &&
         text.includes(` ${block[1]} `) &&
         text.includes(` ${block[2]} `)))
-  );
-}
-
-type Row = { place: string[]; before: string[] };
-const tapped = window as Window & { __thrifttoRow?: Row | undefined };
-/** Zepto's row that shows our PIN, until anything but a confirm button is tapped or the page loads again. */
-function noteRow(el: Element) {
-  const row =
-    el.closest(`${suggestionRows},button,[role=button],[role=option],li`) ?? el;
-  const place = shownPlace(row);
-  const text = place.join(" ");
-  if (confirmLabel.test(text)) return;
-  tapped.__thrifttoRow =
-    text.length < 250 && text.match(/\b\d{6}\b/g)?.join() === target.pin
-      ? {
-          place,
-          before: Array.from(document.querySelectorAll(headers.zepto)).map(
-            (header) => shownPlace(header).join(),
-          ),
-        }
-      : undefined;
-}
-/** Zepto's header changed to exactly the place of that row. */
-function namesRow(el: HTMLElement) {
-  const row = tapped.__thrifttoRow;
-  const place = shownPlace(el);
-  return (
-    !!row &&
-    place.length > 0 &&
-    !/\b\d{6}\b/.test(label(el)) &&
-    place.every((part, i) => part === row.place[i]) &&
-    !row.before.includes(place.join())
   );
 }
 
@@ -692,12 +654,6 @@ function sync() {
       },
       true,
     );
-  if (target.provider === "zepto")
-    document.addEventListener(
-      "click",
-      ({ target: el }) => noteRow(el as Element),
-      true,
-    );
   function finish(state: string) {
     // A tap on Instamart's own "Share location" must still get the chosen point.
     const tappable =
@@ -911,11 +867,12 @@ function sync() {
       saved ||
       target.provider === "jiomart" ||
       (target.provider === "bigbasket" && target.hasPoint);
-    const matched =
-      !!chip &&
-      (matches(chip, pinRequired, true) ||
-        (target.provider === "zepto" && namesRow(chip)));
-    const rows = saved ? savedRows : visible(suggestionRows);
+    const matched = !!chip && matches(chip, pinRequired, true);
+    const rows = saved
+      ? savedRows
+      : visible(
+          '[role=listbox] [role=option],[role=dialog] [role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[class*="LocationSearchList__LocationListItem"],.pac-item,[aria-label*="location suggestion" i],[class*="AddressSearch"] li,[class*="LocationSearch"] li,[data-testid*="location-result" i],.AddressListModal__search-results .AddressListModal__search-result-item',
+        );
     const basketPicker =
       target.provider === "bigbasket" &&
       field?.closest(".chakra-modal__content");
@@ -1060,7 +1017,10 @@ function sync() {
     }
     if (detected && !confirmed) {
       const confirm = visible("button,[role=button]").filter(
-        (btn) => confirmLabel.test(label(btn)) && !btn.closest("a,form"),
+        (btn) =>
+          /^(?:confirm location|confirm|use this location|deliver here)$/i.test(
+            label(btn),
+          ) && !btn.closest("a,form"),
       );
       const button = confirm[0];
       let panel = button?.parentElement;

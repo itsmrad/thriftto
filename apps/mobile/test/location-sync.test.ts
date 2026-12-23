@@ -829,20 +829,28 @@ test("setting the location ends as a sign-in only when the page has nothing else
   );
 });
 
-/** The user picks a place in Zepto's own list by hand, then "Done" reads the header. */
-function pickByHand(options: {
-  /** What stands in the list; the tap goes to `[data-tap]`. */
-  list: string;
-  after: string;
-  before?: string;
-  /** Tapped afterwards. */
-  next?: string;
-  reload?: boolean;
+/** The ways Zepto's header may be found. */
+const zeptoHeaders: ((text: string) => string)[] = [
+  (text) => `<h3 data-testid="user-address">${text}</h3>`,
+  (text) => `<div class="x_location-eta">${text}</div>`,
+  (text) => `<h2 data-testid="delivery-time">${text}</h2>`,
+  (text) => `<div data-testid="location-selector">${text}</div>`,
+  (text) =>
+    `<header><div aria-label="Delivery location">${text}</div></header>`,
+  (text) => `<button>Delivery to ${text}</button>`,
+  (text) => `<div><span>Delivery in 8 mins</span><span>${text}</span></div>`,
+];
+
+/** The user taps our row in Zepto's own list, then "Done" reads the header. */
+function pickByHand(
+  form: (text: string) => string,
+  before: string,
+  after: string,
   /** The header comes only after so many waits of the second look. */
-  late?: number;
-}) {
+  late = 0,
+) {
   const { document, window: dom } = parseHTML(
-    `<html><body><h3 data-testid="user-address">${options.before ?? "Select Location"}</h3><main>${options.list}</main>${options.next ?? ""}</body></html>`,
+    `<html><body><section>${form(before)}</section><main><button data-tap><b>Sector 5</b><p>Gurugram, Haryana 122009</p></button></main></body></html>`,
   );
   const posted: string[] = [];
   let front: Element;
@@ -853,7 +861,10 @@ function pickByHand(options: {
     },
   });
   Object.assign(document, { elementFromPoint: () => front });
-  const look = (window: object, wait = () => {}) =>
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  const look = (wait = () => {}) =>
     runInNewContext(locationScript, {
       window,
       top: window,
@@ -862,7 +873,7 @@ function pickByHand(options: {
       target: {
         provider: "zepto",
         pin: "122009",
-        locality: "DLF 5, Gurugram",
+        locality: "Sector 5, Gurugram",
         url: "https://example.com/",
         token: "test",
         check: true,
@@ -874,88 +885,51 @@ function pickByHand(options: {
         fn();
       },
     });
-  const page = () => ({
-    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
-  });
-  const window = page();
-  look(window);
-  const click = (selector: string) => {
-    const el = document.querySelector(selector);
-    assert.ok(el);
-    el.dispatchEvent(new dom.Event("click", { bubbles: true }));
-  };
-  click("[data-tap]");
-  const header = document.querySelector("h3");
-  assert.ok(header);
+  look();
+  document
+    .querySelector("[data-tap]")
+    ?.dispatchEvent(new dom.Event("click", { bubbles: true }));
   document.querySelector("main")?.remove();
-  if (options.next) click("[data-then]");
-  document.querySelector("[data-then]")?.remove();
-  header.innerHTML = options.after;
-  let waits = options.late ?? 0;
+  const header = document.querySelector("section");
+  assert.ok(header);
+  header.innerHTML = form(after);
+  let waits = late;
   if (waits) header.remove();
-  look(options.reload ? page() : window, () => {
+  look(() => {
     if (waits && !--waits) document.body.append(header);
   });
   return posted.at(-1)?.replace("thriftto-location:test:", "");
 }
 
-test("a place tapped in Zepto's list is proof only with our PIN in the row and exactly its name in the header", () => {
-  const row = (text: string) =>
-    `<button data-tap><b>DLF Phase 5</b><p>${text}</p></button>`;
-  const ours = row("Sector 43, Gurugram, Haryana 122009, India");
-  for (const after of [
-    "DLF Phase 5",
-    "Home · DLF Phase 5",
-    "DLF Phase 5, Sector 43",
-    "<span>8 mins</span><span>DLF Phase 5</span>",
-  ])
-    assert.equal(pickByHand({ list: ours, after }), "synced", after);
-  // The store asks once more after the row.
-  assert.equal(
-    pickByHand({
-      list: ours,
-      after: "DLF Phase 5",
-      next: "<button data-then>Confirm location</button>",
-    }),
-    "synced",
-  );
-  const after = "DLF Phase 5";
-  for (const [why, options] of [
-    ["no PIN in the row", { list: row("Sector 43, Gurugram"), after }],
-    ["another PIN", { list: row("Sector 43, Gurugram 122002"), after }],
-    ["two PINs", { list: row("Gurugram 122009, 122002"), after }],
-    ["another place", { list: ours, after: "DLF Phase 4" }],
-    ["only a piece of its name", { list: ours, after: "DLF Phase" }],
-    ["a longer name", { list: ours, after: "DLF Phase 5 Extension" }],
-    ["another city behind it", { list: ours, after: "DLF Phase 5, Noida" }],
-    ["its city alone", { list: ours, after: "Gurugram" }],
-    ["no place yet", { list: ours, after: "" }],
-    ["a header that never changed", { list: ours, after, before: after }],
-    [
-      "something else tapped later",
-      { list: ours, after, next: "<button data-then>Milk</button>" },
-    ],
-    ["another page load", { list: ours, after, reload: true }],
-    [
-      "a row without a mark, tapped on its name",
-      {
-        list: "<div><div data-tap>DLF Phase 5</div><div>Sector 43, Gurugram 122009</div></div>",
-        after,
-      },
-    ],
-  ] as const)
-    assert.equal(pickByHand(options), "unknown", why);
-  assert.equal(
-    pickByHand({ list: ours, after: "DLF Phase 5, 122002" }),
-    "manual",
-  );
+test("a row tapped in Zepto's list proves nothing, only the header does", () => {
+  for (const form of zeptoHeaders) {
+    for (const [before, after, late] of [
+      ["Sector 5", "Sector 5"],
+      // A header that only got shorter, or filled in.
+      ["Sector 5, Noida", "Sector 5"],
+      ["", "Sector 5"],
+      ["Loading...", "Sector 5"],
+      // One that comes late.
+      ["Sector 5", "Sector 5", 5],
+    ] as const)
+      assert.equal(
+        pickByHand(form, before, after, late),
+        "unknown",
+        `${form(before)} -> ${after}`,
+      );
+    assert.equal(
+      pickByHand(form, "Sector 5", "Sector 5, Gurugram"),
+      "synced",
+      form("Sector 5, Gurugram"),
+    );
+  }
 });
 
 test("Zepto's header may come late after another page load", () => {
-  const list = "<button data-tap>DLF 5</button>";
-  const after = "DLF 5, Gurugram";
-  assert.equal(pickByHand({ list, after, late: 5 }), "synced");
-  assert.equal(pickByHand({ list, after, late: 50 }), "unknown");
+  const [form = String] = zeptoHeaders;
+  const after = "Sector 5, Gurugram";
+  assert.equal(pickByHand(form, "", after, 5), "synced");
+  assert.equal(pickByHand(form, "", after, 50), "unknown");
 });
 
 test("saved-address stores recognize a visible delivery PIN without a selector", () => {

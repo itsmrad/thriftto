@@ -16,6 +16,7 @@ import * as basket from "../basket/index.ts";
 import type { ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
 import { lowest } from "../grid.ts";
+import type { Area } from "../location.ts";
 import type { startSearch } from "../search.ts";
 import * as shopping from "../shopping.ts";
 
@@ -280,7 +281,10 @@ function renderScreen(
         ? () => {
             const useConnected = module.exports
               .useConnected as unknown as typeof import("../Stores.tsx").useConnected;
-            return createElement("store-state", useConnected(true, undefined));
+            return createElement(
+              "store-state",
+              useConnected(true, props.area as Area | undefined),
+            );
           }
         : module.exports[
             component ??
@@ -950,7 +954,7 @@ test("background Minutes starts on document readiness and accepts only its previ
   act(() => renderer.unmount());
 });
 
-test("an unshown PIN keeps priced results without a confirmation tap", () => {
+test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
   for (const background of [false, true]) {
     let search!: Parameters<typeof startSearch>[0];
     const done = test.mock.fn();
@@ -4485,6 +4489,65 @@ test("every store in the app without an answer is missing from a comparison", ()
       missing(result ? { blinkit: result } : {}, ["blinkit", "zepto"]),
       ["blinkit", ...others],
     );
+});
+
+test("places saved under the name-only rule are unconfirmed once, and nothing else is lost", async () => {
+  const connected = {
+    zepto: "connected",
+    "flipkart-minutes": "connected",
+    blinkit: "connected",
+    jiomart: "login",
+    scope: "home",
+  };
+  let stored: string | undefined;
+  let broken = false;
+  const writes: string[] = [];
+  async function start() {
+    const screen = renderScreen(
+      "Stores",
+      { area: { scope: "home" } },
+      {
+        "@react-native-async-storage/async-storage": {
+          multiGet: async (keys: string[]) => {
+            if (broken) throw new Error("unreadable");
+            return keys.map((key, i) => [key, i ? null : (stored ?? null)]);
+          },
+          setItem: async (_: string, value: string) => {
+            stored = value;
+            writes.push(value);
+          },
+        },
+      },
+      "useConnected",
+    );
+    await act(async () => {});
+    return {
+      state: () => screen.find("store-state").props,
+      stop: () => act(() => screen.renderer.unmount()),
+    };
+  }
+  stored = JSON.stringify({ ...connected, unshown: ["blinkit"] });
+  const old = stored;
+  broken = true;
+  (await start()).stop();
+  assert.deepEqual(writes, []);
+  assert.equal(stored, old);
+  broken = false;
+  const doubted = ["blinkit", "zepto", "flipkart-minutes"];
+  for (const _ of ["first start", "second start"]) {
+    const app = await start();
+    assert.deepEqual([...app.state().unshown], doubted);
+    const { scope, ...states } = connected;
+    assert.deepEqual({ ...app.state().states }, states);
+    app.stop();
+  }
+  // Confirmed after the change, it stays confirmed.
+  const app = await start();
+  act(() => app.state().connect("zepto"));
+  app.stop();
+  const next = await start();
+  assert.deepEqual([...next.state().unshown], ["blinkit", "flipkart-minutes"]);
+  next.stop();
 });
 
 test("a store that stays unconfirmed keeps its place in the list", async () => {
