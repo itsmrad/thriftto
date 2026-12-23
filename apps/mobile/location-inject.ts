@@ -2,10 +2,12 @@ import { interruption, signInWall } from "./address-search";
 import type { Provider } from "./capture";
 import {
   covers,
+  measurable,
   ownPage,
   pageLayers,
   pressable,
   dialogs as sheets,
+  sheetsOn,
   shown as standing,
 } from "./cover";
 import { indianPin } from "./location";
@@ -870,6 +872,37 @@ function sync() {
     control.click();
     return true;
   }
+  /**
+   * Something the store didn't mark as a dialog lies over the page and has words of its own. A layer without
+   * any, or that only says it loads, can be the store's loading screen.
+   */
+  function spoken() {
+    if (!measurable()) return false;
+    const speaks = (el: HTMLElement) => {
+      // biome-ignore lint/performance/useDomNodeTextContent: only what the layer shows.
+      const text = el.innerText ?? el.textContent ?? "";
+      return /\p{L}/u.test(text.replace(/\b(?:loading|please wait)\b/gi, ""));
+    };
+    const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    /** On a page without a word there is nothing a layer could be seen to lie on, so its box and place tell. */
+    const raised = (el: HTMLElement) => {
+      if (!el.contains(middle)) return false;
+      const { position, zIndex } = getComputedStyle(el);
+      const box = el.getBoundingClientRect();
+      return (
+        (position === "fixed" ||
+          (position === "absolute" && Number(zIndex) > 0)) &&
+        box.width >= innerWidth * 0.8 &&
+        box.height >= innerHeight / 3
+      );
+    };
+    return [
+      ...pageLayers().flatMap((layer) =>
+        speaks(layer) ? [layer] : sheetsOn(layer),
+      ),
+      ...standing("body *").filter(raised),
+    ].some((el) => speaks(el) && !ownPage(el));
+  }
   /** A sheet over the page, a harmless one too: what lies under it proves no place. */
   const covered = () =>
     pageLayers().some((layer) => !ownPage(layer)) ||
@@ -977,7 +1010,7 @@ function sync() {
         text.includes("₹") ||
         addressPrompt.test(text) ||
         /\b(?:log|sign)[- ]?in\b/i.test(text);
-      if (!drawn) {
+      if (!drawn && !spoken()) {
         ticks = 0;
         if (blankWaits++ === 10) post("waiting");
         return blankWaits > 200 ? finish("no-header") : setTimeout(step, 300);

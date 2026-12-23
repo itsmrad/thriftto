@@ -3042,7 +3042,7 @@ function setUp(
       fn();
     },
   });
-  return { pressed, state: posted.at(-1)?.split(":").at(-1) };
+  return { pressed, looks, state: posted.at(-1)?.split(":").at(-1) };
 }
 
 test("nothing is chosen for a guest, and only a row of our own area is pressed", () => {
@@ -3338,6 +3338,41 @@ test("no kind of press lands on a bad page, at any store", () => {
           [],
           `${provider} ${target} ${page}`,
         );
+});
+
+test("Instamart's long wait ends when an unmarked sheet with words covers the page, not for a loading screen", () => {
+  const over = (inside: string, box = "0 250 400 550", position = "fixed") =>
+    `<div box="${box}" style="position:${position};z-index:10;background-color:rgb(255, 255, 255)">${inside}</div>`;
+  const dim =
+    '<div box="0 0 400 800" style="position:fixed;z-index:5;background-color:rgba(0, 0, 0, 0.5)"></div>';
+  const blank = '<div box="0 0 400 400"></div>';
+  const words = '<p box="20 100 300 30">Search for "Nachos"</p>';
+  const sheet = "<p>Pick a plan to go on</p><button>Go</button>";
+  for (const [name, page] of [
+    ["on an empty page", blank + over(sheet)],
+    ["on a page with words", words + over(sheet)],
+    ["over the whole screen", words + over(sheet, "0 0 400 800")],
+    ["only absolute", words + over(sheet, "0 200 400 600", "absolute")],
+    ["beside what dims the page", words + dim + over(sheet, "0 420 400 380")],
+  ] as const) {
+    const { state, looks, pressed } = setUp(page, "instamart");
+    assert.equal(state, "manual", name);
+    assert.ok(looks < 40, `${name}: ${looks}`);
+    assert.deepEqual(pressed, []);
+  }
+  for (const [name, page] of [
+    ["nothing", blank],
+    ["words of the page itself", words],
+    ["a layer without words", words + over("", "0 0 400 800")],
+    ["what only dims the page", words + dim],
+    ["a loading screen that says so", words + over("<p>Loading…</p>")],
+    ["a bar at the bottom", blank + over("Get the app", "0 700 400 100")],
+    ["the store's page in a placed box", over(words, "0 0 400 800")],
+  ] as const) {
+    const { state, looks } = setUp(page, "instamart");
+    assert.equal(state, "no-header", name);
+    assert.ok(looks >= 200, `${name}: ${looks}`);
+  }
 });
 
 test("none of those pages ends as synced under its sheet, at any store", () => {
