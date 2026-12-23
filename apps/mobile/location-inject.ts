@@ -561,7 +561,7 @@ function sync() {
   let stable: HTMLElement | undefined;
   let interrupted = false;
   // amazon.in after Now's home had no place control: nothing is touched before it says guest.
-  let unread = !!target.askAccount && !target.check;
+  let unread = !!target.askAccount;
   const nowHome = target.url === "https://www.amazon.in/tez/browse/home";
   document.addEventListener(
     "pointerdown",

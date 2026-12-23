@@ -2036,3 +2036,13 @@ test("a Continue shopping check is left alone: no tap, and Amazon Now goes no fu
   const offer = "<button>Continue shopping</button>";
   assert.equal(onAmazon(offer, { url: nowHome }).last, "no-control");
 });
+
+test("after a reload of amazon.in the account is still read first", () => {
+  const header = `<div id="glow-ingress-block">Delivering to ${area.pin}</div>`;
+  const reloaded = (who: string) =>
+    onAmazon(`${account(who)}${header}`, { check: true });
+  const signed = reloaded("Hello, Zorblax");
+  assert.equal(signed.last, "signed-in");
+  assert.deepEqual(signed.tapped, []);
+  assert.equal(reloaded("Hello, sign in").last, "synced");
+});
