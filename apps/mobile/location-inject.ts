@@ -906,19 +906,36 @@ function zeptoConfirm() {
   const [button] = buttons;
   if (!button) return;
   const box = sheetAround(button) ?? document.body;
-  // Its own line about the order is no order. It has to stand there alone.
+  // Its own line about the order is no order. It has to stand there alone, as the page draws it.
   const lines = innermost(
     visible("*", box).filter((el) => seenText(el) === zeptoSentence),
   );
+  // biome-ignore lint/performance/useDomNodeTextContent: only innerText keeps the lines apart.
+  const alone = (box.innerText ?? "")
+    .split("\n")
+    .filter((line) => words(line) === zeptoSentence);
+  // A word can be split over elements: then only the drawn text has it whole.
+  const drawn = [...box.querySelectorAll<HTMLElement>(mapBox)]
+    .reduce((text, map) => text.replace(seenText(map), " "), seenText(box))
+    .replaceAll(chosenPlace().area, " ");
   const all = boxSays(box);
   const said =
-    all.split(zeptoSentence).length === lines.length + 1
-      ? all.replaceAll(zeptoSentence, " ")
+    all.split(zeptoSentence).length === lines.length + 1 &&
+    alone.length === lines.length
+      ? `${all} ${drawn}`.replaceAll(zeptoSentence, " ")
       : all;
   return buttons.length === 1 &&
+    !button.closest("a") &&
+    // What asks for more can stand beside the window's own box.
+    !visible("body *").some(
+      (el) =>
+        !box.contains(el) &&
+        !el.contains(box) &&
+        (el.matches(boxes) || refuses.test(saying(el, target.locality))),
+    ) &&
     !refuses.test(said) &&
     !cardAsks.test(said) &&
-    !/\b(?:sav(?:e|ed|ing)|edit|delete|remove|update|add new|cart|basket)\b/.test(
+    !/\b(?:sav(?:e|ed|ing)|edit|delete|remove|update|add new|cart|basket|default|conditions|t c|rs)\b/.test(
       said,
     ) &&
     !label(box).includes("₹") &&
@@ -939,6 +956,7 @@ function zeptoAddress(box: HTMLElement) {
     }),
   );
   if (!address || second) return;
+  // As in its list: from our area on only a sector or a street, our city, a state and the country.
   const parts = partsBare(address);
   const at = parts.indexOf(area);
   const place = blinkitParts(parts.slice(at));
@@ -2573,7 +2591,7 @@ export function sync() {
     if (
       closed &&
       chip &&
-      mapped?.includes(words(label(chip))) &&
+      mapped?.includes(shownPart(label(chip))) &&
       !zeptoConfirms().length
     )
       return verdict("mapped");

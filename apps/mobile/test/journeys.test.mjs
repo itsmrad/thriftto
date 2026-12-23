@@ -2520,6 +2520,27 @@ test("a short header that Zepto's map window proved doesn't count any more once 
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
 });
 
+for (const [name, done] of [
+  ["counts once the open page has closed as done", true],
+  ["doesn't count when the user closes the open page before that", false],
+])
+  test(`Zepto's map window ${name}`, async (t) => {
+    const ui = await results(t);
+    await openStores(ui);
+    await ui.press(/^Zepto, Connected/);
+    await shows(ui, "zepto", ["Block B"], "mapped");
+    await ui.tick(0);
+    assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+    if (done) await ui.capture("zepto", [milk("zepto", 0, 20)]);
+    else {
+      await ui.capture("zepto", [], "blocked");
+      await ui.press("Close Zepto");
+    }
+    await ui.tick(0);
+    assert.equal(isByYou(ui), done);
+    assert.equal(!!JSON.parse(ui.saved.get(access)).byYou, done);
+  });
+
 test("a yes that ended without a place in the text doesn't speak of another one", async (t) => {
   const ui = await unsureZepto(t);
   await sayYes(ui);

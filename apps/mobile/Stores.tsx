@@ -812,6 +812,8 @@ export function StorePage({
   const storefront = useRef<WebView>(null);
   /** From the last look at this page. It can hold a home address: it is only shown. */
   const header = useRef<Header | null>(null);
+  /** Zepto: that header was proven by its map window. */
+  const byMap = useRef(false);
   const opened = useRef(false);
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
@@ -1156,6 +1158,7 @@ export function StorePage({
   function syncLocation(check: boolean, done = false, moved = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
     header.current = null;
+    byMap.current = false;
     saidDone.current = done;
     watching.current = "";
     channel.current = randomUUID();
@@ -1348,7 +1351,8 @@ export function StorePage({
         ) {
           settled.current = true;
           // On an open page the user may change the place until now.
-          if (!background && pinNotShown) read?.(moved ? null : header.current);
+          if (!background && pinNotShown)
+            read?.(moved ? null : header.current, byMap.current);
           done(pinNotShown || moved, moved && !pinNotShown, late);
         } else if (background) fallback("retry");
       },
@@ -1671,7 +1675,9 @@ export function StorePage({
               }
               // Zepto's map window named our place, and the header is a part of what it said.
               const mapped = state === "mapped";
-              if (mapped || (background && state !== "synced"))
+              byMap.current = mapped;
+              // On an open page the user can still change the place: there it is read when the page closes as done.
+              if (background && state !== "synced")
                 read?.(header.current, mapped);
               if (
                 state === "synced" ||

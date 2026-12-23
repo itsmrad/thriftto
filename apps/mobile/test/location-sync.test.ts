@@ -897,7 +897,7 @@ test("Zepto's one row that is our area in our city is chosen by its text, and it
   assert.deepEqual(
     zeptoList([...others, ours], {
       before: "Karol Bagh, New Delhi",
-      first: [zeptoRow("Home", "Sector 9, Gurugram, Haryana"), others[0] ?? ""],
+      first: [zeptoRow("Home", "Sector 9, Gurugram, Haryana"), others[1] ?? ""],
     }),
     ["open", "row 4", "synced"],
   );
@@ -5838,6 +5838,41 @@ test("JioMart's place is searched by area and city, and its first row of that na
     ["122002", rest],
   ] as const;
   assert.deepEqual(search(pins, numbers).pressed, ["row1", "confirm"]);
+});
+
+test("Zepto's last window stays the user's when it asks for more beside its box, over split words or around its line, or names more than our place", () => {
+  const fixed = (inside: string) =>
+    `<div box="0 640 400 60" style="position:fixed;z-index:25;background-color:rgb(255, 255, 255)">${inside}</div>`;
+  const last = '<button id="last" box="20 720 360 50">Confirm Action</button>';
+  for (const opts of [
+    { button: `${last}</div>${fixed("By going on you accept the terms")}` },
+    { button: `${last}</div>${fixed("Place your order now")}` },
+    {
+      button: `${last}</div>${fixed('<input type="checkbox" box="20 650 20 20">')}`,
+    },
+    { more: '<p box="20 600 300 30">P<b>ay</b> now</p>' },
+    { more: '<p box="20 600 300 30"><b>Or</b>der now</p>' },
+    { more: '<p box="20 600 300 30">T&amp;C apply</p>' },
+    { more: '<p box="20 600 300 30">Rs. 25</p>' },
+    { more: '<p box="20 600 300 30">Set as default address</p>' },
+    { line: "Place <b>Order will be delivered here</b>" },
+    { line: "<b>Order will be delivered here</b> after that" },
+    { line: "Order will be delivered here<br>after that" },
+    { button: last.replaceAll("button", "a").replace("<a", '<a href="/x"') },
+    // A town that is on no list of cities, behind our city or before it.
+    {
+      address: "Block B, Sample Area, Sample City, Other Town, Maharashtra",
+    },
+    {
+      address: "Block B, Sample Area, Other Town, Sample City, Maharashtra",
+    },
+  ]) {
+    const { pressed, state } = zeptoMap(opts);
+    assert.deepEqual(pressed, ["row"], JSON.stringify(opts));
+    assert.doesNotMatch(`${state}`, /synced|mapped/, JSON.stringify(opts));
+  }
+  // A name that is cut off may be a longer one.
+  assert.doesNotMatch(`${zeptoMap({ after: "Block B…" }).state}`, /mapped/);
 });
 
 test("Instamart's long wait ends when an unmarked sheet with words covers the page, not for a loading screen", () => {
