@@ -15,7 +15,7 @@ import {
 } from "../search.ts";
 
 const require = createRequire(import.meta.url);
-const { parseHTML } = require(
+const { parseHTML, DOMParser } = require(
   require.resolve("linkedom", {
     paths: [new URL("../../../packages/capture", import.meta.url).pathname],
   }),
@@ -42,6 +42,8 @@ type Play = {
   /** As the reader ran before it knew the limit. */
   blind?: boolean;
   breaks?: boolean;
+  /** Where the page stands when it isn't the job's own address. */
+  at?: string;
 };
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
@@ -65,10 +67,11 @@ function play(t: TestContext, options: Play) {
   });
   assert.ok(job);
   const { url, id } = job;
-  const channel = bridge("job", url);
-  assert.ok(channel.commit(url));
+  const at = options.at ?? url;
+  const channel = bridge("job", url, undefined, job.storefrontQuery);
+  assert.ok(channel.commit(at));
   const script = channel.script(
-    `window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
+    `${job.storefrontQuery ? `window.__thrifttoQuery=${JSON.stringify(job.storefrontQuery)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
   );
   let live: { document: Document; html: string } | undefined;
   const loads = [...options.ends];
@@ -82,7 +85,7 @@ function play(t: TestContext, options: Play) {
     // The app closes the page of a job that has its answer.
     if (loads[0] === ms && !updates.length) {
       loads.shift();
-      run.event(id, { type: "loading", url });
+      run.event(id, { type: "loading", url: at });
       const { document } = parseHTML(`<html><body>${html}</body></html>`);
       if (options.breaks)
         document.querySelector = () => {
@@ -106,18 +109,19 @@ function play(t: TestContext, options: Play) {
             if (live !== page) return;
             posted++;
             assert.doesNotMatch(text, /REDACTED/);
-            const data = channel.accept(url, text);
-            if (data) run.event(id, { type: "message", data, url });
+            const data = channel.accept(at, text);
+            if (data) run.event(id, { type: "message", data, url: at });
           },
         },
       };
       runInNewContext(script, {
         document,
-        location: new URL(url),
+        location: new URL(at),
         window,
         top: window,
         URL,
         URLSearchParams,
+        DOMParser,
         Date,
         setTimeout: (fn: () => void, delay: number) =>
           setTimeout(() => live === page && fn(), delay),
