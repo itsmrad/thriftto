@@ -744,6 +744,29 @@ function stoodBefore(row: HTMLElement, whole: HTMLElement, stood: Set<string>) {
   }
   return false;
 }
+/** A row that begins with exactly our area, then our city, with nothing but a sector or a street between them. */
+function namedRow(row: HTMLElement) {
+  const place = blinkitParts(partsBare(row));
+  return (
+    place?.[0] === chosenPlace().area &&
+    // A row named "Home" shows our area only further on.
+    words(label(row)).startsWith(place[0]) &&
+    provesChosen(row, place)
+  );
+}
+/** JioMart: the row's place, up to its city, stood there before we typed, whatever label, distance or PIN was beside it. */
+function placeStood(row: HTMLElement, stood: Set<string>) {
+  const parts = partsBare(row);
+  const place = parts
+    .slice(0, parts.map(cityName).indexOf(cityName(chosenPlace().city)) + 1)
+    .join("")
+    .replaceAll(" ", "");
+  const before = new RegExp(
+    `^(?:home|work|office|others?|\\d+k?m)*${place}`,
+    "u",
+  );
+  return [...stood].some((text) => before.test(text.replaceAll(" ", "")));
+}
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const place = blinkitParts(minutesPlace(row));
@@ -1413,8 +1436,12 @@ function ownRow(
         return /\bsaved address/.test(text) && text !== guestLine;
       }),
   );
+  // JioMart's own list of results is none of the user's, wherever the heading stands around it.
+  const results = row.closest(".AddressListModal__search-results");
   return (
-    (heading >= 0 && all.indexOf(row) >= heading) ||
+    (heading >= 0 &&
+      all.indexOf(row) >= heading &&
+      (!results || results.contains(all[heading] ?? null))) ||
     before.includes(wholeTexts(row)) ||
     texts(wholeRow(row, rows)).some((text) =>
       text
@@ -2603,14 +2630,16 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
-      if (minutes || target.provider === "zepto") stood = pageTexts();
+      if (minutes || ["zepto", "jiomart"].includes(target.provider))
+        stood = pageTexts();
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
         guestPin ||
-        target.provider === "jiomart" ||
-        basketPicker ||
-        (!minutes && pinHint.test(hint(field)))
+        // JioMart's search finds an area by its name with the city. For a PIN it lists others.
+        (target.provider === "jiomart"
+          ? /^(?:tel|number)$/.test(field.type) || !chosenPlace().city
+          : basketPicker || (!minutes && pinHint.test(hint(field))))
           ? target.pin
           : target.locality;
       if (__DEV__) trace("type");
@@ -2641,13 +2670,17 @@ export function sync() {
       let choices = matchingPin.length
         ? matchingPin
         : rows.filter((row) => matches(row, query === target.pin));
-      if (unmarked) {
+      const byName = target.provider === "jiomart" && query !== target.pin;
+      if (unmarked || byName) {
         choices = rows.filter(
           (row) =>
-            namesOurs(row, zeptoPicker) &&
-            rowClear(row) &&
+            (byName
+              ? namedRow(row)
+              : namesOurs(row, zeptoPicker) && rowClear(row)) &&
             // What stood there before we typed is the user's own.
-            !stoodBefore(row, wholeRow(row, rows), stood),
+            !stoodBefore(row, wholeRow(row, rows), stood) &&
+            // One that comes late has a label beside it or stands under "Saved addresses".
+            !(byName && (placeStood(row, stood) || ownRow(row, rows, ""))),
         );
       }
       if (suggested)
@@ -2715,7 +2748,7 @@ export function sync() {
         );
       });
       // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
-      if (unmarked || suggested) choices = choices.slice(0, 1);
+      if (unmarked || byName || suggested) choices = choices.slice(0, 1);
       if (choices.length > 1 || (found && !choices.length))
         return finish("manual");
       const choice = unmarked
