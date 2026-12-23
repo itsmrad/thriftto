@@ -138,6 +138,7 @@ function preview(t: TestContext) {
           searching: false,
           add: () => false,
           answered: () => {},
+          working: () => {},
         }),
       ),
     );
