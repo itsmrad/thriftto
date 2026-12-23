@@ -30,12 +30,14 @@ export type RideFare = {
   waitMin: number | null;
 };
 
-export type RidePage = { fares: RideFare[] };
+/** `pickup` and `drop` are the addresses the page itself shows for its fares, in its own words. */
+export type RidePage = { pickup: string; drop: string; fares: RideFare[] };
 
 /**
  * Fares, or the reason there are none, in the answer shape of source.ts:
- * - `ok`: the page showed our pickup and our drop, and at least one vehicle's `fare` is not null.
- *   With none readable the answer is `changed`.
+ * - `ok`: at least one vehicle's `fare` is not null. With none readable the answer is `changed`.
+ *   Whether the page's two addresses are our places is checked in the app, in one place for every
+ *   company, so no trip is handed to a page script.
  * - `empty`: the page itself says there is nothing.
  * - `needs-user`: `sign-in`, or `check` for a checking page.
  * - `blocked`: refused, or too many attempts.
@@ -48,5 +50,7 @@ export const OTHER_PLACE = "otherPlace";
 /** `changed` code: the page shows that it serves no ride for this trip. */
 export const NO_SERVICE = "noService";
 
-/** A reader takes the document and our trip, and does the place check itself. */
-export type RideReader = (doc: Document, trip: RideTrip) => RideAnswer;
+/** `changed` code: nothing to read was drawn yet, or in time. */
+export const NOT_DRAWN = "notDrawn";
+
+export type RideReader = (doc: Document) => RideAnswer;

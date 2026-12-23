@@ -144,7 +144,7 @@ test("nothing put at any place in a price makes another fare out of it", () => {
           neverWrong(answer, plain ? [from ?? 0, to ?? 0] : null, next);
         } else neverWrong(answer, shown, next);
       }
-  assert.ok(reads > 500);
+  assert.equal(reads, 25 * INSERTS.length);
 });
 
 test("text cut in pieces, or with a piece taken out, is no fare", () => {
