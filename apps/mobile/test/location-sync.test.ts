@@ -5728,6 +5728,53 @@ test('Zepto\'s last window: "Confirm Action" is pressed once after our own row, 
     }
 });
 
+test("Zepto's field is known by its window when it says nothing itself, and a line that only opens the search is pressed once", () => {
+  const place = "Sample Area, Sample City";
+  const bare = '<input id="field" box="20 160 360 40">';
+  const own =
+    '<div box="20 300 360 60"><p box="20 300 300 20">Search House</p><p id="own" box="20 325 300 20">Flat 3, Other Area, Sample City, Maharashtra, India</p></div>';
+  for (const field of [
+    bare,
+    `<label for="field" box="20 160 5 5">Search a new address</label>${bare}`,
+    `${bare}<span box="20 160 5 5">Search for area, street name</span>`,
+    '<input id="field" type="search" placeholder="Try a street or a landmark nearby" box="20 160 360 40">',
+  ]) {
+    const { pressed, typed } = zeptoSigned(field, { more: own });
+    assert.deepEqual(typed, [place], field);
+    assert.deepEqual(pressed, ["open", "row"], field);
+  }
+  // No field until it is tapped.
+  const real = '<input placeholder="Search a new address" box="20 160 360 40">';
+  for (const line of [
+    '<div id="line" role="button" box="20 160 360 40">Search a new address</div>',
+    '<button box="20 160 360 40"><span id="line" box="20 160 360 40">Search for area, street name</span></button>',
+    '<input id="line" readonly placeholder="Search a new address" box="20 160 360 40">',
+  ]) {
+    const { pressed, typed } = zeptoSigned(line, { more: own, tapped: real });
+    assert.deepEqual(pressed, ["open", "line", "row"], line);
+    assert.deepEqual(typed, [place], line);
+  }
+  // Pressed once, even where nothing comes of it.
+  assert.deepEqual(
+    zeptoSigned(
+      '<div id="line" box="20 160 360 40">Search a new address</div>',
+      { more: own },
+    ).pressed,
+    ["open", "line"],
+  );
+  // Another field, two of them or a page that isn't this window: nothing is typed, and none of its buttons is pressed.
+  for (const [field, more] of [
+    ['<input id="field" placeholder="Flat no." box="20 160 360 40">', own],
+    ['<input id="field" name="phone" box="20 160 360 40">', own],
+    [bare, `${own}<input box="20 280 360 15">`],
+    [bare, `${own}<p box="20 280 60 15">₹20</p>`],
+    ["", own],
+  ] as const) {
+    const { pressed, typed } = zeptoSigned(field, { more });
+    assert.deepEqual([pressed, typed], [["open"], []], field + more);
+  }
+});
+
 test("a header of Zepto's that was the same before counts only once its last window has closed", () => {
   const same = { before: "Block B", after: "Block B" };
   assert.equal(zeptoMap(same).state, "mapped");
