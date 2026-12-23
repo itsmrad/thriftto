@@ -152,7 +152,10 @@ export function Sheet({
 }) {
   const { height } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
+  const end = { paddingBottom: Math.max(bottom, space.l) };
   const below = useRef(new Animated.Value(reduced ? 0 : 1)).current;
+  // The phone's own fade takes the whole window and shows the page through the rising sheet. An iPhone can use it for closing only; Android would build the window again.
+  const [fades, setFades] = useState(reduced || !ios);
   useEffect(() => {
     if (reduced) {
       below.setValue(0);
@@ -164,7 +167,7 @@ export function Sheet({
       easing: easeOut,
       useNativeDriver: true,
     });
-    rise.start();
+    rise.start(({ finished }) => finished && setFades(true));
     return () => rise.stop();
   }, [below, reduced]);
   const translateY = below.interpolate({
@@ -176,10 +179,22 @@ export function Sheet({
       transparent
       statusBarTranslucent
       navigationBarTranslucent
-      animationType="fade"
+      animationType={fades ? "fade" : "none"}
       onRequestClose={close}
     >
-      <KeyboardAvoidingView style={styles.scrim} behavior={design.keyboard}>
+      <KeyboardAvoidingView style={styles.over} behavior={design.keyboard}>
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            styles.scrim,
+            {
+              opacity: below.interpolate({
+                inputRange: [0, 1],
+                outputRange: [1, 0],
+              }),
+            },
+          ]}
+        />
         <Pressable
           accessible={false}
           style={StyleSheet.absoluteFill}
@@ -193,10 +208,8 @@ export function Sheet({
           <Animated.View
             style={[
               styles.sheet,
-              {
-                paddingBottom: Math.max(bottom, space.l),
-                transform: [{ translateY }],
-              },
+              footer ? end : undefined,
+              { transform: [{ translateY }] },
             ]}
             accessibilityViewIsModal
             onAccessibilityEscape={close}
@@ -216,7 +229,8 @@ export function Sheet({
             <ScrollView
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
-              contentContainerStyle={styles.content}
+              // Without a footer the content runs on to the screen's edge.
+              contentContainerStyle={[styles.content, !footer && end]}
             >
               {children}
             </ScrollView>
@@ -519,7 +533,8 @@ export function Reveal({
 }
 
 const styles = StyleSheet.create({
-  scrim: { flex: 1, backgroundColor: "#000000A3" },
+  over: { flex: 1 },
+  scrim: { backgroundColor: "#000000A3" },
   inset: { flex: 1, justifyContent: "flex-end" },
   sheet: {
     alignSelf: "center",

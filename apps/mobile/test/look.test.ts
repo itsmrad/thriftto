@@ -109,9 +109,10 @@ const Animated = {
   View: "Animated.View",
   createAnimatedComponent: (component: unknown) => component,
   timing: (value: Value, to: { toValue: number; duration: number }) => ({
-    start() {
+    start(done?: (end: { finished: boolean }) => void) {
       timings.push(to);
       value.now = to.toValue;
+      done?.({ finished: true });
     },
     stop() {},
   }),
@@ -469,31 +470,32 @@ test("a press shrinks a filled button, dims a bare one and only changes a row's 
 test("a sheet stands on the page's own ground, comes up from below, and only fades with reduced motion", () => {
   const sheet = (reduced: boolean, scheme = "light") => {
     timings.length = 0;
-    const node = only(
-      show(
-        "Sheet",
-        { title: "Brand", closeLabel: "Close", close: nothing, reduced },
-        { scheme },
-      ),
-      "Animated.View",
+    const root = show(
+      "Sheet",
+      { title: "Brand", closeLabel: "Close", close: nothing, reduced },
+      { scheme },
     );
-    return { node, style: styleOf(node) };
+    const node = root.find(({ props }) => props.accessibilityViewIsModal);
+    return { root, node, style: styleOf(node) };
   };
   for (const [scheme, c] of palettes) {
-    const { style } = sheet(false, scheme);
+    const { node, style } = sheet(false, scheme);
     assert.equal(style.backgroundColor, c.surface);
     // No shadow shows on black, so the edge is a line.
     assert.equal(style.outlineColor, c.edge);
-    assert.equal(style.paddingBottom, 34);
+    // Without a footer the content itself keeps clear of the home indicator.
+    assert.equal(style.paddingBottom, undefined);
+    assert.equal(
+      flatten(only(node, "ScrollView").props.contentContainerStyle)
+        .paddingBottom,
+      34,
+    );
   }
   assert.equal(tokens.themes.light.surface, tokens.themes.light.ink);
   sheet(false);
   assert.equal(timings.length, 1);
   assert.ok(Number(timings[0]?.duration) < 300);
-  sheet(true);
+  const still = sheet(true).root;
   assert.equal(timings.length, 0);
-  assert.equal(
-    sheet(true).node.parent?.parent?.parent?.props.animationType,
-    "fade",
-  );
+  assert.equal(only(still, "Modal").props.animationType, "fade");
 });
