@@ -7,7 +7,7 @@ export const REFUSAL_WORDS =
   /access denied|access to this page has been denied|request blocked|403 forbidden|too many requests|you have been blocked/i;
 /** On a page with nothing to buy these say a check too. */
 export const CHALLENGE_WORDS =
-  /slide to verify|\bpuzzle\b|security check|verify (?:that )?(?:it is|it's|you are|you're) /i;
+  /slide to verify|\bpuzzle\b|security check|verify (?:that )?(?:it is|it's|you are|you're) |not a (?:ro)?bot\b|\bdrag the slider|checking your browser/i;
 /** Terms put before us on such a page are the user's to answer. */
 export const TERMS_WORDS = /accept our terms/i;
 /** On such a page, a sheet cover.ts may not see asks for a sign-in in these words. */

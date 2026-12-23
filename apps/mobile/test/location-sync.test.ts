@@ -2129,7 +2129,6 @@ function instamart(options: {
   const url = setupPage("instamart", "address").uri;
   const window = {
     ReactNativeWebView: { postMessage: answers(actions) },
-    dispatchEvent: () => actions.push("point off"),
   };
   const inject = (check: boolean) =>
     runInNewContext(locationScript, {
@@ -2176,25 +2175,20 @@ function instamart(options: {
 test("Instamart's Share location sheet is answered with the chosen delivery point", () => {
   const set = `${area.locality} ⌄ Sample City`;
   // On Android each message goes out under the code of the moment.
-  assert.deepEqual(instamart({ after: set, say: true }).slice(-2), [
-    "point off",
+  assert.deepEqual(instamart({ after: set, say: true }).slice(-1), [
     "said synced",
   ]);
-  assert.deepEqual(instamart({ after: set }), ["share", "point off", "synced"]);
+  assert.deepEqual(instamart({ after: set }), ["share", "synced"]);
   // A header button opens the sheet when it isn't already there, or shows another area.
   for (const before of [undefined, "Other Area ⌄ Sample City"])
     assert.deepEqual(
       instamart({ sheet: false, after: set, ...(before && { before }) }),
-      ["open", "share", "point off", "synced"],
+      ["open", "share", "synced"],
     );
-  assert.deepEqual(instamart({ sheet: false, before: set }), [
-    "point off",
-    "synced",
-  ]);
+  assert.deepEqual(instamart({ sheet: false, before: set }), ["synced"]);
   // The store resolved the point to a differently named place: usable, but not confirmed.
   assert.deepEqual(instamart({ after: "Tower Road ⌄ Sample City" }), [
     "share",
-    "point off",
     "unknown",
   ]);
 });
@@ -2233,7 +2227,7 @@ test("Instamart's location is never assumed when the sheet stays or the header p
 test("a person's own tap on Share location counts like ours, but only if the header changes", () => {
   const other = "Other Area ⌄ Sample City";
   for (const [tap, expected] of [
-    ["Tower Road ⌄ Sample City", ["point off", "unknown"]],
+    ["Tower Road ⌄ Sample City", ["unknown"]],
     [other, ["manual"]],
   ] as const)
     assert.deepEqual(
@@ -2250,7 +2244,7 @@ test("with the switches off both permission buttons are the user's, and their ta
   assert.deepEqual(instamart({ permit: false }), ["tap-share"]);
   assert.deepEqual(
     instamart({ permit: false, tap: `${area.locality} ⌄ Sample City` }),
-    ["tap-share", "share", "point off", "synced"],
+    ["tap-share", "share", "synced"],
   );
 });
 
@@ -2258,7 +2252,7 @@ test("a reload after Share location never presses or reopens the sheet again", (
   assert.deepEqual(instamart({ reloaded: "1" }), ["tap-share"]);
   assert.deepEqual(
     instamart({ reloaded: "1", sheet: false, before: "Tower Road" }),
-    ["point off", "unknown"],
+    ["unknown"],
   );
 });
 
@@ -2286,7 +2280,7 @@ test("only a whole part of Instamart's header can name the chosen area", () => {
     // Renamed to it after Share: usable, never confirmed.
     assert.deepEqual(
       instamart({ locality, before: old, after: header, done: true }),
-      ["share", "point off", "unknown", "point off", "unknown"],
+      ["share", "unknown", "unknown"],
       header,
     );
   }
@@ -2924,7 +2918,7 @@ test("Instamart leaves state spellings and address labels unconfirmed", () => {
   ] as const)
     assert.deepEqual(
       instamart({ locality, pin, before: locality, sheet: false, check: true }),
-      ["point off", "unknown"],
+      ["unknown"],
       locality,
     );
 });
@@ -2945,7 +2939,7 @@ test("Instamart accepts the chosen city repeated as its territory", () => {
   ] as const)
     assert.deepEqual(
       instamart({ locality, pin, before, sheet: false, check: true }),
-      ["point off", "synced"],
+      ["synced"],
       before,
     );
 });
@@ -2960,7 +2954,7 @@ test("Instamart leaves an all-zero PIN unconfirmed", () => {
       sheet: false,
       check: true,
     }),
-    ["point off", "unknown"],
+    ["unknown"],
   );
 });
 
@@ -2991,7 +2985,7 @@ test("Instamart rejects a state that conflicts with the PIN or typed state", () 
   ] as const)
     assert.deepEqual(
       instamart({ locality, before, pin, sheet: false, check: true }),
-      ["point off", "unknown"],
+      ["unknown"],
       before,
     );
 });
@@ -3066,15 +3060,11 @@ test("a header that names the chosen area without proving it ends as unconfirmed
   ] as const) {
     const options = { locality, sheet: false, before: header };
     // Share left the header as it was.
-    assert.deepEqual(
-      instamart(options),
-      ["open", "share", "point off", "unknown"],
-      header,
-    );
+    assert.deepEqual(instamart(options), ["open", "share", "unknown"], header);
     // Done never presses.
     assert.deepEqual(
       instamart({ ...options, check: true }),
-      ["point off", "unknown"],
+      ["unknown"],
       header,
     );
   }
@@ -3123,7 +3113,7 @@ test("status texts after Share are not a new area, and the city's own line is no
       before: old,
       after: "<div>Tower Road</div><div>Sample City</div>",
     }),
-    ["share", "point off", "unknown"],
+    ["share", "unknown"],
   );
 });
 
@@ -3131,12 +3121,8 @@ test("Instamart's place waits up to a minute for a page that shows nothing of it
   const chosen = `${area.locality} ⌄ Sample City`;
   const slow = { sheet: false, before: chosen } as const;
   // 300 ms a step: after 3 s the app is told to wait along.
-  assert.deepEqual(instamart({ ...slow, late: 5 }), ["point off", "synced"]);
-  assert.deepEqual(instamart({ ...slow, late: 190 }), [
-    "waiting",
-    "point off",
-    "synced",
-  ]);
+  assert.deepEqual(instamart({ ...slow, late: 5 }), ["synced"]);
+  assert.deepEqual(instamart({ ...slow, late: 190 }), ["waiting", "synced"]);
   // The header that came late is judged as any other.
   assert.deepEqual(
     instamart({ ...slow, before: "Tower Road ⌄ Sample City", late: 100 }),
@@ -3145,7 +3131,6 @@ test("Instamart's place waits up to a minute for a page that shows nothing of it
   // It never came: that is the page's fault, not something for the user to finish.
   assert.deepEqual(instamart({ ...slow, late: 1_000 }), [
     "waiting",
-    "point off",
     "no-header",
   ]);
   // What is there is judged as before, without the long wait.
@@ -3161,7 +3146,6 @@ test("Instamart's place waits up to a minute for a page that shows nothing of it
     ["<p>Verify you are human</p>", "captcha"],
   ])
     assert.deepEqual(instamart({ ...slow, late: 1_000, extra: extra ?? "" }), [
-      "point off",
       answer,
     ]);
 });
@@ -3171,16 +3155,11 @@ test("a header that renders late is never taken for a new area", () => {
   const chosen = `${area.locality} ⌄ Sample City`;
   // In time for the press: the old area is read, and it has not changed.
   assert.deepEqual(instamart({ before: old, late: 3 }), ["share", "manual"]);
-  assert.deepEqual(instamart({ before: chosen, late: 3 }), [
-    "share",
-    "point off",
-    "synced",
-  ]);
+  assert.deepEqual(instamart({ before: chosen, late: 3 }), ["share", "synced"]);
   // Too late for the press: only the chosen area's name is accepted.
   assert.deepEqual(instamart({ before: "", after: old }), ["share", "manual"]);
   assert.deepEqual(instamart({ before: "", after: chosen }), [
     "share",
-    "point off",
     "synced",
   ]);
   // Done after an unread press, and after a person's own tap on an unread header.
@@ -3190,7 +3169,7 @@ test("a header that renders late is never taken for a new area", () => {
   );
   assert.deepEqual(
     instamart({ check: true, sheet: false, before: chosen, reloaded: "0" }),
-    ["point off", "synced"],
+    ["synced"],
   );
   assert.deepEqual(instamart({ check: true, before: "", tap: old }), [
     "tap-share",
@@ -3255,7 +3234,7 @@ test("a button beside Instamart's account icon is never taken for the address", 
       before: `${area.locality} ⌄ Sample City`,
       extra: cart,
     }),
-    ["point off", "synced"],
+    ["synced"],
   );
 });
 
@@ -3603,6 +3582,7 @@ function setUp(
   body: string,
   provider: Provider = "flipkart-minutes",
   locality = "Sample Area, Sample City",
+  pathname = "/",
 ) {
   const page = layout(body);
   const posted: string[] = [];
@@ -3622,7 +3602,7 @@ function setUp(
     top: window,
     Event: page.document.defaultView?.Event ?? Event,
     HTMLInputElement: page.document.createElement("input").constructor,
-    location: { href: "https://example.com/", pathname: "/" },
+    location: { href: "https://example.com/", pathname },
     target: {
       provider,
       pin: "400001",
@@ -3636,7 +3616,7 @@ function setUp(
       fn();
     },
   });
-  return { pressed, state: posted.at(-1)?.split(":").at(-1) };
+  return { pressed, looks, state: posted.at(-1)?.split(":").at(-1) };
 }
 
 test("nothing is chosen for a guest, and only a row of our own area is pressed", () => {
@@ -3953,10 +3933,43 @@ test("Zepto's row is pressed in its own list over the page, and not under a shee
     const page = `<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">Select Location</h3></button></header><p box="20 100 150 40">Milk ₹27</p><div data-testid="address-modal" ${marks} box="${box}" style="${over}10"><div data-testid="address-search-input" box="20 260 360 40"><input placeholder="Search a new address" box="20 260 360 40"></div>${row("ours", "Sample Area", 400)}${row("other", "Other Area", 480)}</div>`;
     assert.deepEqual(setUp(page, "zepto").pressed, ["ours"], marks);
     const terms = `<div role="dialog" box="0 250 400 550" style="${over}20">Accept our terms to go on</div>`;
-    assert.deepEqual(setUp(page + terms, "zepto"), {
-      pressed: [],
-      state: "manual",
-    });
+    const { pressed, state } = setUp(page + terms, "zepto");
+    assert.deepEqual([pressed, state], [[], "manual"]);
+  }
+});
+
+test("Instamart's long wait ends when an unmarked sheet with words covers the page, not for a loading screen", () => {
+  const over = (inside: string, box = "0 250 400 550", position = "fixed") =>
+    `<div box="${box}" style="position:${position};z-index:10;background-color:rgb(255, 255, 255)">${inside}</div>`;
+  const dim =
+    '<div box="0 0 400 800" style="position:fixed;z-index:5;background-color:rgba(0, 0, 0, 0.5)"></div>';
+  const blank = '<div box="0 0 400 400"></div>';
+  const words = '<p box="20 100 300 30">Search for "Nachos"</p>';
+  const sheet = "<p>Pick a plan to go on</p><button>Go</button>";
+  for (const [name, page] of [
+    ["on an empty page", blank + over(sheet)],
+    ["on a page with words", words + over(sheet)],
+    ["over the whole screen", words + over(sheet, "0 0 400 800")],
+    ["only absolute", words + over(sheet, "0 200 400 600", "absolute")],
+    ["beside what dims the page", words + dim + over(sheet, "0 420 400 380")],
+  ] as const) {
+    const { state, looks, pressed } = setUp(page, "instamart");
+    assert.equal(state, "manual", name);
+    assert.ok(looks < 40, `${name}: ${looks}`);
+    assert.deepEqual(pressed, []);
+  }
+  for (const [name, page] of [
+    ["nothing", blank],
+    ["words of the page itself", words],
+    ["a layer without words", words + over("", "0 0 400 800")],
+    ["what only dims the page", words + dim],
+    ["a loading screen that says so", words + over("<p>Loading…</p>")],
+    ["a bar at the bottom", blank + over("Get the app", "0 700 400 100")],
+    ["the store's page in a placed box", over(words, "0 0 400 800")],
+  ] as const) {
+    const { state, looks } = setUp(page, "instamart");
+    assert.equal(state, "no-header", name);
+    assert.ok(looks >= 200, `${name}: ${looks}`);
   }
 });
 
@@ -4040,4 +4053,176 @@ test("BigBasket and JioMart confirm only a card that shows our place", () => {
       provider,
     );
   }
+});
+
+test("no store's card is confirmed that agrees, orders or costs, or that shows another PIN", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const card = (provider: Provider, words: string) =>
+    listed(provider, ours).replace(
+      /<\/div>$/,
+      `<div box="20 400 300 100"><p box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm location</button></div></div>`,
+    );
+  for (const provider of PROVIDERS_HERE) {
+    for (const words of [ours, `Your order comes here: ${ours}`])
+      assert.deepEqual(
+        setUp(card(provider, words), provider).pressed,
+        ["row", "confirm"],
+        `${provider} ${words}`,
+      );
+    for (const words of [
+      `${ours}. By going on you accept the terms`,
+      `${ours}. I agree to the policy`,
+      `Pay \u20B9200 and order for ${ours}`,
+      `${ours}. Tap to order`,
+      `${ours}. Place your order`,
+      `Buy for ${ours}`,
+      `Checkout to ${ours}`,
+      `Purchase for ${ours}`,
+      "Other Area, Other City 400002",
+      `${ours}, not 400002`,
+    ]) {
+      const result = setUp(card(provider, words), provider);
+      assert.deepEqual(result.pressed, ["row"], `${provider} ${words}`);
+      assert.equal(result.state, "manual", `${provider} ${words}`);
+    }
+  }
+});
+
+test("a button that sends a form it stands outside of is never pressed", () => {
+  const form = '<form id="f"></form>';
+  const ours = "Sample Area, Sample City 400001";
+  const button = (provider: Provider, attrs: string) =>
+    form +
+    listed(provider, ours).replace(
+      /<div ((?:data-testid|class)="[^"]+" id="row"[^>]*)>(.*?)<\/div>/,
+      `<button ${attrs} $1>$2</button>`,
+    );
+  for (const provider of PROVIDERS_HERE) {
+    assert.deepEqual(
+      setUp(button(provider, 'type="button" form="f"'), provider).pressed,
+      ["row"],
+      provider,
+    );
+    assert.deepEqual(
+      setUp(button(provider, 'form="f"'), provider).pressed,
+      [],
+      provider,
+    );
+    const opener = (attrs: string) =>
+      `${form}<header box="0 0 400 60"><button ${attrs} box="20 10 300 40"><div ${headers[provider]} id="open" box="20 10 300 40">Select location</div></button></header>`;
+    // The first press falls on the button around it, so only whether there is one counts.
+    assert.notEqual(
+      setUp(opener('type="button" form="f"'), provider).pressed.length,
+      0,
+      provider,
+    );
+    assert.deepEqual(setUp(opener('form="f"'), provider).pressed, [], provider);
+  }
+  const sheet = (inside: string) =>
+    `${form}<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${inside}</div>`;
+  for (const inside of [
+    '<button form="f" id="step" box="20 500 300 40">Select manually</button>',
+    '<input type="text" placeholder="Enter pincode" box="20 300 300 40"><button form="f" id="step" box="20 500 300 40">Apply</button>',
+  ]) {
+    assert.deepEqual(setUp(sheet(inside), "jiomart").pressed, [], inside);
+    assert.deepEqual(
+      setUp(
+        sheet(inside.replace('form="f"', 'type="button" form="f"')),
+        "jiomart",
+      ).pressed,
+      ["step"],
+      inside,
+    );
+  }
+});
+
+test("more words of a check end the step on a page without products, at every store", () => {
+  for (const provider of PROVIDERS_HERE)
+    for (const words of [
+      "Confirm you're not a bot",
+      "I am not a robot",
+      "Drag the slider to the right",
+      "Checking your browser",
+    ])
+      assert.equal(
+        looked(provider, `<p box="20 300 300 40">${words}</p>`),
+        "captcha",
+        `${provider} ${words}`,
+      );
+});
+
+test("a word anywhere in the row leaves it unpressed, though the store marks only the address line", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const around: [string, (line: string) => string][] = [
+    ...["Order now", "You agree to the terms", "Edit", "Pay now"].flatMap(
+      (words): [string, (line: string) => string][] => [
+        [
+          words,
+          (line) =>
+            `<div box="0 295 400 200">${line}<span box="20 400 300 30">${words}</span></div>`,
+        ],
+        [
+          `${words}, a box further out`,
+          (line) =>
+            `<div box="0 295 400 200"><div box="0 295 400 200"><p box="20 370 300 20">Asha</p>${line}</div><span box="20 400 300 30">${words}</span></div>`,
+        ],
+        [
+          `${words}, beside a tag`,
+          (line) =>
+            `<div box="0 295 400 200"><p box="20 370 300 20">Saved address</p>${line}<span box="20 400 300 30">${words}</span></div>`,
+        ],
+        [
+          `${words}, as a label`,
+          (line) =>
+            `<div aria-label="${words}" box="0 295 400 200">${line}</div>`,
+        ],
+      ],
+    ),
+  ];
+  const free: [string, (line: string) => string][] = [
+    ["nothing", (line) => `<div box="0 295 400 200">${line}</div>`],
+    [
+      "a name and what the row does",
+      (line) =>
+        `<div box="0 295 400 200"><p box="20 370 300 20">Asha, Home</p>${line}<span box="20 400 300 30">Deliver here</span></div>`,
+    ],
+    [
+      "another address that can be edited",
+      (line) =>
+        `<div box="0 295 400 200"><div box="0 295 400 70">${line}</div><div box="0 380 400 100"><p box="20 390 300 30">Other Area, Other City 400002</p><span box="20 430 300 30">Edit</span></div></div>`,
+    ],
+  ];
+  for (const provider of PROVIDERS_HERE)
+    for (const [cases, pressed] of [
+      [around, []],
+      [free, ["row"]],
+    ] as const)
+      for (const [name, wrap] of cases)
+        assert.deepEqual(
+          setUp(
+            listed(provider, ours).replace(
+              /<div (?:data-testid|class)="[^"]+" id="row"[^>]*>.*?<\/div>/,
+              wrap,
+            ),
+            provider,
+          ).pressed,
+          pressed,
+          `${provider} ${name}`,
+        );
+  // Minutes' own list marks nothing: there the address line itself is the row.
+  for (const [cases, pressed] of [
+    [around, []],
+    [free, ["row"]],
+  ] as const)
+    for (const [name, wrap] of cases)
+      assert.deepEqual(
+        setUp(
+          `<section box="0 200 400 500"><input placeholder="Search by area, street name, pin code" box="20 210 300 30"><p box="20 260 300 30">Saved addresses</p>${wrap(`<div id="row" box="20 300 300 60">${ours}</div>`)}</section>`,
+          "flipkart-minutes",
+          undefined,
+          "/hyperlocal-preview-page",
+        ).pressed,
+        pressed,
+        `Minutes' own list ${name}`,
+      );
 });

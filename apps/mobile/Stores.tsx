@@ -111,11 +111,7 @@ import {
   notCompared,
   UNCONFIRMED,
 } from "./shopping";
-import {
-  minutesAddressMap,
-  storePoint,
-  storePositionScript,
-} from "./store-point";
+import { ownPosition, storePoint } from "./store-point";
 import { radius, space, type } from "./tokens";
 
 import {
@@ -276,6 +272,18 @@ function knownStores(raw: string | null | undefined) {
   }
 }
 
+/** The stores the user disconnected, from the saved list. */
+function savedOff(raw: string | null | undefined): Provider[] {
+  try {
+    const { off } = JSON.parse(raw ?? "null") ?? {};
+    return Array.isArray(off)
+      ? PROVIDERS.filter((provider) => off.includes(provider))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Saved data that is cut off, or no record at all. */
 function damaged(raw: string) {
   try {
@@ -317,6 +325,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   /** The area changed before the list could be read. */
   const moved = useRef(false);
   const [firstRun, setFirstRun] = useState(false);
+  /** The stores the user disconnected: nothing sets them up by itself. */
+  const [off, setOff] = useState<Provider[]>([]);
   const scope = area?.scope;
   /** Not proven by the store's page. The user's yes changes only what counts. */
   const [unshown, setUnshown] = useState<Provider[]>([]);
@@ -368,6 +378,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         setList("read");
         setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
         const raw = current?.[1];
+        setOff((previous) => [...new Set([...previous, ...savedOff(raw)])]);
         const saved: Connections =
           !scope || !raw
             ? {}
@@ -446,12 +457,13 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           scope,
           unshown,
           placeRule: 2,
+          ...(off.length && { off }),
           ...(Object.keys(yes).length && { byYou: yes }),
           // Only which stores, never what they showed.
           ...(elsewhere.length && { elsewhere }),
         }),
       ).catch(() => undefined);
-  }, [ready, list, states, scope, unshown, yes, elsewhere]);
+  }, [ready, list, states, scope, unshown, yes, elsewhere, off]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
@@ -474,6 +486,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     sessions,
     observe,
     firstRun,
+    off,
     /** The stores whose prices don't count. */
     unshown: notCounted,
     /** The stores that count on the user's word only. */
@@ -548,12 +561,14 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setYes({});
       setDiffers([]);
       setElsewhere([]);
+      if (forget) setOff([]);
       setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
     states: states ?? {},
     record,
     /** `missing`: its page doesn't prove the place. `held`: a yes waits, too, until the header is read again. */
     connect: (provider: Provider, missing = false, held = false) => {
+      setOff((stores) => stores.filter((store) => store !== provider));
       if (!missing) {
         dropYes(provider);
         markElsewhere(provider, false);
@@ -574,6 +589,9 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       record(provider, "connected");
     },
     disconnect: (provider: Provider) => {
+      setOff((stores) =>
+        stores.includes(provider) ? stores : [...stores, provider],
+      );
       setSessions(({ [provider]: _, ...rest }) => rest);
       setUnshown((previous) => previous.filter((p) => p !== provider));
       dropYes(provider);
@@ -994,10 +1012,6 @@ export function StorePage({
     const timer = setTimeout(
       () => {
         channel.current = "";
-        if (point)
-          storefront.current?.injectJavaScript(
-            'window.dispatchEvent(new Event("thriftto-location-finished"));true;',
-          );
         setSyncing(false);
         if (blank) return onBlank();
         setNotice(`Finish location on ${name}`);
@@ -1010,7 +1024,7 @@ export function StorePage({
           : storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [syncing, blank, name, page.provider, point]);
+  }, [syncing, blank, name, page.provider]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the host of a page that is neither the store's nor a known payment page. */
@@ -1132,8 +1146,6 @@ export function StorePage({
       />
     </PlaceWatchContext>
   );
-  const mapPoint =
-    !background && signIn === "flipkart-minutes" && displayArea?.point;
   const browser = (
     <>
       {verificationPages}
@@ -1144,17 +1156,15 @@ export function StorePage({
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
-          ...((mapPoint || page.mode === "session") && {
+          // A look at the place must not move it.
+          ...ownPosition(page.provider, checkOnly ? undefined : displayArea),
+          ...(page.mode === "session" && {
             onNavigationStateChange: ({ url }: { url: string }) => {
               // Not every change of address is a load, so this is watched too.
               if (url !== ownAddress.current) {
                 ownAddress.current = url;
                 dropSignIn();
               }
-              if (mapPoint && url.split("?")[0] === minutesAddressMap)
-                storefront.current?.injectJavaScript(
-                  storePositionScript(minutesAddressMap, mapPoint),
-                );
             },
           }),
           ...(page.mode === "checkout" && {
@@ -1165,15 +1175,6 @@ export function StorePage({
                 setShownHost(web.hostname);
             },
           }),
-          ...(sync &&
-            point && {
-              injectedJavaScriptBeforeContentLoaded: storePositionScript(
-                page.uri,
-                point,
-              ),
-              injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
-              geolocationEnabled: false,
-            }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return;
             if (nativeEvent.url) shown.current = nativeEvent.url;
@@ -1309,9 +1310,12 @@ export function StorePage({
                 (state === "unknown" &&
                   addressUrl === page.uri &&
                   // On the open page the user first gets the chance to set the place.
-                  (background ||
-                    saidDone.current ||
-                    page.provider === "instamart"))
+                  (saidDone.current ||
+                    page.provider === "instamart" ||
+                    // Prices prove no place. Without one to read there is nothing the user could say yes to, or see is wrong.
+                    (background &&
+                      placeOf(page.provider, header.current, { pin, locality })
+                        .says !== "nothing")))
               ) {
                 dropRefusal?.();
                 finish(state === "unknown");
@@ -1773,6 +1777,7 @@ function HiddenPage({
   if (switching)
     return createElement(Web, {
       ...shared,
+      ...ownPosition(job.provider),
       source: { uri: switching },
       style: StyleSheet.absoluteFill,
       onShouldStartLoadWithRequest: (request) => {
@@ -1970,11 +1975,14 @@ function JobPage({
     channel.invalidate();
     report(job.id, { type: "error", url: job.url });
   };
+  const position = ownPosition(job.provider);
   return createElement(Web, {
     ...shared,
+    ...position,
     ref: web,
     ...((job.kind === "search" || listed) && {
       injectedJavaScriptBeforeContentLoaded:
+        position.injectedJavaScriptBeforeContentLoaded +
         (job.kind === "search"
           ? `if(window===top)window.ReactNativeWebView?.postMessage(${JSON.stringify(ALIVE)});`
           : "") +

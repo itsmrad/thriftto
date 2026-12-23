@@ -2,17 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { minutesAddressSwitch } from "../bridge.ts";
+import { PROVIDERS, type Provider, STORES } from "../capture.ts";
 import {
+  type Area,
   type Coordinates,
   restoreArea,
   sameDeliveryArea,
 } from "../location.ts";
 import { setupPage } from "../search.ts";
-import {
-  minutesAddressMap,
-  storePoint,
-  storePositionScript,
-} from "../store-point.ts";
+import { ownPosition, storePoint } from "../store-point.ts";
 
 const point = { latitude: 19, longitude: 73 };
 const area = { pin: "400001", locality: "Sample Area", unit: "Private Unit" };
@@ -251,108 +249,232 @@ test("delivery scope changes on a move over 200 m, not a display edit", () => {
   assert.ok(!sameDeliveryArea(saved, { ...saved, pin: "560001" }));
 });
 
-test("only the intended store origin can read the selected point", async () => {
-  const origin = "https://www.bigbasket.com";
-  const script = storePositionScript(`${origin}/`, point);
-  const navigator = {} as Navigator;
-  const window = new EventTarget();
-  const location = new URL(origin);
-  for (const [href, top] of [
-    ["https://example.org/", window],
-    [`${origin}/account`, window],
-    [location.href, {}],
-  ]) {
-    runInNewContext(script, { window, top, location: { href }, navigator });
-    assert.equal(navigator.geolocation, undefined);
+const real = { latitude: 1, longitude: 1 };
+const told = ["bigbasket", "jiomart", "instamart", "flipkart-minutes"];
+const chosen = { ...area, point };
+
+/** One page or frame of a phone whose own position is `real`. Every load runs the script as the app gives it. */
+function opened(
+  provider: Provider,
+  {
+    href = setupPage(provider, "address").uri,
+    top = true,
+    area = chosen as Area | null,
+    origin = "",
+  } = {},
+) {
+  const window = Object.assign(new EventTarget(), { origin });
+  const native = (ok: (at: unknown) => void) => ok({ coords: real });
+  const asked = test.mock.fn(async ({ name }: { name: string }) => ({
+    name,
+    state: "prompt",
+  }));
+  // As in a browser: the functions stand on the prototypes, and the page can replace them.
+  class Geolocation {}
+  Object.assign(Geolocation.prototype, {
+    getCurrentPosition: native,
+    watchPosition: native,
+    clearWatch() {},
+  });
+  class Permissions {}
+  Object.assign(Permissions.prototype, { query: asked });
+  const geolocation = new Geolocation() as globalThis.Geolocation;
+  const permissions = new Permissions() as { query: typeof asked };
+  class Navigator {
+    get geolocation() {
+      return geolocation;
+    }
+    get permissions() {
+      return permissions;
+    }
   }
-  runInNewContext(script, {
-    window,
-    top: window,
-    location,
-    navigator,
-    setTimeout,
-    clearTimeout,
+  const navigator = new Navigator();
+  const location = new URL(href);
+  const run = () =>
+    runInNewContext(
+      ownPosition(provider, area).injectedJavaScriptBeforeContentLoaded,
+      {
+        window,
+        top: top ? window : {},
+        location,
+        navigator,
+        EventTarget,
+        setTimeout,
+        clearTimeout,
+      },
+    );
+  run();
+  /** What the store gets when the user taps "Allow": a position, or the refusal's code. */
+  const tap = (
+    how: "getCurrentPosition" | "watchPosition" = "getCurrentPosition",
+  ) =>
+    new Promise<unknown>((resolve) =>
+      navigator.geolocation[how](
+        ({ coords }) => resolve([coords.latitude, coords.longitude]),
+        ({ code }) => resolve(code),
+      ),
+    );
+  return { window, location, navigator, native, asked, run, tap };
+}
+
+for (const provider of PROVIDERS) {
+  const answer = told.includes(provider)
+    ? [point.latitude, point.longitude]
+    : 1;
+  const name = STORES[provider].name;
+  const own = `https://${STORES[provider].host}`;
+  test(`${name} never gets the phone's own position, whatever happens before the user's tap`, async (t) => {
+    const rows: [string, () => ReturnType<typeof opened>][] = [
+      ["the set-up still runs", () => opened(provider)],
+      ...[
+        "thriftto-location-finished",
+        "hashchange",
+        "popstate",
+        "pagehide",
+      ].map((event): [string, () => ReturnType<typeof opened>] => [
+        `after ${event}`,
+        () => {
+          const page = opened(provider);
+          page.window.dispatchEvent(new Event(event));
+          return page;
+        },
+      ]),
+      [
+        "the start address with an addition",
+        () =>
+          opened(provider, {
+            href: `${setupPage(provider, "address").uri}#?a=1`,
+          }),
+      ],
+      [
+        "the address changed within the page",
+        () => {
+          const page = opened(provider);
+          page.location.pathname = "/account";
+          return page;
+        },
+      ],
+      [
+        "another of its pages",
+        () => opened(provider, { href: `${own}/x/1?a=1` }),
+      ],
+      [
+        "its own frame",
+        () => opened(provider, { href: `${own}/map`, top: false }),
+      ],
+      [
+        "a frame on a host of its own",
+        () =>
+          opened(provider, {
+            href: `https://maps.${own.replace(/^https:\/\/(www\.)?/, "")}/`,
+            top: false,
+          }),
+      ],
+      [
+        "a frame without an address",
+        () =>
+          opened(provider, { href: "about:blank", origin: own, top: false }),
+      ],
+      [
+        "the script runs twice",
+        () => {
+          const page = opened(provider);
+          page.run();
+          return page;
+        },
+      ],
+    ];
+    for (const [row, open] of rows)
+      await t.test(row, async () => {
+        const page = open();
+        assert.deepEqual(await page.tap(), answer);
+        assert.deepEqual(await page.tap("watchPosition"), answer);
+      });
+    await t.test("no point is known", async () => {
+      const typed = { pin: "400002", locality: "Never Looked Up" };
+      for (const area of [typed, null])
+        assert.equal(await opened(provider, { area }).tap(), 1);
+    });
+    await t.test(
+      "a page that wraps the function still works, with our answer",
+      async () => {
+        const page = opened(provider);
+        const geo = page.navigator.geolocation;
+        const before = geo.getCurrentPosition;
+        const calls = test.mock.fn();
+        // A frozen object would throw here, as this file is strict like a store's module.
+        geo.getCurrentPosition = function (...given) {
+          calls();
+          return before.apply(this, given);
+        };
+        assert.deepEqual(await page.tap(), answer);
+        assert.equal(calls.mock.callCount(), 1);
+        // Nothing stands on the page's own objects but what the page put there.
+        assert.deepEqual(Object.getOwnPropertyNames(page.navigator), []);
+        assert.deepEqual(Object.getOwnPropertyNames(geo), [
+          "getCurrentPosition",
+        ]);
+        Reflect.deleteProperty(geo, "getCurrentPosition");
+        assert.deepEqual(await page.tap(), answer);
+      },
+    );
+    await t.test("the permission says the same", async () => {
+      const page = opened(provider);
+      const state = async (name: string) =>
+        (await page.navigator.permissions.query({ name })).state;
+      assert.equal(
+        await state("geolocation"),
+        answer === 1 ? "denied" : "prompt",
+      );
+      await page.tap();
+      assert.equal(
+        await state("geolocation"),
+        answer === 1 ? "denied" : "granted",
+      );
+      assert.equal(page.asked.mock.callCount(), 0);
+      await state("camera");
+      assert.equal(page.asked.mock.callCount(), 1);
+    });
+    await t.test("a page of another host is left alone", () => {
+      for (const [href, origin] of [
+        ["https://example.org/", ""],
+        [`https://${STORES[provider].host}.example.org/`, ""],
+        [`https://not${own.replace(/^https:\/\/(www\.)?/, "")}/`, ""],
+        ["https://api.razorpay.com/", ""],
+        ["about:blank", "https://example.org"],
+        ["about:blank", "null"],
+      ] as const) {
+        const page = opened(provider, { href, origin, top: false });
+        const { getCurrentPosition, watchPosition } =
+          page.navigator.geolocation;
+        assert.equal(getCurrentPosition, page.native, href);
+        assert.equal(watchPosition, page.native, href);
+        assert.equal(page.navigator.permissions.query, page.asked, href);
+      }
+    });
   });
-  const position = await new Promise<GeolocationPosition>((resolve) =>
-    navigator.geolocation.getCurrentPosition(resolve),
-  );
-  assert.equal(position.coords.latitude, point.latitude);
-  assert.equal(position.coords.longitude, point.longitude);
-  const read = navigator.geolocation.getCurrentPosition;
-  const received = test.mock.fn();
-  read(received);
-  location.pathname = "/account";
+}
+
+test("a cleared watch gets nothing, and a refusal without a listener breaks nothing", async () => {
+  const { navigator } = opened("bigbasket");
+  const geo = navigator.geolocation;
+  const heard = test.mock.fn();
+  geo.clearWatch(geo.watchPosition(heard));
+  opened("zepto").navigator.geolocation.getCurrentPosition(heard);
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(received.mock.callCount(), 0);
-  assert.equal(navigator.geolocation, undefined);
-  location.pathname = "/";
-  runInNewContext(script, {
-    window,
-    top: window,
-    location,
-    navigator,
-    setTimeout,
-    clearTimeout,
-  });
-  window.dispatchEvent(new Event("thriftto-location-finished"));
-  assert.equal(navigator.geolocation, undefined);
-  assert.equal(storePositionScript("https://example.org/", point), "");
-  assert.notEqual(
-    storePositionScript(setupPage("instamart", "address").uri, point),
-    "",
-  );
-  assert.equal(storePositionScript(origin, { ...point, longitude: NaN }), "");
+  assert.equal(heard.mock.callCount(), 0);
 });
 
-test("only the top-level Flipkart Add New map receives the confirmed delivery point", async () => {
-  const script = storePositionScript(minutesAddressMap, point);
-  const window = new EventTarget();
-  const original = {
-    getCurrentPosition: test.mock.fn(),
-    watchPosition: () => 0,
-    clearWatch: () => {},
-  };
-  const navigator: Pick<Navigator, "geolocation"> = { geolocation: original };
-  const location = new URL(minutesAddressMap);
-  function load(href: string, top = window) {
-    location.href = href;
-    runInNewContext(script, {
-      window,
-      top,
-      navigator,
-      location,
-      Event,
-      setTimeout,
-      clearTimeout,
-    });
-  }
-  for (const url of [
-    "https://www.flipkart.com/my-account",
-    "https://www.flipkart.com/account/addresses",
-    minutesAddressMap.replace(/\/add$/, "/edit"),
-    `${minutesAddressMap}itional`,
-    minutesAddressMap.replace("www.flipkart.com", "example.org"),
-  ]) {
-    load(url);
-    load(url);
-    assert.equal(navigator.geolocation, original);
-  }
-  load(minutesAddressMap, new EventTarget());
-  assert.equal(navigator.geolocation, original);
-  for (const url of [
-    minutesAddressMap,
-    `${minutesAddressMap}?source=account`,
-  ]) {
-    load(url);
-    const position = await new Promise<GeolocationPosition>((resolve) =>
-      navigator.geolocation.getCurrentPosition(resolve),
-    );
-    assert.equal(position.coords.latitude, point.latitude);
-    assert.equal(position.coords.longitude, point.longitude);
-    window.dispatchEvent(new Event("pagehide"));
-    assert.equal(navigator.geolocation, original);
-  }
-  assert.equal(original.getCurrentPosition.mock.callCount(), 0);
+test("a typed area's point is given once a set-up has looked it up", async () => {
+  const typed = { pin: "400003", locality: "Typed Area" };
+  assert.equal(await opened("bigbasket", { area: typed }).tap(), 1);
+  await storePoint(typed, {
+    geocodeAsync: async () => [point],
+    reverseGeocodeAsync: async () => [
+      { postalCode: typed.pin, isoCountryCode: "IN" },
+    ],
+  });
+  assert.deepEqual(await opened("bigbasket", { area: typed }).tap(), [19, 73]);
 });
 
 test("Minutes only follows an address switch back to the requested search", () => {

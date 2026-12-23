@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detectPin, pinArea } from "../location.ts";
+import { detectPin, onePin, pinArea } from "../location.ts";
 
 const address = { isoCountryCode: "IN", postalCode: "400001" };
 const device = {
@@ -12,9 +12,11 @@ const device = {
 };
 
 function lookup(overrides: Partial<Parameters<typeof detectPin>[0]>) {
-  return new Promise<{ error: string } | { pin: string }>((resolve) => {
-    detectPin({ ...device, ...overrides }, resolve);
-  });
+  return new Promise<{ error: string } | { pin: string; city: string }>(
+    (resolve) => {
+      detectPin({ ...device, ...overrides }, resolve);
+    },
+  );
 }
 
 test("any valid Indian PIN selects an area", () => {
@@ -27,6 +29,7 @@ test("any valid Indian PIN selects an area", () => {
 test("lookup only suggests a PIN and rejects uncertain country or postal data", async () => {
   assert.deepEqual(await lookup({ geocode: async () => [address, address] }), {
     pin: address.postalCode,
+    city: "",
   });
   for (const results of [
     [],
@@ -75,7 +78,7 @@ test("time spent deciding location permission does not consume the lookup timeou
       return true;
     },
   });
-  assert.deepEqual(result, { pin: address.postalCode });
+  assert.deepEqual(result, { pin: address.postalCode, city: "" });
 });
 
 test("cancellation and timeout discard late fixes without geocoding", async (t) => {
@@ -107,4 +110,29 @@ test("cancellation and timeout discard late fixes without geocoding", async (t) 
     if (timeout)
       assert.match(done.mock.calls[0]?.arguments[0].error, /timed out/);
   }
+});
+
+test("a looked-up point gives its city only when its addresses agree on one, and the PIN either way", async () => {
+  const at = (...cities: (string | null)[]) =>
+    onePin(cities.map((city) => ({ ...address, city })));
+  const pin = address.postalCode;
+  assert.deepEqual(at("Mumbai"), { pin, city: "Mumbai" });
+  assert.deepEqual(at(" Mumbai ", "Mumbai"), { pin, city: "Mumbai" });
+  for (const cities of [
+    [null],
+    [""],
+    ["Mumbai", null],
+    ["Mumbai", "Thane"],
+    ["Sector 43"],
+    ["Mumbai, Maharashtra"],
+  ])
+    assert.deepEqual(at(...cities), { pin, city: "" }, cities.join());
+  assert.equal(
+    onePin([{ ...address, postalCode: null, city: "Mumbai" }]),
+    undefined,
+  );
+  assert.deepEqual(
+    await lookup({ geocode: async () => [{ ...address, city: "Mumbai" }] }),
+    { pin, city: "Mumbai" },
+  );
 });
