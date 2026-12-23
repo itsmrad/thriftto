@@ -644,7 +644,12 @@ export function StorePage({
       () => onTimeout("retry", false, false, "no answer in time"),
       storeTimeout(page.provider),
     );
-    return () => clearTimeout(silence.current);
+    // Silence while the app is away says nothing about the store: then 3x, as before.
+    const away = AppState.addEventListener("change", stopSilence);
+    return () => {
+      away.remove();
+      stopSilence();
+    };
   }, [awaited, page.provider]);
   /** The page itself was refused or showed a check. */
   const halted = useRef(false);
@@ -1022,7 +1027,6 @@ export function StorePage({
             });
           },
           onLoad: (event) => {
-            clearTimeout(silence.current);
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
             if (settled.current) return setLoaded(true);

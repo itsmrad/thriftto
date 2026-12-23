@@ -1754,8 +1754,13 @@ function Compare() {
               checkOnly={recheck}
               movedAway={() => doubt(provider)}
               background
-              // Only where giving up lets a waiting store start.
-              hurry={!retry && !recheck && wanted.length > activeSync.length}
+              // Only where giving up lets a waiting store start. Android's page says it is there only once loaded.
+              hurry={
+                Platform.OS === "ios" &&
+                !retry &&
+                !recheck &&
+                wanted.length > activeSync.length
+              }
               displayArea={area}
               page={setupPage(provider, "address")}
               pin={area.pin}
