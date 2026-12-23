@@ -3169,6 +3169,7 @@ test("a row that orders, pays, agrees or installs is never pressed, though it na
       "Place order",
       "Order now",
       "Checkout",
+      "Purchase",
       "Payment",
       "Terms and conditions",
       "I consent",
@@ -3425,5 +3426,30 @@ test("BigBasket and JioMart confirm only a card that shows our place", () => {
       ["row"],
       provider,
     );
+  }
+});
+
+test("a moved page's header with our PIN beside a name or a label is still our place", () => {
+  const moved = (provider: Provider, place: string) =>
+    looked(
+      provider,
+      `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">${place}</div></header>`,
+      false,
+      "/item/1",
+      true,
+    );
+  for (const provider of PROVIDERS_HERE.filter((p) => p !== "instamart")) {
+    for (const place of [
+      "Deliver to Rahul - Gurugram 122009",
+      "Pincode: 122009",
+      "Deliver to 122009 Change",
+    ])
+      assert.equal(moved(provider, place), "synced", `${provider} ${place}`);
+    for (const place of [
+      "Sector 9, Gurugram 122009",
+      "Deliver to Sector 9 - Gurugram 122009",
+      "Deliver to Rahul - Sample City 122009",
+    ])
+      assert.equal(moved(provider, place), "manual", `${provider} ${place}`);
   }
 });

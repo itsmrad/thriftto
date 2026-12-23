@@ -2,7 +2,7 @@ import { words } from "./place-words";
 
 /** Ordering, paying, consenting and installing: no control that says one of these is pressed. */
 export const refuses =
-  /\b(?:order|checkout|check out|pay|payment|buy|agree|agreeing|accept|accepting|consent|consenting|allow|allowing|policy|terms|install|download|(?:open|get|use) (?:the |our )?app|subscribe)\b/i;
+  /\b(?:order|purchase|checkout|check out|pay|payment|buy|agree|agreeing|accept|accepting|consent|consenting|allow|allowing|policy|terms|install|download|(?:open|get|use) (?:the |our )?app|subscribe)\b/i;
 
 /** What a control says, without the words of our own place: "Cart Road" may be where we are. */
 export function saying(control: Element, locality = "") {
