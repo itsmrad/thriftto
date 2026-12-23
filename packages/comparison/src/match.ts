@@ -131,7 +131,7 @@ const MODEL_WORDS = new Set(
  *  apart. Every other word that one side lacks makes the pair "unsure", so this
  *  list only grows on hand-checked real pairs. */
 const HARMLESS = new Set(
-  "with mic in on over the ear wireless bluetooth neckband earphones headphones headset gaming battery life playback playtime fast charge dual pair low latency magnetic buds app support ipx7 noise cancelling smartphone ram storage men sneakers".split(
+  "with in on over the ear neckband earphones headphones headset battery life playback playtime fast charge dual pair low latency magnetic buds app support ipx7 smartphone ram storage men sneakers".split(
     " ",
   ),
 );
@@ -353,7 +353,7 @@ function read(offer: Offer) {
     /** Every word but the pack, for the last look at what one side lacks. */
     said: wordsOf(
       `${kind === "packed" ? pack.nameText : title.replace(COUNT, " ")} | ${line}`,
-    ),
+    ).map((word) => (word === "wireless" ? "bluetooth" : word)),
     // Core allows 300 characters, so a title that long was probably cut.
     cut: offer.title.length >= 300,
     pricePaise: offer.pricePaise,
@@ -588,7 +588,11 @@ function lacks(a: Side, b: Side, kind: string) {
   ]);
   return a.said.some(
     (word) =>
-      !known.has(word) && !HARMLESS.has(word) && !/^\d+[gt]b$/.test(word),
+      !known.has(word) &&
+      !HARMLESS.has(word) &&
+      !/^\d+[gt]b$/.test(word) &&
+      // Only wired earphones are sold with and without one.
+      !(word === "mic" && a.said.includes("bluetooth")),
   );
 }
 

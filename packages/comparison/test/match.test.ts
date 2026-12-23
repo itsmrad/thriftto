@@ -158,7 +158,7 @@ const PAIRS: [string, Offer, Offer, string][] = [
   [
     "3 M/M same model number",
     amazon(
-      "Sony WH-1000XM5 Wireless Noise Cancelling Over Ear Headphones with Mic, 30 Hours Battery (Black)",
+      "Sony WH-1000XM5 Wireless Bluetooth Over Ear Headphones with Mic, 30 Hours Battery (Black)",
       { modelNumber: "WH-1000XM5" },
     ),
     flipkart("SONY WH 1000XM5 with 30 Hours Battery Life Bluetooth Headset", {
@@ -344,6 +344,22 @@ const TRAPS: [string, Offer, Offer][] = [
   ],
   ["case after the bracket", buds(`${BUDS} Case Cover`), budsF(BUDS)],
   ["left bud only", buds(`${BUDS} Left`), budsF(BUDS)],
+  [
+    "wired / wireless",
+    amazon("HyperX Cloud 2 Headset (Black)"),
+    flipkart("HyperX Cloud 2 Wireless Headset (Black)", { brand: "HyperX" }),
+  ],
+  [
+    "with and without a mic",
+    buds("boAt Bassheads 100 Earphones (Black)"),
+    budsF("boAt Bassheads 100 Earphones with Mic (Black)"),
+  ],
+  [
+    "noise cancelling on one side",
+    buds(BUDS),
+    budsF(`${BUDS} Noise Cancelling`),
+  ],
+  ["other words on each side", buds(`${BUDS} Star`), budsF(`${BUDS} Elite`)],
   ["a battery for it", amazon(`${PHONE} Battery`), phone(PHONE)],
   ["a pouch for it", amazon(`${PHONE} Pouch`), phone(PHONE)],
   ["a word nobody planned for", buds(`${BUDS} Damaged`), budsF(BUDS)],
@@ -602,7 +618,7 @@ const EXACT: [string, Offer, Offer, string][] = [
   [
     "other kinds of one brand are not related",
     buds(BUDS),
-    budsF("boAt Airdopes 141 T-shirt (Black)"),
+    budsF("boAt T-shirt (Black)"),
     "no match",
   ],
   [
