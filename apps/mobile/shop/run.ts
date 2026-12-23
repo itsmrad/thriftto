@@ -1,0 +1,220 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { AmazonRead } from "@thriftto/capture";
+import { readShopLink } from "@thriftto/core/links";
+import { type ListingKey, pageReadSchema } from "@thriftto/core/shop";
+import { type Adapter, pageAnswerSchema } from "@thriftto/core/source";
+import { randomUUID } from "expo-crypto";
+import { pageScripts, sources } from "../capture.bundle.ts";
+import { createLimiter } from "../engine/limiter.ts";
+
+/** One shop. A second one is a `<name>-source.ts` and a `<name>-inject.ts` beside Amazon's. */
+export type ShopSource = Adapter & {
+  name: string;
+  search: (words: string) => string;
+  product: (id: string) => string;
+  /** The page at `href` is the one asked for, perhaps under a longer address. */
+  shows: (asked: string, href: string) => boolean;
+};
+export type ShopRead =
+  | Exclude<AmazonRead, { state: "blocked" }>
+  | { state: "blocked"; retryAt: string }
+  | { state: "unreached"; why: "offline" | "timeout" };
+type Answer = Exclude<ShopRead, { state: "blocked" }> | { state: "blocked" };
+type PageKind = "search" | "product";
+export type Load = {
+  id: string;
+  source: ShopSource;
+  page: PageKind;
+  url: string;
+  end: (answer: Answer) => void;
+};
+
+export const shops = (sources as readonly Adapter[]).filter(
+  (source): source is ShopSource => source.mode === "shopping",
+);
+export const LOAD_MS = 30_000;
+const MAX_MESSAGE = 1_000_000;
+
+// Only this screen's pages count here: Amazon Now loads its own pages on the same site.
+export const limiter = createLimiter({
+  storage: {
+    read: () => AsyncStorage.getItem("thriftto:shop-pauses"),
+    write: (value) => AsyncStorage.setItem("thriftto:shop-pauses", value),
+  },
+});
+
+let loads: readonly Load[] = [];
+const listeners = new Set<() => void>();
+function show(next: readonly Load[]) {
+  loads = next;
+  for (const listener of listeners) listener();
+}
+export const mountedLoads = () => loads;
+export function onLoads(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+/** One page load and its one result. It never rejects and never loads again by itself. */
+export function readPage(
+  source: ShopSource,
+  page: PageKind,
+  url: string,
+  signal?: AbortSignal,
+) {
+  return new Promise<ShopRead>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const finish = (read: () => ShopRead) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", quit);
+      show(loads.filter((load) => load !== mine));
+      slot?.release();
+      resolve(read());
+    };
+    const time = (at: number) => new Date(at).toISOString();
+    const quit = () => finish(() => ({ state: "unreached", why: "timeout" }));
+    const mine: Load = {
+      id: randomUUID(),
+      source,
+      page,
+      url,
+      end: (answer) =>
+        finish(() => {
+          if (answer.state === "blocked")
+            return {
+              state: "blocked",
+              retryAt: time(limiter.pause(source.site)),
+            };
+          if (answer.state === "ok" || answer.state === "empty")
+            limiter.good(source.site);
+          return answer;
+        }),
+    };
+    if (signal?.aborted) return quit();
+    signal?.addEventListener("abort", quit);
+    let slot: { release: () => void } | undefined;
+    slot = limiter.acquire(source, "read", {
+      start() {
+        timer = setTimeout(quit, LOAD_MS);
+        show([...loads, mine]);
+      },
+      stop: quit,
+      refused: (retryAt) =>
+        finish(() => ({ state: "blocked", retryAt: time(retryAt) })),
+    });
+    if (done) slot.release();
+  });
+}
+
+/** What the app puts into a page of the shop. The code goes to no other host. */
+export function pageCode({ id, source, page }: Load) {
+  return `(()=>{if(window!==top||location.protocol!=="https:"||!${JSON.stringify(source.hosts)}.includes(location.hostname))return;
+const thriftto=${JSON.stringify({ id, page })};
+${pageScripts[source.id] ?? ""}
+})();true;`;
+}
+
+export function onShop(source: ShopSource, href: string) {
+  const url = URL.parse(href);
+  return (
+    url?.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !url.port &&
+    source.hosts.includes(url.hostname)
+  );
+}
+
+const answerSchema = pageAnswerSchema(pageReadSchema);
+const misread = (code: string): Answer => ({ state: "changed", code });
+
+/**
+ * Checks a message from the page. `undefined`: not from our script, so it counts for nothing.
+ * `sender` is the page's address, on Android only its origin.
+ */
+export function pageAnswer(
+  load: Load,
+  sender: string,
+  message: string,
+  now = new Date(),
+): Answer | undefined {
+  const { source, page, url } = load;
+  if (!onShop(source, sender)) return;
+  if (message.length > MAX_MESSAGE) return misread("tooLong");
+  let said: { id?: unknown; href?: unknown; answer?: unknown } | null;
+  try {
+    said = JSON.parse(message);
+  } catch {
+    return;
+  }
+  if (said?.id !== load.id) return;
+  const parsed = answerSchema.safeParse(said.answer);
+  if (!parsed.success) return misread("badAnswer");
+  const answer = parsed.data;
+  const at = now.toISOString();
+  switch (answer.state) {
+    case "needs-user":
+      return answer.why === "sign-in" || answer.why === "check"
+        ? { state: "needs-user", why: answer.why }
+        : misread("badAnswer");
+    case "closed":
+      return misread("badAnswer");
+    case "blocked":
+    case "changed":
+      return answer;
+  }
+  if (
+    typeof said.href !== "string" ||
+    !onShop(source, said.href) ||
+    !source.shows(url, said.href)
+  )
+    return misread("otherPage");
+  if (answer.state === "empty")
+    return page === "search" ? { state: "empty", at } : misread("badAnswer");
+  const { offers } = answer.data;
+  const ids = new Set(offers.map((offer) => offer.key.storeProductId));
+  if (
+    !offers.length ||
+    ids.size !== offers.length ||
+    offers.some(
+      (offer) =>
+        offer.key.store !== source.id ||
+        offer.seen.page !== page ||
+        offer.seen.by !== "this-phone" ||
+        (page === "product" && !source.shows(url, offer.url)),
+    )
+  )
+    return misread("badAnswer");
+  return {
+    state: "ok",
+    at,
+    data: {
+      ...answer.data,
+      offers: offers.map((offer) => ({
+        ...offer,
+        seen: { ...offer.seen, at },
+      })),
+    },
+  };
+}
+
+/** The shop's own page of a product, or nothing for a link that isn't one. */
+export function productLink(href: string) {
+  const link = readShopLink(href);
+  return link.status === "product" ? link.url : undefined;
+}
+
+/** For the price tracker. It needs `<ShopPages />` on screen, which `<Shopping />` brings. */
+export async function readProduct(
+  key: ListingKey,
+  signal?: AbortSignal,
+): Promise<ShopRead> {
+  const source = shops.find((shop) => shop.id === key.store);
+  const url = source && productLink(source.product(key.storeProductId));
+  return url
+    ? readPage(source, "product", url, signal)
+    : { state: "changed", code: "badKey" };
+}

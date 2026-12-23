@@ -95,6 +95,28 @@ export function page(url, store) {
   });
   </script>`;
 }
+/** The shopping screen's saved pages, whole and unchanged. The search words choose one. */
+function shopPage(url) {
+  const q = url.searchParams.get("k");
+  const name =
+    q === null
+      ? "product"
+      : ["blocked", "signin", "changed", "empty"].includes(q)
+        ? q
+        : "search";
+  return readFileSync(
+    new URL(
+      `../packages/capture/test/fixtures/shop-amazon-${name}.html`,
+      import.meta.url,
+    ),
+    "utf8",
+  );
+}
+const HEADERS = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'",
+};
 export function mockServer() {
   const photo = readFileSync(
     new URL("../apps/mobile/assets/products/milk.png", import.meta.url),
@@ -113,14 +135,15 @@ export function mockServer() {
     try {
       if (url.startsWith("/store/"))
         target = URL.parse(decodeURIComponent(url.slice(7)));
+      if (url.startsWith("/shop/")) {
+        const shop = URL.parse(decodeURIComponent(url.slice(6)));
+        if (shop?.origin === "https://www.amazon.in")
+          return res.writeHead(200, HEADERS).end(shopPage(shop));
+      }
     } catch {}
     const store = PROVIDERS.find((id) => STORES[id].host === target?.host);
     if (!store || target.protocol !== "https:") return res.writeHead(404).end();
-    res.writeHead(200, {
-      "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy":
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'",
-    });
+    res.writeHead(200, HEADERS);
     res.end(
       `<!doctype html><meta name="viewport" content="width=device-width"><body>${page(target, store)}</body>`,
     );

@@ -1,0 +1,94 @@
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useWindowDimensions, View } from "react-native";
+import type { WebView } from "react-native-webview";
+import {
+  type Load,
+  mountedLoads,
+  onLoads,
+  onShop,
+  pageAnswer,
+  pageCode,
+} from "./run";
+import { fromPage, inPage, toPage, Web } from "./web";
+
+/** 403, 429 and Amazon's 503 are refusals. */
+const REFUSED = [403, 429, 503];
+
+function HiddenPage({ load }: { load: Load }) {
+  const web = useRef<WebView>(null);
+  const asked = useRef(false);
+  const { width, height } = useWindowDimensions();
+  const { source, url, end } = load;
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{
+        position: "absolute",
+        left: 0,
+        top: 0,
+        opacity: 0,
+        width,
+        height,
+      }}
+    >
+      <Web
+        ref={web}
+        source={{ uri: toPage(url) }}
+        originWhitelist={["*"]}
+        setSupportMultipleWindows={false}
+        javaScriptCanOpenWindowsAutomatically={false}
+        onShouldStartLoadWithRequest={(request) =>
+          request.isTopFrame !== false &&
+          onShop(source, fromPage(request.url, url))
+        }
+        onLoad={({ nativeEvent }) => {
+          if (asked.current) return;
+          if (!onShop(source, fromPage(nativeEvent.url, url)))
+            return end({ state: "changed", code: "otherPage" });
+          asked.current = true;
+          web.current?.injectJavaScript(inPage(pageCode(load), url));
+        }}
+        onMessage={({ nativeEvent }) => {
+          const answer = pageAnswer(
+            load,
+            fromPage(nativeEvent.url, url),
+            nativeEvent.data,
+          );
+          if (answer) end(answer);
+        }}
+        onHttpError={({ nativeEvent }) =>
+          end(
+            REFUSED.includes(nativeEvent.statusCode)
+              ? { state: "blocked" }
+              : { state: "changed", code: `http${nativeEvent.statusCode}` },
+          )
+        }
+        onError={({ nativeEvent }) =>
+          end({
+            state: "unreached",
+            why:
+              nativeEvent.code === -1009 ||
+              /INTERNET_DISCONNECTED/.test(nativeEvent.description)
+                ? "offline"
+                : "timeout",
+          })
+        }
+      />
+    </View>
+  );
+}
+
+/** The pages being read, out of sight. Gone from the screen, they stop. */
+export function ShopPages() {
+  const loads = useSyncExternalStore(onLoads, mountedLoads);
+  useEffect(
+    () => () => {
+      for (const load of mountedLoads())
+        load.end({ state: "unreached", why: "timeout" });
+    },
+    [],
+  );
+  return loads.map((load) => <HiddenPage key={load.id} load={load} />);
+}

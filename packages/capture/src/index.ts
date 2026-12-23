@@ -65,4 +65,9 @@ export {
   readInstamart,
 } from "./parsers/instamart.js";
 export { parseJiomart, readJiomart } from "./parsers/jiomart.js";
+export {
+  type AmazonRead,
+  readAmazonProduct,
+  readAmazonSearch,
+} from "./parsers/shop-amazon.js";
 export { parseZepto, readZepto } from "./parsers/zepto.js";

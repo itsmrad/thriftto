@@ -1,0 +1,116 @@
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { BackHandler, StyleSheet, Text, View } from "react-native";
+import type { WebView } from "react-native-webview";
+import { visibleDecision } from "../bridge";
+import { mock } from "../mock-origin";
+import { space, type as t } from "../tokens";
+import { Button, palette as c, confirmExternal, Icon } from "../ui";
+import { limiter, type ShopSource } from "./run";
+import { toPage, Web } from "./web";
+
+/** The shop's own page. thriftto reads, hides and presses nothing here. */
+export function ShopVisit({
+  source,
+  url,
+  close,
+}: {
+  source: ShopSource;
+  url: string;
+  close: () => void;
+}) {
+  const web = useRef<WebView>(null);
+  const [failed, setFailed] = useState(false);
+  const [earlier, setEarlier] = useState(false);
+  const back = () => (earlier && !failed ? web.current?.goBack() : close());
+  const pressed = useEffectEvent(back);
+  const stopped = useEffectEvent(close);
+  useEffect(() => {
+    const slot = limiter.acquire(source, "user", {
+      start() {},
+      stop: () => stopped(),
+      refused() {},
+    });
+    const key = BackHandler.addEventListener("hardwareBackPress", () => {
+      pressed();
+      return true;
+    });
+    return () => {
+      key.remove();
+      slot.release();
+    };
+  }, [source]);
+  return (
+    <View style={s.root}>
+      <View style={s.bar}>
+        <Button accessibilityLabel="Back" onPress={back}>
+          <Icon name="back" />
+        </Button>
+        <View style={s.names}>
+          <Text accessibilityRole="header" numberOfLines={1} style={s.name}>
+            {source.name}
+          </Text>
+          <Text numberOfLines={1} style={s.note}>
+            Its own page
+          </Text>
+        </View>
+        <Button accessibilityLabel={`Close ${source.name}`} onPress={close}>
+          <Icon name="close" />
+        </Button>
+      </View>
+      {failed ? (
+        <View style={s.failed}>
+          <Text style={s.name}>{source.name}’s page didn’t load</Text>
+          <Text style={s.note}>Check your connection. Nothing was sent.</Text>
+          <Button
+            accessibilityLabel={`Load ${source.name} again`}
+            onPress={() => setFailed(false)}
+            style={s.again}
+          >
+            <Text style={s.againText}>Try again</Text>
+          </Button>
+        </View>
+      ) : (
+        <Web
+          ref={web}
+          source={{ uri: toPage(url) }}
+          style={s.page}
+          originWhitelist={["*"]}
+          sharedCookiesEnabled
+          setSupportMultipleWindows={false}
+          javaScriptCanOpenWindowsAutomatically={false}
+          allowsBackForwardNavigationGestures
+          onNavigationStateChange={(page) => setEarlier(page.canGoBack)}
+          onError={() => setFailed(true)}
+          onShouldStartLoadWithRequest={(request) => {
+            if (mock) return request.url === toPage(url);
+            const decision = visibleDecision(request.url, request.isTopFrame);
+            if (decision === "external") confirmExternal(request.url);
+            return decision === "load";
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { ...StyleSheet.absoluteFill, backgroundColor: c.ink },
+  bar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: space.s,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+  },
+  names: { flex: 1, paddingHorizontal: space.s },
+  name: { ...t.title, color: c.ivory },
+  note: { ...t.meta, color: c.muted },
+  page: { flex: 1 },
+  failed: { padding: space.l, gap: space.s },
+  again: {
+    alignSelf: "flex-start",
+    backgroundColor: c.green,
+    paddingHorizontal: space.l,
+  },
+  againText: { ...t.bodyStrong, color: c.onGreen },
+});

@@ -1,0 +1,189 @@
+import type { Offer } from "@thriftto/core/shop";
+import { useEffect, useEffectEvent } from "react";
+import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ProductImage } from "../ProductImage";
+import { quoteAge } from "../quotes";
+import { numerals, radius, space, type as t } from "../tokens";
+import { Button, palette as c, Icon, Skeleton, useQuoteTime } from "../ui";
+import { PriceHistorySlot } from "./PriceHistorySlot";
+import type { ShopRead } from "./run";
+import { deliveryText, priceText, problem, rupees } from "./words";
+
+/** `row` is what the search showed, there at once. `read` is the product page, when it has answered. */
+export function ShopProduct({
+  row,
+  read,
+  name,
+  again,
+  open,
+  close,
+}: {
+  row: Offer;
+  read: ShopRead | undefined;
+  name: string;
+  again: () => void;
+  open: () => void;
+  close: () => void;
+}) {
+  const now = useQuoteTime();
+  const page = read?.state === "ok" ? read.data.offers[0] : undefined;
+  const offer = page ?? row;
+  const wrong = read && read.state !== "ok" ? problem(read, name) : undefined;
+  const others = page?.variants
+    ?.filter((v) => v.key?.storeProductId !== offer.key.storeProductId)
+    .map((v) => Object.values(v.options).join(", "));
+  const facts = [
+    ["Stock", stock(offer)],
+    ["Delivery", deliveryText(offer)],
+    ["Sold by", offer.seller],
+    ["This option", offer.variantText],
+    ["Other options", others?.join("\n")],
+  ].filter((fact): fact is [string, string] => !!fact[1]);
+  const leave = useEffectEvent(close);
+  useEffect(() => {
+    const key = BackHandler.addEventListener("hardwareBackPress", () => {
+      leave();
+      return true;
+    });
+    return () => key.remove();
+  }, []);
+  return (
+    <View style={s.root}>
+      <View style={s.bar}>
+        <Button accessibilityLabel="Back to results" onPress={close}>
+          <Icon name="back" />
+        </Button>
+        <Text accessibilityRole="header" style={s.name}>
+          {name}
+        </Text>
+      </View>
+      <ScrollView contentContainerStyle={s.content}>
+        <View style={s.picture}>
+          <ProductImage
+            uri={offer.imageUrl ?? row.imageUrl ?? undefined}
+            provider="amazon-now"
+            large
+          />
+        </View>
+        <Text style={s.title}>{offer.title}</Text>
+        <View style={s.prices}>
+          <Text style={[s.price, offer.pricePaise === null && s.none]}>
+            {priceText(offer)}
+          </Text>
+          {offer.pricePaise !== null && offer.mrpPaise !== null && (
+            <Text style={s.note}>
+              MRP <Text style={s.struck}>{rupees(offer.mrpPaise)}</Text>
+            </Text>
+          )}
+        </View>
+        <Text style={s.note}>
+          {quoteAge(offer.seen.at, now).label} at {name}
+          {offer.sponsored ? ", sponsored" : ""}
+        </Text>
+        <PriceHistorySlot offer={offer} />
+        {!read && (
+          <View
+            accessible
+            accessibilityLabel={`Reading ${name}’s product page`}
+          >
+            <Skeleton />
+          </View>
+        )}
+        {wrong && (
+          <View accessibilityLiveRegion="polite" style={s.wrong}>
+            <Text style={s.strong}>{wrong.title}</Text>
+            <Text style={s.note}>{wrong.text}</Text>
+            <Button accessibilityLabel={`Check ${name} again`} onPress={again}>
+              <Text style={s.link}>Try again</Text>
+            </Button>
+          </View>
+        )}
+        {facts.map(([label, value]) => (
+          <View key={label} accessible style={s.fact}>
+            <Text style={s.label}>{label}</Text>
+            <Text style={s.value}>{value}</Text>
+          </View>
+        ))}
+        {(!!offer.extras?.length || offer.withOffers) && (
+          <View style={s.fact}>
+            <Text style={s.label}>With offers</Text>
+            <View style={s.offers}>
+              <Text style={s.note}>
+                Not in the price above. They depend on your card or account.
+              </Text>
+              {offer.withOffers && (
+                <Text style={s.value}>
+                  {rupees(offer.withOffers.paise)}, {offer.withOffers.text}
+                </Text>
+              )}
+              {offer.extras?.map((extra) => (
+                <Text key={extra.text} style={s.value}>
+                  {extra.text}
+                </Text>
+              ))}
+            </View>
+          </View>
+        )}
+      </ScrollView>
+      <Button
+        accessibilityLabel={`Open on ${name}`}
+        onPress={open}
+        style={s.open}
+      >
+        <Text style={s.openText}>Open on {name}</Text>
+      </Button>
+    </View>
+  );
+}
+
+const stock = ({ inStock }: Offer) =>
+  inStock === null ? undefined : inStock ? "In stock" : "Out of stock";
+
+const s = StyleSheet.create({
+  root: { ...StyleSheet.absoluteFill, backgroundColor: c.ink },
+  bar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: space.s,
+  },
+  name: { ...t.title, color: c.ivory, flex: 1 },
+  content: { padding: space.l, paddingTop: space.s, gap: space.s },
+  picture: { width: 220, maxWidth: "100%", alignSelf: "center" },
+  title: { ...t.title, color: c.ivory },
+  prices: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    gap: space.s,
+  },
+  price: {
+    fontSize: 34,
+    lineHeight: 38,
+    fontWeight: "700",
+    color: c.ivory,
+    ...numerals,
+  },
+  none: { ...t.heading, color: c.muted },
+  struck: { textDecorationLine: "line-through" },
+  note: { ...t.meta, color: c.muted, ...numerals },
+  strong: { ...t.bodyStrong, color: c.ivory },
+  wrong: {
+    alignItems: "flex-start",
+    padding: space.m,
+    borderRadius: radius.l,
+    backgroundColor: c.tile,
+  },
+  link: { ...t.bodyStrong, color: c.mint },
+  fact: {
+    flexDirection: "row",
+    gap: space.m,
+    paddingVertical: space.m,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+  },
+  label: { ...t.meta, color: c.muted, width: 96 },
+  value: { ...t.body, color: c.ivory, flexShrink: 1, ...numerals },
+  offers: { flex: 1, gap: space.s },
+  open: { margin: space.l, marginTop: space.s, backgroundColor: c.green },
+  openText: { ...t.bodyStrong, color: c.onGreen },
+});
