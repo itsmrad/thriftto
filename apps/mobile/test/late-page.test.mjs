@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { searchIdentity } from "@thriftto/capture";
+import { act } from "react-test-renderer";
 import { PROVIDERS } from "../capture.ts";
 import { launch } from "./journey.mjs";
 
@@ -201,3 +202,108 @@ test("the setup of other stores goes on beside a late page", async (t) => {
   assert.ok(!settingUp().includes("blinkit.com"));
   assert.ok(PROVIDERS.length > settingUp().length);
 });
+
+const hosts = {
+  blinkit: "blinkit",
+  zepto: "zepto",
+  bigbasket: "bigbasket",
+  "amazon-now": "amazon",
+  "flipkart-minutes": "flipkart",
+  jiomart: "jiomart",
+};
+/** A place answer from the page of the running setup. */
+async function place(ui, host, answer) {
+  await ui.tick(0);
+  const script = await ui.load(pages(ui, host)[0]);
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(pages(ui, host)[0], `thriftto-location:${token}:${answer}`);
+}
+/** A fresh install has its first area; Blinkit connects, the next five ask for their place, then Instamart. */
+async function firstSetup(t) {
+  const ui = await launch(t, true);
+  await ui.send(
+    ui.webs().find((web) => web.source.html),
+    JSON.stringify({ lat: 12, lng: 77 }),
+  );
+  await ui.tick(401);
+  await ui.press("Confirm location");
+  for (const host of Object.values(hosts)) {
+    assert.equal(loads(ui, "swiggy"), 0, "the others go first");
+    await place(ui, host, host === "blinkit" ? "synced" : "address");
+    if (host === "blinkit") await ui.capture(host, [milk("blinkit", 31)]);
+  }
+  await ui.tick(0);
+  assert.equal(pages(ui, "swiggy").length, 1);
+  return ui;
+}
+/** The setup is over, Instamart's row stands, and nothing loads it again. */
+async function staysAt(ui, row, times) {
+  ui.label(row);
+  ui.label(/^Blinkit, Connected/);
+  assert.doesNotMatch(ui.text(), /Syncing/);
+  await ui.tick(10 * 60_000);
+  assert.equal(loads(ui, "swiggy"), times);
+  assert.deepEqual(ui.webs(), []);
+}
+
+test("the first setup connects a slow Instamart by itself, last in line", async (t) => {
+  const ui = await firstSetup(t);
+  await place(ui, "swiggy", "synced");
+  await ui.capture("swiggy", nothingYet);
+  await ui.tick(90_000);
+  await ui.capture("swiggy", [milk("instamart", 25)]);
+  await staysAt(ui, /^Instamart, Connected/, 2);
+});
+
+for (const [what, end, row, times] of [
+  [
+    "refuses",
+    (ui) =>
+      act(async () =>
+        pages(ui, "swiggy")[0].onHttpError({
+          nativeEvent: {
+            url: "https://www.swiggy.com/instamart",
+            statusCode: 403,
+          },
+        }),
+      ),
+    /^Instamart, Didn’t load/,
+    1,
+  ],
+  [
+    "shows a check",
+    (ui) => place(ui, "swiggy", "captcha"),
+    /^Instamart, The store wants you to complete a check/,
+    1,
+  ],
+  [
+    "wants a sign-in",
+    (ui) => place(ui, "swiggy", "login"),
+    /^Instamart, Sign in/,
+    1,
+  ],
+  [
+    "refuses its price check",
+    async (ui) => {
+      await place(ui, "swiggy", "synced");
+      await ui.capture("swiggy", [], "blocked");
+    },
+    /^Instamart, Didn’t load/,
+    2,
+  ],
+  [
+    "shows no price in two minutes",
+    async (ui) => {
+      await place(ui, "swiggy", "synced");
+      await ui.capture("swiggy", nothingYet);
+      await ui.tick(120_000);
+    },
+    /^Instamart, Retry/,
+    2,
+  ],
+])
+  test(`an Instamart that ${what} in the first setup isn't loaded again`, async (t) => {
+    const ui = await firstSetup(t);
+    await end(ui);
+    await staysAt(ui, row, times);
+  });

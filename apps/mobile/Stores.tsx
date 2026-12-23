@@ -740,9 +740,8 @@ export function StorePage({
     let moved = false;
     verification.current = startSearch({
       query: "milk",
-      ...(background
-        ? { timeoutMs: 2 * storeTimeout(page.provider) }
-        : page.provider === "instamart" && { patient: true }),
+      ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
+      ...(page.provider === "instamart" && { patient: true }),
       ...(pin && { pin }),
       connected: [page.provider],
       mount: (active) => {

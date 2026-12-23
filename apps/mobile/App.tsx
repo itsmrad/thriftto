@@ -1055,11 +1055,11 @@ function Compare() {
     // While the saved data can't be read, this may be the first run too.
     const visibleInstamart =
       (firstRun || unread) && !connected.includes("instamart");
-    const providers = PROVIDERS.filter(
-      (provider) =>
-        provider !== first?.provider &&
-        !(visibleInstamart && provider === "instamart"),
-    );
+    // Instamart's page may need two minutes, so it goes last and holds nobody up.
+    const providers = [
+      ...PROVIDERS.filter((provider) => provider !== "instamart"),
+      "instamart" as const,
+    ].filter((provider) => provider !== first?.provider);
     if (first?.provider === "instamart" && visibleInstamart)
       setPage(setupPage(first.provider, "address"));
     else if (first) providers.unshift(first.provider);
@@ -1820,7 +1820,12 @@ function Compare() {
                 if (syncRun.current !== runId) return;
                 if (
                   !retry &&
-                  (outcome?.status === "timed_out" ||
+                  // Instamart's price check has waited two minutes already.
+                  ((outcome?.status === "timed_out" &&
+                    !(
+                      provider === "instamart" &&
+                      located.current.has(`${runId}:${provider}`)
+                    )) ||
                     outcome?.status === "no_results" ||
                     (outcome?.status === "attention" &&
                       outcome.reason === "error" &&

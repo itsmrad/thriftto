@@ -1932,7 +1932,7 @@ test("Minutes offers a login shortcut beside its location setup", () => {
   act(() => renderer.unmount());
 });
 
-test("first-run sync leaves Instamart for a visible visit", () => {
+test("the first sync takes all seven stores, Instamart last", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const { renderer, find } = renderScreen(
     "App",
@@ -1950,8 +1950,9 @@ test("first-run sync leaves Instamart for a visible visit", () => {
     },
   );
   act(() => find("chooser").props.syncAll());
-  assert.equal(find("chooser").props.pending.length, 6);
-  assert.ok(!find("chooser").props.pending.includes("instamart"));
+  const { pending } = find("chooser").props;
+  assert.equal(new Set(pending).size, 7);
+  assert.equal(pending.at(-1), "instamart");
   act(() => renderer.unmount());
 });
 
@@ -2027,11 +2028,11 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(connect.mock.callCount(), 0);
   for (const provider of [
     "zepto",
-    "instamart",
     "bigbasket",
     "amazon-now",
     "flipkart-minutes",
     "jiomart",
+    "instamart",
   ]) {
     const job = jobs()[0];
     assert.equal(job?.props.page.provider, provider);

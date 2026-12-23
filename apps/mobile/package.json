@@ -13,7 +13,7 @@
     "pretypecheck": "node scripts/bundle-capture.mjs",
     "dev": "expo start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.ts test/journeys.test.mjs",
+    "test": "node --test test/*.test.ts test/*.test.mjs",
     "build": "expo export"
   },
   "dependencies": {
