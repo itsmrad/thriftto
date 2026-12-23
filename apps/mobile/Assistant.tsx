@@ -44,6 +44,8 @@ type Props = {
   cart: CartItem[];
   connected: readonly Provider[];
   unconfirmed: readonly Provider[];
+  /** Unconfirmed only until their place is read again, so nothing found there is dropped yet. */
+  rechecking?: readonly Provider[];
 };
 
 const examples = [
@@ -57,17 +59,22 @@ export function Assistant({
   cart,
   connected,
   unconfirmed,
+  rechecking = [],
   add,
   answered,
+  moved,
   reduced,
   searching,
+  working,
 }: Props & {
   consent?: React.ReactNode;
   pin: string | undefined;
   add: (lines: Line[]) => boolean;
   answered: Parameters<typeof startSearch>[0]["update"];
+  moved?: (provider: Provider) => void;
   reduced: boolean;
   searching: boolean;
+  working: (on: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -77,7 +84,7 @@ export function Assistant({
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const run = useRef<ReturnType<typeof startSearch>>(undefined);
   const pending = useRef<AbortController>(undefined);
-  const scope = `${pin}:${connected.join(",")}:${unconfirmed.join(",")}`;
+  const scope = `${pin}:${connected.join(",")}:${unconfirmed.filter((p) => !rechecking.includes(p)).join(",")}`;
   const activeScope = useRef(scope);
   useLayoutEffect(() => {
     if (activeScope.current === scope) return;
@@ -170,7 +177,11 @@ export function Assistant({
       connected: line.store
         ? connected.filter((p) => p === line.store)
         : connected,
-      mount: setJobs,
+      mount: (active) => {
+        setJobs(active);
+        working(active.length > 0);
+      },
+      ...(moved && { moved }),
       update: (provider, result) => {
         if (replied(fitting(result, score))) heard.push(provider);
         answered(provider, result);

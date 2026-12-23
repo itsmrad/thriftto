@@ -247,11 +247,14 @@ export function CartSheet({
   setOrders,
   cart,
   answered,
+  moved,
   heard,
   hear,
   update,
   connected,
   unconfirmed,
+  rechecking = [],
+  working,
   open,
   close,
   reduced,
@@ -268,12 +271,17 @@ export function CartSheet({
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
   answered?: (provider: Provider, outcome?: StoreResult) => void;
+  moved?: (provider: Provider) => void;
   /** Which store answered the last search for which item. */
   heard: readonly string[];
   hear: Hear;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   connected: readonly Provider[];
   unconfirmed: readonly Provider[];
+  /** Unconfirmed only until their place is read again, so nothing found there is dropped yet. */
+  rechecking?: readonly Provider[];
+  /** Whether the cart has store pages of its own at work. */
+  working?: (on: boolean) => void;
   open: (page: Visible) => void;
   close: () => void;
   reduced: boolean;
@@ -333,10 +341,12 @@ export function CartSheet({
       ? `Order ${orders.index + 1} of ${orders.providers.length}: ${STORES[active].name}`
       : undefined;
   useEffect(() => () => run.current?.cancel(), []);
+  useEffect(() => working?.(busy), [busy, working]);
+  useEffect(() => () => working?.(false), [working]);
   // A store was connected or its area confirmed meanwhile, so what this refresh has read may be for another area.
   const areas = JSON.stringify([
     connected,
-    unconfirmed,
+    unconfirmed.filter((provider) => !rechecking.includes(provider)),
     cart.map((item) => item.observedAt),
   ]);
   const lastAreas = useRef(areas);
@@ -361,6 +371,7 @@ export function CartSheet({
     const completed = new Set<string>();
     const partial: ReviewItem[] = [];
     setProgress({ done: 0, total: batch.length });
+    working?.(true);
     function finish(items: ReviewItem[], pending: RecheckJob[]) {
       run.current = undefined;
       stopRefresh.current = undefined;
@@ -407,6 +418,7 @@ export function CartSheet({
       connected,
       jobs: batch,
       mount: setJobs,
+      moved: (job) => moved?.(job.provider),
       update: (job, result) => {
         completed.add(job.id);
         answered?.(job.provider, result);
@@ -474,6 +486,7 @@ export function CartSheet({
       return;
     }
     setRunning({ provider, done: 0, total: 1 });
+    working?.(true);
     let mounting: Job | undefined;
     let release: (() => void) | undefined;
     let reservation: CartItem | undefined;

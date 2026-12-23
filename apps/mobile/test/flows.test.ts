@@ -4856,6 +4856,7 @@ test("an add to the Instamart cart clears an old refusal only with a real answer
           useConnected: () => ({
             connected: ["instamart"],
             states: {},
+            connect() {},
             record() {},
           }),
           HiddenPages: "jobs",

@@ -272,7 +272,13 @@ export type JobEvent =
       readback?: true;
       listingUrl?: string;
     }
-  | { type: "loading"; url: string; switched?: true }
+  | {
+      type: "loading";
+      url: string;
+      switched?: true;
+      /** The store is changing its delivery address by itself. */
+      moved?: true;
+    }
   | {
       type: "error";
       url: string;
@@ -328,6 +334,8 @@ export function runJobs<T>(options: {
   settle: (job: Job, event: JobEvent) => T | undefined;
   timeout: (job: Job) => T;
   update: (job: Job, result: T) => void;
+  /** The store is changing its delivery address by itself, so its place is no longer known. */
+  moved?: ((job: Job) => void) | undefined;
   done: (results: ReadonlyMap<string, T>) => void;
   timeoutMs?: number;
   timers?: Timers;
@@ -390,6 +398,8 @@ export function runJobs<T>(options: {
         timers.clear(run.timer);
         run.timer = limit(run.job);
       }
+      // Said at once: the search may be stopped before it has a result.
+      if (event.type === "loading" && event.moved) options.moved?.(run.job);
       const result = options.settle(run.job, event);
       if (result !== undefined) finish(id, result);
     },
@@ -640,6 +650,7 @@ export function startSearch(options: {
   connected: readonly Provider[];
   mount: (active: readonly Job[]) => void;
   update: (provider: Provider, result: StoreResult) => void;
+  moved?: (provider: Provider) => void;
   done: (items: ReviewItem[]) => void;
   now?: () => Date;
   timers?: Timers;
@@ -673,7 +684,8 @@ export function startSearch(options: {
     settle: (job, event) => {
       if (event.type === "loading") {
         paths.set(job.id, diagnosticPath(job.provider, event.url));
-        if (!event.switched) loads.set(job.id, (loads.get(job.id) ?? 0) + 1);
+        if (!event.switched && !event.moved)
+          loads.set(job.id, (loads.get(job.id) ?? 0) + 1);
         return;
       }
       if (event.type === "error" && event.statusCode)
@@ -686,6 +698,7 @@ export function startSearch(options: {
       url: job.url,
       diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(storeTimeout(job.provider), elapsed(job.id, now()))} ms · 0 cards · no response`,
     }),
+    moved: (job) => options.moved?.(job.provider),
     update: (job, result) => {
       // For development only: no screen shows this line or reads it out.
       if (typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic) {
