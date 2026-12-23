@@ -140,7 +140,8 @@ function SearchBar({
   value: string;
   change: (text: string) => void;
   submit: () => void;
-  browse: () => void;
+  /** The box got the focus, or lost it. */
+  browse: (focused: boolean) => void;
   input: RefObject<TextInputInstance | null>;
   reduced: boolean;
 }) {
@@ -165,9 +166,12 @@ function SearchBar({
         onChangeText={change}
         onFocus={() => {
           setFocused(true);
-          browse();
+          browse(true);
         }}
-        onBlur={() => setFocused(false)}
+        onBlur={() => {
+          setFocused(false);
+          browse(false);
+        }}
         onSubmitEditing={submit}
         returnKeyType="search"
         autoCapitalize="none"
@@ -446,12 +450,15 @@ export function Locations({
   );
 }
 
+/** A search to run again once a store connects. `asked`: it is still the user's own request. */
+type Unanswered = { text: string; asked: boolean };
+
 function Compare() {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
   /** A search that no store has answered yet. It runs once, when a store connects. */
-  const [unanswered, setUnanswered] = useState<string>();
+  const [unanswered, setUnanswered] = useState<Unanswered>();
   const devSession = useRef<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -511,6 +518,9 @@ function Compare() {
   const [picker, setPicker] = useState(false);
   const [manual, setManual] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  /** The search box has the focus. The suggestions stay after that, until a search. */
+  const [typing, setTyping] = useState(false);
+  const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [shop, setShop] = useState(false);
   const [sort, setSort] = useState<Sort>("Relevance");
   const [addFor, setAddFor] = useState<ProductPacks>();
@@ -843,6 +853,7 @@ function Compare() {
     if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
+    setTyping(false);
     if (next !== query) {
       setSku(undefined);
       setBrand(undefined);
@@ -851,7 +862,7 @@ function Compare() {
 
     setDraft(next);
     setQuery(next);
-    setUnanswered(providers.length ? undefined : next);
+    setUnanswered(providers.length ? undefined : { text: next, asked });
     cancelSearch();
     setFound([]);
     setStoreResults({});
@@ -896,15 +907,18 @@ function Compare() {
     );
   }
 
-  const searchAgain = useEffectEvent((text: string) => {
-    if (showing && text === query && !searched)
-      submit(text, area, connected, false);
+  const searchAgain = useEffectEvent(({ text, asked }: Unanswered) => {
+    // A search that never started is still the user's; one the app repeats is not.
+    if (text === query && draft === query && !searched)
+      submit(text, area, connected, asked);
   });
+  // It waits while the box is in use, as a search would take the keyboard away, and while a
+  // store's page or the cart is open, so that no store gets two pages.
   useEffect(() => {
-    if (!unanswered || !connected.length) return;
+    if (!unanswered || !connected.length || typing || page || cartOpen) return;
     setUnanswered(undefined);
     searchAgain(unanswered);
-  }, [unanswered, connected.length]);
+  }, [unanswered, connected.length, typing, page, cartOpen]);
 
   /** A check or a refusal takes the store out of the setup that is waiting. */
   function noteStop(provider: Provider, outcome?: StoreResult) {
@@ -1253,7 +1267,7 @@ function Compare() {
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
     const old = storeResults[provider];
-    if (old) setUnanswered(query);
+    if (old) setUnanswered({ text: query, asked: false });
     if (
       !connected.includes(provider) ||
       (unshown.includes(provider) &&
@@ -1344,9 +1358,19 @@ function Compare() {
           input={input}
           reduced={reduced}
           value={draft}
-          browse={() => setBrowsing(true)}
+          browse={(focused) => {
+            clearTimeout(leaving.current);
+            // A tap on a suggestion may take the focus first. It must still find the suggestion there.
+            if (!focused)
+              leaving.current = setTimeout(() => setTyping(false), 500);
+            else {
+              setTyping(true);
+              setBrowsing(true);
+            }
+          }}
           change={(text) => {
             cancelSearch();
+            if (text !== draft) setUnanswered(undefined);
             setDraft(text);
           }}
           submit={() => submit(draft)}
