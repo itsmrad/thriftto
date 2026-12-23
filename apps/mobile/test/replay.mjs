@@ -281,19 +281,28 @@ async function replayListing(page, store, href) {
   );
 }
 
-async function replay(page, { store, fixture, href, count, expected, chip }) {
-  let body = readFileSync(
+function fixturePage({ store, fixture, href }) {
+  const body = readFileSync(
     new URL(
       `../../../packages/capture/test/fixtures/${fixture}.html`,
       import.meta.url,
     ),
     "utf8",
   );
-  const url = href ?? body.match(/rel="canonical" href="([^"]+)"/)[1];
+  return {
+    url: href ?? body.match(/rel="canonical" href="([^"]+)"/)[1],
+    body:
+      store === "bigbasket"
+        ? body.replace('<div class="Shimmer"></div>', hydrated)
+        : body,
+  };
+}
+
+async function replay(page, { store, fixture, href, count, expected, chip }) {
+  const { url, ...saved } = fixturePage({ store, fixture, href });
+  let { body } = saved;
   await locationReplay(page, store, chip, url);
   if (store in fixtures) await replayListing(page, store, url);
-  if (store === "bigbasket")
-    body = body.replace('<div class="Shimmer"></div>', hydrated);
   await load(page, url, body);
   const capture = await inject(page, captureScript);
   assert.equal(capture.type, "thriftto-capture");
@@ -1094,6 +1103,45 @@ for (const engine of [chromium, webkit]) {
           lines.join(" / "),
         );
       }
+    });
+    await t.test("products that come late beside a Login link", async (t) => {
+      const page = await context.newPage();
+      t.after(() => page.close());
+      page.setDefaultTimeout(12000);
+      await page.setViewportSize({ width: 390, height: 800 });
+      await page.addInitScript(hurry);
+      const login = '<a href="/login">Login</a>';
+      const white = "background:#fff;overflow:auto";
+      const shells = [
+        `<header style="height:50px">Sample Colony</header><div id="list" style="position:fixed;inset:50px 0 0;${white}">${login}</div>`,
+        `<header style="height:60px">Sample Colony</header><div id="list" style="position:absolute;top:90px;left:0;right:0;height:710px;z-index:1;${white}">${login} Loading products</div>`,
+        `<a href="#list">Skip to the products</a><div id="list" style="position:fixed;inset:0;${white}"><header>${login}</header></div>`,
+      ];
+      for (const store of stores)
+        for (const [i, shell] of shells.entries()) {
+          const { body, url } = fixturePage(store);
+          await load(page, url, shell);
+          await page.evaluate((body) => {
+            setTimeout(() => {
+              const { head, body: rest } = new DOMParser().parseFromString(
+                body,
+                "text/html",
+              );
+              document
+                .getElementById("list")
+                .append(...head.querySelectorAll("script"), ...rest.childNodes);
+            }, 1000);
+          }, body);
+          const read = await inject(
+            page,
+            `window.__thrifttoSettle=5000;${captureScript}`,
+          );
+          assert.deepEqual(
+            [read.page, read.candidates.length],
+            ["ok", store.count],
+            `${store.store}, page ${i + 1}`,
+          );
+        }
     });
     for (const store of stores)
       await t.test(store.store, async (t) => {
