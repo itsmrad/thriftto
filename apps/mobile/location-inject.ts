@@ -2666,6 +2666,8 @@ export function sync() {
     if (allowedAt && !confirmed && !map && ticks - allowedAt > 10) {
       allowedAt = 0;
       detected = false;
+      // What a press did before the question says nothing now.
+      opened = retried = changed = false;
     }
     if (detected && (!closed || map)) {
       setTimeout(step, 300);
@@ -2729,6 +2731,8 @@ export function sync() {
       opened &&
       !retried &&
       !asked &&
+      // The window may still be on its way, and a second press would shut it.
+      !allowed &&
       !typed &&
       !selected &&
       closed &&
