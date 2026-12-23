@@ -49,9 +49,10 @@ export default function Privacy() {
             the app.
           </li>
           <li>
-            If you confirm yourself that a store shows your area: that answer,
-            your PIN code and a check value made from the text the store showed.
-            The text itself, which can hold your address, isn’t saved.
+            If you confirm yourself that a store shows your area, or the store
+            names it when the app sets it: that answer, your PIN code and a
+            check value made from the text the store showed. The text itself,
+            which can hold your address, isn’t saved.
           </li>
           <li>Each store’s sign-in cookies, in the app’s browser storage.</li>
           <li>If you use AI help, a random ID for it.</li>

@@ -197,8 +197,8 @@ async function locationReplay(page, provider, chip, url) {
     // Instamart's header has to name the area as well as the PIN.
     {
       saved,
-      // What stood there before the typing is no result at Instamart.
-      later: provider === "instamart",
+      // What stood there before the typing is no result at Instamart and Zepto.
+      later: ["instamart", "zepto"].includes(provider),
       header: named
         ? `${locality}, India`
         : provider === "instamart"

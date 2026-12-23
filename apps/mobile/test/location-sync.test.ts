@@ -897,7 +897,7 @@ test("Zepto's one row that is our area in our city is chosen by its text, and it
   assert.deepEqual(
     zeptoList([...others, ours], {
       before: "Karol Bagh, New Delhi",
-      first: [zeptoRow("Home", "Sector 5, Gurugram, Haryana"), others[0] ?? ""],
+      first: [zeptoRow("Home", "Sector 9, Gurugram, Haryana"), others[1] ?? ""],
     }),
     ["open", "row 4", "synced"],
   );
@@ -1067,6 +1067,7 @@ test("a row that stood in Zepto's list before we typed stays the user's, also wh
     after: "DLF Phase 1, Gurugram",
   };
   const own = zeptoRow("DLF Phase 1", "Sector 26, Gurugram, Haryana");
+  const gurgaon = own.replace("Gurugram", "Gurgaon");
   const other = zeptoRow("Other Town", "Gurugram, Haryana");
   const found = zeptoRow("DLF Phase 1", "Block B, Gurugram, Haryana");
   const group = (...rows: string[]) =>
@@ -1074,6 +1075,14 @@ test("a row that stood in Zepto's list before we typed stays the user's, also wh
   for (const [before, now] of [
     [group(own, other), group(own)],
     [own, `${own}<span>2 km</span>`],
+    // It loses its distance, its label or the PIN, also with the city under its other name.
+    [own.replace("</div>", "<span>2 km</span></div>"), own],
+    [own.replace("<div>", "<div><i>2 km</i>"), own],
+    [own.replace("<div>", "<div><i>Home</i>"), own],
+    [own.replace(", India", " 122002, India"), own],
+    [gurgaon.replace("</div>", "<span>2 km</span></div>"), gurgaon],
+    // It comes late.
+    ["", `<i>Home</i>${own}`],
     [own, own.replace("</div>", "<span>2 km</span></div>")],
     [`${own}<span>1.5 km</span>`, `${own}<span>2 km</span>`],
     [
@@ -1086,6 +1095,66 @@ test("a row that stood in Zepto's list before we typed stays the user's, also wh
       "row 1",
       "synced",
     ]);
+  assert.deepEqual(zeptoList([`<p>Saved Addresses</p>${own}`], place), [
+    "open",
+    "manual",
+  ]);
+  // Beside the user's "Home" in the same area a result can't be told from it.
+  const home = zeptoRow("Home", "DLF Phase 1, Block B, Gurugram, Haryana");
+  assert.deepEqual(zeptoList([found], { ...place, first: [home] }), [
+    "open",
+    "manual",
+  ]);
+});
+
+test("a saved row of Zepto's stays the user's whatever stood in it before we typed, and a result beside another address is ours", () => {
+  const place = {
+    locality: "DLF Phase 1, Gurugram",
+    pin: "122002",
+    after: "DLF Phase 1, Gurugram",
+  };
+  const own = zeptoRow("DLF Phase 1", "Sector 26, Gurugram, Haryana");
+  const left = (first: string[], now: string) =>
+    assert.deepEqual(
+      zeptoList([now], { ...place, first }),
+      ["open", "manual"],
+      `${first} -> ${now}`,
+    );
+  for (const beside of ["Home", "Mom", "Mom's place", "2 km away", "10 mins"]) {
+    const text = `<i>${beside}</i>`;
+    for (const row of [
+      own.replace("<div>", `<div>${text}`),
+      own.replace("</p><p>", `</p>${text}<p>`),
+      own.replace("</div>", `${text}</div>`),
+    ]) {
+      left([row], own);
+      left([own], row);
+    }
+  }
+  const gurgaon = own.replace("Gurugram", "Gurgaon");
+  left([gurgaon], own);
+  left([own], gurgaon);
+  left([own.replace("Sector 26,", "Sector 26, 122002,")], own);
+  left([own.replace("Sector 26", "12, Sector 26")], own);
+  // It comes late, under a heading.
+  for (const heading of ["Saved Addresses", "Your addresses", "Saved"])
+    left([], `<h4>${heading}</h4>${own}`);
+  // Also where the list marks its rows.
+  const marked =
+    '<div data-testid="address-suggestion">DLF Phase 1, Gurugram, Haryana 122002, India</div>';
+  left([marked], marked);
+  left([], `<h4>Saved Addresses</h4>${marked}`);
+  left([], marked.replace(">DLF", ">Home, DLF"));
+  assert.deepEqual(zeptoList([marked], place), ["open", "row 0", "synced"]);
+  // The user's flat in the same area is another address than the result.
+  for (const flat of ["Sector 26, Gurugram", "Gurugram"])
+    assert.deepEqual(
+      zeptoList([own], {
+        ...place,
+        first: [zeptoRow("Home", `Flat 3, DLF Phase 1, ${flat}, Haryana`)],
+      }),
+      ["open", "row 0", "synced"],
+    );
 });
 
 test("Zepto's list is left to the user, with its page open, unless a row is ours", () => {
@@ -5522,6 +5591,183 @@ test("Zepto's row is pressed in its own list over the page, and not under a shee
   }
 });
 
+/** Zepto after our row was pressed, as seen on a phone: a line about the order, an address and one button. Its header then shows one part of the address. How the window is built isn't known. */
+const zeptoMap = ({
+  marks = "",
+  button = '<button id="last" box="20 720 360 50">Confirm Action</button>',
+  more = "",
+  provider = "zepto" as Provider,
+  chosen = true,
+  /** The header before and after the last press, and whether the window closes with it. */
+  before = "Home",
+  after = "Block B",
+  closes = true,
+  /** Whether the window leaves the header free and its map carries no known mark. */
+  low = false,
+  line = "Order will be delivered here",
+  address = "Block B, Sample Area, Sector 26, Sample City, Maharashtra, India",
+  place = "fixed",
+} = {}) => {
+  const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:";
+  const header = `<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">${before}</h3></button></header><p box="20 100 150 40">Milk ₹27</p>`;
+  const top = low ? 100 : 0;
+  const window = `<div id="window" ${marks} box="0 ${top} 400 ${800 - top}" style="${over.replace("fixed", place)}20"><button id="back" box="0 ${top} 40 40">Back</button><p box="60 ${top} 200 40">Location</p><div ${low ? "" : 'class="gm-style"'} box="0 ${top} 400 400"></div><p box="20 510 300 20">${line}</p><p box="20 535 360 40">${address}</p>${more}${button}</div>`;
+  if (!chosen) return setUp(header + window, provider);
+  const row =
+    provider === "zepto"
+      ? `<div data-testid="address-modal" box="0 0 400 800" style="${over}10"><div data-testid="address-search-input" box="20 260 360 40"><input placeholder="Search a new address" box="20 260 360 40"></div><button id="gps" box="20 310 300 30">Use My Current Location</button><button id="add" box="20 345 300 30">Add New Address</button><div data-later box="20 400 360 60"><p box="20 400 300 20">Sample Area</p><p id="row" box="20 425 300 20">Sample City, Maharashtra, India</p></div><p box="20 480 300 20">Saved Addresses</p><div box="20 510 360 60"><p box="20 510 300 20">Home</p><p id="own" box="20 535 300 20">Other Area, Sample City, Maharashtra, India</p></div></div>`
+      : listed(provider, "Sample Area, Sample City 400001");
+  return setUp(header + row, provider, undefined, undefined, {
+    after: (id, document) => {
+      if (id === "row") {
+        document
+          .querySelector("[data-testid=address-modal],[role=dialog]")
+          ?.remove();
+        document.body.insertAdjacentHTML("beforeend", window);
+      }
+      if (id !== "last") return;
+      if (closes) document.querySelector("#window")?.remove();
+      const place = document.querySelector("#open");
+      if (place) place.textContent = after;
+    },
+  });
+};
+
+test('Zepto\'s last window: "Confirm Action" is pressed once after our own row, and the header has to be a part of its address', () => {
+  for (const marks of ["", 'role="dialog"', 'data-testid="address-modal"'])
+    for (const button of [
+      undefined,
+      '<div role="button" id="last" box="20 720 360 50">Confirm Action</div>',
+      '<div box="20 720 360 50"><div id="last" box="20 720 360 50">Confirm Action</div></div>',
+      '<button id="last" aria-label="Confirm Action" box="20 720 360 50">Confirm</button>',
+    ]) {
+      const { pressed, state } = zeptoMap({ marks, button });
+      assert.deepEqual(pressed, ["row", "last"], `${marks} ${button}`);
+      assert.equal(state, "mapped", `${marks} ${button}`);
+    }
+  // The press alone proves nothing, and there is no second one.
+  const stays = zeptoMap({
+    button: '<button id="other" box="20 720 360 50">Confirm Action</button>',
+  });
+  assert.deepEqual(stays.pressed, ["row", "other"]);
+  assert.equal(stays.state, "manual");
+  // A header that names our area and city still proves them by itself.
+  assert.equal(zeptoMap({ after: "Sample Area, Sample City" }).state, "synced");
+  // The name of a saved address is no place, and the city or the state would fit other places, too.
+  for (const after of [
+    "Home",
+    "Home, Other City",
+    "Block C",
+    "Block",
+    "Other Area",
+    "Location",
+    "Sample City",
+    "Maharashtra",
+    "India",
+  ])
+    for (const address of [
+      undefined,
+      "Home, Block B, Sample Area, Sample City, Maharashtra, India",
+      "Block B, Home, Sample Area, Sample City, Maharashtra, India",
+    ]) {
+      const { pressed, state } = zeptoMap({ after, address });
+      assert.deepEqual(pressed, ["row", "last"], after);
+      assert.doesNotMatch(`${state}`, /synced|mapped/, after);
+    }
+});
+
+test("a header of Zepto's that was the same before counts only once its last window has closed", () => {
+  const same = { before: "Block B", after: "Block B" };
+  assert.equal(zeptoMap(same).state, "mapped");
+  assert.equal(zeptoMap({ ...same, low: true }).state, "mapped");
+  for (const low of [false, true]) {
+    const open = zeptoMap({ ...same, closes: false, low });
+    assert.deepEqual(open.pressed, ["row", "last"]);
+    assert.doesNotMatch(`${open.state}`, /synced|mapped/);
+  }
+});
+
+test("Zepto's last window is the user's when it says or asks anything more, or our row didn't lead there", () => {
+  const last = '<button id="last" box="20 720 360 50">Confirm Action</button>';
+  const none = (opts: Parameters<typeof zeptoMap>[0], pressed = ["row"]) => {
+    const result = zeptoMap(opts);
+    assert.deepEqual(result.pressed, pressed, JSON.stringify(opts));
+    assert.doesNotMatch(
+      `${result.state}`,
+      /synced|mapped/,
+      JSON.stringify(opts),
+    );
+  };
+  none({ chosen: false }, []);
+  // Its address has to be ours, with no other city or PIN.
+  for (const address of [
+    "",
+    "Block B, Sample Area",
+    "Block B, Sample Area, Other City, Maharashtra, India",
+    "Block B, Other Area, Sample City, Maharashtra, India",
+    "Block B, Sample Area, Sample City, Pune, Maharashtra, India",
+    "Block B, Sample Area, Pune, Sample City, Maharashtra, India",
+    "Goa, Block B, Sample Area, Sample City, Maharashtra, India",
+    "Block B, Sample Area, Sample City, Maharashtra 400002",
+    "Block B, Sample Area Market, Sample City, Maharashtra, India",
+  ])
+    none({ address });
+  // Only that one line may speak of an order.
+  for (const line of [
+    "Order will be delivered here today",
+    "Your order will be delivered here",
+    "Order will be delivered here. Place your order",
+    "Order now",
+  ])
+    none({ line });
+  // Where the window has no box of its own, the whole page speaks for it, its prices too.
+  none({ place: "static" });
+  for (const button of [
+    last.replace("Confirm Action", "Confirm"),
+    last.replace("Confirm Action", "Confirm Actions"),
+    last.replace("Confirm Action", "Confirm Action and pay"),
+    last.replace("<button", '<button aria-label="Place order"'),
+    last.replace("<button", "<button disabled"),
+    last + last.replace("720", "660"),
+    `<form>${last}</form>`,
+    `<a href="https://play.example.com/app">${last}</a>`,
+  ])
+    none({ button });
+  for (const inside of [
+    '<input box="20 600 300 40">',
+    '<input type="checkbox" box="20 600 30 30">',
+    '<textarea box="20 600 300 40"></textarea>',
+    '<select box="20 600 300 40"></select>',
+    '<div contenteditable="true" box="20 600 300 40"></div>',
+    '<form box="20 600 300 40"></form>',
+    ...[
+      "By going on you accept the terms",
+      "Save this address",
+      "Saved addresses",
+      "Edit address",
+      "Delete this address",
+      "Remove address",
+      "Update address",
+      "Add new address",
+      "Place your order",
+      "Pay now",
+      "₹25",
+      "Log in",
+      "Your cart will be emptied",
+      "Other Area, Other City 400002",
+    ].map((words) => `<p box="20 600 300 30">${words}</p>`),
+  ])
+    for (const marks of ["", 'role="dialog"']) none({ marks, more: inside });
+  // Another sheet lies over it.
+  none({
+    more: `<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:30;background-color:rgb(255, 255, 255)">Accept our terms to go on</div>`,
+  });
+  // No other store has this button.
+  for (const provider of PROVIDERS_HERE)
+    if (provider !== "zepto")
+      assert.ok(!zeptoMap({ provider }).pressed.includes("last"), provider);
+});
+
 test("JioMart's place is searched by area and city, and its first row of that name is taken and confirmed", () => {
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
   const rest = "Gurugram, Haryana, India";
@@ -5642,6 +5888,41 @@ test("JioMart's place is searched by area and city, and its first row of that na
     ["122002", rest],
   ] as const;
   assert.deepEqual(search(pins, numbers).pressed, ["row1", "confirm"]);
+});
+
+test("Zepto's last window stays the user's when it asks for more beside its box, over split words or around its line, or names more than our place", () => {
+  const fixed = (inside: string) =>
+    `<div box="0 640 400 60" style="position:fixed;z-index:25;background-color:rgb(255, 255, 255)">${inside}</div>`;
+  const last = '<button id="last" box="20 720 360 50">Confirm Action</button>';
+  for (const opts of [
+    { button: `${last}</div>${fixed("By going on you accept the terms")}` },
+    { button: `${last}</div>${fixed("Place your order now")}` },
+    {
+      button: `${last}</div>${fixed('<input type="checkbox" box="20 650 20 20">')}`,
+    },
+    { more: '<p box="20 600 300 30">P<b>ay</b> now</p>' },
+    { more: '<p box="20 600 300 30"><b>Or</b>der now</p>' },
+    { more: '<p box="20 600 300 30">T&amp;C apply</p>' },
+    { more: '<p box="20 600 300 30">Rs. 25</p>' },
+    { more: '<p box="20 600 300 30">Set as default address</p>' },
+    { line: "Place <b>Order will be delivered here</b>" },
+    { line: "<b>Order will be delivered here</b> after that" },
+    { line: "Order will be delivered here<br>after that" },
+    { button: last.replaceAll("button", "a").replace("<a", '<a href="/x"') },
+    // A town that is on no list of cities, behind our city or before it.
+    {
+      address: "Block B, Sample Area, Sample City, Other Town, Maharashtra",
+    },
+    {
+      address: "Block B, Sample Area, Other Town, Sample City, Maharashtra",
+    },
+  ]) {
+    const { pressed, state } = zeptoMap(opts);
+    assert.deepEqual(pressed, ["row"], JSON.stringify(opts));
+    assert.doesNotMatch(`${state}`, /synced|mapped/, JSON.stringify(opts));
+  }
+  // A name that is cut off may be a longer one.
+  assert.doesNotMatch(`${zeptoMap({ after: "Block B…" }).state}`, /mapped/);
 });
 
 test("Instamart's long wait ends when an unmarked sheet with words covers the page, not for a loading screen", () => {
@@ -6051,8 +6332,8 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
             ),
             provider,
           ).pressed,
-          // At Instamart and JioMart "Home" beside it makes it one of the user's own.
-          ["instamart", "jiomart"].includes(provider) &&
+          // At Instamart, JioMart and Zepto "Home" beside it makes it one of the user's own.
+          ["instamart", "jiomart", "zepto"].includes(provider) &&
             name.startsWith("a name")
             ? []
             : pressed,

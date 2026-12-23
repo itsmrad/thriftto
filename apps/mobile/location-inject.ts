@@ -737,7 +737,15 @@ function namedRow(row: HTMLElement) {
     provesChosen(row, place)
   );
 }
-/** JioMart: the row's place, up to its city, stood there before we typed, whatever label, distance or PIN was beside it. */
+/** Zepto's row is only its address line: the box around it that begins with our area's name. */
+function zeptoBox(row: HTMLElement) {
+  const { area } = chosenPlace();
+  let box = row;
+  while (box.parentElement && !words(box.textContent ?? "").startsWith(area))
+    box = box.parentElement;
+  return box;
+}
+/** The row's place, up to its city, stood there before we typed, whatever label, distance or PIN was beside it. */
 function placeStood(row: HTMLElement, stood: Set<string>) {
   const parts = partsBare(row);
   const place = parts
@@ -749,6 +757,54 @@ function placeStood(row: HTMLElement, stood: Set<string>) {
     "u",
   );
   return [...stood].some((text) => before.test(text.replaceAll(" ", "")));
+}
+/** All words of the page in one line with the commas inside a text, without PINs and with a city under one name. It stays in the page. */
+const pageLine = () =>
+  ` ${sameCity(
+    texts(document.body)
+      .map((text) =>
+        text
+          .split(",")
+          .map((part) =>
+            words(part)
+              .replace(/\b\d{6}\b/g, "")
+              .trim(),
+          )
+          .filter(Boolean)
+          .join(" , "),
+      )
+      .filter(Boolean)
+      .join(" "),
+  )} `;
+/**
+ * Zepto: our area and then the row's address, up to its city, stood in the page's line before we typed. What stood
+ * before them or, up to 40 characters, between them says nothing: a label of the user's own or how far away it is.
+ * Only behind a comma our area isn't a row's name: "Flat 3, DLF Phase 1, ..." is another address than the result.
+ */
+function zeptoStood(row: HTMLElement, line: string) {
+  const { area, city } = chosenPlace();
+  const parts = partsBare(row).map(cityName);
+  const place = parts.slice(0, parts.indexOf(cityName(city)) + 1);
+  if (place[0] === area) place.shift();
+  const address = sameCity(place.join(" (?:, )?"));
+  return new RegExp(
+    `(?:^|[^,]) ${sameCity(area)} (?:.{0,40} )?${address} `,
+    "u",
+  ).test(line);
+}
+/** The row stands in one box with a heading over addresses of the user's own, and after it. */
+function zeptoOwnHeading(row: HTMLElement) {
+  const all = [...document.querySelectorAll(`${zeptoPicker} *`)];
+  return all
+    .slice(0, all.indexOf(row))
+    .some(
+      (el) =>
+        !el.childElementCount &&
+        !!el.parentElement?.contains(row) &&
+        /^(?:saved|(?:your|my|saved|recent|recently used) (?:saved )?(?:address(?:es)?|places?))$/.test(
+          words(el.textContent ?? ""),
+        ),
+    );
 }
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
@@ -883,6 +939,90 @@ const showsOtherPin = (el: HTMLElement) =>
   !!label(el)
     .match(/(?:^|\D)\d{6}(?!\d)/g)
     ?.some((pin) => pin.slice(-6) !== target.pin);
+const zeptoConfirms = () =>
+  innermost(
+    visible("body *").filter(
+      (el) =>
+        seenText(el) === "confirm action" ||
+        words(el.getAttribute("aria-label") ?? "") === "confirm action",
+    ),
+  );
+const zeptoSentence = "order will be delivered here";
+/** Zepto's "Confirm Action", or "theirs" where its window asks for more or speaks of an address, a cart or money. */
+function zeptoConfirm() {
+  const buttons = zeptoConfirms();
+  const [button] = buttons;
+  if (!button) return;
+  const box = sheetAround(button) ?? document.body;
+  // Its own line about the order is no order. It has to stand there alone, as the page draws it.
+  const lines = innermost(
+    visible("*", box).filter((el) => seenText(el) === zeptoSentence),
+  );
+  // biome-ignore lint/performance/useDomNodeTextContent: only innerText keeps the lines apart.
+  const alone = (box.innerText ?? "")
+    .split("\n")
+    .filter((line) => words(line) === zeptoSentence);
+  // A word can be split over elements: then only the drawn text has it whole.
+  const drawn = [...box.querySelectorAll<HTMLElement>(mapBox)]
+    .reduce((text, map) => text.replace(seenText(map), " "), seenText(box))
+    .replaceAll(chosenPlace().area, " ");
+  const all = boxSays(box);
+  const said =
+    all.split(zeptoSentence).length === lines.length + 1 &&
+    alone.length === lines.length
+      ? `${all} ${drawn}`.replaceAll(zeptoSentence, " ")
+      : all;
+  return buttons.length === 1 &&
+    !button.closest("a") &&
+    // What asks for more can stand beside the window's own box.
+    !visible("body *").some(
+      (el) =>
+        !box.contains(el) &&
+        !el.contains(box) &&
+        (el.matches(boxes) || refuses.test(saying(el, target.locality))),
+    ) &&
+    !refuses.test(said) &&
+    !cardAsks.test(said) &&
+    !/\b(?:sav(?:e|ed|ing)|edit|delete|remove|update|add new|cart|basket|default|conditions|t c|rs)\b/.test(
+      said,
+    ) &&
+    !label(box).includes("₹") &&
+    !showsOtherPin(box) &&
+    !box.querySelector(
+      `form,input:not([type=hidden]),textarea,select,[contenteditable],${boxes}`,
+    )
+    ? { button, address: zeptoAddress(box) }
+    : "theirs";
+}
+/** The parts of the one address in Zepto's window, if it holds our area and city and nothing speaks against them. */
+function zeptoAddress(box: HTMLElement) {
+  const { area, city } = chosenPlace();
+  const [address, second] = innermost(
+    visible("*", box).filter((el) => {
+      const parts = partsBare(el);
+      return parts.includes(area) && hasOurCity(parts);
+    }),
+  );
+  if (!address || second) return;
+  // As in its list: from our area on only a sector or a street, our city, a state and the country.
+  const parts = partsBare(address);
+  const at = parts.indexOf(area);
+  const place = blinkitParts(parts.slice(at));
+  if (
+    !place ||
+    !provesChosen(address, place) ||
+    !onlyStreets(parts.slice(0, at), city)
+  )
+    return;
+  // Its header names one of them. The city, the state or "Home" would fit other places, too.
+  return parts.filter(
+    (part) =>
+      part !== "india" &&
+      !stateName(part) &&
+      !hasOurCity([part]) &&
+      !notPlace.test(part),
+  );
+}
 /**
  * The whole row an address belongs to: a list may mark only the address line. The outermost box around it
  * that holds no other address, no field and no heading of the list.
@@ -1730,7 +1870,9 @@ export function sync() {
   let asked = 0;
   /** In how many looks in a row the header has shown our place. */
   let held = 0;
-  /** Instamart: what stood around the search field before thriftto typed. */
+  /** Zepto: the parts of our address in the window whose button was pressed. */
+  let mapped: string[] | undefined;
+  /** Instamart: what stood around the search field before thriftto typed. Zepto: what stood on the page. */
   let beforeTyping = "";
   /** Instamart: "Share location" was pressed on this page for a guest. */
   let guestShare = false;
@@ -1919,7 +2061,7 @@ export function sync() {
       if (over === "covered" && kind !== "confirm" && !control.closest(sheets))
         return false;
     }
-    // Minutes' card carries no mark and can be such a sheet itself. Any other one stops the press.
+    // Minutes' card and Zepto's window can be such a sheet without a mark. Any other one stops the press.
     if (
       kind === "confirm" &&
       (over === "login" ||
@@ -2405,6 +2547,19 @@ export function sync() {
         return;
       }
     }
+    // Zepto ends the choice of our row in a window of its own, which has to name our place.
+    if (target.provider === "zepto" && selected && !confirmed) {
+      const last = zeptoConfirm();
+      if (last === "theirs") return verdict("manual");
+      const button = last?.address && last.button;
+      if (button && pressable(button)) {
+        confirmed = true;
+        mapped = last.address;
+        if (__DEV__) trace("confirm");
+        if (!press(button, "confirm")) return verdict("manual");
+        return setTimeout(step, 300);
+      }
+    }
     const map =
       visible('[data-testid*="map" i],.gm-style,.mapboxgl-map').length > 0;
     // A bubble on its middle hides the map from us: then the card has to show our PIN.
@@ -2420,7 +2575,7 @@ export function sync() {
       // Our row was tapped: "Confirm location" may come after the map, with or without a point.
       if (
         selected &&
-        (target.provider === "jiomart" || target.provider === "bigbasket")
+        ["jiomart", "bigbasket", "zepto"].includes(target.provider)
       )
         return setTimeout(step, 300);
       return finish("manual");
@@ -2480,6 +2635,14 @@ export function sync() {
     )
       return setTimeout(step, 300);
     if (closed && matched) return verdict("synced");
+    // Its header then shows no more than one part of the window's address.
+    if (
+      closed &&
+      chip &&
+      mapped?.includes(shownPart(label(chip))) &&
+      !zeptoConfirms().length
+    )
+      return verdict("mapped");
     if (
       (target.provider === "bigbasket" ||
         guestPin ||
@@ -2609,6 +2772,7 @@ export function sync() {
       typed = true;
       if (minutes || ["zepto", "jiomart"].includes(target.provider))
         stood = pageTexts();
+      if (target.provider === "zepto") beforeTyping = pageLine();
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
@@ -2657,7 +2821,10 @@ export function sync() {
             // What stood there before we typed is the user's own.
             !stoodBefore(row, wholeRow(row, rows), stood) &&
             // One that comes late has a label beside it or stands under "Saved addresses".
-            !(byName && (placeStood(row, stood) || ownRow(row, rows, ""))),
+            !placeStood(byName ? row : zeptoBox(row), stood) &&
+            (byName ||
+              !(zeptoStood(row, beforeTyping) || zeptoOwnHeading(row))) &&
+            !ownRow(row, rows, ""),
         );
       }
       if (suggested)
@@ -2713,6 +2880,15 @@ export function sync() {
         );
       if (target.provider === "instamart")
         choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
+      // A mark on Zepto's row makes it no search result.
+      if (target.provider === "zepto" && !unmarked)
+        choices = choices.filter(
+          (row) =>
+            !stoodBefore(row, wholeRow(row, rows), stood) &&
+            !zeptoStood(row, beforeTyping) &&
+            !zeptoOwnHeading(row) &&
+            !ownRow(row, rows, ""),
+        );
       // Only an address row is pressed: nothing that agrees to something.
       const found = choices.length;
       choices = choices.filter((row) => {
