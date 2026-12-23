@@ -91,6 +91,7 @@ import {
   missingStores,
   openStoreCount,
   PRODUCTION_PARALLEL,
+  replied,
   type StoreResult,
   setupPage,
   startSearch,
@@ -868,7 +869,7 @@ function Compare() {
     setPicker(false);
     setPendingQuery(undefined);
     if (cart.length && cartPin !== next.pin) {
-      cancel();
+      cancelSearch();
       setSwitchTo(next);
       return;
     }
@@ -1055,7 +1056,8 @@ function Compare() {
 
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
-    if (unshown.includes(provider) || !connected.includes(provider)) {
+    const unsure = unshown.includes(provider) || !connected.includes(provider);
+    if (unsure) {
       // The latest cart: a line may have been added while the store was being checked.
       void updateCart((current) =>
         current.some((item) => item.provider === provider && item.observedAt)
@@ -1065,6 +1067,11 @@ function Compare() {
       setFound((items) => items.filter((item) => item.provider !== provider));
       dropOffers(provider);
     }
+    // Without those prices, or after a failure, it counts as not compared until the next search.
+    setStoreResults((all) => {
+      const { [provider]: old, ...rest } = all;
+      return old && (unsure || !replied(old)) ? rest : all;
+    });
     connect(provider, pinNotShown);
   }
 

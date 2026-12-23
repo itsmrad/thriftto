@@ -970,6 +970,61 @@ test("Done on a store's page during the setup keeps the search on the screen", a
   assert.deepEqual(syncing(ui), ["blinkit.com"]);
 });
 
+test("a store that connects after a search counts as not compared until the next one", async (t) => {
+  const ui = await launch(t);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await answerSync(ui, () => pageOf(ui, "blinkit"), "unknown");
+  await ui.capture("blinkit", [milk("blinkit", 0, 25)]);
+  ui.label(/^Blinkit, Connected.*Location not confirmed/);
+  // Ends this setup, so that a second one can start.
+  await ui.press("Disconnect Zepto");
+  await answer(ui, "Disconnect");
+  await ui.press("Sync location to all stores");
+  await syncOne(ui, "zepto");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 25)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  ui.label("Blinkit: 1 found. Location not confirmed. Check in Blinkit");
+  await syncOne(ui, "blinkit");
+  // Its price from before went, so nothing may say that it was checked.
+  assert.ok(!has(ui, "Blinkit: 1 found"));
+  assert.match(ui.text(), /Not compared: 6 stores/);
+  await ui.press("Add Amul Toned Milk, 500 ml");
+  assert.match(ui.text(), /Not compared: Blinkit, /);
+  assert.doesNotMatch(ui.labels().join(" | "), /Blinkit, Not found/);
+});
+
+test("a failed search is forgotten once the setup has connected the store again", async (t) => {
+  const ui = await launch(t);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", unreadable);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  await openStores(ui);
+  await syncOne(ui, "blinkit");
+  ui.label(/^Blinkit, Connected/);
+  ui.label(/^Zepto, Syncing…/);
+  await ui.press("Close store list");
+  ui.label("Zepto: 1 found");
+});
+
+test("declining another area leaves the setup running", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press(/^Edit default delivery location/);
+  await pickArea(ui);
+  await ui.press("Keep 560001");
+  assert.match(ui.text(), /Syncing locations/);
+  assert.equal((await syncOne(ui, "blinkit")).pin, "560001");
+});
+
 /** Every store's search answers, in the order the pages open; `found` holds what some of them have. */
 async function answerAll(ui, found = {}, stores = all) {
   const pages = {
