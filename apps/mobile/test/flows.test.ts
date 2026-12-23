@@ -245,6 +245,9 @@ function loadScreen(
     "./ConfirmArea": { ConfirmArea: "confirm-area" },
     "./Home": { Home: "home" },
     "./kit/parts": {
+      Chip: "chip",
+      Row: "row",
+      Warning: "warning",
       Action: ({ label, ...props }: { label: string }) =>
         createElement(realButton ?? "button", {
           ...props,
@@ -8735,35 +8738,121 @@ test("large text moves a Home heading's action below instead of squeezing the ti
   act(() => renderer.unmount());
 });
 
-test("a store's state on Home isn't said by colour alone", () => {
-  const { renderer } = renderScreen(
+const showHome = (props: object, overrides: Record<string, unknown> = {}) =>
+  renderScreen(
     "Home",
     {
       width: 343,
-      states: { blinkit: "connected", zepto: "address" },
+      states: { blinkit: "connected" },
       connected: ["blinkit"],
       recent: [],
+      ...props,
     },
-    {},
+    overrides,
     "Home",
+  ).renderer;
+
+test("a store's state on Home isn't said by colour alone", () => {
+  const renderer = showHome({
+    states: {
+      blinkit: "connected",
+      jiomart: "connected",
+      zepto: "address",
+      "flipkart-minutes": { opens: "6 AM" },
+    },
+    connected: ["blinkit", "jiomart"],
+    unconfirmed: ["jiomart"],
+  });
+  const signs = (name: string) =>
+    renderer.root
+      .findByProps({ accessibilityLabel: name })
+      .findAll((node) => ["icon", "warning"].includes(String(node.type)))
+      .map((node) => node.props.name ?? node.type);
+  assert.deepEqual(signs("Blinkit, connected"), ["check"]);
+  assert.deepEqual(signs("Zepto, needs attention"), ["warning"]);
+  assert.deepEqual(signs("BigBasket, not connected"), ["plus"]);
+  // Not confirmed yet: no tick, and nothing that says it isn't connected.
+  assert.deepEqual(signs("JioMart"), []);
+  assert.deepEqual(signs("Flipkart Minutes, closed · opens 6 AM"), []);
+  assert.ok(
+    renderer.root.findByProps({ children: "Flipkart Minutes\nOpens 6 AM" }),
   );
-  const store = (name: string) =>
-    renderer.root.findByProps({ accessibilityLabel: name });
-  const checks = (name: string) =>
-    store(name).findAll((node) => node.props.name === "check").length;
-  const alerts = (name: string) =>
-    store(name).findAll(
-      (node) => String(node.type) === "Text" && node.props.children === "!",
-    ).length;
-  const [on, attention, off] = [
-    "Blinkit, connected",
-    "Zepto, needs attention",
-    "BigBasket, not connected",
-  ] as const;
-  assert.deepEqual([checks(on), alerts(on)], [1, 0]);
-  assert.deepEqual([checks(attention), alerts(attention)], [0, 1]);
-  assert.deepEqual([checks(off), alerts(off)], [0, 0]);
   act(() => renderer.unmount());
+});
+
+test("Home first says which stores need something", () => {
+  const title = (states: object, connected = ["blinkit"]) => {
+    let managed = 0;
+    const renderer = showHome({ states, connected, manage: () => managed++ });
+    const row = renderer.root.findAllByType("row" as never)[0];
+    const words = row?.props.title;
+    act(() => row?.props.onPress());
+    act(() => renderer.unmount());
+    assert.equal(managed, words ? 1 : 0);
+    return words;
+  };
+  assert.equal(title({ blinkit: "connected" }), undefined);
+  assert.equal(title({ zepto: "address" }), "Zepto needs attention");
+  // Before the first store works too.
+  assert.equal(
+    title({ blinkit: "retry", zepto: "address" }, []),
+    "Blinkit and Zepto need attention",
+  );
+  assert.equal(
+    title({ blinkit: "retry", zepto: "address", jiomart: "retry" }),
+    "3 stores need attention",
+  );
+});
+
+test("Home searches again for what was left off and for common groceries", () => {
+  const searched: string[] = [];
+  let focused = 0;
+  const recent = ["Milk", "Eggs", "Atta", "Rice", "Bread"].map((label) => ({
+    label,
+    pack: "500 g",
+  }));
+  const renderer = showHome(
+    {
+      recent,
+      search: (name: string) => searched.push(name),
+      focus: () => focused++,
+    },
+    { "./products": { groceries: [{ name: "Cooking Oil" }] } },
+  );
+  const rows = renderer.root.findAllByType("row" as never);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0]?.props.spoken, "Search for Milk, 500 g");
+  assert.deepEqual(
+    rows.map(({ props }) => !!props.last),
+    [false, false, false, true],
+  );
+  const chips = renderer.root.findAllByType("chip" as never);
+  assert.deepEqual(
+    chips.map(({ props }) => props.spoken),
+    ["Search for Cooking Oil", "Search for something else"],
+  );
+  act(() => {
+    rows[1]?.props.onPress();
+    for (const chip of chips) chip.props.onPress();
+  });
+  assert.deepEqual(searched, ["Eggs", "cooking oil"]);
+  assert.equal(focused, 1);
+  act(() => renderer.unmount());
+});
+
+test("store names on Home stay whole: with the largest text two stand side by side", () => {
+  const cells = (fontScale: number) => {
+    const renderer = showHome({ width: 296 }, { fontScale });
+    const store = renderer.root.findByProps({
+      accessibilityLabel: "Amazon Now, not connected",
+    });
+    const name = store.findByProps({ children: "Amazon Now" });
+    assert.equal(name.props.numberOfLines, undefined);
+    const { width } = Object.assign({}, ...store.props.style);
+    act(() => renderer.unmount());
+    return Math.floor((296 + 12) / (width + 12));
+  };
+  assert.deepEqual([cells(1), cells(3)], [4, 2]);
 });
 
 test("a loaded picture stands on white, a missing one doesn't, in dark", () => {

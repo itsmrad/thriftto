@@ -172,7 +172,7 @@ export function Tile({
   );
 }
 
-/** With `onPress` the whole row is one button, so `end` only shows something; without it, `end` may be a control. */
+/** With `onPress` the whole row is one button with an arrow, or with `end`, which then only shows something; without it, `end` may be a control. */
 export function Row({
   title,
   detail,
@@ -203,6 +203,7 @@ export function Row({
         {large && end}
       </View>
       {!large && end}
+      {onPress && !end && <Icon name="next" size={space.l} color={c.muted} />}
     </>
   );
   if (!onPress) return <View style={style}>{content}</View>;

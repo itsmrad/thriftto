@@ -395,6 +395,22 @@ test("a row to press is one button that leaves its words to the screen reader; t
   assert.equal(styleOf(box).borderBottomWidth, undefined);
 });
 
+test("a row to press has an arrow unless something else stands there; a spoken name wins over the words", () => {
+  const arrows = (props: object) =>
+    all(show("Row", { title: "Milk", ...props }), "Path").length;
+  assert.equal(arrows({ onPress: nothing }), 1);
+  assert.equal(arrows({}), 0);
+  assert.equal(arrows({ onPress: nothing, end: "₹29" }), 0);
+  for (const [name, props] of [
+    ["Row", { title: "Milk" }],
+    ["Chip", { label: "Milk" }],
+  ] as const) {
+    const spoken = "Search for Milk";
+    const part = show(name, { ...props, spoken, onPress: nothing });
+    assert.equal(only(part, "Pressable").props.accessibilityLabel, spoken);
+  }
+});
+
 test("a pressed part changes its ground, a chosen chip stays filled", () => {
   const c = tokens.themes.light;
   const pressed = (name: Parameters<typeof show>[0], props: object) => {

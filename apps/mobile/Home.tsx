@@ -63,7 +63,6 @@ function Attention({
           : `${names.join(" and ")} ${names.length > 1 ? "need" : "needs"} attention`
       }
       lead={<Warning size={space.xl} />}
-      end={<Icon name="next" size={space.l} color={c.muted} />}
       onPress={manage}
       last
     />
@@ -213,7 +212,6 @@ export function Home({
                 lead={
                   <ProductImage uri={item.imageUrl} provider={item.provider} />
                 }
-                end={<Icon name="next" size={space.l} color={c.muted} />}
                 onPress={() => search(item.label)}
                 last={index === left.length - 1}
               />
