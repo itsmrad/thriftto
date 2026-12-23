@@ -8,6 +8,8 @@ for left in range(90, -1, -1):
     except OSError:
         if not left: raise
         time.sleep(1)
+# On a fresh machine two first openings at once clash over the settings file Expo's server creates (500), so one request creates it here.
+get("http://127.0.0.1:8090/", {"expo-platform": "ios", "accept": "multipart/mixed,application/expo+json,application/json", "expo-expect-signature": 'sig, keyid="expo-root", alg="rsa-v1_5-sha256"'})
 program = get(json.loads(text)["launchAsset"]["url"])
 plain = re.sub(rb"\n//# (sourceMappingURL|debugId|sourceURL)=[^\n]*", b"", program)
 got = hashlib.sha256(plain).hexdigest()
