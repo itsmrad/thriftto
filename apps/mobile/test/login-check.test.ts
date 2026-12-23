@@ -11,10 +11,10 @@ import { isBookingAddress } from "../login-address.ts";
 import * as check from "../login-check.ts";
 
 const BOOK = "https://book.olacabs.com/";
-const SIGN_IN = "https://accounts.olacabs.com/?cid=x";
+const SIGN_IN = "https://accounts.olacabs.com/?test=1";
 const form = { x: 0, y: 100, w: 390, h: 500, id: 1 };
 const top = (over: object = {}) =>
-  JSON.stringify({ t: "top", form, signedIn: "no", page: 1, ...over });
+  JSON.stringify({ t: "top", form, why: "", signedIn: "no", page: 1, ...over });
 const frame = (shows = true, unknown = "") =>
   JSON.stringify({ t: "frame", form: shows, unknown });
 
@@ -123,10 +123,10 @@ test("a booking address is refused and the cancel address is not", () => {
   for (const url of [
     "/web-api/book",
     "/web-api/book?x=1",
-    "/web-api/book/retry?silent=true",
+    "/web-api/book/retry?again=1",
     "/web-api/%62ook",
     "/WEB-API/BOOK/",
-    "/data-api/prebook?silent=true",
+    "/data-api/prebook?again=1",
     "https://book.olacabs.com/web-api/book",
     "/web-api/%zz",
   ])
@@ -356,6 +356,9 @@ test("the line says which control on the sign-in page is not known", () => {
   s.send(top(), BOOK);
   assert.equal(s.by("cover").length, 1);
   assert.match(s.text(), /Not known on the sign-in page: Continue \(button\)/);
+  s.send(top({ form: null, why: "lies on the sign-in frame: div" }), BOOK);
+  assert.equal(s.by("cover").length, 1);
+  assert.match(s.text(), /On Ola's page: lies on the sign-in frame: div/);
 });
 
 test("cover returns, and takes the keyboard with it, on each change", () => {

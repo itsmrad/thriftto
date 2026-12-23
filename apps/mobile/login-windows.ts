@@ -4,28 +4,35 @@
 // run our scripts themselves.
 type View = Window & typeof globalThis;
 type Guard = {
-  // Listeners on a window. Called again whenever the page wipes them.
-  hear: (view: View) => void;
+  // Listeners on a window. Called again whenever the page wipes them, and with
+  // "anew" when the window has got another document.
+  hear: (view: View, anew: boolean) => void;
   // Changes to a window's own functions. Called once.
   wrap?: (view: View) => void;
   // Listeners on a shadow root: some events never leave it.
   root: (root: ShadowRoot) => void;
+  // A frame element of the page, seen when it is added and when it has loaded.
+  frame?: (el: HTMLIFrameElement) => void;
 };
 
-export function everyWindow({ hear, wrap, root }: Guard) {
+export function everyWindow({ hear, wrap, root, frame }: Guard) {
   const seen = new WeakSet<object>();
+  const documents = new WeakMap<object, Document>();
   const watcher = new MutationObserver((records) => {
     for (const { addedNodes } of records)
       for (const node of addedNodes)
         if (node.nodeType === 1) search(node as Element);
   });
 
-  const loaded = ({ currentTarget }: Event) =>
+  const loaded = ({ currentTarget }: Event) => {
+    frame?.(currentTarget as HTMLIFrameElement);
     visit((currentTarget as HTMLIFrameElement).contentWindow as View | null);
+  };
 
   function search(from: Element) {
     for (const el of [from, ...from.querySelectorAll("*")]) {
       if (/^(IFRAME|FRAME|OBJECT)$/.test(el.tagName)) {
+        frame?.(el as HTMLIFrameElement);
         visit((el as HTMLIFrameElement).contentWindow as View | null);
         el.addEventListener("load", loaded);
       }
@@ -46,7 +53,12 @@ export function everyWindow({ hear, wrap, root }: Guard) {
       if (!view) return;
       // Throws for a frame on another address.
       const element = view.Element.prototype;
-      hear(view);
+      // Chromium may load a frame's page into the window it already had, and
+      // then no longer tells the listeners that were there. The same listener
+      // added again counts as nothing, so a new document gets new ones.
+      const before = documents.get(element);
+      documents.set(element, view.document);
+      hear(view, !!before && before !== view.document);
       watcher.observe(view.document, { childList: true, subtree: true });
       if (seen.has(element)) return;
       seen.add(element);
@@ -71,12 +83,12 @@ export function everyWindow({ hear, wrap, root }: Guard) {
           return result;
         };
       }
-      const frame = view.HTMLIFrameElement.prototype;
+      const frames = view.HTMLIFrameElement.prototype;
       for (const name of ["contentWindow", "contentDocument"] as const) {
-        const real = Object.getOwnPropertyDescriptor(frame, name);
+        const real = Object.getOwnPropertyDescriptor(frames, name);
         if (!real?.get) continue;
         const get = real.get;
-        Object.defineProperty(frame, name, {
+        Object.defineProperty(frames, name, {
           ...real,
           get(this: HTMLIFrameElement) {
             const inner = get.call(this);

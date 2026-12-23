@@ -1,5 +1,5 @@
 // The content rule: the browser itself holds the sign-in frame to the few
-// addresses the saved sign-in page needs. It asks nothing of the page, so it
+// addresses the sign-in page needs. It asks nothing of the page, so it
 // also reaches what a script can't: workers, image and script tags, form posts
 // and frames the page makes. It is put in before the page's first script.
 import { RULE, SIGN_IN_ORIGIN } from "./login-dom.ts";

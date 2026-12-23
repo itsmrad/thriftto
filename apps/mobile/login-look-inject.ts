@@ -11,7 +11,7 @@ import {
   SIGN_IN_ORIGIN,
   shown,
 } from "./login-dom.ts";
-import { noteListeners, signInStep } from "./login-form.ts";
+import { mask, noteListeners, signInStep } from "./login-form.ts";
 
 declare const window: Window & {
   webkit?: {
@@ -61,6 +61,14 @@ function onScreen(el: Element) {
   };
 }
 
+// An element of Ola's own page by its kind only: a text there may be an address
+// or a name.
+const kind = (el: Element) =>
+  mask(
+    `${el.tagName.toLowerCase()} ${el.getAttribute("class") ?? el.id}`,
+  ).slice(0, 60);
+
+// Where the form is, or a text that says why it can't be opened.
 function formIn(all: Element[]) {
   const frames = all.filter(
     (el) =>
@@ -69,14 +77,18 @@ function formIn(all: Element[]) {
       shown(el),
   );
   const frame = frames[0];
-  if (frames.length !== 1 || !frame) return null;
+  if (!frame) return "";
+  if (frames.length !== 1) return "more than one sign-in frame";
   const place = onScreen(frame);
-  if (!place) return null;
+  if (!place) return "the sign-in frame is too small or off the screen";
   const { x1, y1, x2, y2 } = place.client;
   // Nothing may lie over the form.
   for (const x of [x1 + 4, (x1 + x2) / 2, x2 - 4])
-    for (const y of [y1 + 4, (y1 + y2) / 2, y2 - 4])
-      if (deepAt(x, y) !== frame) return null;
+    for (const y of [y1 + 4, (y1 + y2) / 2, y2 - 4]) {
+      const over = deepAt(x, y);
+      if (over !== frame)
+        return `lies on the sign-in frame: ${over ? kind(over) : "nothing we can see"}`;
+    }
   // Nothing at all may lie on the form, however small, and no ride row or booking
   // control may be reachable beside it.
   for (const el of all) {
@@ -91,7 +103,10 @@ function formIn(all: Element[]) {
     const hit: Element | null = onForm
       ? deepAt((left + right) / 2, (top + bottom) / 2)
       : deepAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    if (hit && hit !== frame && (onForm || el.contains(hit))) return null;
+    if (hit && hit !== frame && (onForm || el.contains(hit)))
+      return onForm
+        ? `lies on the sign-in frame: ${kind(hit)}`
+        : `can be tapped beside it: ${kind(el)}`;
   }
   let id = ids.get(frame);
   if (!id) {
@@ -106,8 +121,16 @@ function formIn(all: Element[]) {
 // refuses an image the rule doesn't list and names our rule as the reason. The
 // address leads nowhere, so nothing is sent if the rule should be missing.
 let ruled = false;
+// What else the rule refused, by host and the first part of its path. It only
+// adds to the line of a covered page: a refusal by itself covers nothing.
+const refusals = new Set<string>();
 document.addEventListener("securitypolicyviolation", (event) => {
-  if (event.isTrusted && event.originalPolicy === RULE) ruled = true;
+  if (!event.isTrusted || event.originalPolicy !== RULE) return;
+  ruled = true;
+  const [address = ""] =
+    /^(https?:\/\/[^/?#]+(\/[^/?#]*)?|[a-z-]+)/i.exec(event.blockedURI) ?? [];
+  if (!/^blob\b/.test(event.blockedURI) && refusals.size < 8)
+    refusals.add(mask(`${event.effectiveDirective} ${address}`).slice(0, 80));
 });
 function proveRule() {
   new Image().src = `blob:${SIGN_IN_ORIGIN}/none`;
@@ -120,10 +143,13 @@ function report() {
       if (window === window.top || window.parent !== window.top) return;
       if (!ruled) proveRule();
       const { form, unknown } = signInStep();
+      const all = [unknown, ...[...refusals].map((one) => `refused: ${one}`)];
       send({
         t: "frame",
         form: ruled && form,
-        unknown: ruled ? unknown : "the content rule is not in force",
+        unknown: !ruled
+          ? "the content rule is not in force"
+          : unknown && all.join(" | "),
       });
       return;
     }
@@ -145,9 +171,11 @@ function report() {
       );
     const signedOut = has("login");
     const signedIn = has("loggedIn");
+    const found = signedOut && !signedIn ? formIn(all) : "";
     send({
       t: "top",
-      form: signedOut && !signedIn ? formIn(all) : null,
+      form: typeof found === "string" ? null : found,
+      why: typeof found === "string" ? found : "",
       signedIn: signedIn === signedOut ? "unknown" : signedIn ? "yes" : "no",
       page,
     });

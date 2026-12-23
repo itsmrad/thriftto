@@ -84,33 +84,38 @@ const CASES = [
   ...Object.entries(FIRST).map(([name, html]) => ({ name, html })),
 ];
 
-async function run({ html, code }, rule) {
+// "late" puts the rule into a page that is already there.
+async function run({ html, code }, rule, late = false) {
   const calls = [];
-  const end = await deadEnd((what) => calls.push(what));
+  // Every request is answered and counted at the proxy: Playwright itself sees
+  // no worker's call in WebKit, and none of a shared worker anywhere.
+  const end = await deadEnd(
+    () => {},
+    (url) => {
+      const { origin, pathname } = new URL(url);
+      if (isBookingCall(url) || pathname.startsWith("/api/")) calls.push(url);
+      if (pathname !== "/") return "";
+      return origin === BOOK
+        ? `<!doctype html><body><iframe src="${SIGN_IN}/?test=1" style="width:300px;height:300px"></iframe>`
+        : html;
+    },
+  );
   const context = await browser.newContext({
     proxy: end.proxy,
     ignoreHTTPSErrors: true,
     serviceWorkers: "block",
   });
   context.setDefaultTimeout(8000);
-  if (rule) await context.addInitScript({ content: bundle.loginRuleScript });
-  await context.route("**/*", async (route) => {
-    const url = route.request().url();
-    const { origin, pathname } = new URL(url);
-    if (isBookingCall(url) || pathname.startsWith("/api/")) calls.push(url);
-    let body = "";
-    if (origin === BOOK && pathname === "/")
-      body = `<!doctype html><body><iframe src="${SIGN_IN}/?cid=x" style="width:300px;height:300px"></iframe>`;
-    else if (origin === SIGN_IN && pathname === "/") body = html;
-    await route.fulfill({
-      contentType: "text/html",
-      headers: { "access-control-allow-origin": "*" },
-      body,
-    });
-  });
+  if (rule && !late)
+    await context.addInitScript({ content: bundle.loginRuleScript });
   const page = await context.newPage();
   await page.goto(`${BOOK}/`);
   const frame = page.frames().find((f) => f.url().startsWith(SIGN_IN));
+  if (rule && late)
+    await frame.evaluate(
+      (text) => new Function(text)(),
+      bundle.loginRuleScript,
+    );
   const path = await frame.evaluate(() => document.__thrifttoLoginRule);
   const proven = await frame.evaluate(RULE_PROOF).catch(() => "no answer");
   if (code)
@@ -144,6 +149,17 @@ test("without the rule every try is sent, with it none", async (t) => {
   t.diagnostic(`the rule went in by: ${[...paths].join(", ")}`);
   assert.deepEqual(wrong, []);
   assert.ok([...paths].every((path) => /^(at once|first element)$/.test(path)));
+});
+
+test("put into a page that is already there, the rule goes in at once and holds", async () => {
+  const wrong = [];
+  await pooled(Object.entries(LATER), async ([name, code]) => {
+    const on = await run({ html: EMPTY, code }, true, true);
+    if (on.path !== "at once") wrong.push(`${name}: ${on.path}`);
+    if (on.proven !== true) wrong.push(`${name}: rule not in force`);
+    if (on.calls) wrong.push(`${name}: sent ${on.calls}`);
+  });
+  assert.deepEqual(wrong, []);
 });
 
 test("the sign-in page's own calls pass, the rest of its host doesn't", async () => {

@@ -3,10 +3,9 @@
 // tap stop does not use this file.
 import { deep, ownText, shown } from "./login-dom.ts";
 
-// Everything the number step shows. From the saved sign-in component
-// (sso-login, its render function), inside the page (authentication) and the
-// app's frame (app); path "/" from the router. Its header (sso-header), icons
-// and helpers aren't saved, so a header is an unknown until somebody saves it.
+// Everything the number step shows. Names and texts here
+// are what we recognise the form by. We don't know the real page's header or its
+// code step, so a header is an unknown until somebody has seen it.
 // [what, its own text, may take taps]
 const NUMBER_STEP: [string, string | RegExp, boolean?][] = [
   ["html", ""],
@@ -37,7 +36,7 @@ const NUMBER_STEP: [string, string | RegExp, boolean?][] = [
   [".sso__clear > .sso__clear-icon", ""],
   [".sso__clear-icon > svg, .sso__clear-icon > svg *", ""],
   [".sso > .sso__cta", "Next", true],
-  // The bot check's own badge. The saved page loads it (its last script).
+  // The bot check's own badge.
   [
     "body > .grecaptcha-badge, .grecaptcha-badge > .grecaptcha-logo, .grecaptcha-badge > .grecaptcha-error",
     "",
@@ -46,7 +45,7 @@ const NUMBER_STEP: [string, string | RegExp, boolean?][] = [
 ];
 const FIELD = ".sso__phone";
 const NEXT = ".sso__cta";
-// The only button text the saved files show for signing in.
+// The only button text we know for signing in.
 const LABELS = ["Next"];
 
 const TAPPED = /^(click|dblclick|auxclick|contextmenu|pointer|mouse|touch|key)/;
@@ -85,21 +84,54 @@ function onTop(el: Element) {
   return hit === el;
 }
 
-// What to call an unknown element: its label, never what is typed in a field.
-// Digits are masked: a label may repeat the number.
-function label(el: Element) {
-  const words =
-    el.getAttribute("aria-label") ||
-    (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)
-      ? /^(submit|button)$/.test((el as HTMLInputElement).type)
-        ? el.getAttribute("value")
-        : `field ${(el as HTMLInputElement).type}`
-      : el.textContent) ||
-    "";
-  const kind = `${el.tagName.toLowerCase()} ${el.getAttribute("class") ?? ""}`;
-  return `${words.replace(/\s+/g, " ").trim().slice(0, 40) || "no text"} (${kind.trim().slice(0, 40)})`
+// Digits are masked, and anything like an e-mail address: a text may repeat what
+// was typed.
+export const mask = (words: string) =>
+  words
+    .replace(/\s+/g, " ")
+    .replace(/\S*@\S*/g, "•")
     .replace(/\d/g, "•")
-    .replace(/["\\]/g, "'");
+    .replace(/["\\]/g, "'")
+    .trim();
+
+const FIELDS = "input,textarea,select,output,[contenteditable]";
+// What to call an unknown element: its kind and its label, never what is in a
+// field, nor the text of something that has a field in it. "named": what is
+// inside it has a name of its own in the line.
+function label(el: Element, named: boolean) {
+  const type = (el as HTMLInputElement).type;
+  const button = /^(submit|button|reset)$/.test(type);
+  const field = !!el.closest(FIELDS) && !button;
+  const given =
+    el.getAttribute("aria-label") || el.getAttribute("placeholder") || "";
+  const inside =
+    named || el.querySelector(FIELDS) ? "" : (el.textContent ?? "");
+  const words = field
+    ? `field ${type ?? "text"} ${given}`
+    : given ||
+      (el.tagName === "INPUT" ? el.getAttribute("value") : "") ||
+      ownText(el) ||
+      inside;
+  const kind = `${el.tagName.toLowerCase()} ${el.getAttribute("class") ?? ""}`;
+  return `${mask(words ?? "").slice(0, 40) || "no text"} (${mask(kind).slice(0, 40)})`;
+}
+
+// All of them, so that one look tells us everything. Of a picture only the
+// picture, and the same name only once.
+function names(unknown: Element[]) {
+  const all = unknown
+    .filter((el) => !el.parentElement?.closest("svg"))
+    .map((el) =>
+      label(
+        el,
+        unknown.some((other) => other !== el && el.contains(other)),
+      ),
+    );
+  const once = [...new Set(all)];
+  return once.map((name) => {
+    const times = all.filter((other) => other === name).length;
+    return times > 1 ? `${name} ${"×".repeat(Math.min(times, 9))}` : name;
+  });
 }
 
 function numberStep(all: Element[]) {
@@ -115,15 +147,17 @@ function numberStep(all: Element[]) {
       el.matches(NAMES)
     );
   });
-  const one = [FIELD, NEXT, ".sso__title", ".sso__phone__code"].every(
-    (what) => all.filter((el) => el.matches(what)).length === 1,
-  );
-  const ready =
-    one &&
-    [FIELD, NEXT].every((what) =>
-      all.some((el) => el.matches(what) && onTop(el)),
+  const wrong = [FIELD, NEXT, ".sso__title", ".sso__phone__code"]
+    .map((what) => [what, all.filter((el) => el.matches(what)).length] as const)
+    .filter(([, count]) => count !== 1)
+    .map(
+      ([what, count]) => `${count ? "more than one" : "not there"}: ${what}`,
     );
-  return { ready, unknown };
+  if (!wrong.length)
+    for (const what of [FIELD, NEXT])
+      if (!all.some((el) => el.matches(what) && onTop(el)))
+        wrong.push(`something lies on ${what}`);
+  return { wrong, unknown };
 }
 
 const CONTROL =
@@ -159,7 +193,12 @@ function codeStep(all: Element[]) {
     ].filter(Boolean) as string[];
     return !names.length || !names.every((name) => LABELS.includes(name));
   });
-  return { ready: fields.length > 0 && fields.every(onTop), unknown };
+  const wrong = !fields.length
+    ? ["not there: a code field"]
+    : fields.every(onTop)
+      ? []
+      : ["something lies on the code field"];
+  return { wrong, unknown };
 }
 
 // The code step counts only after the number step, in the same document.
@@ -168,17 +207,16 @@ let sawNumberStep = false;
 export function signInStep(): { form: boolean; unknown: string } {
   const all = deep().filter(visible);
   if (location.pathname !== "/")
-    return { form: false, unknown: "another page" };
+    return {
+      form: false,
+      unknown: `another page: ${location.pathname.replace(/[^/a-z-]+/gi, "•").slice(0, 40)}`,
+    };
   const number = all.some(
     (el) => el.matches(FIELD) || el.id === "phone-number",
   );
-  const { ready, unknown } =
+  const { wrong, unknown } =
     number || !sawNumberStep ? numberStep(all) : codeStep(all);
-  const form = ready && !unknown.length;
+  const form = !wrong.length && !unknown.length;
   if (form && number) sawNumberStep = true;
-  // Only the outermost of what is unknown, a few of them.
-  const outer = unknown.filter(
-    (el) => !unknown.some((other) => other !== el && other.contains(el)),
-  );
-  return { form, unknown: outer.slice(0, 5).map(label).join(" | ") };
+  return { form, unknown: [...wrong, ...names(unknown)].join(" | ") };
 }

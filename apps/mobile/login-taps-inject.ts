@@ -38,9 +38,8 @@ function interactions() {
 }
 const TYPES = interactions();
 
-// The sign-in frame's list, from the saved sign-in component (sso-login, its
-// render function). The code step isn't saved: "Next" is the only button text
-// the saved files show for signing in.
+// The sign-in frame's list. We don't know the code step: "Next" is the only
+// button text we know for signing in.
 const BUTTON = "Next";
 // Set once a person has reached the number field: the code step comes after it.
 let numberStep = false;
@@ -172,14 +171,34 @@ function stop(event: Event) {
 }
 
 const listen = EventTarget.prototype.addEventListener;
-function hear(place: EventTarget) {
+function hear(place: EventTarget, anew = false) {
+  const each = anew ? (event: Event) => stop(event) : stop;
   for (const type of TYPES)
-    listen.call(place, type, stop, { capture: true, passive: false });
+    listen.call(place, type, each, { capture: true, passive: false });
+}
+
+// A frame the page fills itself, or one of its own pages in a frame, is not for a
+// person at all: the browser lets no pointer and no key into it. That also covers
+// the moment before its page has loaded and is guarded. A frame on another
+// address runs this script itself.
+function frame(el: HTMLIFrameElement) {
+  let elsewhere = false;
+  try {
+    const src = el.getAttribute(el.tagName === "OBJECT" ? "data" : "src");
+    const { origin, protocol } = new URL(src ?? "", document.baseURI);
+    elsewhere =
+      !el.hasAttribute("srcdoc") &&
+      /^https?:$/.test(protocol) &&
+      origin !== self.origin;
+  } catch {
+    // No address the browser can read either.
+  }
+  el.inert = !elsewhere;
 }
 
 let guard: ReturnType<typeof everyWindow>;
 if (!document.__thrifttoLoginTaps) {
   document.__thrifttoLoginTaps = true;
   // Added before any of the page's own scripts run, so this hears events first.
-  guard = everyWindow({ hear, root: hear });
+  guard = everyWindow({ hear, root: (root) => hear(root), frame });
 }

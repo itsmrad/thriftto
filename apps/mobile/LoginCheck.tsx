@@ -323,7 +323,7 @@ const s = StyleSheet.create({
   why: {
     color: c.ivory,
     backgroundColor: c.ink,
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: "600",
     textAlign: "center",
     padding: 16,

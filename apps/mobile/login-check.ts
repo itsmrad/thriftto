@@ -29,12 +29,15 @@ export const PRESS_LOGIN_SCRIPT =
   "window.__thrifttoPressLogin && window.__thrifttoPressLogin(); true;";
 
 const STALE_MS = 1000;
+// As much of the page's reason as fits on the cover.
+const LINE = 1200;
 
 export type SignedIn = "yes" | "no" | "unknown";
 export type Rect = { x: number; y: number; w: number; h: number };
 type Top = {
   at: number;
   form: (Rect & { id: number }) | null;
+  why: string;
   page: number;
   same: number;
 };
@@ -115,20 +118,21 @@ export function coverMessage(
     has(message, "form,t,unknown") &&
     typeof message.unknown === "string"
   ) {
-    const unknown = message.unknown.slice(0, 300);
+    const unknown = message.unknown.slice(0, LINE);
     const form = message.form === true && !unknown;
     return { ...state, frame: { at: now, form, unknown } };
   }
   if (origin !== BOOK_ORIGIN) return coverChanged(state);
   if (message.t === "press" && has(message, "pressed,t"))
     return { ...state, noLogin: message.pressed !== true };
-  const { signedIn, page } = message;
+  const { signedIn, page, why } = message;
   const form = formOf(message.form);
   if (
     message.t !== "top" ||
-    !has(message, "form,page,signedIn,t") ||
+    !has(message, "form,page,signedIn,t,why") ||
     form === undefined ||
     typeof page !== "number" ||
+    typeof why !== "string" ||
     (signedIn !== "yes" && signedIn !== "no" && signedIn !== "unknown")
   )
     return coverChanged(state);
@@ -140,7 +144,13 @@ export function coverMessage(
     signedIn: state.signedIn === "yes" ? "yes" : signedIn,
     // A form that is new or gone must be vouched for again by its own frame.
     ...(unchanged ? {} : { frame: { at: 0, form: false, unknown: "" } }),
-    top: { at: now, form, page, same: unchanged ? before.same + 1 : 1 },
+    top: {
+      at: now,
+      form,
+      why: why.slice(0, LINE),
+      page,
+      same: unchanged ? before.same + 1 : 1,
+    },
   };
 }
 
@@ -158,7 +168,9 @@ export function coverView(
     return shut(
       state.noLogin
         ? "Covered: Ola's LOG IN button was not found."
-        : "Covered until Ola's sign-in form is showing.",
+        : top.why
+          ? `Covered. On Ola's page: ${top.why}`
+          : "Covered until Ola's sign-in form is showing.",
     );
   if (top.same < 2 || !frame || now - frame.at > STALE_MS || !frame.form)
     return shut(

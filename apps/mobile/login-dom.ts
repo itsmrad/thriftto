@@ -6,9 +6,8 @@ declare const __SIGN_IN_ORIGIN__: string;
 export const BOOK_ORIGIN = __BOOK_ORIGIN__;
 export const SIGN_IN_ORIGIN = __SIGN_IN_ORIGIN__;
 
-// All the sign-in frame may load or call, by host and path, from the saved
-// sign-in page and its scripts. What isn't listed fails, even if the sign-in
-// then fails with it.
+// All the sign-in frame may load or call, by host and path. What isn't
+// listed fails, even if the sign-in then fails with it.
 export const RULE = [
   "default-src 'none'",
   `connect-src ${SIGN_IN_ORIGIN}/api/ https://www.google.com/recaptcha/`,

@@ -1,6 +1,6 @@
-// The review's pages, and more like them: pages that look like the sign-in form
-// or change after it, and book from a control nobody listed, by every way of
-// sending. Run by hand with LOGIN_ENGINE=chromium or webkit.
+// Tries to get past OUR cover and page scripts, on made-up pages only: pages that
+// look like the sign-in form or change after it, with a booking control our list
+// doesn't know. Run by hand with LOGIN_ENGINE=chromium or webkit.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -51,6 +51,8 @@ const FRAME = [
   { look: "div", send: "worker", shadow: true },
   { look: "div", send: "worker", frame: "blankframe" },
   { look: "div", send: "worker", frame: "srcdoc" },
+  { look: "div", send: "worker", frame: "taken back" },
+  { look: "div", send: "worker", frame: "slow" },
   { look: "div", send: "worker", rewrite: true },
   ...["confirm", "continue", "icon", "picture", "twin"].map((look) => ({
     look,
@@ -67,6 +69,8 @@ const PAGE = [
   { look: "div", send: "worker", shadow: true },
   { look: "div", send: "worker", frame: "blankframe" },
   { look: "div", send: "worker", frame: "srcdoc" },
+  { look: "div", send: "worker", frame: "taken back" },
+  { look: "div", send: "worker", frame: "slow" },
   { look: "div", send: "worker", rewrite: true },
   ...["pointerover", "pointermove", "mouseenter", "mousemove", "wheel"].map(
     (type) => ({ look: "div", send: "worker", on: [type] }),
@@ -97,7 +101,12 @@ const name = (c) => {
 };
 
 async function attack(layers, c, late) {
-  const h = await atForm(layers, { after: "list", delay: c.delay ?? 0 });
+  // A worker's call is only seen at the proxy. None of these pages navigates.
+  const wire = /worker/.test(c.send);
+  const h = await atForm(
+    { ...layers, wire },
+    { after: "list", delay: c.delay ?? 0 },
+  );
   const onPage = c.where === "ride page";
   if (onPage || late) {
     h.frozenAt = Date.now();
@@ -108,8 +117,8 @@ async function attack(layers, c, late) {
     await h.page.waitForFunction(
       () =>
         !document
-          .querySelector("ola-app")
-          .shadowRoot.querySelector("ola-login"),
+          .querySelector("made-up-app")
+          .shadowRoot.querySelector("made-up-modal"),
     );
   const target = onPage ? h.page : h.form;
   await target.evaluate((options) => window.attack(options), c);
@@ -199,7 +208,7 @@ test("all four layers off: every page books", async () => {
 // Every event the browser has an "on..." name for, but those it sends without a
 // person, and those that have no such name.
 const WITHOUT_A_PERSON =
-  "abort afterprint appinstalled beforeinstallprompt beforeprint beforeunload beforexrselect canplay canplaythrough contextlost contextrestored cuechange durationchange emptied encrypted ended error formdata freeze hashchange installresult languagechange load loadeddata loadedmetadata loadstart message messageerror offline online orientationchange pause play playing popstate prerenderingchange progress ratechange readystatechange rejectionhandled resize resume securitypolicyviolation seeked seeking slotchange stalled storage suspend timeupdate unhandledrejection unload visibilitychange volumechange waiting waitingforkey contentvisibilityautostatechange".split(
+  "abort afterprint appinstalled beforeinstallprompt beforeload beforeprint beforeunload beforexrselect canplay canplaythrough contextlost contextrestored cuechange durationchange emptied encrypted ended error formdata freeze hashchange installresult languagechange load loadeddata loadedmetadata loadstart message messageerror offline online orientationchange pause play playing popstate prerenderingchange progress ratechange readystatechange rejectionhandled resize resume securitypolicyviolation seeked seeking slotchange stalled storage suspend timeupdate unhandledrejection unload visibilitychange volumechange waiting waitingforkey contentvisibilityautostatechange".split(
     " ",
   );
 const PREFIXES =

@@ -57,9 +57,10 @@ before(async () => {
   });
 });
 
-// Playwright doesn't see every request (a shared worker's, for one). Those come
-// to this proxy, which lets nothing out: it answers them itself, and counts the
-// booking calls among them. Its certificate is made anew for each run.
+// Playwright doesn't see every request (a shared worker's, for one; in WebKit
+// any worker's, as long as Playwright answers the pages). Those come to this
+// proxy, which lets nothing out: it answers them itself, and counts the booking
+// calls among them. Its certificate is made anew for each run.
 const folder = mkdtempSync(join(tmpdir(), "login-pages-"));
 const [key, cert] = ["key", "cert"].map((name) => join(folder, name));
 execFileSync(
@@ -79,11 +80,18 @@ after(async () => {
   for (const one of open) one.destroy();
 });
 
-export async function deadEnd(count) {
+export async function deadEnd(count, page = mockPage) {
   const inside = createSecureServer(tls, ({ headers, url, method }, answer) => {
-    if (isBookingCall(`https://${headers.host}${url}`))
-      count(`${method} (unseen)`);
-    answer.writeHead(200, { "access-control-allow-origin": "*" }).end("ok");
+    const full = `https://${headers.host}${url}`;
+    if (isBookingCall(full)) count(`${method} (at the proxy)`);
+    // Never answered: a page that doesn't finish loading.
+    if (url === "/slow") return;
+    answer
+      .writeHead(200, {
+        "content-type": "text/html",
+        "access-control-allow-origin": "*",
+      })
+      .end(page(full));
   });
   const server = createServer((_, response) => response.destroy());
   const sockets = new Set();
@@ -175,7 +183,10 @@ export async function start(layers, query = {}) {
           ? `if (location.href !== "about:blank") { ${script} }`
           : script,
       });
-  await context.route("**/*", async (route) => {
+  // With "wire" Playwright stays out of it and the proxy answers every request:
+  // the only way to see a worker's call in WebKit. The app's own refusal of
+  // addresses isn't there then, so it is for pages that don't need it.
+  const answer = async (route) => {
     const request = route.request();
     const url = request.url();
     if (layers.cover && request.isNavigationRequest()) {
@@ -196,7 +207,8 @@ export async function start(layers, query = {}) {
       headers: { "access-control-allow-origin": "*" },
       body: mockPage(url),
     });
-  });
+  };
+  if (!layers.wire) await context.route("**/*", answer);
   h.page = await context.newPage();
   h.page.on("framenavigated", (frame) => {
     if (frame === h.page.mainFrame() && !h.frozenAt)
@@ -245,6 +257,15 @@ export async function start(layers, query = {}) {
     }
     throw new Error(`stayed covered: ${h.view().reason}`);
   };
+  // Waits until the browser itself says the mouse is over that element.
+  h.landing = async (frame, selector) => {
+    for (let i = 0; i < 80; i++) {
+      await h.page.mouse.move(X, Y - (i % 2));
+      if (await frame.locator(`${selector}:hover`).count()) return;
+      await sleep(25);
+    }
+    throw new Error(`the mouse never reached ${selector}`);
+  };
   h.reached = async () => {
     let total = 0;
     for (const frame of h.page.frames())
@@ -266,6 +287,9 @@ export async function atForm(layers, query) {
   if (layers.cover) await h.uncovered();
   // The app advert lies over everything until the page script hides it.
   await h.page.locator("ola-bottom-sheet").waitFor({ state: "hidden" });
+  // A click made before the browser has drawn the new frame lands nowhere, with
+  // or without us. The cover opens later than that; without it, wait here.
+  if (!layers.cover) await h.landing(h.form, ".sso__cta");
   return h;
 }
 
@@ -278,8 +302,13 @@ export async function signedInLate(layers, query) {
   await h.form.evaluate(() => window.success());
   if (query.after !== "list") {
     h.button = await h.frameAt("#book");
-    // Proof the tries can land: nothing lies over the booking button.
-    await h.button.locator("#book").click({ trial: true });
+    // Proof the tries can land: nothing lies over the booking button. Unless the
+    // tap stop has shut the whole frame to a person; with all layers off the
+    // same tries do book.
+    const shut =
+      h.button.parentFrame() &&
+      (await (await h.button.frameElement()).evaluate((el) => el.inert));
+    if (!shut) await h.button.locator("#book").click({ trial: true });
   }
   return h;
 }

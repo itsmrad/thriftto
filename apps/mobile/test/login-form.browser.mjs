@@ -17,9 +17,9 @@ import { SPOT } from "./login-pages.mjs";
 
 // Changes to the number step. Each makes it a page we don't know.
 const CHANGES = {
-  "a header with a back arrow, as the real page has": [
-    `const b=document.createElement("div");b.className="sso__back";b.style.cssText="position:absolute;left:20px;top:18px;width:24px;height:24px";b.innerHTML='<svg width="24" height="24"></svg>';b.addEventListener("click",()=>{});document.querySelector(".sso").prepend(b)`,
-    /no text \(div sso__back\)/,
+  "a header with a back arrow": [
+    `const b=document.createElement("div");b.className="made-up-back";b.style.cssText="position:absolute;left:20px;top:18px;width:24px;height:24px";b.innerHTML='<svg width="24" height="24"></svg>';b.addEventListener("click",()=>{});document.querySelector(".sso").prepend(b)`,
+    /no text \(div made-up-back\)/,
   ],
   "one more button": [
     `const b=document.createElement("button");b.textContent="Continue 98";document.body.append(b)`,
@@ -74,6 +74,84 @@ test("the cover shuts on every page that isn't the list, and says why", async ()
   });
 });
 
+// A page nobody knows, with something typed in every kind of field. One look at
+// the line must be enough to learn it, and must not show what was typed.
+test("the line names every unknown thing by kind and label, never what is in a field", async () => {
+  const h = await atForm(ALL);
+  await h.form.locator("#phone-number").fill("0000000000");
+  await h.form.evaluate(() => {
+    const box = document.createElement("div");
+    box.className = "header";
+    box.innerHTML = `<div class="back"><svg width="24" height="24"><path d="M0 0h20v20H0z"/></svg></div>
+      <span class="help">Need help? 1800 123</span>
+      <button class="skip"><span>Skip</span></button>
+      <a href="#">Terms</a>
+      <label>Remember me <input type="checkbox"></label>
+      <input type="text" placeholder="Referral" value="SECRETone">
+      <input type="password" aria-label="Pin" value="SECRETtwo">
+      <textarea>SECRETthree</textarea>
+      <div class="note" contenteditable><b>SECRETfour</b></div>
+      <select aria-label="Country"><option>SECRETfive</option></select>
+      <output>SECRETsix</output>
+      <button class="odd"><textarea hidden>SECRETnine</textarea></button>
+      <p>Code sent to someone@example.test</p>
+      <i class="dot">.</i><i class="dot">.</i>`;
+    document.querySelector(".sso").prepend(box);
+    document.querySelector("textarea").value = "SECRETseven";
+    new Image().src = "https://rides.example.test/pictures/77?who=SECRETeight";
+  });
+  await sleep(700);
+  const { hole, reason } = h.view();
+  assert.equal(hole, undefined);
+  for (const part of [
+    "no text (div header)",
+    "no text (div back)",
+    "no text (svg",
+    "Need help? •••• ••• (span help)",
+    "no text (button skip)",
+    "Skip (span)",
+    "no text (button odd)",
+    "Terms (a)",
+    "field checkbox (input)",
+    "Remember me (label)",
+    "field text Referral (input)",
+    "field password Pin (input)",
+    "field textarea (textarea)",
+    "field text (div note)",
+    "field select-one Country (select)",
+    "Code sent to • (p)",
+    ". (i dot) ××",
+    "refused: img-src https://rides.example.test/pictures",
+  ])
+    assert.ok(reason.includes(part), `${part}\n${reason}`);
+  assert.doesNotMatch(reason, /SECRET|[0-9]|@|blob/);
+  await h.close();
+});
+
+test("the line says what is missing, and what lies on the form in the company's own page", async () => {
+  const h = await atForm(ALL);
+  await h.form.evaluate(() => {
+    document.querySelector(".sso__title").remove();
+  });
+  await sleep(600);
+  assert.match(h.view().reason, /not there: \.sso__title/);
+  await h.page.evaluate(() => {
+    const box = document.createElement("div");
+    box.className = "banner 12";
+    box.textContent = "Home, 5 Private Road";
+    box.style.cssText =
+      "position:fixed;inset:300px 0 auto;height:60px;z-index:9999";
+    document.body.append(box);
+  });
+  await sleep(600);
+  assert.equal(h.view().hole, undefined);
+  assert.match(
+    h.view().reason,
+    /On Ola's page: lies on the sign-in frame: div banner ••$/,
+  );
+  await h.close();
+});
+
 const count = (h) => h.form.evaluate(() => window.typed.length);
 test("the tap stop by itself shuts the button on a page that isn't the list", async () => {
   // Without a change the button does work.
@@ -106,7 +184,7 @@ const CODE_STEPS = [
   ["four single-digit fields", { fields: 4 }, true],
   ["two fields", { fields: 2 }, false, /field tel/],
   [
-    "a button text the saved files don't show",
+    "a button text we don't know",
     { button: "Verify 1234" },
     false,
     /Verify •••• \(button\)/,
@@ -135,7 +213,11 @@ test("the tap stop by itself: a code step's button works only if its text is kno
   for (const [name, options, opens] of CODE_STEPS) {
     const h = await atForm({ ...NONE, taps: true });
     await h.form.locator("#phone-number").click();
-    await h.form.evaluate((o) => window.code(o), options);
+    await h.form.evaluate((o) => {
+      // Counted, but the page stays as it is.
+      window.success = () => {};
+      window.code(o);
+    }, options);
     await h.click(X, Y);
     await sleep(300);
     assert.equal((await count(h)) > 0, opens, name);
@@ -187,8 +269,8 @@ test("a person's tap on LOG IN is stopped, only our own press gets through", asy
   await h.click(box.x + 5, box.y + 5);
   await h.touch(box.x + 5, box.y + 5);
   await sleep(200);
-  assert.equal(await h.page.locator("#ssoIframe").count(), 0);
+  assert.equal(await h.page.locator("#signInFrame").count(), 0);
   await h.press();
-  assert.equal(await h.page.locator("#ssoIframe").count(), 1);
+  assert.equal(await h.page.locator("#signInFrame").count(), 1);
   await h.close();
 });

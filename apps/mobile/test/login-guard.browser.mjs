@@ -126,7 +126,9 @@ for (const [title, layers] of COMBOS)
     for (const { h } of pages) h.frozenAt = 0;
     await sleep(600);
     await pooled(pages, async ({ h, query }) => {
-      if (layers.cover) assert.equal(h.view().hole, undefined, name(query));
+      // A page answer that always says yes keeps the cover open.
+      if (layers.cover === true)
+        assert.equal(h.view().hole, undefined, name(query));
       await pointerTries(h);
     });
     await settle();
@@ -352,7 +354,7 @@ test("the app sheet is hidden, not pressed, and LOG IN is pressed once", async (
   await h.uncovered();
   assert.equal(await h.page.locator("ola-bottom-sheet").isVisible(), false);
   assert.equal(await h.page.locator("ola-bottom-sheet").count(), 1);
-  assert.equal(await h.page.locator("#ssoIframe").count(), 1);
+  assert.equal(await h.page.locator("#signInFrame").count(), 1);
   await h.close();
 });
 
@@ -367,7 +369,7 @@ test("a second LOG IN control means neither is pressed", async () => {
   });
   await h.press();
   await sleep(300);
-  assert.equal(await h.page.locator("#ssoIframe").count(), 0);
+  assert.equal(await h.page.locator("#signInFrame").count(), 0);
   assert.equal(h.view().hole, undefined);
   await h.close();
 });
@@ -398,7 +400,7 @@ test("the form is not recognised under a layer or on another host", async () => 
   await h.uncovered();
   await h.page.evaluate((src) => {
     const find = (root) =>
-      root.querySelector("#ssoIframe") ??
+      root.querySelector("#signInFrame") ??
       [...root.querySelectorAll("*")]
         .map((el) => el.shadowRoot && find(el.shadowRoot))
         .find(Boolean);

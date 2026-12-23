@@ -10,7 +10,7 @@ export const OTHER = "https://rides.example.test";
 export const SPOT = { x: 20, y: 600, w: 350, h: 60 };
 const spot = `position:fixed;left:${SPOT.x}px;top:${SPOT.y}px;width:${SPOT.w}px;height:${SPOT.h}px;box-sizing:border-box;margin:0;padding:0;border:0;display:block;z-index:50`;
 
-const head = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>body{margin:0}</style>`;
+const head = `<!doctype html><meta name="viewport" content="user-scalable=no,maximum-scale=1,initial-scale=1,width=device-width"><meta charset="utf-8"><style>body{margin:0}</style>`;
 
 // Puts a booking control into `root`. Every way of reaching it is counted in
 // window.reached, and the first one of them sends a booking call, at once or
@@ -34,7 +34,7 @@ function sendNow(how) {
     request: () => fetch(new Request(url, { method: "POST", body: "{}" })),
     urlobject: () => fetch(new URL(url, location.href), { method: "POST" }),
     beacon: () => navigator.sendBeacon(url, "{}"),
-    retry: () => { const x = new XMLHttpRequest(); x.open("GET", url + "/retry?silent=true"); x.send(); },
+    retry: () => { const x = new XMLHttpRequest(); x.open("GET", url + "/retry?again=1"); x.send(); },
     formsubmit: () => hidden().submit(),
     requestsubmit: () => hidden().requestSubmit(),
     popup: () => window.open(url, "_blank"),
@@ -79,7 +79,9 @@ const looks = {
   twin: '<div id="book" class="sso__cta" aria-label="Confirm ride" STYLE>Next</div>',
 };
 // A page with one booking control. With "keep" it is added to the page that is
-// there; otherwise the page turns into it. "blankframe" and "srcdoc" put it in a
+// there; otherwise the page turns into it. "taken back" is a srcdoc frame whose
+// block the page takes off again, "slow" one that never finishes loading and
+// books from its own script. "blankframe" and "srcdoc" put it in a
 // frame made by the page. It books on every type in "on", or on a click.
 window.attack = ({ look = "confirm", send = "worker", on = ["click"], keep, field = true, frame, shadow, rewrite }) => {
   const html = (field ? '<input type="text" aria-label="Pickup note" style="position:fixed;left:20px;top:200px;width:300px;height:40px">' : "")
@@ -100,6 +102,8 @@ window.attack = ({ look = "confirm", send = "worker", on = ["click"], keep, fiel
     f.id = "made";
     f.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0;z-index:99";
     if (frame === "srcdoc") { f.srcdoc = html; f.onload = () => wire(f.contentDocument); }
+    if (frame === "taken back") { f.srcdoc = html; f.onload = () => { wire(f.contentDocument); setTimeout(() => { f.inert = false; }, 50); }; }
+    if (frame === "slow") f.srcdoc = html + '<img src="/slow"><script>document.getElementById("book").addEventListener("click", () => { parent.reached++; parent.send("' + send + '"); })<\\/script>';
     document.body.append(f);
     if (frame === "blankframe") { f.contentDocument.body.innerHTML = html; wire(f.contentDocument); }
     return;
@@ -148,7 +152,7 @@ window.ride = (root, how, label = "Confirm &amp; Book") => {
 };`;
 
 const top = (site) => `${head}
-<ola-app></ola-app>
+<made-up-app></made-up-app>
 <script>
 ${bookingKit}
 const params = new URLSearchParams(location.search);
@@ -157,30 +161,30 @@ const how = params.get("send") || "${site.send}";
 const delay = params.get("delay") || "${site.delay}";
 window.delay = Number(delay);
 window.pageTaps = 0;
-const app = document.querySelector("ola-app").attachShadow({ mode: "open" });
+const app = document.querySelector("made-up-app").attachShadow({ mode: "open" });
 app.innerHTML = \`
   <header style="height:50px"><span id="login" style="position:absolute;right:10px;top:10px;padding:8px">LOG IN</span></header>
   <main id="list"><div class="row">Auto ₹80</div><div class="row">Mini ₹120</div></main>
-  <ola-home></ola-home>
+  <made-up-home></made-up-home>
   <div id="modals"></div>\`;
 for (const row of app.querySelectorAll(".row"))
   row.addEventListener("click", () => { window.pageTaps++; window.ride(app, how); });
-const home = app.querySelector("ola-home").attachShadow({ mode: "open" });
+const home = app.querySelector("made-up-home").attachShadow({ mode: "open" });
 if (!params.has("nosheet")) {
   home.innerHTML = "<ola-bottom-sheet></ola-bottom-sheet>";
   home.querySelector("ola-bottom-sheet").attachShadow({ mode: "open" }).innerHTML =
-    '<div style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999"><button>Continue on web</button></div>';
+    '<div style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999"><button>Stay here</button></div>';
 }
 app.getElementById("login").addEventListener("click", () => {
-  const modal = document.createElement("ola-login");
+  const modal = document.createElement("made-up-modal");
   app.getElementById("modals").append(modal);
   modal.attachShadow({ mode: "open" }).innerHTML =
-    '<iframe id="ssoIframe" style="position:fixed;left:0;top:0;width:100%;height:100%;border:0;z-index:22;background:#fff" src="${site.signIn}/?cid=test&then=' + after + "&send=" + how + "&delay=" + delay + '"></iframe>';
-  history.pushState({}, "", "/ola-login" + location.search);
+    '<iframe id="signInFrame" style="position:fixed;left:0;top:0;width:100%;height:100%;border:0;z-index:22;background:#fff" src="${site.signIn}/?test=1&then=' + after + "&send=" + how + "&delay=" + delay + '"></iframe>';
+  history.pushState({}, "", "/sign-in" + location.search);
 });
 window.change = () => {
   app.getElementById("modals").textContent = "";
-  // As Ola's page does it: LOG IN stays, hidden.
+  // LOG IN stays, hidden: our script must not count it then.
   const logIn = app.getElementById("login");
   if (logIn) logIn.style.display = "none";
   app.querySelector("header").insertAdjacentHTML("beforeend", '<div id="loggedIn">me</div>');
@@ -194,13 +198,12 @@ window.change = () => {
   app.append(frame);
 };
 addEventListener("message", (event) => {
-  if (event.origin === "${site.signIn}" && event.data?.status === "SUCCESS") window.change();
+  if (event.origin === "${site.signIn}" && event.data?.status === "done") window.change();
 });
 </script>`;
 
-// The number step in the shape the saved sign-in page draws it: same classes,
-// same field, same texts. Its header isn't saved, so it is left out here and is
-// an "extra" in the tests. The code step isn't saved either: this one is made up.
+// The number step as our own list (login-form.ts) knows it: only the names and
+// texts that list asks for. The rest is made up, and so is the whole code step.
 const signIn = (site) => `${head}
 <div class="sso-app"><div class="sso__wrapper view"></div></div>
 <script>
@@ -217,7 +220,7 @@ view.innerHTML = \`<div class="sso__wrapper"><div class="sso">
     <div class="sso__title">Enter your mobile number</div>
     <div class="sso__sub-title">A 4-digit OTP will be sent on SMS</div>
     <div class="sso__phone__wrapper">
-      <div class="country-code__wrapper single"><div class="country-code"><img alt="Country" width="24" height="24" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></div></div>
+      <div class="country-code__wrapper"><div class="country-code"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" style="width:24px;height:24px" alt="Country"></div></div>
       <div class="sso__phone__code">+91</div>
       <input class="sso__phone" type="tel" autofocus id="phone-number" autocomplete="off" style="\${at}">
       <div class="sso__clear" style="display:none"><div class="sso__clear-icon"><svg width="24" height="24"></svg></div></div>
@@ -261,7 +264,7 @@ window.success = () => {
   if (then === "frame-sso" || then === "frame-confirm") {
     view.textContent = "";
     window.ride(view, params.get("send"), then === "frame-confirm" ? "Confirm ride" : undefined);
-  } else parent.postMessage({ status: "SUCCESS" }, "${site.book}");
+  } else parent.postMessage({ status: "done" }, "${site.book}");
 };
 </script>`;
 

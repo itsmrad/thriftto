@@ -1,5 +1,5 @@
 // Refuses calls before they leave the page, and never lets the page open a
-// window. In the sign-in frame only the few addresses its saved code needs pass;
+// window. In the sign-in frame only the few addresses it needs pass;
 // on Ola's own page every booking address is refused. It looks at the address
 // only, never at what would be sent. It cannot see an image or script tag: in
 // the sign-in frame the content rule stops those.
