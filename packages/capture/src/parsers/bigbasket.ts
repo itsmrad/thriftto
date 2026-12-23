@@ -190,6 +190,15 @@ function delivery(
   return quick;
 }
 
+/** The mark inside this one card. A card that also says hours isn't quick. */
+export function bigbasketQuickCard(card: Element): boolean {
+  const hours: number[] = [];
+  return (
+    delivery(card, concealed(card.ownerDocument), hours) === true &&
+    !hours.length
+  );
+}
+
 function embeddedBigbasket(
   doc: Document,
   url: URL,
