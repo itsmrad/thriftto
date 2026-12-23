@@ -640,10 +640,15 @@ const innermost = (found: HTMLElement[]) =>
   found.filter(
     (el) => !found.some((other) => other !== el && el.contains(other)),
   );
-/** The heading over the user's own addresses in Minutes' window. A guest has none. */
+/** The heading exactly as it was seen. Only this one lets us type: "My saved addresses" may be a link in the store. */
+const seenHeading = (el: HTMLElement) =>
+  !el.childElementCount && /^saved addresses$/i.test(label(el));
+/** The heading over the user's own addresses in Minutes' window, in any such words. A guest has none. */
 const savedHeading = () =>
   visible("body *").find(
-    (el) => !el.childElementCount && /^saved addresses$/i.test(label(el)),
+    (el) =>
+      !el.childElementCount &&
+      /^(?:(?:your|my) )?saved addresses(?: \d+)?$/.test(words(label(el))),
   );
 /**
  * Minutes' bar while it names another place: the topmost "Area, City" at the header's place, whatever it names. It
@@ -864,6 +869,23 @@ function zeptoOwnHeading(row: HTMLElement) {
         ),
     );
 }
+/** What only an address of the user's own has: a PIN, or its label on an icon or in a line beside the row. */
+function ownMark(whole: HTMLElement) {
+  const own = /^(?:home|work|office|others?)$/;
+  return (
+    // Any six digits: "Phase 1" and a "122002" in the next line have no blank between them here.
+    /\d{6}/.test(whole.textContent ?? "") ||
+    [whole.previousElementSibling, whole.nextElementSibling].some((el) =>
+      own.test(words(el?.textContent ?? "")),
+    ) ||
+    [whole, ...whole.querySelectorAll("*")].some((el) =>
+      [
+        ...["aria-label", "alt", "title"].map((name) => el.getAttribute(name)),
+        el.localName === "title" ? el.textContent : "",
+      ].some((text) => own.test(words(text ?? ""))),
+    )
+  );
+}
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const place = blinkitParts(minutesPlace(row));
@@ -873,6 +895,7 @@ function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
     // Every suggestion ends so. One without it is an address of the user's own.
     place.at(-1) === "india" &&
     provesChosen(row, place) &&
+    !ownMark(whole) &&
     !binds(whole) &&
     // A name, a label or a phone number beside it, but how far away it is says nothing.
     /^(?:\d+(?: \d+)? k?m)?$/.test(
@@ -1105,9 +1128,7 @@ function wholeRow(row: HTMLElement, rows: readonly HTMLElement[]) {
           !other.contains(row),
       ) ||
       showsOtherPin(around) ||
-      [...around.querySelectorAll<HTMLElement>("*")].some(
-        (el) => !el.childElementCount && /^saved addresses$/i.test(label(el)),
-      )
+      [...around.querySelectorAll<HTMLElement>("*")].some(seenHeading)
     )
       break;
     box = around;
@@ -2468,7 +2489,7 @@ export function sync() {
         location.pathname,
       ) &&
       !!chosenPlace().city &&
-      !!savedHeading();
+      visible("body *").some(seenHeading);
     const fields = visible(
       "input:not([type]),input[type=text],input[type=search],input[type=tel],input[type=number]",
     ).filter((el) => {

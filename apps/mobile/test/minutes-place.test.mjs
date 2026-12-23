@@ -144,10 +144,10 @@ test("Minutes: the place is typed and the one new suggestion is pressed", () => 
   }
   // Opened from the store's bar, the window lies over the store's page.
   assert.deepEqual(inWindow(ROWS, { href: STORE }).pressed, ["row0"]);
-  // All in one line, with our PIN, or beside a single other word of the window.
+  // All in one line.
   for (const line of [
     `<div id="row0" ${at(150)}>Indiranagar, Bengaluru, Karnataka, India</div>`,
-    `<div id="row0" ${at(150)}><b>Indiranagar</b>, Bangalore, Karnataka 560038, India</div>`,
+    `<div id="row0" ${at(150)}><b>Indiranagar</b>, Bangalore, Karnataka, India</div>`,
   ])
     assert.deepEqual(inWindow(line, { own: "" }).pressed, ["row0"], line);
 });
@@ -993,4 +993,65 @@ test("Minutes: a saved address that comes only after we typed is not pressed", a
       assert.equal(page.typed, area.locality);
       assert.deepEqual(page.pressed, []);
     });
+});
+
+test("Minutes: a late saved address written like a suggestion is told by its own marks", async (t) => {
+  const end = "Sector 26 Gurgaon Haryana India";
+  const ours = row(0, "DLF Phase 1", end);
+  const other = row(1, "Sample Road", "Sector 62 Noida Uttar Pradesh India");
+  const line = (top, text) => `<div ${at(top, 20)}>${text}</div>`;
+  const marked = (mark) => ours.replace("><div", `>${mark}<div`);
+  for (const [name, list] of [
+    ["its label on an icon", marked('<svg aria-label="Home"></svg>') + other],
+    ["its label in an icon", marked("<svg><title>Work</title></svg>") + other],
+    ["its label on a picture", marked('<img alt="Home">') + other],
+    ["its label in a line above", line(130, "Home") + ours + other],
+    ["our PIN", row(0, "DLF Phase 1", `${end} 122002`) + other],
+    [
+      "our PIN below",
+      marked("").replace(/<\/div>$/, "<div>122002</div></div>") + other,
+    ],
+    [
+      "our PIN right behind a number",
+      row(0, "DLF Phase 1", `122002 ${end}`) + other,
+    ],
+    ["another heading", line(130, "Your saved addresses") + ours + other],
+    [
+      "a heading with a number",
+      line(130, "Saved addresses (2)") + ours + other,
+    ],
+    [
+      "a note in a box of its own",
+      `${ours}<div ${at(200, 20)}>${line(200, "Mum lives in Haryana India")}</div>`,
+    ],
+  ])
+    await t.test(name, () => {
+      const { pressed } = inWindow(list, { ...PHASE, own: "" });
+      assert.deepEqual(pressed, []);
+    });
+  // A picture without words is no mark.
+  const plain = marked('<img alt="">') + other;
+  assert.deepEqual(inWindow(plain, { ...PHASE, own: "" }).pressed, ["row0"]);
+});
+
+test("Minutes: only the seen heading lets us type, a link to the saved addresses doesn't", () => {
+  for (const heading of ["Your saved addresses", "My saved addresses"]) {
+    const body = searchWindow(
+      saved().replace("Saved addresses", heading),
+    ).replace("Search by area, street name, pin code", "Search for products");
+    const page = inWindow(ROWS, { href: STORE, body });
+    assert.equal(page.typed, undefined, heading);
+    assert.deepEqual(page.pressed, [], heading);
+  }
+});
+
+test("Minutes: a saved address below any such heading is not the store's header", () => {
+  for (const heading of ["Your saved addresses", "Saved addresses (2)"]) {
+    const list = `<div box="0 0 400 800"><div ${at(60, 20)}>${heading}</div><div ${at(100, 46)}><div ${at(100, 20)}>Home</div><div ${at(124, 20)}>${SAVED[1]}</div></div></div>`;
+    for (const confirmed of [false, true]) {
+      const page = look(list, STORE, { target: { confirmed } });
+      assert.notEqual(page.state, "synced", heading);
+      assert.deepEqual(page.pressed, [], heading);
+    }
+  }
 });
