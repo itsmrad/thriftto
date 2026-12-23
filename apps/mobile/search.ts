@@ -283,7 +283,7 @@ export type JobEvent =
       type: "error";
       url: string;
       statusCode?: number;
-      reason?: "blocked" | "navigation" | "location" | "login";
+      reason?: "blocked" | "captcha" | "navigation" | "location" | "login";
     };
 
 export function searchNavigation(provider: Provider, href: string) {
@@ -474,6 +474,15 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   unverified: "Prices unverified",
 };
 
+/** The store refused us, or wants a check: nothing but the user's tap loads it again. */
+export function stopped(result: StoreResult | "loading" | undefined) {
+  return (
+    typeof result === "object" &&
+    result.status === "attention" &&
+    (result.reason === "captcha" || result.reason === "blocked")
+  );
+}
+
 export function instamartRefused(
   provider: Provider,
   result: StoreResult | "loading" | undefined,
@@ -506,6 +515,7 @@ export function settleSearch(
       status: "attention",
       reason:
         event.reason === "blocked" ||
+        event.reason === "captcha" ||
         event.reason === "location" ||
         event.reason === "login"
           ? event.reason
