@@ -597,10 +597,11 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
     "open",
     "thriftto-location:test:no-control",
   ]);
-  for (const provider of ["zepto", "flipkart-minutes"] as const)
-    assert.deepEqual(run(provider, "mobile"), [
-      "thriftto-location:test:synced",
-    ]);
+  assert.deepEqual(run("zepto", "mobile"), ["thriftto-location:test:synced"]);
+  // Minutes' header is known by the delivery time over the place. Without it a line may be a hint: not pressed either.
+  assert.deepEqual(run("flipkart-minutes", "mobile"), [
+    "thriftto-location:test:unknown",
+  ]);
   // No record shows such a button at JioMart: it answers what is typed.
   assert.deepEqual(run("jiomart", "apply"), [
     "open",
@@ -661,10 +662,9 @@ test("Minutes recognizes a matching ETA address control, not a product link or a
   assert.deepEqual(run("flipkart-minutes", "minutes-chip"), [
     "thriftto-location:test:synced",
   ]);
-  assert.deepEqual(run("flipkart-minutes", "minutes-chip-clickable"), [
-    "thriftto-location:test:synced",
-  ]);
   for (const mode of [
+    // Without the delivery time it may be a tile.
+    "minutes-chip-clickable",
     "minutes-chip-product",
     "minutes-chip-mismatch",
     // Its words in another order are not the area as a whole part.
