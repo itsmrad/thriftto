@@ -210,6 +210,7 @@ function noteRefusal(provider: Provider, refused: boolean) {
   instamartBlockedUntil = Date.now() + 60_000;
   return true;
 }
+const EMPTY = "about:blank";
 const refusedStatus = (status: number) => [403, 429].includes(status);
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
@@ -841,6 +842,7 @@ export function StorePage({
   function reload() {
     halted.current = false;
     askAccount.current = signedIn.current = false;
+    begun.current = {};
     settled.current = false;
     opened.current = false;
     restarted.current = false;
@@ -968,6 +970,12 @@ export function StorePage({
               page.provider,
               `prices: ${outcome.status === "attention" ? outcome.reason : outcome.status}`,
             );
+          if (
+            page.provider === "amazon-now" &&
+            (stopped(outcome) ||
+              (outcome.status === "attention" && outcome.busy))
+          )
+            halted.current = true;
           // Nothing the page does by itself after a check or a refusal checks it again.
           if (background || stopped(outcome)) settled.current = true;
           unverified(state, outcome);
@@ -1007,7 +1015,36 @@ export function StorePage({
     if (located !== undefined && !busy) finish(located);
   });
   useEffect(() => resume(), []);
+  /** How often Amazon Now's page began or ended a load in this set-up, and when it last did. */
+  const begun = useRef<Record<string, { count: number; at: number }>>({});
+  /** Whether that page has loaded itself again more than twice. Then the set-up ends, and only the user's tap starts another. */
+  function endless(kind: "start" | "load", url: string) {
+    if (page.provider !== "amazon-now" || !sync) return false;
+    if (url === EMPTY) return true;
+    const key = `${kind} ${url.split(/[?#]/)[0]}`;
+    const last = begun.current[key];
+    const now = Date.now();
+    // On the open page the user may choose a place again, which loads it too: that takes longer.
+    const count =
+      last && (background || now - last.at < 30_000) ? last.count + 1 : 1;
+    begun.current[key] = { count, at: now };
+    if (count <= 3 || halted.current || settled.current) return false;
+    verification.current?.cancel();
+    verification.current = undefined;
+    channel.current = "";
+    setSyncing(false);
+    if (background) fallback("address", false, false, "page kept loading");
+    else {
+      setUri(EMPTY);
+      setRetry(true);
+      setNotice(`Couldn’t finish location on ${name}. Tap Retry.`);
+    }
+    halted.current = true;
+    return true;
+  }
   function beginLocation(url: string) {
+    // After a check, a refusal or a 503 nothing is read or pressed.
+    if (halted.current) return;
     if (
       !sync ||
       !isLocationPage(url) ||
@@ -1073,6 +1110,8 @@ export function StorePage({
               identity.ask(storefront.current, page.uri, code, code && decided);
               if (code) return;
             }
+            // Once per page: the same one can report its start twice.
+            if (endless("start", nativeEvent.url)) return;
             dropSignIn();
             setLoaded(false);
             // Zepto's reload cut the first look off: once more, but never in a loop.
@@ -1251,6 +1290,7 @@ export function StorePage({
           onLoad: function load(event) {
             shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
+            if (endless("load", shown.current)) return setLoaded(true);
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
             if (settled.current) return setLoaded(true);
@@ -1322,6 +1362,7 @@ export function StorePage({
           style: s.web,
           allowsBackForwardNavigationGestures: true,
           onShouldStartLoadWithRequest: (request) => {
+            if (uri === EMPTY && request.url === EMPTY) return true;
             if (
               sync &&
               page.provider === "amazon-now" &&

@@ -7615,6 +7615,19 @@ function nowSetup(props = {}) {
           isTopFrame: true,
         });
       }),
+    event: (name: "onLoadStart" | "onLoad", url: string) =>
+      act(() => web()[name]({ nativeEvent: { url } })),
+    /** The user's own tap on the page's button. */
+    tap: (name: RegExp) => {
+      const button = screen.renderer.root.findAll(
+        ({ props }) =>
+          /^(?:Retry|Done)/.test(props.accessibilityLabel ?? "") &&
+          name.test(props.accessibilityLabel) &&
+          props.onPress,
+      )[0];
+      assert.ok(button);
+      act(() => button.props.onPress());
+    },
     guestNow: () =>
       screen.renderer.root.find((node) => node.props.guestNow !== undefined)
         .props.guestNow,
@@ -7813,6 +7826,92 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
   act(() => now.renderer.unmount());
 });
 
+test("after a refusal or a 503 the open Amazon Now page gets no script, until the user's own tap", () => {
+  for (const status of [403, 429, 503]) {
+    const now = nowSetup({ background: false });
+    now.refuse(status);
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, 0, `${status}`);
+    now.tap(/Amazon Now/);
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, 1, `${status}`);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("a refusal in the price check keeps the open Amazon Now page off amazon.in", () => {
+  for (const outcome of [
+    { reason: "blocked" },
+    { reason: "captcha" },
+    { reason: "error", busy: true },
+  ]) {
+    const now = nowSetup({ background: false });
+    now.load(nowHomePage);
+    now.say("synced");
+    act(() =>
+      now.searches[0]?.update("amazon-now", {
+        status: "attention",
+        url: nowHomePage,
+        ...outcome,
+      } as import("../search.ts").StoreResult),
+    );
+    now.bounce();
+    assert.equal(now.web().source.uri, nowHomePage, outcome.reason);
+    const scripts = now.scripts.length;
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, scripts, outcome.reason);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("an Amazon Now page that keeps loading itself ends the setup after two reloads", () => {
+  for (const background of [true, false])
+    for (const at of [nowHomePage, amazonIn, "price"])
+      for (const only of ["onLoadStart", "onLoad"] as const) {
+        const now = nowSetup({ background });
+        const name = `${background} ${at} ${only}`;
+        now.load(nowHomePage);
+        if (at === amazonIn) {
+          now.say("no-control");
+          now.load(amazonIn);
+        }
+        if (at === "price") now.say("synced");
+        const uri = now.web().source.uri;
+        // The first load is the app's own.
+        if (only === "onLoadStart") now.event(only, uri);
+        const again = () => {
+          now.event(only, uri);
+          // The store's question for a sign-in may not start it again either.
+          now.bounce();
+        };
+        const limit = () =>
+          background
+            ? now.unverified.mock.callCount() > 0
+            : now.web().source.uri === "about:blank";
+        now.event(only, uri);
+        now.event(only, uri);
+        assert.equal(limit(), false, name);
+        again();
+        assert.equal(limit(), true, name);
+        const scripts = now.scripts.length;
+        for (let i = 0; i < 20; i++) again();
+        assert.equal(now.scripts.length, scripts, name);
+        if (background) {
+          // "address" is a state the app doesn't try again by itself.
+          assert.equal(now.unverified.mock.callCount(), 1, name);
+          const [state, result] = now.unverified.mock.calls[0]?.arguments ?? [];
+          assert.deepEqual([state, result.reason], ["address", "location"]);
+        } else {
+          now.load("about:blank");
+          now.tap(/^Retry/);
+          assert.equal(now.web().source.uri, nowHomePage, name);
+          now.load(nowHomePage);
+          assert.equal(now.scripts.length, scripts + 1, name);
+        }
+        act(() => now.renderer.unmount());
+      }
+});
+
 test("a sign-in at an Amazon Now search never leads to a third page load", () => {
   const { NOW_HOME, NOW_SEARCH } = require("../bridge.ts");
   const listing = `${NOW_SEARCH}&searchKeyword=milk`;
@@ -7852,6 +7951,7 @@ test("a sign-in at an Amazon Now search never leads to a third page load", () =>
             bridge: () => ({
               allows: (url: string) => url !== signIn,
               commit: () => true,
+              renew() {},
               script: (code: string) => code,
               accept: (_: string, data: string) => data,
               invalidate() {},

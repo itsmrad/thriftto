@@ -668,6 +668,11 @@ test("a page hands over its header as it stands, for the user to judge", () => {
   for (const provider of PROVIDERS) {
     const places: string[] = [];
     run(provider, "names", places);
+    // From Now's home the app goes on to amazon.in, and hands over what stands there.
+    if (provider === "amazon-now") {
+      assert.deepEqual(places, []);
+      continue;
+    }
     assert.equal(places.length, 1, provider);
     const { text, label, parts } = JSON.parse(places[0] ?? "");
     assert.match(text, /Sample Heights, Flat 1/);
@@ -2407,7 +2412,8 @@ function onAmazon(
     this.dispatchEvent(new dom.Event("click", { bubbles: true }));
   };
   const window = {
-    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+    // The header it hands over is for the user's eyes, and has its own tests.
+    ReactNativeWebView: { postMessage: answers(posted) },
   };
   let waits = 0;
   runInNewContext(script, {
@@ -2851,12 +2857,20 @@ test("Amazon's check or refusal in another shape stops Now too, and never leads 
     ["<form>Enter the characters you see below<input></form>", "captcha"],
     ["<p>Type the characters you see in this image</p>", "captcha"],
     ['<div class="a-captcha-box">Continue shopping</div>', "captcha"],
+    ["<p>Confirm that you're not a robot</p>", "captcha"],
+    ["<p>Press &amp; Hold</p>", "captcha"],
+    ["<h1>Too Many Requests</h1>", "blocked"],
     ['<div role="dialog">Access Denied</div>', "blocked"],
     ['<div role="alertdialog">You are blocked</div>', "blocked"],
     ['<div aria-modal="true">Too many requests</div>', "blocked"],
   ] as const)
     for (const url of ["https://www.amazon.in/", nowHome])
-      for (const beside of ["", milk, signIn]) {
+      for (const beside of [
+        "",
+        milk,
+        signIn,
+        '<div id="glow-ingress-block">Delivery to somewhere</div>',
+      ]) {
         const { last, tapped } = onAmazon(`${beside}${page}`, { url });
         assert.equal(last, state, `${url} ${beside}${page}`);
         assert.deepEqual(tapped, [], `${url} ${beside}${page}`);

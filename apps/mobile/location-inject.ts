@@ -542,20 +542,22 @@ function stopSign() {
 
 /** Amazon's check or refusal in a shape stopSign() doesn't know. Without it the app would go on to amazon.in. */
 function amazonStop() {
+  const page = label(document.body);
   if (
     visible('[class*="captcha" i]').length ||
-    /(?:enter|type) the characters (?:you see|shown|below)/i.test(
-      label(document.body),
+    /(?:enter|type) the characters (?:you see|shown|below)|not a robot|press (?:&|and) hold/i.test(
+      page,
     )
   )
     return "captcha";
+  if (/too many requests/i.test(page)) return "blocked";
   // In a sheet such a word is no product's, whatever prices stand behind it.
   const refused = visible(
     "[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]",
   ).some((el) => {
     const words = label(el);
     return (
-      /access denied|forbidden|\bblocked\b|too many requests/i.test(words) &&
+      /access denied|forbidden|\bblocked\b/i.test(words) &&
       !/location/i.test(words)
     );
   });
