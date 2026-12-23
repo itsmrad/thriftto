@@ -900,6 +900,11 @@ function onOurCard(button: HTMLElement, pinOnly = false) {
     !panel.matches("body,main,html") &&
     label(panel).length < 450 &&
     !costs.test(boxSays(panel)) &&
+    // At JioMart a card with such a name is an address of the user's own.
+    !(
+      target.provider === "jiomart" &&
+      /\b(?:home|work|office)\b/.test(boxSays(panel))
+    ) &&
     matches(panel, pinOnly) &&
     (!pinOnly ||
       (!cardAsks.test(boxSays(panel)) &&
@@ -1876,6 +1881,8 @@ export function sync() {
   let stood = new Set<string>();
   const header = headerOf(target.provider);
   let opened = false;
+  /** JioMart's question for a place was answered. Our own press on the header can open it, too. */
+  let answered = false;
   let before: HTMLElement[] | undefined;
   let pressedInner = false;
   let dismissed = false;
@@ -2269,7 +2276,9 @@ export function sync() {
       }
       const manual =
         !target.check &&
-        !opened &&
+        !answered &&
+        !selected &&
+        !typed &&
         /select manually/i.test(label(document.body)) &&
         visible("button,[role=button],span,div")
           .filter(
@@ -2277,8 +2286,8 @@ export function sync() {
               /^select manually$/i.test(label(el)) && !el.closest("form,a"),
           )
           .at(-1);
-      if (!opened && manual && pressable(manual)) {
-        opened = true;
+      if (manual && pressable(manual)) {
+        opened = answered = true;
         if (!press(manual, "step")) return verdict("manual");
         return setTimeout(step, 300);
       }
@@ -2728,7 +2737,7 @@ export function sync() {
       closed &&
       ticks >= 16
     ) {
-      opened = false;
+      opened = answered = false;
       retried = true;
     }
     if (

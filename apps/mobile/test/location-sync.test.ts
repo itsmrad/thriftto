@@ -5772,7 +5772,7 @@ test("JioMart's slow answers after our row and after Confirm don't end the look,
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
   const card = `<div role="dialog" id="window" box="0 0 400 800" style="${over}"><div class="gm-style" box="0 50 400 500"></div><div box="0 560 400 240"><p box="20 570 300 30">Sample Area, Sample City 400001</p><button type="button" id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
   /** After how many looks the map comes after our row, and the header after Confirm. */
-  const slow = (map: number, header: number) => {
+  const slow = (map: number, header: number, window = card) => {
     let pressed = "";
     let waited = 0;
     return setUp(
@@ -5791,7 +5791,7 @@ test("JioMart's slow answers after our row and after Confirm don't end the look,
         look: (document) => {
           waited++;
           if (pressed === "row" && waited === map)
-            document.body.insertAdjacentHTML("beforeend", card);
+            document.body.insertAdjacentHTML("beforeend", window);
           const place = document.querySelector("#open");
           if (pressed === "confirm" && waited === header && place)
             place.textContent = "Delivery to: Sample City 400001";
@@ -5818,6 +5818,23 @@ test("JioMart's slow answers after our row and after Confirm don't end the look,
     assert.equal(state, "manual");
     assert.ok(looks < 60, `${looks}`);
   }
+  // A window with an address of the user's own is theirs, early or late, with a map and without.
+  for (const name of ["Home", "Work", "Office"])
+    for (const map of [2, 29])
+      for (const window of [
+        card,
+        card
+          .replace(/<div class="gm-style".*?<\/div>/, "")
+          .replace("Confirm Location", "Deliver here"),
+      ]) {
+        const { pressed, state } = slow(
+          map,
+          1,
+          window.replace(">Sample Area", `>${name}, Flat 3, Sample Area`),
+        );
+        assert.deepEqual(pressed, ["row"], `${name}, ${map}`);
+        assert.equal(state, "manual", `${name}, ${map}`);
+      }
 });
 
 test("JioMart's place is searched by area and city, and its first row of that name is taken and confirmed", () => {
@@ -6646,3 +6663,30 @@ for (const provider of PROVIDERS)
       [],
     );
   });
+
+test("JioMart's question that opens as a dialog from the header is answered with 'Select manually'", () => {
+  const white = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
+  const ask = (mark: string) =>
+    `<div ${mark} id="ask" box="0 300 400 500" style="${white}"><h2 box="20 310 300 30">Select your location</h2><p box="20 350 300 30">Please enable location permission</p><button id="mine" box="20 400 300 40">Use my location</button><button id="manual" box="20 460 300 40">Select manually</button></div>`;
+  const picker = `<div role="dialog" id="picker" box="0 60 400 740" style="${white}"><p box="20 70 300 30">Select delivery location</p><input type="text" placeholder="Search for area, landmark or pincode" box="20 110 360 40"></div>`;
+  // Without the mark the question is answered, so this is about the mark alone.
+  for (const mark of ["", 'role="dialog"']) {
+    const { pressed } = setUp(
+      `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400001</div></header><main box="0 60 400 740"><p box="20 700 300 30">Milk ₹30</p></main>`,
+      "jiomart",
+      "DLF Phase 1, Gurugram",
+      undefined,
+      {
+        target: { pin: "122002" },
+        after: (id, document) => {
+          if (id === "open")
+            document.body.insertAdjacentHTML("beforeend", ask(mark));
+          if (id !== "manual") return;
+          document.querySelector("#ask")?.remove();
+          document.body.insertAdjacentHTML("beforeend", picker);
+        },
+      },
+    );
+    assert.deepEqual(pressed.slice(0, 2), ["open", "manual"], mark);
+  }
+});
