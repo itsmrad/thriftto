@@ -2221,9 +2221,11 @@ function HiddenPage({
   const loads = useRef(0);
   /** The switch met a refusal, a check or a 503, so the search page isn't loaded again. */
   const turnedBack = useRef(false);
-  function turnBack(reason: "blocked" | "captcha" | "error", statusCode = 0) {
+  function turnBack(
+    why: { reason: "blocked" | "captcha" } | { statusCode: number },
+  ) {
     turnedBack.current = true;
-    report(job.id, { type: "error", url: job.url, reason, statusCode });
+    report(job.id, { type: "error", url: job.url, ...why });
   }
   if (busy) return null;
   if (switching)
@@ -2234,7 +2236,7 @@ function HiddenPage({
       style: StyleSheet.absoluteFill,
       onShouldStartLoadWithRequest: (request) => {
         if (request.isTopFrame === false) return false;
-        if (checkRedirect(request.url)) turnBack("captcha");
+        if (checkRedirect(request.url)) turnBack({ reason: "captcha" });
         return (
           request.url === switching ||
           request.url === job.url ||
@@ -2243,8 +2245,8 @@ function HiddenPage({
       },
       onHttpError: ({ nativeEvent }) => {
         const { statusCode } = nativeEvent;
-        if (refusedStatus(statusCode)) turnBack("blocked");
-        else if (statusCode === 503) turnBack("error", statusCode);
+        if (refusedStatus(statusCode)) turnBack({ reason: "blocked" });
+        else if (statusCode === 503) turnBack({ statusCode });
       },
       onLoad: () => {
         if (turnedBack.current) return;
