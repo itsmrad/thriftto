@@ -6775,3 +6775,42 @@ for (const provider of PROVIDERS)
       [],
     );
   });
+
+/** A window with a search field, and what stands in it once something is typed. */
+const searchWindow = (inside: string, field = 'type="text"') =>
+  `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input ${field} placeholder="Search delivery location" box="20 210 300 30">${inside}</div>`;
+const flatOf = "12 Fifth Main, Sample Area, Sample City, Maharashtra 400001";
+
+for (const provider of ["instamart", "zepto"] as const)
+  test(`${provider}: an address of the user's own that is drawn late, under a name of its own, is no search result`, () => {
+    const row = (name: string, address: string) =>
+      `<div id="row" data-testid="location-suggestion" box="20 300 300 60"><b box="20 300 300 20">${name}</b><p box="20 325 300 20">${address}</p></div>`;
+    const pressed = (inside: string) =>
+      setUp(searchWindow(inside), provider).pressed;
+    assert.deepEqual(
+      pressed(row("Sample Area", "Sample City, Maharashtra 400001")),
+      ["row"],
+    );
+    const ours = row("Sample Area", "Sample City, Maharashtra 400001")
+      .replace('id="row"', 'id="result"')
+      .replace("20 300 300 60", "20 400 300 60");
+    const address = "Sample Area, Sample City, Maharashtra 400001";
+    for (const label of ["Home", "Friends and Family", "Hotel", "Asha"])
+      for (const [how, own] of [
+        ["in the row", row(label, flatOf)],
+        ["over our area", row(label, address)],
+        [
+          "beside the marked line",
+          `<div box="20 270 300 90"><b box="20 270 300 20">${label}</b><div id="row" data-testid="location-suggestion" box="20 300 300 60">${address}</div></div>`,
+        ],
+      ] as const) {
+        assert.deepEqual(pressed(own), [], `${label} ${how}`);
+        assert.deepEqual(pressed(own + ours), ["result"], `${label} ${how}`);
+      }
+    // Under the heading of the list, alone and as one of several.
+    const heading = '<h3 box="20 250 300 20">Your addresses</h3>';
+    const own = row("Sample Area", flatOf);
+    const other = row("Asha", flatOf).replace("20 300", "20 500");
+    for (const list of [own, own + other])
+      assert.deepEqual(pressed(heading + list), [], list);
+  });

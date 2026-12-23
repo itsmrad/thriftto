@@ -1652,6 +1652,25 @@ function ownRow(
     )
   );
 }
+/**
+ * A marked row at Instamart or Zepto that can be our result: it begins with our area's name, not with one the user
+ * gave it, and "Your addresses" doesn't stand before it.
+ */
+function resultRow(row: HTMLElement, rows: readonly HTMLElement[]) {
+  const box = placeWindow(row) ?? document.body;
+  return (
+    partsBare(wholeRow(row, rows))[0] === chosenPlace().area &&
+    ![...box.querySelectorAll("*")].some(
+      (el) =>
+        !!(el.compareDocumentPosition(row) & 4) &&
+        [...el.childNodes].some(
+          (node) =>
+            node.nodeType === 3 &&
+            /^your addresses\b/.test(words(node.textContent ?? "")),
+        ),
+    )
+  );
+}
 /** The heading of the address list stands there, and nothing under it yet. */
 function listLoading(control: Element) {
   const box = placeWindow(control);
@@ -2972,11 +2991,14 @@ export function sync() {
             ),
         );
       if (target.provider === "instamart")
-        choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
+        choices = choices.filter(
+          (row) => resultRow(row, rows) && !ownRow(row, rows, beforeTyping),
+        );
       // A mark on Zepto's row makes it no search result.
       if (target.provider === "zepto" && !unmarked)
         choices = choices.filter(
           (row) =>
+            resultRow(row, rows) &&
             !stoodBefore(row, wholeRow(row, rows), stood) &&
             !zeptoStood(row, beforeTyping) &&
             !zeptoOwnHeading(row) &&
