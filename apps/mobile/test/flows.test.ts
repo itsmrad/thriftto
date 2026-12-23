@@ -140,6 +140,7 @@ function loadScreen(
   const realButton = overrides.realButton ? loadUiButton(iosNative) : undefined;
   const deps: Record<string, unknown> = {
     "react-native": {
+      AppState: iosNative.AppState,
       Linking: overrides.Linking,
       StyleSheet: { create: (styles: unknown) => styles },
       View: "View",
@@ -1385,7 +1386,6 @@ test("after an empty lookup only a second try asks once more", async (t) => {
   const app = setupWithLookup(
     { pin: "400001", locality: "Unfound Area" },
     () => [],
-    // A first run would leave Instamart to a visit.
     ["instamart"],
   );
   await app.settle();
@@ -1398,7 +1398,7 @@ test("after an empty lookup only a second try asks once more", async (t) => {
     assert.ok(page);
     const store: string = page.props.page.provider;
     const again = failed.includes(store);
-    // Instamart is past its location page here, so its second try never asks for the point.
+    // Instamart is past its location page here, so it never asks for the point again.
     if (store === "instamart" && !again) act(() => page.props.accepted(false));
     await act(async () => {
       if (again || !app.storePoint.pointStores.includes(store))
@@ -1415,9 +1415,9 @@ test("after an empty lookup only a second try asks once more", async (t) => {
       counts.push([store, app.asked.length]);
   }
   assert.deepEqual(counts, [
-    ["instamart", 1],
     ["bigbasket", 2],
     ["jiomart", 2],
+    ["instamart", 2],
   ]);
   act(() => app.renderer.unmount());
 });
@@ -2968,8 +2968,11 @@ for (const provider of PROVIDERS)
         page.answer("synced", page.address);
         page.priced();
         assert.equal(page.done.mock.callCount(), 1, moved);
-        // The place was shown to be the user's, not only priced.
-        assert.equal(String(page.done.mock.calls[0]?.arguments), "false,false");
+        // The place was shown to be the user's, not only priced, and nothing was late.
+        assert.equal(
+          String(page.done.mock.calls[0]?.arguments),
+          "false,false,",
+        );
         page.close();
       }
     for (const moved of [
@@ -2994,7 +2997,7 @@ for (const provider of PROVIDERS)
     blank.close();
   });
 
-test("first-run sync leaves Instamart for a visible visit", () => {
+test("the first sync takes all seven stores, Instamart last", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const { renderer, find } = renderScreen(
     "App",
@@ -3012,8 +3015,9 @@ test("first-run sync leaves Instamart for a visible visit", () => {
     },
   );
   act(() => find("chooser").props.syncAll());
-  assert.equal(find("chooser").props.pending.length, 6);
-  assert.ok(!find("chooser").props.pending.includes("instamart"));
+  const { pending } = find("chooser").props;
+  assert.equal(new Set(pending).size, 7);
+  assert.equal(pending.at(-1), "instamart");
   act(() => renderer.unmount());
 });
 
@@ -3108,11 +3112,11 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(connect.mock.callCount(), 0);
   for (const provider of [
     "zepto",
-    "instamart",
     "bigbasket",
     "amazon-now",
     "flipkart-minutes",
     "jiomart",
+    "instamart",
   ]) {
     const job = jobs()[0];
     assert.equal(job?.props.page.provider, provider);
@@ -3288,6 +3292,24 @@ test("BigBasket shows its guest login step and offers only the original basket e
     [...(confirmExternal.mock.calls[0]?.arguments ?? [])],
     [uri],
   );
+  act(() => renderer.unmount());
+});
+
+test("JioMart's cart says one clear line about signing in, whatever way JioMart asks", () => {
+  const uri = "https://www.jiomart.com/cart";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page: { provider: "jiomart", mode: "checkout", uri } },
+    {},
+    "StorePage",
+  );
+  const shows = (url: string, line: RegExp) => {
+    act(() => find("web").props.onLoad({ nativeEvent: { url } }));
+    assert.match(JSON.stringify(renderer.toJSON()), line);
+  };
+  // A sign-in sheet inside the cart page changes no address.
+  shows(uri, /If JioMart asks you to sign in, do that first\./);
+  shows("https://www.jiomart.com/login", /You'll sign in on JioMart/);
   act(() => renderer.unmount());
 });
 
@@ -3903,6 +3925,13 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
   let release: (() => void) | undefined;
   act(() => {
     release = listingAdd.current?.(cartJob, report);
+    // Another store's page is late now: the add still ends first.
+    renderer.update(
+      createElement(
+        renderer.root.type as ComponentType<Record<string, unknown>>,
+        { jobs: [], listingAdd, retainListing: false },
+      ),
+    );
   });
   assert.ok(find("web") === page, "the product page stays mounted");
   assert.equal(page.props.source.uri, url);
@@ -4496,6 +4525,7 @@ function milkAt(
     read: answer.items?.length ?? 0,
     shown,
     text,
+    answer: results[store],
     counted: !real.missingStores(results, [store]).includes(store),
   };
 }
@@ -4510,6 +4540,91 @@ test("JioMart with one unrelated price and 13 unconfirmed cards never says no ma
   assert.deepEqual([read, shown, counted], [1, 0, false]);
   assert.match(text, /JioMart: Prices found, but quick delivery wasn’t conf/);
   assert.doesNotMatch(text, /JioMart: No matches/);
+});
+
+test("JioMart's own words answer a search without a price, and it counts as asked", () => {
+  const { storeCoverage } = require("../prices.ts");
+  for (const [reason, expected] of [
+    ["laterOnly", "Only later delivery for this search"],
+    ["notHere", "JioMart doesn’t deliver here"],
+  ] as const)
+    for (const labels of [[], ["Butter Cookies"]]) {
+      const at = milkAt("jiomart", labels, 14, reason);
+      const { shown, counted, answer, text } = at;
+      assert.deepEqual([shown, counted], [0, true], reason);
+      // The chip names its store, and only once.
+      const chip = reason === "notHere" ? expected : `JioMart · ${expected}`;
+      assert.ok(text.includes(`"${chip}"`), text);
+      assert.doesNotMatch(text, /No matches/);
+      assert.equal(
+        storeCoverage(
+          answer,
+          { provider: "jiomart", status: "no_data" },
+          [],
+          new Date(),
+        ),
+        expected,
+      );
+    }
+  assert.match(
+    milkAt("bigbasket", [], 14, "hoursOnly:5-5").text,
+    /"BigBasket delivers in about 5 hours here"/,
+  );
+  // Only JioMart says these: another store's page can't borrow them.
+  assert.equal(milkAt("blinkit", [], 14, "laterOnly").counted, false);
+  // A later card never hides a quick one that fits.
+  assert.equal(milkAt("jiomart", ["Toned Milk"], 14, "laterOnly").shown, 1);
+});
+
+test("an ordinary empty answer still says no matches at every store", () => {
+  const real = require("../search.ts");
+  const { storeCoverage } = require("../prices.ts");
+  const { PROVIDERS } = require("../capture.ts");
+  for (const provider of PROVIDERS) {
+    const job = {
+      id: provider,
+      kind: "search",
+      provider,
+      ...real.searchTarget(provider, "milk"),
+    };
+    const result = real.settleSearch(
+      job,
+      {
+        type: "message",
+        url: job.url,
+        data: JSON.stringify({
+          type: "thriftto-capture",
+          page: "ok",
+          candidates: [],
+          diagnostic: { cards: 0, reason: "none", empty: true },
+        }),
+      },
+      new Date(),
+    );
+    assert.equal(result.status, "no_results", provider);
+    assert.equal("says" in result, false, provider);
+    assert.equal(
+      storeCoverage(result, { provider, status: "no_data" }, [], new Date()),
+      "No matches",
+    );
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected: [provider],
+        states: { [provider]: "connected" },
+        results: { [provider]: result },
+        hasProducts: false,
+        reduced: true,
+      },
+      {},
+      "Results",
+    );
+    const text = JSON.stringify(renderer.toJSON());
+    act(() => renderer.unmount());
+    assert.match(text, /: No matches"/, provider);
+    assert.match(text, /No matches yet/, provider);
+    assert.doesNotMatch(text, /later delivery|deliver here/, provider);
+  }
 });
 
 test("BigBasket without one confirmed card still says quick delivery wasn’t confirmed", () => {

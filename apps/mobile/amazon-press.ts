@@ -66,7 +66,7 @@ export function amazonKnows(control: Element, href: string) {
   // Now's home: a saved address, and the button that confirms it.
   return (
     control.matches(
-      '[data-testid="saved-address"],[data-testid="saved-address-option"],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[role=dialog] [role=radio],[data-testid="address-bottom-sheet"] [role=option]',
+      '[data-testid="saved-address"],[data-testid="saved-address-option"],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option]',
     ) ||
     (pressed &&
       !!control.closest("[role=dialog],[aria-modal=true],dialog[open]") &&
