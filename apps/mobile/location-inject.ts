@@ -275,15 +275,31 @@ function provesChosen(el: HTMLElement, header = placeParts(el)) {
 
 const notPlace =
   /^(?:home|work|(?:delivery )?in|(?:(?:delivery )?in )?\d+ ?min(?:s|utes?)?)$/;
+/** Hidden by its style, or cut down to a pixel, as text only for a screen reader is. */
+function unseen(el: Element) {
+  if (typeof getComputedStyle !== "function") return false;
+  const { display, visibility, opacity, overflow } = getComputedStyle(el);
+  const box = el.getBoundingClientRect();
+  return (
+    display === "none" ||
+    visibility !== "visible" ||
+    opacity === "0" ||
+    (overflow !== "visible" && (box.width <= 1 || box.height <= 1))
+  );
+}
 /** Each piece of text on its own, so a wrong split can only refuse a place. The delivery time and a label may stand first. */
 function shownPlace(el: Element) {
   const texts = (node: Node): string[] =>
     node.nodeType === 3
       ? [node.textContent ?? ""]
-      : (node as Element).matches?.("[hidden],[aria-hidden=true],svg")
+      : node.nodeType !== 1 ||
+          (node as Element).matches("[hidden],[aria-hidden=true],svg") ||
+          unseen(node as Element)
         ? []
         : Array.from(node.childNodes).flatMap(texts);
-  const parts = texts(el)
+  // The header itself can stand in something transparent.
+  const clear = el.checkVisibility?.({ opacityProperty: true }) !== false;
+  const parts = (clear ? texts(el) : [])
     .flatMap((text) => text.split(/[\n,⌄|•·]/))
     .map(words)
     .filter(Boolean);

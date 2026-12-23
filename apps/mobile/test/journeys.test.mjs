@@ -2442,13 +2442,20 @@ test("stores saved in the old form start as not confirmed where the area's name 
       unshown: undefined,
     });
   });
-  const ui = await launch(t, false, ["blinkit", "zepto", "flipkart-minutes"]);
+  const doubted = ["blinkit", "zepto", "bigbasket", "flipkart-minutes"];
+  const ui = await launch(t, false, [...doubted, "jiomart"]);
   old.mock.restore();
   await openStores(ui);
-  ui.label(/^Zepto, Connected.*Location not confirmed/);
-  ui.label(/^Flipkart Minutes, Connected.*Location not confirmed/);
-  const blinkit = ui.label(/^Blinkit, Connected/).accessibilityLabel;
-  assert.doesNotMatch(blinkit, /Location not confirmed/);
+  for (const store of doubted) {
+    const { name } = STORES[store];
+    ui.label(new RegExp(`^${name}, Connected.*Location not confirmed`));
+  }
+  const jiomart = ui.label(/^JioMart, Connected/).accessibilityLabel;
+  assert.doesNotMatch(jiomart, /Location not confirmed/);
+  assert.equal(count(ui), "Connect your stores. 5 of 7 connected");
+  // The doubt alone opens no page.
+  await ui.tick(600_000);
+  assert.deepEqual(ui.loads, []);
 });
 
 const domains = {
