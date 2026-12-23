@@ -33,7 +33,11 @@ export function ShopProduct({
   const wrong = read && read.state !== "ok" ? problem(read, name) : undefined;
   const others = page?.variants
     ?.filter((v) => v.key?.storeProductId !== offer.key.storeProductId)
-    .map((v) => Object.values(v.options).join(", "));
+    .map(
+      (v) =>
+        Object.values(v.options).join(", ") +
+        (v.inStock === false ? " (sold out)" : ""),
+    );
   const facts = [
     ["Stock", stock(offer)],
     ["Delivery", deliveryText(offer)],

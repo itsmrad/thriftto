@@ -619,10 +619,13 @@ async function shopsBeside(t: TestContext) {
     const load = s.run
       .mountedLoads()
       .find(({ source }) => source === shop) as Load;
-    const [data = ""] = say(s.run.pageCode({ ...load, source: amazon }), {
-      url: SEARCH,
-      name: "search",
-    });
+    const [data = ""] = say(
+      s.run.pageCode({ ...load, source: amazon, page: "search" }),
+      {
+        url: SEARCH,
+        name: "search",
+      },
+    );
     const said = JSON.parse(data);
     said.href = load.url;
     const { offers } = said.answer.data;
@@ -634,6 +637,7 @@ async function shopsBeside(t: TestContext) {
         offer.url = shop.product(String(10001 + index));
         offer.title = `Kurta ${index + 1}`;
       }
+      offer.seen.page = load.page;
       edit(offer, index);
       return offer;
     });
@@ -722,6 +726,25 @@ test("an ad and a price with offers stand beside the price, never as it", async 
   );
   await s.press(/^Ad\. Kurta 1/);
   assert.match(s.text(), /₹721\nAd\nSeen just now at Myntra/);
+});
+
+test("other options: sold out is said, not known is not", async (t) => {
+  const s = await shopsBeside(t);
+  await s.search();
+  await s.results(myntra, undefined, 1);
+  await s.press(/^Kurta 1/);
+  await s.results(
+    myntra,
+    (offer) => {
+      offer.variants = [
+        { key: null, options: { Size: "S" }, inStock: true },
+        { key: null, options: { Size: "M" }, inStock: false },
+        { key: null, options: { Size: "L" }, inStock: null },
+      ];
+    },
+    1,
+  );
+  assert.match(s.text(), /Other options\nS\nM \(sold out\)\nL(?:\n|$)/);
 });
 
 test("a shop's own page opens inside, others are asked about first", async (t) => {
