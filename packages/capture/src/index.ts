@@ -70,4 +70,5 @@ export {
   readAmazonProduct,
   readAmazonSearch,
 } from "./parsers/shop-amazon.js";
+export { readMeeshoProduct, readMeeshoSearch } from "./parsers/shop-meesho.js";
 export { parseZepto, readZepto } from "./parsers/zepto.js";
