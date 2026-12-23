@@ -333,6 +333,8 @@ export type JobEvent =
       data: string;
       url: string;
       readback?: true;
+      /** Sent with the code that only our script knows, and that it uses before its first tap only. */
+      untapped?: true;
       listingUrl?: string;
       /** The page surely shows another place. */
       away?: true;

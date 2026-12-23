@@ -366,7 +366,13 @@ export function sections(cart: readonly CartItem[]) {
 export type AddResult =
   | { status: "progress"; added: number }
   | { status: "added"; added: number; readback?: true }
-  | { status: "price_changed"; added: number; priceInr: string }
+  | {
+      status: "price_changed";
+      added: number;
+      priceInr: string;
+      /** Our script proved that it said so before any tap. */
+      untapped?: true;
+    }
   | {
       status: "failed";
       observed?: number;
@@ -472,7 +478,14 @@ export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
     };
   if ((m.status === "price_changed" || m.status === "added") && seen) {
     if (paise(seen) !== paise(job.priceInr))
-      return { status: "price_changed", added, priceInr: seen };
+      return {
+        status: "price_changed",
+        added,
+        priceInr: seen,
+        ...(m.status === "price_changed" && !added && event.untapped
+          ? { untapped: true }
+          : {}),
+      };
     if (m.status === "added" && added === job.quantity)
       return event.readback
         ? { status: "added", added, readback: true }
@@ -630,6 +643,8 @@ export function startCheckout(options: {
 
 /** The page gave up before any tap, so the line stays free to try again. */
 export function untouched(result: AddResult | undefined) {
+  // The word of the page alone isn't enough here: it could say so after a tap.
+  if (result?.status === "price_changed") return !!result.untapped;
   return (
     result?.status === "failed" &&
     result.added === 0 &&
