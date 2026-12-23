@@ -6460,11 +6460,15 @@ test("JioMart confirms only on its map step, never on an address of the user's o
     map = "",
     next = "",
     stays = false,
+    /** What the old list's opacity is, one look after another, once the map is there. */
+    fade = [] as number[],
   }) => {
+    const fading = [...fade];
+    let seen = 1;
     let tapped = 0;
     let done = false;
     const row = `<button type="button" data-later class="AddressListModal__search-result-item" id="row" box="20 200 360 50">Sample Area, Sample City, Maharashtra, India</button>`;
-    return setUp(
+    const result = setUp(
       `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400099</div></header><div role="dialog" id="picker" box="0 60 400 740" style="${over}"><input type="text" placeholder="Search for area" box="20 110 360 40"><div class="AddressListModal__search-results" box="0 190 400 100">${row}</div><div id="cards" box="0 400 400 200">${own}</div></div>`,
       "jiomart",
       undefined,
@@ -6478,6 +6482,9 @@ test("JioMart confirms only on its map step, never on an address of the user's o
               ?.insertAdjacentHTML("beforeend", map);
           }
           if (id !== "confirm") return;
+          seen = Number(
+            document.querySelector<HTMLElement>("#old")?.style.opacity || 1,
+          );
           document.querySelector("#window")?.remove();
           const place = document.querySelector("#open");
           if (place) place.textContent = "Delivery to: Sample City 400001";
@@ -6485,6 +6492,8 @@ test("JioMart confirms only on its map step, never on an address of the user's o
         look: (document) => {
           const cards = document.querySelector("#cards");
           if (late && cards && !cards.childElementCount) cards.innerHTML = late;
+          const old = document.querySelector<HTMLElement>("#old");
+          if (old && fading.length) old.style.opacity = String(fading.shift());
           if (!tapped || done) return;
           if (add && tapped === 1)
             document
@@ -6497,6 +6506,7 @@ test("JioMart confirms only on its map step, never on an address of the user's o
         },
       },
     );
+    return { ...result, seen };
   };
   // The step as the tester saw it, for a guest and for a user whose addresses stood in the window before.
   const card = (called: string, marks = "", inside = "") =>
@@ -6536,13 +6546,14 @@ test("JioMart confirms only on its map step, never on an address of the user's o
   // What is only left over in the map's window, faded out, empty or under the map, holds nothing back.
   const typed = (at: string, style = "") =>
     `<input type="text" value="Sample Area, Sample City" box="${at}" style="${style}">`;
-  const result = (at: string, style = "") =>
-    `<div class="AddressListModal__search-result-item" box="${at}" style="${style}">Mum, ${address}</div>`;
+  const result = (at: string, style = "", called = "Mum") =>
+    `<div class="AddressListModal__search-result-item" box="${at}" style="${style}">${called}, ${address}</div>`;
   const faded = "opacity:0;pointer-events:none";
   const under = "20 200 340 40";
   const beside = "20 535 340 20";
   for (const next of [
     step(google, undefined, typed(beside, faded) + result(beside, faded)),
+    step(google, undefined, result(beside, faded, "Home")),
     step(`<div role="listbox" box="${under}"></div>${google}`),
     step(typed(under) + google),
   ]) {
@@ -6550,11 +6561,52 @@ test("JioMart confirms only on its map step, never on an address of the user's o
     assert.deepEqual(pressed, ["row", "confirm"], next);
     assert.equal(state, "synced", next);
   }
+  // While the old list still fades out it counts. Once it is gone, our card is confirmed.
+  const fades = go({
+    next: step(
+      google,
+      undefined,
+      `<div id="old" style="opacity:1;pointer-events:none">${result(beside, "pointer-events:none", "Home")}</div>`,
+    ),
+    fade: [0.9, 0.7, 0.5, 0.3, 0.1, 0],
+  });
+  assert.deepEqual(fades.pressed, ["row", "confirm"]);
+  assert.equal(fades.seen, 0);
+  assert.equal(fades.state, "synced");
+  // What is faded out proves no card either: another place, or none, beside our PIN in the old list.
+  const place = `<p box="20 570 300 30">Sample Area, Sample City 400001</p>`;
+  const instead = (window: string, inside: string) => {
+    const changed = window.replace(place, inside);
+    assert.notEqual(changed, window);
+    return changed;
+  };
+  const old = `<div data-testid="saved-address-1" box="20 610 300 30" style="${faded}">Home, ${address}</div>`;
+  for (const says of ["Flat 9, Other Area, Other City", "Delivering here"]) {
+    const next = instead(
+      step(google),
+      `<p box="20 570 300 30">${says}</p>${old}`,
+    );
+    assert.deepEqual(go({ next }).pressed, ["row"], says);
+  }
+  // The user's own card, its "Home" hidden from a tap, in a window that has only begun to fade in.
+  const own = instead(
+    step(google),
+    `<div data-testid="saved-address-1" aria-hidden="true" box="20 610 300 30">Home</div><p box="20 570 300 30">${address}</p>`,
+  );
+  for (const opacity of [0.05, 1])
+    assert.deepEqual(
+      go({ next: own.replace(over, `${over};opacity:${opacity}`) }).pressed,
+      ["row"],
+      `opacity ${opacity}`,
+    );
   // No map, other words, a list with rows, our search or a heading over saved addresses: not its map step. Nor is its
   // question again.
   for (const next of [
     step(result(under) + google),
     step(google, undefined, typed(beside)),
+    step(google, undefined, result(beside, "opacity:0", "Home")),
+    // A mark without words, as beside an address: whose it is can't be told.
+    step(google, undefined, `<div role="radio" box="${beside}"></div>`),
     `<div role="dialog" box="0 300 400 500" style="${over}"><h2 box="20 310 300 30">Select your location</h2><button type="button" id="manual" box="20 460 300 40">Select manually</button></div>`,
     step(""),
     step(google, "Deliver here"),
