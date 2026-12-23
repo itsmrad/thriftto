@@ -21,6 +21,7 @@ import {
   storeId,
   textField,
   visibleInrAmounts,
+  visibleText,
   walkObjects,
 } from "./common.js";
 
@@ -461,7 +462,7 @@ function nowResults(doc: Document, url: URL): PageRead {
         ),
     );
     const stock =
-      availabilityFromText(card.textContent ?? "") ?? (add ? true : undefined);
+      availabilityFromText(visibleText(card)) ?? (add ? true : undefined);
     if (stock !== undefined) offer.available = stock;
     const photo = productImage(card, url);
     if (photo) offer.imageUrl = photo;

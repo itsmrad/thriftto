@@ -125,6 +125,19 @@ export type DomPdp = {
 const PRICE_TEXT = /^(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?$/;
 const MARKED_PRICE = /(?:₹|\brs\.?|\binr)\s*(\d[\d,]*(?:\.\d{1,2})?)/gi;
 const MRP_LABEL = /\bm\.?\s*r\.?\s*p\.?\s*[:\-–—]?\s*$/i;
+// Words that make the amount before them something you get back or pay on top, not the price.
+const EXTRA_AFTER =
+  /^[\s)]*(?:(?:(?:flat|instant|extra|additional|total|bank|in|as|of)\s+){0,2}(?:off|saved|savings?(?!\s+pack)|discount(?!\s+(?:price|applied|available))|coupon|voucher|back(?!\s+(?:in|to|soon))|(?:less|lower|cheaper)(?=\s+than|\s*$)|(?:(?:delivery|shipping|handling|platform)\s+)?(?:fees?|charges?)|for\s+delivery)|(?:(?!(?:get|earn|win|and|plus|with|no)\b)[a-z]+\s+){0,2}cash\s?back(?!\s+(?:available|offers?)))\b/i;
+// The same for the amount after them.
+const EXTRA_BEFORE =
+  /(?:^|\W)(?:saved?|savings?|cash\s?back|discount|coupon|voucher|fees?|charges?|delivery\s+(?:at|for|from)|above|over|under|below|up\s?to|worth|earn|win)(?:\s+(?:of|up\s?to|flat|extra|an|additional))*\s*[:(\-–—]?\s*$/i;
+/** The same as a whole text of its own, so that a badge like "Subscribe & Save" says nothing about the price after it. */
+const EXTRA_LABEL =
+  /^\W*(?:(?:you|you'll|your|get|flat|extra|total|instant)\s+)*(?:saved?|savings?|cash\s?back|discount|coupon|voucher|(?:delivery|shipping|handling|platform)\s+(?:fee|charge)s?)(?:\s+(?:of|up\s?to|flat|extra))*\W*$/i;
+const PERCENT_BEFORE =
+  /%\s*(?:(?:instant|extra|flat)\s+)?(?:cash\s?back|discount|savings?)?\s*$/i;
+const PER_UNIT =
+  /^\s*(?:\/|per\b)\s*(?:100?|1)?\s*(?:k?g|gms?|m?l|ltr|lit(?:re|er)|pcs?|piece|unit|egg)\b/i;
 const PACK =
   /\b(?:pack\s+of\s+(\d+)|(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(ml|millilitre|milliliter|l|ltr|litre|liter|g|gm|gms|gram|grams|kg|kilogram|pcs|pc|pack|packs|pieces|piece|units?)(?:\s*[x×]\s*(\d+))?)\b/gi;
 const UNITS: Record<string, string> = {
@@ -151,6 +164,12 @@ const UNITS: Record<string, string> = {
   unit: "unit",
   units: "unit",
 };
+// "Not in stock" and "Back in stock soon" also hold the words "in stock".
+const STOCK_OUT =
+  /out of stock|sold out|unavailable|not available|notify me when available|(?:\b(?:not|never|no longer|isnt|arent)|n't)(?: (?:yet|currently|now|presently|be|been|back|available))* (?:in stock|available)\b|(?:^|[^\d.,])0 (?:left )?in stock\b|\bnone (?:left )?in stock\b|\b(?:(?:will|to) be|coming|when|once)(?: (?:it|is|it's|back|available))* in stock\b|\bin stock (?:again )?(?:soon|shortly)\b|\bback in stock (?:in|on|by|from|later|tomorrow|next|within)\b/g;
+/** Neither yes nor no: "Not many left in stock", or "Back in stock" with no word about when. */
+const STOCK_UNCLEAR =
+  /(?:\b(?:not|never|no longer|none|expected|soon)|n't)(?: [a-z']+){0,3} (?:in stock|available now)\b|\bback in stock\b/g;
 const STOCK_TRUE = [
   "available",
   "is_available",
@@ -314,12 +333,15 @@ export function availabilityFromSchema(value: unknown): boolean | undefined {
 }
 
 export function availabilityFromText(text: string): boolean | undefined {
-  const lower = text.toLowerCase();
-  const out =
-    /out of stock|sold out|currently unavailable|not available|unavailable|notify me when available/.test(
-      lower,
-    );
-  const inn = /\bin stock\b|\bavailable now\b/.test(lower);
+  const words = text
+    .toLowerCase()
+    .replaceAll("’", "'")
+    .replace(/[\s-]+/g, " ");
+  const rest = words.replace(STOCK_OUT, ".");
+  const out = rest !== words;
+  const inn = /\bin stock\b|\bavailable now\b/.test(
+    rest.replace(STOCK_UNCLEAR, "."),
+  );
   if (out === inn) return undefined;
   return !out;
 }
@@ -1638,16 +1660,84 @@ function marked(el: Element, words: string[], tags: string[]): boolean {
   return false;
 }
 
+type Piece = { text: string; el: Element; last: Node };
+
+/** The texts as they stand on the page. React splits "₹{5} OFF" into several nodes; here it is one. */
+function textPieces(root: Document | Element): Piece[] {
+  const pieces: Piece[] = [];
+  visitText(root, (text, el, node) => {
+    const piece = pieces.at(-1);
+    if (piece?.el === el) {
+      let before = node.previousSibling;
+      while (before?.nodeType === 8) before = before.previousSibling;
+      piece.text += before === piece.last ? text : ` ${text}`;
+      piece.last = node;
+    } else if (text.trim()) pieces.push({ text, el, last: node });
+  });
+  return pieces;
+}
+
+/** Whether a box holds the word and `near`, but not `far`. */
+function closer(word: Piece, near: Piece, far?: Piece): boolean {
+  if (!far) return false;
+  let box: Element | null = word.el;
+  while (box && !box.contains(near.el)) box = box.parentElement;
+  return !!box && !box.contains(far.el);
+}
+
+/** A saving, a cashback, a fee or the like: an amount on the card that is not what the product costs. */
+function isExtra(pieces: Piece[], at: number, start: number, end: number) {
+  const piece = pieces[at];
+  if (!piece) return false;
+  const before = piece.text.slice(0, start);
+  const after = piece.text.slice(end);
+  return (
+    EXTRA_AFTER.test(after) ||
+    /^\s*delivery\s*$/i.test(after) ||
+    /^\s*[-−]\s*$/.test(before) ||
+    (EXTRA_BEFORE.test(before) && !PERCENT_BEFORE.test(before))
+  );
+}
+
+/** The same when the word stands in an element of its own, beside the amount's. */
+function besideExtra(pieces: Piece[], at: number, start: number, end: number) {
+  const piece = pieces[at];
+  if (!piece) return false;
+  const next = pieces[at + 1];
+  if (
+    next &&
+    !piece.text.slice(end).trim() &&
+    EXTRA_AFTER.test(next.text) &&
+    !(pieces[at + 2] && closer(next, pieces[at + 2] as Piece, piece))
+  )
+    return true;
+  const prev = pieces[at - 1];
+  if (!prev || piece.text.slice(0, start).trim()) return false;
+  const other = pieces[at - 2];
+  return (
+    (prev.el.contains(piece.el) ? EXTRA_BEFORE : EXTRA_LABEL).test(prev.text) &&
+    !PERCENT_BEFORE.test(`${other?.text ?? ""} ${prev.text}`) &&
+    !(other && closer(prev, other, piece))
+  );
+}
+
 function zeptoPrices(card: Element) {
   const hits = [];
-  for (const span of card.querySelectorAll("span")) {
-    if (span.children.length || span.firstChild?.nodeValue !== "₹") continue;
-    const inr = parseInr(span.textContent);
+  const pieces = textPieces(card);
+  for (const [at, { text, el }] of pieces.entries()) {
+    if (
+      el.localName !== "span" ||
+      el.children.length ||
+      el.firstChild?.nodeValue !== "₹"
+    )
+      continue;
+    const inr = parseInr(text);
     if (!inr) continue;
     const mrp =
-      marked(span, ["mrp", "line-through"], ["S", "DEL", "STRIKE"]) ||
+      marked(el, ["mrp", "line-through"], ["S", "DEL", "STRIKE"]) ||
       (typeof getComputedStyle === "function" &&
-        getComputedStyle(span).textDecorationLine.includes("line-through"));
+        getComputedStyle(el).textDecorationLine.includes("line-through"));
+    if (!mrp && besideExtra(pieces, at, 0, text.length)) continue;
     hits.push({ inr, mrp, labeled: false });
   }
   return hits.length ? hits : collectPrices(card);
@@ -1656,33 +1746,47 @@ function zeptoPrices(card: Element) {
 function collectPrices(
   root: Document | Element,
 ): { inr: string; mrp: boolean; labeled: boolean }[] {
-  const hits: { inr: string; mrp: boolean; labeled: boolean }[] = [];
+  const hits: {
+    inr: string;
+    mrp: boolean;
+    labeled: boolean;
+    perUnit: boolean;
+  }[] = [];
   let preceding = "";
-  visitText(root, (text, el) => {
+  const pieces = textPieces(root);
+  for (const [at, { text, el }] of pieces.entries()) {
     const before = preceding;
     preceding = `${preceding} ${text.trim()}`.trim().slice(-32);
-    if (!/[₹]|rs\.?|inr/i.test(text)) return;
-    const mrp = marked(
+    if (!/[₹]|rs\.?|inr/i.test(text)) continue;
+    const struck = marked(
       el,
       ["mrp", "line-through", "linethrough", "strikethrough"],
       ["S", "DEL", "STRIKE"],
     );
     const labeled =
-      !mrp &&
+      !struck &&
       marked(el, ["selling", "sale-price", "offer-price", "final-price"], []);
     for (const match of text.matchAll(MARKED_PRICE)) {
-      if (/^\s*off\b/i.test(text.slice(match.index + match[0].length)))
-        continue;
+      const end = match.index + match[0].length;
       const inr = parseInr(match[0]);
-      if (inr)
-        hits.push({
-          inr,
-          mrp: mrp || MRP_LABEL.test(`${before} ${text.slice(0, match.index)}`),
-          labeled,
-        });
+      if (!inr || isExtra(pieces, at, match.index, end)) continue;
+      const mrp =
+        struck || MRP_LABEL.test(`${before} ${text.slice(0, match.index)}`);
+      if (!mrp && besideExtra(pieces, at, match.index, end)) continue;
+      const after = text.slice(end);
+      hits.push({
+        inr,
+        mrp,
+        labeled,
+        perUnit: PER_UNIT.test(
+          after.trim() ? after : (pieces[at + 1]?.text ?? ""),
+        ),
+      });
     }
-  });
-  return hits;
+  }
+  // "₹6.20/100 ml" is no price for the pack. Alone on the card it is all there is to read.
+  const whole = hits.filter((hit) => !hit.perUnit);
+  return whole.length ? whole : hits;
 }
 
 function unique(hits: { inr: string }[]): string | undefined {
@@ -1702,13 +1806,14 @@ function packFromClass(doc: Document): string | undefined {
 
 function visitText(
   root: Document | Element,
-  visit: (text: string, el: Element) => void,
+  visit: (text: string, el: Element, node: Node) => void,
 ) {
   const body = "body" in root ? root.body : root;
   if (!body) return;
   const walk = (node: Node) => {
     if (node.nodeType === 3) {
-      if (node.parentElement) visit(node.textContent ?? "", node.parentElement);
+      if (node.parentElement)
+        visit(node.textContent ?? "", node.parentElement, node);
       return;
     }
     if (node.nodeType !== 1) return;
@@ -1725,7 +1830,7 @@ function visitText(
   walk(body);
 }
 
-function visibleText(root: Document | Element): string {
+export function visibleText(root: Document | Element): string {
   const parts: string[] = [];
   visitText(root, (text) => parts.push(text));
   return parts.join(" ");

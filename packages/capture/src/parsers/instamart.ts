@@ -19,6 +19,7 @@ import {
   storeId,
   textField,
   visibleInrAmounts,
+  visibleText,
   walkObjects,
 } from "./common.js";
 
@@ -234,8 +235,7 @@ export function instamartCards(doc: Document) {
       '[data-testid="buttonpair-add"][aria-label="Add item to cart"]:not([aria-disabled=true]):not([disabled])',
     );
     const available =
-      availabilityFromText(element.textContent ?? "") ??
-      (add ? true : undefined);
+      availabilityFromText(visibleText(element)) ?? (add ? true : undefined);
     if (available !== undefined) offer.available = available;
     rows.push({ element, offer, sponsored });
     if (rows.length === 100) break;

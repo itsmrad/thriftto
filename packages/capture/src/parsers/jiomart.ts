@@ -18,6 +18,7 @@ import {
   storeId,
   textField,
   visibleInrAmounts,
+  visibleText,
   walkObjects,
 } from "./common.js";
 
@@ -370,7 +371,7 @@ function listing(doc: Document, url: URL, words: Words): PageRead | undefined {
     const add = wrapper.querySelector(
       'button[aria-label="Add to cart"]:not([disabled]):not([aria-disabled=true])',
     );
-    const text = wrapper.textContent ?? "";
+    const text = visibleText(wrapper);
     const available = /notify me/i.test(text)
       ? false
       : (availabilityFromText(text) ?? (add ? true : undefined));
