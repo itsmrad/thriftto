@@ -414,13 +414,20 @@ for (const at of ["at its middle", "as its last line"])
   });
 
 for (const [name, tile] of [
-  ["that names a state", "<b>Kerala</b><b>Nendran banana</b>"],
-  ["whose last words are a state", "<b>Nendran banana</b><b>Kerala</b>"],
-  ["with a picture", "<img><b>Nendran banana, Kerala</b>"],
-  ["with a price", "<b>Nendran banana, Kerala</b><b>₹40</b>"],
-  ["with an Add button", "<b>Nendran banana, Kerala</b><button>+</button>"],
-  ["advert that begins with a state", "<b>Goa, party packs in 10 minutes</b>"],
-  ["with a comma before other words", "<b>Kerala, Nendran banana</b>"],
+  ["that names a state", "<div>Kerala</div><div>Nendran banana</div>"],
+  [
+    "whose last words are a state",
+    "<div>Nendran banana</div><div>Kerala</div>",
+  ],
+  // Each on a line of its own: run together, "12 minsKerala" is no delivery time and the test would prove nothing.
+  ["with a picture", "<img><div>Nendran banana, Kerala</div>"],
+  ["with a price", "<div>Nendran banana, Kerala</div><div>₹40</div>"],
+  ["with an Add button", "<div>Nendran banana, Kerala</div><button>+</button>"],
+  [
+    "advert that begins with a state",
+    "<div>Goa, party packs in 10 minutes</div>",
+  ],
+  ["with a comma before other words", "<div>Kerala, Nendran banana</div>"],
 ])
   test(`Minutes: a product ${name} is no place control`, () => {
     const page = storePage("flipkart-minutes", {

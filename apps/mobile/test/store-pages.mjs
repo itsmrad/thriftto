@@ -105,7 +105,7 @@ export function storePage(provider, opts = {}) {
     picker = pages[provider].picker,
     extra = "",
     /** What the store shows after a row was tapped, before it takes the place. Its button comes after some waits. */
-    then,
+    confirm,
     late = 0,
   } = opts;
   const { document, window: dom } = parseHTML(
@@ -152,8 +152,8 @@ export function storePage(provider, opts = {}) {
           document
             .querySelector("[data-row]")
             ?.addEventListener("click", () => {
-              if (!then) return take();
-              document.querySelector("[role=dialog]").innerHTML = then;
+              if (!confirm) return take();
+              document.querySelector("[role=dialog]").innerHTML = confirm;
               const button = document.querySelector("[data-confirm]");
               button.addEventListener("click", take);
               if (late) button.remove();

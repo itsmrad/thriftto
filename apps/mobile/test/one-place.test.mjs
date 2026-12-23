@@ -56,10 +56,10 @@ for (const [name, lookup] of Object.entries(lookups)) {
   for (const provider of ["bigbasket", "jiomart"])
     for (const [way, opts] of [
       ["at once", {}],
-      ["after its map", { then: map(`${ours.place} ${ours.pin}`) }],
+      ["after its map", { confirm: map(`${ours.place} ${ours.pin}`) }],
       [
         "after its map, whose button comes late",
-        { then: map(`${ours.place} ${ours.pin}`), late: 5 },
+        { confirm: map(`${ours.place} ${ours.pin}`), late: 5 },
       ],
       ...(provider === "bigbasket"
         ? [["with a header that has no PIN", { head: noPin }]]
@@ -81,7 +81,7 @@ for (const [name, lookup] of Object.entries(lookups)) {
 }
 
 for (const provider of ["bigbasket", "jiomart"])
-  for (const [name, then, late] of [
+  for (const [name, confirm, late] of [
     // The harness never runs this many waits, so the button never comes.
     ["never shows its button", map(`${ours.place} ${ours.pin}`), 1e6],
     ["shows another place", map("Karol Bagh, New Delhi 110005"), 0],
@@ -91,7 +91,7 @@ for (const provider of ["bigbasket", "jiomart"])
         t,
         provider,
         lookups.fails,
-        { then, late },
+        { confirm, late },
       );
       assert.equal(state, "manual");
       assert.match(page.header(), /110005/);
