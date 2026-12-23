@@ -467,7 +467,8 @@ export function runJobs<T>(options: {
       () => finish(job.id, options.timeout(job)),
       LATE_PAGE_MS - ms,
     );
-    fill();
+    // A page that keeps its place changes nothing: mounting an add again would forget that it may have tapped.
+    if (run.release) fill();
   }
 
   function fill() {

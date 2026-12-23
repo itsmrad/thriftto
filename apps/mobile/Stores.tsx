@@ -1837,7 +1837,12 @@ function JobPage({
     injected.current = channel;
     // Said before the script goes in: until then nothing on the page can have been tapped.
     if (job.kind === "cart")
-      report(job.id, { type: "loading", url: job.url, switched: true });
+      report(job.id, {
+        type: "loading",
+        url: job.url,
+        switched: true,
+        alive: true,
+      });
     web.current?.injectJavaScript(channel.script(code));
   }
   const injectListing = useEffectEvent(() => inject(job.url));
