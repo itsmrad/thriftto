@@ -291,7 +291,6 @@ test("a wrong place that vanishes stays wrong until the header shows the user's 
       "Sample Heights",
       "Bengaluru",
       "Sector 5, Bangalore, Karna…",
-      "Sample Nagar, Sector 54, Bengaluru",
       "Sample Nagar Extension, Bengaluru",
       "Sample Nag…",
       "Bengaluru, Sample Nagar…",
@@ -316,16 +315,22 @@ test("a wrong place that vanishes stays wrong until the header shows the user's 
     assert.equal(report.candidates.length, 1, after);
     assert.equal(away, false);
   }
-  const area = { pin: "122009", locality: "Block B, Sector 43, Gurugram" };
-  for (const [sector, prices] of [
-    ["Sector 43", 1],
-    ["Sector 54", 0],
-  ] as const) {
-    const header = (ms: number) =>
-      ms < 600 ? other : `Block B, ${sector}, Gurugram`;
-    const { report } = await read(t, { provider: "zepto", area, header });
-    assert.equal(report.candidates.length, prices, sector);
-  }
+  for (const [locality, after, prices] of [
+    ["Block B, Sector 43, Gurugram", "Block B, Sector 43, Gurugram", 1],
+    ["Block B, Sector 43, Gurugram", "Block B, Sector 54, Gurugram", 0],
+    ["DLF Phase 5, Sector 43, Gurugram", "DLF Phase 5, Sector 54", 0],
+    // The user named no sector: the one a store adds is no other place.
+    ["DLF Phase 5, Gurugram", "DLF Phase 5, Sector 43, Gurugram, Hary…", 1],
+    ["DLF Phase 5", "DLF Phase 5, Sector 43, Gurugram, Hary…", 1],
+    ["DLF Phase 5", "DLF Phase 5, Noida, Uttar Pradesh", 0],
+    ["DLF Phase 5, Gurugram", "DLF Phase 5, Gurugram 122-001", 0],
+  ] as const)
+    for (const provider of readable) {
+      const area = { pin: "122009", locality };
+      const header = (ms: number) => (ms < 600 ? other : after);
+      const { report } = await read(t, { provider, area, header });
+      assert.equal(report.candidates.length, prices, `${locality} | ${after}`);
+    }
   // Nothing is pressed for the basket either.
   const page = await read(t, {
     provider: "zepto",
