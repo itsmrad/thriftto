@@ -1,0 +1,193 @@
+/** What a company's page said, checked again here, and how the screen orders and words it. */
+import {
+  NO_SERVICE,
+  OTHER_PLACE,
+  type RideAnswer,
+  type RideFare,
+} from "../../../packages/capture/src/rides/answer.ts";
+
+export type Status =
+  | { state: "loading" }
+  | { state: "fares"; fares: RideFare[]; at: number }
+  | { state: "changed"; code: string }
+  | {
+      state:
+        | "empty"
+        | "no-service"
+        | "other-place"
+        | "sign-in"
+        | "check"
+        | "refused"
+        | "closed"
+        | "slow"
+        | "offline";
+    };
+
+const BAD: RideAnswer = { state: "changed", code: "badAnswer" };
+/** ₹1 to ₹1,00,000. */
+const LEAST = 100;
+const MOST = 10_000_000;
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function rideFare(value: unknown): RideFare | undefined {
+  const { id, vehicle, fare, waitMin } = record(value);
+  if (typeof id !== "string" || !/^[\w-]{1,64}$/.test(id)) return;
+  if (
+    typeof vehicle !== "string" ||
+    !vehicle.trim() ||
+    vehicle.length > 60 ||
+    /[\p{Cc}\p{Bidi_Control}]/u.test(vehicle)
+  )
+    return;
+  if (
+    waitMin !== null &&
+    !(
+      Number.isInteger(waitMin) &&
+      Number(waitMin) >= 0 &&
+      Number(waitMin) <= 180
+    )
+  )
+    return;
+  const result = { id, vehicle, waitMin: waitMin as number | null };
+  if (fare === null) return { ...result, fare: null };
+  const { from, to } = record(fare);
+  if (
+    !Number.isSafeInteger(from) ||
+    !Number.isSafeInteger(to) ||
+    Number(from) < LEAST ||
+    Number(to) > MOST ||
+    Number(from) > Number(to)
+  )
+    return;
+  return { ...result, fare: { from: Number(from), to: Number(to) } };
+}
+
+function answerOf(value: unknown): RideAnswer {
+  const { state, why, code, opensAt, data } = record(value);
+  if (state === "empty" || state === "blocked") return { state };
+  if (state === "needs-user")
+    return why === "sign-in" ||
+      why === "location" ||
+      why === "check" ||
+      why === "choice"
+      ? { state, why }
+      : BAD;
+  if (state === "changed")
+    return typeof code === "string" && /^[\w-]{1,64}$/.test(code)
+      ? { state, code }
+      : BAD;
+  if (state === "closed")
+    return { state, opensAt: typeof opensAt === "string" ? opensAt : null };
+  if (state !== "ok") return BAD;
+  const list = record(data).fares;
+  if (!Array.isArray(list) || !list.length || list.length > 12) return BAD;
+  const fares = list.map(rideFare);
+  // One row that isn't understood spoils the answer: a list short of a row would look complete.
+  if (
+    !fares.every((fare) => fare !== undefined) ||
+    new Set(fares.map((fare) => fare.id)).size !== fares.length
+  )
+    return BAD;
+  if (!fares.some((fare) => fare.fare))
+    return { state: "changed", code: "noFares" };
+  return { state, data: { fares } };
+}
+
+/** `undefined` for a message that isn't ours; a broken one of ours reads nothing. */
+export function pageMessage(raw: string): RideAnswer | undefined {
+  if (typeof raw !== "string" || raw.length > 20_000) return;
+  try {
+    const message = record(JSON.parse(raw));
+    if (message.type === "thriftto-page") return answerOf(message.answer);
+  } catch {
+    return;
+  }
+}
+
+export function statusOf(answer: RideAnswer, at: number): Status {
+  switch (answer.state) {
+    case "ok":
+      return { state: "fares", fares: answer.data.fares, at };
+    case "needs-user":
+      return { state: answer.why === "sign-in" ? "sign-in" : "check" };
+    case "blocked":
+      return { state: "refused" };
+    case "changed":
+      return answer.code === NO_SERVICE
+        ? { state: "no-service" }
+        : answer.code === OTHER_PLACE
+          ? { state: "other-place" }
+          : { state: "changed", code: answer.code };
+    default:
+      return { state: answer.state };
+  }
+}
+
+export function httpStatus(code: number): Status {
+  if (code === 401) return { state: "sign-in" };
+  if (code === 403 || code === 429) return { state: "refused" };
+  if (code >= 500) return { state: "offline" };
+  return { state: "changed", code: `http${code}` };
+}
+
+export const WORDS: Record<Exclude<Status["state"], "fares">, string> = {
+  loading: "Reading fares…",
+  empty: "No fares for this trip.",
+  "no-service": "No ride service for this trip.",
+  "other-place": "Fare not read: the page chose another pickup or drop.",
+  "sign-in": "Fare not read: the page wants a sign-in.",
+  check: "Fare not read: the page is checking who is asking.",
+  refused: "Refused to show fares. thriftto won't try again now.",
+  changed: "Fare not read: the page isn't as expected.",
+  closed: "Closed right now.",
+  slow: "Fare not read: the page took too long.",
+  offline: "Fare not read: couldn't reach the page. Check your connection.",
+};
+
+export type Row = {
+  key: string;
+  company: string;
+  fare: RideFare;
+  at: number;
+};
+
+/** By fare, rows without one last and never among the others. */
+export function sortRows(rows: readonly Row[]) {
+  return [...rows].sort((a, b) => {
+    const [x, y] = [a.fare.fare, b.fare.fare];
+    if (!x || !y) return x ? -1 : y ? 1 : 0;
+    return x.from - y.from || x.to - y.to;
+  });
+}
+
+/** The row that is cheaper than every other however the ranges fall, if there is one. */
+export function lowest(rows: readonly Row[]) {
+  const [first, ...rest] = sortRows(rows).filter((row) => row.fare.fare);
+  const top = first?.fare.fare?.to;
+  if (
+    top !== undefined &&
+    rest.length &&
+    rest.every((row) => (row.fare.fare?.from ?? 0) > top)
+  )
+    return first?.key;
+}
+
+function rupees(paise: number) {
+  return (paise / 100).toLocaleString("en-IN", {
+    minimumFractionDigits: paise % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+export function fareText({ from, to }: { from: number; to: number }) {
+  return from === to ? `₹${rupees(from)}` : `₹${rupees(from)}–${rupees(to)}`;
+}
+
+export function readAt(at: number) {
+  return `Read ${new Date(at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}`;
+}
