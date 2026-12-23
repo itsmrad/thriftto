@@ -2223,11 +2223,20 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
     );
     const web = find("web");
     act(() => web.props.onLoad({ nativeEvent: { url: page.uri } }));
-    act(() =>
-      web.props.onMessage({
-        nativeEvent: { url: page.uri, data: "thriftto-location:job:unknown" },
-      }),
-    );
+    const place = JSON.stringify({
+      text: "Sample Heights",
+      label: "",
+      parts: ["Sample Heights"],
+    });
+    for (const said of [`place:${place}`, "unknown"])
+      act(() =>
+        web.props.onMessage({
+          nativeEvent: {
+            url: page.uri,
+            data: `thriftto-location:job:${said}`,
+          },
+        }),
+      );
     assert.equal(done.mock.callCount(), 0);
     if (!background) {
       // The open page first lets the user set the place; "Done" says that it is set.
@@ -2411,6 +2420,9 @@ test("a store that leaves the setup says why in one development line, without it
       [
         (z) => {
           z.load();
+          z.answer(
+            'place:{"text":"Sample Heights","label":"","parts":["Sample Heights"]}',
+          );
           z.answer("unknown");
           act(() => {
             z.searches[0]?.update("zepto", {
@@ -3086,8 +3098,8 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   act(() => find("chooser").props.syncAll());
   const fail = (outcome: object = { status: "timed_out" }) =>
     act(() => jobs()[0]?.props.unverified("retry", outcome));
-  // A check that couldn't be read and one that got no answer are each tried once more.
-  fail({ status: "attention", reason: "unreadable" });
+  // Only a store that didn't answer is tried once more.
+  fail();
   assert.equal(jobs()[0]?.props.page.provider, "zepto");
   fail();
   for (let i = 0; i < 5; i++) act(() => jobs()[0]?.props.close());

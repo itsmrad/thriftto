@@ -144,6 +144,28 @@ for (const [name, back] of Object.entries(comeBack)) {
       assert.ok(times(ui, "bigbasket"));
     });
 
+  test(`${name}: a store whose page proved no place is not started again`, async (t) => {
+    const first = await begin(t);
+    await say(first, "blinkit", "unknown");
+    const ui = await back(t, first);
+    await runOut(ui);
+    assert.equal(times(ui, "blinkit"), 0);
+    assert.ok(times(ui, "bigbasket"));
+  });
+
+  test(`${name} in a store's second round: one more round, its place page and its price page`, async (t) => {
+    const first = await begin(t);
+    for (let i = 0; i < 60 && times(first, "blinkit") < 2; i++)
+      await first.tick(5_000);
+    assert.equal(times(first, "blinkit"), 2);
+    const ui = await back(t, first);
+    for (let i = 0; i < 60 && !pageOf(ui, "blinkit"); i++) await ui.tick(5_000);
+    await say(ui, "blinkit", "synced");
+    // The price page doesn't answer either.
+    await runOut(ui);
+    assert.equal(times(ui, "blinkit"), 2);
+  });
+
   test(`${name}: a disconnected store is not started again`, async (t) => {
     const first = await begin(t);
     await first.press("Disconnect Zepto");

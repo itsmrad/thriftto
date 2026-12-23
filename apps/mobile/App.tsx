@@ -2007,12 +2007,12 @@ function Compare() {
               }
               unverified={(state, outcome, answer) => {
                 if (syncRun.current !== runId) return;
+                // Only a store that never answered gets a second round: the same answer isn't loaded twice.
                 const silent =
                   outcome?.status === "timed_out" ||
-                  outcome?.status === "no_results" ||
                   (outcome?.status === "attention" &&
-                    ((outcome.reason === "error" && !outcome.busy) ||
-                      outcome.reason === "unreadable"));
+                    outcome.reason === "error" &&
+                    !outcome.busy);
                 // The phone may have stopped the page, so its silence says nothing: it gets its new try on return.
                 if (silent && !recheck && away()) return;
                 if (silent && !retry) return complete(true);

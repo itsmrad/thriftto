@@ -1083,7 +1083,7 @@ test("a store that connects after a search counts as not compared until the next
   const ui = await launch(t);
   await openStores(ui);
   await ui.press("Sync location to all stores");
-  await answerSync(ui, () => pageOf(ui, "blinkit"), "unknown");
+  await shows(ui, "blinkit", ["Sample Heights"]);
   await ui.capture("blinkit", [milk("blinkit", 0, 25)]);
   ui.label(/^Blinkit, Connected.*Location not confirmed/);
   // Ends this setup, so that a second one can start.
@@ -2983,7 +2983,9 @@ for (const answer of ["unknown", "synced"])
   test(`a retry after a "${answer}" location step only checks prices`, async (t) => {
     const ui = await launch(t, false, ["instamart"]);
     await answerSync(ui, await startSync(t, ui), answer);
-    await ui.capture("swiggy", []);
+    await act(async () =>
+      pageOf(ui, "swiggy").onError({ nativeEvent: { url: "" } }),
+    );
     const search = () =>
       ui.webs().some((w) => /swiggy.*\?/.test(w.source.uri ?? ""));
     for (let i = 0; !search() && i < 30; i++) {
@@ -5854,6 +5856,77 @@ test("a search that asks for a sign-in while a set-up waits doesn't load that st
   await ui.capture("blinkit", [], "login");
   await runSetup(ui, placed);
   assert.equal(loadsByStore(ui).blinkit, blinkit);
+});
+
+/** A set-up of all seven stores, whose place pages all show `parts` and prove nothing. Every price page answers with `prices`. */
+async function setUpUnproven(t, parts, prices) {
+  const ui = await launch(t, false, []);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  for (let i = 0; i < 60; i++) {
+    const web = ui.webs().find(hostOf);
+    if (!web) {
+      await ui.tick(1000);
+      continue;
+    }
+    const store = Object.values(domains).find((d) => hostOf(web).endsWith(d));
+    if (syncing(ui).includes(hostOf(web))) await shows(ui, store, parts);
+    else await prices(ui, store);
+    await ui.tick(0);
+  }
+  await ui.tick(600_000);
+  assert.ok(!ui.webs().some(hostOf), "nothing is left to load");
+  return ui;
+}
+const unread = (ui, store) => ui.capture(store, unreadable);
+
+test("a store whose page shows no place is loaded once, not four times, and can still be set", async (t) => {
+  for (const parts of [undefined, ["Select Location"]]) {
+    const ui = await setUpUnproven(t, parts, unread);
+    // Instamart's place is carried over to its price check.
+    assert.deepEqual(loadsByStore(ui), each(1, 2));
+    for (const provider of PROVIDERS)
+      ui.label(
+        new RegExp(
+          `^${STORES[provider].name}, ${provider === "instamart" ? "Retry" : "Set location"}`,
+        ),
+      );
+    // The user's own tap always loads the store again.
+    await ui.press(/^Zepto, Set location/);
+    assert.equal(loadsByStore(ui).zepto, 2);
+  }
+});
+
+test("a price check that answers without prices isn't loaded a second time", async (t) => {
+  const ui = await setUpUnproven(t, ["Sample Heights"], unread);
+  assert.deepEqual(loadsByStore(ui), each(2));
+  for (const provider of PROVIDERS)
+    ui.label(new RegExp(`^${STORES[provider].name}, Retry`));
+});
+
+test("a price check that never loads is tried once more", async (t) => {
+  let failed = false;
+  const ui = await setUpUnproven(t, ["Sample Heights"], async (ui, store) => {
+    if (store !== domains.zepto || failed) return unread(ui, store);
+    failed = true;
+    await act(async () =>
+      pageOf(ui, store).onError({ nativeEvent: { url: "" } }),
+    );
+  });
+  assert.deepEqual(loadsByStore(ui), { ...each(2), zepto: 4 });
+});
+
+test("where the user can say yes to the place shown, its price check still runs", async (t) => {
+  const ui = await setUpUnproven(t, ["Sample Heights"], async (ui, store) =>
+    store === domains.zepto
+      ? ui.capture(store, [milk("zepto", 0, 30)])
+      : unread(ui, store),
+  );
+  assert.equal(loadsByStore(ui).zepto, 2);
+  await ui.press("Check Zepto’s place");
+  await ui.press("Yes, Sample Heights is my area for Zepto");
+  await ui.tick(0);
+  ui.label(byYou);
 });
 
 /** A set-up of every store, up to the page BigBasket or JioMart gets for its price check. */
