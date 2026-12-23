@@ -338,14 +338,14 @@ function zeptoRows() {
   );
 }
 /** The row's own name is our area, and its city is ours: a market or a sector in another city isn't. */
-function namesOurs(address: HTMLElement) {
+function namesOurs(address: HTMLElement, list: string) {
   const { area, city } = chosenPlace();
   const isCity = (part = "") => !!city && cityName(part) === cityName(city);
   const lines = shownPlace(address).length;
   let row = address;
   while (
     row.parentElement &&
-    !row.matches(zeptoPicker) &&
+    !row.matches(list) &&
     shownPlace(row).length === lines
   )
     row = row.parentElement;
@@ -1175,7 +1175,7 @@ function sync() {
       let choices = matchingPin.length
         ? matchingPin
         : rows.filter((row) => matches(row, saved || query === target.pin));
-      if (unmarked) choices = rows.filter(namesOurs);
+      if (unmarked) choices = rows.filter((row) => namesOurs(row, zeptoPicker));
       if (basketPicker || target.provider === "jiomart") {
         const exact = choices.filter((row) => {
           const title = row.querySelector<HTMLElement>(
