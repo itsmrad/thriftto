@@ -89,6 +89,9 @@ type Target = {
 };
 declare const target: Target;
 
+/** Minutes' own marks for its header. */
+const minutesMark =
+  '[data-testid="delivery-pincode"],[data-testid="address-selector"],[data-testid="pincode"]';
 const headers: Record<Provider, string> = {
   blinkit: '[class*="LocationBar__Container"]',
   zepto:
@@ -99,8 +102,7 @@ const headers: Record<Provider, string> = {
     '[class*="AddressDropdown"],[data-testid="addressDropdown"],[data-testid="location-dropdown"],[aria-label="Select Location" i]',
   jiomart: ".DeliverySection__addressCntAndDropdown",
   "amazon-now": AMAZON_PLACE,
-  "flipkart-minutes":
-    '[data-testid="delivery-pincode"],[data-testid="address-selector"],[data-testid="pincode"],[aria-label^="Deliver to" i]',
+  "flipkart-minutes": `${minutesMark},[aria-label^="Deliver to" i]`,
 };
 
 function visible(selector: string, root: Element | Document = document) {
@@ -488,7 +490,12 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   const pins = text.match(/\b\d{6}\b/g);
   // Another PIN refuses wherever it stands. In the header ours is proof only where the user can see it.
   if (pins && !pins.every((pin) => pin === target.pin)) return false;
-  if (deliveryChip && target.provider === "flipkart-minutes" && !leads(el))
+  if (
+    deliveryChip &&
+    target.provider === "flipkart-minutes" &&
+    !el.matches(minutesMark) &&
+    !leads(el)
+  )
     return false;
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   if (deliveryChip ? shownPins(el).length : pins) return true;

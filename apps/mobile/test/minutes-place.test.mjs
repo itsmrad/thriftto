@@ -914,6 +914,9 @@ test("Minutes: a line below the header that names our place proves nothing while
     "a delivery line": under(
       `<div ${at(108, 20)}>Deliver to Indiranagar, Bengaluru</div>`,
     ),
+    "a delivery label": under(
+      `<div aria-label="Deliver to Indiranagar, Bengaluru" ${at(108, 20)}>Indiranagar, Bengaluru</div>`,
+    ),
     "with our PIN": under(
       `<div ${at(108, 20)}>Deliver to Indiranagar, Bengaluru 560038</div>`,
     ),
