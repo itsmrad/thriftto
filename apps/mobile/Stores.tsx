@@ -308,7 +308,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   const [yes, setYes] = useState<Partial<Record<Provider, Yes>>>({});
   /** The user's yes ended because the store shows something else now. */
   const [differs, setDiffers] = useState<Provider[]>([]);
-  /** Their page showed another place: until it is read again without one, no price of theirs counts anywhere. */
+  /** Their page showed another place: until it proves the user's own, no price of theirs counts anywhere. */
   const [elsewhere, setElsewhere] = useState<Provider[]>([]);
   const byYou = useMemo(
     () =>
@@ -489,9 +489,9 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     ) => {
       const place = placeOf(provider, header, area ?? { pin: "" });
       const { says } = place;
-      // Without a place in it, the header says nothing new.
-      if (area && says !== "nothing")
-        markElsewhere(provider, place.says === "other" && place.sure);
+      // Whatever proves nothing leaves the mark as it is: only the user's own place ends it.
+      if (area && place.says === "other" && place.sure)
+        markElsewhere(provider, true);
       const old = yes[provider];
       if (!old) return false;
       const same =
