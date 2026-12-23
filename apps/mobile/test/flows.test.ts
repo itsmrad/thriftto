@@ -7194,6 +7194,84 @@ test("Amazon Now's page offers no sign-in that would press nothing", () => {
   }
 });
 
+test("the bar asks for no sign-in once the store's page shows an account", () => {
+  const { setupPage } = require("../search.ts");
+  for (const provider of ["zepto", "jiomart"] as const) {
+    const page = setupPage(provider, "address");
+    const label = `Sign in on ${STORES[provider].name} for saved addresses and faster checkout`;
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+    for (const [state, offers] of [
+      ["session:guest", 1],
+      // Signed in, a store's home page has an account control and no "Log out".
+      ["session:unclear", 0],
+      ["session:guest", 1],
+      ["session:signed-in", 0],
+    ] as const) {
+      act(() =>
+        find("web").props.onMessage({
+          nativeEvent: {
+            url: page.uri,
+            data: `thriftto-location:job:${state}`,
+          },
+        }),
+      );
+      assert.equal(
+        renderer.root.findAllByProps({ accessibilityLabel: label }).length,
+        offers,
+        `${provider} ${state}`,
+      );
+    }
+    act(() => renderer.unmount());
+    // Already known from the store's account page.
+    const known = renderScreen(
+      "Stores",
+      { page, session: "signed-in" },
+      {},
+      "StorePage",
+    );
+    assert.equal(
+      known.renderer.root.findAllByProps({ accessibilityLabel: label }).length,
+      0,
+      provider,
+    );
+    act(() => known.renderer.unmount());
+  }
+});
+
+test("Done at Zepto that reads no area says so", () => {
+  const said =
+    "Couldn’t confirm Sample Area on Zepto. Choose it, close any window, tap Done.";
+  const shows = (zepto: ReturnType<typeof zeptoPage>) =>
+    JSON.stringify(zepto.renderer.toJSON()).includes(said);
+  const zepto = zeptoPage();
+  zepto.load();
+  zepto.answer("manual");
+  assert.ok(!shows(zepto));
+  zepto.press("Done with Zepto");
+  zepto.answer("manual");
+  assert.ok(shows(zepto));
+  assert.equal(zepto.done.mock.callCount(), 0);
+  act(() => zepto.renderer.unmount());
+  // The page gives no answer at all.
+  test.mock.timers.enable({ apis: ["setTimeout"] });
+  const silent = zeptoPage();
+  silent.load();
+  silent.answer("manual");
+  silent.press("Done with Zepto");
+  act(() => test.mock.timers.tick(60_000));
+  assert.ok(shows(silent));
+  act(() => silent.renderer.unmount());
+  test.mock.timers.reset();
+});
+
 test("chips wrap until the first price arrives, then the store row scrolls sideways", () => {
   const waiting = renderScreen(
     "Stores",
