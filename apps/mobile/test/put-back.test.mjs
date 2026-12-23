@@ -463,3 +463,72 @@ test("Blinkit's open page isn't opened again after a load, and Done is passed on
   assert.equal(said.check, true);
   assert.equal(said.done, true);
 });
+
+/** A list without a mark we know, inside the store's own place control. It lies over the page. */
+function openInside(page, rows) {
+  const bar = page.document.querySelector("#bar");
+  const chosen = [];
+  bar.addEventListener("click", ({ target }) => {
+    if (target.closest("[data-place]")) return chosen.push(target.textContent);
+    if (bar.querySelector("[data-place]")) return;
+    page.document.querySelector("main").remove();
+    rows.forEach((row, i) => {
+      bar.insertAdjacentHTML(
+        "beforeend",
+        `<div data-place ${box(0, 56 + 40 * i, 390, 40)}>${row}</div>`,
+      );
+    });
+  });
+  return chosen;
+}
+for (const [provider, place] of [
+  ["blinkit", "Kolkata"],
+  ["zepto", "Kolkata"],
+  ["bigbasket", "Office, Mumbai"],
+])
+  test(`${provider}: a list that opens inside the place control doesn't move the store to ${place}`, () => {
+    const page = storePage(provider, {
+      events: [],
+      ...(provider === "zepto" && {
+        head: ({ place }) =>
+          `<div data-testid="user-address" id="bar" ${box(0, 0, 390, 56)}><span ${box(10, 28, 170, 20)}>${place}</span></div>`,
+      }),
+    });
+    const chosen = openInside(page, ["Home", place]);
+    assert.equal(look(page, provider), "manual");
+    assert.deepEqual(chosen, []);
+    assert.equal(page.presses.length, 1, "the press that opened it");
+  });
+
+test("a control built anew with the same words gets no second press", () => {
+  const page = storePage("blinkit", { events: [] });
+  const bar = page.document.querySelector("#bar");
+  bar.addEventListener("click", () => {
+    const { innerHTML } = bar;
+    bar.innerHTML = innerHTML;
+  });
+  look(page, "blinkit");
+  assert.equal(page.presses.length, 1);
+});
+
+test("a place control whose list opened is Set location, also when its header names no other place", () => {
+  const page = storePage("blinkit", {
+    events: [],
+    shown: { place: "Sector 43, Gurugram" },
+  });
+  const chosen = openInside(page, ["Home"]);
+  assert.equal(look(page, "blinkit"), "manual");
+  assert.deepEqual(chosen, []);
+});
+
+test("a delivery time that changes doesn't stop the second press", () => {
+  const page = storePage("blinkit", { handler: "[data-line]" });
+  const bar = page.document.querySelector("#bar");
+  bar.addEventListener("click", () => {
+    const time = [...bar.querySelectorAll("div")].find(
+      (el) => el.textContent === "Delivery in 8 minutes",
+    );
+    if (time) time.textContent = "Delivery in 12 minutes";
+  });
+  assert.equal(look(page, "blinkit"), "synced");
+});

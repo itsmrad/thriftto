@@ -579,42 +579,49 @@ function deliveryChips(selector: string) {
   ];
 }
 
+/** A part of the place control that belongs to the place, not one with another purpose. */
+function isPlacePart(control: HTMLElement, el: HTMLElement) {
+  const part = (selector: string) => {
+    const found = el.closest<HTMLElement>(selector);
+    return found !== control && control.contains(found) ? found : null;
+  };
+  const button = part("button,[role=button]");
+  return (
+    !part("a[href],[role=link],input,select,textarea,form") &&
+    !/\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app)\b/i.test(
+      label(button ?? el),
+    ) &&
+    (!button ||
+      /\b(?:location|address|deliver\w*|pin ?code|\d{6})\b|,/i.test(
+        label(button),
+      ))
+  );
+}
+/** The last line of the place control's text. */
+function placeLine(control: HTMLElement) {
+  return visible("*", control)
+    .filter(
+      (el) => !el.children.length && label(el) && isPlacePart(control, el),
+    )
+    .at(-1);
+}
 /**
  * What a finger touches on the store's place control: a click there reaches everything around it, but a
- * click on the control never reaches what lies inside. First its middle, then the last line of its text.
+ * click on the control never reaches what lies inside. First its middle, then the `line` it had before.
  * Nothing if something covers it, and the control itself if a part with another purpose lies there.
  */
-function underFinger(control: HTMLElement, second: boolean) {
+function underFinger(control: HTMLElement, line?: HTMLElement) {
   const box = control.getBoundingClientRect();
   const middle = document.elementFromPoint(
     box.left + box.width / 2,
     box.top + box.height / 2,
   );
   if (!middle || !control.contains(middle)) return;
-  const ours = (el: HTMLElement) => {
-    const part = (selector: string) => {
-      const found = el.closest<HTMLElement>(selector);
-      return found !== control && control.contains(found) ? found : null;
-    };
-    const button = part("button,[role=button]");
-    return (
-      !part("a[href],[role=link],input,select,textarea,form") &&
-      !/\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app)\b/i.test(
-        label(button ?? el),
-      ) &&
-      (!button ||
-        /\b(?:location|address|deliver\w*|pin ?code|\d{6})\b|,/i.test(
-          label(button),
-        ))
-    );
-  };
-  const line = visible("*", control)
-    .filter((el) => !el.children.length && label(el) && ours(el))
-    .at(-1);
   // A drawing can't be clicked by a script, only what holds it.
-  const el = ((second && line) ||
-    (middle.closest("svg")?.parentElement ?? middle)) as HTMLElement;
-  return ours(el) ? el : control;
+  const el = (line ??
+    middle.closest("svg")?.parentElement ??
+    middle) as HTMLElement;
+  return isPlacePart(control, el) ? el : control;
 }
 
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
@@ -665,6 +672,10 @@ function sync() {
   let headerWaits = 0;
   /** The header, as last seen, names another place. */
   let elsewhere = false;
+  /** What the place control showed when it was first pressed, and whether that had changed at the second try. */
+  let shownAtPress = "";
+  let lineAtPress: HTMLElement | undefined;
+  let changed = false;
   let stable: HTMLElement | undefined;
   let interrupted = false;
   document.addEventListener(
@@ -943,6 +954,7 @@ function sync() {
       return finish(
         !pinShown &&
           !elsewhere &&
+          !changed &&
           location.pathname !== "/hyperlocal-preview-page" &&
           (target.provider === "zepto" ||
             target.provider === "flipkart-minutes")
@@ -1159,7 +1171,7 @@ function sync() {
               namesChosen(chip) &&
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
-          : closed && !pinShown && !elsewhere;
+          : closed && !pinShown && !elsewhere && !changed;
       return finish(usable ? "unknown" : "manual");
     }
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
@@ -1195,7 +1207,25 @@ function sync() {
                 ) && !el.closest("a,form"),
             );
       const control = controls.length === 1 ? controls[0] : undefined;
-      const spot = control && underFinger(control, retried);
+      // Numbers aside: the delivery time changes by itself. Anything else may be a list with places to choose.
+      const shows =
+        control &&
+        [control, ...visible("*", control)]
+          .map(label)
+          .join("|")
+          .replace(/\d+/g, "");
+      if (control && shows && !retried) {
+        shownAtPress = shows;
+        lineAtPress = placeLine(control);
+      }
+      changed ||=
+        !!control &&
+        retried &&
+        (shows !== shownAtPress || placeLine(control) !== lineAtPress);
+      const spot =
+        control &&
+        !changed &&
+        underFinger(control, retried ? lineAtPress : undefined);
       if (spot) {
         if (__DEV__) {
           pressedInner = spot !== control;
