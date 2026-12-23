@@ -196,7 +196,10 @@ function SearchBar({
           accessibilityLabel="Clear search"
           onPress={() => {
             change("");
-            input.current?.focus();
+            // Only once the empty box is drawn: emptied with the focus, Android may drop what is typed next.
+            requestAnimationFrame(() =>
+              setTimeout(() => input.current?.focus()),
+            );
           }}
           style={s.clear}
         >

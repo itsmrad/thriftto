@@ -276,6 +276,7 @@ function loadScreen(
     Date,
     setTimeout,
     clearTimeout,
+    requestAnimationFrame: (run: () => void) => setTimeout(run),
     URL,
     console,
     module,
@@ -327,7 +328,11 @@ function renderScreen(
   act(() => {
     renderer = create(createElement(Component, props), {
       createNodeMock: (node) =>
-        node.type === "web" || name === "ConfirmArea" ? (web ?? null) : null,
+        node.type === "web" || name === "ConfirmArea"
+          ? (web ?? null)
+          : node.type === "TextInput"
+            ? (overrides.textInput ?? null)
+            : null,
     });
   });
   const find = (type: string) =>
@@ -3009,6 +3014,29 @@ test("the first sync takes all seven stores, Instamart last", () => {
   assert.equal(new Set(pending).size, 7);
   assert.equal(pending.at(-1), "instamart");
   act(() => renderer.unmount());
+});
+
+test("the clear button gives the search box the focus only after it is empty", async () => {
+  const focused: string[] = [];
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      textInput: {
+        focus: () => focused.push(app.find("TextInput").props.value),
+      },
+    },
+  );
+  act(() => app.find("TextInput").props.onChangeText("milk"));
+  app.press("Clear search");
+  assert.equal(focused.length, 0);
+  await act(async () => {
+    for (let tries = 0; tries < 50 && !focused.length; tries++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  assert.equal(focused.length, 1);
+  assert.equal(focused[0], "");
+  act(() => app.renderer.unmount());
 });
 
 test("on Android, focusing the search box selects its word, and typing never selects again", () => {
