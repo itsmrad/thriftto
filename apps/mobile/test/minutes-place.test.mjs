@@ -192,7 +192,43 @@ test("Minutes: a saved address is never pressed, nor anything else of its window
   }
 });
 
-test("Minutes: a suggestion of another place, or two that fit, are the user's", () => {
+/** The main test place, as a list showed it on a phone: one name, many sectors and blocks, no PIN. */
+const PHASE = { locality: "DLF Phase 1, Gurugram", pin: "122002" };
+
+test("Minutes: of several rows with our area's exact name in our city the first one is pressed", () => {
+  const rest = "Gurugram, Haryana, India";
+  const rows = (...all) =>
+    all.map(([name, place], i) => row(i, name, place)).join("");
+  const same = [
+    ["DLF PHASE 1", `Sector 26, ${rest}`],
+    ["DLF Phase 1", `Block B, ${rest}`],
+    ["DLF phase 1", rest],
+  ];
+  assert.deepEqual(inWindow(rows(...same), PHASE).pressed, ["row0"]);
+  // Another name, city, PIN or town before it doesn't count, and isn't in the way.
+  const wrong = [
+    ["DLF Phase 1 Market", rest],
+    ["DLF Phase 10", rest],
+    ["DLF Phase 1", "Noida, Uttar Pradesh, India"],
+    ["DLF Phase 1", `Manesar, ${rest}`],
+    ["DLF Phase 1", `Phase 2, ${rest}`],
+    ["DLF Phase 1", "Gurugram, Haryana 122009, India"],
+  ];
+  for (const other of wrong) {
+    const name = other.join();
+    assert.deepEqual(inWindow(rows(other), PHASE).pressed, [], name);
+    const { pressed } = inWindow(rows(other, ...same), PHASE);
+    assert.deepEqual(pressed, ["row1"], name);
+  }
+  // Nor does a saved one with that name.
+  const own = saved(["DLF Phase 1, Sector 26, Gurugram 122002"]);
+  assert.deepEqual(
+    inWindow("", { ...PHASE, body: searchWindow(own) }).pressed,
+    [],
+  );
+});
+
+test("Minutes: a suggestion of another place is the user's", () => {
   const one = (name, rest) => row(0, name, rest);
   for (const [name, list] of [
     ["another city", one("Indiranagar", "Mysuru, Karnataka, India")],
@@ -201,11 +237,6 @@ test("Minutes: a suggestion of another place, or two that fit, are the user's", 
     ["another PIN", one("Indiranagar", "Bengaluru, Karnataka 560001, India")],
     ["a longer number", one("Indiranagar", "Bengaluru 5600381")],
     ["another area between", one("Indiranagar", "Domlur, Bengaluru, India")],
-    [
-      "two that fit",
-      one("Indiranagar", "Bengaluru, Karnataka, India") +
-        row(1, "Indiranagar", "Bengaluru, India"),
-    ],
     ["words that agree", one("Indiranagar", "Bengaluru, I accept the terms")],
   ]) {
     const page = inWindow(list);
@@ -473,16 +504,28 @@ test("Minutes: only the store's own header with area and city proves the place a
   }
   assert.equal(after("<main>Milk</main>").state, "manual");
   // An area that ends in a number, typed as the app knows it.
-  const phase = { locality: "DLF Phase 1, Gurugram", pin: "122002" };
   for (const header of [store, plain])
     for (const [place, state] of [
       ["DLF Phase 1, Gurugram", "synced"],
+      // A sector or a street between them takes nothing away.
+      ["DLF Phase 1, Sector 26, Gurugram", "synced"],
+      ["DLF Phase 1, Sector 26, Gurugram, Haryana 122002", "synced"],
+      ["DLF Phase 1, Block B, Gurugram", "synced"],
+      ["DLF Phase 1 Market, Sector 26, Gurugram", "manual"],
+      ["DLF Phase 1, Sector 26, Noida", "manual"],
+      ["DLF Phase 1, Noida, Gurugram", "manual"],
+      ["DLF Phase 1, Sector 26, Gurugram, Noida", "manual"],
+      ["DLF Phase 1, Manesar, Gurugram", "manual"],
+      ["DLF Phase 1, Phase 2, Gurugram", "manual"],
+      ["DLF Phase 1, Sector 26, Gurugram 122009", "manual"],
+      ["Sector 26, Gurugram", "manual"],
+      ["Home", "manual"],
       ["DLF Phase 2, Gurugram", "manual"],
       ["DLF Phase 10, Gurugram", "manual"],
     ])
       assert.equal(
         look(header(place), STORE, {
-          ...phase,
+          ...PHASE,
           target: { confirmed: true, check: true, waits: true, byHand: true },
         }).state,
         state,

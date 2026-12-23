@@ -495,8 +495,9 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
     const lines = visible('[class*="LocationBar__Subtitle"]', el);
     return lines.length < 2 && blinkitHeader(lines[0] ?? el);
   }
-  if (deliveryChip && (!saved || target.provider === "flipkart-minutes"))
-    return provesChosen(el, shownPlace(el));
+  if (deliveryChip && target.provider === "flipkart-minutes")
+    return provesChosen(el, minutesParts(el));
+  if (deliveryChip && !saved) return provesChosen(el, shownPlace(el));
   return (
     !saved &&
     !!words(target.locality) &&
@@ -626,6 +627,11 @@ const partsBare = (el: Element, parts = shownPlace(el)) =>
         .join(" "),
     )
     .filter(Boolean);
+/** Minutes' header without a sector or a street between our area and city. Anything else there stays, and refuses. */
+function minutesParts(el: Element) {
+  const parts = partsBare(el);
+  return blinkitParts(parts) ?? parts;
+}
 const hasOurCity = (parts: string[]) => {
   const { city } = chosenPlace();
   return !!city && parts.some((part) => cityName(part) === cityName(city));
@@ -724,7 +730,7 @@ function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
 }
 /** After "Confirm" the header has to name both. Our PIN beside the area alone isn't enough. */
 const namesBoth = (el: HTMLElement) =>
-  provesChosen(el, partsBare(el)) && hasOurCity(partsBare(el));
+  provesChosen(el, minutesParts(el)) && hasOurCity(partsBare(el));
 /** The store's place control. Minutes' bar can be plain divs: such a one counts only while it names both. */
 function onlyChip(chips: HTMLElement[]) {
   if (chips.length || target.provider !== "flipkart-minutes")
@@ -1652,7 +1658,7 @@ export function sync() {
   const minutes = target.provider === "flipkart-minutes";
   /** Minutes' window of a signed-in user, where the place is searched. */
   let searches = false;
-  /** What that window said before we typed. */
+  /** What the page said before we typed. */
   let stood = new Set<string>();
   const header = headerOf(target.provider);
   let opened = false;
@@ -2573,7 +2579,7 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
-      if (minutes) stood = pageTexts();
+      if (minutes || target.provider === "zepto") stood = pageTexts();
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
@@ -2615,16 +2621,16 @@ export function sync() {
         ? matchingPin
         : rows.filter((row) => matches(row, saved || query === target.pin));
       if (unmarked) {
-        choices = rows.filter((row) => namesOurs(row, zeptoPicker));
-        // Two that could be ours are a doubt, also where one of them would not be pressed.
-        if (choices.length === 1) choices = choices.filter(rowClear);
+        choices = rows.filter(
+          (row) =>
+            namesOurs(row, zeptoPicker) &&
+            rowClear(row) &&
+            // What stood there before we typed is the user's own.
+            !stood.has(words(wholeRow(row, rows).textContent ?? "")),
+        );
       }
-      if (suggested) {
-        choices = suggested.ours;
-        // Two that could be ours are a doubt here, too.
-        if (choices.length === 1)
-          choices = choices.filter((row) => minutesRowClear(row, rows));
-      }
+      if (suggested)
+        choices = suggested.ours.filter((row) => minutesRowClear(row, rows));
       if (basketPicker || target.provider === "jiomart") {
         const exact = choices.filter((row) => {
           const title = row.querySelector<HTMLElement>(
@@ -2691,6 +2697,8 @@ export function sync() {
             (!!area && ` ${words(label(row))} `.includes(` ${area} `)))
         );
       });
+      // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
+      if (unmarked || suggested) choices = choices.slice(0, 1);
       if (choices.length > 1 || (found && !choices.length))
         return finish("manual");
       const choice = unmarked

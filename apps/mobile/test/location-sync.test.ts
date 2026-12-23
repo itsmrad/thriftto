@@ -28,7 +28,7 @@ const named = `${area.locality}, Sample City`;
 
 /** Instamart's search results stand there only once something is typed. The answer puts them back. */
 function resultsLater(provider: Provider, root: ParentNode, rows: string) {
-  if (provider !== "instamart") return () => {};
+  if (provider !== "instamart" && provider !== "zepto") return () => {};
   const waiting = [...root.querySelectorAll(rows)].map((el) => {
     const nodes = [...el.childNodes];
     el.replaceChildren();
@@ -1019,12 +1019,46 @@ test("a row of Zepto's is read whole: marked words, cut names, stop words and wh
     assert.deepEqual(zeptoList([ours], { then }), ["open", "row 0", "manual"]);
 });
 
-test("Zepto's list is left to the user, with its page open, unless exactly one row is ours", () => {
+test("of several rows of Zepto's with our area's exact name in our city the first one is pressed", () => {
+  const place = {
+    locality: "DLF Phase 1, Gurugram",
+    pin: "122002",
+    after: "DLF Phase 1, Gurugram",
+  };
+  const same = [
+    zeptoRow("DLF PHASE 1", "Sector 26, Gurugram, Haryana"),
+    zeptoRow("DLF Phase 1", "Block B, Gurugram, Haryana"),
+    zeptoRow("DLF phase 1", "Gurugram, Haryana"),
+  ];
+  const wrong = [
+    zeptoRow("DLF Phase 1 Market", "Gurugram, Haryana"),
+    zeptoRow("DLF Phase 1", "Noida, Uttar Pradesh"),
+    zeptoRow("DLF Phase 1", "Manesar, Gurugram, Haryana"),
+  ];
+  assert.deepEqual(zeptoList(same, place), ["open", "row 0", "synced"]);
+  assert.deepEqual(zeptoList([...wrong, ...same], place), [
+    "open",
+    "row 3",
+    "synced",
+  ]);
+  assert.deepEqual(zeptoList(wrong, place), ["open", "manual"]);
+  // One that stood there before we typed is an address of the user's own.
+  const [own = "", other = ""] = same;
+  assert.deepEqual(zeptoList([own], { ...place, first: [own] }), [
+    "open",
+    "manual",
+  ]);
+  assert.deepEqual(zeptoList([own, other], { ...place, first: [own] }), [
+    "open",
+    "row 1",
+    "synced",
+  ]);
+});
+
+test("Zepto's list is left to the user, with its page open, unless a row is ours", () => {
   const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
   for (const rows of [
     [],
-    [ours, ours],
-    [ours, zeptoRow("Sector 5", "Old Town, Gurugram, Haryana")],
     [zeptoRow("Sector 5 Market", "Sector 5, Gurugram, Haryana")],
     [zeptoRow("Sector 5", "Noida, Uttar Pradesh")],
     // Our city's name must stand where the city does.
@@ -5446,7 +5480,7 @@ test("no kind of press lands on a bad page, at any store", () => {
 test("Zepto's row is pressed in its own list over the page, and not under a sheet that asks for more", () => {
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:";
   const row = (id: string, name: string, top: number) =>
-    `<div box="20 ${top} 360 60"><p box="20 ${top} 300 20">${name}</p><p id="${id}" box="20 ${top + 25} 300 20">Sample City, Maharashtra, India</p></div>`;
+    `<div data-later box="20 ${top} 360 60"><p box="20 ${top} 300 20">${name}</p><p id="${id}" box="20 ${top + 25} 300 20">Sample City, Maharashtra, India</p></div>`;
   for (const [marks, box] of [
     ["", "0 0 400 800"],
     ['role="dialog"', "0 200 400 600"],
