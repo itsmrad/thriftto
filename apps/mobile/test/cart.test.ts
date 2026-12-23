@@ -1672,7 +1672,7 @@ test("the bundled cart script does not add when the price changed", async () => 
 test("any sheet over the product stops the add untouched; only its name differs", async () => {
   for (const [sheet, page] of [
     ["<p>Log in or sign up</p><button>ADD</button>", "login"],
-    ['<input type="tel"><button>Continue</button>', "login"],
+    ['<p>Sign up</p><input type="tel"><button>Continue</button>', "login"],
     [
       "<p>Choose your delivery address</p><button>Login to see saved addresses</button>",
       "location",
@@ -1696,6 +1696,73 @@ test("any sheet over the product stops the add untouched; only its name differs"
       { type: "thriftto-cart", status: "attention", page, added: 0 },
     );
     assert.deepEqual([clicks.count, pressed], [0, 0]);
+  }
+});
+
+const phoneSheet =
+  '<div role="dialog">Enter phone<input inputmode="numeric" maxlength="10"></div>';
+
+test("a sheet that wants something typed stops the add at every store, before the tap and after it", async () => {
+  for (const store of storePages())
+    for (const sheet of [
+      phoneSheet,
+      phoneSheet.replace("Enter phone", "Enter PIN"),
+      '<div role="dialog"><p>Welcome</p><iframe></iframe></div>',
+    ]) {
+      const { document } = parseHTML(
+        /<html/i.test(store[1])
+          ? store[1]
+          : `<html><body>${store[1]}</body></html>`,
+      );
+      for (const el of document.querySelectorAll("*"))
+        Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+          width: 40,
+          height: 20,
+        });
+      document.body.insertAdjacentHTML("beforeend", sheet);
+      let pressed = 0;
+      document.addEventListener("click", () => pressed++);
+      const before = await runCart(document, store[2], {
+        ...store[3],
+        quantity: 1,
+      });
+      assert.deepEqual(
+        before,
+        {
+          type: "thriftto-cart",
+          status: "failed",
+          reason: "price_unreadable",
+          added: 0,
+        },
+        store[0],
+      );
+      assert.equal(pressed, 0, store[0]);
+      // The store draws its stepper at once, and the sheet comes 1.5 s later.
+      const after = await drawnAdd(store, 0, Infinity, sheet);
+      assert.equal(after.status, "failed", store[0]);
+      assert.equal(after.added, 0, store[0]);
+    }
+});
+
+test("a sheet the tap itself opens is never an add, and no second unit is tapped", async () => {
+  for (const [opens, added] of [
+    [1, 0],
+    [2, 1],
+  ] as const) {
+    const clicks = { count: 0 };
+    const { document } = productPage(clicks);
+    document.addEventListener("click", () => {
+      if (clicks.count === opens)
+        document.body.insertAdjacentHTML("beforeend", phoneSheet);
+    });
+    const result = await runCart(document, url(pvid), {
+      ...target,
+      quantity: 3,
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(result.reason, "not_confirmed");
+    assert.equal(result.added, added);
+    assert.equal(clicks.count, opens);
   }
 });
 

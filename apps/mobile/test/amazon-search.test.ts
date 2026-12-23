@@ -226,15 +226,22 @@ test("Now never interacts with an address sheet before or after submission", () 
 
 test("Now types nothing behind a sign-in sheet, and names an address sheet that offers one", () => {
   for (const [sheetText, reason] of [
-    ['<p>Welcome</p><input type="tel">', "login"],
+    ['<p>Welcome</p><input type="tel">', "error"],
+    ['<p>Log in</p><input type="tel">', "login"],
     ["<p>Sign in to continue</p>", "login"],
+    ['Enter phone<input inputmode="numeric" maxlength="10">', "error"],
     [
       "<p>Choose your delivery address</p><p>Sign in to see your addresses</p>",
       "location",
     ],
   ] as const) {
-    const { clicks, result } = storefront({ sheet: "before", sheetText });
+    const { clicks, result, replies } = storefront({
+      sheet: "before",
+      sheetText,
+    });
     assert.deepEqual(clicks, []);
+    // The development log says what stood there, also at this early end.
+    assert.match(replies[0] ?? "", /facts.{5}(?:sheet|covered|none) sheet /);
     assert.ok(
       result && result.status === "attention" && result.reason === reason,
       sheetText,

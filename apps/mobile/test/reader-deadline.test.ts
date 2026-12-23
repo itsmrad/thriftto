@@ -42,6 +42,8 @@ type Play = {
   /** As the reader ran before it knew the limit. */
   blind?: boolean;
   breaks?: boolean;
+  /** On an 800 px high screen: what lies on top at this height. Only an <i> is fixed and as large as the screen. */
+  on?: (y: number) => string | undefined;
 };
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
@@ -99,6 +101,16 @@ function play(t: TestContext, options: Play) {
           return copy.textContent;
         },
       });
+      const { on } = options;
+      const dim = on && document.querySelector("i");
+      if (dim)
+        dim.getBoundingClientRect = () =>
+          ({ width: 400, height: 800 }) as DOMRect;
+      if (on)
+        Object.assign(document, {
+          elementFromPoint: (_: number, y: number) =>
+            document.querySelector(on(y) ?? "body"),
+        });
       const page = { document, html };
       live = page;
       const window = {
@@ -121,6 +133,14 @@ function play(t: TestContext, options: Play) {
         URL,
         URLSearchParams,
         DOMParser,
+        ...(on && {
+          innerWidth: 400,
+          innerHeight: 800,
+          getComputedStyle: (el: Element) => ({
+            visibility: "visible",
+            position: el.matches("i") ? "fixed" : "static",
+          }),
+        }),
         Date,
         setTimeout: (fn: () => void, delay: number) =>
           setTimeout(() => live === page && fn(), delay),
@@ -320,8 +340,8 @@ test("a sign-in wall is reported as one at every store: by its field, its sheet 
     for (const html of [
       '<input type="password">',
       '<input autocomplete="one-time-code">',
-      '<div role="dialog"><p>Welcome</p><input type="tel"></div>',
-      '<div role="dialog"><p>We deliver to your address</p><input placeholder="Mobile number"></div>',
+      '<div role="dialog"><p>Log in with your phone</p><input type="tel"></div>',
+      '<div role="dialog"><p>We deliver to your address</p><p>Sign up</p><input placeholder="Mobile number"></div>',
       '<div role="dialog"><p>Log in or sign up</p></div>',
       '<div role="dialog"><p>Sign in</p><input aria-label="Email address"></div>',
       "<p>Log in to continue</p>",
@@ -370,6 +390,81 @@ test("a sheet beside prices that asks for nothing doesn't hide them", (t) => {
       2,
       html,
     );
+});
+
+const phoneSheet =
+  '<div role="dialog">Enter phone<input inputmode="numeric" maxlength="10"></div>';
+
+test("no price counts behind a sheet that wants something typed, and it's never no matches", (t) => {
+  for (const provider of everyStore)
+    for (const sheet of [
+      phoneSheet,
+      '<div data-testid="phone-bottom-sheet"><p>Welcome</p><input maxlength="10"></div>',
+      '<div aria-modal="true"><p>Enter PIN</p><input inputmode="numeric" maxlength="6"></div>',
+      '<div role="dialog"><p>Enter the 4 digit code</p><div role="textbox"></div></div>',
+      '<div role="dialog"><p>Verify your phone</p><button>1</button></div>',
+      '<div role="dialog"><p>Welcome</p><iframe></iframe></div>',
+      '<div role="dialog"><p>Your address book</p><input type="tel"></div>',
+      '<div role="dialog"><p>Download our app. Send me the link</p><input type="tel"></div>',
+      '<div role="dialog"><p>Subscribe to alerts</p><input type="tel"></div>',
+    ])
+      for (const count of cards[provider] ? [0, 2] : [0]) {
+        const run = play(t, {
+          provider,
+          ends: [1_000],
+          page: () => sheet + listing(provider, count),
+        });
+        const at = `${provider}, ${count} cards: ${sheet}`;
+        assert.equal(run.outcome, "error", at);
+        assert.match(run.result.diagnostic ?? "", / · searchIncomplete$/, at);
+      }
+});
+
+test("a sheet over the page counts for as long as it's open", (t) => {
+  const zepto = (page: (ms: number) => string) =>
+    play(t, { provider: "zepto", ends: [1_000], page });
+  const cards = listing("zepto", 2);
+  assert.equal(zepto((ms) => (ms < 4_000 ? phoneSheet : "") + cards).count, 2);
+  // It opens over cards that were seen, but not yet held steady.
+  assert.equal(
+    zepto((ms) => (ms > 1_500 ? phoneSheet : "") + cards).outcome,
+    "error",
+  );
+  assert.equal(
+    zepto(
+      () =>
+        '<div role="dialog"><p>Select your area</p><input placeholder="Search city or society"></div>' +
+        cards,
+    ).outcome,
+    "location",
+  );
+});
+
+test("a sheet that covers nothing leaves the prices, one over the middle or with a dimmed page doesn't", (t) => {
+  const bar =
+    '<div role="dialog"><p>Download our app</p><input type="tel"></div>';
+  const read = (on: (y: number) => string | undefined, html = bar) =>
+    play(t, {
+      provider: "zepto",
+      ends: [1_000],
+      page: () => `${html}<i></i>${listing("zepto", 2)}`,
+      on,
+    });
+  assert.equal(read(() => "a").count, 2);
+  assert.equal(read((y) => (y > 700 ? "[role=dialog]" : "a")).count, 2);
+  for (const [name, on, html] of [
+    ["over the middle", (y: number) => (y > 300 ? "[role=dialog] p" : "a")],
+    ["the page is dimmed", () => "i"],
+    [
+      "marked as modal",
+      () => "a",
+      bar.replace("role", 'aria-modal="true" role'),
+    ],
+  ] as const) {
+    const run = read(on, html);
+    assert.equal(run.outcome, "error", name);
+    assert.match(run.result.diagnostic ?? "", / · searchIncomplete$/, name);
+  }
 });
 
 const bubble = "Re-check your address to see if we deliver to your location";
@@ -438,13 +533,21 @@ test("the development log names the sign-in rule and what stood on the page, wit
   for (const [html, expected] of [
     [wall, "words"],
     ['<input type="password">', "field field unread"],
-    ['<div role="dialog"><input type="tel"></div>', "sheet sheet field unread"],
+    [
+      '<div role="dialog">Log in<input type="tel"></div>',
+      "sheet sheet field unread",
+    ],
+    [
+      '<div role="dialog"><input type="tel"></div>',
+      "covered sheet field unread",
+    ],
     ['<div role="dialog">Sign in</div>', "sheet sheet unread"],
     ["<p>Log in</p> <p>Log in</p> <p>₹30</p>", "offers rupee"],
     [
       '<div role="dialog">Your address. Log in</div>',
       "none sheet unread address",
     ],
+    [phoneSheet, "covered sheet unread"],
     ["<p>Nothing here</p>", "none"],
   ] as const) {
     assert.deepEqual(facts(html), [expected], html);

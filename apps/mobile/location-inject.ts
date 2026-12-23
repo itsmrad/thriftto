@@ -677,6 +677,11 @@ function sync() {
     )
       return finish("manual");
     ticks++;
+    // Nobody but a sign-in asks for these, whatever address stands beside them.
+    if (
+      visible("input[type=password],input[autocomplete=one-time-code]").length
+    )
+      return finish("login");
     if (
       guestPin &&
       !selected &&
@@ -842,14 +847,12 @@ function sync() {
           (child) => child !== el && el.contains(child) && matches(child, true),
         ),
     );
-    // A page can offer a sign-in beside its address: only one with nothing else to use asks for it.
+    // A phone field can stand beside an address: only a page with nothing else to use asks for a sign-in with it.
     if (
       !chips.length &&
       !field &&
       !savedRows.length &&
-      visible(
-        "input[type=password],input[autocomplete=one-time-code],input[type=tel]",
-      ).length
+      visible("input[type=tel]").length
     )
       return ++signIns < 3 ? setTimeout(step, 300) : finish("login");
     signIns = 0;

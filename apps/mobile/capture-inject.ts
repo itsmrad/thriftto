@@ -10,7 +10,7 @@ import {
 import { storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { minutesBanner } from "./minutes-hours";
-import { addressPrompt, pageState, signInWall } from "./page-state";
+import { addressPrompt, type Page, pageState, signInWall } from "./page-state";
 import { capturePath } from "./paths";
 import { observeSession } from "./session";
 import { readerFor } from "./store-parser";
@@ -87,6 +87,24 @@ function hold(cards: typeof steady & object) {
   later(250);
 }
 
+/** Which sign-in rule spoke, and what stood on the page. The app writes it to the development log only. */
+function facts(rule: string, gate: Page | undefined, more: string[]) {
+  const { secret, sheet, field } = signInFacts();
+  if (gate === "login") rule = secret ? "field" : "sheet";
+  if (gate === "covered") rule = gate;
+  return [
+    rule,
+    sheet && "sheet",
+    field && "field",
+    // Behind a sheet or field the page's own text stays unread.
+    gate && "unread",
+    ...more,
+    gate === "location" && "address",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function poll() {
   if (!current()) return observer?.disconnect();
   const url = new URL(location.href);
@@ -103,15 +121,22 @@ function poll() {
     const elapsed = Date.now() - started;
     const gate = interruption() ?? (needsNowLocation() ? "location" : "ok");
     const results = url.searchParams.has("searchKeyword");
+    const covered = gate === "covered";
+    if (covered && elapsed < wait) {
+      steady = undefined;
+      later(250);
+      return;
+    }
     if (gate !== "ok" || !submit || (!results && !steady && elapsed >= wait)) {
       post(
         JSON.stringify({
           type: "thriftto-capture",
-          page: gate,
+          page: covered ? "ok" : gate,
           candidates: [],
           diagnostic: {
             cards: 0,
-            reason: gate === "ok" ? "searchIncomplete" : "none",
+            reason: covered || gate === "ok" ? "searchIncomplete" : "none",
+            ...(gate !== "ok" && { facts: facts("none", gate, []) }),
           },
         }),
       );
@@ -195,7 +220,9 @@ function poll() {
       rows = report.candidates;
     }
   }
+  const covered = page === "covered";
   const pending =
+    covered ||
     (page === "ok" && !bigbasketEmpty) ||
     (!gate && blinkit && page === "location" && elapsed < 1500);
   const waitingForCards =
@@ -219,29 +246,15 @@ function poll() {
       /\b(?:log|sign)[- ]?in\b[\s\S]*\b(?:log|sign)[- ]?in\b/i.test(
         rendered(),
       ));
-  const reason = !report
-    ? "parserError"
-    : unfinished || unproven
-      ? "searchIncomplete"
-      : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
-        "none");
-  // Which rule spoke, and what stood on the page. The app writes it to the development log only.
-  const facts = () => {
-    const { secret, sheet, field } = signInFacts();
-    if (gate === "login") rule = secret ? "field" : "sheet";
-    else if (unproven) rule = "offers";
-    return [
-      rule,
-      sheet && "sheet",
-      field && "field",
-      // Behind a sheet or field the page's own text stays unread.
-      gate ? "unread" : rendered().includes("₹") && "rupee",
-      (page === "location" || (!gate && addressPrompt.test(rendered()))) &&
-        "address",
-    ]
-      .filter(Boolean)
-      .join(" ");
-  };
+  if (unproven) rule = "offers";
+  const reason = covered
+    ? "searchIncomplete"
+    : !report
+      ? "parserError"
+      : unfinished || unproven
+        ? "searchIncomplete"
+        : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
+          "none");
   const provider = blinkit ? "blinkit" : storeHost(url.hostname);
   const message = JSON.stringify({
     type: "thriftto-capture",
@@ -253,7 +266,7 @@ function poll() {
               candidate,
           )
         : [],
-    page: unfinished ? "ok" : page,
+    page: unfinished || covered ? "ok" : page,
     ...(wait
       ? {
           diagnostic: {
@@ -262,7 +275,20 @@ function poll() {
             ...(page === "ok" &&
               !seen &&
               rendered().includes("₹") && { unread: true }),
-            ...((page !== "ok" || !seen) && { facts: facts() }),
+            ...((page !== "ok" || !seen) && {
+              facts: facts(
+                rule,
+                gate,
+                gate
+                  ? []
+                  : [
+                      rendered().includes("₹") ? "rupee" : "",
+                      page === "location" || addressPrompt.test(rendered())
+                        ? "address"
+                        : "",
+                    ],
+              ),
+            }),
           },
         }
       : {}),

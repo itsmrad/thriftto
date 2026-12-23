@@ -416,6 +416,124 @@ async function replay(page, { store, fixture, href, count, expected, chip }) {
   }
 }
 
+const field = '<input inputmode="numeric" maxlength="10">';
+const sheet = (style, text, attributes = 'role="dialog"') =>
+  `<div ${attributes} style="position:fixed;background:#fff;${style}">${text}</div>`;
+const phoneWall = sheet("inset:0", `Enter phone ${field}`);
+const low = "left:0;right:0;bottom:0;height:90px";
+/** What stands over Zepto's results: are they read, and is the first one added? */
+const overlays = [
+  ["nothing", "", true, true],
+  ["a sign-in over the whole page", phoneWall, false, false],
+  [
+    "a login page in a frame",
+    sheet("inset:0", '<iframe srcdoc="<input type=password>"></iframe>'),
+    false,
+    false,
+  ],
+  [
+    "a low sheet that dims the page",
+    `<div style="position:fixed;inset:0;background:#0008"></div>${sheet(low, `Enter phone ${field}`)}`,
+    false,
+    false,
+  ],
+  [
+    "a small sheet on the button alone",
+    sheet("left:20px;top:80px;width:50px;height:50px", `Enter phone ${field}`),
+    true,
+    false,
+  ],
+  [
+    "a bar with a phone field",
+    sheet(low, 'Download our app. Send me the link <input type="tel">'),
+    true,
+    true,
+  ],
+  [
+    "a cookie bar",
+    sheet(low, "We use cookies <button>Accept</button>"),
+    true,
+    true,
+  ],
+  [
+    "a sheet that has slid away",
+    sheet("inset:0;transform:translateY(100%)", `Enter phone ${field}`),
+    true,
+    true,
+  ],
+  [
+    "a promotion over the page",
+    sheet("inset:0", "Get the app <button>Continue with web</button>"),
+    true,
+    true,
+  ],
+];
+
+async function overlayReplay(page) {
+  const href = "https://www.zepto.com/search?query=milk";
+  const id = (n) => `2a231315-2b07-4de0-af4a-3a4f9c48ad0${n}`;
+  const card = (n, top) =>
+    `<a data-testid="product-card" href="/pn/milk/pvid/${id(n)}" style="position:absolute;left:25px;top:${top}px"><div><img alt="Milk ${n}" src="https://cdn.example/${n}.jpg" height="10"><span>Milk ${n}</span> <span>500 ml</span> <span>₹2${n}</span><br><button style="width:40px;height:40px">ADD</button></div></a>`;
+  const results = `${card(1, 60)}${card(2, 2000)}<main style="height:4000px"></main>`;
+  /** `opens`: what the tap itself opens. */
+  const tap = async (over, n = 1, opens = "") => {
+    await load(page, href, results + over);
+    await page.evaluate(
+      ({ job, opens }) => {
+        window.__thrifttoCart = job;
+        window.clicks = 0;
+        document.addEventListener("click", (event) => {
+          event.preventDefault();
+          window.clicks++;
+          event.target.outerHTML =
+            '<div><button aria-label="Decrease quantity" style="width:20px;height:20px"></button><span>1</span><button aria-label="Increase quantity" style="width:20px;height:20px"></button></div>';
+          document.body.insertAdjacentHTML("beforeend", opens);
+        });
+      },
+      {
+        job: {
+          label: `Milk ${n}`,
+          pack: "500 ml",
+          priceInr: `2${n}`,
+          productId: id(n),
+          quantity: 1,
+        },
+        opens,
+      },
+    );
+    const { status, added } = await inject(page, cartScript);
+    return [status, added, await page.evaluate(() => window.clicks)];
+  };
+  await page.setViewportSize({ width: 390, height: 800 });
+  // The scripts wait up to 14 s: their clock runs ten times as fast here.
+  await page.addInitScript(() => {
+    const { now } = Date;
+    const start = now();
+    const timer = window.setTimeout.bind(window);
+    Date.now = () => start + (now() - start) * 10;
+    window.setTimeout = (run, ms) => timer(run, ms / 10);
+  });
+  for (const [name, over, read, add] of overlays) {
+    await load(page, href, results + over);
+    const capture = await inject(
+      page,
+      `window.__thrifttoSettle=1500;${captureScript}`,
+    );
+    assert.equal(capture.page, "ok", name);
+    assert.equal(capture.candidates.length, read ? 2 : 0, name);
+    if (!read) assert.equal(capture.diagnostic.reason, "searchIncomplete");
+    assert.deepEqual(
+      await tap(over),
+      add ? ["added", 1, 1] : ["failed", 0, 0],
+      name,
+    );
+  }
+  const bar = overlays.find(([name]) => name === "a bar with a phone field")[1];
+  assert.deepEqual(await tap(bar, 2), ["added", 1, 1], "a card further down");
+  for (const opens of [phoneWall, bar])
+    assert.deepEqual(await tap("", 1, opens), ["failed", 0, 1], opens);
+}
+
 for (const engine of [chromium, webkit]) {
   test(engine.name(), async (t) => {
     const browser = await engine.launch();
@@ -462,6 +580,12 @@ for (const engine of [chromium, webkit]) {
         );
       },
     );
+    await t.test("sheets over the results", async (t) => {
+      const page = await context.newPage();
+      t.after(() => page.close());
+      page.setDefaultTimeout(12000);
+      await overlayReplay(page);
+    });
     await t.test("Instamart location sheet", async (t) => {
       const page = await context.newPage();
       t.after(() => page.close());

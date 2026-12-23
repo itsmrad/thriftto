@@ -1,7 +1,9 @@
 import { interruption } from "./address-search";
 import { capturePath } from "./paths";
 
-export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
+/** "covered" stays inside the page: the app hears that the store couldn't be checked. */
+export type Page =
+  "ok" | "login" | "location" | "captcha" | "blocked" | "covered";
 
 /** The page's own words that it shows nothing without a sign-in. An offer, as for saved addresses, is none. */
 export const signInWall =

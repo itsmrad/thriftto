@@ -804,12 +804,23 @@ test("setting the location ends as a sign-in only when the page has nothing else
   const header = (text: string) =>
     `<h3 data-testid="user-address">${text}</h3>`;
   for (const check of [false, true])
+    assert.deepEqual(signInLooks(phone, { check }), ["login", 3]);
+  // A password or a code is asked for by a sign-in only, whatever stands beside it.
+  for (const check of [false, true])
     for (const field of [
-      phone,
       '<input type="password">',
       '<input autocomplete="one-time-code">',
     ])
-      assert.deepEqual(signInLooks(field, { check }), ["login", 3], field);
+      for (const beside of [
+        "",
+        header(area.pin),
+        '<input placeholder="Search for area">',
+      ])
+        assert.deepEqual(
+          signInLooks(`${beside}<form>Log in${field}</form>`, { check }),
+          ["login", 1],
+          beside + field,
+        );
   // The address stands beside it, or comes at the third look.
   assert.deepEqual(signInLooks(`${header(area.pin)}${phone}`), ["synced", 1]);
   let waits = 0;

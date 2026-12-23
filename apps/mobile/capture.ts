@@ -122,7 +122,7 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
   const cards = record.cards;
   const facts =
     typeof record.facts === "string" &&
-    /^(?:none|path|field|sheet|words|offers)(?: sheet)?(?: field)?(?: unread| rupee)?(?: address)?$/.test(
+    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: unread| rupee)?(?: address)?$/.test(
       record.facts,
     )
       ? record.facts
