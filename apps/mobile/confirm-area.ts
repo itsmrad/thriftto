@@ -68,6 +68,14 @@ const cities =
     // "Navi Mumbai" is found before "Mumbai".
     .sort((a, b) => b.name.length - a.name.length);
 
+/** Addresses there are written with either name, so one never proves that a store is set to the other. */
+const neighbours = [
+  ["hyderabad", "secunderabad"],
+  ["mumbai", "navi mumbai", "thane"],
+  ["noida", "greater noida"],
+  ["chandigarh", "mohali", "zirakpur"],
+];
+
 /** The known cities in a text, longest name first, each found only once. */
 function citiesIn(text: string) {
   // The state's name holds a city.
@@ -171,7 +179,12 @@ export function placeOf(
   // Without the user's own city, or beside it, a city's name proves nothing. Delhi is a state too: the PIN tells.
   const beside = alone.some(({ city }) => mine.some((m) => m.city === city));
   const provesOther = (city: string) =>
-    !beside && (alsoCity.test(city) || !!mine.length);
+    !beside &&
+    (alsoCity.test(city) || !!mine.length) &&
+    !neighbours.some(
+      (names) =>
+        names.includes(city) && mine.some((m) => names.includes(m.city)),
+    );
   for (const { name, city } of citiesIn(left.replaceAll("|", "x")))
     if (
       alsoCity.test(city)

@@ -402,6 +402,56 @@ test("for an area without a city the PIN tells only Delhi", () => {
       );
 });
 
+const neighbours = [
+  ["Hyderabad", "500001", "Secunderabad", "500003"],
+  ["Mumbai", "400001", "Navi Mumbai", "400703"],
+  ["Mumbai", "400001", "Thane", "400601"],
+  ["Navi Mumbai", "400703", "Thane", "400601"],
+  ["Noida", "201301", "Greater Noida", "201310"],
+  ["Chandigarh", "160017", "Mohali", "160055"],
+  ["Mohali", "160055", "Zirakpur", "140603"],
+  // Here the PIN tells: 140603 is none of Chandigarh's.
+  ["Chandigarh", "160017", "Zirakpur", "140603"],
+] as const;
+test("a neighbour city that addresses use too is doubtful, but its PIN or another state isn't", () => {
+  for (const [a, pinA, b, pinB] of neighbours)
+    for (const [city, pin, shown, otherPin] of [
+      [a, pinA, b, pinB],
+      [b, pinB, a, pinA],
+    ]) {
+      const from = `Sector 5, ${city}`;
+      const why = `${city} reads ${shown}`;
+      for (const text of [`Sector 5, ${shown}`, `8 mins\n${shown}`])
+        assert.ok(!sure(from, pin, text).some(Boolean), why);
+      for (const text of [
+        `Sector 5, ${shown} ${otherPin}`,
+        `Sector 5, ${shown}, Kerala`,
+        `${shown}, Jaipur`,
+      ])
+        assert.ok(sure(from, pin, text).every(Boolean), `${why}: ${text}`);
+    }
+});
+
+test("cities that are only near each other stay different", () => {
+  const near = [
+    ["Delhi", "110005"],
+    ["Gurugram", "122009"],
+    ["Faridabad", "121001"],
+    ["Noida", "201301"],
+    ["Ghaziabad", "201001"],
+  ] as const;
+  for (const [city, pin] of near)
+    for (const [shown] of near)
+      assert.ok(
+        sure(`Sector 5, ${city}`, pin, `Sector 5, ${shown}`).every(
+          (is) => is === (shown !== city),
+        ),
+        `${city} reads ${shown}`,
+      );
+  assert.ok(sure("Sector 5, Chandigarh", "160017", "Panchkula").every(Boolean));
+  assert.ok(sure("Sector 5, Panchkula", "134109", "Chandigarh").every(Boolean));
+});
+
 test("only a whole answer of the page is a header", () => {
   const good = { text: " Sector 5 ", label: "", parts: ["Sector 5"] };
   assert.deepEqual(parseHeader(JSON.stringify(good)), {
