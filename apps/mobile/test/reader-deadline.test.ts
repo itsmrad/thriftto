@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -28,6 +29,10 @@ const cards: Partial<Record<Provider, (n: number) => string>> = {
     `<div role="button" data-pf="" data-product-id="23${n}"><div>Sample Milk ${n}</div><div>500 ml</div><span>₹2${n}</span><div role="button" data-pf="">ADD</div></div>`,
   instamart: (n) =>
     `<div><div data-testid="item-collection-card-full"><img alt="Sample Milk ${n}"><button data-testid="buttonpair-add" aria-label="Add item to cart"></button></div><div><div>500 ml</div><div><div>₹2${n}</div></div></div></div>`,
+  bigbasket: (n) =>
+    `<li><div><a href="/pd/40012${n}/sample-milk-${n}/"><img alt="Sample Milk ${n} 1 L" src="https://www.bbassets.com/media/uploads/p/s/40012${n}_8-sample-milk.jpg"></a></div><div><h3><a href="/pd/40012${n}/sample-milk-${n}/"><div><div>Sample</div><div>10 mins</div></div><div>Sample Milk ${n}</div></a><div><p>1 L </p></div></h3></div><div><span>₹2${n}</span></div><div role="group"><button><p>Add</p></button></div></li>`,
+  "flipkart-minutes": (n) =>
+    `<article data-id="SAMPLE123456789${n}"><a href="/sample/p/itm0123456789ab${n}?marketplace=HYPERLOCAL&pid=SAMPLE123456789${n}" aria-label="Sample Milk ${n}">Milk</a><span>500 ml</span><span>₹2${n}</span><button>Add</button></article>`,
 };
 const listing = (provider: Provider, count: number) =>
   Array.from({ length: count }, (_, i) => cards[provider]?.(i + 1)).join("");
@@ -139,6 +144,7 @@ function play(t: TestContext, options: Play) {
           getComputedStyle: (el: Element) => ({
             visibility: "visible",
             position: el.matches("i") ? "fixed" : "static",
+            textDecorationLine: "none",
           }),
         }),
         Date,
@@ -553,6 +559,63 @@ test("a sheet that covers nothing leaves the prices, one over the middle or with
   }
 });
 
+test("a sign-in offer that covers nothing leaves a guest the prices, at every store", (t) => {
+  const jiomart = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const offers = [
+    "<p>Login for offers</p>",
+    "<p>Sign in for free delivery</p><button>Not now</button>",
+    '<p>Login for offers</p><input type="tel" placeholder="Phone number">',
+  ];
+  for (const provider of everyStore) {
+    const products = provider === "jiomart" ? jiomart : listing(provider, 2);
+    const read = (sheet: string, on: Play["on"], page = products) =>
+      play(t, {
+        provider,
+        ends: [1_000],
+        page: () => `${sheet}<i></i>${page}`,
+        ...(on && { on }),
+      });
+    const free = read("", () => "body").count;
+    assert.ok(free > 0, provider);
+    for (const offer of offers) {
+      const sheet = `<div role="dialog">${offer}</div>`;
+      const at = `${provider}: ${offer}`;
+      // A bar at the bottom edge, below the lowest of the nine points.
+      const bar = (y: number) => (y > 700 ? "[role=dialog]" : "body");
+      assert.equal(read(sheet, bar).count, free, at);
+      assert.equal(read(sheet, bar, "").outcome, "no_results", at);
+      // Over the middle, dimming the page, marked as modal or not measurable, it is a wall.
+      for (const [html, on] of [
+        [sheet, (y: number) => (y > 300 ? "[role=dialog] p" : "body")],
+        [sheet, () => "i"],
+        [sheet.replace("role", 'aria-modal="true" role'), () => "body"],
+        [sheet, undefined],
+      ] as const)
+        assert.equal(read(html, on).outcome, "login", at);
+    }
+    for (const secret of [
+      '<input type="password">',
+      '<input autocomplete="one-time-code">',
+      '<input placeholder="Enter OTP">',
+    ])
+      assert.equal(
+        read(`<div role="dialog">Login${secret}</div>`, () => "body").outcome,
+        "login",
+        provider + secret,
+      );
+    // The phone sheet over the page still stops every price.
+    assert.equal(read(phoneSheet, () => "[role=dialog]").outcome, "error");
+  }
+});
+
 test("a sign-in address that shows a check is a check", () => {
   const { document } = parseHTML(
     "<html><body><p>Verify you are human</p></body></html>",
@@ -615,7 +678,12 @@ test("a check beside products wins over them at every store", (t) => {
 });
 
 test("a check seen once is the answer at once, though the products beside it stay", (t) => {
-  for (const provider of ["blinkit", "zepto", "instamart"] as const) {
+  for (const provider of [
+    "blinkit",
+    "zepto",
+    "instamart",
+    "flipkart-minutes",
+  ] as const) {
     const run = play(t, {
       provider,
       ends: [1_000],

@@ -115,15 +115,15 @@ function wants(dialog: HTMLElement) {
 
 /**
  * What an open sheet is. "login" needs proof, as it picks the word the user sees: a password or code field,
- * a phone field beside words of a sign-in, or such words and no address.
+ * or, on a sheet that lies over the page, words of a sign-in beside a phone field or without an address.
  * "covered" needs none: a sheet over the page that wants something typed may be a wall, so nothing behind it counts.
+ * An offer to sign in that covers nothing is neither: a guest can use the page.
  */
 function sheet(dialog: HTMLElement): Page | undefined {
   const fields = within(dialog, "input").map(asks);
   const text = wording(dialog);
-  const signIn = signInWords.test(text);
   const phone = fields.includes("phone") && !fields.includes("location");
-  if (fields.includes("secret") || (phone && signIn)) return "login";
+  if (fields.includes("secret")) return "login";
   if (
     !phone &&
     (fields.includes("location") ||
@@ -134,8 +134,8 @@ function sheet(dialog: HTMLElement): Page | undefined {
       /\b(?:location|pin\s*code|address(?:es)?|postal.code)\b/i.test(text))
   )
     return "location";
-  if (signIn) return "login";
-  if (wants(dialog) && covers(dialog)) return "covered";
+  if (wants(dialog) && covers(dialog))
+    return signInWords.test(text) ? "login" : "covered";
 }
 
 const shown = (selector: string) =>

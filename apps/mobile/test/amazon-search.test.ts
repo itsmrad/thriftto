@@ -27,6 +27,8 @@ function storefront(
     noSubmit?: boolean;
     sheet?: "before" | "after";
     sheetText?: string;
+    /** The screen can be measured, and the sheet covers none of it. */
+    bar?: boolean;
     /** A check or refusal page in place of the store. */
     stopped?: string;
     /** "Verify you are human" beside whatever the page shows: at once, or after so many ms. */
@@ -110,7 +112,7 @@ function storefront(
   }
   Object.defineProperty(document, "elementFromPoint", {
     value: (x: number) =>
-      options.covered ? null : front[Math.floor(x / 100) - 1],
+      options.covered ? null : (front[Math.floor(x / 100) - 1] ?? null),
   });
   const channel = bridge("test", target.url, undefined, target.storefrontQuery);
   assert.ok(channel.commit(target.url));
@@ -129,6 +131,8 @@ function storefront(
     Date: { now: () => ms },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
+    // So small that nothing stands at the nine points.
+    ...(options.bar && { innerWidth: 80, innerHeight: 80 }),
     getComputedStyle: () => ({
       visibility: "visible",
       display: "block",
@@ -306,6 +310,30 @@ test("Now types nothing behind a sign-in sheet, and names an address sheet that 
       sheetText,
     );
   }
+});
+
+test("a guest reads Now's prices beside a sign-in offer that covers nothing, never behind a sheet", () => {
+  for (const sheetText of [
+    "<p>Login for offers</p>",
+    '<p>Login for offers</p><input type="tel" placeholder="Phone number">',
+  ]) {
+    const now = { guest: true, sheet: "before", sheetText } as const;
+    const beside = storefront({ ...now, bar: true }).result;
+    assert.ok(beside && beside.status === "found", sheetText);
+    const { result } = storefront(now);
+    assert.ok(
+      result && result.status === "attention" && result.reason === "login",
+    );
+  }
+  const { result } = storefront({
+    guest: true,
+    bar: true,
+    sheet: "before",
+    sheetText: '<p>Login for offers</p><input type="password">',
+  });
+  assert.ok(
+    result && result.status === "attention" && result.reason === "login",
+  );
 });
 
 test("Now names a check or a refusal page, never a page that didn't load", () => {
