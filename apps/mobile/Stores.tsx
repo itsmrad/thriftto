@@ -31,7 +31,6 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { WebView } from "react-native-webview";
 import { amazonPlacePage, samePlacePage } from "./amazon-press";
 import {
   bridge,
@@ -40,6 +39,7 @@ import {
   ELSEWHERE,
   minutesAddressSwitch,
   minutesLocationGate,
+  minutesMapPage,
   nowListing,
   openSignIn,
   openStoreControl,
@@ -133,6 +133,7 @@ import {
   StoreMark,
   scheme,
 } from "./ui";
+import { hosted, WebView } from "./WebView";
 
 type NativeEvent<T> = { nativeEvent: T };
 type WebProps = {
@@ -172,7 +173,9 @@ const Web = mock ? LocalWeb : NativeWeb;
 function LocalWeb({ ref, ...props }: WebProps) {
   const inner = useRef<WebView>(null);
   const prefix = `${mock}/store/`;
-  const uri = prefix + encodeURIComponent(props.source.uri);
+  const uri = hosted(props.source.uri)
+    ? prefix + encodeURIComponent(props.source.uri)
+    : props.source.uri;
   const original = (url: string) => {
     if (url === uri) return props.source.uri;
     // Android messages name only the sender's origin.
@@ -342,14 +345,39 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   const [differs, setDiffers] = useState<Provider[]>([]);
   /** Their page showed another place: until it proves the user's own, or the user says yes to a newer one, no price of theirs counts anywhere. */
   const [elsewhere, setElsewhere] = useState<Provider[]>([]);
+  /**
+   * Stores that were connected before the app was closed. Each may have lost its place since, so none of them counts
+   * until its page was read again. Only for this run: the saved list keeps what was proven before.
+   */
+  const [asleep, setAsleep] = useState<Provider[]>([]);
+  /** Connected before the saved list was read. */
+  const early = useRef(new Set<Provider>());
+  const waking = useMemo(
+    () => asleep.filter((p) => states?.[p] === "connected"),
+    [asleep, states],
+  );
   const byYou = useMemo(
     () =>
-      unshown.filter((p) => yes[p] && !yes[p].held && !elsewhere.includes(p)),
-    [unshown, yes, elsewhere],
+      unshown.filter(
+        (p) =>
+          yes[p] &&
+          !yes[p].held &&
+          !elsewhere.includes(p) &&
+          !waking.includes(p),
+      ),
+    [unshown, yes, elsewhere, waking],
   );
   const notCounted = useMemo(
-    () => unshown.filter((p) => !byYou.includes(p)),
-    [unshown, byYou],
+    () =>
+      PROVIDERS.filter(
+        (p) =>
+          waking.includes(p) || (unshown.includes(p) && !byYou.includes(p)),
+      ),
+    [unshown, byYou, waking],
+  );
+  const awayNow = useMemo(
+    () => elsewhere.filter((p) => !waking.includes(p)),
+    [elsewhere, waking],
   );
   function markElsewhere(provider: Provider, on: boolean) {
     // Its proof is gone too, so without the mark it is still only unconfirmed.
@@ -448,6 +476,15 @@ export function useConnected(ready: boolean, area: Area | undefined) {
               ...previous,
             }));
         }
+        // Also a store that was in doubt or showed another place: it is read again before anything is said against it.
+        // Without a place name there is nothing to compare with.
+        const counted = PROVIDERS.filter(
+          (p) =>
+            !!area?.locality &&
+            saved[p] === "connected" &&
+            !early.current.has(p),
+        );
+        setAsleep(counted);
         setStates((previous) => ({ ...saved, ...previous }));
       })
       .catch(() => active && setList("unread"));
@@ -498,8 +535,24 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     unshown: notCounted,
     /** The stores that count on the user's word only. */
     byYou,
+    /** Those of `unshown` that are only not read yet since the app was opened. Nothing is wrong with them. */
+    waking,
+    /** Those of `waking` that didn't count before either. */
+    inDoubt: waking.filter(
+      (p) => unshown.includes(p) && (!yes[p] || yes[p].held),
+    ),
+    /** The user said yes to their header, so the store itself can't prove it. */
+    saidYes: PROVIDERS.filter((p) => yes[p]),
+    /** Its page was read after the start, or couldn't be, and didn't prove the place. */
+    unproven: (provider: Provider) => {
+      if (!waking.includes(provider)) return;
+      setAsleep((stores) => stores.filter((p) => p !== provider));
+      setUnshown((stores) =>
+        stores.includes(provider) ? stores : [...stores, provider],
+      );
+    },
     /** Those of `unshown` whose prices count nowhere at all, as their page showed another place. */
-    elsewhere,
+    elsewhere: awayNow,
     differs,
     /** The user says yes to this header. `still` is asked last, as the digest takes a moment. */
     sayYes: async (
@@ -568,6 +621,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setYes({});
       setDiffers([]);
       setElsewhere([]);
+      setAsleep([]);
       if (forget) setOff([]);
       setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
@@ -576,10 +630,12 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     /** `missing`: its page doesn't prove the place. `held`: a yes waits, too, until the header is read again. */
     connect: (provider: Provider, missing = false, held = false) => {
       setOff((stores) => stores.filter((store) => store !== provider));
+      early.current.add(provider);
+      setAsleep((stores) => stores.filter((store) => store !== provider));
       if (!missing) {
         dropYes(provider);
         markElsewhere(provider, false);
-      } else if (held)
+      } else if (held || waking.includes(provider))
         setYes((all) =>
           all[provider]
             ? { ...all, [provider]: { ...all[provider], held: true } }
@@ -657,6 +713,9 @@ export function connectionLabel(provider: Provider, state: Connection) {
   }
 }
 
+/** The bar's title grows no further, so that "BigBasket" still fits beside a button on a 320-point phone. */
+const BAR_TITLE_SCALE = 1.15;
+
 export function StorePage({
   observe,
   session,
@@ -718,11 +777,11 @@ export function StorePage({
   ) => void;
   /** Set while the store list still shows an earlier Instamart refusal. */
   dropRefusal?: (() => void) | undefined;
-  /** `atSignIn`: a checkout ended at the store's sign-in page, so nothing was ordered there. */
-  close: (atSignIn: boolean) => void;
+  close: () => void;
   reduced: boolean;
 }) {
-  const { width, height } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
+  const large = fontScale > BAR_TITLE_SCALE;
   const [uri, setUri] = useState(page.uri);
   const addressUrl =
     page.provider === "amazon-now" && uri === "https://www.amazon.in/"
@@ -788,6 +847,13 @@ export function StorePage({
   /** The place step has begun to set a place on this page. */
   const chose = useRef(false);
   const activeUrl = useRef(page.uri);
+  /** Flipkart Minutes: how far thriftto's own steps came. "over": from here on the user picks. */
+  const leg = useRef<"start" | "row" | "map" | "over">("start");
+  /** Minutes' "Confirm" was pressed. There is no second time on this page, whatever comes after it. */
+  const confirmed = useRef(false);
+  /** The script for a page that was only about to come: that page gets it again when it is there. */
+  const early = useRef<(() => void) | undefined>(undefined);
+  const [moves, setMoves] = useState(0);
   const ownAddress = useRef(page.uri);
   const [attempt, setAttempt] = useState(0);
   /** An account page that gave no answer is followed by one look at the next page. */
@@ -821,24 +887,30 @@ export function StorePage({
     setUri("https://www.amazon.in/");
     return true;
   }
-  /** Now's home sends a guest to a sign-in page. The PIN needs none on amazon.in, so there the set-up goes on. */
-  function sentGuest(url: string) {
-    if (
-      !sync ||
-      page.provider !== "amazon-now" ||
-      !signInRedirect(page.uri, url)
-    )
-      return false;
-    // Already on its way there: this is still the page it leaves.
-    return addressUrl === page.uri
-      ? goToAmazon()
-      : !opened.current && !halted.current;
-  }
   /** The address the page shows now: a store moves on by itself. */
   const shown = useRef(page.uri);
+  /** The pages Minutes moves on to while its place is set. The map page is one only after our own press. */
+  const minutesStep = (url: string) => {
+    if (page.provider !== "flipkart-minutes") return false;
+    if (minutesMapPage(url))
+      return leg.current === "row" || leg.current === "map";
+    const { origin, pathname, hash } = URL.parse(url) ?? {};
+    const home = URL.parse(addressUrl);
+    return (
+      minutesLocationGate(url) ||
+      // What stands behind the store's address after "Confirm" is the store's to say.
+      (confirmed.current &&
+        !hash &&
+        origin === home?.origin &&
+        pathname === home?.pathname)
+    );
+  };
+  /** One of Minutes' own place pages. Who speaks there is told by the one-time code. */
+  const minutesPage = (url: string) =>
+    page.provider === "flipkart-minutes" &&
+    (minutesMapPage(url) || samePlacePage(url, addressUrl) || minutesStep(url));
   const isLocationPage = (url: string) =>
-    samePlacePage(url, addressUrl) ||
-    (page.provider === "flipkart-minutes" && minutesLocationGate(url));
+    samePlacePage(url, addressUrl) || minutesStep(url);
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
     sync &&
@@ -879,6 +951,12 @@ export function StorePage({
     // A store's own page is only for looking: nothing that fails there is a store check.
     if (settled.current || verification.current || page.mode === "session")
       return;
+    // After "Confirm" and before the header names the place, silence must not start a second round of presses.
+    if (confirmed.current && leg.current === "map") {
+      state = "address";
+      timeout = false;
+    }
+    leg.current = "over";
     // Thriftto's own read is over: what comes now is the user's pick.
     watchPick();
     if (background) {
@@ -966,6 +1044,7 @@ export function StorePage({
     settled.current = false;
     opened.current = false;
     restarted.current = false;
+    leg.current = "start";
     // The old page's one-time codes go with it.
     channel.current = watching.current = "";
     ownAddress.current = activeUrl.current = page.uri;
@@ -1051,12 +1130,15 @@ export function StorePage({
     activeUrl.current = url;
     syncLocation(true);
   }
-  function syncLocation(check: boolean, done = false) {
+  /** `moved`: the store is on its way to this page by itself, and it may not be there yet. */
+  function syncLocation(check: boolean, done = false, moved = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
     header.current = null;
     saidDone.current = done;
     watching.current = "";
     channel.current = randomUUID();
+    const map =
+      page.provider === "flipkart-minutes" && minutesMapPage(activeUrl.current);
     const target = accountOnly
       ? {
           provider: page.provider,
@@ -1075,8 +1157,13 @@ export function StorePage({
           ...(page.placed && { placed: true }),
           ...(pressed.current && { shared: pressed.current }),
           ...(askAccount.current && { askAccount: true }),
-          check: check || checkOnly,
-          ...(checkOnly && { waits: true }),
+          check: check || checkOnly || (confirmed.current && !map),
+          ...((checkOnly || confirmed.current) && { waits: true }),
+          ...(confirmed.current && { confirmed: true }),
+          ...(map &&
+            leg.current !== "over" &&
+            !confirmed.current && { picked: true }),
+          ...(leg.current !== "start" && { byHand: true }),
           ...(done && { done: true }),
         };
     if (!accountOnly) {
@@ -1087,9 +1174,22 @@ export function StorePage({
         short: "Checking your area…",
       });
     }
-    storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||${amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
-    );
+    if (map && leg.current !== "over") leg.current = "map";
+    // One document runs it once, however often it is sent there.
+    const run = randomUUID();
+    const once =
+      page.provider === "flipkart-minutes"
+        ? `if(window.__thrifttoRun===${JSON.stringify(run)})return;window.__thrifttoRun=${JSON.stringify(run)};`
+        : "";
+    const inject = () => {
+      // Android gives a page a new code when it reports its start once more.
+      target.token = channel.current;
+      storefront.current?.injectJavaScript(
+        `(()=>{if(window!==top||${amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;${once}const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
+      );
+    };
+    early.current = moved ? inject : undefined;
+    inject();
   }
   /** The page stayed empty. That is no work for the user, and the set-up doesn't load it again by itself. */
   function noHeader() {
@@ -1105,6 +1205,7 @@ export function StorePage({
     });
   }
   const onBlank = useEffectEvent(noHeader);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each page Minutes moves on to gets its own time.
   useEffect(() => {
     if (!syncing) return;
     const timer = setTimeout(
@@ -1122,7 +1223,7 @@ export function StorePage({
           : storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [syncing, blank, name, page.provider]);
+  }, [syncing, blank, name, page.provider, moves]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the host of a page that is neither the store's nor a known payment page. */
@@ -1134,7 +1235,12 @@ export function StorePage({
   /** The page that asked Minutes' price check for a sign-in. */
   const [askedAt, setAskedAt] = useState<string>();
   function finish(pinNotShown = false) {
-    if (verification.current || (!loaded && !background) || settled.current)
+    if (
+      verification.current ||
+      // Android reports no end for a move without a load. The page that answered is there.
+      (!loaded && !background && !confirmed.current) ||
+      settled.current
+    )
       return;
     if (chooseAddress) return done();
     if (checkOnly) {
@@ -1232,10 +1338,15 @@ export function StorePage({
   useEffect(() => resume(), []);
   /** How often Amazon Now's page began or ended a load in this set-up, and when it last did. */
   const begun = useRef<Record<string, { count: number; at: number }>>({});
+  /** The page's last move to another place on itself, after "#": that loads nothing. */
+  const inPage = useRef<string>(undefined);
   /** Whether that page has loaded itself again more than twice. Then the set-up ends, and only the user's tap starts another. */
   function endless(kind: "start" | "load", url: string) {
     if (page.provider !== "amazon-now" || !sync) return false;
     if (url === EMPTY) return true;
+    // iOS also reports the end of a load when a page only changes its address. A real load has its start counted.
+    if (design.ios && kind === "load") return false;
+    if (url === inPage.current) return false;
     const key = `${kind} ${url.split(/[?#]/)[0]}`;
     const last = begun.current[key];
     const now = Date.now();
@@ -1262,12 +1373,14 @@ export function StorePage({
     halted.current = true;
     return true;
   }
-  /** Android can report one page's start twice: the second is taken back. */
+  /** Android can report one page's start twice, and a mere change of address as a start: that one is taken back. */
   function sameStart(url: string) {
+    // It was never counted.
+    if (url === inPage.current) return;
     const last = begun.current[`start ${url.split(/[?#]/)[0]}`];
     if (last) last.count--;
   }
-  function beginLocation(url: string) {
+  function beginLocation(url: string, moved = false) {
     clearTimeout(silence.current);
     // After a check, a refusal or a 503 nothing is read or pressed.
     if (halted.current) return;
@@ -1278,9 +1391,24 @@ export function StorePage({
       settled.current
     )
       return;
-    if (channel.current && samePlacePage(activeUrl.current, url)) return;
+    if (channel.current && samePlacePage(activeUrl.current, url)) {
+      if (!moved) early.current?.();
+      return;
+    }
+    // A press on a row leads to the map page once. There the store may still change the rest of the address.
+    if (
+      minutesMapPage(url) &&
+      leg.current !== "row" &&
+      !(leg.current === "map" && minutesMapPage(activeUrl.current))
+    )
+      return;
     activeUrl.current = url;
-    syncLocation(opened.current && samePlacePage(url, addressUrl));
+    if (moved) setMoves((count) => count + 1);
+    syncLocation(
+      opened.current && samePlacePage(url, addressUrl),
+      false,
+      moved,
+    );
     opened.current = true;
   }
   const verificationPages = (
@@ -1325,7 +1453,15 @@ export function StorePage({
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return sameStart(nativeEvent.url);
             freshLoad.current = true;
-            if (nativeEvent.url) shown.current = nativeEvent.url;
+            if (nativeEvent.url) {
+              const { url } = nativeEvent;
+              const step =
+                url !== shown.current &&
+                url.includes("#") &&
+                url.split("#")[0] === shown.current.split("#")[0];
+              inPage.current = step ? url : undefined;
+              shown.current = url;
+            }
             // Counted before the page says whether it is a new one: a page that loads itself again may never say.
             if (same === undefined && endless("start", nativeEvent.url)) return;
             if (sync && !design.ios && same === undefined) {
@@ -1343,6 +1479,7 @@ export function StorePage({
                 page.uri,
                 code,
                 code && decided,
+                (is) => !code && is && sameStart(nativeEvent.url),
               );
               if (code) return;
             }
@@ -1365,14 +1502,19 @@ export function StorePage({
               ...(addressUrl === page.uri && {
                 injectedJavaScript: `if(window===top)window.ReactNativeWebView.postMessage("thriftto-location-ready");true;`,
               }),
-              onNavigationStateChange: ({ url }: { url: string }) => {
-                if (
-                  page.provider === "flipkart-minutes" &&
-                  minutesLocationGate(url)
-                )
-                  beginLocation(url);
-              },
             }),
+            // A move without a load ends no load, so the next step can't wait for one.
+            ...(sync &&
+              page.provider === "flipkart-minutes" && {
+                onNavigationStateChange: ({ url }: { url: string }) => {
+                  // On the open page only thriftto's own steps go on by themselves.
+                  if (
+                    minutesStep(url) &&
+                    (background || leg.current !== "over")
+                  )
+                    beginLocation(url, true);
+                },
+              }),
             onMessage: ({
               nativeEvent,
             }: NativeEvent<{ data: string; url: string }>) => {
@@ -1390,6 +1532,7 @@ export function StorePage({
                 if (
                   design.ios
                     ? !isLocationPage(from) &&
+                      !minutesPage(from) &&
                       !doneReads(page.provider, from, addressUrl)
                     : URL.parse(from)?.origin !== URL.parse(addressUrl)?.origin
                 )
@@ -1407,6 +1550,8 @@ export function StorePage({
               if (
                 !channel.current ||
                 (!samePlacePage(nativeEvent.url, activeUrl.current) &&
+                  // After such a move iOS still names Minutes' page before it.
+                  !(design.ios && minutesPage(nativeEvent.url)) &&
                   (design.ios
                     ? // After a move without a load, iOS may still name the page as it was loaded.
                       !(
@@ -1459,6 +1604,15 @@ export function StorePage({
               }
               if (state === "choosing") {
                 chose.current = true;
+                if (leg.current === "start") leg.current = "row";
+                return;
+              }
+              if (state === "confirming") {
+                confirmed.current = true;
+                return;
+              }
+              if (state === "yours") {
+                leg.current = "over";
                 return;
               }
               if (state.startsWith("trace:")) {
@@ -1508,6 +1662,7 @@ export function StorePage({
                         .says !== "nothing")))
               ) {
                 dropRefusal?.();
+                leg.current = "over";
                 finish(state !== "synced");
                 return;
               }
@@ -1592,8 +1747,6 @@ export function StorePage({
               stop("captcha");
               return setLoaded(true);
             }
-            // Android opens it by itself where the app didn't answer in time.
-            if (sentGuest(event.nativeEvent.url)) return;
             if (
               (background || (sync && dropRefusal)) &&
               !isLocationPage(event.nativeEvent.url)
@@ -1614,7 +1767,7 @@ export function StorePage({
             if (
               sync &&
               isLocationPage(event.nativeEvent.url) &&
-              !channel.current &&
+              (!channel.current || early.current) &&
               !verification.current
             ) {
               beginLocation(event.nativeEvent.url);
@@ -1666,8 +1819,16 @@ export function StorePage({
           style: s.web,
           allowsBackForwardNavigationGestures: true,
           onShouldStartLoadWithRequest: (request) => {
-            if (uri === EMPTY && request.url === EMPTY) return true;
-            if (request.isTopFrame !== false && sentGuest(request.url))
+            // After the halt nothing of the store loads any more.
+            if (uri === EMPTY) return request.url === EMPTY;
+            if (
+              sync &&
+              page.provider === "amazon-now" &&
+              request.isTopFrame !== false &&
+              addressUrl === page.uri &&
+              signInRedirect(page.uri, request.url) &&
+              goToAmazon()
+            )
               return false;
             if (background) {
               if (request.isTopFrame === false) return false;
@@ -1695,7 +1856,7 @@ export function StorePage({
               page.provider,
               !signIn,
             );
-            if (decision === "load") setUri(target);
+            if (decision === "load" && hosted(target)) setUri(target);
             else if (decision === "external") confirmExternal(target);
           },
         })}
@@ -1858,7 +2019,7 @@ export function StorePage({
       animationType={reduced ? "none" : "slide"}
       // iOS stops hidden store pages behind a "fullScreen" screen.
       presentationStyle="overFullScreen"
-      onRequestClose={() => close(checkoutLogin)}
+      onRequestClose={close}
       statusBarTranslucent
     >
       <SafeAreaView
@@ -1870,14 +2031,17 @@ export function StorePage({
           barStyle={scheme === "light" ? "dark-content" : "light-content"}
         />
         <Bar>
-          <Button
-            accessibilityLabel={`Close ${name}`}
-            onPress={() => close(checkoutLogin)}
-          >
+          <Button accessibilityLabel={`Close ${name}`} onPress={close}>
             <Icon name="close" />
           </Button>
           <View style={s.heading}>
-            <Text accessibilityRole="header" style={s.title}>
+            <Text
+              accessibilityRole="header"
+              // Another site's address stays whole: its end says whose page it is.
+              numberOfLines={large && !foreign ? 2 : undefined}
+              maxFontSizeMultiplier={BAR_TITLE_SCALE}
+              style={s.title}
+            >
               {foreign
                 ? shownHost
                 : page.mode === "buy"
@@ -1888,10 +2052,9 @@ export function StorePage({
             </Text>
             {!!line.text && (
               <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
-                maxFontSizeMultiplier={1.3}
+                // Never shrunk to fit: Android goes down to 6 points, and lower still at large text.
+                numberOfLines={line.failed ? 2 : 1}
+                maxFontSizeMultiplier={1.2}
                 accessibilityLabel={line.text}
                 accessibilityLiveRegion={notice.text ? "polite" : "none"}
                 style={[s.hint, line.failed && s.warn]}
@@ -1909,14 +2072,18 @@ export function StorePage({
                 setBusy(instamartBusy());
               }}
             >
-              <Text style={s.doneLabel}>Retry</Text>
+              <Text maxFontSizeMultiplier={1.5} style={s.doneLabel}>
+                Retry
+              </Text>
             </Button>
           ) : page.mode === "checkout" && page.provider === "bigbasket" ? (
             <Button
               accessibilityLabel="Open BigBasket basket outside thriftto"
               onPress={() => confirmExternal(CHECKOUT_PAGES.bigbasket.url)}
             >
-              <Text style={s.action}>Open externally</Text>
+              <Text maxFontSizeMultiplier={1.2} style={s.action}>
+                {large ? "Open\nexternally" : "Open externally"}
+              </Text>
             </Button>
           ) : page.mode === "buy" ||
             page.mode === "checkout" ||
@@ -1946,7 +2113,10 @@ export function StorePage({
               }}
               style={s.done}
             >
-              <Text style={s.doneLabel}>{retry ? "Retry" : "Done"}</Text>
+              {/* Leaves the title and hint beside it room for whole words. */}
+              <Text maxFontSizeMultiplier={1.5} style={s.doneLabel}>
+                {retry ? "Retry" : "Done"}
+              </Text>
             </Button>
           )}
         </Bar>
@@ -1971,26 +2141,28 @@ export function StorePage({
         ) : (
           browser
         )}
-        {strip}
-        {reconcile && (
-          <Button
-            accessibilityLabel={`I checked my cart on ${name}`}
-            disabled={!loaded}
-            onPress={reconcile}
-            style={[s.done, s.stripButton]}
-          >
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
-              maxFontSizeMultiplier={1.2}
-              style={s.doneLabel}
+        {/* Around its content: Android gives an empty one no height, and the phone's home bar crossed the strip. */}
+        <SafeAreaView edges={["bottom"]} style={strip && s.foot}>
+          {strip}
+          {reconcile && (
+            <Button
+              accessibilityLabel={`I checked my cart on ${name}`}
+              disabled={!loaded}
+              onPress={reconcile}
+              style={[s.done, s.stripButton]}
             >
-              I checked my cart on {name}
-            </Text>
-          </Button>
-        )}
-        <SafeAreaView edges={["bottom"]} />
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+                maxFontSizeMultiplier={1.2}
+                style={s.doneLabel}
+              >
+                I checked my cart on {name}
+              </Text>
+            </Button>
+          )}
+        </SafeAreaView>
       </SafeAreaView>
     </Modal>
   );
@@ -2571,7 +2743,8 @@ export function ConnectStores({
   sessions = {},
   syncAll,
   pending = [],
-  unshown = [],
+  unshown: uncounted = [],
+  waking = [],
   byYou = [],
   differs = [],
   elsewhere = [],
@@ -2599,6 +2772,8 @@ export function ConnectStores({
   sessions: ReturnType<typeof useConnected>["sessions"];
   pending?: readonly Provider[];
   unshown?: readonly Provider[];
+  /** Those of `unshown` that are only not read yet since the app was opened. */
+  waking?: readonly Provider[];
   byYou?: readonly Provider[];
   differs?: readonly Provider[];
   elsewhere?: readonly Provider[];
@@ -2631,8 +2806,10 @@ export function ConnectStores({
       !connected.includes(provider) && typeof states[provider] !== "object",
   );
   const verified = connected.filter(
-    (provider) => !unshown.includes(provider) && !byYou.includes(provider),
+    (provider) => !uncounted.includes(provider) && !byYou.includes(provider),
   ).length;
+  // Not read yet since the start: no claim about the place, and no warning either.
+  const unshown = uncounted.filter((provider) => !waking.includes(provider));
   const [asking, setAsking] = useState<Provider>();
   const next =
     remaining.find(
@@ -2722,7 +2899,7 @@ export function ConnectStores({
       <Text style={s.note} accessibilityLiveRegion="polite">
         {pending.length
           ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
-          : area?.locality
+          : area?.locality && !waking.length
             ? `Location synced on ${verified} of ${connected.length} connected stores`
             : `${connected.length} of ${openStoreCount(states)} connected`}
       </Text>
@@ -2843,6 +3020,7 @@ export function ConnectStores({
                 {area?.locality &&
                   typeof access !== "object" &&
                   !pending.includes(provider) &&
+                  !waking.includes(provider) &&
                   (!confirmable || instamartRefused(provider, result)) && (
                     <Text style={s.note}>
                       {instamartRefused(provider, result)
@@ -3308,6 +3486,7 @@ const s = StyleSheet.create({
   instructions: { paddingHorizontal: 20, paddingBottom: 12 },
   heading: { flex: 1, alignItems: "center" },
   hint: { color: c.muted, fontSize: 12, lineHeight: 16 },
+  foot: { borderColor: c.border, borderTopWidth: StyleSheet.hairlineWidth },
   strip: {
     height: 44,
     flexDirection: "row",

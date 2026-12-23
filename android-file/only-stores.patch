@@ -1,5 +1,5 @@
 diff --git a/apps/mobile/App.tsx b/apps/mobile/App.tsx
-index ad706117..d8f9446c 100644
+index cae18b6d..29b415f9 100644
 --- a/apps/mobile/App.tsx
 +++ b/apps/mobile/App.tsx
 @@ -57,6 +57,7 @@ import {
@@ -10,7 +10,7 @@ index ad706117..d8f9446c 100644
  import { ProductSheet } from "./Picker";
  import {
    AddSheet,
-@@ -551,11 +552,14 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -557,11 +558,14 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      );
    };
  
@@ -27,7 +27,7 @@ index ad706117..d8f9446c 100644
    /** Stores that just refused or showed a check, and what they said. */
    const resting = useRef<
      Partial<Record<Provider, { until: number; outcome: StoreResult }>>
-@@ -613,7 +617,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -626,7 +630,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      startNewCart,
    } = useCart();
    const {
@@ -36,7 +36,7 @@ index ad706117..d8f9446c 100644
      states = {},
      sessions,
      observe,
-@@ -634,6 +638,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -651,6 +655,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      unread: storesUnread,
      readAgain,
    } = useConnected(ready && !unread, savedArea);
@@ -47,7 +47,7 @@ index ad706117..d8f9446c 100644
    function readAll() {
      if (unread) void readSaved();
      readAgain();
-@@ -1601,6 +1609,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -1813,6 +1821,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
        <StatusBar
          barStyle={scheme === "light" ? "dark-content" : "light-content"}
        />
@@ -77,7 +77,7 @@ index 7068cd15..1450a42b 100644
              originWhitelist: ["*"],
              setSupportMultipleWindows: false,
 diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
-index 84aec705..09bb70a5 100644
+index 55ceeced..db8b1a3d 100644
 --- a/apps/mobile/Stores.tsx
 +++ b/apps/mobile/Stores.tsx
 @@ -79,6 +79,7 @@ import {
@@ -88,7 +88,7 @@ index 84aec705..09bb70a5 100644
  import { type PlaceWatch, PlaceWatchContext } from "./place-watch";
  import {
    ADDRESS_PAGES,
-@@ -1255,7 +1256,7 @@ export function StorePage({
+@@ -1331,7 +1332,7 @@ export function StorePage({
        />
      </PlaceWatchContext>
    );
@@ -97,7 +97,7 @@ index 84aec705..09bb70a5 100644
      <>
        {verificationPages}
        <View style={s.grow}>
-@@ -1934,7 +1935,7 @@ function HiddenPage({
+@@ -2094,7 +2095,7 @@ function HiddenPage({
      turnedBack.current = true;
      report(job.id, { type: "error", url: job.url, reason });
    }
@@ -145,7 +145,7 @@ index 00000000..97576039
 +  only &&
 +  `Test build: ${only.length ? `only ${only.map((provider) => STORES[provider].name).join(", ")}` : "no store, check EXPO_PUBLIC_ONLY_STORES"}`;
 diff --git a/apps/mobile/test/flows.test.ts b/apps/mobile/test/flows.test.ts
-index fbe76311..1b6e360b 100644
+index e761d8b5..7fc69782 100644
 --- a/apps/mobile/test/flows.test.ts
 +++ b/apps/mobile/test/flows.test.ts
 @@ -266,6 +266,7 @@ function loadScreen(
@@ -157,7 +157,7 @@ index fbe76311..1b6e360b 100644
      "./pin-state": require("../pin-state.ts"),
      "./grid": require("../grid.ts"),
 diff --git a/apps/mobile/test/journey.mjs b/apps/mobile/test/journey.mjs
-index cd39b21f..ec1fdc30 100644
+index 30e334a4..930d63a0 100644
 --- a/apps/mobile/test/journey.mjs
 +++ b/apps/mobile/test/journey.mjs
 @@ -8,7 +8,7 @@ import { act, create } from "react-test-renderer";
@@ -187,10 +187,10 @@ index cd39b21f..ec1fdc30 100644
 +    fees ? [require.resolve(`./${fees}.ts`)] : [],
 +    build.dev,
 +  ));
- const noop = () => {};
- const subscribe = () => ({ remove: noop });
- const watching = new Set();
-@@ -50,6 +55,8 @@ const native = {
+ /** The app as if its stores had been set up since it was opened, not before: their places are read. */
+ const sameRun = (code) => {
+   const changed = code.replace("setAsleep(counted", "setAsleep([]");
+@@ -60,6 +65,8 @@ const native = {
      },
    },
    Keyboard: { dismiss: noop },
@@ -201,10 +201,10 @@ index cd39b21f..ec1fdc30 100644
      flatten: (x) => Object.assign({}, ...[x].flat(Number.POSITIVE_INFINITY)),
 diff --git a/apps/mobile/test/only-stores.test.mjs b/apps/mobile/test/only-stores.test.mjs
 new file mode 100644
-index 00000000..26098ab5
+index 00000000..fff2f3b0
 --- /dev/null
 +++ b/apps/mobile/test/only-stores.test.mjs
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,318 @@
 +// Local only, with only-stores.ts: node --test test/only-stores.test.mjs
 +import assert from "node:assert/strict";
 +import test from "node:test";
@@ -235,7 +235,7 @@ index 00000000..26098ab5
 +  [...new Set(ui.loads.map((uri) => new URL(uri).hostname))].sort();
 +const at = (ui, host) => ui.webs().find((w) => w.source.uri?.includes(host));
 +/** The app as a development phone runs it, with the switch or without. */
-+function start(t, only, stores, kept, dev = true) {
++function start(t, only, stores, kept, dev = true, options = {}) {
 +  build.dev = dev;
 +  if (only === undefined) delete process.env.EXPO_PUBLIC_ONLY_STORES;
 +  else process.env.EXPO_PUBLIC_ONLY_STORES = only;
@@ -249,7 +249,10 @@ index 00000000..26098ab5
 +    const area = { pin: "560001", locality: "Test City", scope };
 +    kept.set("thriftto.confirmedPin", JSON.stringify(area));
 +  }
-+  return launch(t, false, stores, undefined, "known-fees", { kept });
++  return launch(t, false, stores, undefined, "known-fees", {
++    kept,
++    ...options,
++  });
 +}
 +/** Its page names the place, or only shows it again. */
 +async function place(ui, host) {
@@ -377,7 +380,10 @@ index 00000000..26098ab5
 +  },
 +  "adding to the stores' baskets": async (t, only) => {
 +    const kept = await saved(t);
-+    const ui = await start(t, only, undefined, kept);
++    const ui = await start(t, only, undefined, kept, true, {
++      // The places were read again since the start.
++      restarted: false,
++    });
 +    await ui.search();
 +    for (const store of ["blinkit", "zepto"])
 +      if (at(ui, store)) await ui.capture(store, [milk(store, 29)]);

@@ -26,6 +26,19 @@ const headers: Record<Provider, string> = {
 const area = { locality: "Sample Area", pin: "400001" };
 const named = `${area.locality}, Sample City`;
 
+/** Instamart's search results stand there only once something is typed. The answer puts them back. */
+function resultsLater(provider: Provider, root: ParentNode, rows: string) {
+  if (provider !== "instamart" && provider !== "zepto") return () => {};
+  const waiting = [...root.querySelectorAll(rows)].map((el) => {
+    const nodes = [...el.childNodes];
+    el.replaceChildren();
+    return () => el.append(...nodes);
+  });
+  return () => {
+    for (const show of waiting.splice(0)) show();
+  };
+}
+
 /** Keeps what a page posts, apart from the header it hands over: that has its own tests. */
 const answers = (posted: string[], places?: string[]) => (text: string) => {
   const place = /^thriftto-location:\w+:place:(.*)$/s.exec(text)?.[1];
@@ -356,11 +369,11 @@ function run(provider: Provider, mode = "match", places?: string[]) {
         section.remove();
       });
     }
-    section
-      .querySelector("input")
-      ?.addEventListener("input", () =>
-        actions.push(section.querySelector("input")?.value ?? ""),
-      );
+    const showResults = resultsLater(provider, section, "[role=option]");
+    section.querySelector("input")?.addEventListener("input", () => {
+      actions.push(section.querySelector("input")?.value ?? "");
+      showResults();
+    });
     section
       .querySelector("section > button")
       ?.addEventListener("click", () => assert.fail("unrelated control"));
@@ -520,7 +533,7 @@ test("Minutes hours take precedence over a location picker", () => {
   ]);
 });
 
-test("Minutes preview leaves a guest to set the place and selects an exact saved address", () => {
+test("Minutes preview leaves a guest to set the place and never presses a saved address", () => {
   assert.deepEqual(run("flipkart-minutes", "preview-ambiguous"), [
     "thriftto-location:test:manual",
   ]);
@@ -528,8 +541,7 @@ test("Minutes preview leaves a guest to set the place and selects an exact saved
     "thriftto-location:test:manual",
   ]);
   assert.deepEqual(run("flipkart-minutes", "preview-saved"), [
-    "select",
-    "thriftto-location:test:synced",
+    "thriftto-location:test:manual",
   ]);
 });
 
@@ -1007,12 +1019,46 @@ test("a row of Zepto's is read whole: marked words, cut names, stop words and wh
     assert.deepEqual(zeptoList([ours], { then }), ["open", "row 0", "manual"]);
 });
 
-test("Zepto's list is left to the user, with its page open, unless exactly one row is ours", () => {
+test("of several rows of Zepto's with our area's exact name in our city the first one is pressed", () => {
+  const place = {
+    locality: "DLF Phase 1, Gurugram",
+    pin: "122002",
+    after: "DLF Phase 1, Gurugram",
+  };
+  const same = [
+    zeptoRow("DLF PHASE 1", "Sector 26, Gurugram, Haryana"),
+    zeptoRow("DLF Phase 1", "Block B, Gurugram, Haryana"),
+    zeptoRow("DLF phase 1", "Gurugram, Haryana"),
+  ];
+  const wrong = [
+    zeptoRow("DLF Phase 1 Market", "Gurugram, Haryana"),
+    zeptoRow("DLF Phase 1", "Noida, Uttar Pradesh"),
+    zeptoRow("DLF Phase 1", "Manesar, Gurugram, Haryana"),
+  ];
+  assert.deepEqual(zeptoList(same, place), ["open", "row 0", "synced"]);
+  assert.deepEqual(zeptoList([...wrong, ...same], place), [
+    "open",
+    "row 3",
+    "synced",
+  ]);
+  assert.deepEqual(zeptoList(wrong, place), ["open", "manual"]);
+  // One that stood there before we typed is an address of the user's own.
+  const [own = "", other = ""] = same;
+  assert.deepEqual(zeptoList([own], { ...place, first: [own] }), [
+    "open",
+    "manual",
+  ]);
+  assert.deepEqual(zeptoList([own, other], { ...place, first: [own] }), [
+    "open",
+    "row 1",
+    "synced",
+  ]);
+});
+
+test("Zepto's list is left to the user, with its page open, unless a row is ours", () => {
   const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
   for (const rows of [
     [],
-    [ours, ours],
-    [ours, zeptoRow("Sector 5", "Old Town, Gurugram, Haryana")],
     [zeptoRow("Sector 5 Market", "Sector 5, Gurugram, Haryana")],
     [zeptoRow("Sector 5", "Noida, Uttar Pradesh")],
     // Our city's name must stand where the city does.
@@ -1057,7 +1103,7 @@ test("Zepto and Minutes accept an area with its city, and changed products prove
     ["listing-order", "unknown"],
     ["listing-conflict", "manual"],
   ] as const)
-    assert.deepEqual(run("flipkart-minutes", mode), [
+    assert.deepEqual(run("amazon-now", mode), [
       "open",
       "pick",
       `thriftto-location:test:${state}`,
@@ -2061,6 +2107,15 @@ for (const provider of PROVIDERS) {
   test(`${provider}: sync uses a unique visible choice and checks the header`, () => {
     const saved = provider === "amazon-now" || provider === "flipkart-minutes";
     assert.equal(setupPage(provider).mode, "address");
+    // Minutes' saved addresses are the user's own: thriftto types the place (minutes-place.test.mjs).
+    if (provider === "flipkart-minutes") {
+      for (const mode of ["match", "ambiguous", "mismatch", "map"])
+        assert.deepEqual(run(provider, mode), [
+          "open",
+          "thriftto-location:test:manual",
+        ]);
+      return;
+    }
     const start = saved
       ? ["open"]
       : [
@@ -2147,6 +2202,14 @@ function instamart(options: {
   placed?: boolean;
   /** "real": the phone's own position is still in place; "none": there is no geolocation. */
   position?: "real" | "none";
+  /** Signed in: this stands where the guest's "Login to see your saved addresses" was. */
+  list?: string;
+  /** The rows of the address list arrive after this many timer steps. */
+  rows?: [number, string];
+  /** What stands around the button. */
+  wrap?: (button: string) => string;
+  /** The sheet stays open after the press. */
+  stays?: boolean;
   /** More words in the sheet, or other words on its button. */
   words?: string;
   button?: string;
@@ -2187,10 +2250,25 @@ function instamart(options: {
   const dialog = find("sheet");
   if (options.words)
     dialog.insertAdjacentHTML("beforeend", `<p>${options.words}</p>`);
+  if (options.list !== undefined) {
+    const login = [...dialog.querySelectorAll("div")].find(
+      (el) => el.textContent === "Login to see your saved addresses",
+    );
+    assert.ok(login);
+    login.insertAdjacentHTML("afterend", options.list);
+    login.remove();
+    for (const el of dialog.querySelectorAll(".row"))
+      el.addEventListener("click", () => actions.push("pressed an address"));
+  }
   if (options.button) {
     const button = dialog.querySelector('[data-testid="set-gps-button"]');
     assert.ok(button);
     button.textContent = options.button;
+  }
+  if (options.wrap) {
+    const button = dialog.querySelector("#share");
+    assert.ok(button);
+    button.outerHTML = options.wrap(button.outerHTML);
   }
   const navigator =
     options.position === "real"
@@ -2219,6 +2297,7 @@ function instamart(options: {
     actions.push("share");
     // The store asks where we are, as its own button does.
     (navigator as ReturnType<typeof standIn>).geolocation?.getCurrentPosition();
+    if (options.stays) return;
     dialog.remove();
     if (next !== undefined) address.innerHTML = next;
   });
@@ -2279,6 +2358,11 @@ function instamart(options: {
       HTMLInputElement: dom.HTMLInputElement,
       setTimeout: (fn: () => void) => {
         if (++steps === late) address.innerHTML = before ?? "";
+        const heading = [...dialog.querySelectorAll("div")].find(
+          (el) => el.textContent === "Saved addresses",
+        );
+        if (steps === options.rows?.[0])
+          heading?.insertAdjacentHTML("afterend", options.rows[1]);
         fn();
       },
     });
@@ -2403,6 +2487,13 @@ test("Instamart's Share location is pressed once, only within the user's limits"
     ],
     ["a frame", { words: '<iframe src="https://example.com/"></iframe>' }],
     ["a switch without words", { words: '<span role="switch"></span>' }],
+    [
+      "other words in a drawing",
+      {
+        wrap: () =>
+          '<button type="button" id="share"><svg><text>Use my current location</text></svg></button>',
+      },
+    ],
     ["other words", { button: "Use my current location" }],
     ["other words", { button: "Share your location" }],
   ];
@@ -2411,6 +2502,509 @@ test("Instamart's Share location is pressed once, only within the user's limits"
     assert.ok(!actions.includes("share"), why);
     assert.ok(!actions.includes("the phone's position"), why);
   }
+});
+
+/** A made-up address list, as a signed-in user may see it beside Instamart's "Share location". */
+const savedRow = (label: string, address: string) =>
+  `<div class="row" role="button"><div>${label}</div><div>${address}</div></div>`;
+const savedHome = savedRow(
+  "Home",
+  "42, Quibble Street, Sample City, Karnataka 560042",
+);
+const savedList = (rows: string) =>
+  `<div><div>Saved addresses</div><div>${rows}</div></div>`;
+
+test("signed in, Share location is pressed beside the user's own address list, within the same limits", () => {
+  const work = savedRow(
+    "Work",
+    "7th Floor, Zorblax Tower, Sample City, Karnataka",
+  );
+  const after = `${area.locality} ⌄ Sample City`;
+  for (const list of [
+    savedList(savedHome),
+    savedList(savedHome + work),
+    savedList(savedRow("Other", "42, Quibble Street, New Delhi 110001")),
+    // The heading and its entries side by side in the window's own block.
+    `<div>Saved Addresses</div>${savedHome}${work}`,
+  ]) {
+    assert.deepEqual(instamart({ list, after }), ["share", "synced"]);
+    const limits: [string, Parameters<typeof instamart>[0]][] = [
+      ["no place just set", { placed: false }],
+      ["no chosen point", { hasPoint: false }],
+      ["Done or a look", { check: true }],
+      ["pressed before a reload", { reloaded: "1" }],
+      ["the phone's position in place", { position: "real" }],
+      ["no geolocation", { position: "none" }],
+      ["other words", { button: "Use my current location" }],
+      ["other words", { button: "Share your location" }],
+      ["terms beside it", { words: "By sharing you accept the terms" }],
+      ["notifications", { words: "Get notifications" }],
+      ["ordering", { words: "Order faster" }],
+      ["paying", { words: "Pay later" }],
+      ["anything else", { words: "Welcome" }],
+    ];
+    for (const [why, limit] of limits) {
+      const actions = instamart({ list, after, ...limit });
+      for (const never of [
+        "share",
+        "the phone's position",
+        "pressed an address",
+      ])
+        assert.ok(!actions.includes(never), `${why}: ${never}`);
+    }
+  }
+});
+
+test("only what is clearly an address counts as the user's list: anything else leaves Share location to the user", () => {
+  const address = "12, Sample Street, Sample City, Karnataka 560001";
+  const beside = `<div>Home</div><div>${address}</div>`;
+  const stops: [string, string][] = [
+    ["entries without the heading", savedHome],
+    ["the heading alone", "<div>Saved addresses</div>"],
+    ["another word in the list", savedList(`${savedHome}<div>Welcome</div>`)],
+    ["a word after the list", `${savedList(savedHome)}<div>Welcome</div>`],
+    [
+      "a word after entries beside the heading",
+      `<div>Saved addresses</div>${savedHome}<div>Welcome</div>`,
+    ],
+    ["a new address", savedList(`${savedHome}<div>Add new address</div>`)],
+    ["a word beside an address", savedList(savedRow("Hurry", address))],
+    [
+      "labels without an address",
+      savedList(savedHome + savedRow("Home", "Work")),
+    ],
+    ["a label read out", savedList(`<div aria-label="Agree">${beside}</div>`)],
+    ["a title", savedList(`<div title="Hurry">${beside}</div>`)],
+    ["a choice", savedList(`${savedHome}<input type="radio">`)],
+    ["a tick box", savedList(`${savedHome}<input type="checkbox">`)],
+    [
+      "a frame",
+      savedList(`${savedHome}<iframe src="https://example.com/"></iframe>`),
+    ],
+    ["a sentence with a PIN", savedList(`${savedHome}<p>Now in 560001</p>`)],
+    [
+      "the button in the list",
+      savedList(
+        `${savedHome}<button data-testid="set-gps-button">Share location</button>`,
+      ),
+    ],
+  ];
+  const after = `${area.locality} ⌄ Sample City`;
+  for (const [why, list] of stops)
+    assert.deepEqual(instamart({ list, after }), ["tap-share"], why);
+});
+
+test("every rule of an address line and every word that stops it is needed", () => {
+  const after = `${area.locality} ⌄ Sample City`;
+  const place = "12, Sample Street, Sample City, Karnataka 560001";
+  const answer = (address: string) =>
+    instamart({
+      list: savedList(savedHome + savedRow("Home", address)),
+      after,
+    });
+  const pressed = ["share", "synced"];
+  for (const fine of [
+    place,
+    `Flat 2, ${place}`,
+    `Terminal Road, ${place}`,
+    `Police Lines, ${place}`,
+    `Border Road, ${place}`,
+    `Tapovan, ${place}`,
+    `Sharda Nagar, ${place}`,
+    `T.C. Palya, ${place}`,
+    "12, Sample Street, Sample City, Jammu & Kashmir",
+    `${"a".repeat(199 - place.length - 2)}, ${place}`,
+  ])
+    assert.deepEqual(answer(fine), pressed, fine);
+  // Each of these is stopped by one rule or one word only.
+  for (const line of [
+    "12, Sample Street, Sample City",
+    "Sample Street, Sample City, Karnataka",
+    "12 Sample Street, Karnataka 560001",
+    `${"a".repeat(200 - place.length - 2)}, ${place}`,
+    ...[
+      "₹20",
+      "20% less",
+      "Hurry!",
+      "Ready?",
+      "Term",
+      "Terms",
+      "T&amp;C",
+      "TnC",
+      "Condition",
+      "Policy",
+      "Policies",
+      "Privacy",
+      "Agreed",
+      "Accept",
+      "Consent",
+      "Notify",
+      "Alerts",
+      "Updates",
+      "Subscribe",
+      "Offers",
+      "Allow",
+      "Login",
+      "Sign in",
+      "Sign up",
+      "Ordering",
+      "Reorder",
+      "Preorder",
+      "Payable",
+      "Prepay",
+      "Autopay",
+      "Paid",
+      "Prepaid",
+      "UPI",
+      "Rs 200",
+      "Rupees",
+      "INR 200",
+      "Due",
+      "Buy",
+      "Purchase",
+      "Checkout",
+      "Cart",
+      "WhatsApp",
+      "Messages",
+      "SMS",
+      "OTP",
+      "TCs apply",
+      "placeorder",
+      "GPay",
+      "PhonePe",
+      "Net banking",
+      "Cash on delivery",
+      "COD",
+      "EMI",
+      "Credit",
+      "Debit",
+      "Card",
+      "Wallet",
+      "Delivery fee 30",
+      "Delivery charges 30",
+      "Cost 30",
+      "Price 30",
+      "Amount",
+      "Bill",
+      "Refund",
+      "Proceed",
+      "Confirm",
+      "Verify",
+      "Continue",
+      "Click",
+      "Tap",
+      "Add",
+      "Edit",
+      "Delete",
+      "Remove",
+      "Share",
+      "You",
+      "We",
+      "Our",
+      // What the eye reads is what counts, and other letters are never judged.
+      "T&amp;Cs apply",
+      "T and C",
+      "T＆C",
+      "TermsOfUse",
+      "PlaceOrder",
+      "ter\u200bms",
+      "te\u00adrms",
+      "Ｔｅｒｍｓ",
+      "Térms",
+      "Reorder 2 items",
+      "Preorder now",
+      "Payable now",
+      "UPI autopay",
+      "Rs 200 due",
+      "Check-out",
+      "Sign-up",
+      "Get WhatsApp messages",
+      "Tap to confirm",
+      "Credit card",
+      "Debit card",
+      "By proceeding",
+      // A street may begin so: that only leaves the tap to the user.
+      "Cash Lane",
+      "नियम लागू",
+      "விதிமுறைகள்",
+      "Оrdеr",
+    ].map((words) => `${words}, ${place}`),
+  ])
+    assert.deepEqual(answer(line), ["tap-share"], line);
+  // One heading, which says nothing else.
+  const rows = savedHome;
+  for (const list of [
+    `${savedList(rows)}<p hidden>Saved addresses</p>`,
+    `<div><p>Welcome</p><p>Saved addresses</p></div>${rows}`,
+  ])
+    assert.deepEqual(instamart({ list, after }), ["tap-share"], list);
+});
+
+test("Share location is not pressed inside a row, a link, another button or a click handler", () => {
+  const after = `${area.locality} ⌄ Sample City`;
+  const list = savedList(savedHome);
+  for (const wrap of [
+    (button: string) => button,
+    (button: string) => `<div><span>${button}</span></div>`,
+    // The words of the button have a mark of their own in it, and its handler is its own.
+    (button: string) => button.replace("<button", '<button onclick="share()"'),
+  ])
+    assert.deepEqual(instamart({ list, after, wrap }), ["share", "synced"]);
+  for (const tag of [
+    'div onclick="choose()"',
+    'div role="button"',
+    'div role="link"',
+    'div role="listitem"',
+    'div role="option"',
+    'div role="row"',
+    'div role="menuitem"',
+    "li",
+    "tr",
+    "button",
+    "label",
+    'a href="#"',
+  ]) {
+    const wrap = (button: string) =>
+      `<${tag}><div>${button}</div></${tag.split(" ")[0]}>`;
+    // In a link it isn't even taken for the button.
+    const left = [tag.startsWith("a ") ? "manual" : "tap-share"];
+    assert.deepEqual(instamart({ list, after, wrap }), left, tag);
+    assert.deepEqual(instamart({ after, wrap }), left, tag);
+  }
+});
+
+test("rows of the address list that come late are waited for, and judged as ever", () => {
+  const after = `${area.locality} ⌄ Sample City`;
+  const list = "<div><div>Saved addresses</div></div>";
+  const late = (rows: string, more = {}) =>
+    instamart({ list, rows: [8, rows], after, ...more });
+  assert.deepEqual(late(savedHome), ["share", "synced"]);
+  assert.deepEqual(late(`${savedHome}<p>Order now</p>`), ["tap-share"]);
+  assert.deepEqual(late(savedHome, { placed: false }), ["tap-share"]);
+  // Rows that never come are the user's.
+  assert.deepEqual(instamart({ list, after }), ["tap-share"]);
+  // Nothing is waited for where thriftto may not press: the user is asked at once.
+  const looks = (placed: boolean) =>
+    setUp(
+      '<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><button type="button" box="20 250 200 40">Share location</button><p box="20 410 300 20">Saved addresses</p></div>',
+      "instamart",
+      undefined,
+      "/",
+      { navigator: standIn(), target: { hasPoint: true, placed } },
+    ).looks;
+  assert.ok(looks(true) > 20);
+  assert.ok(looks(false) < 10);
+});
+
+test("after the share, Instamart's confirm button is pressed only on a guest's own step, never on a saved address", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const heading = '<p box="20 410 300 20">Saved addresses</p>';
+  const row = (words: string, inside = "") =>
+    `<div id="saved" box="20 440 300 60">${words}${inside}</div>`;
+  const listed = `${heading}${row(`42, Quibble Street, ${ours.replace("Sample City", "Sample City, Maharashtra")}`)}`;
+  const guest = '<p box="20 410 300 20">Login to see your saved addresses</p>';
+  const button = (words: string) =>
+    `<button type="button" id="confirm" box="20 550 200 40">${words}</button>`;
+  const card = (words: string, says = "Confirm location") =>
+    `<div box="20 500 300 100"><p box="20 510 300 30">${words}</p>${button(says)}</div>`;
+  const sheet = (inside: string) =>
+    `<div role="dialog" id="sheet" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${inside}</div>`;
+  const share =
+    '<p box="20 220 300 20">Share location to find the closest Instamart store</p><button type="button" id="share" box="20 250 200 40">Share location</button>';
+  const presses = (before: string, then: string, target = {}) =>
+    setUp(
+      sheet(target && "shared" in target ? then : share + before),
+      "instamart",
+      undefined,
+      "/",
+      {
+        navigator: standIn(),
+        target: { hasPoint: true, placed: true, ...target },
+        after: (id, document) => {
+          const open = document.querySelector("#sheet");
+          if (id === "share" && open) open.innerHTML = then;
+          if (id === "confirm") open?.remove();
+        },
+      },
+    ).pressed;
+  for (const says of ["Confirm location", "Confirm", "Use this location"])
+    assert.deepEqual(presses(guest, card(ours, says)), ["share", "confirm"]);
+  const address = `42, Quibble Street, ${ours}`;
+  for (const says of [
+    "Deliver here",
+    "Confirm location",
+    "Confirm",
+    "Use this location",
+  ]) {
+    const no: [string, string, string, object?][] = [
+      ["a card of the list seen before", listed, card(address, says)],
+      ["the same with its label", listed, card(`Home, ${address}`, says)],
+      [
+        "a row that gains the button",
+        listed,
+        heading + row(address, button(says)),
+      ],
+      ...["Home", "Work", "Office", "Other"].map(
+        (label): [string, string, string] => [
+          `a guest's window, then ${label}`,
+          guest,
+          card(`<b>${label}</b> ${address}`, says),
+        ],
+      ),
+      [
+        "a list that appears beside it",
+        guest,
+        heading + row(address) + card(ours, says),
+      ],
+      [
+        "a list row",
+        guest,
+        `<div role="listitem" box="20 500 300 100">${card(address, says)}</div>`,
+      ],
+      [
+        "a row with a handler",
+        guest,
+        `<div onclick="choose()" box="20 500 300 100">${card(address, says)}</div>`,
+      ],
+    ];
+    for (const [why, before, then] of no)
+      assert.deepEqual(presses(before, then), ["share"], `${says}: ${why}`);
+    // After a reload nothing tells the store's step from a saved address.
+    for (const words of [ours, `Home, ${address}`])
+      assert.deepEqual(
+        presses("", card(words, says), { shared: "0" }),
+        [],
+        says,
+      );
+  }
+  // A button in a box marked as one, too, is one button, and the inner one takes the press.
+  const boxed = (around = 'role="button"') =>
+    card(ours).replace(
+      /<button.*<\/button>/,
+      (inner) => `<div ${around} id="outer" box="20 550 200 40">${inner}</div>`,
+    );
+  assert.deepEqual(presses(guest, boxed()), ["share", "confirm"]);
+  assert.deepEqual(presses(guest, boxed('role="listitem"')), ["share"]);
+  // "Deliver here" is never pressed, whatever it stands on.
+  assert.deepEqual(presses(guest, card(ours, "Deliver here")), ["share"]);
+});
+
+test("Instamart's search results are pressed, and never a row of the user's own", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const address = `42, Quibble Street, ${ours}`;
+  const row = (id: string, words: string, top: number) =>
+    `<div role="option" id="${id}" box="20 ${top} 300 40">${words}</div>`;
+  const heading = '<p box="20 260 300 20">Saved addresses</p>';
+  const result = row("result", ours, 500);
+  /** `there` stands under the field from the start, `later` comes above or below it after the typing. */
+  const found = (there: string, later = "", above = false) =>
+    setUp(
+      `<div role="dialog" id="sheet" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input id="field" placeholder="Search for an area or address" box="20 210 300 30">${there}</div>`,
+      "instamart",
+      undefined,
+      "/",
+      {
+        target: { hasPoint: true, placed: true },
+        before: (_, document) => {
+          const field = document.querySelector<HTMLInputElement>("#field");
+          if (!field?.value || document.querySelector("#later")) return;
+          const html = `<div id="later" box="0 240 400 500">${later}</div>`;
+          if (above) field.insertAdjacentHTML("afterend", html);
+          else field.parentElement?.insertAdjacentHTML("beforeend", html);
+        },
+        after: (_, document) => document.querySelector("#sheet")?.remove(),
+      },
+    );
+  // A result alone, also under the line a guest sees.
+  for (const there of [
+    "",
+    '<p box="20 260 300 20">Login to see your saved addresses</p>',
+  ])
+    assert.deepEqual(found(there, result).pressed, ["result"], there);
+  const saved = [
+    ["under the heading", heading + row("saved", address, 300)],
+    ...["Home", "Work", "Office", "Other"].map((label) => [
+      label,
+      row("saved", `<b>${label}</b><p>${address}</p>`, 300),
+    ]),
+    ["a label in its line", row("saved", `Home ${address}`, 300)],
+    [
+      "a label beside its line",
+      `<div box="20 280 300 60"><b box="20 280 300 20">Home</b>${row("saved", address, 300)}</div>`,
+    ],
+  ] as const;
+  for (const [why = "", rows = ""] of saved) {
+    // A saved row alone, there from the start or drawn late.
+    for (const { pressed, state } of [found(rows), found("", rows)]) {
+      assert.deepEqual(pressed, [], why);
+      assert.equal(state, "manual", why);
+    }
+    // Beside a result only the result is pressed.
+    assert.deepEqual(found(rows, result, true).pressed, ["result"], why);
+  }
+  // Without a label or a heading it still stood there before the typing.
+  const plain = row("saved", address, 300);
+  assert.deepEqual(found(plain).pressed, []);
+  assert.deepEqual(found(plain, result).pressed, ["result"]);
+  // One that reads the same as a row that stood there is not told apart from it.
+  assert.deepEqual(found(row("saved", ours, 300), result).pressed, []);
+  // A result after the heading may be one of the list.
+  assert.deepEqual(found(saved[0][1], result).pressed, []);
+});
+
+test("after a PIN is typed at Instamart, no button that takes an address is pressed", () => {
+  const pressed = (button: string, provider: Provider = "instamart") =>
+    setUp(
+      `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input placeholder="Enter pin code" box="20 210 300 30"><div box="20 300 300 60">Home, Sample Area, Sample City 400001</div><button type="button" id="button" box="20 400 200 40">${button}</button></div>`,
+      provider,
+      undefined,
+      "/",
+      { target: { hasPoint: true, placed: true } },
+    );
+  for (const button of [
+    "Confirm location",
+    "Confirm address",
+    "Confirm",
+    "Submit address",
+    "Apply location",
+    "Deliver here",
+  ]) {
+    assert.deepEqual(pressed(button).pressed, [], button);
+    assert.equal(pressed(button).state, "manual", button);
+  }
+  // What only looks the PIN up is pressed as before, and so is the button at another store.
+  for (const button of ["Apply", "Check pincode", "Search"])
+    assert.deepEqual(pressed(button).pressed, ["button"], button);
+  assert.deepEqual(pressed("Confirm location", "jiomart").pressed, ["button"]);
+});
+
+test("a saved address at Instamart is never pressed, sent or logged, whatever becomes of the window", () => {
+  // The list even holds the chosen area itself, in rows marked as a list to choose from.
+  const list = savedList(
+    savedHome +
+      savedRow("Work", `42, ${named}, Karnataka ${area.pin}`).replace(
+        'role="button"',
+        'role="option"',
+      ),
+  );
+  const cases: [boolean, Parameters<typeof instamart>[0]][] = [
+    [true, { after: `${area.locality} ⌄ Sample City` }],
+    [true, { after: "Tower Road ⌄ Sample City" }],
+    [true, { stays: true }],
+    [false, { placed: false }],
+    [false, { check: true }],
+    [false, { hasPoint: false }],
+    [false, { words: "Welcome" }],
+  ];
+  for (const script of [locationScript, locationDebugScript])
+    for (const [shares, options] of cases) {
+      const all = instamart({ list, marks: true, script, ...options });
+      const why = JSON.stringify(options);
+      assert.equal(all.includes("share"), shares, why);
+      assert.ok(!all.includes("pressed an address"), why);
+      assert.doesNotMatch(all.join("\n"), leak, why);
+      assert.doesNotMatch(all.join("\n"), /karnataka/i, why);
+    }
 });
 
 test("the development log names the rule that left Share location to the user, never the window's words", () => {
@@ -2424,12 +3018,17 @@ test("the development log names the rule that left Share location to the user, n
     ["other button", { button: "Share your location" }],
     ["tick box", { words: '<input type="checkbox">' }],
     ["frame", { words: '<iframe src="https://example.com/"></iframe>' }],
+    ["in a row or link", { wrap: (button) => `<li>${button}</li>` }],
     ["terms", { words: "By sharing you accept the terms" }],
     ["notifications", { words: "Get notifications about offers" }],
     ["order or pay", { words: `Order again${row}` }],
     ["saved addresses", { words: `Saved addresses${row}` }],
     ["saved addresses", { words: `Home${row}` }],
     ["other text", { words: row }],
+    // Beside a list that counts as one, and one that doesn't.
+    ["other text", { list: savedList(savedHome), words: "Asha" }],
+    ["terms", { list: savedList(savedHome), words: "Asha accepts the terms" }],
+    ["saved addresses", { list: savedList(`${savedHome}<p>Asha</p>`) }],
   ];
   const ruled = (options: Parameters<typeof instamart>[0]) =>
     printed(
@@ -2444,7 +3043,9 @@ test("the development log names the rule that left Share location to the user, n
     assert.match(lines[0] ?? "", new RegExp(`"step":"no share, ${rule}"`));
     assert.doesNotMatch(lines[0] ?? "", leak);
   }
-  assert.deepEqual(ruled({ after: `${area.locality} ⌄ Sample City` }), []);
+  const after = `${area.locality} ⌄ Sample City`;
+  assert.deepEqual(ruled({ after }), []);
+  assert.deepEqual(ruled({ after, list: savedList(savedHome) }), []);
   // A release page script has no such line.
   assert.doesNotMatch(locationScript, /no share|not just set/);
 });
@@ -4140,8 +4741,7 @@ test("Amazon's check or refusal in another shape stops Now too, and never leads 
 test("a phone field beside Amazon Now's place is no sign-in; a password or code field is one", () => {
   const phone = '<input type="tel" aria-label="Mobile number">';
   const guest = onAmazon(`${signIn}${phone}`);
-  // This page never answers the link: it is pressed three times, and nothing else is.
-  assert.deepEqual(guest.tapped, Array(3).fill("GLUXMobilePostalCodeLink"));
+  assert.deepEqual(guest.tapped, ["GLUXMobilePostalCodeLink"]);
   assert.notEqual(guest.last, "login");
   const control = '<div id="glow-ingress-block">Delivery to somewhere</div>';
   for (const beside of [control, "", "<button>Select location</button>"]) {
@@ -4404,6 +5004,11 @@ function setUp(
   } = {},
 ) {
   const page = layout(body);
+  const showResults = resultsLater(
+    provider,
+    page.document,
+    '[data-testid="location-suggestion"],[data-later]',
+  );
   // Amazon's controls are known on its own place page only.
   const href = provider === "amazon-now" ? nowHome : "https://example.com/";
   const posted: string[] = [];
@@ -4447,6 +5052,7 @@ function setUp(
     setTimeout: (fn: () => void) => {
       // Instamart waits up to 200 looks for a page that shows nothing yet.
       assert.ok(++looks <= 200);
+      if (page.document.querySelector("input")?.value) showResults();
       more.look?.(page.document);
       more.before?.(looks, page.document);
       fn();
@@ -4477,8 +5083,9 @@ test("nothing is chosen for a guest, and only a row of our own area is pressed",
     assert.deepEqual(result.pressed, [], name);
     assert.equal(result.state, "manual", name);
   }
-  // Signed in, the user's own row is still pressed.
-  assert.deepEqual(setUp(sheet(saved(ours))).pressed, ["row"]);
+  // Signed in, the user's own row is still pressed at Amazon Now, and never at Minutes.
+  assert.deepEqual(setUp(sheet(saved(ours)), "amazon-now").pressed, ["row"]);
+  assert.deepEqual(setUp(sheet(saved(ours)), "flipkart-minutes").pressed, []);
 });
 
 test("a control that agrees to something is never pressed, at any store", () => {
@@ -4500,7 +5107,7 @@ test("a control that agrees to something is never pressed, at any store", () => 
     assert.deepEqual(
       setUp(listed(provider, "Sample Area, Sample City 400001"), provider)
         .pressed,
-      ["row"],
+      rowAt(provider),
       provider,
     );
   }
@@ -4572,6 +5179,9 @@ test("a page the store moved on to proves the place only by its delivery header"
 });
 
 const PROVIDERS_HERE = Object.keys(headers) as Provider[];
+/** Pressed where a sheet lists our place: a row, but never one of Minutes' saved addresses. */
+const rowAt = (provider: Provider, ...then: string[]) =>
+  provider === "flipkart-minutes" ? [] : ["row", ...then];
 /** A sheet with one row of the store's own kind of list. */
 const listed = (provider: Provider, words: string, inside = "") => {
   const kind =
@@ -4599,7 +5209,7 @@ test("a row that orders, pays, agrees or installs is never pressed, though it na
   for (const provider of PROVIDERS_HERE) {
     assert.deepEqual(
       setUp(listed(provider, ours), provider).pressed,
-      ["row"],
+      rowAt(provider),
       provider,
     );
     for (const words of [
@@ -4632,7 +5242,7 @@ test("a street with such a word in its name is still chosen", () => {
         provider,
         "Mehrauli By Pass Road, Sample City",
       ).pressed,
-      ["row"],
+      rowAt(provider),
       provider,
     );
 });
@@ -4870,7 +5480,7 @@ test("no kind of press lands on a bad page, at any store", () => {
 test("Zepto's row is pressed in its own list over the page, and not under a sheet that asks for more", () => {
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:";
   const row = (id: string, name: string, top: number) =>
-    `<div box="20 ${top} 360 60"><p box="20 ${top} 300 20">${name}</p><p id="${id}" box="20 ${top + 25} 300 20">Sample City, Maharashtra, India</p></div>`;
+    `<div data-later box="20 ${top} 360 60"><p box="20 ${top} 300 20">${name}</p><p id="${id}" box="20 ${top + 25} 300 20">Sample City, Maharashtra, India</p></div>`;
   for (const [marks, box] of [
     ["", "0 0 400 800"],
     ['role="dialog"', "0 200 400 600"],
@@ -5144,13 +5754,13 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
   const card = (provider: Provider, words: string) =>
     listed(provider, ours).replace(
       /<\/div>$/,
-      `<div box="20 400 300 100"><p box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm location</button></div></div>`,
+      `<div box="20 400 300 100"><p data-later box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm location</button></div></div>`,
     );
   for (const provider of PROVIDERS_HERE) {
     for (const words of [ours, `Your order comes here: ${ours}`])
       assert.deepEqual(
         setUp(card(provider, words), provider).pressed,
-        ["row", "confirm"],
+        rowAt(provider, "confirm"),
         `${provider} ${words}`,
       );
     for (const words of [
@@ -5166,7 +5776,7 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
       `${ours}, not 400002`,
     ]) {
       const result = setUp(card(provider, words), provider);
-      assert.deepEqual(result.pressed, ["row"], `${provider} ${words}`);
+      assert.deepEqual(result.pressed, rowAt(provider), `${provider} ${words}`);
       assert.equal(result.state, "manual", `${provider} ${words}`);
     }
   }
@@ -5184,7 +5794,7 @@ test("a button that sends a form it stands outside of is never pressed", () => {
   for (const provider of PROVIDERS_HERE) {
     assert.deepEqual(
       setUp(button(provider, 'type="button" form="f"'), provider).pressed,
-      ["row"],
+      rowAt(provider),
       provider,
     );
     assert.deepEqual(
@@ -5279,7 +5889,7 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
   for (const provider of PROVIDERS_HERE)
     for (const [cases, pressed] of [
       [around, []],
-      [free, ["row"]],
+      [free, rowAt(provider)],
     ] as const)
       for (const [name, wrap] of cases)
         assert.deepEqual(
@@ -5290,14 +5900,12 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
             ),
             provider,
           ).pressed,
-          pressed,
+          // At Instamart "Home" beside it makes it one of the user's own.
+          provider === "instamart" && name.startsWith("a name") ? [] : pressed,
           `${provider} ${name}`,
         );
-  // Minutes' own list marks nothing: there the address line itself is the row.
-  for (const [cases, pressed] of [
-    [around, []],
-    [free, ["row"]],
-  ] as const)
+  // Minutes' own list marks nothing, and what stands there before we type is the user's own.
+  for (const cases of [around, free])
     for (const [name, wrap] of cases)
       assert.deepEqual(
         setUp(
@@ -5306,7 +5914,7 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
           undefined,
           "/hyperlocal-preview-page",
         ).pressed,
-        pressed,
+        [],
         `Minutes' own list ${name}`,
       );
 });
@@ -5458,6 +6066,7 @@ test("BigBasket's Allow is pressed once, only within the user's limits", () => {
     ["notifications", { words: "<p>Get notifications about offers</p>" }],
     ["ordering", { words: "<p>Order faster</p>" }],
     ["an app", { words: "<p>Better on the app</p>" }],
+    ["an address list", { words: savedList(savedHome) }],
     ["anything else", { words: "<p>Welcome</p>" }],
     ["a tick box", { words: '<input type="checkbox" aria-label="News">' }],
     ["a title", { words: '<span title="Accept our terms"></span>' }],

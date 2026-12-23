@@ -7,6 +7,8 @@ import {
 } from "./capture.ts";
 import { capturePath } from "./paths.ts";
 import { controls } from "./session.ts";
+
+export { minutesMapPage } from "./minutes-press.ts";
 export const canInspect = capturePath;
 /** Stands before a page's answer when its header surely shows another place. No word of the header goes with it. */
 export const ELSEWHERE = "elsewhere:";
@@ -288,6 +290,7 @@ export function pageDocument(newId: () => string) {
   let ask = "";
   let origin: string | undefined;
   let decided: Decided;
+  let told: Decided;
   let waiting: (() => void) | undefined;
   return {
     /** After "load started". The new code goes only to the document we know, and never to another origin. */
@@ -296,11 +299,14 @@ export function pageDocument(newId: () => string) {
       url: string,
       code: { from: string; to: string } | undefined,
       then: Decided,
+      /** Hears the answer too, but nothing waits for it. */
+      tell?: Decided,
     ) {
       origin = URL.parse(url)?.origin;
       ask = newId();
       doc ??= ask;
       decided = then;
+      told = tell;
       if (!then) waiting = undefined;
       web?.injectJavaScript(`(()=>{if(window!==top||location.origin!==${JSON.stringify(origin)})return;
         const key="__thrifttoDocument",code=${JSON.stringify(code ?? null)};
@@ -325,10 +331,11 @@ export function pageDocument(newId: () => string) {
       )
         return false;
       const same = data.slice(prefix.length) === doc;
-      const [decide, then] = [decided, waiting];
+      const [decide, then, hear] = [decided, waiting, told];
       doc = data.slice(prefix.length);
       ask = "";
-      decided = waiting = undefined;
+      decided = waiting = told = undefined;
+      hear?.(same);
       decide?.(same);
       then?.();
       return true;

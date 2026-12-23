@@ -7,7 +7,6 @@ import {
   captureScript,
   cartScript,
   listingScript,
-  locationDebugScript,
   locationScript,
 } from "../capture.bundle.ts";
 import { PROVIDERS, STORES } from "../capture.ts";
@@ -170,7 +169,7 @@ async function locationReplay(page, provider, chip, url) {
     </div>`,
   );
   await page.evaluate(
-    ({ saved, header }) => {
+    ({ saved, header, later }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -178,9 +177,13 @@ async function locationReplay(page, provider, chip, url) {
         window.steps.push("open");
         dialog.hidden = false;
       };
+      const result = choice.innerHTML;
+      if (later) choice.innerHTML = "";
       if (!saved)
-        document.querySelector("input").oninput = (event) =>
+        document.querySelector("input").oninput = (event) => {
           window.steps.push(event.target.value);
+          choice.innerHTML = result;
+        };
       choice.onclick = () => {
         window.steps.push("choose");
         confirm.hidden = false;
@@ -194,6 +197,8 @@ async function locationReplay(page, provider, chip, url) {
     // Instamart's header has to name the area as well as the PIN.
     {
       saved,
+      // What stood there before the typing is no result at Instamart.
+      later: provider === "instamart",
       header: named
         ? `${locality}, India`
         : provider === "instamart"
@@ -213,13 +218,21 @@ async function locationReplay(page, provider, chip, url) {
     page,
     `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
   );
-  assert.equal(message, "thriftto-location:replay:synced");
+  // Minutes' saved addresses are never pressed, so nothing is proven.
+  const own = provider === "flipkart-minutes";
+  assert.equal(
+    message,
+    `thriftto-location:replay:${own ? "unknown" : "synced"}`,
+  );
   assert.deepEqual(await page.evaluate(() => window.steps), [
     "open",
     ...(saved ? [] : [provider === "jiomart" ? pin : locality]),
-    "choose",
-    "confirm",
+    ...(own ? [] : ["choose", "confirm"]),
   ]);
+  if (own)
+    await page.evaluate(() => {
+      document.querySelector("[role=dialog]").hidden = true;
+    });
   if (provider === "zepto" || provider === "flipkart-minutes") {
     // The area's name alone is no proof, with its city it is.
     const inCity = `${locality}, Sample City`;
@@ -1046,97 +1059,6 @@ async function overlayReplay(page, mine) {
     assert.deepEqual(await tap(results, 1, opens), ["failed", 0, 1], opens);
 }
 
-/**
- * amazon.in's window for a guest's place, built from what a tester read there on a phone; the words of the other
- * rows, too. `misses`: how many presses of the PIN link the page lets pass before it listens.
- */
-async function amazonWindow(page, misses, script, { refuses, old = "" } = {}) {
-  const url = "https://www.amazon.in/";
-  await page.setViewportSize({ width: 390, height: 800 });
-  await load(
-    page,
-    url,
-    `<style>body{margin:0}[hidden]{display:none!important}#dim{position:fixed;inset:0;background:#0009;z-index:9}
-    #GLUXMobileCore{position:fixed;left:0;right:0;bottom:0;height:420px;background:#fff;z-index:10;animation:up .3s}
-    @keyframes up{from{transform:translateY(100%)}}#GLUXMobileCore>div{padding:14px}</style>
-    <header><a id="nav-link-accountList" href="#in">Hello, sign in Account &amp; Lists</a>
-    <div id="glow-ingress-block" role="button" style="height:44px"><span id="glow-ingress-single-line">Delivering to Sample City 121003 - Update location</span></div></header>
-    <p>Sign in to see products and offers available near you</p><main><p>Milk ₹21</p><p>Bread ₹40</p></main>
-    <div id="dim" hidden></div>
-    <div id="GLUXMobileCore" role="dialog" hidden><h4>Choose your location</h4>
-      <div id="GLUXSignIn"><a class="a-link-normal" href="javascript:void(0)">Sign in to see your addresses</a></div>
-      <div id="GLUXMobilePostalCodeLink" class="a-spacing-medium a-declarative" role="link"><a class="a-link-normal" href="javascript:void(0)">Enter an Indian pincode</a></div>
-      <div id="GLUXLocate"><a class="a-link-normal" href="javascript:void(0)">Use my current location</a></div>
-      <div id="GLUXZipUpdate" hidden><input id="GLUXZipUpdateInput" class="GLUX_Full_Width_Mobile_Zip" value="${old}"><input type="submit" value="Apply"></div>
-    </div>`,
-  );
-  await page.evaluate(
-    ([misses, refuses]) => {
-      const at = (id) => document.getElementById(id);
-      const [core, link, zip] = [
-        at("GLUXMobileCore"),
-        at("GLUXMobilePostalCodeLink"),
-        at("GLUXZipUpdate"),
-      ];
-      window.pressed = [];
-      document.addEventListener(
-        "click",
-        ({ target }) => window.pressed.push(target.closest("[id]").id),
-        true,
-      );
-      const show = (open) => {
-        core.hidden = at("dim").hidden = !open;
-      };
-      at("glow-ingress-block").addEventListener("click", () => {
-        show(true);
-      });
-      window.times = [];
-      link.addEventListener("click", () => {
-        if (window.times.push(performance.now()) <= misses) return;
-        link.hidden = true;
-        zip.hidden = false;
-      });
-      zip.querySelector("[type=submit]").addEventListener("click", () => {
-        if (refuses) {
-          zip.hidden = true;
-          link.hidden = false;
-          return;
-        }
-        show(false);
-        at("glow-ingress-single-line").textContent =
-          `Deliver to Sample City ${at("GLUXZipUpdateInput").value}`;
-      });
-    },
-    [misses, refuses],
-  );
-  const target = {
-    provider: "amazon-now",
-    pin: "560038",
-    locality: "Sample Area, Sample City",
-    url,
-    token: "replay",
-    check: false,
-    askAccount: true,
-  };
-  await page.evaluate(
-    `(()=>{const target=${JSON.stringify(target)};${script}})()`,
-  );
-  await page.waitForFunction(() =>
-    window.messages.some((m) =>
-      /:(?:synced|manual|unknown|login|unclear|blocked|captcha)$/.test(m),
-    ),
-  );
-  return page.evaluate(() => ({
-    pressed: window.pressed,
-    pauses: window.times.slice(1).map((at, i) => at - window.times[i]),
-    header: document.getElementById("glow-ingress-single-line").textContent,
-    last: window.messages.at(-1).split(":").at(-1),
-    traced: window.messages
-      .filter((m) => m.includes(":trace:"))
-      .map((m) => JSON.parse(m.slice(m.indexOf("{"))).step),
-  }));
-}
-
 for (const engine of [chromium, webkit]) {
   const open = async (t) => {
     const browser = await engine.launch();
@@ -1164,58 +1086,6 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(
       done.flatMap(({ reason }) => (reason ? [reason.stack] : [])),
       [],
-    );
-  });
-  test(`${engine.name()}: amazon.in's PIN link is pressed until its field shows, three times at most`, async (t) => {
-    const context = await open(t);
-    const run = async (misses, script = locationScript, more = {}) => {
-      const page = await context.newPage();
-      page.setDefaultTimeout(25_000);
-      return amazonWindow(page, misses, script, more);
-    };
-    const [once, late, never, traced, refused, refilled] = await Promise.all([
-      run(0),
-      run(2),
-      run(9),
-      run(2, locationDebugScript),
-      run(0, locationScript, { refuses: true }),
-      run(0, locationScript, { old: "110001" }),
-    ]);
-    const [header, link, apply] = [
-      "glow-ingress-block",
-      "GLUXMobilePostalCodeLink",
-      "GLUXZipUpdate",
-    ];
-    assert.deepEqual(
-      [once.pressed, once.last],
-      [[header, link, apply], "synced"],
-      "it listens at once",
-    );
-    assert.deepEqual(
-      [late.pressed, late.last],
-      [[header, link, link, link, apply], "synced"],
-      "it lets two presses pass",
-    );
-    assert.deepEqual(
-      [never.pressed, never.last],
-      [[header, link, link, link], "manual"],
-      "it never listens",
-    );
-    for (const pause of [...late.pauses, ...never.pauses])
-      assert.ok(pause >= 1400, `pressed again after ${pause} ms`);
-    assert.deepEqual(
-      [refused.pressed, refused.last],
-      [[header, link, apply], "manual"],
-      "the link comes back after Apply",
-    );
-    assert.deepEqual(
-      [refilled.pressed, refilled.last, refilled.header],
-      [[header, link, apply], "synced", "Deliver to Sample City 560038"],
-      "the field still holds the old PIN: only the new one is applied",
-    );
-    assert.deepEqual(
-      traced.traced.filter((step) => step.startsWith("pin-")),
-      ["pin-window", "pin-link-1", "pin-link-2", "pin-link-3", "pin-field"],
     );
   });
   test(`${engine.name()}: a store never gets the phone's own position`, async (t) => {

@@ -52,6 +52,8 @@ export function useSavedSetup(
   { waiting, retried }: Omit<Setup, "cut">,
   open: readonly Provider[],
   goOn: (next: Setup, closed: boolean) => boolean,
+  /** The user is back after the phone may have stopped the pages. */
+  back?: () => void,
 ) {
   const [cut, setCut] = useState<Provider[]>([]);
   // A store that left the set-up starts afresh if it joins it again, as Minutes does when it opens.
@@ -96,7 +98,10 @@ export function useSavedSetup(
   const change = useEffectEvent((state: string) => {
     if (state === "background") since.current ??= Date.now();
     if (state !== "active") return;
-    if (gone() && open.length) take(next, false);
+    if (gone()) {
+      if (open.length) take(next, false);
+      back?.();
+    }
     since.current = undefined;
   });
   useEffect(() => {

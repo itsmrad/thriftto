@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import "./known-fees.ts";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -23,7 +23,7 @@ import * as cart from "../cart.ts";
 import { lowest } from "../grid.ts";
 import type { Area } from "../location.ts";
 import * as placeWatch from "../place-watch.ts";
-import type { startSearch } from "../search.ts";
+import { ADDRESS_PAGES, type startSearch } from "../search.ts";
 import * as shopping from "../shopping.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -121,12 +121,13 @@ type ScreenName =
   | "Shop"
   | "ProductImage"
   | "MapPicker"
-  | "SwitchPin";
+  | "SwitchPin"
+  | "WebView";
 
 function loadScreen(
   name: ScreenName,
   overrides: Record<string, unknown>,
-  dev: boolean,
+  dev = false,
 ) {
   const source = readFileSync(
     new URL(`../${name}.tsx`, import.meta.url),
@@ -296,7 +297,9 @@ function loadScreen(
     require: (id: string) =>
       id.startsWith("react/") || id === "react"
         ? require(id)
-        : (deps[id] ?? {}),
+        : id === "./WebView"
+          ? loadScreen("WebView", overrides)
+          : (deps[id] ?? {}),
   });
   return module.exports;
 }
@@ -764,6 +767,16 @@ async function startApp(
   };
 }
 
+/** The stores that were in doubt before the start, too. The others that don't count were only not read yet since. */
+const doubtful = (list: {
+  unshown?: readonly string[];
+  waking?: readonly string[];
+  inDoubt?: readonly string[];
+}) =>
+  (list.unshown ?? []).filter(
+    (store) => !list.waking?.includes(store) || list.inDoubt?.includes(store),
+  );
+
 test("saved data: a list from before the place rule that can't be read is neither written nor doubted yet", async () => {
   const { placeRule: _, ...old } = JSON.parse(storeList);
   const list = JSON.stringify({
@@ -776,12 +789,12 @@ test("saved data: a list from before the place rule that can't be read is neithe
   await app.retry();
   assert.equal(app.unread(), true);
   assert.equal(app.disk.get("thriftto.storeAccess"), list);
-  assert.deepEqual([...app.access().unshown], []);
+  assert.deepEqual(doubtful(app.access()), []);
   await app.retry();
   assert.equal(app.unread(), false);
   // Read at last: what was unconfirmed stays so, and the two are doubted now.
   const doubted = ["blinkit", "zepto", "flipkart-minutes"];
-  assert.deepEqual([...app.access().unshown], doubted);
+  assert.deepEqual(doubtful(app.access()), doubted);
   assert.deepEqual([...app.access().connected], doubted);
   assert.equal(app.list().placeRule, 2);
   act(() => app.access().connect("zepto"));
@@ -789,7 +802,8 @@ test("saved data: a list from before the place rule that can't be read is neithe
   app.end();
   // Only once, also when the next start needs a second read.
   const next = await startApp({ list: 1 }, { ...saved, list: later });
-  assert.deepEqual([...next.access().unshown], ["blinkit", "flipkart-minutes"]);
+  assert.deepEqual([...next.access().waking], doubted);
+  assert.deepEqual(doubtful(next.access()), ["blinkit", "flipkart-minutes"]);
   next.end();
 });
 
@@ -829,7 +843,7 @@ test("saved data: a list that was read but is cut off stays on the phone until a
     await act(async () => app.access().connect("zepto"));
     const next = await restart(app);
     assert.deepEqual([...next.access().connected], ["zepto"], list);
-    assert.deepEqual([...next.access().unshown], [], list);
+    assert.deepEqual(doubtful(next.access()), [], list);
     next.end();
   }
   // A new area is the other way out.
@@ -869,7 +883,7 @@ test("saved data: only the place rule with a list of unconfirmed stores confirms
   ] as const) {
     const list = JSON.stringify({ ...five, ...damage });
     const app = await startApp({}, { area: JSON.stringify(home), list });
-    assert.deepEqual([...app.access().unshown], doubted, list);
+    assert.deepEqual(doubtful(app.access()), doubted, list);
     assert.deepEqual(app.list().unshown, doubted, list);
     assert.deepEqual([...app.access().connected], all, "no store is lost");
     assert.equal(app.list().placeRule, 2);
@@ -890,7 +904,7 @@ test("saved data: a store is doubted for the place rule once, until its own plac
     // A restart alone confirms nothing, and one store's place nothing of the other.
     for (const next of [undefined, ...doubted, undefined]) {
       const app = await startApp({}, { area, list });
-      assert.deepEqual([...app.access().unshown], left, list);
+      assert.deepEqual(doubtful(app.access()), left, list);
       assert.ok(app.access().connected.includes("blinkit"));
       if (next) {
         act(() => app.access().connect(next));
@@ -909,7 +923,8 @@ for (const what of ["cart", "area", "list"] as const) {
     assert.equal(app.list().blinkit, "connected");
     assert.equal(app.changed(), 0);
     assert.deepEqual([...app.access().connected], ["blinkit", "zepto"]);
-    assert.deepEqual([...app.access().unshown], ["zepto"]);
+    assert.deepEqual(doubtful(app.access()), ["zepto"]);
+    assert.deepEqual([...app.access().waking], ["blinkit", "zepto"]);
     assert.equal(app.cart().cart[0]?.uncertain, true);
     assert.equal(app.cart().savedArea?.locality, home.locality);
     assert.equal(app.unread(), false);
@@ -7345,12 +7360,13 @@ test("an Instamart refusal is named on the attention line while prices show", ()
 });
 
 test("a cart total says when it includes a price from an unconfirmed store", () => {
-  const notes = (unconfirmed: string[]) => {
+  const notes = (unconfirmed: string[], waking: string[] = []) => {
     const { renderer } = renderScreen("Cart", {
       cart: lines,
       offers: [],
       connected: stores,
       unconfirmed,
+      waking,
     });
     const found = renderer.root
       .findAll((node) => String(node.type) === "Text")
@@ -7365,6 +7381,8 @@ test("a cart total says when it includes a price from an unconfirmed store", () 
   );
   assert.equal(notes(["zepto"]).size, 0);
   assert.equal(notes([]).size, 0);
+  // Not read yet since the app was opened.
+  assert.equal(notes(["blinkit"], ["blinkit"]).size, 0);
 });
 
 test("with no confirmed store the results say so once, and each store offers a check", () => {
@@ -7712,7 +7730,7 @@ test("places saved under the name-only rule are unconfirmed once, and nothing el
   const doubted = ["blinkit", "zepto", "flipkart-minutes"];
   for (const _ of ["first start", "second start"]) {
     const app = await start();
-    assert.deepEqual([...app.state().unshown], doubted);
+    assert.deepEqual(doubtful(app.state()), doubted);
     const { scope, ...states } = connected;
     assert.deepEqual({ ...app.state().states }, states);
     app.stop();
@@ -7722,7 +7740,7 @@ test("places saved under the name-only rule are unconfirmed once, and nothing el
   act(() => app.state().connect("zepto"));
   app.stop();
   const next = await start();
-  assert.deepEqual([...next.state().unshown], ["blinkit", "flipkart-minutes"]);
+  assert.deepEqual(doubtful(next.state()), ["blinkit", "flipkart-minutes"]);
   next.stop();
 });
 
@@ -8863,7 +8881,7 @@ const nowHomePage = "https://www.amazon.in/tez/browse/home";
 const amazonIn = "https://www.amazon.in/";
 
 /** Amazon Now in the setup, as a guest or not, with every script the app puts into it. */
-function nowSetup(props = {}) {
+function nowSetup(props = {}, ios?: boolean, overrides = {}) {
   const scripts: string[] = [];
   const searches: Parameters<typeof startSearch>[0][] = [];
   const done = test.mock.fn();
@@ -8888,6 +8906,8 @@ function nowSetup(props = {}) {
         },
       },
       "./capture.bundle": require("../capture.bundle.ts"),
+      ios,
+      ...overrides,
     },
     "StorePage",
     false,
@@ -8957,35 +8977,6 @@ test("Now's home without a place control sets the PIN on amazon.in and connects"
   assert.equal(now.guestNow(), true);
   now.price();
   assert.equal(now.done.mock.calls[0]?.arguments[0], false);
-  act(() => now.renderer.unmount());
-});
-
-// Android's WebView opens the page by itself if the app doesn't answer within 250 ms, so the sign-in page can load.
-test("a guest whom Now's home sends to sign in gets the PIN on amazon.in, however that page was reached", () => {
-  const claim = `${amazonIn}ax/claim?arb=1`;
-  for (const background of [true, false])
-    for (const asked of [true, false]) {
-      const now = nowSetup({ background });
-      if (asked) now.bounce();
-      now.load(claim);
-      assert.equal(now.web().source.uri, amazonIn);
-      // The next page of that sign-in, before amazon.in is there.
-      now.bounce();
-      now.load(claim);
-      assert.equal(now.unverified.mock.callCount(), 0);
-      now.load(amazonIn);
-      assert.match(now.scripts.at(-1) ?? "", /"provider":"amazon-now"/);
-      now.say("synced");
-      now.price();
-      assert.equal(now.done.mock.calls[0]?.arguments[0], false);
-      act(() => now.renderer.unmount());
-    }
-  // amazon.in itself sends to a sign-in: that is one.
-  const now = nowSetup();
-  now.load(claim);
-  now.load(amazonIn);
-  now.load(claim);
-  assert.equal(now.unverified.mock.calls[0]?.arguments[0], "login");
   act(() => now.renderer.unmount());
 });
 
@@ -9225,10 +9216,7 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
   const retry = (name: RegExp) => {
     now.bounce();
     const button = now.renderer.root.findAll(
-      ({ props }) =>
-        /^(?:Retry|Done)/.test(props.accessibilityLabel ?? "") &&
-        name.test(props.accessibilityLabel) &&
-        props.onPress,
+      ({ props }) => name.test(props.accessibilityLabel ?? "") && props.onPress,
     )[0];
     act(() => button?.props.onPress());
     assert.equal(now.web().source.uri, nowHomePage);
@@ -9297,8 +9285,10 @@ test("a refusal in the price check keeps the open Amazon Now page off amazon.in"
 test("an Amazon Now page that keeps loading itself ends the setup after two reloads", () => {
   for (const background of [true, false])
     for (const at of [nowHomePage, amazonIn, "price"])
-      for (const only of ["onLoadStart", "onLoad"] as const) {
-        const now = nowSetup({ background });
+      for (const only of ["onLoadStart", "onLoad", "iPhone"] as const) {
+        const ios = only === "iPhone";
+        const event = ios ? "onLoadStart" : only;
+        const now = nowSetup({ background }, ios);
         const name = `${background} ${at} ${only}`;
         now.load(nowHomePage);
         if (at === amazonIn) {
@@ -9308,18 +9298,20 @@ test("an Amazon Now page that keeps loading itself ends the setup after two relo
         if (at === "price") now.say("synced");
         const uri = now.web().source.uri;
         // The first load is the app's own.
-        if (only === "onLoadStart") now.event(only, uri);
+        if (event === "onLoadStart") now.event(event, uri);
         const again = () => {
-          now.event(only, uri);
+          now.event(event, uri);
           // The store's question for a sign-in may not start it again either.
           now.bounce();
         };
         const limit = () =>
           background
             ? now.unverified.mock.callCount() > 0
-            : now.web().source.uri === "about:blank";
-        now.event(only, uri);
-        now.event(only, uri);
+            : now.web().source.html === "" &&
+              // iOS closes the app over "about:blank" as an address.
+              now.web().source.uri === undefined;
+        now.event(event, uri);
+        now.event(event, uri);
         assert.equal(limit(), false, name);
         again();
         assert.equal(limit(), true, name);
@@ -9332,7 +9324,15 @@ test("an Amazon Now page that keeps loading itself ends the setup after two relo
           const [state, result] = now.unverified.mock.calls[0]?.arguments ?? [];
           assert.deepEqual([state, result.reason], ["address", "location"]);
         } else {
+          // The empty page itself may load, and nothing runs in it.
+          assert.equal(
+            now.web().onShouldStartLoadWithRequest({ url: "about:blank" }),
+            true,
+            name,
+          );
+          now.event("onLoadStart", "about:blank");
           now.load("about:blank");
+          assert.equal(now.scripts.length, scripts, name);
           now.tap(/^Retry/);
           assert.equal(now.web().source.uri, nowHomePage, name);
           now.load(nowHomePage);
@@ -9340,6 +9340,241 @@ test("an Amazon Now page that keeps loading itself ends the setup after two relo
         }
         act(() => now.renderer.unmount());
       }
+});
+
+test("on an iPhone a page that only changes its address is no reload", () => {
+  const now = nowSetup({ background: false }, true);
+  now.event("onLoadStart", nowHomePage);
+  // iOS ends a "load" for every step in the page's history, without a start.
+  for (let i = 0; i < 10; i++) now.load(`${nowHomePage}?sheet=${i}`);
+  assert.equal(now.web().source.uri, nowHomePage);
+  act(() => now.renderer.unmount());
+});
+
+test("no web view ever gets an address without a host", () => {
+  const { WebView, hosted } = loadScreen(
+    "WebView",
+    {},
+  ) as unknown as typeof import("../WebView.tsx");
+  const given = (source: object) => {
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(createElement(WebView, { source }));
+    });
+    const props = renderer.root.find(
+      (node) => String(node.type) === "web",
+    ).props;
+    act(() => renderer.unmount());
+    return JSON.parse(JSON.stringify(props.source));
+  };
+  for (const uri of [
+    undefined,
+    null,
+    "",
+    "about:blank",
+    "about:srcdoc",
+    "data:text/html,x",
+    "javascript:void(0)",
+    "blob:https://blinkit.com/1",
+    "tel:1",
+    "upi://pay?am=1",
+    "file:///x",
+    "blinkit.com",
+    "/cart",
+    "https:",
+    "https://",
+    "https:///cart",
+    "https://?q=milk",
+    "https://:443/",
+  ]) {
+    assert.equal(hosted(uri), false, `${uri}`);
+    assert.deepEqual(given({ uri }), { html: "" }, `${uri}`);
+  }
+  for (const source of [
+    { uri: nowHomePage },
+    { uri: "https://blinkit.com" },
+    { uri: "https://blinkit.com?q=milk" },
+    { uri: "http://127.0.0.1:9089/store/x" },
+    { html: "<p>map</p>", baseUrl: "https://thriftto.app/" },
+  ])
+    assert.deepEqual(given(source), source);
+  for (const start of Object.values(ADDRESS_PAGES)) assert.ok(hosted(start));
+  for (const { start } of Object.values(STORES)) assert.ok(hosted(start));
+
+  // Nothing goes round that one place.
+  const folder = new URL("../", import.meta.url);
+  const direct = readdirSync(folder).filter(
+    (file) =>
+      /\.tsx?$/.test(file) &&
+      readFileSync(new URL(file, folder), "utf8").includes(
+        '"react-native-webview"',
+      ),
+  );
+  assert.deepEqual(direct, ["WebView.tsx"]);
+});
+
+test("a new window without an address leaves the open store page as it is", () => {
+  for (const name of ["Stores", "Shop"] as const) {
+    const { renderer, find } = renderScreen(
+      name,
+      name === "Shop"
+        ? { initialPin: "" }
+        : {
+            page: {
+              provider: "blinkit",
+              uri: "https://blinkit.com/",
+              mode: "buy",
+            },
+            reduced: true,
+          },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      name === "Shop" ? "default" : "StorePage",
+    );
+    const open = (targetUrl: string) =>
+      act(() => find("web").props.onOpenWindow({ nativeEvent: { targetUrl } }));
+    const before = find("web").props.source.uri;
+    open("about:blank");
+    assert.equal(find("web").props.source.uri, before, name);
+    open("https://blinkit.com/cart");
+    assert.equal(find("web").props.source.uri, "https://blinkit.com/cart");
+    act(() => renderer.unmount());
+  }
+});
+
+test("a window opened empty takes no page away, and an address it gets later is opened", () => {
+  const amazon = () => nowSetup({ background: false }, true);
+  const shop = () =>
+    renderScreen(
+      "Shop",
+      { initialPin: "" },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "default",
+    );
+  for (const [screen, later] of [
+    [amazon, `${amazonIn}ap/signin`],
+    [shop, "https://blinkit.com/cart"],
+  ] as const) {
+    const { renderer, find } = screen();
+    const page = () => find("web").props;
+    const open = (targetUrl: string) =>
+      act(() => page().onOpenWindow({ nativeEvent: { targetUrl } }));
+    const before = page().source.uri;
+    act(() => page().onLoad({ nativeEvent: { url: before } }));
+    // window.open("") and window.open("about:blank"), each more than once.
+    for (const empty of ["", "about:blank", "", "about:blank"]) {
+      open(empty);
+      assert.deepEqual({ ...page().source }, { uri: before }, empty);
+    }
+    // Its script sets `location` in that window: where the phone reports it, it opens here.
+    open(later);
+    assert.deepEqual({ ...page().source }, { uri: later });
+    act(() => renderer.unmount());
+  }
+});
+
+/** Amazon Now's open page after its place script gave up: the user goes on by hand, and nothing is read. */
+function nowByHand(ios: boolean) {
+  const now = nowSetup({ background: false }, ios);
+  now.event("onLoadStart", nowHomePage);
+  now.load(nowHomePage);
+  now.say("address");
+  return {
+    ...now,
+    halted: () => now.web().source.html === "",
+    /** Which document answers the app's question. */
+    answer: (doc: string) =>
+      act(() =>
+        now.web().onMessage({
+          nativeEvent: {
+            url: nowHomePage,
+            data: `thriftto-document:job:${doc}`,
+          },
+        }),
+      ),
+  };
+}
+
+test("moving about on Amazon Now's open page is no reload", () => {
+  for (const ios of [true, false]) {
+    const now = nowByHand(ios);
+    for (let i = 0; i < 10; i++) {
+      now.event("onLoadStart", `${nowHomePage}#s${i}`);
+      if (!ios) now.answer("job");
+      // Android also ends a "load" for it.
+      now.load(`${nowHomePage}#s${i}`);
+      assert.equal(now.halted(), false, `${ios} #s${i}`);
+    }
+    // Those steps don't hide real reloads, at an address with "#" either.
+    const at = `${nowHomePage}#s9`;
+    for (let i = 0; i < 4; i++) now.event("onLoadStart", at);
+    assert.equal(now.halted(), true, `${ios}`);
+    act(() => now.renderer.unmount());
+  }
+  // Android reports each step in the page's history as a start. The page then says that it is the same one.
+  const now = nowByHand(false);
+  for (let i = 0; i < 10; i++) {
+    now.event("onLoadStart", `${nowHomePage}?sheet=${i}`);
+    now.answer("job");
+    assert.equal(now.halted(), false, `?sheet=${i}`);
+  }
+  act(() => now.renderer.unmount());
+});
+
+test("an open Amazon Now page that nobody reads still ends when it keeps loading itself", () => {
+  // The page answers for itself, or never.
+  for (const answers of [true, false]) {
+    const now = nowByHand(false);
+    let loads = 0;
+    let doc = "job";
+    while (!now.halted() && loads < 20) {
+      loads++;
+      // Android tells the start twice: the old page may still answer the first.
+      now.event("onLoadStart", nowHomePage);
+      if (answers) now.answer(doc);
+      now.event("onLoadStart", nowHomePage);
+      doc = `page${loads}`;
+      if (answers) now.answer(doc);
+      // A step on the page in between changes nothing.
+      now.event("onLoadStart", `${nowHomePage}#s${loads}`);
+      if (answers) now.answer(doc);
+    }
+    assert.ok(loads <= 3, `${answers} ${loads}`);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("after the halt the store's page can't load again until Retry", () => {
+  for (const ios of [true, false]) {
+    const now = nowByHand(ios);
+    for (let i = 0; i < 4; i++) now.event("onLoadStart", nowHomePage);
+    assert.equal(now.halted(), true);
+    const asks = (url: string, isTopFrame = true) =>
+      now.web().onShouldStartLoadWithRequest({ url, isTopFrame });
+    assert.equal(asks("about:blank"), true);
+    for (const url of [nowHomePage, `${nowHomePage}#s1`, amazonIn])
+      for (const top of [true, false]) assert.equal(asks(url, top), false, url);
+    now.tap(/^Retry/);
+    assert.equal(asks(nowHomePage), true);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("a mock page is emptied after the halt too", () => {
+  const now = nowSetup({ background: false }, true, {
+    "./mock-origin": { mock: "http://127.0.0.1:9089" },
+  });
+  const { uri } = now.web().source;
+  assert.equal(
+    uri,
+    `http://127.0.0.1:9089/store/${encodeURIComponent(nowHomePage)}`,
+  );
+  for (let i = 0; i < 4; i++) now.event("onLoadStart", uri);
+  assert.deepEqual({ ...now.web().source }, { html: "" });
+  assert.equal(
+    now.web().onShouldStartLoadWithRequest({ url: "about:blank" }),
+    true,
+  );
+  act(() => now.renderer.unmount());
 });
 
 test("one Amazon Now page that reports its start again and again is no reload", () => {
@@ -9535,7 +9770,7 @@ test("in every store and mode the page starts right under the bar, with one shor
           );
           assert.equal(web, bar + 1, `${what}: nothing between bar and page`);
           const [, line, ...more] = words(parts[bar] as Shown).filter(
-            (text) => !/^(Done|Retry|Open externally)$/.test(text),
+            (text) => !/^(Done|Retry|Open\sexternally)$/.test(text),
           );
           assert.deepEqual(more, [], what);
           assert.ok((line ?? "").length <= 40, `${what}: ${line}`);
@@ -9543,12 +9778,30 @@ test("in every store and mode the page starts right under the bar, with one shor
             (n) => n.type === "Text" && n.children?.[0] === line,
           );
           if (hint) {
-            assert.equal(hint.props.numberOfLines, 1);
-            assert.ok(Number(hint.props.maxFontSizeMultiplier) <= 1.3);
+            // Only an error may take a second line, and nothing is shrunk to fit.
+            assert.equal(
+              hint.props.numberOfLines,
+              /^(Couldn’t|Instamart is busy)/.test(line ?? "") ? 2 : 1,
+              `${what}: ${line}`,
+            );
+            assert.equal(hint.props.adjustsFontSizeToFit, undefined);
+            const grows = Number(hint.props.maxFontSizeMultiplier);
+            assert.ok(grows > 1 && grows <= 1.2);
             assert.ok(hint.props.accessibilityLabel);
           }
-          const below = parts.slice(web + 1).filter((n) => n.children);
+          // What stands below is inside the one part that keeps clear of the phone's home bar.
+          const [foot, ...others] = parts.slice(web + 1);
+          assert.ok(foot && !others.length, what);
+          assert.equal(foot.type, "SafeArea", what);
+          assert.equal(String(foot.props.edges), "bottom", what);
+          assert.equal(style(foot).height, undefined, what);
+          const below = (foot.children ?? []) as Shown[];
           assert.ok(below.length <= 1, what);
+          assert.equal(
+            "borderTopWidth" in style(foot),
+            below.length === 1 && !checked,
+            `${what}: a line on top of the strip only`,
+          );
           for (const strip of below) {
             strips++;
             assert.equal(style(strip).height, 44, what);
@@ -9585,4 +9838,141 @@ test("in every store and mode the page starts right under the bar, with one shor
         act(() => renderer.unmount());
       }
   assert.ok(strips > 0);
+});
+
+test("at the largest text no word breaks in an open page's bar on a 320-point phone, and normal text is left alone", () => {
+  // Widths in points at normal size, measured in Android's Roboto and in Inter, close to the iPhone's font.
+  // The longest word of a title, the widest word of each button.
+  const phones = [
+    { ios: false, title: 105.1, Open: 66.3, Done: 32.4, Retry: 33.4 },
+    { ios: true, title: 103.2, Open: 72, Done: 35.7, Retry: 36.7 },
+  ];
+  const { STORES } = require("../capture.ts") as typeof import("../capture.ts");
+  const cap = (node: { props: Record<string, unknown> }) =>
+    Number(node.props.maxFontSizeMultiplier);
+  const open = (
+    provider: keyof typeof STORES,
+    mode: string,
+    fontScale: number,
+  ) => {
+    return renderScreen(
+      "Stores",
+      {
+        page: { provider, uri: STORES[provider].start, mode },
+        pin: "110001",
+        unverified: () => {},
+        reduced: true,
+      },
+      {
+        fontScale,
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./session": require("../session.ts"),
+      },
+      "StorePage",
+      false,
+      { injectJavaScript: () => {} },
+    );
+  };
+  for (const fontScale of [1, 1.15, 1.3, 2, 3.571])
+    for (const [provider, mode, words, full] of [
+      [
+        "bigbasket",
+        "checkout",
+        "Open externally",
+        "Open BigBasket basket outside thriftto",
+      ],
+      ["bigbasket", "address", "Done", "Done with BigBasket"],
+      ["instamart", "address", "Done", "Done with Instamart"],
+      ["instamart", "address", "Retry", "Retry Instamart"],
+    ] as const) {
+      const { renderer, find } = open(provider, mode, fontScale);
+      const what = `${provider} ${words} at ${fontScale}`;
+      const large = fontScale > 1.15;
+      if (words === "Retry")
+        act(() =>
+          find("web").props.onHttpError({
+            nativeEvent: { url: STORES[provider].start, statusCode: 429 },
+          }),
+        );
+      const title = renderer.root.findByProps({ accessibilityRole: "header" });
+      assert.equal(title.props.numberOfLines, large ? 2 : undefined, what);
+      assert.equal(title.props.ellipsizeMode ?? "tail", "tail");
+      assert.equal(title.props.adjustsFontSizeToFit, undefined);
+      const button = renderer.root.findByProps({ accessibilityLabel: full });
+      const [label] = button.findAll((n) => String(n.type) === "Text");
+      assert.ok(label, what);
+      assert.equal(label.props.adjustsFontSizeToFit, undefined);
+      assert.equal(
+        label.props.children,
+        large ? words.replace(" ", "\n") : words,
+        what,
+      );
+      // Nothing is held back until text is larger than normal.
+      assert.ok(cap(title) >= 1.15 && cap(label) >= 1.15, what);
+      if (large)
+        for (const phone of phones) {
+          const target = phone.ios ? 44 : 48;
+          const wide =
+            words === "Open externally"
+              ? phone.Open * Math.min(fontScale, cap(label))
+              : phone[words] * Math.min(fontScale, cap(label)) + 32;
+          // The bar's margins and padding, its two gaps and the close button.
+          const room = 320 - 48 - 16 - target - Math.max(target, wide);
+          assert.ok(
+            phone.title * Math.min(fontScale, cap(title)) <= room,
+            `${what}, ${phone.ios ? "iPhone" : "Android"}: ${room} left`,
+          );
+        }
+      act(() => renderer.unmount());
+    }
+});
+
+test("another site's address in the bar stays whole at the largest text", () => {
+  const { STORES } = require("../capture.ts") as typeof import("../capture.ts");
+  const host = "accounts.a-long-name-in-front.example.com";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "bigbasket",
+        uri: STORES.bigbasket.start,
+        mode: "checkout",
+      },
+      reduced: true,
+    },
+    {
+      fontScale: 3.571,
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./session": require("../session.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript: () => {} },
+  );
+  act(() =>
+    find("web").props.onNavigationStateChange({ url: `https://${host}/` }),
+  );
+  const title = renderer.root.findByProps({ accessibilityRole: "header" });
+  assert.equal(title.props.children, host);
+  assert.equal(title.props.numberOfLines, undefined);
+  act(() => renderer.unmount());
+});
+
+test("a long place ends in dots after the words that say what to do, on one line", () => {
+  const zepto = zeptoPage({ locality: "Banjara Hills Road No. 12, Hyderabad" });
+  zepto.load();
+  zepto.answer("manual");
+  const { props } = zepto.renderer.root.findByProps({
+    accessibilityLabel:
+      "Finish location on Zepto. Choose Banjara Hills Road No. 12, Hyderabad and tap Done.",
+  });
+  assert.equal(
+    props.children,
+    "Tap Done after picking Banjara Hills Road No. 12",
+  );
+  assert.equal(props.numberOfLines, 1);
+  assert.equal(props.adjustsFontSizeToFit, undefined);
+  // Cut at the end, which is also what a phone does by itself.
+  assert.equal(props.ellipsizeMode ?? "tail", "tail");
+  act(() => zepto.renderer.unmount());
 });

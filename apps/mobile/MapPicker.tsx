@@ -18,7 +18,6 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { WebView } from "react-native-webview";
 import {
   type Area,
   type Coordinates,
@@ -37,6 +36,7 @@ import {
 import { mapPage } from "./map-page";
 import { radius, space, type } from "./tokens";
 import { Button, palette as c, design, Icon, Skeleton, scheme } from "./ui";
+import { WebView } from "./WebView";
 
 const MapWeb = WebView as unknown as ComponentType<{
   ref: Ref<WebView>;
