@@ -49,6 +49,8 @@ type Play = {
   captcha?: number;
   /** Until this moment only placeholders stand where the products come. */
   cards?: number | undefined;
+  /** Until this moment a window that speaks of a place lies over the page. */
+  window?: number;
 };
 /** One page on a fake clock. Gives what it told the app, when, and how often something was pressed. */
 function play(t: TestContext, options: Play) {
@@ -61,7 +63,7 @@ function play(t: TestContext, options: Play) {
       ? nowListing("milk")
       : searchUrl(provider, "milk");
   const { document } = parseHTML(
-    `<html><body><header><div id="chip" ${headers[provider]}></div></header><main>${cards[provider]}</main></body></html>`,
+    `<html><body>${options.window ? '<div id="over" role="dialog">Updating your location</div>' : ""}<header><div id="chip" ${headers[provider]}></div></header><main>${cards[provider]}</main></body></html>`,
   );
   const chip = document.getElementById("chip");
   assert.ok(chip);
@@ -98,6 +100,8 @@ function play(t: TestContext, options: Play) {
       options.cards = undefined;
       main.innerHTML = cards[provider];
     }
+    if (Date.now() - start >= (options.window ?? Infinity))
+      document.getElementById("over")?.remove();
     const html = options.header(Date.now() - start);
     if (html !== shown) chip.innerHTML = html ?? "";
     chip.toggleAttribute("hidden", html === undefined);
@@ -186,6 +190,19 @@ for (const provider of PROVIDERS)
       false,
     );
   });
+
+test("once a window has left JioMart's results, a header with another place still counts against them", async (t) => {
+  const after = (header: Play["header"]) =>
+    read(t, { provider: "jiomart", header, window: 3_000 });
+  const wrong = await after(() => other);
+  assert.equal(wrong.away, true);
+  assert.deepEqual(wrong.report.candidates, []);
+  assert.doesNotMatch(wrong.text, /Example|500001/);
+  const right = await after(() => ours);
+  assert.equal(right.away, false);
+  assert.equal(right.report.page, "ok");
+  assert.ok(right.ms >= 3_000);
+});
 
 const readable = ["zepto", "blinkit", "instamart"] as const;
 test("a sector before the city and a state cut off by the page are no other place at any store", async (t) => {

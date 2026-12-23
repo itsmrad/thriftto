@@ -22,6 +22,7 @@ import { minutesBanner } from "./minutes-hours";
 import {
   addressPrompt,
   instamartWall,
+  jiomartWindow,
   type Page,
   pageState,
 } from "./page-state";
@@ -52,6 +53,8 @@ const settle = view.__thrifttoSettle;
 const full = typeof settle === "number" && settle > 0 ? settle : 0;
 const started = Date.now();
 const STABLE_MS = 1_200;
+/** A window over JioMart's results that speaks of a place may go by itself: it gets this long. */
+const WINDOW_MS = 5_000;
 const left =
   typeof view.__thrifttoEnds === "number"
     ? view.__thrifttoEnds - started
@@ -80,6 +83,8 @@ let observer: MutationObserver | undefined;
 let dirty = true;
 let wasAway = false;
 let previousListing: ListingMap | undefined;
+/** JioMart's window: when it was first seen, and what it was. */
+let over: { since: number; what: ReturnType<typeof jiomartWindow> } | undefined;
 /** The app knows that nothing came so far. It decides how long this page stays open. */
 let told = false;
 /** Cards that never hold steady are sent then. */
@@ -157,6 +162,7 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
     gate && "unread",
     ...more,
     gate === "location" && "address",
+    over && `window-${over.what}`,
   ]
     .filter(Boolean)
     .join(" ");
@@ -301,11 +307,17 @@ function poll() {
     }
   }
   const covered = page === "covered";
+  if (provider === "jiomart" && gate === "location")
+    over = { since: over?.since ?? Date.now(), what: jiomartWindow() };
   // The store's words don't end the wait: "0 Items" may be the basket's counter.
   const pending =
     covered ||
     page === "ok" ||
-    (!gate && blinkit && page === "location" && elapsed < 1500);
+    (!gate && blinkit && page === "location" && elapsed < 1500) ||
+    (!!over &&
+      gate === "location" &&
+      over.what !== "question" &&
+      Date.now() - over.since < WINDOW_MS);
   const waitingForCards =
     !rows.length ||
     // Its long wait is for a page without products: goods that only come later are told as soon as before.
@@ -371,7 +383,7 @@ function poll() {
               !seen &&
               rendered().includes("₹") && { unread: true }),
             ...(page === "ok" && !seen && saysNone && { empty: true }),
-            ...((page !== "ok" || !seen) && {
+            ...((page !== "ok" || !seen || over) && {
               facts: facts(
                 rule,
                 gate,
