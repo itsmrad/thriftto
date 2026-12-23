@@ -433,6 +433,8 @@ export type Attention =
   | "quickService"
   | "unverified";
 
+type JiomartSays = "laterOnly" | "notHere";
+
 export type StoreResult = {
   diagnostic?: string;
   session?: import("./session.ts").Session;
@@ -443,8 +445,10 @@ export type StoreResult = {
       items: ReviewItem[];
       /** Other cards couldn't be confirmed: if no item fits the search, this is the answer, not "no matches". */
       unconfirmed?: { reason: Attention; url: string };
+      says?: JiomartSays;
     }
-  | { status: "no_results" }
+  /** `says`: JioMart's own words for why there is nothing to compare. */
+  | { status: "no_results"; says?: JiomartSays }
   /** `busy`: HTTP 503, so the set-up doesn't ask the store again by itself. */
   | { status: "attention"; reason: Attention; url: string; busy?: true }
   | { status: "timed_out"; url: string }
@@ -461,7 +465,10 @@ export function fitting(
   return {
     ...(outcome.unconfirmed
       ? { status: "attention", ...outcome.unconfirmed }
-      : { status: "no_results" }),
+      : {
+          status: "no_results",
+          ...(outcome.says ? { says: outcome.says } : {}),
+        }),
     ...(outcome.diagnostic ? { diagnostic: outcome.diagnostic } : {}),
   };
 }
@@ -489,6 +496,12 @@ export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
   attention: "Needs attention",
   timed_out: "Didn’t load in time",
 };
+
+/** The chip of a store that answered without products. */
+export function emptyText(result: { says?: JiomartSays }) {
+  if (result.says === "notHere") return "JioMart doesn’t deliver here";
+  return result.says ? "Only later delivery for this search" : "No matches";
+}
 
 export const INSTAMART_BUSY = "Instamart is busy. Retry in a minute";
 export const ATTENTION_TEXT: Record<Attention, string> = {
@@ -619,6 +632,14 @@ export function settleSearch(
       url: job.url,
       diagnostic,
     };
+  const says =
+    job.provider === "jiomart" &&
+    !result.dropped.length &&
+    (reason === "laterOnly" || reason === "notHere")
+      ? { says: reason }
+      : undefined;
+  if (says && !result.items.length)
+    return { status: "no_results", ...says, diagnostic, ...session };
   // Without products only the store's own words prove "No matches".
   if (
     !result.items.length &&
@@ -651,12 +672,14 @@ export function settleSearch(
         status: "found",
         items,
         // Not the number of cards: that includes adverts the reader skips on purpose.
-        ...((result.dropped.length > 0 || reason !== "none") && {
-          unconfirmed: {
-            reason: quickUnknown ? "quickService" : "unverified",
-            url: job.url,
-          },
-        }),
+        ...says,
+        ...(!says &&
+          (result.dropped.length > 0 || reason !== "none") && {
+            unconfirmed: {
+              reason: quickUnknown ? "quickService" : "unverified",
+              url: job.url,
+            },
+          }),
         diagnostic: diagnostic + counts,
         ...session,
       }

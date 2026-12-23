@@ -104,6 +104,8 @@ const REASONS = [
   "priceAmbiguous",
   "availabilityUnknown",
   "quickServiceUnknown",
+  "laterOnly",
+  "notHere",
   "packUnknown",
 ] as const;
 type ParserDiagnostic = {

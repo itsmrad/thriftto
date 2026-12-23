@@ -3896,6 +3896,7 @@ function milkAt(
     read: answer.items?.length ?? 0,
     shown,
     text,
+    answer: results[store],
     counted: !real.missingStores(results, [store]).includes(store),
   };
 }
@@ -3910,6 +3911,31 @@ test("JioMart with one unrelated price and 13 unconfirmed cards never says no ma
   assert.deepEqual([read, shown, counted], [1, 0, false]);
   assert.match(text, /JioMart: Prices found, but quick delivery wasn’t conf/);
   assert.doesNotMatch(text, /JioMart: No matches/);
+});
+
+test("JioMart's own words answer a search without a price, and it counts as asked", () => {
+  const { storeCoverage } = require("../prices.ts");
+  for (const [reason, expected] of [
+    ["laterOnly", "Only later delivery for this search"],
+    ["notHere", "JioMart doesn’t deliver here"],
+  ] as const)
+    for (const labels of [[], ["Butter Cookies"]]) {
+      const { shown, counted, answer } = milkAt("jiomart", labels, 14, reason);
+      assert.deepEqual([shown, counted], [0, true], reason);
+      assert.equal(
+        storeCoverage(
+          answer,
+          { provider: "jiomart", status: "no_data" },
+          [],
+          new Date(),
+        ),
+        expected,
+      );
+    }
+  // Only JioMart says these: another store's page can't borrow them.
+  assert.equal(milkAt("blinkit", [], 14, "laterOnly").counted, false);
+  // A later card never hides a quick one that fits.
+  assert.equal(milkAt("jiomart", ["Toned Milk"], 14, "laterOnly").shown, 1);
 });
 
 test("BigBasket without one confirmed card still says quick delivery wasn’t confirmed", () => {

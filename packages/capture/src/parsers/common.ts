@@ -66,6 +66,8 @@ export type CaptureFlag = {
     | "priceAmbiguous"
     | "packUnknown"
     | "quickServiceUnknown"
+    | "laterOnly"
+    | "notHere"
     | "hostMismatch"
     | "notProduct"
     | "priceUnitUnknown";
