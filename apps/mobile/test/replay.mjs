@@ -197,8 +197,8 @@ async function locationReplay(page, provider, chip, url) {
     // Instamart's header has to name the area as well as the PIN.
     {
       saved,
-      // What stood there before the typing is no result at Instamart.
-      later: provider === "instamart",
+      // What stood there before the typing is no result at Instamart and Zepto.
+      later: ["instamart", "zepto"].includes(provider),
       header: named
         ? `${locality}, India`
         : provider === "instamart"
@@ -218,18 +218,17 @@ async function locationReplay(page, provider, chip, url) {
     page,
     `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
   );
-  // Minutes' saved addresses are never pressed, so nothing is proven.
-  const own = provider === "flipkart-minutes";
+  // Saved addresses are never pressed, so nothing is proven.
   assert.equal(
     message,
-    `thriftto-location:replay:${own ? "unknown" : "synced"}`,
+    `thriftto-location:replay:${!saved ? "synced" : provider === "amazon-now" ? "manual" : "unknown"}`,
   );
   assert.deepEqual(await page.evaluate(() => window.steps), [
     "open",
     ...(saved ? [] : [provider === "jiomart" ? pin : locality]),
-    ...(own ? [] : ["choose", "confirm"]),
+    ...(saved ? [] : ["choose", "confirm"]),
   ]);
-  if (own)
+  if (saved)
     await page.evaluate(() => {
       document.querySelector("[role=dialog]").hidden = true;
     });

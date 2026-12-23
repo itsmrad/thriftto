@@ -69,7 +69,7 @@ export const pages = {
     head: ({ rest, pin }) =>
       `<div class="DeliverySection__addressCntAndDropdown" id="bar" ${box(0, 0, 390, 56)}><div data-inner ${box(0, 0, 390, 56)}><span data-line ${box(10, 28, 170, 20)}>Delivery to: ${rest} ${pin}</span></div></div>`,
     picker: dialog(
-      `${field("Enter pincode")}<div class="AddressListModal__search-results" ${box(0, 160, 390, 400)}><button data-row class="AddressListModal__search-result-item" ${ROW}><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Gurugram, Haryana</span></button></div>`,
+      `${field("Search for area, landmark or pincode")}<div class="AddressListModal__search-results" ${box(0, 160, 390, 400)}><button data-row class="AddressListModal__search-result-item" ${ROW}><span class="AddressListModal__search-result-title">DLF Phase 5</span> <span class="AddressListModal__search-result-description">Gurugram, Haryana, India</span></button></div>`,
     ),
   },
   "amazon-now": {
@@ -160,6 +160,15 @@ export function storePage(provider, opts = {}) {
               if (late) button.remove();
               waiting = late && { n: late, button };
             });
+          // Its rows are the answer to what is typed.
+          const row = document.querySelector("[data-row]");
+          if (row && ["jiomart", "zepto"].includes(provider)) {
+            const list = row.parentElement;
+            row.remove();
+            document
+              .querySelector("[role=dialog] input")
+              .addEventListener("input", () => list.append(row));
+          }
         });
   };
   wire();
