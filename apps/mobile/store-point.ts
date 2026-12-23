@@ -12,23 +12,53 @@ type Geocoder = {
   ) => Promise<{ isoCountryCode: string | null; postalCode: string | null }[]>;
 };
 
+// The typed area last asked for: its point once found, however late, the lookup that stores
+// still wait for, and how often this setup looked it up.
 let cached:
-  | { key: string; result: Promise<Coordinates | undefined>; expires: number }
+  | {
+      key: string;
+      tries: number;
+      point?: Coordinates;
+      waiting?: Promise<Coordinates | undefined> | undefined;
+    }
   | undefined;
 let nextLookup = 0;
 
-export function storePoint(area: Area, device: Geocoder) {
+/** The stores that ask for this point before their page opens. */
+export const pointStores: readonly string[] = [
+  "bigbasket",
+  "jiomart",
+  "instamart",
+];
+
+/**
+ * A store's own call looks up only an area nobody looked up yet. After an empty or hung lookup
+ * it gets no point and doesn't wait: only a new setup, or once a second try, asks again.
+ */
+export function storePoint(
+  area: Area,
+  device: Geocoder,
+  ask?: "setup" | "retry",
+) {
   const point = indiaPoint(area.point);
   if (point || !area.locality || !indianPin.test(area.pin))
     return Promise.resolve(point);
   const key = `${area.locality.trim()}, ${area.pin}, India`;
-  if (cached?.key === key && cached.expires > Date.now()) return cached.result;
-  const controller = new AbortController();
+  if (cached?.key !== key) cached = { key, tries: 0 };
+  const entry = cached;
+  if (ask === "setup") entry.tries = entry.waiting ? 1 : 0;
+  if (entry.point) return Promise.resolve(entry.point);
+  if (entry.waiting) return entry.waiting;
+  if (entry.tries > (ask === "retry" ? 1 : 0))
+    return Promise.resolve(undefined);
+  entry.tries++;
+  let late = false;
   const lookup = async () => {
     try {
       const found = await device.geocodeAsync(key);
       const match = found.length === 1 && indiaPoint(found[0]);
-      if (match && !controller.signal.aborted) {
+      // Nothing new goes out after 6 s, so a match that late stays unchecked and unused.
+      if (match && !late) {
         const addresses = await device.reverseGeocodeAsync(match);
         if (
           addresses.length &&
@@ -39,15 +69,11 @@ export function storePoint(area: Area, device: Geocoder) {
           return match;
       }
     } catch {}
-    if (controller.signal.aborted || Date.now() < nextLookup) return;
+    if (late || Date.now() < nextLookup) return;
     nextLookup = Date.now() + 1500;
     const response = await fetch(
       `https://photon.komoot.io/api/?q=${encodeURIComponent(key)}&limit=3&lang=en`,
-      {
-        credentials: "omit",
-        redirect: "error",
-        signal: controller.signal,
-      },
+      { credentials: "omit", redirect: "error" },
     );
     if (!response.ok) return;
     const { features } = await response.json();
@@ -63,17 +89,26 @@ export function storePoint(area: Area, device: Geocoder) {
     return indiaPoint({ latitude, longitude });
   };
   let timer: ReturnType<typeof setTimeout>;
-  const result = Promise.race([
-    lookup().catch(() => undefined),
-    new Promise<undefined>((resolve) => {
+  const answer = lookup()
+    .catch(() => undefined)
+    .then((found) => {
+      if (found) entry.point = found;
+    });
+  // Stores wait 6 s at most. An answer to a request already out serves the stores after them.
+  entry.waiting = Promise.race([
+    answer,
+    new Promise<void>((resolve) => {
       timer = setTimeout(() => {
-        controller.abort();
-        resolve(undefined);
+        late = true;
+        resolve();
       }, 6000);
     }),
-  ]).finally(() => clearTimeout(timer));
-  cached = { key, result, expires: Date.now() + 60000 };
-  return result;
+  ]).then(() => {
+    clearTimeout(timer);
+    entry.waiting = undefined;
+    return entry.point;
+  });
+  return entry.waiting;
 }
 
 export const minutesAddressMap =

@@ -20,6 +20,44 @@ export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
     "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
 };
 
+// Done reads no sign-in or check page, at any depth, and no account page at the start of the path.
+const UNREAD =
+  /^\/(?:account|my-account|profile|ap|ax|errors)(?:\/|$)|\/(?:log-?in|sign-?in|sign-?up|register|auth|captcha|challenge)(?:\/|$)/i;
+
+/** Whether Done may read this page, which the store moved on to by itself. */
+export function doneReads(
+  provider: Provider,
+  href: string,
+  addressUrl: string,
+) {
+  const url = URL.parse(href);
+  const home = URL.parse(addressUrl);
+  if (!url || url.origin !== home?.origin || url.username || url.password)
+    return false;
+  // The rest of these two sites is another shop, with a place of its own.
+  if (
+    (provider === "flipkart-minutes" &&
+      url.searchParams.getAll("marketplace").join() !== "HYPERLOCAL") ||
+    (provider === "instamart" && !/^\/instamart(?:\/|$)/.test(url.pathname))
+  )
+    return false;
+  // A route after "#" is a page of its own, on the address page too.
+  const route = /^#!?(\/.*)/.exec(url.hash)?.[1];
+  if (
+    route &&
+    (UNREAD.test(route) || sensitivePath(new URL(route, url.origin).href))
+  )
+    return false;
+  if (
+    url.pathname === home.pathname ||
+    (provider === "flipkart-minutes" &&
+      url.pathname === "/hyperlocal-preview-page")
+  )
+    return true;
+  // Payment, cart and order pages are the sensitive ones.
+  return !UNREAD.test(url.pathname) && !sensitivePath(href);
+}
+
 export function minutesFallback(href: string, status: number) {
   if (status !== 404) return;
   const query = URL.parse(href)?.searchParams.get("q");
@@ -154,10 +192,8 @@ export function openStoreCount(states: Connections) {
   );
 }
 
-export function initialConnection(provider: Provider): Connection {
-  return provider === "amazon-now" || provider === "flipkart-minutes"
-    ? "login"
-    : "address";
+export function initialConnection(_provider: Provider): Connection {
+  return "address";
 }
 
 export function setupPage(
@@ -219,7 +255,11 @@ export function restoreConnections(
         state === "login" ||
         state === "retry"
       )
-        states[provider] = state;
+        states[provider] =
+          state === "login" &&
+          (provider === "flipkart-minutes" || provider === "amazon-now")
+            ? "address"
+            : state;
       else if (
         provider === "flipkart-minutes" &&
         state &&
@@ -283,7 +323,7 @@ export type JobEvent =
       type: "error";
       url: string;
       statusCode?: number;
-      reason?: "blocked" | "navigation" | "location" | "login";
+      reason?: "blocked" | "captcha" | "navigation" | "location" | "login";
     };
 
 export function searchNavigation(provider: Provider, href: string) {
@@ -341,6 +381,8 @@ export function runJobs<T>(options: {
   timers?: Timers;
   parallel?: number;
   abort?: (result: T) => boolean;
+  /** A result after which that store's waiting jobs are dropped; the others go on. */
+  refused?: (result: T) => boolean;
 }) {
   const timers = options.timers ?? realTimers;
   const queue = [...options.jobs];
@@ -359,6 +401,9 @@ export function runJobs<T>(options: {
     results.set(id, result);
     options.update(run.job, result);
     if (options.abort?.(result)) queue.length = 0;
+    if (options.refused?.(result))
+      for (let i = queue.length - 1; i >= 0; i--)
+        if (queue[i]?.provider === run.job.provider) queue.splice(i, 1);
     fill();
   }
 
@@ -369,8 +414,12 @@ export function runJobs<T>(options: {
   }
 
   function fill() {
-    while (queue.length && active.size < (options.parallel ?? MAX_PARALLEL)) {
-      const job = queue.shift() as Job;
+    while (active.size < (options.parallel ?? MAX_PARALLEL)) {
+      // One page per store: a refusal must be known before that store is asked again.
+      const busy = new Set([...active.values()].map((run) => run.job.provider));
+      const next = queue.findIndex((job) => !busy.has(job.provider));
+      if (next < 0) break;
+      const [job] = queue.splice(next, 1) as [Job];
       active.set(job.id, { job, timer: limit(job) });
     }
     options.mount([...active.values()].map((run) => run.job));
@@ -420,6 +469,7 @@ export type Attention =
   | "captcha"
   | "blocked"
   | "error"
+  | "unreadable"
   | "quickService"
   | "unverified";
 
@@ -435,9 +485,26 @@ export type StoreResult = {
       unconfirmed?: { reason: Attention; url: string };
     }
   | { status: "no_results" }
-  | { status: "attention"; reason: Attention; url: string }
+  /** `busy`: HTTP 503, so the set-up doesn't ask the store again by itself. */
+  | { status: "attention"; reason: Attention; url: string; busy?: true }
   | { status: "timed_out"; url: string }
 );
+
+/** What a store's answer says about one search: products that don't fit it are no answer while other cards couldn't be confirmed. */
+export function fitting(
+  outcome: StoreResult,
+  fits: (item: ReviewItem) => unknown,
+): StoreResult {
+  if (outcome.status !== "found") return outcome;
+  const items = outcome.items.filter(fits);
+  if (items.length) return { ...outcome, items };
+  return {
+    ...(outcome.unconfirmed
+      ? { status: "attention", ...outcome.unconfirmed }
+      : { status: "no_results" }),
+    ...(outcome.diagnostic ? { diagnostic: outcome.diagnostic } : {}),
+  };
+}
 
 /** Whether a store answered a search, with products or without. */
 export const replied = (result: StoreResult | "loading" | undefined) =>
@@ -470,9 +537,25 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   captcha: "The store wants you to complete a check",
   blocked: "The store blocked this search",
   error: "The store page didn’t load",
+  unreadable: "Couldn’t read this store’s results",
   quickService: "Prices found, but quick delivery wasn’t confirmed",
   unverified: "Prices unverified",
 };
+
+/** The store refused us, or wants a check: nothing but the user's tap loads it again. */
+export function stopped(result: StoreResult | "loading" | undefined) {
+  return (
+    typeof result === "object" &&
+    result.status === "attention" &&
+    (result.reason === "captcha" || result.reason === "blocked")
+  );
+}
+
+/** The store's next page would say the same: a refusal, a check, a sign-in or a sheet over the page. */
+export const walled = (result: StoreResult) =>
+  stopped(result) ||
+  (result.status === "attention" &&
+    (result.reason === "login" || result.reason === "unverified"));
 
 export function instamartRefused(
   provider: Provider,
@@ -506,6 +589,7 @@ export function settleSearch(
       status: "attention",
       reason:
         event.reason === "blocked" ||
+        event.reason === "captcha" ||
         event.reason === "location" ||
         event.reason === "login"
           ? event.reason
@@ -517,6 +601,7 @@ export function settleSearch(
         event.statusCode === 404
           ? (minutesFallback(job.url, event.statusCode) ?? job.url)
           : job.url,
+      ...(event.statusCode === 503 && { busy: true as const }),
       diagnostic: describe(event.reason ?? "error", 0, "not parsed"),
     };
   if (
@@ -539,7 +624,7 @@ export function settleSearch(
   if ("error" in result)
     return {
       status: "attention",
-      reason: "error",
+      reason: "unreadable",
       url: job.url,
       diagnostic: describe("ok", 0, "parserError"),
     };
@@ -562,7 +647,13 @@ export function settleSearch(
         : !result.items.length && count && reason === "none"
           ? "candidate rejected"
           : reason,
-  ).concat(result.diagnostic?.unread ? " · prices unread" : "");
+  ).concat(
+    result.diagnostic?.unread ? " · prices unread" : "",
+    result.diagnostic?.empty ? " · store says none" : "",
+    typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic?.facts
+      ? ` · sign-in: ${result.diagnostic.facts}`
+      : "",
+  );
   const counts = result.items.length
     ? ` · ${result.items.length - synthetic} real / ${synthetic} synthetic`
     : "";
@@ -574,16 +665,19 @@ export function settleSearch(
       url: job.url,
       diagnostic,
     };
+  // Without products only the store's own words prove "No matches".
   if (
     !result.items.length &&
-    (count ||
-      quickMissing ||
-      reason === "parserError" ||
-      reason === "searchIncomplete")
+    (count || quickMissing || !result.diagnostic?.empty)
   )
     return {
       status: "attention",
-      reason: quickMissing ? "quickService" : "error",
+      reason: quickMissing
+        ? "quickService"
+        : // It did load, but a sheet lay over it: loading it again only shows that again.
+          result.diagnostic?.facts?.startsWith("covered")
+          ? "unverified"
+          : "unreadable",
       url: job.url,
       diagnostic,
       ...session,
@@ -618,6 +712,20 @@ export function settleSearch(
         ...session,
       }
     : { status: "no_results", diagnostic, ...session };
+}
+
+/** Says each of the stores once, when the first page for it starts to load. */
+export function onFirstPage(
+  stores: readonly Provider[],
+  tell: (started: Provider[]) => void,
+) {
+  const waiting = new Set(stores);
+  return (active: readonly Job[]) => {
+    const started = active
+      .map((job) => job.provider)
+      .filter((provider) => waiting.delete(provider));
+    if (started.length) tell(started);
+  };
 }
 
 export function startSearch(options: {

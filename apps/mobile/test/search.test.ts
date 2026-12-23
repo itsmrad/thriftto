@@ -149,7 +149,7 @@ test("Minutes that opened while the app was closed comes back as a store that ne
       null,
     )["flipkart-minutes"];
   assert.deepEqual(restore(closed?.until), closed);
-  assert.equal(restore((closed?.until ?? 0) - 86_400_000), "login");
+  assert.equal(restore((closed?.until ?? 0) - 86_400_000), "address");
 });
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 
@@ -316,7 +316,8 @@ test("only connected stores are searched, each loaded exactly once", () => {
     web.updates.map(([provider, result]) => [provider, result.status]),
     [
       ["zepto", "found"],
-      ["blinkit", "no_results"],
+      // It didn’t say that it has nothing.
+      ["blinkit", "attention"],
     ],
   );
   const items = web.finished() ?? [];
@@ -586,7 +587,7 @@ test("an answer that can't be used is an error at once, never prices and never s
     });
     const result = web.updates[0]?.[1];
     assert.ok(result?.status === "attention");
-    assert.equal(result.reason, "error");
+    assert.equal(result.reason, "unreadable");
     assert.match(result.diagnostic ?? "", / · 0 cards · parserError$/);
     assert.deepEqual(web.finished(), []);
   }

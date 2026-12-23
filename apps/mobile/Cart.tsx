@@ -45,26 +45,33 @@ import {
 import { PinConfirmation } from "./SwitchPin";
 import {
   ATTENTION_TEXT,
+  fitting,
   INSTAMART_BUSY,
   type Job,
+  onFirstPage,
   PRODUCTION_PARALLEL,
   replied,
   type StoreResult,
   setupPage,
+  walled,
 } from "./search";
 import {
+  anotherPlace,
   answeredAll,
   basketAdvice,
   cartSummary,
   currentPrice,
   type Hear,
   leftOut,
+  NO_PRICE,
   nextOrder,
+  notInTotal,
   type OrderSession,
   RECHECK_LIMIT,
   type RecheckJob,
   recheckQueue,
   refreshPrices,
+  relevance,
   totalNote,
 } from "./shopping";
 import { numerals, radius, space, type } from "./tokens";
@@ -340,11 +347,13 @@ export function CartSheet({
   setOrders,
   cart,
   answered,
+  asked,
   moved,
   heard,
   hear,
   update,
   connected,
+  elsewhere = [],
   unconfirmed,
   rechecking = [],
   working,
@@ -364,12 +373,17 @@ export function CartSheet({
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
   answered?: (provider: Provider, outcome?: StoreResult) => void;
+  /** The user's tap is about to load these stores again. */
+  asked?: (providers: readonly Provider[]) => void;
   moved?: (provider: Provider) => void;
   /** Which store answered the last search for which item. */
   heard: readonly string[];
   hear: Hear;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
+  /** Without the stores of `elsewhere`: nothing is searched, planned or bought there. */
   connected: readonly Provider[];
+  /** Their page showed another place, so their lines stay but count nowhere. */
+  elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   /** Unconfirmed only until their place is read again, so nothing found there is dropped yet. */
   rechecking?: readonly Provider[];
@@ -403,27 +417,44 @@ export function CartSheet({
   const scope = JSON.stringify([pin, connected, cart.map((item) => item.key)]);
   const remaining =
     continuation?.scope === scope ? continuation.jobs : undefined;
-  const [approval, setApproval] = useState<
+  const [opened, setApproval] = useState<
     { refresh: RecheckJob[] } | { provider: Provider }
   >();
   const busy = !!running || refreshing;
   const now = useQuoteTime();
-  const expired = cart.some((item) => !currentPrice(item, pin, now));
+  const counted = cart.filter((item) => !elsewhere.includes(item.provider));
+  // A store may turn out to be elsewhere while the question is open: nothing is loaded there, or for its lines.
+  const refreshable =
+    opened && "refresh" in opened
+      ? opened.refresh.filter(
+          (job) =>
+            !elsewhere.includes(job.provider) &&
+            counted.some((item) => job.keys.includes(item.key)),
+        )
+      : undefined;
+  const approval = !refreshable
+    ? opened
+    : refreshable.length
+      ? { refresh: refreshable }
+      : undefined;
+  const expired = counted.some((item) => !currentPrice(item, pin, now));
   const unset = PROVIDERS.filter(
     (provider) =>
       !connected.includes(provider) &&
+      !elsewhere.includes(provider) &&
       cart.some(
         (item) => item.provider === provider && !currentPrice(item, pin, now),
       ),
   );
-  const oldest = cart
+  const oldest = counted
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
-  const summary = cartSummary(cart);
+  const summary = cartSummary(counted);
   const { stores, items: itemsTotal, fees, state, from } = summary;
-  const note = totalNote(cart, unconfirmed);
+  const note = totalNote(counted, unconfirmed);
+  const without = notInTotal(cart, elsewhere);
   const { suggestion, stale, plan } =
-    busy || orders || review || expired
+    busy || orders || review || expired || counted.length < cart.length
       ? { suggestion: undefined, stale: [] as string[], plan: undefined }
       : basketAdvice(cart, offers, connected, unconfirmed, now);
   const explanation = useExplanation(ask, plan);
@@ -465,6 +496,11 @@ export function CartSheet({
     const partial: ReviewItem[] = [];
     setProgress({ done: 0, total: batch.length });
     working?.(true);
+    const starting = onFirstPage(
+      batch.map((job) => job.provider),
+      (stores) => asked?.(stores),
+    );
+    const refused = new Set<Provider>();
     function finish(items: ReviewItem[], pending: RecheckJob[]) {
       run.current = undefined;
       stopRefresh.current = undefined;
@@ -501,7 +537,9 @@ export function CartSheet({
       run.current?.cancel();
       finish(
         partial,
-        queue.filter((job) => !completed.has(job.id)),
+        queue.filter(
+          (job) => !completed.has(job.id) && !refused.has(job.provider),
+        ),
       );
     };
     run.current = startRecheck({
@@ -510,19 +548,33 @@ export function CartSheet({
       cart,
       connected,
       jobs: batch,
-      mount: setJobs,
+      mount: (active) => {
+        starting(active);
+        setJobs(active);
+      },
       moved: (job) => moved?.(job.provider),
       update: (job, result) => {
         completed.add(job.id);
+        if (walled(result)) refused.add(job.provider);
         answered?.(job.provider, result);
         const keys = batch.find(({ id }) => id === job.id)?.keys;
         for (const item of cart)
           if (keys?.includes(item.key))
-            hear(item, replied(result) ? [job.provider] : [], [job.provider]);
+            hear(
+              item,
+              replied(fitting(result, relevance(item.label)))
+                ? [job.provider]
+                : [],
+              [job.provider],
+            );
         if (result.status === "found") partial.push(...result.items);
         setProgress({ done: completed.size, total: batch.length });
       },
-      done: (items) => finish(items, queue.slice(batch.length)),
+      done: (items) =>
+        finish(
+          items,
+          queue.slice(batch.length).filter((job) => !refused.has(job.provider)),
+        ),
     });
   }
 
@@ -546,9 +598,11 @@ export function CartSheet({
     if (run.current) return;
     setMessage("");
     if (!connected.includes(provider)) {
-      if (step)
-        return step.reply(`Connect ${STORES[provider].name} first.`, "blocked");
-      setMessage(`Connect ${STORES[provider].name} first.`);
+      const why = elsewhere.includes(provider)
+        ? `${anotherPlace(provider)}.`
+        : `Connect ${STORES[provider].name} first.`;
+      if (step) return step.reply(why, "blocked");
+      setMessage(why);
       return;
     }
     const pending = cart.filter(
@@ -602,7 +656,10 @@ export function CartSheet({
           if (reserved && saved) {
             const report = run.current?.event;
             if (report) release = listingAdd?.current?.(job, report);
-            if (!release) setJobs(active);
+            if (!release) {
+              asked?.([provider]);
+              setJobs(active);
+            }
           } else {
             run.current?.cancel();
             run.current = undefined;
@@ -831,15 +888,17 @@ export function CartSheet({
               </Text>
             </Button>
           )}
-          <Button
-            accessibilityLabel={`Continue to ${STORES[review.provider].name}`}
-            onPress={() => proceed(review.provider)}
-            style={s.primary}
-          >
-            <Text style={s.primaryLabel}>
-              Continue to {STORES[review.provider].name}
-            </Text>
-          </Button>
+          {!elsewhere.includes(review.provider) && (
+            <Button
+              accessibilityLabel={`Continue to ${STORES[review.provider].name}`}
+              onPress={() => proceed(review.provider)}
+              style={s.primary}
+            >
+              <Text style={s.primaryLabel}>
+                Continue to {STORES[review.provider].name}
+              </Text>
+            </Button>
+          )}
           <Button
             accessibilityLabel="Edit cart"
             onPress={() => setReview(undefined)}
@@ -849,7 +908,7 @@ export function CartSheet({
           </Button>
         </View>
       )}
-      {pin && cart.length > 0 && !running && (
+      {pin && counted.length > 0 && !running && (
         <View style={s.fresh}>
           <Text
             accessibilityLiveRegion="polite"
@@ -897,7 +956,7 @@ export function CartSheet({
                   setReview(undefined);
                   setApproval({
                     refresh:
-                      remaining ?? recheckQueue(cart, connected, new Date()),
+                      remaining ?? recheckQueue(counted, connected, new Date()),
                   });
                 }}
                 style={s.left}
@@ -933,17 +992,20 @@ export function CartSheet({
           <Text style={s.note}>Add items from your search results.</Text>
         </View>
       )}
-      {pin && !review && !running && !orders && cart.length > 0 && (
+      {pin && !review && !running && !orders && counted.length > 0 && (
         <View style={s.panel}>
-          <View style={s.summary}>
-            <Text style={s.name}>
-              {expired
-                ? "Refresh stale prices"
-                : TOTAL[summary.short ? "short" : state]}
-            </Text>
-            <Text style={s.amount}>
-              {expired ? "—" : fromPrice(from, state)}
-            </Text>
+          <View accessible={!!without} style={s.sum}>
+            <View style={s.summary}>
+              <Text style={s.name}>
+                {expired
+                  ? "Refresh stale prices"
+                  : TOTAL[summary.short ? "short" : state]}
+              </Text>
+              <Text style={s.amount}>
+                {expired ? "—" : fromPrice(from, state)}
+              </Text>
+            </View>
+            {without && <Text style={s.note}>{without}</Text>}
           </View>
           {!expired && (
             <Text style={s.note}>
@@ -959,6 +1021,17 @@ export function CartSheet({
           </Text>
         </View>
       )}
+      {pin &&
+        !review &&
+        !running &&
+        !orders &&
+        cart.length > 0 &&
+        !counted.length && (
+          <View style={s.panel}>
+            <Text style={s.name}>No total yet</Text>
+            <Text style={s.note}>None of these prices are for your area.</Text>
+          </View>
+        )}
       {pin && plan?.split && (
         <View style={s.auto}>
           <Text accessibilityRole="header" style={s.save}>
@@ -1138,12 +1211,13 @@ export function CartSheet({
           </Button>
         </View>
       )}
-      {stores
-        .filter((store) => !active || active === store.provider)
+      {cartSummary(cart)
+        .stores.filter((store) => !active || active === store.provider)
         .map((store) => {
           const { provider, items, subtotalPaise, lines, threshold } = store;
           const read = Object.values(lines).find((fee) => fee.state === "read");
           const name = STORES[provider].name;
+          const out = elsewhere.includes(provider);
           const pending = items.filter((item) => !needsReview(item));
           const locked = !pending.length;
           const ready = pending.some((item) => currentPrice(item, pin, now));
@@ -1160,6 +1234,24 @@ export function CartSheet({
                   {name}
                 </Text>
               </View>
+              {out && (
+                <>
+                  <View
+                    accessible
+                    accessibilityLabel={`${name}, not in the total. ${anotherPlace(provider)}.`}
+                  >
+                    <Text style={[s.action, s.warnText]}>Not in the total</Text>
+                    <Text style={s.note}>{anotherPlace(provider)}</Text>
+                  </View>
+                  <Button
+                    accessibilityLabel={`Change it in ${name}`}
+                    onPress={() => open(setupPage(provider, "address"))}
+                    style={s.left}
+                  >
+                    <Text style={s.action}>Change it in {name}</Text>
+                  </Button>
+                </>
+              )}
               {items.map((item) => (
                 <View key={item.key} style={s.item}>
                   <ProductImage provider={item.provider} uri={item.imageUrl} />
@@ -1170,13 +1262,15 @@ export function CartSheet({
                     <Text
                       style={[
                         s.note,
-                        !currentPrice(item, pin, now) && s.warnText,
+                        !out && !currentPrice(item, pin, now) && s.warnText,
                       ]}
                     >
                       {item.pack} ·{" "}
-                      {item.observedAt
-                        ? price(paise(item.priceInr))
-                        : "Not confirmed"}
+                      {out
+                        ? NO_PRICE
+                        : item.observedAt
+                          ? price(paise(item.priceInr))
+                          : "Not confirmed"}
                     </Text>
                     <Button
                       accessibilityLabel={
@@ -1289,93 +1383,102 @@ export function CartSheet({
                   ) : null}
                 </View>
               ))}
-              <View style={[s.summary, s.total]}>
-                <Text style={s.name}>Item subtotal</Text>
-                <Text style={s.subtotal}>
-                  {outdated ? "—" : price(subtotalPaise)}
-                </Text>
-              </View>
-              {!outdated && (
+              {!out && (
                 <>
-                  {unconfirmed.includes(provider) && (
-                    <Text style={s.note}>{totalNote(items, unconfirmed)}</Text>
-                  )}
-                  {Object.entries({
-                    Delivery: lines.delivery,
-                    Handling: lines.handling,
-                    "Small cart": lines.smallCart,
-                    "Other fees": lines.other,
-                  }).map(([label, fee]) => (
-                    <View key={label} style={s.summary}>
-                      <Text style={s.note}>{label}</Text>
-                      <Text style={s.note}>
-                        {fee.state === "unknown"
-                          ? "Unknown, shown at store"
-                          : `${price(fee.paise)} · ${fee.state === "read" ? `from your ${name} cart` : "estimated"}`}
-                      </Text>
-                    </View>
-                  ))}
-                  <View style={s.summary}>
-                    <Text style={s.name}>
-                      {store.short
-                        ? "Subtotal"
-                        : store.state === "estimated"
-                          ? "Store estimate"
-                          : "Store total"}
-                    </Text>
-                    <Text style={s.name}>
-                      {fromPrice(store.from, store.state)}
-                      {store.state === "unknown" ? " · fees not known" : ""}
+                  <View style={[s.summary, s.total]}>
+                    <Text style={s.name}>Item subtotal</Text>
+                    <Text style={s.subtotal}>
+                      {outdated ? "—" : price(subtotalPaise)}
                     </Text>
                   </View>
-                  {read && (
-                    <Text style={s.note}>
-                      Fees: {quoteAge(read.observedAt, now).label}
-                    </Text>
+                  {!outdated && (
+                    <>
+                      {unconfirmed.includes(provider) && (
+                        <Text style={s.note}>
+                          {totalNote(items, unconfirmed)}
+                        </Text>
+                      )}
+                      {Object.entries({
+                        Delivery: lines.delivery,
+                        Handling: lines.handling,
+                        "Small cart": lines.smallCart,
+                        "Other fees": lines.other,
+                      }).map(([label, fee]) => (
+                        <View key={label} style={s.summary}>
+                          <Text style={s.note}>{label}</Text>
+                          <Text style={s.note}>
+                            {fee.state === "unknown"
+                              ? "Unknown, shown at store"
+                              : `${price(fee.paise)} · ${fee.state === "read" ? `from your ${name} cart` : "estimated"}`}
+                          </Text>
+                        </View>
+                      ))}
+                      <View style={s.summary}>
+                        <Text style={s.name}>
+                          {store.short
+                            ? "Subtotal"
+                            : store.state === "estimated"
+                              ? "Store estimate"
+                              : "Store total"}
+                        </Text>
+                        <Text style={s.name}>
+                          {fromPrice(store.from, store.state)}
+                          {store.state === "unknown" ? " · fees not known" : ""}
+                        </Text>
+                      </View>
+                      {read && (
+                        <Text style={s.note}>
+                          Fees: {quoteAge(read.observedAt, now).label}
+                        </Text>
+                      )}
+                    </>
                   )}
+                  {!outdated && store.minimumNote && (
+                    <Text style={s.note}>{store.minimumNote}</Text>
+                  )}
+                  {!outdated && threshold !== null && threshold > 0 && (
+                    <View style={s.delivery}>
+                      <Text style={s.note}>
+                        {subtotalPaise >= threshold
+                          ? "Free delivery"
+                          : `Add ${price(threshold - subtotalPaise)} for free delivery`}
+                        {" · estimated"}
+                      </Text>
+                      <View
+                        accessibilityRole="progressbar"
+                        accessibilityLabel={`Free delivery on ${name}`}
+                        accessibilityValue={{ min: 0, max: 100, now: progress }}
+                        style={s.track}
+                      >
+                        <View
+                          style={[
+                            s.filled,
+                            { height: 6, width: `${progress}%` },
+                          ]}
+                        />
+                      </View>
+                    </View>
+                  )}
+                  {!outdated && orders && (
+                    <Text style={s.fine}>{feeNote(Object.values(lines))}</Text>
+                  )}
+                  <Button
+                    accessibilityLabel={
+                      locked ? `Check cart on ${name}` : `Checkout on ${name}`
+                    }
+                    disabled={busy || !pin || (!locked && !ready)}
+                    onPress={() =>
+                      locked ? proceed(provider) : setApproval({ provider })
+                    }
+                    style={[s.primary, !solo && s.secondary]}
+                  >
+                    <Text style={[s.primaryLabel, !solo && s.secondaryLabel]}>
+                      {locked ? "Check cart" : "Checkout"} on {name}
+                    </Text>
+                  </Button>
                 </>
               )}
-              {!outdated && store.minimumNote && (
-                <Text style={s.note}>{store.minimumNote}</Text>
-              )}
-              {!outdated && threshold !== null && threshold > 0 && (
-                <View style={s.delivery}>
-                  <Text style={s.note}>
-                    {subtotalPaise >= threshold
-                      ? "Free delivery"
-                      : `Add ${price(threshold - subtotalPaise)} for free delivery`}
-                    {" · estimated"}
-                  </Text>
-                  <View
-                    accessibilityRole="progressbar"
-                    accessibilityLabel={`Free delivery on ${name}`}
-                    accessibilityValue={{ min: 0, max: 100, now: progress }}
-                    style={s.track}
-                  >
-                    <View
-                      style={[s.filled, { height: 6, width: `${progress}%` }]}
-                    />
-                  </View>
-                </View>
-              )}
-              {!outdated && orders && (
-                <Text style={s.fine}>{feeNote(Object.values(lines))}</Text>
-              )}
-              <Button
-                accessibilityLabel={
-                  locked ? `Check cart on ${name}` : `Checkout on ${name}`
-                }
-                disabled={busy || !pin || (!locked && !ready)}
-                onPress={() =>
-                  locked ? proceed(provider) : setApproval({ provider })
-                }
-                style={[s.primary, !solo && s.secondary]}
-              >
-                <Text style={[s.primaryLabel, !solo && s.secondaryLabel]}>
-                  {locked ? "Check cart" : "Checkout"} on {name}
-                </Text>
-              </Button>
-              {!locked && items.some(needsReview) && (
+              {(out || !locked) && items.some(needsReview) && (
                 <Button
                   accessibilityLabel={`Check cart on ${name}`}
                   disabled={busy}
@@ -1385,7 +1488,7 @@ export function CartSheet({
                   <Text style={s.action}>Check cart on {name}</Text>
                 </Button>
               )}
-              {!items.some(needsReview) && (
+              {!out && !items.some(needsReview) && (
                 <Button
                   accessibilityLabel={`Mark ${name} order done and clear it`}
                   disabled={busy}
@@ -1436,6 +1539,7 @@ const s = StyleSheet.create({
     columnGap: space.s,
     rowGap: 2,
   },
+  sum: { gap: space.xs },
   amount: { ...type.heading, color: c.ivory, ...numerals },
   suggestion: { gap: space.s },
   auto: {

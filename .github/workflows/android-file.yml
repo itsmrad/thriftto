@@ -1,0 +1,131 @@
+name: Android file
+
+# The installable Android file, as a user gets it and as a test copy with the store switch.
+# Test branch only; never merged.
+on:
+  push:
+    branches: [test/android-file]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [user, test]
+    defaults:
+      run:
+        shell: bash
+    env:
+      LC_ALL: C.UTF-8
+      CI: "1"
+      EXPO_NO_DOTENV: "1"
+      # What the production profile of eas.json sets, and nothing more.
+      EXPO_PUBLIC_BUILD_PROFILE: production
+      EAS_BUILD_PROFILE: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Prove the source is the asked commit
+        run: |
+          cp apps/mobile/app.json "$RUNNER_TEMP/app.json"
+          cp android-file/target "$RUNNER_TEMP/target"
+          GIT_INDEX_FILE="$RUNNER_TEMP/index" git read-tree HEAD
+          GIT_INDEX_FILE="$RUNNER_TEMP/index" git rm -r -q --cached android-file .github/workflows/android-file.yml
+          tree=$(GIT_INDEX_FILE="$RUNNER_TEMP/index" git write-tree)
+          test "$tree" = "$(sed -n 's/^source_tree=//p' android-file/target)"
+          echo "source tree $tree"
+
+      - name: Prepare the app
+        timeout-minutes: 15
+        run: |
+          corepack pnpm install --frozen-lockfile
+          corepack pnpm --filter @thriftto/capture... build
+          corepack pnpm --filter @thriftto/mobile bundle:capture
+          python3 android-file/prepare.py release
+
+      - name: Put in the store switch
+        if: matrix.variant == 'test'
+        timeout-minutes: 10
+        run: |
+          store=$(sed -n 's/^store=//p' android-file/target)
+          echo "EXPO_PUBLIC_ONLY_STORES=$store" >>"$GITHUB_ENV"
+          bash android-file/switch.sh "$store"
+
+      - name: Nothing else differs from the source
+        run: |
+          changed=$(git status --porcelain --untracked-files=all -- . | cut -c4- | sort | tr '\n' ' ')
+          echo "differs from the source: $changed"
+          expected="apps/mobile/app.json apps/mobile/transport.ts "
+          if [[ "${{ matrix.variant }}" == test ]]; then
+            expected="apps/mobile/App.tsx apps/mobile/Shop.tsx apps/mobile/Stores.tsx apps/mobile/app.json apps/mobile/location-trace.ts apps/mobile/only-stores.ts apps/mobile/transport.ts "
+          fi
+          if [[ "$changed" != "$expected" && "$changed" != "${expected/apps\/mobile\/transport.ts /}" ]]; then
+            echo "expected: $expected"
+            exit 1
+          fi
+          git diff -- apps/mobile/app.json apps/mobile/transport.ts | sed -E 's/100(\.[0-9]+){3}/100.x.x.x/g'
+
+      - name: Android SDK
+        timeout-minutes: 10
+        run: |
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$manager" --licenses >/dev/null || true
+          "$manager" "platforms;android-37.0" "build-tools;37.0.0" >/dev/null ||
+            "$manager" "platforms;android-37" "build-tools;37.0.0" >/dev/null
+          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/37.0.0" >>"$GITHUB_ENV"
+
+      - name: Build the release file
+        timeout-minutes: 45
+        working-directory: apps/mobile
+        run: |
+          npx expo prebuild --platform android
+          cd android
+          echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g" >>gradle.properties
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+
+      - name: Sign with a key of this run only
+        run: |
+          KEY_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$KEY_PASSWORD"
+          export KEY_PASSWORD
+          key="$RUNNER_TEMP/throwaway.jks"
+          keytool -genkeypair -keystore "$key" -storepass:env KEY_PASSWORD -keypass:env KEY_PASSWORD \
+            -alias thriftto -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=thriftto"
+          mkdir -p "$RUNNER_TEMP/out"
+          "$BUILD_TOOLS/apksigner" sign --ks "$key" --ks-pass env:KEY_PASSWORD --v4-signing-enabled false \
+            --out "$RUNNER_TEMP/out/thriftto-${{ matrix.variant }}.apk" \
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          rm "$key"
+
+      - name: Check the finished file
+        run: |
+          apk="$RUNNER_TEMP/out/thriftto-${{ matrix.variant }}.apk"
+          python3 android-file/check.py "$apk" "${{ matrix.variant }}" "$RUNNER_TEMP/app.json" |
+            tee "$RUNNER_TEMP/out/check-${{ matrix.variant }}.txt"
+          cat "$RUNNER_TEMP/target" >>"$RUNNER_TEMP/out/check-${{ matrix.variant }}.txt"
+          (cd "$RUNNER_TEMP/out" && sha256sum "thriftto-${{ matrix.variant }}.apk")
+
+      - name: Upload the file
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: thriftto-${{ matrix.variant }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

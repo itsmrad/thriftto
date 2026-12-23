@@ -1,5 +1,10 @@
 import type { PageRead } from "@thriftto/capture";
-import { interruption, minutesListing } from "./address-search";
+import {
+  interruption,
+  minutesListing,
+  signInFacts,
+  signInWall,
+} from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
 import {
   NOW_HOME,
@@ -7,12 +12,18 @@ import {
   nowDestinations,
   searchDestinations,
 } from "./bridge";
-import { storeHost } from "./capture";
+import { type Provider, storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { minutesBanner } from "./minutes-hours";
-import { pageState } from "./page-state";
+import {
+  addressPrompt,
+  instamartWall,
+  type Page,
+  pageState,
+} from "./page-state";
 import { capturePath } from "./paths";
 import { observeSession } from "./session";
+import { stopWords } from "./stop-words";
 import { readerFor } from "./store-parser";
 
 type CaptureWindow = Window & {
@@ -21,6 +32,16 @@ type CaptureWindow = Window & {
   __thrifttoEnds?: unknown;
   __thrifttoQuery?: unknown;
 };
+
+/**
+ * How a store itself says that it has nothing for a search. Only these words prove "No matches":
+ * a blank, broken or half loaded page has no products either. A store without a line never says it.
+ */
+const emptyWords: Partial<Record<Provider, RegExp>> = {
+  // None for now. BigBasket's "0 Items" may be its basket's counter, so it waits for a look at the real empty page.
+};
+const errorWords =
+  /something went wrong|service (?:is )?(?:temporarily )?unavailable/i;
 
 const view = window as CaptureWindow;
 const settle = view.__thrifttoSettle;
@@ -87,6 +108,24 @@ function hold(cards: typeof steady & object) {
   later(250);
 }
 
+/** Which sign-in rule spoke, and what stood on the page. The app writes it to the development log only. */
+function facts(rule: string, gate: Page | undefined, more: string[]) {
+  const { secret, sheet, field } = signInFacts();
+  if (gate === "login") rule = secret ? "field" : "sheet";
+  if (gate === "covered" && rule === "none") rule = gate;
+  return [
+    rule,
+    sheet && "sheet",
+    field && "field",
+    // Behind a sheet or field the page's own text stays unread.
+    gate && "unread",
+    ...more,
+    gate === "location" && "address",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function poll() {
   if (!current()) return observer?.disconnect();
   const url = new URL(location.href);
@@ -101,17 +140,29 @@ function poll() {
       submit = nowSearch(view.__thrifttoQuery);
     }
     const elapsed = Date.now() - started;
-    const gate = interruption() ?? (needsNowLocation() ? "location" : "ok");
     const results = url.searchParams.has("searchKeyword");
+    // A check is read before anything is typed or pressed, on or beside a sheet, too.
+    const gate =
+      interruption(elapsed >= full) ??
+      (results ? undefined : stopWords(true)) ??
+      (needsNowLocation() ? "location" : "ok");
+    const covered = gate === "covered";
+    if (covered && elapsed < wait) {
+      steady = undefined;
+      later(250);
+      return;
+    }
     if (gate !== "ok" || !submit || (!results && !steady && elapsed >= wait)) {
       post(
         JSON.stringify({
           type: "thriftto-capture",
-          page: gate,
+          // A check page has no search to type into: say that, not "didn't load".
+          page: covered ? "ok" : gate === "ok" ? (stopWords() ?? gate) : gate,
           candidates: [],
           diagnostic: {
             cards: 0,
-            reason: gate === "ok" ? "searchIncomplete" : "none",
+            reason: covered || gate === "ok" ? "searchIncomplete" : "none",
+            ...(gate !== "ok" && { facts: facts("none", gate, []) }),
           },
         }),
       );
@@ -126,7 +177,8 @@ function poll() {
   const read = readerFor(url);
   if (!read) return;
   let report: PageRead | undefined;
-  const gate = interruption();
+  const elapsed = Date.now() - started;
+  const gate = interruption(elapsed >= full);
   if (minutes && (!gate || gate === "location")) {
     const hours = minutesBanner();
     if (hours) return post(hours);
@@ -151,23 +203,36 @@ function poll() {
   }
   if (!current()) return;
   let rows = report?.candidates ?? [];
-  const elapsed = Date.now() - started;
-  const page =
+  const found = Math.max(rows.length, report?.cardsSeen ?? 0);
+  const rendered = () =>
+    // biome-ignore lint/performance/useDomNodeTextContent: the rendered page, not inline script payloads.
+    initialDocument.body?.innerText ?? "";
+  let page =
+    // These stores' pages skip the reading below, so their check pages are read here.
+    (!gate && state ? stopWords(found > 0) : undefined) ??
     state ??
-    pageState(
-      Math.max(rows.length, report?.cardsSeen ?? 0),
-      elapsed >= full,
-      elapsed >= wait,
-    );
+    pageState(found, elapsed >= wait);
   if (!current()) return;
+  let rule = page === "login" ? "path" : "none";
+  // An address prompt beside it changes nothing: without the sign-in there are no prices.
+  // Amazon Now has such words above its products, too, so there they prove nothing.
+  if (
+    gate
+      ? // Instamart's wall can stand in a box of its own, over other words.
+        gate === "covered" && elapsed >= full && instamartWall()
+      : !nowStore &&
+        !found &&
+        (page === "ok" || page === "location") &&
+        ((elapsed >= full && signInWall.test(rendered())) ||
+          (elapsed >= wait && instamartWall()))
+  ) {
+    page = "login";
+    rule = "words";
+  }
   const blinkit =
     url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
-  const rendered = () =>
-    // biome-ignore lint/performance/useDomNodeTextContent: the rendered listing, not inline script payloads.
-    initialDocument.body?.innerText ?? "";
-  const bigbasketEmpty =
-    url.hostname === "www.bigbasket.com" &&
-    /(?:^|\n)0 items?(?:\n|$)/i.test(rendered());
+  const provider = blinkit ? "blinkit" : storeHost(url.hostname);
+  const empty = !!provider && !!emptyWords[provider]?.test(rendered());
   if (
     page === "ok" &&
     listing?.size &&
@@ -186,8 +251,11 @@ function poll() {
       rows = report.candidates;
     }
   }
+  const covered = page === "covered";
+  // The store's words don't end the wait: "0 Items" may be the basket's counter.
   const pending =
-    (page === "ok" && !bigbasketEmpty) ||
+    covered ||
+    page === "ok" ||
     (!gate && blinkit && page === "location" && elapsed < 1500);
   const waitingForCards =
     !rows.length ||
@@ -199,15 +267,33 @@ function poll() {
     return;
   }
   const seen = report?.cardsSeen ?? rows.length;
-  // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
+  // Cut short by the limit: a prompt that may pass isn't proven.
   const unfinished = !!report && !seen && pending && elapsed < full;
-  const reason = !report
-    ? "parserError"
-    : unfinished
-      ? "searchIncomplete"
-      : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
-        "none");
-  const provider = blinkit ? "blinkit" : storeHost(url.hostname);
+  // No products beside two offers to sign in can be a wall in words we don't know.
+  const unproven =
+    page === "ok" &&
+    !seen &&
+    (signInWall.test(rendered()) ||
+      /\b(?:log|sign)[- ]?in\b[\s\S]*\b(?:log|sign)[- ]?in\b/i.test(
+        rendered(),
+      ));
+  if (unproven) rule = "offers";
+  const reason = covered
+    ? "searchIncomplete"
+    : !report
+      ? "parserError"
+      : unfinished || unproven
+        ? "searchIncomplete"
+        : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
+          "none");
+  // They count after the whole wait, with nothing on the page against them.
+  const saysNone =
+    empty &&
+    !!report &&
+    !unfinished &&
+    !unproven &&
+    !rendered().includes("₹") &&
+    !errorWords.test(rendered());
   const message = JSON.stringify({
     type: "thriftto-capture",
     session: provider && observeSession(initialDocument, provider),
@@ -218,7 +304,7 @@ function poll() {
               candidate,
           )
         : [],
-    page: unfinished ? "ok" : page,
+    page: unfinished || covered ? "ok" : page,
     ...(wait
       ? {
           diagnostic: {
@@ -227,11 +313,29 @@ function poll() {
             ...(page === "ok" &&
               !seen &&
               rendered().includes("₹") && { unread: true }),
+            ...(page === "ok" && !seen && saysNone && { empty: true }),
+            ...((page !== "ok" || !seen) && {
+              facts: facts(
+                rule,
+                gate,
+                gate
+                  ? []
+                  : [
+                      rendered().includes("₹") ? "rupee" : "",
+                      page === "location" || addressPrompt.test(rendered())
+                        ? "address"
+                        : "",
+                      rendered().trim() ? "" : "blank",
+                      errorWords.test(rendered()) ? "broken" : "",
+                    ],
+              ),
+            }),
           },
         }
       : {}),
   });
-  if (!rows.length || !wait) return post(message);
+  // A check seen once is the answer: cards read after it don't take it back.
+  if (page === "captcha" || !rows.length || !wait) return post(message);
   const cards = `${rows.length}/${report?.cardsSeen ?? 0}`;
   if (steady?.cards === cards) steady.message = message;
   else steady = { cards, since: Date.now(), message };

@@ -111,6 +111,10 @@ type ParserDiagnostic = {
   reason: (typeof REASONS)[number];
   /** No card was read, though the page shows prices. */
   unread?: true;
+  /** The store itself says that it has nothing. */
+  empty?: true;
+  /** The sign-in rule that spoke and what stood on the page, in fixed words. */
+  facts?: string;
 };
 
 function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
@@ -118,15 +122,32 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
   const record = value as Record<string, unknown>;
   const reason = REASONS.find((key) => key === record.reason);
   const cards = record.cards;
+  const facts =
+    typeof record.facts === "string" &&
+    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?$/.test(
+      record.facts,
+    )
+      ? record.facts
+      : undefined;
   if (
     reason &&
     typeof cards === "number" &&
     Number.isInteger(cards) &&
     cards >= 0 &&
     cards <= 400 &&
-    Object.keys(record).length === (record.unread === true ? 3 : 2)
+    Object.keys(record).length ===
+      2 +
+        Number(record.unread === true) +
+        Number(record.empty === true) +
+        Number(!!facts)
   )
-    return { cards, reason, ...(record.unread === true && { unread: true }) };
+    return {
+      cards,
+      reason,
+      ...(record.unread === true && { unread: true }),
+      ...(record.empty === true && { empty: true }),
+      ...(facts && { facts }),
+    };
 }
 const PRICE = /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/;
 const PIN = /^[1-9][0-9]{5}$/;

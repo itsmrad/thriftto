@@ -7,6 +7,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -39,6 +40,7 @@ import {
   setQuantity,
   unconfirmPrices,
 } from "./cart";
+import type { Header } from "./confirm-area";
 import type { TestAdd } from "./dev-e2e";
 import { brands, byBrand, type Sort, sortProducts, suggest } from "./grid";
 import { Home } from "./Home";
@@ -89,16 +91,19 @@ import {
   activeSyncStores,
   type Connection,
   connectionState,
+  fitting,
   initialConnection,
   instamartRefused,
   type Job,
   missingStores,
+  onFirstPage,
   openStoreCount,
   PRODUCTION_PARALLEL,
   replied,
   type StoreResult,
   setupPage,
   startSearch,
+  stopped,
 } from "./search";
 import {
   addError,
@@ -110,6 +115,7 @@ import {
   type ProductPacks,
   relevance,
 } from "./shopping";
+import { pointStores, storePoint } from "./store-point";
 import { numerals, radius, space, type } from "./tokens";
 import {
   Button,
@@ -174,7 +180,8 @@ function SearchBar({
         returnKeyType="search"
         autoCapitalize="none"
         autoCorrect={false}
-        selectTextOnFocus
+        // Android selects again when the box changes size, so it would replace the first letter.
+        selectTextOnFocus={design.ios || !focused}
         placeholder={`Search \u201C${placeholders[hint]}\u201D`}
         placeholderTextColor={c.placeholder}
         keyboardAppearance={scheme}
@@ -455,12 +462,15 @@ export function Locations({
   );
 }
 
+/** A search to run again once a store connects. `asked`: it is still the user's own request. */
+type Unanswered = { text: string; asked: boolean };
+
 function Compare() {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
   /** A search that no store has answered yet. It runs once, when a store connects. */
-  const [unanswered, setUnanswered] = useState<string>();
+  const [unanswered, setUnanswered] = useState<Unanswered>();
   const devSession = useRef<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -474,6 +484,10 @@ function Compare() {
   >({});
   /** An Instamart refusal, or the newer reason that replaced it, kept apart from search results. */
   const [refusal, setRefusal] = useState<StoreResult>();
+  /** Checks and refusals by store, so that the store list still shows them. */
+  const [stops, setStops] = useState<Partial<Record<Provider, StoreResult>>>(
+    {},
+  );
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
   const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
@@ -485,7 +499,10 @@ function Compare() {
         ...answered.map((provider) => heardKey(provider, item)),
       ];
     });
+  /** Stores with prices read by a search, a list or the cart, and not dropped since. */
+  const pricesRead = useRef(new Set<Provider>());
   const dropOffers = (provider: Provider) => {
+    pricesRead.current.delete(provider);
     setBasketOffers((items) =>
       items.filter((item) => item.provider !== provider),
     );
@@ -511,6 +528,13 @@ function Compare() {
   /** Stores that gave prices while their place was in doubt. */
   const readInDoubt = useRef(new Set<Provider>());
   const [drops, setDrops] = useState<Drops>({});
+  /** What each store's page showed as its place, since its last visit. Only for the store list; never saved. */
+  const [places, setPlaces] = useState<
+    Partial<Record<Provider, Header | null>>
+  >({});
+  const latestPlaces = useRef(places);
+  /** Stores whose place is read on the user's word. Their earlier prices may be from another place. */
+  const asked = useRef(new Set<Provider>());
   const [debug, setDebug] = useState(false);
   const [sku, setSku] = useState<string>();
   const [picker, setPicker] = useState(false);
@@ -553,6 +577,12 @@ function Compare() {
     firstRun,
     reset,
     unshown = [],
+    byYou = [],
+    elsewhere = [],
+    differs,
+    sayYes,
+    takeBack,
+    heard,
     unread: storesUnread,
     readAgain,
   } = useConnected(ready && !unread, savedArea);
@@ -595,18 +625,23 @@ function Compare() {
   const [cartOpen, setCartOpen] = useState(false);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
+  // Never a look on its own at a store that refused, wanted a check or asked for a sign-in.
   const rechecks = doubted.filter(
-    (provider) => connected.includes(provider) && !queue.includes(provider),
+    (provider) =>
+      connected.includes(provider) &&
+      !queue.includes(provider) &&
+      !stops[provider],
   );
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
    * A place that is only read again also goes on behind the cart, where its prices count.
    */
+  const wanted = cartOpen ? rechecks : [...rechecks, ...queue];
   const activeSync =
     jobs.length || listSearching || (cartOpen && cartWorking) || page
       ? []
-      : activeSyncStores(cartOpen ? rechecks : [...rechecks, ...queue]);
+      : activeSyncStores(wanted);
   const [orders, setOrders] = useState<OrderSession>();
   const [handoff, setHandoff] = useState<Provider>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
@@ -656,11 +691,20 @@ function Compare() {
     !!query.trim() &&
     (Object.keys(storeResults).length > 0 || !connected.length);
 
-  const missing = missingStores(storeResults, connected);
+  /** The one answer to "do this store's prices count?" for the results, the cart, its plan, checkout and the list. */
+  const counting = useMemo(
+    () => connected.filter((provider) => !elsewhere.includes(provider)),
+    [connected, elsewhere],
+  );
+  const counted = useMemo(
+    () => found.filter((item) => !elsewhere.includes(item.provider)),
+    [found, elsewhere],
+  );
+  const missing = missingStores(storeResults, counting);
 
   const now = useQuoteTime();
   const matches = useProducts(
-    found,
+    counted,
     connected,
     unshown,
     jobs.length ? undefined : ask,
@@ -718,6 +762,14 @@ function Compare() {
     cancelSearch();
   }
   /** A store's own page goes first: that store leaves the sync, and the others go on after it. */
+  /** Without a place name the store's place can't be read, so it is asked for before a store is connected. The cart's PIN isn't enough. */
+  function askPlace(next: Visible) {
+    if (area?.locality || (cartPin && connected.includes(next.provider)))
+      return false;
+    setPendingStore(next);
+    setPicker(true);
+    return true;
+  }
   function visitStore(provider: Provider) {
     cancelSearch();
     setRetried((stores) => stores.filter((store) => store !== provider));
@@ -741,17 +793,52 @@ function Compare() {
   }, [connected, unshown]);
   /** From here on the store's prices count nowhere, old or new, until its place is confirmed again. */
   function doubt(provider: Provider) {
+    keepPlace(provider);
     // Its place changes a second time, so what was read after the first change can't be confirmed any more.
     if (doubted.includes(provider) && readInDoubt.current.has(provider))
       dropPrices(provider);
-    if (!confirmed.current.includes(provider)) return;
-    connect(provider, true);
+    if (
+      !confirmed.current.includes(provider) &&
+      !(connected.includes(provider) && elsewhere.includes(provider))
+    )
+      return;
+    connect(provider, true, true);
     setDoubted((stores) => [
       ...stores.filter((store) => store !== provider),
       provider,
     ]);
   }
-  function noteRead(provider: Provider) {
+  function keepPlace(provider: Provider, header?: Header | null) {
+    latestPlaces.current = { ...latestPlaces.current, [provider]: header };
+    setPlaces(latestPlaces.current);
+  }
+  /** A yes stands only for exactly the header it was given for. */
+  async function readPlace(provider: Provider, header: Header | null) {
+    const drop = asked.current.has(provider);
+    keepPlace(provider, header);
+    const still = () => latestPlaces.current[provider] === header;
+    if (!(await heard(provider, header, still))) return;
+    if (drop) dropPrices(provider);
+    else readInDoubt.current.delete(provider);
+  }
+  /** The user wants to see what the store shows now. */
+  function look(provider: Provider) {
+    asked.current.add(provider);
+    setDoubted((stores) => [
+      ...stores.filter((store) => store !== provider),
+      provider,
+    ]);
+  }
+  async function confirmArea(provider: Provider) {
+    const header = latestPlaces.current[provider];
+    const still = () => latestPlaces.current[provider] === header;
+    if (!header || !(await sayYes(provider, header, still))) return;
+    // Read before the yes, so maybe at another place.
+    dropPrices(provider);
+    compareAgain(provider);
+  }
+  function noteRead(provider: Provider, outcome?: StoreResult) {
+    if (outcome?.status === "found") pricesRead.current.add(provider);
     if (!confirmed.current.includes(provider))
       readInDoubt.current.add(provider);
   }
@@ -771,12 +858,22 @@ function Compare() {
     providers: readonly Provider[] = connected,
     report?: (result: StoreResult) => void,
     verify = false,
+    /** The user asked for this search, not the app by itself. */
+    asked = false,
   ) {
     if (!providers.length) return;
+    const starting = onFirstPage(asked ? providers : [], clearStops);
+    // A search the app repeats keeps the answer of a store that asked for a sign-in: only the user's own asks it again.
+    const before = (provider: Provider) => {
+      const stop = asked || report ? undefined : stops[provider];
+      return stop && connectionState(stop) === "login" ? stop : undefined;
+    };
     const score = relevance(next);
     if (providers.includes("instamart")) setRefusal(undefined);
     setStoreResults(
-      Object.fromEntries(providers.map((provider) => [provider, "loading"])),
+      Object.fromEntries(
+        providers.map((provider) => [provider, before(provider) ?? "loading"]),
+      ),
     );
     setFound([]);
 
@@ -784,11 +881,14 @@ function Compare() {
       parallel: PRODUCTION_PARALLEL,
       ...(pin ? { pin } : {}),
       query: next,
-      connected: providers,
-      mount: setJobs,
+      connected: providers.filter((provider) => !before(provider)),
+      mount: (active) => {
+        starting(active);
+        setJobs(active);
+      },
       moved: doubt,
       update: (provider, outcome) => {
-        noteRead(provider);
+        noteRead(provider, outcome);
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         const inconclusive =
@@ -796,41 +896,47 @@ function Compare() {
           outcome.status === "timed_out" ||
           (outcome.status === "attention" &&
             (outcome.reason === "error" ||
+              outcome.reason === "unreadable" ||
+              outcome.reason === "unverified" ||
               outcome.reason === "quickService" ||
               instamartRefused(provider, outcome)));
-        if (verify || !inconclusive) record(provider, state);
-        let result = outcome;
-        if (outcome.status === "found") {
-          const items = verify ? outcome.items : outcome.items.filter(score);
+        // It may be asked for at one product only, so the store stays connected and the next search asks again.
+        if (state === "login" && !verify) noteSignIn(provider, outcome);
+        else if (verify || !inconclusive) record(provider, state);
+        const result = verify ? outcome : fitting(outcome, score);
+        if (result.status === "found") {
+          const { items } = result;
           if (!verify && provider === "zepto")
             items.sort((a, b) => score(b) - score(a));
-          result = items.length
-            ? { ...outcome, items }
-            : {
-                ...(outcome.unconfirmed
-                  ? { status: "attention", ...outcome.unconfirmed }
-                  : { status: "no_results" }),
-                ...(outcome.diagnostic
-                  ? { diagnostic: outcome.diagnostic }
-                  : {}),
-              };
           setFound((previous) => [...previous, ...items]);
         }
+        noteStop(provider, result);
         setStoreResults((all) => ({ ...all, [provider]: result }));
         report?.(result);
       },
       done: (items) => {
         if (run.current !== current) return;
         run.current = null;
+        // Which stores are elsewhere may have changed since the search began.
+        const count = items.filter(
+          (item) =>
+            score(item) && !wereElsewhere.current.includes(item.provider),
+        ).length;
         AccessibilityInfo.announceForAccessibility(
-          `${items.filter(score).length} prices from your stores`,
+          `${count} prices from your stores`,
         );
       },
     });
     run.current = current;
   }
 
-  function submit(next: string, location = area, providers = connected) {
+  /** `asked`: the user asked for this search, so it isn't one the app runs again by itself. */
+  function submit(
+    next: string,
+    location = area,
+    providers = connected,
+    asked = true,
+  ) {
     if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
@@ -843,7 +949,7 @@ function Compare() {
 
     setDraft(next);
     setQuery(next);
-    setUnanswered(providers.length ? undefined : next);
+    setUnanswered(providers.length ? undefined : { text: next, asked });
     cancelSearch();
     setFound([]);
     setStoreResults({});
@@ -858,14 +964,15 @@ function Compare() {
       setPicker(true);
       return;
     }
-    beginSearch(next, location.pin, providers);
+    beginSearch(next, location.pin, providers, asked);
   }
   function beginSearch(
     next: string,
     pin: string,
     providers: readonly Provider[],
+    asked: boolean,
   ) {
-    searchStores(next, pin, providers);
+    searchStores(next, pin, providers, undefined, false, asked);
     scroll.current?.scrollToOffset({ offset: 0, animated: !reduced });
     if (!live) return;
     const controller = new AbortController();
@@ -887,8 +994,10 @@ function Compare() {
     );
   }
 
-  const searchAgain = useEffectEvent((text: string) => {
-    if (text === query && draft === query && !searched) submit(text);
+  const searchAgain = useEffectEvent(({ text, asked }: Unanswered) => {
+    // A search that never started is still the user's; one the app repeats is not.
+    if (text === query && draft === query && !searched)
+      submit(text, area, connected, asked);
   });
   // It waits while the box is in use, as a search would take the keyboard away, and while a
   // store's page or the cart is open, so that no store gets two pages.
@@ -898,13 +1007,40 @@ function Compare() {
     searchAgain(unanswered);
   }, [unanswered, connected.length, typing, page, cartOpen]);
 
+  /** A check or a refusal takes the store out of the setup that is waiting. */
+  function noteStop(provider: Provider, outcome?: StoreResult) {
+    if (!outcome || !stopped(outcome)) return;
+    setStops((all) => ({ ...all, [provider]: outcome }));
+    setQueue((stores) => stores.filter((store) => store !== provider));
+  }
+  /** The store stays connected, but the app doesn't ask it again by itself. */
+  function noteSignIn(provider: Provider, outcome?: StoreResult) {
+    if (!outcome || connectionState(outcome) !== "login") return;
+    setStops((all) => ({ [provider]: outcome, ...all }));
+    // A guest may be shown another place than the one the user said yes to.
+    takeBack(provider);
+  }
+  /**
+   * Only the user clears a stop, never a later answer: another page may answer late. A page
+   * they asked for clears it when it starts to load, not before: it may never start.
+   */
+  function clearStops(providers: readonly Provider[]) {
+    setStops((all) => {
+      const rest = { ...all };
+      for (const provider of providers) delete rest[provider];
+      return rest;
+    });
+  }
+
   /** The list or the cart read this store, maybe a new price. */
   function readElsewhere(provider: Provider, outcome?: StoreResult) {
-    noteRead(provider);
+    noteRead(provider, outcome);
     answered(provider, outcome);
+    noteSignIn(provider, outcome);
   }
   /** An Instamart answer from outside the main search replaces an old refusal. */
   function answered(provider: Provider, outcome?: StoreResult) {
+    noteStop(provider, outcome);
     if (provider !== "instamart") return;
     const reason = outcome && "url" in outcome ? outcome : undefined;
     setRefusal((old) =>
@@ -925,9 +1061,13 @@ function Compare() {
         unconfirmPrices(current, pin ? { pin } : {}),
       );
     reset(!pin);
+    latestPlaces.current = {};
+    setPlaces({});
     setSynced([]);
+    pricesRead.current.clear();
     setLastStore(undefined);
     setRefusal(undefined);
+    setStops({});
     setStoreResults({});
     setFound([]);
     setBasketOffers([]);
@@ -976,10 +1116,15 @@ function Compare() {
       previous.includes(provider) ? previous : [...previous, provider],
     );
   }
-  function syncStores(first?: Visible) {
+  /** A typed area's map point is looked up before the page of a store that needs it asks. */
+  function lookUp(ask: "setup" | "retry", next = area) {
+    if (next) void storePoint(next, Location, ask);
+  }
+  function syncStores(first?: Visible, next = area) {
     cancel();
     setSynced([]);
     setRefusal(undefined);
+    setStops({});
     setStoreResults({});
     setFound([]);
     // While the saved data can't be read, this may be the first run too.
@@ -994,6 +1139,7 @@ function Compare() {
       setPage(setupPage(first.provider, "address"));
     else if (first) providers.unshift(first.provider);
     setQueue(providers);
+    lookUp("setup", next);
   }
   function selectArea(next: Area) {
     setManual(false);
@@ -1009,7 +1155,7 @@ function Compare() {
   function applyArea(next: Area) {
     if (next.locality || next.pin !== area?.pin) changeArea(next);
     if (next.locality && !sameDeliveryArea(area, next)) {
-      syncStores(pendingStore);
+      syncStores(pendingStore, next);
       setPendingStore(undefined);
       return;
     }
@@ -1023,6 +1169,7 @@ function Compare() {
   function removeStore(provider: Provider) {
     if (!connected.includes(provider)) return;
     disconnect(provider);
+    clearStops([provider]);
     if (provider === "instamart") setRefusal(undefined);
     setSynced((previous) => previous.filter((store) => store !== provider));
     setFound([]);
@@ -1199,6 +1346,30 @@ function Compare() {
     dropFound(provider);
     dropResult(provider);
   }
+  const wereElsewhere = useRef(elsewhere);
+  const dropElsewhere = useEffectEvent(() => {
+    const before = wereElsewhere.current;
+    wereElsewhere.current = elsewhere;
+    for (const provider of PROVIDERS)
+      if (before.includes(provider) !== elsewhere.includes(provider))
+        dropPrices(provider);
+    if (elsewhere.every((provider) => before.includes(provider))) return;
+    // For good, as the price would come back with the store. A sheet with nothing left closes.
+    const without = (opened: ProductPacks | undefined) => {
+      const packs = opened?.packs
+        .map((pack) => ({
+          ...pack,
+          items: pack.items.filter((i) => !elsewhere.includes(i.provider)),
+        }))
+        .filter((pack) => pack.items.length);
+      return opened && packs?.length ? { ...opened, packs } : undefined;
+    };
+    setAddFor(without);
+    setDetails(without);
+  });
+  // What was read before belongs to another place, both when a store turns out to be elsewhere and when it is back.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: It runs when a store leaves or comes back.
+  useLayoutEffect(() => dropElsewhere(), [elsewhere]);
   function dropFound(provider: Provider) {
     setFound((items) => items.filter((item) => item.provider !== provider));
     dropOffers(provider);
@@ -1223,15 +1394,20 @@ function Compare() {
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
     const old = storeResults[provider];
-    if (old) setUnanswered(query);
+    if (old) setUnanswered({ text: query, asked: false });
     if (
       !connected.includes(provider) ||
       (unshown.includes(provider) &&
-        (!doubted.includes(provider) || readInDoubt.current.has(provider)))
+        (!doubted.includes(provider) ||
+          asked.current.has(provider) ||
+          readInDoubt.current.has(provider)))
     )
       dropPrices(provider);
     else if (old && !replied(old)) dropResult(provider);
     setDoubted((stores) => stores.filter((store) => store !== provider));
+    // Its prices were read since, so no sign-in was needed.
+    const stop = stops[provider];
+    if (stop && connectionState(stop) === "login") clearStops([provider]);
     connect(provider, pinNotShown);
   }
 
@@ -1249,25 +1425,27 @@ function Compare() {
       if (page.provider === "instamart") setRefusal(undefined);
       connectStore(page.provider, pinNotShown);
       if (moved) setDoubted((stores) => [...stores, page.provider]);
-      if (!showing) {
-        // No search now, so old results without this store must not come back.
-        setStoreResults({});
-        setFound([]);
-      } else if (
-        query.trim() &&
-        (unshown.includes(page.provider) || storeResults[page.provider])
-      )
-        // A failed check may have disconnected it, and this render doesn't know it is back.
-        submit(
-          query,
-          area,
-          PROVIDERS.filter(
-            (provider) =>
-              provider === page.provider || connected.includes(provider),
-          ),
-        );
+      compareAgain(page.provider);
     }
     setPage(undefined);
+  }
+  /** The store counts again, so the search on screen runs once more with it. */
+  function compareAgain(store: Provider) {
+    if (!showing) {
+      // No search now, so old results without this store must not come back.
+      setStoreResults({});
+      setFound([]);
+    } else if (query.trim() && (unshown.includes(store) || storeResults[store]))
+      // A failed check may have disconnected it, and this render doesn't know it is back.
+      submit(
+        query,
+        area,
+        PROVIDERS.filter(
+          (provider) => provider === store || connected.includes(provider),
+        ),
+        // The app repeats it by itself, so it clears no refusal.
+        false,
+      );
   }
 
   return (
@@ -1434,6 +1612,7 @@ function Compare() {
               <Results
                 pending={queue}
                 unshown={unshown}
+                elsewhere={elsewhere}
                 states={states}
                 reduced={reduced}
                 connected={connected}
@@ -1445,10 +1624,11 @@ function Compare() {
                     mode === "address"
                       ? setupPage(provider, "address")
                       : { provider, uri, mode };
-                  if (!area?.locality && !cartPin) {
-                    setPendingStore(next);
-                    setPicker(true);
-                  } else setPage(next);
+                  if (!askPlace(next)) {
+                    if (mode === "address" && pointStores.includes(provider))
+                      lookUp("retry");
+                    setPage(next);
+                  }
                 }}
               />
             )}
@@ -1543,13 +1723,15 @@ function Compare() {
               pin={ready ? area?.pin : undefined}
               ask={ask}
               cart={cart}
-              connected={connected}
+              connected={counting}
+              elsewhere={connected.filter((p) => elsewhere.includes(p))}
               unconfirmed={unshown}
               rechecking={doubted}
               reduced={reduced}
               searching={jobs.length > 0}
               working={setListSearching}
               answered={readElsewhere}
+              asked={clearStops}
               drops={drops}
               moved={doubt}
               add={(lines) => {
@@ -1639,6 +1821,7 @@ function Compare() {
           missing={missing}
           cart={cart}
           connected={connected}
+          elsewhere={elsewhere}
           now={now}
           reduced={reduced}
           close={() => setAddFor(undefined)}
@@ -1659,6 +1842,7 @@ function Compare() {
           product={latest(details)}
           unconfirmed={unsureOn(latest(details))}
           connected={connected}
+          elsewhere={elsewhere}
           missing={missing}
           initial={0}
           now={now}
@@ -1687,11 +1871,18 @@ function Compare() {
               ...current.filter((store) => store !== provider),
               ...(again ? [provider] : []),
             ]);
-            if (!again)
+            if (!again) {
+              asked.current.delete(provider);
               setDoubted((stores) =>
                 stores.filter((store) => store !== provider),
               );
+            }
             if (recheck) return;
+            const passed =
+              provider === "instamart" &&
+              located.current.has(`${runId}:${provider}`);
+            if (again && !passed && pointStores.includes(provider))
+              lookUp("retry");
             setQueue((current) => {
               const rest = current.filter((store) => store !== provider);
               return again ? [...rest, provider] : rest;
@@ -1706,7 +1897,15 @@ function Compare() {
               key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}:${recheck}`}
               checkOnly={recheck}
               movedAway={() => doubt(provider)}
+              read={(header) => void readPlace(provider, header)}
               background
+              // Only where giving up lets a waiting store start. Android's page says it is there only once loaded.
+              hurry={
+                Platform.OS === "ios" &&
+                !retry &&
+                !recheck &&
+                wanted.length > activeSync.length
+              }
               displayArea={area}
               page={setupPage(provider, "address")}
               pin={area.pin}
@@ -1717,7 +1916,9 @@ function Compare() {
               done={(missing, moved) => {
                 if (syncRun.current !== runId) return;
                 if (recheck) {
-                  if (!missing) {
+                  if (!missing && asked.current.has(provider))
+                    connectStore(provider);
+                  else if (!missing) {
                     // Reading changed nothing, so prices read since are for this place too.
                     readInDoubt.current.delete(provider);
                     connect(provider);
@@ -1745,10 +1946,14 @@ function Compare() {
                   (outcome?.status === "timed_out" ||
                     outcome?.status === "no_results" ||
                     (outcome?.status === "attention" &&
-                      outcome.reason === "error"))
+                      ((outcome.reason === "error" && !outcome.busy) ||
+                        outcome.reason === "unreadable")))
                 )
                   return complete(true);
                 if (recheck) {
+                  noteStop(provider, outcome);
+                  if (!answer && typeof state !== "object")
+                    void readPlace(provider, null);
                   // Whatever the reason, the store stays, as "Location not confirmed".
                   if (typeof state === "object") record(provider, state);
                   else if (instamartRefused(provider, outcome))
@@ -1777,24 +1982,32 @@ function Compare() {
           pending={queue}
           syncAll={() => syncStores()}
           unshown={unshown}
+          byYou={byYou}
+          differs={differs}
+          elsewhere={elsewhere}
+          looking={doubted}
+          places={places}
+          look={look}
+          confirmArea={(provider) => void confirmArea(provider)}
+          takeBack={takeBack}
           synced={synced}
           area={area}
           editLocation={() => setPicker(true)}
           after={lastStore}
           states={states}
           connected={connected}
-          results={
-            refusal ? { ...storeResults, instamart: refusal } : storeResults
-          }
+          results={{
+            ...storeResults,
+            ...stops,
+            ...(refusal && { instamart: refusal }),
+          }}
           open={(next) => {
             visitStore(next.provider);
             // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
-            if (next.mode !== "session" && !area?.locality && !cartPin) {
-              setPendingStore(next);
-              setPicker(true);
-              return;
-            }
+            if (next.mode !== "session" && askPlace(next)) return;
             setLastStore(next.provider);
+            if (next.mode === "address" && pointStores.includes(next.provider))
+              lookUp("retry");
             setPage(next);
           }}
           disconnect={(provider) => {
@@ -1831,13 +2044,17 @@ function Compare() {
           cart={cart}
           update={updateCart}
           answered={readElsewhere}
+          asked={clearStops}
           moved={doubt}
-          connected={connected}
+          connected={counting}
+          elsewhere={elsewhere}
           unconfirmed={unshown}
           rechecking={doubted}
           working={setCartWorking}
           open={(next) => {
             setCartOpen(false);
+            // Buying, checkout and a store's own check go on without a place.
+            if (next.mode === "address" && askPlace(next)) return;
             setPage(next);
           }}
           close={() => {
@@ -1852,8 +2069,11 @@ function Compare() {
       {page && (
         <StorePage
           observe={observe}
+          session={sessions?.[page.provider]}
+          openPage={setPage}
           displayArea={area}
           synced={() => markSynced(page.provider)}
+          read={(header) => void readPlace(page.provider, header)}
           pin={area?.pin}
           locality={area?.locality}
           reconcile={
@@ -1897,7 +2117,16 @@ function Compare() {
               ? () => answered(page.provider)
               : undefined
           }
+          tried={() => clearStops([page.provider])}
+          limited={(reason) =>
+            noteStop(page.provider, {
+              status: "attention",
+              reason,
+              url: page.uri,
+            })
+          }
           unverified={(state, outcome) => {
+            noteStop(page.provider, outcome);
             if (instamartRefused(page.provider, outcome))
               return setRefusal(outcome);
             if (page.provider === "instamart") setRefusal(undefined);
@@ -1905,6 +2134,14 @@ function Compare() {
               setSynced((previous) =>
                 previous.filter((store) => store !== page.provider),
               );
+            // A failed check says nothing about prices read before it, unless the store asks for its place.
+            if (
+              connected.includes(page.provider) &&
+              pricesRead.current.has(page.provider) &&
+              outcome.status !== "closed" &&
+              !(outcome.status === "attention" && outcome.reason === "location")
+            )
+              return;
             failStore(page.provider, state, outcome);
           }}
           close={() => {
@@ -1936,7 +2173,7 @@ function Compare() {
           confirm={() => {
             whenSaved(switchTo, () => {
               changeArea(switchTo);
-              if (switchTo.locality) syncStores(pendingStore);
+              if (switchTo.locality) syncStores(pendingStore, switchTo);
             });
             setPendingStore(undefined);
             setSwitchTo(undefined);

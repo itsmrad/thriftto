@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { buildSync } from "esbuild";
-import { createElement as h } from "react";
+import { createElement as h, useEffect } from "react";
 import { act, create } from "react-test-renderer";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,12 +31,14 @@ const app = (fees) =>
 const noop = () => {};
 const subscribe = () => ({ remove: noop });
 const watching = new Set();
+const announced = [];
 const native = {
   Platform: { OS: "ios" },
-  Easing: { out: noop },
+  Easing: { out: noop, bezier: noop },
   Appearance: { getColorScheme: () => "light" },
   AccessibilityInfo: {
-    announceForAccessibility: noop,
+    announceForAccessibility: (text) => announced.push(text),
+    sendAccessibilityEvent: noop,
     isReduceMotionEnabled: async () => true,
     addEventListener: subscribe,
   },
@@ -98,6 +100,18 @@ for (const name of [
 ])
   native[name] = name;
 
+/** A test may set `OS` before it launches the app. */
+export const platform = native.Platform;
+
+/** Every address a store page was mounted with or sent to, in order, since the app was launched. */
+const loads = [];
+function Web(props) {
+  useEffect(() => {
+    if (props.source.uri) loads.push(props.source.uri);
+  }, [props.source.uri]);
+  return h("Web", props);
+}
+
 /** A real Response reads its body some turns later, sometimes after the step that asked for it. */
 const reply = (body, status = 200) => ({
   ok: status < 400,
@@ -111,8 +125,10 @@ export async function launch(
   stores = ["blinkit", "zepto"],
   replay,
   fees = "known-fees",
+  /** What an earlier start of the app left on the phone. */
+  kept,
 ) {
-  if (!replay)
+  if (!replay && !kept)
     t.mock.timers.enable({
       apis: ["setTimeout", "setInterval", "Date"],
       now: Date.parse("2026-01-01T09:00:00Z"),
@@ -120,9 +136,9 @@ export async function launch(
   // Without this the lookup of a store's position asks the real service. Its late answer clears a timer of a later test.
   if (!replay && !globalThis.fetch.mock)
     t.mock.method(globalThis, "fetch", async () => reply(null, 404));
-  const saved = new Map();
+  const saved = kept ?? new Map();
   const scope = randomUUID();
-  if (!first) {
+  if (!first && !kept) {
     saved.set(
       "thriftto.confirmedPin",
       JSON.stringify({ pin: "560001", locality: "Test City", scope }),
@@ -132,6 +148,7 @@ export async function launch(
       JSON.stringify({
         scope,
         placeRule: 1,
+        unshown: [],
         ...Object.fromEntries(stores.map((store) => [store, "connected"])),
       }),
     );
@@ -147,6 +164,7 @@ export async function launch(
   };
   const alerts = [],
     requests = [];
+  loads.length = 0;
   const deps = {
     "react-native": {
       ...native,
@@ -162,7 +180,7 @@ export async function launch(
       SafeAreaProvider: "Provider",
       SafeAreaView: "Safe",
     },
-    "react-native-webview": { WebView: replay?.WebView ?? "Web" },
+    "react-native-webview": { WebView: replay?.WebView ?? Web },
     "react-native-svg": Object.assign(() => null, {
       Path: "Path",
       Defs: "Defs",
@@ -176,7 +194,12 @@ export async function launch(
       setItemAsync: storage.setItem,
       deleteItemAsync: storage.removeItem,
     },
-    "expo-crypto": { randomUUID },
+    "expo-crypto": {
+      randomUUID,
+      CryptoDigestAlgorithm: { SHA256: "sha256" },
+      digestStringAsync: async (kind, text) =>
+        createHash(kind).update(text).digest("hex"),
+    },
     "expo-glass-effect": {
       isGlassEffectAPIAvailable: () => false,
       isLiquidGlassAvailable: () => false,
@@ -227,6 +250,11 @@ export async function launch(
   });
   t.after(async () => act(async () => root.unmount()));
   const hosts = () => root.root.findAll((n) => typeof n.type === "string");
+  const texts = (nodes) =>
+    nodes
+      .filter((n) => n.type === "Text")
+      .map((n) => [n.props.children].flat().join(""))
+      .join(" | ");
   const labels = () =>
     hosts()
       .map((n) => n.props.accessibilityLabel)
@@ -282,7 +310,11 @@ export async function launch(
         .map((w) => w.source.uri)
         .join(","),
     );
-    const script = await load(web);
+    const loaded = await load(web);
+    // Amazon Now's own page has the same address, so its script may be the one kept for it.
+    const script = web.injectedJavaScript?.includes("const context=")
+      ? web.injectedJavaScript
+      : loaded;
     const context = JSON.parse(
       /const context=(.*?);/.exec(script)?.[1] ?? "null",
     );
@@ -299,6 +331,11 @@ export async function launch(
                 page,
                 candidates,
                 session,
+                // No products stands for the store's own "nothing found".
+                ...(page === "ok" &&
+                  !candidates.length && {
+                    diagnostic: { cards: 0, reason: "notProduct", empty: true },
+                  }),
               }),
       }),
     );
@@ -309,8 +346,15 @@ export async function launch(
   }
   return {
     alerts,
+    loads,
+    script: (url) => scripts.get(url),
     storage,
+    saved,
+    /** What the app hands to its store list. */
+    list: () => root.root.find((n) => n.type?.name === "ConnectStores").props,
     requests,
+    /** What a screen reader was told, in all tests of this file. */
+    announced,
     search,
     labels,
     label,
@@ -334,10 +378,11 @@ export async function launch(
             .findAllByType("Text")
             .some((text) => /^₹\d/.test(text.props.children)),
         ),
-    text: () =>
+    text: () => texts(hosts()),
+    /** Each block that a screen reader reads in one go. */
+    readTogether: () =>
       hosts()
-        .filter((n) => n.type === "Text")
-        .map((n) => [n.props.children].flat().join(""))
-        .join(" | "),
+        .filter((n) => n.props.accessible)
+        .map((n) => texts(n.findAll(() => true))),
   };
 }
