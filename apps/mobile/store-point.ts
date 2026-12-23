@@ -1,3 +1,5 @@
+import { ownHosts } from "./bridge.ts";
+import type { Provider } from "./capture.ts";
 import {
   type Area,
   type Coordinates,
@@ -12,23 +14,55 @@ type Geocoder = {
   ) => Promise<{ isoCountryCode: string | null; postalCode: string | null }[]>;
 };
 
+// The typed area last asked for: its point once found, however late, the lookup that stores
+// still wait for, and how often this setup looked it up.
 let cached:
-  | { key: string; result: Promise<Coordinates | undefined>; expires: number }
+  | {
+      key: string;
+      tries: number;
+      point?: Coordinates;
+      waiting?: Promise<Coordinates | undefined> | undefined;
+    }
   | undefined;
 let nextLookup = 0;
+const lookupKey = (locality: string, pin: string) =>
+  `${locality.trim()}, ${pin}, India`;
 
-export function storePoint(area: Area, device: Geocoder) {
+/** The stores that ask for this point before their page opens. */
+export const pointStores: readonly string[] = [
+  "bigbasket",
+  "jiomart",
+  "instamart",
+];
+
+/**
+ * A store's own call looks up only an area nobody looked up yet. After an empty or hung lookup
+ * it gets no point and doesn't wait: only a new setup, or once a second try, asks again.
+ */
+export function storePoint(
+  area: Area,
+  device: Geocoder,
+  ask?: "setup" | "retry",
+) {
   const point = indiaPoint(area.point);
   if (point || !area.locality || !indianPin.test(area.pin))
     return Promise.resolve(point);
-  const key = `${area.locality.trim()}, ${area.pin}, India`;
-  if (cached?.key === key && cached.expires > Date.now()) return cached.result;
-  const controller = new AbortController();
+  const key = lookupKey(area.locality, area.pin);
+  if (cached?.key !== key) cached = { key, tries: 0 };
+  const entry = cached;
+  if (ask === "setup") entry.tries = entry.waiting ? 1 : 0;
+  if (entry.point) return Promise.resolve(entry.point);
+  if (entry.waiting) return entry.waiting;
+  if (entry.tries > (ask === "retry" ? 1 : 0))
+    return Promise.resolve(undefined);
+  entry.tries++;
+  let late = false;
   const lookup = async () => {
     try {
       const found = await device.geocodeAsync(key);
       const match = found.length === 1 && indiaPoint(found[0]);
-      if (match && !controller.signal.aborted) {
+      // Nothing new goes out after 6 s, so a match that late stays unchecked and unused.
+      if (match && !late) {
         const addresses = await device.reverseGeocodeAsync(match);
         if (
           addresses.length &&
@@ -39,15 +73,11 @@ export function storePoint(area: Area, device: Geocoder) {
           return match;
       }
     } catch {}
-    if (controller.signal.aborted || Date.now() < nextLookup) return;
+    if (late || Date.now() < nextLookup) return;
     nextLookup = Date.now() + 1500;
     const response = await fetch(
       `https://photon.komoot.io/api/?q=${encodeURIComponent(key)}&limit=3&lang=en`,
-      {
-        credentials: "omit",
-        redirect: "error",
-        signal: controller.signal,
-      },
+      { credentials: "omit", redirect: "error" },
     );
     if (!response.ok) return;
     const { features } = await response.json();
@@ -63,58 +93,82 @@ export function storePoint(area: Area, device: Geocoder) {
     return indiaPoint({ latitude, longitude });
   };
   let timer: ReturnType<typeof setTimeout>;
-  const result = Promise.race([
-    lookup().catch(() => undefined),
-    new Promise<undefined>((resolve) => {
+  const answer = lookup()
+    .catch(() => undefined)
+    .then((found) => {
+      if (found) entry.point = found;
+    });
+  // Stores wait 6 s at most. An answer to a request already out serves the stores after them.
+  entry.waiting = Promise.race([
+    answer,
+    new Promise<void>((resolve) => {
       timer = setTimeout(() => {
-        controller.abort();
-        resolve(undefined);
+        late = true;
+        resolve();
       }, 6000);
     }),
-  ]).finally(() => clearTimeout(timer));
-  cached = { key, result, expires: Date.now() + 60000 };
-  return result;
+  ]).then(() => {
+    clearTimeout(timer);
+    entry.waiting = undefined;
+    return entry.point;
+  });
+  return entry.waiting;
 }
 
-export const minutesAddressMap =
-  "https://www.flipkart.com/address-map/changeShippingAddress/add";
+/** The stores that may learn the chosen map point, as the README says. The others get only the area and its PIN. */
+const toldPoint: readonly string[] = [...pointStores, "flipkart-minutes"];
 
-export function storePositionScript(url: string, value: Coordinates) {
-  const point = indiaPoint(value);
-  if (
-    !point ||
-    ![
-      "https://www.bigbasket.com/",
-      "https://www.jiomart.com/",
-      "https://www.swiggy.com/instamart",
-      minutesAddressMap,
-    ].includes(url)
-  )
-    return "";
-  return `(()=>{const page=location.href;
-    if(window!==top||${url === minutesAddressMap ? 'page.split("?")[0]' : "page"}!==${JSON.stringify(url)})return;
-    const point=${JSON.stringify(point)};
-    ${url === minutesAddressMap ? 'window.dispatchEvent(new Event("thriftto-location-finished"));' : ""}
-    const previous=Object.getOwnPropertyDescriptor(navigator,"geolocation");
-    let active=true;
-    let id=0;const watches=new Map();
-    function stop(){
-      if(!active)return;
-      active=false;
-      for(const timer of watches.values())clearTimeout(timer);
-      watches.clear();
-      if(navigator.geolocation===geo){
-        if(previous)Object.defineProperty(navigator,"geolocation",previous);
-        else delete navigator.geolocation;
-      }
-    }
-    function read(success){return setTimeout(()=>{
-      if(!active||location.href!==page)return stop();
-      success({coords:{...point,accuracy:250,altitude:null,altitudeAccuracy:null,heading:null,speed:null},timestamp:Date.now()});
-    },0)}
-    const geo={getCurrentPosition(success){read(success)},watchPosition(success){const key=++id;watches.set(key,read(success));return key},clearWatch(key){clearTimeout(watches.get(key));watches.delete(key)}};
-    Object.defineProperty(navigator,"geolocation",{value:geo,configurable:true});
-    for(const event of ["pagehide","popstate","hashchange","thriftto-location-finished"])
-      window.addEventListener(event,stop,{once:true});
+/** The point of the chosen area, if it is known by now. This looks nothing up. */
+function knownPoint(area: Area) {
+  return (
+    indiaPoint(area.point) ??
+    (area.locality && cached?.key === lookupKey(area.locality, area.pin)
+      ? cached.point
+      : undefined)
+  );
+}
+
+/**
+ * For every page opened for a store: it never gets the phone's own position, also not when the user taps "Allow" there.
+ * With `area` it gets the point chosen in thriftto, if there is one and the store may learn it; otherwise the answer is "denied".
+ */
+export function ownPosition(provider: Provider, area?: Area | null) {
+  return {
+    injectedJavaScriptBeforeContentLoaded: positionScript(
+      provider,
+      area && toldPoint.includes(provider) ? knownPoint(area) : undefined,
+    ),
+    injectedJavaScriptBeforeContentLoadedForMainFrameOnly: false,
+    geolocationEnabled: false,
+  };
+}
+
+/** Runs in every frame, but does nothing in one of another host, such as a check or a payment. */
+function positionScript(provider: Provider, point?: Coordinates) {
+  return `(()=>{
+    // A frame without an address, such as about:blank, belongs to the page that made it.
+    const host=/^https:\\/\\/([^/:]+)/.exec(location.origin==="null"?window.origin:location.origin)?.[1];
+    if(!host||!${JSON.stringify(ownHosts(provider))}.some(own=>host===own||host.endsWith("."+own)))return;
+    if(!navigator.geolocation)return;
+    const point=${JSON.stringify(point ?? null)};
+    let asked=false,id=0;const watches=new Map();
+    const answer=(success,error)=>{asked=true;return setTimeout(()=>{
+      if(point)success({coords:{...point,accuracy:250,altitude:null,altitudeAccuracy:null,heading:null,speed:null},timestamp:Date.now()});
+      else if(typeof error==="function")error({code:1,message:"User denied Geolocation",PERMISSION_DENIED:1,POSITION_UNAVAILABLE:2,TIMEOUT:3});
+    },0)};
+    // Only the functions change, so a page can still wrap them. The browser's own are gone from it.
+    const give=(success,error)=>{answer(success,error)};
+    // The place step presses a store's location question only where this mark shows our point stands in.
+    if(point)give.thrifttoPoint=true;
+    Object.assign(Object.getPrototypeOf(navigator.geolocation),{
+      getCurrentPosition:give,
+      watchPosition(success,error){watches.set(++id,answer(success,error));return id},
+      clearWatch(key){clearTimeout(watches.get(key));watches.delete(key)},
+    });
+    if(!navigator.permissions)return;
+    const permissions=Object.getPrototypeOf(navigator.permissions),{query}=permissions;
+    permissions.query=function(wanted){return wanted?.name==="geolocation"
+      ?Promise.resolve(Object.assign(new EventTarget(),{name:"geolocation",state:!point?"denied":asked?"granted":"prompt",onchange:null}))
+      :query.call(this,wanted)};
   })();true;`;
 }

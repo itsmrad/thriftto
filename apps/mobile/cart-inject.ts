@@ -1,7 +1,7 @@
 import {
-  blinkitSearchCard,
+  blinkitSearchCards,
   hostProvider,
-  instamartSearchCard,
+  instamartSearchCards,
   nowAddLabel,
   nowSellingPrice,
   packText,
@@ -9,16 +9,22 @@ import {
   parseUrl,
   productIdFromUrl,
 } from "@thriftto/capture";
+import { askingSheets, overlaid } from "./address-search";
+import { ELSEWHERE } from "./bridge";
 import { safeNodes } from "./cart-diagnostic";
+import { pressable } from "./cover";
 import type { ListingMap } from "./listing";
+import { lookAway, SURE_MS } from "./location-inject";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
+import { refuses, saying } from "./press";
 import { parserFor } from "./store-parser";
 
 type CartWindow = Window & {
   ReactNativeWebView?: { postMessage: (message: string) => void };
   __thrifttoCart?: unknown;
   __thrifttoConfirmed?: () => void;
+  __thrifttoUntapped?: string;
 };
 
 /** shortcut: ADD and + controls are found by visible label text; unverified on every store until a phone test. */
@@ -31,6 +37,10 @@ const MINUS =
 const CONTROLS = 'button,[role="button"]';
 const SETTLE_MS = 8000;
 const CONFIRM_MS = 6000;
+/** Instamart shows placeholders for up to a minute and more. The app gives the page 120 s, so a tap still has time. */
+const SLOW_MS = 90_000;
+const CARDS =
+  '[data-testid="item-collection-card-full"],[data-testid="buttonpair-add"]';
 
 const view = window as CartWindow;
 const params = view.__thrifttoCart as
@@ -57,11 +67,23 @@ function active() {
   );
 }
 
-function post(message: Record<string, unknown>) {
+function post(message: Record<string, unknown>, before = "") {
   view.ReactNativeWebView?.postMessage(
-    JSON.stringify({ type: "thriftto-cart", ...message }),
+    before + JSON.stringify({ type: "thriftto-cart", ...message }),
   );
 }
+/** Goes only with an answer that ends the script before its first tap. The page can't know it earlier. */
+const untapped = view.__thrifttoUntapped ?? "";
+/** `tapped`: something was pressed that nobody confirmed, so the line isn't free to try again. */
+const postAway = (tapped = false) =>
+  post(
+    {
+      status: "failed",
+      reason: tapped ? "not_confirmed" : "another_place",
+      added,
+    },
+    ELSEWHERE,
+  );
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -96,20 +118,50 @@ function visible(el: Element) {
   );
 }
 
-function searchCard(id: string) {
+/** The cards of a product that is known by its name and size only. Different products can share both. */
+function searchCards(id: string) {
   if (
     url.origin === "https://www.swiggy.com" &&
     url.pathname === "/instamart/search" &&
     location.href === url.href
   )
-    return instamartSearchCard(document, id);
+    return instamartSearchCards(document, id);
   if (
     url.origin !== "https://blinkit.com" ||
     !/^\/s\/?$/.test(url.pathname) ||
     location.href !== url.href
   )
-    return;
-  return blinkitSearchCard(document, url, id);
+    return [];
+  return blinkitSearchCards(document, url, id);
+}
+
+const agreed = (card: { priceInr?: string | undefined }) =>
+  card.priceInr !== undefined &&
+  paise(card.priceInr) === paise(params?.priceInr ?? "");
+
+/** Among several, only the price the user agreed to tells which one is meant. */
+function searchCard(id: string) {
+  const cards = searchCards(id);
+  const [card, other] = cards.length > 1 ? cards.filter(agreed) : cards;
+  return card?.priceInr && !other
+    ? { element: card.element, priceInr: card.priceInr }
+    : undefined;
+}
+
+/** Why none of several cards with the same name and size was the one. */
+function unclear(id: string) {
+  const cards = searchCards(id);
+  if (cards.length < 2) return;
+  const same = cards.filter(agreed).length;
+  if (same)
+    return same > 1
+      ? { status: "failed", reason: "two_alike", added: 0 }
+      : undefined;
+  const [lowest] = cards
+    .filter(({ element }) => !UNAVAILABLE.test(element.textContent ?? ""))
+    .flatMap(({ priceInr }) => priceInr ?? [])
+    .sort((a, b) => paise(a) - paise(b));
+  return lowest && { status: "price_changed", added: 0, priceInr: lowest };
 }
 
 const IDS = ["data-product-id", "data-variant-id", "data-pvid"];
@@ -833,6 +885,7 @@ async function tap(
       : undefined;
   };
   const old = new Map(notices(card).map((el) => [el, el.textContent]));
+  const asking = askingSheets().length;
   control.click();
   const start = Date.now();
   let seen: string | undefined;
@@ -842,6 +895,10 @@ async function tap(
   return until(() => {
     const page = pageState(0);
     if (page === "blocked" || page === "captcha") return { page };
+    // What a page confirms while it shows another place may be for that place's basket.
+    const away = lookAway();
+    if (away !== undefined)
+      return away >= SURE_MS ? { away: true as const } : undefined;
     const lines = notices(card);
     const fresh = lines.filter((el) => old.get(el) !== el.textContent);
     const reason = rejection(minutes ? lines : fresh, card);
@@ -852,6 +909,9 @@ async function tap(
             ? reason
             : (refusal(fresh, card) ?? ("not_confirmed" as const)),
       };
+    // A sheet that our tap opened wants something first, however little of the page it covers.
+    if (askingSheets().length > asking)
+      return { reason: "not_confirmed" as const };
     // A message in words we don't know may still be a rejection, so the quantity must outlast the full wait.
     messaged ||= fresh.some((el) => !card.contains(el));
     const next = target(id, readback);
@@ -871,7 +931,7 @@ async function tap(
       ) &&
       gained() === 1;
     const evidence =
-      page !== "ok"
+      page !== "ok" || (next && overlaid(next.button))
         ? undefined
         : changed && paise(next.priceInr) === price
           ? `${next.count}`
@@ -890,17 +950,70 @@ async function tap(
   }, CONFIRM_MS);
 }
 
+/** Asked right before every tap: a check or another place may have come since the last look. */
+async function mayTap(tapped = false) {
+  for (const start = Date.now(); ; ) {
+    if (!active()) return false;
+    const page = pageState(0);
+    // Under a sheet nothing is pressed either: the caller looks for that itself.
+    if (page !== "ok" && page !== "covered") {
+      post({ status: "attention", page, added });
+      return false;
+    }
+    const away = lookAway();
+    if (away === undefined) return true;
+    if (away >= SURE_MS) {
+      postAway(tapped);
+      return false;
+    }
+    // Another place was there for a moment, and no header since.
+    if (Date.now() - start >= SETTLE_MS) {
+      post({ status: "failed", reason: "not_confirmed", added });
+      return false;
+    }
+    await sleep(250);
+  }
+}
+
 async function run(id: string, quantity: number, expected: string) {
-  const ready = await until(() => {
-    if (pageState(0) !== "ok") return "blocked";
-    return target(id);
-  }, SETTLE_MS);
+  const slow = url.origin === "https://www.swiggy.com";
+  let drawn: number | undefined;
+  const ready = await until(
+    () => {
+      const page = pageState(0);
+      if (page !== "ok" && page !== "covered") return "blocked";
+      // No price is read, and so none is told, while the header shows another place.
+      const away = page === "ok" ? lookAway() : undefined;
+      if (away !== undefined && away >= SURE_MS) return "away";
+      const found = away === undefined ? target(id) : undefined;
+      // A sheet over the page may still close.
+      if (page === "ok" && found && pressable(found.button)) return found;
+      // Products stand there: ours gets the usual time from then on.
+      if (slow && document.querySelector(CARDS)) drawn ??= Date.now();
+      return drawn !== undefined && Date.now() - drawn >= SETTLE_MS
+        ? "missing"
+        : undefined;
+    },
+    slow ? SLOW_MS : SETTLE_MS,
+  );
   if (!active()) return;
   const page = pageState(0);
-  if (page !== "ok") return post({ status: "attention", page, added: 0 });
-  if (!ready || ready === "blocked") {
+  if (page !== "ok" && page !== "covered")
+    return post({ status: "attention", page, added: 0 });
+  if (ready === "away") return postAway();
+  if (!ready || typeof ready === "string" || page === "covered") {
     if (__DEV__) traceTarget(id, "before");
-    return post({ status: "failed", reason: "price_unreadable", added: 0 });
+    return post(
+      (params?.searchOnly &&
+        page === "ok" &&
+        lookAway() === undefined &&
+        unclear(id)) || {
+        status: "failed",
+        reason: "price_unreadable",
+        added: 0,
+      },
+      untapped,
+    );
   }
   if (__DEV__) traceTarget(id, "before", ready.element);
   const seen = ready.priceInr;
@@ -912,12 +1025,21 @@ async function run(id: string, quantity: number, expected: string) {
       observed: ready.count,
     });
   if (paise(seen) !== paise(expected))
-    return post({ status: "price_changed", added: 0, priceInr: seen });
+    return post(
+      { status: "price_changed", added: 0, priceInr: seen },
+      untapped,
+    );
   let before = ready.count;
   while (added < quantity) {
+    if (!(await mayTap())) return;
     const current = target(id);
     if (
+      pageState(0) !== "ok" ||
       !current ||
+      !pressable(current.button) ||
+      // The product's own name may say "order" or "buy".
+      (hostProvider(url) === "amazon-now" &&
+        refuses.test(saying(current.button, params?.label))) ||
       current.count !== before ||
       paise(current.priceInr) !== paise(expected)
     )
@@ -945,8 +1067,11 @@ async function run(id: string, quantity: number, expected: string) {
       result.button !== result.minus &&
       result.count === quantity + 1 &&
       before + 1 === quantity &&
-      result.gained === 2
-    )
+      result.gained === 2 &&
+      pressable(result.minus) &&
+      pageState(0) === "ok"
+    ) {
+      if (!(await mayTap(true))) return;
       result = await tap(
         id,
         result.minus,
@@ -954,7 +1079,9 @@ async function run(id: string, quantity: number, expected: string) {
         result.count,
         false,
       );
+    }
     if (!active()) return;
+    if (result && "away" in result) return postAway(true);
     if (result && "page" in result)
       return post({ status: "attention", page: result.page, added });
     if (result && "reason" in result)

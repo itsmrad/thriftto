@@ -26,10 +26,17 @@ function storefront(
     reroute?: boolean;
     noSubmit?: boolean;
     sheet?: "before" | "after";
+    /** Markup the store lays over its page. */
+    over?: string;
+    /** The same, only once the search is sent and the results are there. */
+    overResults?: string;
+    sheetText?: string;
+    /** The screen can be measured, and the sheet covers none of it. */
+    bar?: boolean;
     /** A check or refusal page in place of the store. */
     stopped?: string;
-    /** "Verify you are human" beside whatever the page shows. */
-    check?: boolean;
+    /** "Verify you are human" beside whatever the page shows: at once, or after so many ms. */
+    check?: boolean | number;
   } = {},
 ) {
   const { document, window: dom } = parseHTML(`<html><body>
@@ -61,15 +68,17 @@ function storefront(
       <img alt="Sample Milk"><p>500 ml</p><p><span>₹</span><span>32</span></p>
       <button data-csa-c-content-id="AsinFaceout-AddToCart-TESTASIN01">Add</button></div></div>`;
   }
-  const sheet = `<div role="dialog" data-testid="address-bottom-sheet"><button>REDACTED</button></div>`;
+  const sheet = `<div role="dialog" ${options.sheetText ? "" : 'data-testid="address-bottom-sheet"'}>${options.sheetText ?? ""}<button>REDACTED</button></div>`;
   if (options.sheet === "before")
     document.body.insertAdjacentHTML("beforeend", sheet);
+  if (options.over) document.body.insertAdjacentHTML("beforeend", options.over);
   if (options.stopped) document.body.innerHTML = options.stopped;
-  if (options.check)
+  const check = () =>
     document.body.insertAdjacentHTML(
       "beforeend",
       "<p>Verify you are human</p>",
     );
+  if (options.check === true) check();
   // Read only to tell a check page from a page that stays without results.
   let reads = 0;
   Object.defineProperty(document.body, "innerText", {
@@ -85,6 +94,10 @@ function storefront(
     document.body.innerHTML = parseHTML(results).document.body.innerHTML;
     if (options.sheet === "after")
       document.body.insertAdjacentHTML("beforeend", sheet);
+    if (options.overResults) {
+      location.href = `${NOW_SEARCH}&searchKeyword=milk`;
+      document.body.insertAdjacentHTML("beforeend", options.overResults);
+    }
   });
   if (options.noSubmit) button.remove();
   const front: Element[] = [];
@@ -108,7 +121,7 @@ function storefront(
   }
   Object.defineProperty(document, "elementFromPoint", {
     value: (x: number) =>
-      options.covered ? null : front[Math.floor(x / 100) - 1],
+      options.covered ? null : (front[Math.floor(x / 100) - 1] ?? null),
   });
   const channel = bridge("test", target.url, undefined, target.storefrontQuery);
   assert.ok(channel.commit(target.url));
@@ -127,6 +140,8 @@ function storefront(
     Date: { now: () => ms },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
+    // So small that nothing stands at the nine points.
+    ...(options.bar && { innerWidth: 80, innerHeight: 80 }),
     getComputedStyle: () => ({
       visibility: "visible",
       display: "block",
@@ -134,6 +149,12 @@ function storefront(
     }),
     setTimeout: (fn: () => void, delay: number) =>
       timers.push(() => {
+        if (
+          typeof options.check === "number" &&
+          ms < options.check &&
+          ms + delay >= options.check
+        )
+          check();
         ms += delay;
         fn();
       }),
@@ -151,7 +172,7 @@ function storefront(
       { type: "message", data: raw, url: target.url },
       new Date(),
     );
-  return { clicks, result, replies, reads };
+  return { clicks, result, replies, raw, reads, ms };
 }
 
 test("a check on Now's home page is read before anything is typed or submitted", () => {
@@ -160,6 +181,25 @@ test("a check on Now's home page is read before anything is typed or submitted",
   assert.deepEqual(clicks, []);
   assert.ok(result && result.status === "attention");
   assert.equal(result.reason, "captcha");
+});
+
+test("Now waits behind a covering sheet, and a check that comes up there wins at once", () => {
+  const phone = 'Enter phone<input inputmode="numeric" maxlength="10">';
+  for (const guest of [false, true]) {
+    const waited = storefront({ guest, sheet: "before", sheetText: phone });
+    assert.ok(waited.ms >= 8_000, `${waited.ms}`);
+    assert.deepEqual(waited.clicks, []);
+    const run = storefront({
+      guest,
+      sheet: "before",
+      sheetText: phone,
+      check: 2_000,
+    });
+    assert.ok(run.result && run.result.status === "attention");
+    assert.equal(run.result.reason, "captcha");
+    assert.ok(run.ms < 2_500, `${run.ms}`);
+    assert.deepEqual(run.clicks, []);
+  }
 });
 
 test("a check beside Now's products wins: no price is taken", () => {
@@ -252,12 +292,132 @@ test("Now never interacts with an address sheet before or after submission", () 
   }
 });
 
+test("Now marks a sign-in sheet, and nothing in it is tapped or typed", () => {
+  const sheet = (inside: string) =>
+    `<div role="dialog">Sign in to continue<button>Continue</button>${inside}</div>`;
+  const marked = storefront({ over: sheet('<input type="tel">') });
+  assert.deepEqual(marked.clicks, []);
+  assert.match(marked.raw ?? "", /"sheet":true/);
+  const { result } = marked;
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "login");
+});
+
+test("Now marks no sheet on a password or code page", () => {
+  for (const over of [
+    '<input type="password">',
+    '<div role="dialog">Sign in<input type="password"></div>',
+    '<div role="dialog">Enter the OTP<input autocomplete="one-time-code"></div>',
+  ]) {
+    const { raw, result } = storefront({ over });
+    assert.doesNotMatch(raw ?? "", /"sheet"/, over);
+    assert.ok(result && result.status === "attention", over);
+    assert.equal(result.reason, "login", over);
+  }
+});
+
+test("Now marks no sheet beside a check page or a refusal", () => {
+  const sheet = '<div role="dialog">Sign in to continue</div>';
+  for (const stop of [
+    '<iframe src="/captcha"></iframe>',
+    '<form action="/errors/validateCaptcha"><button>Continue shopping</button></form>',
+    "<p>Verify you are human</p>",
+    "<p>Access Denied</p>",
+  ]) {
+    const { raw, clicks } = storefront({ over: `${stop}${sheet}` });
+    assert.ok(raw, stop);
+    assert.doesNotMatch(raw, /"sheet"/, stop);
+    assert.deepEqual(clicks, [], stop);
+  }
+});
+
+test("a sign-in sheet on Now's results page is not marked: the listing is already open", () => {
+  const over = '<div role="dialog">Sign in to continue<input type="tel"></div>';
+  for (const run of [
+    // Its own load, and the home page's script gone on to the results.
+    storefront({ guest: true, over }),
+    storefront({ overResults: over }),
+  ]) {
+    assert.doesNotMatch(run.raw ?? "", /"sheet"/);
+    assert.ok(run.result && run.result.status === "attention");
+    assert.equal(run.result.reason, "login");
+  }
+});
+
+test("Continue shopping at an Amazon Now search is answered as a check, and left alone", () => {
+  const { clicks, result } = storefront({
+    over: '<form action="/errors/validateCaptcha"><button>Continue shopping</button></form>',
+  });
+  assert.deepEqual(clicks, []);
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "captcha");
+});
+
+test("Now types nothing behind a sign-in sheet, and names an address sheet that offers one", () => {
+  for (const [sheetText, reason] of [
+    ['<p>Welcome</p><input type="tel">', "login"],
+    ["<p>We need your number</p><button>Use mobile number</button>", "login"],
+    ["<p>Welcome</p><button>Continue</button>", "unverified"],
+    ['<p>Log in</p><input type="tel">', "login"],
+    ["<p>Sign in to continue</p>", "login"],
+    ['Enter phone<input inputmode="numeric" maxlength="10">', "unverified"],
+    [
+      "<p>Choose your delivery address</p><p>Sign in to see your addresses</p>",
+      "location",
+    ],
+    [
+      '<p>Enter your PIN code</p><input type="tel"><p>Login to see saved addresses</p>',
+      "location",
+    ],
+  ] as const) {
+    const { clicks, result, replies } = storefront({
+      sheet: "before",
+      sheetText,
+    });
+    assert.deepEqual(clicks, []);
+    // The development log says what stood there, also at this early end.
+    assert.match(replies[0] ?? "", /facts.{5}(?:sheet|covered|none) sheet /);
+    assert.ok(
+      result && result.status === "attention" && result.reason === reason,
+      sheetText,
+    );
+  }
+});
+
+test("a guest reads Now's prices beside a sign-in offer that covers nothing, never behind a sheet", () => {
+  for (const sheetText of [
+    "<p>Login for offers</p>",
+    '<p>Login for offers</p><input type="tel" placeholder="Phone number">',
+  ]) {
+    const now = { guest: true, sheet: "before", sheetText } as const;
+    const beside = storefront({ ...now, bar: true }).result;
+    assert.ok(beside && beside.status === "found", sheetText);
+    const { result } = storefront(now);
+    assert.ok(
+      result && result.status === "attention" && result.reason === "login",
+    );
+  }
+  const { result } = storefront({
+    guest: true,
+    bar: true,
+    sheet: "before",
+    sheetText: '<p>Login for offers</p><input type="password">',
+  });
+  assert.ok(
+    result && result.status === "attention" && result.reason === "login",
+  );
+});
+
 test("Now names a check or a refusal page, never a page that didn't load", () => {
   for (const [stopped, reason] of [
     ["<p>Verify you are human</p>", "captcha"],
     ['<p>Verify you are human</p><input type="password">', "captcha"],
     ['<p>Access denied</p><div role="dialog">Log in</div>', "blocked"],
     ["<p>Access denied</p>", "blocked"],
+    [
+      '<div role="dialog">Verify you are human<input maxlength="6"></div>',
+      "captcha",
+    ],
   ] as const) {
     const run = storefront({ stopped });
     assert.equal(

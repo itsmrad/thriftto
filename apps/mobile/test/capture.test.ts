@@ -519,11 +519,9 @@ test("slow storefronts get a longer search cap and settle", () => {
     assert.equal(storeTimeout(provider), 20_000);
     assert.equal(settleMs(provider), 13_000);
   }
-  for (const provider of [
-    "blinkit",
-    "bigbasket",
-    "flipkart-minutes",
-  ] as const) {
+  assert.equal(storeTimeout("bigbasket"), 30_000);
+  assert.equal(settleMs("bigbasket"), 23_000);
+  for (const provider of ["blinkit", "flipkart-minutes"] as const) {
     assert.equal(storeTimeout(provider), 15_000);
     assert.equal(settleMs(provider), 8_000);
   }
@@ -650,7 +648,7 @@ test("login and location controls override real cards, unlike promotions", async
   );
   for (const [controls, expected] of [
     ['<input type="password">', "login"],
-    ['<input type="tel">', "login"],
+    ['<p>Log in</p><input type="tel">', "login"],
     ["<button>Send OTP</button>", "login"],
     ['<input placeholder="Enter pincode">', "location"],
     ["<button>Select delivery address</button>", "location"],
@@ -772,4 +770,23 @@ test("BigBasket keeps reading past its location hint until cards render", async 
     message.candidates.map(({ productId }: { productId: string }) => productId),
     ["40175764"],
   );
+});
+
+test("BigBasket’s 0 Items line is no answer by itself, and cards below it count", async () => {
+  const url = "https://www.bigbasket.com/ps/?q=milk";
+  const card = bigbasketCard("40175764", "milk", "Amul Gold Milk", "₹83");
+  for (const [below, expected] of [
+    ["", "attention"],
+    [`<h2>You may also like</h2>${card}`, "found"],
+  ] as const) {
+    const data = String(
+      await runBundle(`<p>0 Items</p>${below}`, url, 8000).posted,
+    );
+    const result = settleSearch(
+      { id: "bigbasket", kind: "search", provider: "bigbasket", url },
+      { type: "message", url, data },
+      now,
+    );
+    assert.equal(result?.status, expected);
+  }
 });

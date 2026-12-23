@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { parseBlinkit, readBlinkit } from "../dist/parsers/blinkit.js";
 import {
-  blinkitSearchCard,
+  blinkitSearchCards,
   packText,
   searchIdentity,
 } from "../dist/parsers/common.js";
 import {
-  instamartSearchCard,
+  instamartSearchCards,
   parseInstamart,
 } from "../dist/parsers/instamart.js";
 import { parseZepto } from "../dist/parsers/zepto.js";
@@ -52,7 +52,7 @@ test("Blinkit singles and multipacks have distinct listing and cart identities",
   assert.notEqual(rows[0]?.productId, rows[1]?.productId);
   for (const row of rows)
     assert.equal(
-      blinkitSearchCard(document, url, row.productId)?.priceInr,
+      blinkitSearchCards(document, url, row.productId)[0]?.priceInr,
       row.priceInr,
     );
 });
@@ -96,7 +96,7 @@ for (const [reason, price] of [
     assert.deepEqual(
       [
         parseBlinkit(document, url).length,
-        blinkitSearchCard(document, url, id.productId)?.priceInr,
+        blinkitSearchCards(document, url, id.productId)[0]?.priceInr,
       ],
       [0, undefined],
     );
@@ -134,7 +134,7 @@ for (const [reason, prices, badge] of [
     assert.deepEqual(
       [
         parseInstamart(document, url).length,
-        instamartSearchCard(document, id.productId)?.priceInr,
+        instamartSearchCards(document, id.productId)[0]?.priceInr,
       ],
       [0, undefined],
     );
@@ -151,7 +151,10 @@ test("Instamart keeps a selling price beside a struck MRP for listing and cart",
   const row = parseInstamart(document, url)[0];
   assert.equal(row?.priceInr, "45");
   assert.equal(row.mrpInr, "75");
-  assert.equal(instamartSearchCard(document, row.productId)?.priceInr, "45");
+  assert.equal(
+    instamartSearchCards(document, row.productId)[0]?.priceInr,
+    "45",
+  );
 });
 
 test("MRP punctuation does not hide a separate selling price", () => {
