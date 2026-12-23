@@ -887,6 +887,21 @@ function pinOnCard(panel: HTMLElement, button: HTMLElement) {
     return own.includes(target.pin) && (!box || box.contains(button));
   });
 }
+/** A label of the user's own over an address, as "Home, Flat 3". "Near Post Office" is a place's name. */
+const ownLabel = (box: Element) =>
+  texts(box, [...box.querySelectorAll(mapBox)]).some((text) =>
+    text
+      .split(/[\n,⌄|•·:()]/)
+      .map(apart)
+      .some(
+        (part, at) =>
+          part !== chosenPlace().area &&
+          (at
+            ? /^(?:home|work|office|others?)$/
+            : /^(?:deliver(?:y|ing)? (?:to|at) )?(?:home|work|office|others?)(?:\b|\d)/
+          ).test(part),
+      ),
+  );
 /**
  * Whether the card a button belongs to shows our place: the nearest box around it that says more than the
  * button does. Our area elsewhere in the sheet isn't it.
@@ -900,11 +915,7 @@ function onOurCard(button: HTMLElement, pinOnly = false) {
     !panel.matches("body,main,html") &&
     label(panel).length < 450 &&
     !costs.test(boxSays(panel)) &&
-    // At JioMart a card with such a name is an address of the user's own.
-    !(
-      target.provider === "jiomart" &&
-      /\b(?:home|work|office)\b/.test(boxSays(panel))
-    ) &&
+    !(target.provider === "jiomart" && ownLabel(panel)) &&
     matches(panel, pinOnly) &&
     (!pinOnly ||
       (!cardAsks.test(boxSays(panel)) &&
@@ -971,6 +982,42 @@ function sheetAround(button: HTMLElement) {
     )
       if (getComputedStyle(up).position === "fixed") sheet = up;
   return sheet;
+}
+
+/** JioMart's list of results or addresses: no button beside one is pressed. */
+const jiomartList =
+  '[role=option],[role=listbox],[role=radio],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[data-testid*="saved-address" i],[class*="AddressListModal__search-result"]';
+/**
+ * JioMart's own map step after our row, told by what the page shows: a map, or the words on its pin, and neither a
+ * list nor the search we typed. A button elsewhere, or with other words, may stand on an address of the user's own.
+ */
+function jiomartMapStep(button: HTMLElement, query: string) {
+  if (seenText(button) !== "confirm location") return false;
+  const sheet = sheetAround(button);
+  const box = sheet ?? document.body;
+  // What the map hides says nothing, but in the button's own window it does.
+  const there = (selector: string) => [
+    ...visible(selector),
+    ...standing(selector).filter((el) => box.contains(el)),
+  ];
+  return (
+    (standing('[data-testid*="map" i],.gm-style,.mapboxgl-map').length > 0 ||
+      visible("body *").some(
+        (el) =>
+          !el.childElementCount &&
+          /\bplace pin in exact location\b/.test(seenText(el)),
+      )) &&
+    !there(jiomartList).length &&
+    !there("input").some((el) => (el as HTMLInputElement).value === query) &&
+    !there("body *").some(
+      (el) =>
+        !el.childElementCount &&
+        /^(?:(?:your|my) )?(?:saved|recent) (?:address(?:es)?|places?|locations?)$/.test(
+          seenText(el),
+        ),
+    ) &&
+    !(sheet && ownLabel(sheet))
+  );
 }
 
 /** A PIN that isn't ours; the word after it may stand right beside its last digit. */
@@ -2621,7 +2668,14 @@ export function sync() {
             (el) => seenText(el) === "confirm location",
           )
         : [];
-    if (asksToConfirm.some((el) => map || onOurCard(el, true))) detected = true;
+    if (
+      asksToConfirm.some((el) =>
+        target.provider === "jiomart"
+          ? jiomartMapStep(el, query)
+          : map || onOurCard(el, true),
+      )
+    )
+      detected = true;
     if (map && !detected) {
       // Our row was tapped: "Confirm location" may come after the map, with or without a point.
       if (
@@ -2652,6 +2706,8 @@ export function sync() {
             seenText(button) !== "deliver here" &&
             // The outermost box of the button comes first.
             sharedStep(found.find((box) => box.contains(button)) ?? button))) &&
+        // Asked again: the list may have come back.
+        (target.provider !== "jiomart" || jiomartMapStep(button, query)) &&
         onOurCard(button, true) &&
         pressable(button)
       ) {
@@ -2968,9 +3024,12 @@ export function sync() {
               ) && !el.closest("a"),
           );
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
-            // Such a button may stand on a saved address: at Instamart it is the user's.
+            // Such a button may stand on a saved address: at Instamart it is the user's, at JioMart beside one.
             if (
-              target.provider === "instamart" &&
+              (target.provider === "instamart" ||
+                (target.provider === "jiomart" &&
+                  (label(root).includes(target.pin) ||
+                    words(label(root)).includes(chosenPlace().area)))) &&
               /\bconfirm\b|\b(?:submit|apply|go) (?:location|address)\b/.test(
                 words(label(buttons[0])),
               )
@@ -3008,8 +3067,9 @@ export function sync() {
     } else if (
       selected &&
       !confirmed &&
-      // Minutes confirms on its map page only.
+      // Minutes and JioMart confirm on their map only.
       !minutes &&
+      target.provider !== "jiomart" &&
       dialogs.length === 1 &&
       dialogs[0] &&
       // Its button there may take one of the user's own addresses.
@@ -3025,12 +3085,11 @@ export function sync() {
           ) && !el.closest("form,a"),
       );
       if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
-        // BigBasket and JioMart show the place they are about to take on the button's card.
+        // BigBasket shows the place it is about to take on the button's card.
         if (
           costs.test(saying(dialogs[0], target.locality)) ||
           showsOtherPin(dialogs[0]) ||
-          ((target.provider === "bigbasket" || target.provider === "jiomart") &&
-            !onOurCard(buttons[0]))
+          (target.provider === "bigbasket" && !onOurCard(buttons[0]))
         )
           return verdict("manual");
         confirmed = true;
