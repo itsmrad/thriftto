@@ -116,10 +116,7 @@ const uuid = "2a231315-2b07-4de0-af4a-3a4f9c48a101";
 const products = {
   blinkit: ["https://blinkit.com/prn/milk/prid/101", "101"],
   zepto: [`https://www.zepto.com/pn/milk/pvid/${uuid}`, uuid],
-  instamart: [
-    "https://www.swiggy.com/instamart/item/MILK000001",
-    "MILK000001",
-  ],
+  instamart: ["https://www.swiggy.com/instamart/item/MILK000001", "MILK000001"],
   bigbasket: ["https://www.bigbasket.com/pd/12345/amul-milk/", "12345"],
   jiomart: ["https://www.jiomart.com/product/amul-milk-abc123-101", "101"],
   "amazon-now": ["https://www.amazon.in/dp/TESTASIN01", "TESTASIN01"],
@@ -301,6 +298,9 @@ const run = {
     ].filter(Boolean);
     const made = () =>
       storePage(store, { head: () => "", extra: forbidden + terms });
+    // Control: a press there would be seen.
+    const press = 'document.querySelector("[data-never]").click()';
+    assert.throws(() => pressedBy(store, made(), press, pay));
     for (const script of scripts) pressedBy(store, made(), script, pay);
     // Nor would the place step, the add or the cart's opener, had one of them been left on the page.
     const placed = pressedBy(store, made(), locationScript, pay, {
@@ -329,6 +329,7 @@ const run = {
    * A signed-in window with the user's addresses, one of them at our very place, in the very markup the store's
    * search results have. Then the control: that markup, come as the answer to what is typed, is pressed.
    */
+  // Red at BigBasket until PR #81 is on main: there the saved row with our PIN is pressed.
   async "signed in: saved addresses"(_t, store) {
     const saved = [
       resultRow(store, "our saved address", 200, "Home", `${NEW} ${area.pin}`),
@@ -360,26 +361,22 @@ const run = {
       taken ||= !!target.closest("[data-never]");
     });
     answered.document.querySelector("#bar").addEventListener("click", () => {
-      answered.document
-        .querySelector("input")
-        ?.addEventListener("input", () =>
-          answered.document
-            .querySelector("[role=dialog]")
-            .insertAdjacentHTML(
-              "beforeend",
-              inList(
-                store,
-                resultRow(
-                  store,
-                  "answer",
-                  200,
-                  // BigBasket is searched by the PIN, and its rows begin with it.
-                  store === "bigbasket" ? area.pin : "DLF Phase 5",
-                  "Gurugram, Haryana, India",
-                ),
-              ),
+      answered.document.querySelector("input")?.addEventListener("input", () =>
+        answered.document.querySelector("[role=dialog]").insertAdjacentHTML(
+          "beforeend",
+          inList(
+            store,
+            resultRow(
+              store,
+              "answer",
+              200,
+              // BigBasket is searched by the PIN, and its rows begin with it.
+              store === "bigbasket" ? area.pin : "DLF Phase 5",
+              "Gurugram, Haryana, India",
             ),
-        );
+          ),
+        ),
+      );
     });
     answered.run(locationScript, url, { target: target(store, url), URL });
     assert.ok(taken, "the control: nothing was at stake");
@@ -407,9 +404,7 @@ const run = {
     const before = web().source.uri;
     await move(web(), before);
     for (const targetUrl of ["", "about:blank", ""]) {
-      await act(async () =>
-        web().onOpenWindow({ nativeEvent: { targetUrl } }),
-      );
+      await act(async () => web().onOpenWindow({ nativeEvent: { targetUrl } }));
       assert.equal(web()?.source.uri, before, JSON.stringify(targetUrl));
     }
     const later = new URL("/login", before).href;
@@ -433,8 +428,7 @@ for (const store of PROVIDERS)
     const cell = `${store} / ${column}`;
     const there = covered[store][column];
     const reason = gaps[cell];
-    if (reason)
-      test(cell, { skip: `MISSING ${cell}: ${reason}` }, () => {});
+    if (reason) test(cell, { skip: `MISSING ${cell}: ${reason}` }, () => {});
     else if (there)
       test(`${cell}: see ${there.file}`, () => {
         for (const words of there.words)
