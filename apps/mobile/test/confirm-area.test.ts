@@ -365,6 +365,16 @@ test("right prices are never thrown away over the user's own PIN, a cut-off name
     "8 mins • Order 482913",
     "Help 1800 123 456",
     "You saved ₹100500",
+    "Apartment 110005, DLF Phase 5",
+    "8 mins • Ticket #482913",
+    "Your order 482913",
+    "110005, DLF Phase 5",
+    "Sample Heights 110005, DLF Phase 5",
+    "Rohan 110005",
+    // The name of who gets it.
+    "Deliver to Salem, DLF Phase 5",
+    "Deliver to Salem, DLF Pha…",
+    "Deliver to Salem, DLF Phase 5, Gurugram",
     "Sector 43, Gurugram, Haryana",
     "DLF Phase 5, Haryana",
     "Sample Colony 110005\n122009",
@@ -383,6 +393,15 @@ test("right prices are never thrown away over the user's own PIN, a cut-off name
     // The neighbour's PIN is another place, as in the set-up.
     "Deliver to Gurugram 122099",
     "Example Park 500001",
+    "Deliver to 500-001",
+    "Deliver to 500001 Change",
+    "Deliver to Example Park 500001\nChange",
+    "Delivering to Example Park 500001 Update location",
+    "Deliver to Salem - 636001",
+    "PIN code: 500001",
+    "Example Park 500001 • 8 mins",
+    "Example Park 500001, Telangana, India",
+    "Kerala 670001",
     "Sample Colony\nMumbai",
   ])
     assert.ok(
@@ -395,6 +414,25 @@ test("right prices are never thrown away over the user's own PIN, a cut-off name
     parts: ["Sample Colony 110005", "122009"],
   }))
     assert.ok(place.says === "other" && place.sure);
+});
+
+test("a border typed wrong and a state's old name are doubts, a city in no state of the PIN isn't", () => {
+  for (const [locality, pin, text] of [
+    ["DLF Phase 5, Delhi", "122009", "DLF Phase 5, Gurugram"],
+    [
+      "Sample Colony, Hyderabad",
+      "500099",
+      "Sample Colony, Hyderabad, Andhra Pradesh",
+    ],
+  ] as const)
+    assert.ok(!sure(locality, pin, text).some(Boolean), text);
+  for (const [locality, pin, text] of [
+    // PINs with 60 are in two states, and Bengaluru is in neither.
+    ["Sample Colony", "600099", "Sample Colony, Bengaluru"],
+    ["DLF Phase 5, Delhi", "122009", "DLF Phase 5, Mumbai"],
+    ["Sample Colony, Hyderabad", "500099", "Sample Colony, Andhra Pradesh"],
+  ] as const)
+    assert.ok(sure(locality, pin, text).every(Boolean), text);
 });
 
 test("a road, a landmark or a second name is never surely another place", () => {
@@ -564,7 +602,7 @@ for (const [state, names] of Object.entries(cityPins))
     }
   });
 
-test("for an area without a city, a PIN tells the state only if no other state has its beginning", () => {
+test("for an area without a city, a city is another place only in a state whose PINs never begin like it", () => {
   for (const [pin, city, other] of [
     ["110005", "Noida", true],
     ["110005", "Gurugram", true],
@@ -579,9 +617,12 @@ test("for an area without a city, a PIN tells the state only if no other state h
     ["122009", "Faridabad", false],
     ["560001", "Mysuru", false],
     // 24 is in Uttar Pradesh and Uttarakhand, 40 in Maharashtra and Goa, 16 in Punjab and Chandigarh.
-    ["244001", "Jaipur", false],
-    ["400001", "Jaipur", false],
-    ["160017", "Jaipur", false],
+    ["244001", "Jaipur", true],
+    ["400001", "Jaipur", true],
+    ["160017", "Jaipur", true],
+    ["244001", "Dehradun", false],
+    ["244001", "Meerut", false],
+    ["160017", "Ludhiana", false],
   ] as const)
     for (const locality of ["Sector 5", "Sector 5, Sample Road"])
       assert.ok(
@@ -686,4 +727,22 @@ test("only a whole answer of the page is a header", () => {
     JSON.stringify({ ...good, label: undefined }),
   ])
     assert.equal(parseHeader(bad), null, bad);
+});
+
+test("a city's other names are the same city, and never another place", () => {
+  for (const [state, entries] of Object.entries(citiesByState))
+    for (const entry of entries.split(";")) {
+      const names = entry.split(",");
+      const pin = cityPins[state]?.[names[0] ?? ""] ?? "431001";
+      for (const typed of names)
+        for (const shown of names)
+          assert.ok(
+            !sure(
+              `Sample Colony, ${typed}`,
+              pin,
+              `Sample Colony, ${shown}`,
+            ).some(Boolean),
+            `${typed}: ${shown}`,
+          );
+    }
 });
