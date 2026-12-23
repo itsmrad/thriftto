@@ -970,3 +970,27 @@ test("Minutes: the map page the user reached is left alone, also after our own s
   assert.deepEqual(it.seen.pressed, ["bar"]);
   assert.ok(!it.seen.prices);
 });
+
+test("Minutes: a saved address that comes only after we typed is not pressed", async (t) => {
+  const own = (i, text, mark = "") =>
+    `<div id="saved${i}" ${at(190 + i * 50, 46)}>${mark}<div ${at(195 + i * 50, 20)}>${text}</div></div>`;
+  const heading = `<div ${at(420, 20)}>Saved addresses</div>`;
+  const other = own(1, "Sector 62, Noida, Uttar Pradesh 201301");
+  for (const [name, list] of [
+    // The heading stood there first, and the addresses were still loading when we typed.
+    ["late, without a label", own(0, SAVED[1])],
+    [
+      "with its label on the icon",
+      own(0, SAVED[1], '<svg aria-label="Home"></svg>'),
+    ],
+    ...["Your saved addresses", "Saved addresses (5)"].map((words) => [
+      `below "${words}"`,
+      `<div ${at(150, 20)}>${words}</div>${own(0, SAVED[1])}${other}`,
+    ]),
+  ])
+    await t.test(name, () => {
+      const page = inWindow(list, { own: "", body: searchWindow(heading) });
+      assert.equal(page.typed, area.locality);
+      assert.deepEqual(page.pressed, []);
+    });
+});
