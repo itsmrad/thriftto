@@ -4178,6 +4178,7 @@ function onAmazon(
     later = "",
     check = false,
     readAgain = false,
+    userOpened = false,
     provider = "amazon-now",
     link = '<a id="GLUXMobilePostalCodeLink">Enter a pincode</a>',
   }: Partial<{
@@ -4187,6 +4188,7 @@ function onAmazon(
     later: string;
     check: boolean;
     readAgain: boolean;
+    userOpened: boolean;
     provider: Provider;
     link: string;
   }> = {},
@@ -4234,6 +4236,7 @@ function onAmazon(
       token: "test",
       check,
       waits: readAgain,
+      ...(userOpened && { userOpened }),
       ...(new URL(url).pathname === "/" && { askAccount: true }),
     },
     Event: dom.Event,
@@ -4337,7 +4340,7 @@ test("Now's home stays open while its sheet lists a signed-in user's addresses, 
   ]) {
     const { last, tapped } = onAmazon(
       `${header}<div role="dialog"><h2>Choose your location</h2>${rows}</div>`,
-      { url: nowHome },
+      { url: nowHome, userOpened: true },
     );
     assert.deepEqual(tapped, [], rows);
     assert.equal(last, "manual", rows);
@@ -4346,10 +4349,24 @@ test("Now's home stays open while its sheet lists a signed-in user's addresses, 
   assert.equal(
     onAmazon(
       `${header}<div role="dialog"><button>Sample City, Sample State 560001</button></div>`,
-      { url: nowHome },
+      { url: nowHome, userOpened: true },
     ).last,
     "no-control",
   );
+});
+
+test("a numbered area in a guest's sheet at Now's home still sends the hidden set-up on to amazon.in", () => {
+  for (const area of [
+    "DLF Phase 5, Gurugram 122002",
+    "Sector 43, Gurugram, Haryana 122002",
+  ]) {
+    const { last, tapped } = onAmazon(
+      `<div data-testid="delivery-address">Deliver to Gurugram 122002</div><div role="dialog"><button>${area}</button></div>`,
+      { url: nowHome },
+    );
+    assert.deepEqual(tapped, [], area);
+    assert.equal(last, "no-control", area);
+  }
 });
 
 test("Now's home offering a guest a sign-in for saved addresses still sends the app on", () => {

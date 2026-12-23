@@ -1195,7 +1195,10 @@ export function StorePage({
           ...(point && { hasPoint: true }),
           ...(page.placed && { placed: true }),
           ...(pressed.current && { shared: pressed.current }),
-          ...(askAccount.current && { askAccount: true }),
+          // A look after a restart presses nothing, so it needn't know who is there.
+          ...(askAccount.current && !checkOnly && { askAccount: true }),
+          ...(page.provider === "amazon-now" &&
+            !background && { userOpened: true }),
           check: check || checkOnly || (confirmed.current && !map),
           ...((checkOnly || confirmed.current) && { waits: true }),
           ...(confirmed.current && { confirmed: true }),

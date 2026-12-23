@@ -9270,6 +9270,7 @@ test("Now's home asking a signed-in user for the password again never leads to a
 test("the open page of a signed-in user stays for them to set the place, and doesn't close by itself", () => {
   const now = nowSetup({ background: false });
   now.load(nowHomePage);
+  assert.match(now.scripts.at(-1) ?? "", /"userOpened":true/);
   now.say("no-control");
   now.load(amazonIn);
   now.say("signed-in");
@@ -9284,6 +9285,19 @@ test("the open page of a signed-in user stays for them to set the place, and doe
   now.say("signed-in");
   now.price();
   assert.equal(now.done.mock.calls[0]?.arguments[0], true);
+  act(() => now.renderer.unmount());
+});
+
+test("after a restart Amazon's sign-in page doesn't cost a signed-in user the place amazon.in still shows", () => {
+  const now = nowSetup({ checkOnly: true });
+  now.bounce();
+  now.load(amazonIn);
+  const { tapped, said } = runOnAmazon(
+    now.scripts.at(-1) ?? "",
+    `<a id="nav-link-accountList">Hello, Zorblax</a><div id="glow-ingress-line2">Deliver to Sample City ${offer.pin}</div>`,
+  );
+  assert.match(said.at(-1) ?? "", /:synced$/);
+  assert.deepEqual(tapped, []);
   act(() => now.renderer.unmount());
 });
 
