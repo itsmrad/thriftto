@@ -7,7 +7,7 @@ import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { lowest } from "../grid.ts";
 import { restoreArea } from "../location.ts";
-import { redact } from "../location-trace.ts";
+import { logLocationTrace } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
 import { accountPages } from "../session.ts";
 
@@ -466,31 +466,6 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
   ]);
 });
 
-test("debug diagnostics preserve selectors and UI wording but not stored tokens", () => {
-  for (const text of [
-    "Enter pincode",
-    "Select location",
-    "Detect my location",
-    "Change",
-    "Apply",
-    "Deliver to",
-  ])
-    assert.equal(redact(text, area.pin, area.locality), text);
-  assert.equal(
-    redact("LocationBar__Container-sc-23", area.pin, area.locality, true),
-    "LocationBar__Container-sc-##",
-  );
-  assert.equal(redact("Sample Area 32", area.pin, area.locality), "… … ##");
-  assert.equal(
-    redact("Deliver to Private 400001", area.pin, area.locality),
-    "Deliver to … 400001",
-  );
-  assert.equal(
-    redact("Delivery in 16 minutes", area.pin, area.locality),
-    "Delivery in ## minutes",
-  );
-});
-
 test("BigBasket continues on web; JioMart recognizes its mobile result buttons", () => {
   assert.deepEqual(run("jiomart", "jiomart-prompt"), [
     "dismiss",
@@ -620,8 +595,7 @@ test("step traces are debug-only and withhold non-UI words and non-PIN digits", 
   const traces = run("blinkit", "debug").filter((line) =>
     line.includes("trace:"),
   );
-  assert.doesNotMatch(traces.join(""), /confidential|42|sample area/i);
-  assert.match(traces.join(""), /location … ## 400001/i);
+  assert.doesNotMatch(traces.join(""), /confidential|42|sample area|400001/i);
   const data = traces.map((line) => JSON.parse(line.split("trace:")[1] ?? ""));
   assert.deepEqual(
     data.map((row) => row.step),
@@ -1880,7 +1854,7 @@ test("Blinkit's header without an area or PIN reads as not confirmed, so its pri
 });
 
 const nowHome = "https://www.amazon.in/tez/browse/home";
-/** One run of the location script on Amazon: what it says, and what it taps. */
+/** One run of the location script, on Amazon unless told: what it says, and what it taps. */
 function onAmazon(
   html: string,
   {
@@ -1888,6 +1862,7 @@ function onAmazon(
     script = locationScript,
     later = "",
     check = false,
+    provider = "amazon-now" as Provider,
   } = {},
 ) {
   const { document, window: dom } = parseHTML(
@@ -1922,12 +1897,12 @@ function onAmazon(
     document,
     location: { href: url, pathname: new URL(url).pathname },
     target: {
-      provider: "amazon-now",
+      provider,
       ...area,
       url,
       token: "test",
       check,
-      ...(url !== nowHome && { askAccount: true }),
+      ...(url === "https://www.amazon.in/" && { askAccount: true }),
     },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
@@ -2062,4 +2037,68 @@ test("a name on the account control beside another Sign in is unclear, not a gue
       ),
       text,
     );
+});
+
+test("the development trace carries nothing of the store's page", () => {
+  const secret = "Hi, Zorblax 42 Quibble Street 560001";
+  const sheet = `<div role="dialog" class="zorblax-sheet" data-testid="zorblax-picker" aria-label="${secret}">
+    <input class="quibble" placeholder="${secret}" aria-label="${secret}" name="zorblax">
+    <div data-testid="saved-address" class="zorblax-row" role="option">${secret}</div>
+    <button class="zorblax-go" aria-label="${secret}">${secret}</button>
+    <zorblax-quibble role="zorblax" data-testid="quibble">${secret}</zorblax-quibble></div>`;
+  const page = (provider: Provider, open: boolean) =>
+    `${account("Hi, Zorblax")}${signIn}<header class="zorblax"><div ${headers[provider]}>Deliver to ${secret}</div><button aria-label="${secret}">${secret}</button></header>${open ? sheet : ""}`;
+  const runs = PROVIDERS.flatMap((provider) =>
+    [false, true].map((open) => ({
+      provider,
+      url: setupPage(provider, "address").uri,
+      html: page(provider, open),
+      check: false,
+    })),
+  );
+  for (const open of [false, true])
+    for (const html of [
+      page("amazon-now", open),
+      // A guest, and an account that stays unclear.
+      page("amazon-now", open).replace(account("Hi, Zorblax"), ""),
+    ])
+      runs.push({
+        provider: "amazon-now",
+        url: "https://www.amazon.in/",
+        html,
+        check: true,
+      });
+  const traced = runs.flatMap(({ html, ...options }) => {
+    const { said } = onAmazon(html, {
+      ...options,
+      script: locationDebugScript,
+    });
+    assert.doesNotMatch(said.join("\n"), /zorblax|quibble|560001|\b42\b/i);
+    return said.filter((line) => line.startsWith("trace:"));
+  });
+  assert.ok(traced.length >= runs.length);
+  for (const line of traced)
+    for (const [key, value] of Object.entries(JSON.parse(line.slice(6))))
+      if (key === "step") assert.match(String(value), /^[a-z-]+$/);
+      else assert.ok(["boolean", "number"].includes(typeof value), key);
+});
+
+test("the trace log takes only fixed words, yes or no and counts", (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  const dev = globalThis as { __DEV__?: boolean };
+  dev.__DEV__ = true;
+  t.after(() => delete dev.__DEV__);
+  const node = [{ button: "Zorblax", className: "zorblax", aria: "Zorblax" }];
+  logLocationTrace(
+    "amazon-now",
+    JSON.stringify({
+      step: "inspect",
+      suggestions: 2,
+      header: node,
+      pickerNodes: node,
+      more: "Zorblax",
+    }),
+  );
+  assert.equal(log.mock.callCount(), 1);
+  assert.doesNotMatch(String(log.mock.calls[0]?.arguments[0]), /zorblax/i);
 });

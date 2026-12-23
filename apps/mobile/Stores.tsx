@@ -765,12 +765,7 @@ export function StorePage({
               }
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
-                  logLocationTrace(
-                    page.provider,
-                    state.slice(6),
-                    pin,
-                    [locality, displayArea?.label, displayArea?.unit].join(" "),
-                  );
+                  logLocationTrace(page.provider, state.slice(6));
                 return;
               }
               if (state === "check-page") {
