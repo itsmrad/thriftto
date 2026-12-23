@@ -272,6 +272,18 @@ function knownStores(raw: string | null | undefined) {
   }
 }
 
+/** The stores the user disconnected, from the saved list. */
+function savedOff(raw: string | null | undefined): Provider[] {
+  try {
+    const { off } = JSON.parse(raw ?? "null") ?? {};
+    return Array.isArray(off)
+      ? PROVIDERS.filter((provider) => off.includes(provider))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Saved data that is cut off, or no record at all. */
 function damaged(raw: string) {
   try {
@@ -313,6 +325,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   /** The area changed before the list could be read. */
   const moved = useRef(false);
   const [firstRun, setFirstRun] = useState(false);
+  /** The stores the user disconnected: nothing sets them up by itself. */
+  const [off, setOff] = useState<Provider[]>([]);
   const scope = area?.scope;
   /** Not proven by the store's page. The user's yes changes only what counts. */
   const [unshown, setUnshown] = useState<Provider[]>([]);
@@ -364,6 +378,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         setList("read");
         setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
         const raw = current?.[1];
+        setOff((previous) => [...new Set([...previous, ...savedOff(raw)])]);
         const saved: Connections =
           !scope || !raw
             ? {}
@@ -442,12 +457,13 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           scope,
           unshown,
           placeRule: 2,
+          ...(off.length && { off }),
           ...(Object.keys(yes).length && { byYou: yes }),
           // Only which stores, never what they showed.
           ...(elsewhere.length && { elsewhere }),
         }),
       ).catch(() => undefined);
-  }, [ready, list, states, scope, unshown, yes, elsewhere]);
+  }, [ready, list, states, scope, unshown, yes, elsewhere, off]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
@@ -470,6 +486,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     sessions,
     observe,
     firstRun,
+    off,
     /** The stores whose prices don't count. */
     unshown: notCounted,
     /** The stores that count on the user's word only. */
@@ -544,12 +561,14 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setYes({});
       setDiffers([]);
       setElsewhere([]);
+      if (forget) setOff([]);
       setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
     states: states ?? {},
     record,
     /** `missing`: its page doesn't prove the place. `held`: a yes waits, too, until the header is read again. */
     connect: (provider: Provider, missing = false, held = false) => {
+      setOff((stores) => stores.filter((store) => store !== provider));
       if (!missing) {
         dropYes(provider);
         markElsewhere(provider, false);
@@ -570,6 +589,9 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       record(provider, "connected");
     },
     disconnect: (provider: Provider) => {
+      setOff((stores) =>
+        stores.includes(provider) ? stores : [...stores, provider],
+      );
       setSessions(({ [provider]: _, ...rest }) => rest);
       setUnshown((previous) => previous.filter((p) => p !== provider));
       dropYes(provider);
