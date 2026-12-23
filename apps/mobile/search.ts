@@ -1,6 +1,8 @@
 import { NOW_HOME, nowListing, searchDestinations } from "./bridge.ts";
 import {
   acceptCapture,
+  type HoursOnly,
+  isHoursOnly,
   mediaUrl,
   PROVIDERS,
   type Provider,
@@ -182,7 +184,10 @@ export function connectionState(result: StoreResult): Connection {
     result.items.some((item) => Number(item.priceInr) > 0)
   )
     return "connected";
+  // Nothing quick for the check's one search is no fault of the set-up.
+  if (result.status === "no_results" && result.says) return "connected";
   if (result.status === "attention") {
+    if (result.reason === "quickService") return "connected";
     if (result.reason === "location") return "address";
     if (result.reason === "login") return "login";
   }
@@ -433,7 +438,7 @@ export type Attention =
   | "quickService"
   | "unverified";
 
-type JiomartSays = "laterOnly" | "notHere";
+type StoreSays = "laterOnly" | "notHere" | HoursOnly;
 
 export type StoreResult = {
   diagnostic?: string;
@@ -445,10 +450,10 @@ export type StoreResult = {
       items: ReviewItem[];
       /** Other cards couldn't be confirmed: if no item fits the search, this is the answer, not "no matches". */
       unconfirmed?: { reason: Attention; url: string };
-      says?: JiomartSays;
+      says?: StoreSays;
     }
-  /** `says`: JioMart's own words for why there is nothing to compare. */
-  | { status: "no_results"; says?: JiomartSays }
+  /** `says`: the store's own words for why there is nothing to compare. */
+  | { status: "no_results"; says?: StoreSays }
   /** `busy`: HTTP 503, so the set-up doesn't ask the store again by itself. */
   | { status: "attention"; reason: Attention; url: string; busy?: true }
   | { status: "timed_out"; url: string }
@@ -498,9 +503,24 @@ export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
 };
 
 /** The chip of a store that answered without products. */
-export function emptyText(result: { says?: JiomartSays }) {
+export function emptyText(result: { says?: StoreSays }) {
+  if (isHoursOnly(result.says)) {
+    const [from, to] = result.says.slice("hoursOnly:".length).split("-");
+    return `BigBasket delivers in ${from === to ? `about ${from}` : `${from} to ${to}`} ${to === "1" ? "hour" : "hours"} here`;
+  }
   if (result.says === "notHere") return "JioMart doesn’t deliver here";
   return result.says ? "Only later delivery for this search" : "No matches";
+}
+
+/** The store answered, only without quick delivery: that says nothing against its place. */
+export function lateText(
+  provider: Provider,
+  result: StoreResult | "loading" | undefined,
+) {
+  if (typeof result !== "object") return;
+  if (result.status === "no_results" && result.says) return emptyText(result);
+  if (result.status === "attention" && result.reason === "quickService")
+    return `Couldn’t confirm quick delivery at ${STORES[provider].name}`;
 }
 
 export const INSTAMART_BUSY = "Instamart is busy. Retry in a minute";
@@ -633,9 +653,10 @@ export function settleSearch(
       diagnostic,
     };
   const says =
-    job.provider === "jiomart" &&
-    !result.dropped.length &&
-    (reason === "laterOnly" || reason === "notHere")
+    (job.provider === "jiomart" &&
+      !result.dropped.length &&
+      (reason === "laterOnly" || reason === "notHere")) ||
+    (job.provider === "bigbasket" && isHoursOnly(reason))
       ? { says: reason }
       : undefined;
   if (says && !result.items.length)

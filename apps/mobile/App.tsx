@@ -486,6 +486,15 @@ function Compare() {
   const [stops, setStops] = useState<Partial<Record<Provider, StoreResult>>>(
     {},
   );
+  /** What a set-up's price check said of a store without quick delivery, for its row in the store list. */
+  const [lateStores, setLateStores] = useState<
+    Partial<Record<Provider, StoreResult>>
+  >({});
+  function noteLate(provider: Provider, late?: StoreResult) {
+    setLateStores(({ [provider]: _, ...rest }) =>
+      late ? { ...rest, [provider]: late } : rest,
+    );
+  }
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
   const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
@@ -1042,6 +1051,7 @@ function Compare() {
     setLastStore(undefined);
     setRefusal(undefined);
     setStops({});
+    setLateStores({});
     setStoreResults({});
     setFound([]);
     setBasketOffers([]);
@@ -1095,6 +1105,7 @@ function Compare() {
     setSynced([]);
     setRefusal(undefined);
     setStops({});
+    setLateStores({});
     setStoreResults({});
     setFound([]);
     // While the saved data can't be read, this may be the first run too.
@@ -1377,7 +1388,7 @@ function Compare() {
     connect(provider, pinNotShown);
   }
 
-  function finishPage(pinNotShown = false, moved = false) {
+  function finishPage(pinNotShown = false, moved = false, late?: StoreResult) {
     if (page?.mode === "connect" || page?.mode === "fix") {
       const uri =
         ADDRESS_PAGES[page.provider] ??
@@ -1390,6 +1401,7 @@ function Compare() {
     if (page && page.mode !== "buy") {
       if (page.provider === "instamart") setRefusal(undefined);
       connectStore(page.provider, pinNotShown);
+      noteLate(page.provider, late);
       if (moved) setDoubted((stores) => [...stores, page.provider]);
       compareAgain(page.provider);
     }
@@ -1863,7 +1875,7 @@ function Compare() {
               reduced
               reconcile={undefined}
               close={() => complete()}
-              done={(missing, moved) => {
+              done={(missing, moved, late) => {
                 if (syncRun.current !== runId) return;
                 if (recheck) {
                   if (!missing && asked.current.has(provider))
@@ -1878,6 +1890,7 @@ function Compare() {
                 answered(provider);
                 if (provider === "instamart") turnedAway.current = false;
                 connectStore(provider, missing);
+                noteLate(provider, late);
                 complete();
                 if (moved) setDoubted((stores) => [...stores, provider]);
               }}
@@ -1947,6 +1960,7 @@ function Compare() {
           states={states}
           connected={connected}
           results={{
+            ...lateStores,
             ...storeResults,
             ...stops,
             ...(refusal && { instamart: refusal }),

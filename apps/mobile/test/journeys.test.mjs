@@ -4918,3 +4918,112 @@ test("a saved area with a place name keeps confirmed stores confirmed after a re
   await searchBoth(ui);
   ui.label(/^Amul Toned Milk, 500 ml, ₹20, lowest of the 2 stores/);
 });
+
+/** A set-up of every store, up to the page BigBasket or JioMart gets for its price check. */
+async function lateSetup(t, store, place) {
+  const first = PROVIDERS.filter((provider) => provider !== store).slice(0, 1);
+  const ui = await launch(t, false, first);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  for (let i = 0; i < 20 && !pageOf(ui, store); i++) {
+    await answerSync(ui, () => ui.webs().find(hostOf), "address");
+    await ui.tick(0);
+  }
+  await place(ui);
+  return ui;
+}
+const priceCheck = (reason, cards = 5) =>
+  JSON.stringify({
+    type: "thriftto-capture",
+    page: "ok",
+    candidates: [],
+    diagnostic: { cards, reason },
+  });
+const proven = (store) => (ui) =>
+  answerSync(ui, () => pageOf(ui, store), "synced");
+const laterRows = [
+  [
+    "bigbasket",
+    "hoursOnly:5-5",
+    /^BigBasket, BigBasket delivers in about 5 hours here/,
+  ],
+  [
+    "bigbasket",
+    "hoursOnly:3-5",
+    /^BigBasket, BigBasket delivers in 3 to 5 hours here/,
+  ],
+  [
+    "bigbasket",
+    "quickServiceUnknown",
+    /^BigBasket, Couldn’t confirm quick delivery at BigBasket/,
+  ],
+  [
+    "jiomart",
+    "quickServiceUnknown",
+    /^JioMart, Couldn’t confirm quick delivery at JioMart/,
+  ],
+];
+for (const [store, reason, row] of laterRows)
+  test(`${store}: a proven place stays set when its price check says ${reason}`, async (t) => {
+    const ui = await lateSetup(t, store, proven(store));
+    await ui.capture(store, priceCheck(reason));
+    const said = ui.label(row).accessibilityLabel;
+    assert.doesNotMatch(said, /Retry|not confirmed/);
+    assert.doesNotMatch(ui.text(), /Is this your area/);
+    const loads = loadsByStore(ui)[store];
+    for (let i = 0; i < 10 && ui.webs().some(hostOf); i++) {
+      await answerSync(ui, () => ui.webs().find(hostOf), "address");
+      await ui.tick(0);
+    }
+    await ui.tick(120_000);
+    assert.equal(loadsByStore(ui)[store], loads, "no second try");
+    assert.match(ui.text(), /Location synced on 1 of/);
+    const again = await restart(t, ui);
+    await openStores(again);
+    again.label(new RegExp(`^${row.source.slice(1, 8)}.*, Connected`));
+    assert.equal(loadsByStore(again)[store], 0);
+  });
+
+test("BigBasket's hours never prove its place: the user is asked, also without a quick price", async (t) => {
+  for (const reason of ["hoursOnly:5-5", "quickServiceUnknown"])
+    await t.test(reason, async (t) => {
+      const ui = await lateSetup(t, "bigbasket", (ui) =>
+        shows(ui, "bigbasket", ["Deliver to", "Test City"]),
+      );
+      await ui.capture("bigbasket", priceCheck(reason));
+      ui.label(/^BigBasket, .*Location not confirmed/);
+      await ui.press("Check BigBasket’s place");
+      ui.label(/^BigBasket shows this place:.*Is this your area\?/s);
+    });
+});
+
+test("only quick delivery is forgiven: what isn't read, refused or another store's stays a fault", async (t) => {
+  for (const [store, answer, row] of [
+    [
+      "bigbasket",
+      priceCheck("priceAmbiguous"),
+      /^BigBasket, Syncing|^BigBasket, Retry/,
+    ],
+    [
+      "jiomart",
+      priceCheck("hoursOnly:5-5"),
+      /^JioMart, Syncing|^JioMart, Retry/,
+    ],
+    ["zepto", priceCheck("hoursOnly:5-5"), /^Zepto, Syncing|^Zepto, Retry/],
+    [
+      "bigbasket",
+      JSON.stringify({
+        type: "thriftto-capture",
+        page: "blocked",
+        candidates: [],
+      }),
+      /^BigBasket, The store blocked/,
+    ],
+  ])
+    await t.test(`${store} ${row}`, async (t) => {
+      const ui = await lateSetup(t, store, proven(store));
+      await ui.capture(store, answer);
+      ui.label(row);
+      assert.doesNotMatch(ui.text(), /hours here|Couldn’t confirm quick/);
+    });
+});

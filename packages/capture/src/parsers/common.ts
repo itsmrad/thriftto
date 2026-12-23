@@ -68,6 +68,7 @@ export type CaptureFlag = {
     | "quickServiceUnknown"
     | "laterOnly"
     | "notHere"
+    | `hoursOnly:${number}-${number}`
     | "hostMismatch"
     | "notProduct"
     | "priceUnitUnknown";

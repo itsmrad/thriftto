@@ -230,3 +230,48 @@ test("BigBasket aria-hidden cards stay skipped without an open dialog", () => {
   );
   assert.deepEqual(readBigbasket(closed.document, closed.url).candidates, []);
 });
+
+// Constructed: the badge is the one seen on BigBasket's cards on 22 December, a lightning icon and "5 hrs" as its own text.
+const hoursPage = (...times: string[]) => {
+  const { document, url } = page(
+    `<header><p>Delivers in 6 mins</p></header><main>${times
+      .map((time, i) =>
+        card(
+          `4017576${i}`,
+          "sample-milk-1-l",
+          `Sample Milk ${i}`,
+          "83",
+        ).replace("<div>10 mins</div>", `<div>${time}</div>`),
+      )
+      .join("")}</main>`,
+    new URL("https://www.bigbasket.com/ps/?q=milk"),
+  );
+  const { candidates, flags } = readBigbasket(document, url);
+  // The app drops every card that isn't marked quick.
+  return [candidates.filter((row) => row.quickService).length, flags[0]?.code];
+};
+const badge = (time: string) => `<svg></svg>${time}`;
+
+test("BigBasket cards in hours give the hours read, never a price", () => {
+  // The header says minutes on every one of these pages.
+  assert.deepEqual(hoursPage(badge("5 hrs"), badge("5 hrs")), [
+    0,
+    "hoursOnly:5-5",
+  ]);
+  assert.deepEqual(hoursPage(badge("5 hrs"), "⚡3 hours", ""), [
+    0,
+    "hoursOnly:3-5",
+  ]);
+  assert.deepEqual(hoursPage("1 hr"), [0, "hoursOnly:1-1"]);
+});
+
+test("BigBasket's hours are not given beside a quick card, another day or no time at all", () => {
+  assert.equal(hoursPage("10 mins", badge("5 hrs"))[0], 1);
+  assert.doesNotMatch(`${hoursPage("10 mins", badge("5 hrs"))[1]}`, /hours/);
+  assert.doesNotMatch(`${hoursPage("Tomorrow", badge("5 hrs"))[1]}`, /hours/);
+  for (const time of ["", "0 hrs", "Pack for 5 hrs"]) {
+    const [quick, code] = hoursPage(time, time);
+    assert.equal(quick, 0);
+    assert.doesNotMatch(`${code}`, /hours/, time);
+  }
+});
