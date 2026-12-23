@@ -7,7 +7,7 @@ import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { lowest } from "../grid.ts";
 import { restoreArea } from "../location.ts";
-import { logLocationTrace, redact } from "../location-trace.ts";
+import { logByYou, logLocationTrace, redact } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
 import { accountPages } from "../session.ts";
 
@@ -23,7 +23,13 @@ const headers: Record<Provider, string> = {
 const area = { locality: "Sample Area", pin: "400001" };
 const named = `${area.locality}, Sample City`;
 
-function run(provider: Provider, mode = "match") {
+/** Keeps what a page posts, apart from the header it hands over: that has its own tests. */
+const answers = (posted: string[], places?: string[]) => (text: string) => {
+  const place = /^thriftto-location:\w+:place:(.*)$/s.exec(text)?.[1];
+  return place ? places?.push(place) : posted.push(text);
+};
+
+function run(provider: Provider, mode = "match", places?: string[]) {
   const saved = initialConnection(provider) === "login";
   const { document, window: dom } = parseHTML(
     `<html><body><div ${headers[provider]}>Set location</div></body></html>`,
@@ -59,6 +65,25 @@ function run(provider: Provider, mode = "match") {
     });
   }
   if (mode === "locality") chip.textContent = `Deliver to ${named}`;
+  if (mode.startsWith("names")) {
+    chip.setAttribute("aria-label", "Your place");
+    chip.innerHTML = `<span>8<!-- --> mins</span><style>x</style><b>Home</b><p> Sample Heights, Flat 1</p>`;
+    if (mode === "names-long") chip.append("Sample ".repeat(50));
+    if (mode === "names-list")
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<section role="dialog">Saved addresses</section>',
+      );
+    if (mode === "names-twice")
+      chip.insertAdjacentHTML("afterend", chip.outerHTML);
+    if (mode === "names-login")
+      document.body.insertAdjacentHTML("beforeend", '<input type="password">');
+    if (mode === "names-check")
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<iframe src="https://example.com/captcha"></iframe>',
+      );
+  }
   if (mode.startsWith("minutes-chip")) {
     const title = mode.endsWith("mismatch")
       ? "Other Area, Sample City"
@@ -361,7 +386,7 @@ function run(provider: Provider, mode = "match") {
   });
   Object.assign(document, { elementFromPoint: () => front });
   const window = {
-    ReactNativeWebView: { postMessage: (text: string) => actions.push(text) },
+    ReactNativeWebView: { postMessage: answers(actions, places) },
   };
   runInNewContext(mode === "debug" ? locationDebugScript : locationScript, {
     window,
@@ -385,11 +410,14 @@ function run(provider: Provider, mode = "match") {
       accountOnly,
       check:
         mode === "unknown" ||
+        mode.startsWith("names") ||
         mode.startsWith("again") ||
         mode === "select-location" ||
         mode.startsWith("zepto-header-") ||
         mode.startsWith("minutes-chip"),
-      ...(mode.startsWith("again") && { waits: true }),
+      ...((mode.startsWith("again") || mode === "names-late") && {
+        waits: true,
+      }),
     },
     Event: dom.Event,
     ...(mode === "hydrate" && {
@@ -409,6 +437,11 @@ function run(provider: Provider, mode = "match") {
     HTMLInputElement: dom.HTMLInputElement,
     setTimeout: (fn: () => void) => {
       if (mode === "again") chip.textContent = `${area.locality}, ${area.pin}`;
+      if (mode === "names-late")
+        document.body.insertAdjacentHTML(
+          "beforeend",
+          '<input type="password">',
+        );
       if (mode === "again-other") chip.textContent = "Other Area 560001";
       if (mode === "account-delayed")
         chip.innerHTML = "<div><svg></svg>Log out</div>";
@@ -623,6 +656,53 @@ test("reading a place again only closes the store's own app sheet", () => {
     );
 });
 
+test("a page hands over its header as it stands, for the user to judge", () => {
+  for (const provider of PROVIDERS) {
+    const places: string[] = [];
+    run(provider, "names", places);
+    assert.equal(places.length, 1, provider);
+    const { text, label, parts } = JSON.parse(places[0] ?? "");
+    assert.match(text, /Sample Heights, Flat 1/);
+    assert.equal(label, "Your place");
+    assert.deepEqual(parts, ["8 mins", "Home", " Sample Heights, Flat 1"]);
+    // Nothing when the page isn't clear, and not needed once the page proves the place.
+    for (const mode of [
+      "names-list",
+      "names-twice",
+      "names-login",
+      "names-check",
+      "names-late",
+      "names-long",
+      "unknown",
+      "again",
+    ]) {
+      const none: string[] = [];
+      run(provider, mode, none);
+      assert.deepEqual(none, [], `${provider}: ${mode}`);
+    }
+  }
+});
+
+test("the log has its own words for a user's yes, and only in development", (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  const dev = globalThis as typeof globalThis & { __DEV__?: boolean };
+  const previous = dev.__DEV__;
+  t.after(() => Object.assign(dev, { __DEV__: previous }));
+  dev.__DEV__ = false;
+  logByYou("zepto", true);
+  assert.equal(log.mock.callCount(), 0);
+  dev.__DEV__ = true;
+  logByYou("zepto", true);
+  logByYou("zepto", false);
+  assert.deepEqual(
+    log.mock.calls.map((call) => call.arguments),
+    [
+      ["[thriftto-location] zepto area confirmed by the user, not by its page"],
+      ["[thriftto-location] zepto area no longer confirmed by the user"],
+    ],
+  );
+});
+
 test("a user interaction stops the picker before it selects a location", () => {
   assert.deepEqual(run("zepto", "interrupted"), [
     "open",
@@ -690,7 +770,7 @@ function look(
   const link = document.querySelector("a");
   if (link) link.onclick = () => {};
   const window = {
-    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+    ReactNativeWebView: { postMessage: answers(posted) },
   };
   const href = "https://example.com/";
   runInNewContext(script, {
@@ -810,6 +890,75 @@ test("the development log says what a header shows, as yes or no", () => {
   assert.equal(facts("Sector 5, 201301"), "pinShown areaPart");
 });
 
+/** Zepto's page with these parts; `wait` runs before each further look. */
+function signInLooks(
+  html: string,
+  { check = false, wait = (_: Document) => {} } = {},
+) {
+  const { document, window: dom } = parseHTML(
+    `<html><body>${html}</body></html>`,
+  );
+  const posted: string[] = [];
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  const href = "https://example.com/";
+  let looks = 1;
+  runInNewContext(locationScript, {
+    window,
+    top: window,
+    document,
+    location: { href, pathname: "/" },
+    target: { provider: "zepto", ...area, url: href, token: "test", check },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => {
+      looks++;
+      wait(document);
+      fn();
+    },
+  });
+  return [posted.at(-1)?.replace("thriftto-location:test:", ""), looks];
+}
+
+test("setting the location ends as a sign-in only when the page has nothing else to use, three looks in a row", () => {
+  const phone = '<input type="tel" aria-label="Phone">';
+  const header = (text: string) =>
+    `<h3 data-testid="user-address">${text}</h3>`;
+  for (const check of [false, true])
+    for (const field of [
+      phone,
+      '<input type="password">',
+      '<input autocomplete="one-time-code">',
+    ])
+      assert.deepEqual(signInLooks(field, { check }), ["login", 3], field);
+  // The address stands beside it, or comes at the third look.
+  assert.deepEqual(signInLooks(`${header(area.pin)}${phone}`), ["synced", 1]);
+  let waits = 0;
+  assert.deepEqual(
+    signInLooks(phone, {
+      wait: (document) => {
+        if (++waits === 2)
+          document.body.insertAdjacentHTML("beforeend", header(area.pin));
+      },
+    }),
+    ["synced", 3],
+  );
+  // Beside a place that isn't proven it is neither a sign-in nor a success.
+  assert.equal(
+    signInLooks(`${header("Other Area")}${phone}`, { check: true })[0],
+    "unknown",
+  );
+});
+
 /** The ways Zepto's header may be found. */
 const zeptoHeaders: ((text: string) => string)[] = [
   (text) => `<h3 data-testid="user-address">${text}</h3>`,
@@ -843,7 +992,7 @@ function pickByHand(
   });
   Object.assign(document, { elementFromPoint: () => front });
   const window = {
-    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+    ReactNativeWebView: { postMessage: answers(posted) },
   };
   const look = (wait = () => {}) =>
     runInNewContext(locationScript, {
@@ -1013,6 +1162,8 @@ function instamart(options: {
   extra?: string;
   /** The address is not on the account icon's line. */
   stacked?: boolean;
+  /** As on Android, where the app hands the script its way to send. */
+  say?: boolean;
   /** The header is empty until this many timer steps have run. */
   late?: number;
   /** Done is pressed on the same page afterwards. */
@@ -1092,7 +1243,7 @@ function instamart(options: {
   });
   const url = setupPage("instamart", "address").uri;
   const window = {
-    ReactNativeWebView: { postMessage: (text: string) => actions.push(text) },
+    ReactNativeWebView: { postMessage: answers(actions) },
     dispatchEvent: () => actions.push("point off"),
   };
   const inject = (check: boolean) =>
@@ -1110,6 +1261,9 @@ function instamart(options: {
         hasPoint,
         check,
         ...(reloaded && { shared: reloaded }),
+        ...(options.say && {
+          say: (state: string) => actions.push(`said ${state}`),
+        }),
       },
       Event: dom.Event,
       HTMLInputElement: dom.HTMLInputElement,
@@ -1135,6 +1289,11 @@ function instamart(options: {
 
 test("Instamart's Share location sheet is answered with the chosen delivery point", () => {
   const set = `${area.locality} ⌄ Sample City`;
+  // On Android each message goes out under the code of the moment.
+  assert.deepEqual(instamart({ after: set, say: true }).slice(-2), [
+    "point off",
+    "said synced",
+  ]);
   assert.deepEqual(instamart({ after: set }), ["share", "point off", "synced"]);
   // A header button opens the sheet when it isn't already there, or shows another area.
   for (const before of [undefined, "Other Area ⌄ Sample City"])

@@ -307,3 +307,26 @@ for (const [what, end, row, times] of [
     await end(ui);
     await staysAt(ui, row, times);
   });
+
+test("a setup page keeps its whole time when the only other store waits for the late page", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  await ui.press(/^Connect your stores\./);
+  await ui.press("Sync location to all stores");
+  for (const host of ["blinkit", "zepto", "bigbasket", "amazon", "flipkart"]) {
+    await place(ui, host, host === "blinkit" ? "synced" : "address");
+    if (host === "blinkit") await ui.capture(host, [milk("blinkit", 31)]);
+  }
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", nothingYet);
+  await ui.tick(15_000);
+  ui.label("Blinkit: Loading prices");
+  await ui.tick(0);
+  // JioMart's setup goes alone, so it waits for the late page and Instamart hurries for nobody.
+  assert.equal(pages(ui, "jiomart").length, 0);
+  assert.equal(pages(ui, "swiggy").length, 1);
+  // 15 s and these make 55: in a hurry it would have ended after 20, else after 60.
+  await ui.tick(40_000);
+  assert.equal(pages(ui, "swiggy").length, 1);
+  assert.equal(loads(ui, "swiggy"), 1);
+});

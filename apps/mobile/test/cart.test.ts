@@ -1683,6 +1683,36 @@ test("the bundled cart script does not add when the price changed", async () => 
   assert.equal(clicks.count, 0);
 });
 
+test("any sheet over the product stops the add untouched; only its name differs", async () => {
+  for (const [sheet, page] of [
+    ["<p>Log in or sign up</p><button>ADD</button>", "login"],
+    ['<input type="tel"><button>Continue</button>', "login"],
+    [
+      "<p>Choose your delivery address</p><button>Login to see saved addresses</button>",
+      "location",
+    ],
+  ] as const) {
+    const clicks = { count: 0 };
+    const { document } = productPage(clicks);
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div role="dialog">${sheet}</div>`,
+    );
+    let pressed = 0;
+    document.addEventListener("click", () => pressed++);
+    assert.deepEqual(
+      await runCart(document, url(pvid), {
+        pack: "500 ml",
+        productId: pvid,
+        quantity: 1,
+        priceInr: "27",
+      }),
+      { type: "thriftto-cart", status: "attention", page, added: 0 },
+    );
+    assert.deepEqual([clicks.count, pressed], [0, 0]);
+  }
+});
+
 test("the bundled cart script stops on a sign-in page and stays off on checkout", async () => {
   const { document } = parseHTML(
     '<html><body><form><input type="password"></form></body></html>',

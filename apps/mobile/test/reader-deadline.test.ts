@@ -2,14 +2,17 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
-import { bridge, STILL_LOADING } from "../bridge.ts";
+import { bridge, NOW_SEARCH, STILL_LOADING } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
-import type { Provider } from "../capture.ts";
+import { PROVIDERS, type Provider } from "../capture.ts";
 import {
   closeLatePage,
+  connectionState,
   type Job,
   jobEnds,
   LATE_PAGE_MS,
+  missingStores,
+  replied,
   type StoreResult,
   settleMs,
   startSearch,
@@ -51,6 +54,10 @@ type Play = {
   /** When the page itself has begun, before its document end. */
   begins?: number;
   each?: (ms: number) => void;
+  /** Only the store's reader asks for the page's scripts, so only it throws. */
+  readerBreaks?: boolean;
+  /** Where the page stands when it isn't the job's own address. */
+  at?: string;
 };
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
@@ -78,10 +85,12 @@ function play(t: TestContext, options: Play) {
   });
   assert.ok(job);
   const { url, id } = job;
-  const channel = bridge("job", url);
-  assert.ok(channel.commit(url));
+  const at = options.at ?? url;
+  const typed = "storefrontQuery" in job ? job.storefrontQuery : undefined;
+  const channel = bridge("job", url, undefined, typed);
+  assert.ok(channel.commit(at));
   const script = channel.script(
-    `window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
+    `${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
   );
   const loads = [...options.ends];
   const limit = options.late
@@ -99,12 +108,20 @@ function play(t: TestContext, options: Play) {
     // The app closes the page of a job that has its answer.
     if (loads[0] === ms && !updates.length) {
       loads.shift();
-      run.event(id, { type: "loading", url });
-      const { document } = parseHTML(`<html><body>${html}</body></html>`);
+      run.event(id, { type: "loading", url: at });
+      const { document, DOMParser } = parseHTML(
+        `<html><body>${html}</body></html>`,
+      );
       if (options.breaks)
         document.querySelector = () => {
           throw new Error("REDACTED");
         };
+      const all = document.querySelectorAll.bind(document);
+      if (options.readerBreaks)
+        document.querySelectorAll = ((selector: string) => {
+          if (selector === "script") throw new Error("REDACTED");
+          return all(selector);
+        }) as typeof document.querySelectorAll;
       // Rendered text leaves out what is hidden.
       Object.defineProperty(document.body, "innerText", {
         get() {
@@ -124,8 +141,8 @@ function play(t: TestContext, options: Play) {
             if (live !== page) return;
             if (!text.includes(STILL_LOADING)) posted++;
             assert.doesNotMatch(text, /REDACTED/);
-            const data = channel.accept(url, text);
-            if (data) run.event(id, { type: "message", data, url });
+            const data = channel.accept(at, text);
+            if (data) run.event(id, { type: "message", data, url: at });
             // The app closes the page of a job that has its answer.
             if (updates.length) live = undefined;
           },
@@ -133,7 +150,7 @@ function play(t: TestContext, options: Play) {
       };
       runInNewContext(script, {
         document,
-        location: new URL(url),
+        location: new URL(at),
         window,
         top: window,
         URL,
@@ -179,16 +196,8 @@ test("a store's reader answers before the limit, however late its page is ready"
         }
         assert.ok(ms < limit - 1_000, `${name} at ${ms}`);
         // A wait cut short proves nothing about the store's range, so it is never "no matches".
-        assert.equal(
-          outcome,
-          count
-            ? "found"
-            : end === 1_000 && provider !== "instamart"
-              ? "no_results"
-              : "error",
-          name,
-        );
-        if (outcome === "error")
+        assert.equal(outcome, count ? "found" : "unreadable", name);
+        if (!count && end !== 1_000)
           assert.match(
             result.diagnostic ?? "",
             / · ok · \d+ ms · 0 cards · searchIncomplete$/,
@@ -199,7 +208,7 @@ test("a store's reader answers before the limit, however late its page is ready"
 test("loading the page again doesn't start the wait anew", (t) => {
   for (const provider of ["instamart", "zepto"] as const)
     for (const [count, outcome] of [
-      [0, "error"],
+      [0, "unreadable"],
       [2, "found"],
     ] as const) {
       const run = play(t, {
@@ -219,9 +228,22 @@ test("an error inside the reader is an answer, not silence", (t) => {
     page: () => "",
     breaks: true,
   });
-  assert.equal(outcome, "error");
+  assert.equal(outcome, "unreadable");
   assert.ok(ms < 2_000);
   assert.match(result.diagnostic ?? "", / · 0 cards · parserError$/);
+  // Nor does "0 Items" speak for a page that the store's reader couldn't read.
+  const counter = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: () => "<div>\n0 Items\n</div>",
+    readerBreaks: true,
+  });
+  assert.equal(counter.outcome, "unreadable");
+  assert.match(counter.result.diagnostic ?? "", / · 0 cards · parserError$/);
+  assert.ok(
+    counter.ms >= settleMs("bigbasket"),
+    "not the reader's last resort",
+  );
 });
 
 test("cards that keep changing are read just before the limit", (t) => {
@@ -282,7 +304,7 @@ test("prompts that may pass are not blamed when the wait was cut short", (t) => 
     ["blinkit", 13_000, "<p>Select your delivery location</p>"],
   ] as const) {
     const run = play(t, { provider, ends: [ends], page: () => html });
-    assert.equal(run.outcome, "error", provider);
+    assert.equal(run.outcome, "unreadable", provider);
     assert.match(run.result.diagnostic ?? "", /searchIncomplete$/);
   }
 });
@@ -298,6 +320,231 @@ test("a store's check page is reported as one", (t) => {
         .outcome,
       outcome,
     );
+});
+
+// Constructed pages: no real sign-in wall of a store has been saved yet.
+const everyStore: Provider[] = [
+  "blinkit",
+  "zepto",
+  "instamart",
+  "bigbasket",
+  "jiomart",
+  "flipkart-minutes",
+];
+
+test("two offers to sign in and no products are no proof of a sign-in, and never no matches", (t) => {
+  const offers = "<header><button>Log in</button></header> <p>Log in</p>";
+  for (const provider of everyStore)
+    for (const [html, reason] of [
+      [offers, " · searchIncomplete"],
+      [offers.replaceAll("Log in", "Login"), " · searchIncomplete"],
+      // One button in the header is on every page of a guest. It proves nothing, nor does a wall in words we don't know.
+      ["<header><button>Log in</button></header>", " · notProduct"],
+      [
+        "<h1>Members only</h1><p>Continue with your number</p>",
+        " · notProduct",
+      ],
+    ] as const) {
+      const run = play(t, { provider, ends: [1_000], page: () => html });
+      assert.equal(run.outcome, "unreadable", `${provider}: ${html}`);
+      // These two may still show placeholders then, so nothing on them is an answer yet.
+      const slow = ["instamart", "flipkart-minutes"].includes(provider);
+      assert.ok(
+        run.result.diagnostic?.endsWith(slow ? " · searchIncomplete" : reason),
+        run.result.diagnostic,
+      );
+    }
+  for (const prompt of [
+    "Re-check your address to see if we deliver to your location",
+    "Select your delivery location",
+  ])
+    assert.equal(
+      play(t, {
+        provider: "instamart",
+        ends: [1_000],
+        page: () => `${offers} <p>${prompt}</p>`,
+      }).outcome,
+      "location",
+    );
+});
+
+test("a sign-in wall is reported as one at every store: by its field, its sheet or its words", (t) => {
+  for (const provider of everyStore)
+    for (const html of [
+      '<input type="password">',
+      '<input autocomplete="one-time-code">',
+      '<div role="dialog"><p>Welcome</p><input type="tel"></div>',
+      '<div role="dialog"><p>We deliver to your address</p><input placeholder="Mobile number"></div>',
+      '<div role="dialog"><p>Log in or sign up</p></div>',
+      '<div role="dialog"><p>Sign in</p><input aria-label="Email address"></div>',
+      "<p>Log in to continue</p>",
+      "<p>Please login or sign up to see prices</p> <p>Re-check your address to see if we deliver</p>",
+    ])
+      assert.equal(
+        play(t, { provider, ends: [1_000], page: () => html }).outcome,
+        "login",
+        `${provider}: ${html}`,
+      );
+});
+
+test("an address sheet that also offers a sign-in asks for the address, with or without prices", (t) => {
+  for (const provider of everyStore)
+    for (const sheet of [
+      "<p>Choose your delivery address</p><button>Login to see your saved addresses</button>",
+      '<input type="tel" placeholder="Enter PIN code"><button>Sign in</button>',
+      '<input type="tel" placeholder="Phone"><input placeholder="Search for your area"><button>Log in</button>',
+      "<p>Login to see your saved addresses</p>",
+    ])
+      for (const count of cards[provider] ? [0, 2] : [0])
+        assert.equal(
+          play(t, {
+            provider,
+            ends: [1_000],
+            page: () =>
+              `<div role="dialog">${sheet}</div>${listing(provider, count)}`,
+          }).outcome,
+          "location",
+          `${provider}, ${count} cards: ${sheet}`,
+        );
+});
+
+test("a sheet beside prices that asks for nothing doesn't hide them", (t) => {
+  for (const html of [
+    '<div role="dialog"><p>Get the app on your phone</p></div>',
+    '<div role="dialog" hidden><input type="tel"></div>',
+    "<p>Log in to continue</p>",
+  ])
+    assert.equal(
+      play(t, {
+        provider: "zepto",
+        ends: [1_000],
+        page: () => html + listing("zepto", 2),
+      }).count,
+      2,
+      html,
+    );
+});
+
+const nowResults = `${NOW_SEARCH}&searchKeyword=milk`;
+/** Constructed pages without a readable product. No store's own empty words are known. */
+const nothing = {
+  blank: "",
+  "half loaded": "<header>Search</header><h1>Results for milk</h1>",
+  "an error page": "<p>Something went wrong</p>",
+  "a 503 text": "<h1>503 Service Temporarily Unavailable</h1>",
+  "a banner with a price": "<p>Free delivery above ₹199</p>",
+  "words we haven't seen at that store": "<p>No results found for milk</p>",
+};
+
+test("a page without a readable product is never no matches, at any store", (t) => {
+  for (const provider of PROVIDERS)
+    for (const [name, html] of Object.entries(nothing)) {
+      const run = play(t, {
+        provider,
+        ends: [1_000],
+        ...(provider === "amazon-now" && { at: nowResults }),
+        page: () => `${html}<p hidden>0 Items</p>`,
+      });
+      const { result } = run;
+      assert.equal(run.outcome, "unreadable", `${provider}, ${name}`);
+      assert.deepEqual(missingStores({ [provider]: result }, [provider]), [
+        ...PROVIDERS,
+      ]);
+      assert.equal(connectionState(result), "retry");
+    }
+  // As it was seen at Zepto on 23 December.
+  const seen = play(t, { provider: "zepto", ends: [1_000], page: () => "" });
+  assert.match(
+    seen.result.diagnostic ?? "",
+    / · ok · \d+ ms · 0 cards · notProduct$/,
+  );
+  assert.equal(seen.outcome, "unreadable");
+});
+
+test("a page of placeholders is never no matches and never counted, at any store", (t) => {
+  // Constructed: grey boxes without a word, from the time the page is ready until the end.
+  const boxes = '<div class="shimmer"><div></div><div></div></div>'.repeat(8);
+  for (const provider of PROVIDERS)
+    for (const end of [1_000, 6_900, 7_000, 9_000]) {
+      const run = play(t, {
+        provider,
+        ends: [end],
+        ...(provider === "amazon-now" && { at: nowResults }),
+        page: () => boxes,
+      });
+      const name = `${provider}, ready at ${end}`;
+      // At 7 s the whole wait ends with the app's limit, and the limit wins: "Didn't load".
+      assert.equal(
+        run.outcome,
+        end === 7_000 ? "timed_out" : "unreadable",
+        name,
+      );
+      assert.equal(replied(run.result), false, name);
+      assert.deepEqual(
+        missingStores({ [provider]: run.result }, [provider]),
+        [...PROVIDERS],
+        name,
+      );
+    }
+});
+
+test('BigBasket\'s "0 Items" is never no matches, and cards beside it still count', (t) => {
+  const at = (provider: Provider, html: string) =>
+    play(t, { provider, ends: [1_000], page: () => html });
+  // A basket's counter reads the same, so cards that follow it still count.
+  const counter = "<div>\n0 Items\n</div>";
+  const card =
+    '<li><h3><a href="/pd/12345/amul-gold/"><div><div>Amul</div><div>10 mins</div></div><div>Amul Gold Milk</div></a><div><p>1 L</p></div></h3><div><span>₹83</span></div><button>Add</button></li>';
+  const late = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: (ms) => counter + (ms < 4_000 ? "" : card),
+  });
+  assert.equal(late.outcome, "found");
+  assert.equal(late.count, 1);
+  // Constructed pages that are broken or slow, each with the line on it.
+  const beside = (html: string) => () => counter + html;
+  for (const [name, page] of Object.entries({
+    alone: beside(""),
+    offline: beside("<p>You are offline. Check your network.</p>"),
+    "no connection": beside("<p>No internet connection</p>"),
+    "no products": beside("<p>Unable to load products. Try again.</p>"),
+    oops: beside("<p>Oops! Something isn't right</p>"),
+    "500": beside("<h1>500 Internal Server Error</h1>"),
+    skeleton: beside('<ul><li class="skeleton"></li></ul>'),
+    loading: beside("<p>Loading...</p>"),
+    "a title only": beside("<h1>Results for milk</h1>"),
+    "blank until 6 s": (ms: number) => (ms < 6_000 ? "" : counter),
+    "cards at 9.5 s": (ms: number) => counter + (ms < 9_500 ? "" : card),
+  })) {
+    const run = play(t, { provider: "bigbasket", ends: [1_000], page });
+    assert.equal(run.outcome, "unreadable", name);
+    // Not in "Lowest", and the list and cart don't say it lacks the item.
+    assert.equal(replied(run.result), false, name);
+    assert.deepEqual(
+      missingStores({ bigbasket: run.result }, ["bigbasket"]),
+      [...PROVIDERS],
+      name,
+    );
+  }
+  for (const against of [
+    "<p>Free delivery above ₹199</p>",
+    "<p>Something went wrong</p>",
+    "<p>Login to shop </p><p>Sign in for offers</p>",
+  ])
+    assert.equal(at("bigbasket", counter + against).outcome, "unreadable");
+  // A page that came so late that the wait was cut short hasn't had its say.
+  const cut = play(t, {
+    provider: "bigbasket",
+    ends: [storeTimeout("bigbasket") - 2_000],
+    page: () => counter,
+  });
+  assert.equal(cut.outcome, "unreadable");
+  assert.equal(at("zepto", "<div>\n0 Items\n</div>").outcome, "unreadable");
+  assert.equal(
+    at("bigbasket", "<div>\n10 Items\n</div>").outcome,
+    "unreadable",
+  );
 });
 
 test("a check or a refusal is read before a sign-in or a place prompt", (t) => {
@@ -426,7 +673,7 @@ test("Instamart's address check is named once no cards came", (t) => {
   ] as const)
     assert.equal(
       play(t, { provider, ends: [1_000], page: () => html }).outcome,
-      provider === "instamart" ? "error" : "no_results",
+      "unreadable",
     );
 });
 
@@ -510,7 +757,7 @@ test("a closed late page is not read again", (t) => {
     },
   });
   assert.equal(run.ms, 40_000);
-  assert.equal(run.outcome, "error");
+  assert.equal(run.outcome, "timed_out");
   assert.ok((run.reads.at(-1) ?? 0) <= 40_000);
 });
 
@@ -549,8 +796,44 @@ test("another store's late page without products is settled after its whole wait
     ends: [15_000],
     page: () => "<p>Nothing here</p>",
   });
-  assert.equal(run.outcome, "no_results");
+  assert.equal(run.outcome, "unreadable");
   assert.ok(run.ms > 20_000 && run.ms <= 15_000 + settleMs("zepto") + 1_000);
+});
+
+test("the development log names the sign-in rule and what stood on the page, without a word of it", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  const facts = (html: string) => {
+    lines.length = 0;
+    play(t, {
+      provider: "instamart",
+      ends: [1_000],
+      page: () => `${html} <p>Hello Private Person</p>`,
+    });
+    return lines.map((line) => / · sign-in: (.*?) · loads/.exec(line)?.[1]);
+  };
+  const wall = "<p>Log in to continue</p>";
+  assert.deepEqual(facts(wall), [], "nothing outside development");
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  for (const [html, expected] of [
+    [wall, "words"],
+    ['<input type="password">', "field field unread"],
+    ['<div role="dialog"><input type="tel"></div>', "sheet sheet field unread"],
+    ['<div role="dialog">Sign in</div>', "sheet sheet unread"],
+    ["<p>Log in</p> <p>Log in</p> <p>₹30</p>", "offers rupee"],
+    [
+      '<div role="dialog">Your address. Log in</div>',
+      "none sheet unread address",
+    ],
+    ["<p>Nothing here</p>", "none"],
+    ["<h1>Something went wrong</h1>", "none broken"],
+  ] as const) {
+    assert.deepEqual(facts(html), [expected], html);
+    assert.doesNotMatch(lines.join(), /private|your address|nothing here/i);
+  }
+  // Products need no such line.
+  assert.deepEqual(facts(listing("instamart", 2)), [undefined]);
 });
 
 test("the development log says how often a page loaded and its last error status", (t) => {

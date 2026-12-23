@@ -4,12 +4,15 @@ import { stopWords } from "./stop-words";
 
 export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
 
-/** `settled`: the whole wait passed. `ended`: this is the last look, even if the wait was cut short. */
-export function pageState(
-  found: number,
-  settled = false,
-  ended = settled,
-): Page {
+/** The page's own words that it shows nothing without a sign-in. An offer, as for saved addresses, is none. */
+export const signInWall =
+  /\b(?:log|sign)[- ]?in (?:or (?:sign|log)[- ]?(?:up|in) )?to (?:continue|proceed|(?:see|view|check) (?:the |our |all )?(?:prices?|products?|items?|results))\b/i;
+
+export const addressPrompt =
+  /(?:select|enter|detect|choose|set|add) (?:your )?(?:delivery )?(?:location|address|pincode)/i;
+
+/** `ended`: this is the last look. */
+export function pageState(found: number, ended = false): Page {
   if (
     /^\/(?:login|signin|sign-in|ap\/signin|account\/login)\/?$/i.test(
       location.pathname,
@@ -36,13 +39,6 @@ export function pageState(
     return "blocked";
   const stop = stopWords(!!found);
   if (stop) return stop;
-  if (
-    !found &&
-    settled &&
-    location.pathname === "/instamart/search" &&
-    /\blog in\b[\s\S]*\blog in\b/.test(text)
-  )
-    return "login";
   // Instamart wants its address looked at again before it shows products.
   if (
     !found &&
@@ -51,12 +47,6 @@ export function pageState(
     /\bre-?check your (?:delivery )?address\b[^.]{0,30}\bdeliver/.test(text)
   )
     return "location";
-  if (
-    !found &&
-    /(?:select|enter|detect|choose|set|add) (?:your )?(?:delivery )?(?:location|address|pincode)/.test(
-      text,
-    )
-  )
-    return "location";
+  if (!found && addressPrompt.test(text)) return "location";
   return "ok";
 }

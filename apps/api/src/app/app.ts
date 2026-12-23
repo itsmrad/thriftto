@@ -15,6 +15,7 @@ import Fastify, {
 } from "fastify";
 import type { Pool } from "pg";
 import { ZodError } from "zod";
+import { DAILY } from "./limits.js";
 
 const HOUR = 3_600_000;
 const HISTORY_FRESH_MS = 10 * 60_000;
@@ -23,6 +24,16 @@ const HISTORY_ENTRIES = 1_000;
 const hash = (key: string) => createHash("sha256").update(key).digest();
 const failure = (statusCode: number, message: string) =>
   Object.assign(new Error(message), { statusCode });
+
+/** Every daily count starts again at midnight UTC. */
+function dayIsFull(reply: FastifyReply, message: string) {
+  const day = 24 * HOUR;
+  reply.header(
+    "Retry-After",
+    String(Math.ceil((day - (Date.now() % day)) / 1000)),
+  );
+  return failure(429, message);
+}
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -92,19 +103,56 @@ function addRoutes(app: FastifyInstance, pool: Pool) {
       reply.header("Retry-After", String(limit.ttlInSeconds));
       throw failure(429, "Too many requests");
     }
-    const { rows } = await pool.query<{ id: string }>(
+    const { rows } = await pool.query<{ id: string; blocked: boolean }>(
       `UPDATE devices SET last_active_on = current_date
-       WHERE key_hash = $1 AND blocked_at IS NULL RETURNING id`,
+       WHERE key_hash = $1 RETURNING id, blocked_at IS NOT NULL AS blocked`,
       [hash(key)],
     );
-    if (!rows[0]) throw failure(401, "Unknown device");
+    // A blocked device may still delete its data.
+    if (!rows[0] || (rows[0].blocked && req.method !== "DELETE")) {
+      throw failure(401, "Unknown device");
+    }
     req.deviceId = rows[0].id;
   }
+
+  /** Counts first, so nothing over a limit is ever stored. Repeats count. */
+  async function countRows(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    n: number,
+  ) {
+    const mine = await pool.query(
+      `UPDATE devices SET sent_on = current_date, sent_rows = $2 +
+         CASE WHEN sent_on = current_date THEN sent_rows ELSE 0 END
+       WHERE id = $1 AND $2 +
+         CASE WHEN sent_on = current_date THEN sent_rows ELSE 0 END <= $3`,
+      [req.deviceId, n, DAILY.deviceRows],
+    );
+    if (!mine.rowCount) {
+      throw dayIsFull(reply, "Daily limit of this device reached");
+    }
+    if (!(await countForAll("rows", n, DAILY.rows))) {
+      throw dayIsFull(reply, "Daily limit of the service reached");
+    }
+  }
+  const countForAll = async (kind: string, n: number, max: number) =>
+    (
+      await pool.query(
+        `INSERT INTO daily_use AS old (day, kind, used)
+         VALUES (current_date, $1, $2)
+         ON CONFLICT (day, kind) DO UPDATE SET used = old.used + excluded.used
+         WHERE old.used + excluded.used <= $3`,
+        [kind, n, max],
+      )
+    ).rowCount === 1;
 
   app.post(
     "/devices",
     { config: { rateLimit: { max: 100, timeWindow: HOUR } } },
     async (_req, reply) => {
+      if (!(await countForAll("devices", 1, DAILY.devices))) {
+        throw dayIsFull(reply, "Daily limit of new devices reached");
+      }
       const key = randomBytes(32).toString("base64url");
       await pool.query("INSERT INTO devices (key_hash) VALUES ($1)", [
         hash(key),
@@ -119,7 +167,7 @@ function addRoutes(app: FastifyInstance, pool: Pool) {
     return reply.code(204).send();
   });
 
-  app.post("/observations", { preParsing: signedIn }, async (req) => {
+  app.post("/observations", { preParsing: signedIn }, async (req, reply) => {
     const { observations } = observationsRequestSchema.parse(req.body);
     const now = Date.now();
     for (const { seen } of observations) {
@@ -128,13 +176,15 @@ function addRoutes(app: FastifyInstance, pool: Pool) {
         throw failure(400, "Seen time out of range");
       }
     }
+    await countRows(req, reply, observations.length);
     return {
       accepted: await saveObservations(pool, req.deviceId, observations),
     };
   });
 
-  app.post("/price-reports", { preParsing: signedIn }, async (req) => {
+  app.post("/price-reports", { preParsing: signedIn }, async (req, reply) => {
     const report: PriceReport = priceReportSchema.parse(req.body);
+    await countRows(req, reply, 1);
     const { rowCount } = await pool.query(
       `INSERT INTO price_reports (id, product_id, device_id, shown_paise, actual_paise)
        SELECT $1, id, $2, $3, $4 FROM products

@@ -136,14 +136,30 @@ including its current one.
 
 ## Price-sharing API
 
-A second server in [`apps/api/src/app`](../apps/api/src/app/app.ts) stores shop prices in Postgres. It is tested in CI, is not hosted anywhere, and no app or page uses it yet. Nothing deletes old observations yet, and price history stays empty until the daily roll-up is built.
+A second server in [`apps/api/src/app`](../apps/api/src/app/app.ts) stores shop prices in Postgres. It is tested in CI, is not hosted anywhere, and no app or page uses it yet. The upkeep job below runs nowhere yet, so price history is still empty and nothing is deleted.
 
 | Route under `/app/v1`              | What it does                                                                | Device key |
 | ---------------------------------- | --------------------------------------------------------------------------- | ---------- |
 | `POST /devices`                    | Makes a random device key and returns it once. Only its hash is stored.     | No         |
-| `DELETE /devices/me`               | Deletes the device with its observations and reports.                       | Yes        |
+| `DELETE /devices/me`               | Deletes the device with its observations and reports. Works when blocked.   | Yes        |
 | `POST /observations`               | Takes 1 to 100 seen prices, at most 48 hours old. A repeated id is ignored. | Yes        |
 | `POST /price-reports`              | Takes one "this price is wrong" report.                                     | Yes        |
 | `GET /products/:store/:id/history` | Returns up to 366 daily prices. Add `?variant=` for one variant.            | No         |
 
 Send the key as `Authorization: Bearer <key>`. The request and answer shapes are in [`packages/core/src/api.ts`](../packages/core/src/api.ts). A database that is asleep or down gives 503 with `Retry-After`; history already in memory is still served, with its own time. Setup is in [Environment variables](environment.md#database), the reasons are in [ADR 0008](adr/0008-neon-postgres-without-redis.md).
+
+A device can send 300 rows a day (prices, repeats and reports), and everyone together 4,000 rows and 1,000 new devices. Above that, the answer is 429 with `Retry-After` until midnight UTC, and nothing of the request is stored. An image address has at most 300 characters. The numbers and the storage they add up to are in [`limits.ts`](../apps/api/src/app/limits.ts).
+
+A [scheduled function](../apps/api/src/app/upkeep.ts) is written and tested, but runs nowhere yet. Once it runs, every 6 hours, it will:
+
+- build the daily prices of the last four days in India time. A price will be confirmed when two devices, each at least a day old, saw it that day; other prices of that day will then be left out.
+- delete grocery readings after 7 days, observations after 30, reports after 90, and devices after about 90 days without a call. A device's observations and reports go with it. Product names, brands, picture addresses and daily prices, which name no device, stay.
+
+Known limits: if the job does not run for more than 3 days, those days get no daily prices. If building the daily prices fails, that run deletes nothing.
+
+Before the API is hosted:
+
+- Make the storage last. Products and daily prices are never deleted, so at the full limit the 1 GB plan is full in under three months.
+- Stop one sender from using up a day for everybody.
+- Check that the job runs.
+- Check on Neon itself that it removes `X-Neon-*` headers from outside requests, because the function trusts such a header. This has not been checked for production.

@@ -15,6 +15,7 @@ import {
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
 import {
+  fitting,
   type Job,
   onFirstPage,
   PRODUCTION_PARALLEL,
@@ -22,9 +23,11 @@ import {
   startSearch,
 } from "./search";
 import {
+  anotherPlace,
   leftOut,
   NONE_CONFIRMED,
   noneConfirmed,
+  notCompared,
   relevance,
   UNCONFIRMED,
 } from "./shopping";
@@ -44,6 +47,8 @@ type Props = {
   ask: Ask | undefined;
   cart: CartItem[];
   connected: readonly Provider[];
+  /** Connected, but on another place, so nothing is searched there. */
+  elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   /** Unconfirmed only until their place is read again, so nothing found there is dropped yet. */
   rechecking?: readonly Provider[];
@@ -59,6 +64,7 @@ export function Assistant({
   ask,
   cart,
   connected,
+  elsewhere = [],
   unconfirmed,
   rechecking = [],
   add,
@@ -113,7 +119,13 @@ export function Assistant({
     [],
   );
   const now = useQuoteTime();
-  const { stores, plan } = compareList(lines, connected, unconfirmed, now, pin);
+  const { stores, unread, plan } = compareList(
+    lines,
+    connected,
+    unconfirmed,
+    now,
+    pin,
+  );
   const none = noneConfirmed(connected, unconfirmed);
   const unsure = (provider: Provider) =>
     !none && unconfirmed.includes(provider);
@@ -175,6 +187,7 @@ export function Assistant({
     setBusy(`Searching for ${query}…`);
     setMessage("");
     const heard: Provider[] = [];
+    const score = relevance(query);
     const stores = line.store
       ? connected.filter((p) => p === line.store)
       : connected;
@@ -191,12 +204,11 @@ export function Assistant({
       },
       ...(moved && { moved }),
       update: (provider, result) => {
-        if (replied(result)) heard.push(provider);
+        if (replied(fitting(result, score))) heard.push(provider);
         answered(provider, result);
       },
       done: (items) => {
         run.current = undefined;
-        const score = relevance(query);
         replace(index, {
           id: line.id,
           source: line.source,
@@ -260,7 +272,9 @@ export function Assistant({
             placeholderTextColor={c.placeholder}
             style={s.input}
             keyboardAppearance={scheme}
-            selectionColor={c.mint}
+            selectionColor={c.selection}
+            cursorColor={c.ivory}
+            selectionHandleColor={c.ivory}
           />
           {!lines.length &&
             (ask
@@ -297,7 +311,9 @@ export function Assistant({
           )}
           {!connected.length && (
             <Text style={s.note}>
-              Connect stores on home to search your list.
+              {elsewhere.length
+                ? `${elsewhere.map(anotherPlace).join(". ")}.`
+                : "Connect stores on home to search your list."}
             </Text>
           )}
           {!!(busy || message) && (
@@ -322,9 +338,11 @@ export function Assistant({
                 <Text style={s.title}>{name}</Text>
                 {intent && (
                   <Text style={s.note}>
-                    {store
-                      ? `${targets.length ? "Pinned to" : "Connect"} ${STORES[store].name}`
-                      : "Auto-adjust"}
+                    {!store
+                      ? "Auto-adjust"
+                      : elsewhere.includes(store)
+                        ? anotherPlace(store)
+                        : `${targets.length ? "Pinned to" : "Connect"} ${STORES[store].name}`}
                   </Text>
                 )}
                 {intent ? (
@@ -437,7 +455,7 @@ export function Assistant({
                   ))}
                 </>
               )}
-              {plan?.best && plan.best.totalPaise !== null && (
+              {plan?.best && plan.best.totalPaise !== null ? (
                 <View style={s.card}>
                   <Text style={s.title}>
                     Possible plan · {price(plan.best.totalPaise)}
@@ -471,6 +489,11 @@ export function Assistant({
                     </Text>
                   ))}
                 </View>
+              ) : (
+                // The plan card says this itself, so only one of the two does.
+                !!unread.length && (
+                  <Text style={s.note}>{notCompared(unread)}</Text>
+                )
               )}
               {ready && !valid && (
                 <Text style={s.note}>

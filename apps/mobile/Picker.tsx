@@ -9,6 +9,7 @@ import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
 import {
   availableQuantity,
+  NO_PRICE,
   notCompared,
   type ProductPacks,
   UNCONFIRMED,
@@ -22,6 +23,7 @@ type Props = {
   product: ProductPacks;
   cart: readonly CartItem[];
   connected: readonly Provider[];
+  elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   missing: readonly Provider[];
   reduced: boolean;
@@ -36,6 +38,7 @@ export function ProductSheet({
   product,
   cart,
   connected,
+  elsewhere = [],
   unconfirmed,
   missing,
   reduced,
@@ -245,6 +248,22 @@ export function ProductSheet({
                 />
               ))}
             </View>
+            {connected
+              .filter((provider) => elsewhere.includes(provider))
+              .map((provider) => (
+                <View
+                  key={provider}
+                  accessible
+                  accessibilityLabel={`${STORES[provider].name}, ${NO_PRICE}`}
+                  style={[s.offer, s.away]}
+                >
+                  <StoreMark provider={provider} size={36} />
+                  <View style={s.grow}>
+                    <Text style={s.rowText}>{STORES[provider].name}</Text>
+                    <Text style={s.meta}>{NO_PRICE}</Text>
+                  </View>
+                </View>
+              ))}
             {gap && other && (
               <Button
                 accessibilityLabel={`Choose ${other.pack} from ${STORES[other.provider].name}`}
@@ -491,6 +510,7 @@ const s = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: c.border,
   },
+  away: { flexDirection: "row", alignItems: "center" },
   end: { alignItems: "flex-end", gap: 2 },
   lowest: { ...t.label, color: c.green },
   save: { ...t.label, color: c.green },

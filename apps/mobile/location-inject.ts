@@ -2,6 +2,16 @@ import type { Provider } from "./capture";
 import { indianPin } from "./location";
 import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
+import {
+  alsoCity,
+  cityName,
+  pinFits,
+  region,
+  sameCity,
+  stateName,
+  unsettled,
+  words,
+} from "./place-words";
 import { accountPages, observeSession } from "./session";
 import { sessionRegion } from "./session-trace";
 import { stopWords } from "./stop-words";
@@ -12,6 +22,8 @@ type Target = {
   locality: string;
   url: string;
   token: string;
+  /** Android: sends under the code of the moment. */
+  say?: (state: string) => void;
   /** Only read the page: open and choose nothing. */
   check: boolean;
   /** A check on a page that has only just loaded, so the header may still come. */
@@ -61,79 +73,11 @@ function visible(selector: string, root: Element | Document = document) {
   );
 }
 
-function words(value: string) {
-  return value
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
-    .trim();
-}
-/** Stores still use the older names of these cities. */
-function sameCity(value: string) {
-  return value
-    .replace(/\bbangalore\b/g, "bengaluru")
-    .replace(/\bgurgaon\b/g, "gurugram")
-    .replace(/\bnew delhi\b/g, "delhi");
-}
 function label(el: HTMLElement) {
   // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
   return `${el.innerText ?? ""} ${el.getAttribute("aria-label") ?? ""}`
     .replace(/\s+/g, " ")
     .trim();
-}
-
-// India Post, PA Induction Ready Reckoner, Annexure X, and All India Pincode Directory.
-// Multiple states can share a postal circle and even the same two digits.
-const statePrefixes: Record<string, number[]> = {
-  delhi: [11],
-  haryana: [12, 13],
-  punjab: [14, 15, 16],
-  chandigarh: [16],
-  "himachal pradesh": [17],
-  "jammu kashmir": [18, 19],
-  ladakh: [19],
-  "uttar pradesh": [20, 21, 22, 23, 24, 25, 26, 27, 28],
-  uttarakhand: [24, 26],
-  rajasthan: [30, 31, 32, 33, 34],
-  gujarat: [36, 37, 38, 39],
-  "dadra nagar haveli": [39],
-  "daman diu": [36, 39],
-  "dadra nagar haveli daman diu": [36, 39],
-  maharashtra: [40, 41, 42, 43, 44],
-  goa: [40],
-  "madhya pradesh": [45, 46, 47, 48],
-  chhattisgarh: [49],
-  telangana: [50],
-  "andhra pradesh": [51, 52, 53],
-  karnataka: [56, 57, 58, 59],
-  "tamil nadu": [60, 61, 62, 63, 64],
-  puducherry: [53, 60, 67],
-  kerala: [67, 68, 69],
-  lakshadweep: [68],
-  "west bengal": [70, 71, 72, 73, 74],
-  sikkim: [73],
-  "andaman nicobar islands": [74],
-  odisha: [75, 76, 77],
-  assam: [78],
-  meghalaya: [78, 79],
-  "arunachal pradesh": [79],
-  manipur: [79],
-  mizoram: [79],
-  nagaland: [79],
-  tripura: [79],
-  bihar: [80, 81, 82, 84, 85],
-  jharkhand: [81, 82, 83],
-};
-const region = /^(?:india|bharat|ncr|delhi ncr)$/;
-const alsoCity = /^(?:delhi|chandigarh|puducherry)$/;
-function stateName(part: string) {
-  const name = part
-    .replace(/^orissa$/, "odisha")
-    .replace(/^(jammu|andaman|dadra|daman) and /, "$1 ")
-    .replace(
-      /^dadra nagar haveli (?:and )?daman (?:and )?diu$/,
-      "dadra nagar haveli daman diu",
-    );
-  return Object.hasOwn(statePrefixes, name) ? name : "";
 }
 
 // shortcut: reject ambiguous city labels until the picker supplies a separate city field.
@@ -175,12 +119,6 @@ function namesChosen(el: HTMLElement) {
     : placeParts(el).map(sameCity).includes(sameCity(chosenPlace().area));
 }
 
-/** Aliases apply to a whole city only, never to words inside the area. */
-function cityName(value: string) {
-  return /^(?:bangalore|gurgaon|new delhi)$/.test(value)
-    ? sameCity(value)
-    : value;
-}
 /** After the area and city, only an optional state and country may remain. */
 function stateSuffix(parts: string[]) {
   if (/^(?:india|bharat)$/.test(parts.at(-1) ?? "")) parts.pop();
@@ -190,10 +128,7 @@ function stateSuffix(parts: string[]) {
 }
 
 function fitsPin(state: string) {
-  return (
-    indianPin.test(target.pin) &&
-    !!statePrefixes[state]?.includes(Number(target.pin.slice(0, 2)))
-  );
+  return pinFits(state, target.pin);
 }
 /**
  * Streets, blocks and localities may stand before the area, but no city, state, country or postal code.
@@ -295,6 +230,33 @@ function shownPlace(el: Element) {
     parts.shift();
   }
   return parts;
+}
+/** The header as it stands, for the user to judge. It goes to the app only, never into a log. */
+function wholeHeader(el: HTMLElement) {
+  const texts = (node: Node): string[] => {
+    const found: string[] = [];
+    let run = "";
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) run += child.textContent ?? "";
+      else if (
+        child.nodeType === 1 &&
+        !(child as Element).matches("style,script")
+      ) {
+        found.push(run, ...texts(child));
+        run = "";
+      }
+    }
+    return [...found, run].filter((text) => text.trim());
+  };
+  // biome-ignore lint/performance/useDomNodeTextContent: The user compares what the page shows.
+  const text = el.innerText ?? "";
+  return text.trim() && text.length < 300
+    ? JSON.stringify({
+        text,
+        label: el.getAttribute("aria-label") ?? "",
+        parts: texts(el),
+      })
+    : "";
 }
 /** The header has the area's name somewhere in it: that finds the header, and proves nothing. */
 function mentionsArea(el: HTMLElement) {
@@ -407,11 +369,6 @@ function headerLines() {
   );
   return address ? lines(address) : [];
 }
-// shortcut: loading and error headers are known only by their words, as no markup for
-// them has been seen; add to the list what the live page turns out to say. An old area
-// with its delivery time in one text node also reads as a new line.
-const unsettled =
-  /\b(?:loading|fetching|detecting|locating|please wait|something went wrong|try again|retry|unserviceable|not serviceable|not here yet|coming soon)\b/i;
 /** One fingerprint per address line, so the text never leaves the page; none until the header settles. */
 function headerParts() {
   const lines = headerLines();
@@ -600,7 +557,9 @@ function sync() {
     sharedHeader() !== undefined;
   let allowed = false;
   let headerWaits = 0;
+  let signIns = 0;
   let stable: HTMLElement | undefined;
+  let shown: HTMLElement | undefined;
   let interrupted = false;
   document.addEventListener(
     "pointerdown",
@@ -612,6 +571,7 @@ function sync() {
   let ticks = 0;
   let previous = "";
   function post(state: string) {
+    if (target.say) return target.say(state);
     (
       window as Window & {
         ReactNativeWebView?: { postMessage: (value: string) => void };
@@ -683,10 +643,13 @@ function sync() {
       window.dispatchEvent?.(new Event("thriftto-location-finished"));
     if (__DEV__) trace(state);
     reportSession();
+    const place = shown && state !== "synced" ? wholeHeader(shown) : "";
+    if (place) post(`place:${place}`);
     post(state);
   }
   function step() {
     if (window !== top || location.href !== target.url) return;
+    shown = undefined;
     const stop = stopSign();
     if (stop) return finish(stop);
     if (interrupted) return finish("manual");
@@ -822,12 +785,6 @@ function sync() {
         )
       );
     });
-    if (
-      visible(
-        "input[type=password],input[autocomplete=one-time-code],input[type=tel]",
-      ).some((el) => !fields.includes(el))
-    )
-      return finish("login");
     const field = fields[0] as HTMLInputElement | undefined;
     const savedChoices = saved
       ? visible(
@@ -867,7 +824,16 @@ function sync() {
           (child) => child !== el && el.contains(child) && matches(child, true),
         ),
     );
+    // A page can offer a sign-in beside its address: only one with nothing else to use asks for it.
+    const secrets = visible(
+      "input[type=password],input[autocomplete=one-time-code],input[type=tel]",
+    ).length;
+    if (!chips.length && !field && !savedRows.length && secrets)
+      return ++signIns < 3 ? setTimeout(step, 300) : finish("login");
+    signIns = 0;
     const closed = !dialogs.length && !field && !savedRows.length;
+    // Beside a sign-in field the page isn't clear, so its header isn't handed to the user to judge.
+    if (closed && !secrets) shown = chip;
     if (ticks > 36)
       return finish(
         !pinShown &&
