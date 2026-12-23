@@ -38,6 +38,7 @@ function load(mock?: string) {
       Text: "Text",
       TextInput: "TextInput",
       ScrollView: "ScrollView",
+      Keyboard: { dismiss() {} },
       useWindowDimensions: () => ({ width: 360, height: 720, fontScale: 1 }),
       BackHandler: {
         addEventListener: (_: string, listener: () => boolean) => {
@@ -596,6 +597,11 @@ test("the shop's own page: nothing is put in, back and close work", async (t) =>
   await s.press(/^Redmi 15C 5G Prime Edition/);
   await s.answer({ url: PHONE, name: "product" });
   await s.press("Open on Amazon");
+  // Search, product and shop page each keep clear of the status bar.
+  const areas = s.renderer.root.findAll(
+    (node) => String(node.type) === "SafeArea",
+  );
+  assert.equal(areas.length, 3);
   const page = s.web();
   assert.equal(page.source.uri, PHONE);
   assert.equal(s.injected.length, 2);

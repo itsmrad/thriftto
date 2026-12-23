@@ -1,6 +1,7 @@
 import type { Offer } from "@thriftto/core/shop";
 import { useEffect, useEffectEvent } from "react";
 import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { ProductImage } from "../ProductImage";
 import { quoteAge } from "../quotes";
 import { numerals, radius, space, type as t } from "../tokens";
@@ -48,7 +49,7 @@ export function ShopProduct({
     return () => key.remove();
   }, []);
   return (
-    <View style={s.root}>
+    <SafeAreaView style={s.root}>
       <View style={s.bar}>
         <Button accessibilityLabel="Back to results" onPress={close}>
           <Icon name="back" />
@@ -132,7 +133,7 @@ export function ShopProduct({
       >
         <Text style={s.openText}>Open on {name}</Text>
       </Button>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -140,6 +141,7 @@ const stock = ({ inStock }: Offer) =>
   inStock === null ? undefined : inStock ? "In stock" : "Out of stock";
 
 const s = StyleSheet.create({
+  // Its own safe area: a view laid over the screen ignores the one below.
   root: { ...StyleSheet.absoluteFill, backgroundColor: c.ink },
   bar: {
     flexDirection: "row",

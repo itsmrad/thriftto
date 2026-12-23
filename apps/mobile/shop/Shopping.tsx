@@ -2,6 +2,7 @@ import type { Offer } from "@thriftto/core/shop";
 import { useEffect, useRef, useState } from "react";
 import {
   FlatList,
+  Keyboard,
   StyleSheet,
   Text,
   TextInput,
@@ -38,6 +39,14 @@ type Reads = Record<string, ShopRead | undefined>;
 const shopOf = (offer: Offer) =>
   shops.find((shop) => shop.id === offer.key.store) as ShopSource;
 
+/** A screen reader skips what lies under another view. */
+const covered = (hidden: boolean) => ({
+  accessibilityElementsHidden: hidden,
+  importantForAccessibility: hidden
+    ? ("no-hide-descendants" as const)
+    : ("auto" as const),
+});
+
 /** Searches the shops. `onOffers` hears every offer that was read; nothing is saved here. */
 export function Shopping({
   onOffers,
@@ -69,6 +78,7 @@ export function Shopping({
     // A second tap on the same search is not a second load.
     if (!asked || (asked === words && shops.some(({ id }) => !reads[id])))
       return;
+    Keyboard.dismiss();
     const signal = begin();
     setWords(asked);
     setReads({});
@@ -105,11 +115,7 @@ export function Shopping({
   return (
     <SafeAreaView style={s.root}>
       <ShopPages />
-      <View
-        style={s.root}
-        accessibilityElementsHidden={!!open}
-        importantForAccessibility={open ? "no-hide-descendants" : "auto"}
-      >
+      <View style={s.root} {...covered(!!open || !!visit)}>
         <View style={s.box}>
           <Icon name="search" color={c.muted} />
           <TextInput
@@ -176,17 +182,19 @@ export function Shopping({
         />
       </View>
       {open && (
-        <ShopProduct
-          row={open}
-          read={products[open.key.storeProductId]}
-          name={shopOf(open).name}
-          again={() => look(open)}
-          open={() => {
-            const url = productLink(open.url);
-            if (url) setVisit({ source: shopOf(open), url });
-          }}
-          close={leave}
-        />
+        <View style={StyleSheet.absoluteFill} {...covered(!!visit)}>
+          <ShopProduct
+            row={open}
+            read={products[open.key.storeProductId]}
+            name={shopOf(open).name}
+            again={() => look(open)}
+            open={() => {
+              const url = productLink(open.url);
+              if (url) setVisit({ source: shopOf(open), url });
+            }}
+            close={leave}
+          />
+        </View>
       )}
       {visit && <ShopVisit {...visit} close={() => setVisit(undefined)} />}
     </SafeAreaView>

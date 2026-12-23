@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { BackHandler, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import type { WebView } from "react-native-webview";
 import { visibleDecision } from "../bridge";
 import { mock } from "../mock-origin";
@@ -40,7 +41,7 @@ export function ShopVisit({
     };
   }, [source]);
   return (
-    <View style={s.root}>
+    <SafeAreaView style={s.root}>
       <View style={s.bar}>
         <Button accessibilityLabel="Back" onPress={back}>
           <Icon name="back" />
@@ -89,11 +90,12 @@ export function ShopVisit({
           }}
         />
       )}
-    </View>
+    </SafeAreaView>
   );
 }
 
 const s = StyleSheet.create({
+  // Its own safe area: a view laid over the screen ignores the one below.
   root: { ...StyleSheet.absoluteFill, backgroundColor: c.ink },
   bar: {
     flexDirection: "row",
