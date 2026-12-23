@@ -23,13 +23,17 @@ import {
   type StyleProp,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type ViewStyle,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import type { Provider } from "./products";
-import { radius, space, themes, type } from "./tokens";
+import { motion, radius, space, themes, type } from "./tokens";
 
 const ios = Platform.OS === "ios";
 export const design = {
@@ -126,6 +130,9 @@ export function Bar({ children }: { children: ReactNode }) {
   );
 }
 
+const easeOut = Easing.bezier(...motion.out);
+
+/** Comes up from the bottom edge. With reduced motion it only fades in. */
 export function Sheet({
   children,
   title,
@@ -143,12 +150,33 @@ export function Sheet({
   background?: ReactNode;
   footer?: ReactNode;
 }) {
+  const { height } = useWindowDimensions();
+  const { bottom } = useSafeAreaInsets();
+  const below = useRef(new Animated.Value(reduced ? 0 : 1)).current;
+  useEffect(() => {
+    if (reduced) {
+      below.setValue(0);
+      return;
+    }
+    const rise = Animated.timing(below, {
+      toValue: 0,
+      duration: motion.mid,
+      easing: easeOut,
+      useNativeDriver: true,
+    });
+    rise.start();
+    return () => rise.stop();
+  }, [below, reduced]);
+  const translateY = below.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, height],
+  });
   return (
     <Modal
       transparent
       statusBarTranslucent
       navigationBarTranslucent
-      animationType={reduced ? "none" : "fade"}
+      animationType="fade"
       onRequestClose={close}
     >
       <KeyboardAvoidingView style={styles.scrim} behavior={design.keyboard}>
@@ -157,13 +185,22 @@ export function Sheet({
           style={StyleSheet.absoluteFill}
           onPress={close}
         />
-        <SafeAreaView pointerEvents="box-none" style={styles.inset}>
-          <View
-            style={styles.sheet}
+        <SafeAreaView
+          edges={["top"]}
+          pointerEvents="box-none"
+          style={styles.inset}
+        >
+          <Animated.View
+            style={[
+              styles.sheet,
+              {
+                paddingBottom: Math.max(bottom, space.l),
+                transform: [{ translateY }],
+              },
+            ]}
             accessibilityViewIsModal
             onAccessibilityEscape={close}
           >
-            <Material radius={design.card} />
             <View style={styles.heading}>
               <Text accessibilityRole="header" style={styles.title}>
                 {title}
@@ -184,7 +221,7 @@ export function Sheet({
               {children}
             </ScrollView>
             {footer}
-          </View>
+          </Animated.View>
         </SafeAreaView>
         {background}
       </KeyboardAvoidingView>
@@ -311,17 +348,61 @@ export function Icon({
   );
 }
 
+const PressableView = Animated.createAnimatedComponent(Pressable);
+
+/** Whether the phone asks for less motion: yes until it has answered. Buttons read it here, not each from the phone. */
+let still = true;
+void AccessibilityInfo.isReduceMotionEnabled().then((on) => {
+  still = on;
+});
+AccessibilityInfo.addEventListener("reduceMotionChanged", (on) => {
+  still = on;
+});
+
 export function Button({
   style,
   onPress,
+  onPressIn,
+  onPressOut,
+  ownPress = false,
   ...props
 }: Omit<PressableProps, "style"> & {
   accessibilityLabel: string;
   style?: StyleProp<ViewStyle>;
+  /** The caller shows the press itself, by another ground. */
+  ownPress?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
   const { backgroundColor, borderWidth, borderRadius } =
     StyleSheet.flatten(style) ?? {};
+  const press = useRef(new Animated.Value(0)).current;
+  const move = (toValue: number) => {
+    if (ios && !ownPress)
+      Animated.timing(press, {
+        toValue,
+        duration: 120,
+        easing: easeOut,
+        useNativeDriver: true,
+      }).start();
+  };
+  const shrinks = !still && !!(backgroundColor || borderWidth);
+  const pressed = shrinks
+    ? {
+        transform: [
+          {
+            scale: press.interpolate({
+              inputRange: [0, 1],
+              outputRange: [1, 0.97],
+            }),
+          },
+        ],
+      }
+    : {
+        opacity: press.interpolate({
+          inputRange: [0, 1],
+          outputRange: [1, 0.6],
+        }),
+      };
   // Round ends cut words: none without a fill or outline, and a tall pill stops at a card's corner.
   const corner = Math.min(
     Number(
@@ -330,7 +411,7 @@ export function Button({
     28,
   );
   return (
-    <Pressable
+    <PressableView
       accessibilityRole="button"
       android_ripple={{
         color:
@@ -348,12 +429,20 @@ export function Button({
         );
         onPress?.(event);
       }}
-      style={({ pressed }) => [
+      onPressIn={(event) => {
+        move(1);
+        onPressIn?.(event);
+      }}
+      onPressOut={(event) => {
+        move(0);
+        onPressOut?.(event);
+      }}
+      style={[
         styles.button,
+        props.disabled && styles.disabled,
         style,
         { borderRadius: corner },
-        pressed && ios && { opacity: 0.7, transform: [{ scale: 0.98 }] },
-        props.disabled && { opacity: 0.5 },
+        ios && !ownPress && !props.disabled && pressed,
         focused && styles.focus,
       ]}
     />
@@ -431,17 +520,16 @@ export function Reveal({
 
 const styles = StyleSheet.create({
   scrim: { flex: 1, backgroundColor: "#000000A3" },
-  inset: { flex: 1, justifyContent: "flex-end", padding: space.s },
+  inset: { flex: 1, justifyContent: "flex-end" },
   sheet: {
     alignSelf: "center",
     maxWidth: 640,
     width: "100%",
     maxHeight: "95%",
-    paddingBottom: space.m,
-    borderRadius: radius.xl,
-    boxShadow: "0px 12px 28px #00000066",
-    backgroundColor: ios ? palette.glass : palette.raised,
-    elevation: 8,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    borderCurve: "continuous",
+    backgroundColor: palette.surface,
     // An outline, not a border: no shadow shows on black, and a border would push the content in.
     outlineWidth: StyleSheet.hairlineWidth,
     outlineColor: palette.edge,
@@ -495,10 +583,12 @@ const styles = StyleSheet.create({
     minHeight: design.target,
     maxWidth: "100%",
     borderRadius: design.action,
+    borderCurve: "continuous",
     overflow: "hidden",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
   },
+  disabled: { opacity: 0.5 },
   focus: { outlineWidth: 2, outlineOffset: 2, outlineColor: palette.focus },
 });

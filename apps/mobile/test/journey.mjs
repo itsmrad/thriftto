@@ -74,6 +74,8 @@ const native = {
       }
     },
     View: "View",
+    createAnimatedComponent: (component) => component,
+    timing: () => ({ start: noop, stop: noop }),
   },
   FlatList: ({
     ListHeaderComponent,
@@ -196,6 +198,7 @@ export async function launch(
     "react-native-safe-area-context": {
       SafeAreaProvider: "Provider",
       SafeAreaView: "Safe",
+      useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
     },
     "react-native-webview": { WebView: replay?.WebView ?? Web },
     "react-native-svg": Object.assign(() => null, {

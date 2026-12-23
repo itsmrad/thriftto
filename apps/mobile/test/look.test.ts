@@ -90,8 +90,52 @@ type Style = Record<string, unknown>;
 const flatten = (style: unknown): Style =>
   Object.assign({}, ...[style].flat(Number.POSITIVE_INFINITY));
 
-function loadParts(os: string, scheme: string, fontScale: number) {
+/** Reaches its end at once; `at` is where a style stands now. */
+class Value {
+  now: number;
+  constructor(now: number) {
+    this.now = now;
+  }
+  setValue(now: number) {
+    this.now = now;
+  }
+  interpolate({ outputRange: [from, to] }: { outputRange: number[] }) {
+    return { at: () => Number(from) + (Number(to) - Number(from)) * this.now };
+  }
+}
+const timings: { duration: number }[] = [];
+const Animated = {
+  Value,
+  View: "Animated.View",
+  createAnimatedComponent: (component: unknown) => component,
+  timing: (value: Value, to: { toValue: number; duration: number }) => ({
+    start() {
+      timings.push(to);
+      value.now = to.toValue;
+    },
+    stop() {},
+  }),
+};
+
+function loadParts(
+  os: string,
+  scheme: string,
+  fontScale: number,
+  still = false,
+) {
   const native = {
+    Animated,
+    // Answers at once, so a part is drawn with the phone's own choice.
+    AccessibilityInfo: {
+      isReduceMotionEnabled: () => new Promise(() => {}),
+      addEventListener: (_: string, told: (on: boolean) => void) => {
+        told(still);
+        return { remove() {} };
+      },
+    },
+    Modal: "Modal",
+    ScrollView: "ScrollView",
+    KeyboardAvoidingView: "KeyboardAvoidingView",
     Platform: { OS: os, Version: 30 },
     Appearance: { getColorScheme: () => scheme },
     StyleSheet: {
@@ -122,7 +166,10 @@ function loadParts(os: string, scheme: string, fontScale: number) {
   };
   const modules: Record<string, unknown> = {
     "react-native": native,
-    "react-native-safe-area-context": {},
+    "react-native-safe-area-context": {
+      SafeAreaView: "SafeArea",
+      useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }),
+    },
     "react-native-svg": { __esModule: true, default: "Svg", Path: "Path" },
     "expo-glass-effect": {},
     "expo-haptics": { selectionAsync: async () => {} },
@@ -130,9 +177,10 @@ function loadParts(os: string, scheme: string, fontScale: number) {
     "./tokens": tokens,
     "../tokens": tokens,
   };
-  modules["../ui"] = load("../ui.tsx");
-  return load("../kit/parts.tsx") as Record<
-    "Action" | "Chip" | "Tag" | "Tile" | "Row",
+  const ui = load("../ui.tsx");
+  modules["../ui"] = ui;
+  return { ...load("../kit/parts.tsx"), Sheet: ui.Sheet } as Record<
+    "Action" | "Chip" | "Tag" | "Tile" | "Row" | "Sheet",
     ComponentType<Record<string, unknown>>
   >;
 }
@@ -140,11 +188,13 @@ function loadParts(os: string, scheme: string, fontScale: number) {
 function show(
   name: keyof ReturnType<typeof loadParts>,
   props: Record<string, unknown>,
-  { os = "ios", scheme = "light", fontScale = 1 } = {},
+  { os = "ios", scheme = "light", fontScale = 1, still = false } = {},
 ) {
   let tree!: ReactTestRenderer;
   act(() => {
-    tree = create(createElement(loadParts(os, scheme, fontScale)[name], props));
+    tree = create(
+      createElement(loadParts(os, scheme, fontScale, still)[name], props),
+    );
   });
   return tree.root;
 }
@@ -155,12 +205,7 @@ const only = (root: ReactTestInstance, type: string) => {
   assert.ok(node && !more.length, `one ${type}`);
   return node;
 };
-const styleOf = (node: ReactTestInstance, pressed = false) =>
-  flatten(
-    typeof node.props.style === "function"
-      ? node.props.style({ pressed })
-      : node.props.style,
-  );
+const styleOf = (node: ReactTestInstance) => flatten(node.props.style);
 const textOf = (root: ReactTestInstance) =>
   all(root, "Text").map((node) => node.props.children);
 const nothing = () => {};
@@ -218,13 +263,11 @@ test("a busy action can't be pressed again and keeps its name", () => {
   const ready = only(show("Action", props), "Pressable");
   act(() => ready.props.onPress());
   assert.equal(presses, 1);
-  assert.equal(ready.props.pointerEvents, "auto");
+  assert.equal(ready.props.disabled, false);
 
   const root = show("Action", { ...props, icon: "pin", busy: true });
   const busy = only(root, "Pressable");
-  act(() => busy.props.onPress());
-  assert.equal(presses, 1);
-  assert.equal(busy.props.pointerEvents, "none");
+  assert.equal(busy.props.disabled, true);
   assert.equal(busy.props.accessibilityLabel, "Confirm");
   assert.deepEqual(
     { ...busy.props.accessibilityState },
@@ -235,19 +278,17 @@ test("a busy action can't be pressed again and keeps its name", () => {
 });
 
 test("a disabled action is grey, at full strength, and does nothing", () => {
-  let presses = 0;
   const root = show("Action", {
     label: "Confirm",
     kind: "main",
     disabled: true,
-    onPress: () => presses++,
+    onPress: nothing,
   });
   const button = only(root, "Pressable");
-  act(() => button.props.onPress());
-  assert.equal(presses, 0);
+  assert.equal(button.props.disabled, true);
   assert.equal(button.props.accessibilityState.disabled, true);
   assert.equal(styleOf(button).backgroundColor, tokens.themes.light.tile);
-  assert.equal(styleOf(button).opacity, undefined);
+  assert.equal(styleOf(button).opacity, 1);
   assert.equal(styleOf(only(root, "Text")).color, tokens.themes.light.muted);
 });
 
@@ -363,19 +404,96 @@ test("a pressed part changes its ground, a chosen chip stays filled", () => {
   const ground = (root: ReactTestInstance, type = "Pressable") =>
     styleOf(all(root, type)[0] as ReactTestInstance).backgroundColor;
   const row = pressed("Row", { title: "Milk" });
-  assert.equal(ground(row), c.raised);
+  assert.equal(ground(row), c.press);
   act(() => only(row, "Pressable").props.onPressOut());
   assert.equal(ground(row), undefined);
   assert.equal(
     ground(pressed("Tile", { label: "Milk", width: 80 }), "View"),
-    c.raised,
+    c.press,
   );
   assert.equal(
     ground(pressed("Chip", { label: "Milk", chosen: false })),
-    c.raised,
+    c.press,
   );
   assert.equal(
     ground(pressed("Chip", { label: "Milk", chosen: true })),
     c.ivory,
+  );
+});
+
+test("a press shrinks a filled button, dims a bare one and only changes a row's ground", () => {
+  const press = (
+    name: Parameters<typeof show>[0],
+    props: object,
+    still = false,
+    os = "ios",
+  ) => {
+    const button = only(
+      show(name, { onPress: nothing, ...props }, { still, os }),
+      "Pressable",
+    );
+    const read = () => {
+      const { opacity, transform } = styleOf(button) as {
+        opacity?: ReturnType<Value["interpolate"]>;
+        transform?: { scale: ReturnType<Value["interpolate"]> }[];
+      };
+      return [transform?.[0]?.scale.at(), opacity?.at?.()];
+    };
+    timings.length = 0;
+    act(() => button.props.onPressIn());
+    const down = read();
+    act(() => button.props.onPressOut());
+    assert.ok(timings.every(({ duration }) => duration <= 150));
+    return { down, up: read() };
+  };
+  const main = { label: "Go", kind: "main" };
+  assert.deepEqual(press("Action", main), {
+    down: [0.97, undefined],
+    up: [1, undefined],
+  });
+  // Reduced motion: nothing changes its size.
+  assert.deepEqual(press("Action", main, true).down, [undefined, 0.6]);
+  // Android has its ripple.
+  assert.deepEqual(press("Action", main, false, "android").down, [
+    undefined,
+    undefined,
+  ]);
+  for (const [name, props] of [
+    ["Row", { title: "Milk" }],
+    ["Chip", { label: "Milk", chosen: false }],
+    ["Tile", { label: "Milk", width: 80 }],
+  ] as const)
+    assert.deepEqual(press(name, props).down, [undefined, undefined], name);
+});
+
+test("a sheet stands on the page's own ground, comes up from below, and only fades with reduced motion", () => {
+  const sheet = (reduced: boolean, scheme = "light") => {
+    timings.length = 0;
+    const node = only(
+      show(
+        "Sheet",
+        { title: "Brand", closeLabel: "Close", close: nothing, reduced },
+        { scheme },
+      ),
+      "Animated.View",
+    );
+    return { node, style: styleOf(node) };
+  };
+  for (const [scheme, c] of palettes) {
+    const { style } = sheet(false, scheme);
+    assert.equal(style.backgroundColor, c.surface);
+    // No shadow shows on black, so the edge is a line.
+    assert.equal(style.outlineColor, c.edge);
+    assert.equal(style.paddingBottom, 34);
+  }
+  assert.equal(tokens.themes.light.surface, tokens.themes.light.ink);
+  sheet(false);
+  assert.equal(timings.length, 1);
+  assert.ok(Number(timings[0]?.duration) < 300);
+  sheet(true);
+  assert.equal(timings.length, 0);
+  assert.equal(
+    sheet(true).node.parent?.parent?.parent?.props.animationType,
+    "fade",
   );
 });

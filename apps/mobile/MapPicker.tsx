@@ -18,6 +18,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { Action } from "./kit/parts";
 import {
   type Area,
   type Coordinates,
@@ -420,14 +421,12 @@ export function MapPicker({
               Photon or Nominatim looks up searches and pin positions. Your
               confirmed location is saved on this device and shared with stores.
             </Text>
-            <Button
-              style={s.confirm}
-              accessibilityLabel="Confirm location"
+            <Action
+              kind="main"
+              label="Confirm location"
               disabled={!valid}
               onPress={confirm}
-            >
-              <Text style={s.confirmText}>Confirm location</Text>
-            </Button>
+            />
             <Button
               accessibilityLabel="Enter address manually"
               onPress={manual}
@@ -513,7 +512,5 @@ const s = StyleSheet.create({
   },
   hint: { ...type.caption, color: c.muted },
   warning: { ...type.meta, color: c.warning },
-  confirm: { backgroundColor: c.green, borderRadius: design.action },
-  confirmText: { ...design.buttonText, color: c.onGreen },
   link: { ...type.bodyStrong, color: c.green },
 });

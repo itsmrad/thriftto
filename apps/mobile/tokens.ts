@@ -3,6 +3,8 @@
 import { type Palette as Plain, themes as shared } from "@thriftto/core/themes";
 import { radius as corner, space as step } from "@thriftto/core/tokens";
 
+export { motion } from "@thriftto/core/tokens";
+
 export const space = {
   xs: step.s1,
   s: step.s2,

@@ -10,14 +10,6 @@ import Svg, { Path } from "react-native-svg";
 import { radius, space, type as t, weights } from "../tokens";
 import { Button, palette as c, Icon } from "../ui";
 
-// shortcut: today's nearest names. feat/v3-colours brings `press`, feat/v3-typeface the sizes 16/20, 14/19 and 12/16; change them here only.
-const press = c.raised;
-const words = {
-  action: { ...t.body, fontWeight: weights.bold },
-  label: t.label,
-  tag: { ...t.caption, fontWeight: weights.semibold },
-};
-
 type IconName = ComponentProps<typeof Icon>["name"];
 
 /** From this text size on, words need a line of their own. */
@@ -63,10 +55,8 @@ export function Action({
     <Button
       accessibilityLabel={label}
       accessibilityState={{ busy, disabled: off }}
-      // Not `disabled`: Button would draw it at half strength on top of these colours.
-      pointerEvents={off ? "none" : "auto"}
-      focusable={!off}
-      onPress={off ? undefined : onPress}
+      disabled={off}
+      onPress={onPress}
       style={[s.action, { backgroundColor: ground }]}
     >
       {busy ? (
@@ -97,6 +87,7 @@ export function Chip({
   return (
     <Button
       {...touch}
+      ownPress
       accessibilityLabel={label}
       accessibilityRole={role}
       accessibilityState={
@@ -139,11 +130,14 @@ export function Tag({
 /** A square to press with its name under it. Its parent wraps: with large text two stand side by side, or one if a word needs the width. */
 export function Tile({
   label,
+  spoken = label,
   onPress,
   children,
   width,
 }: {
   label: string;
+  /** What a screen reader says, if the name alone doesn't tell what a press does. */
+  spoken?: string;
   onPress: () => void;
   children: ReactNode;
   width: number;
@@ -154,7 +148,8 @@ export function Tile({
   return (
     <Button
       {...touch}
-      accessibilityLabel={label}
+      ownPress
+      accessibilityLabel={spoken}
       onPress={onPress}
       style={[
         s.tile,
@@ -203,6 +198,7 @@ export function Row({
   return (
     <Button
       {...touch}
+      ownPress
       // No label of its own: the phone then reads every word in the row, a tag in `end` too.
       accessibilityLabel={undefined as unknown as string}
       onPress={onPress}
@@ -220,8 +216,15 @@ const s = StyleSheet.create({
     paddingHorizontal: space.l,
     paddingVertical: space.s,
     borderRadius: radius.l,
+    // These colours say "disabled" already; Button would halve them.
+    opacity: 1,
   },
-  actionText: { ...words.action, flexShrink: 1, textAlign: "center" },
+  actionText: {
+    ...t.body,
+    fontWeight: weights.bold,
+    flexShrink: 1,
+    textAlign: "center",
+  },
   chip: {
     gap: space.s,
     paddingHorizontal: space.l,
@@ -231,8 +234,8 @@ const s = StyleSheet.create({
     borderColor: c.outline,
   },
   chosen: { backgroundColor: c.ivory, borderColor: c.ivory },
-  chipText: { ...words.label, flexShrink: 1, textAlign: "center" },
-  pressed: { backgroundColor: press },
+  chipText: { ...t.label, flexShrink: 1, textAlign: "center" },
+  pressed: { backgroundColor: c.press },
   tag: {
     flexDirection: "row",
     alignItems: "center",
@@ -245,7 +248,12 @@ const s = StyleSheet.create({
     borderRadius: radius.m,
     backgroundColor: c.band,
   },
-  tagText: { ...words.tag, color: c.ivory, flexShrink: 1 },
+  tagText: {
+    ...t.caption,
+    fontWeight: weights.semibold,
+    color: c.ivory,
+    flexShrink: 1,
+  },
   low: { backgroundColor: c.ivory },
   lowText: { color: c.ink },
   tile: {
@@ -265,10 +273,11 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: radius.xl,
+    borderCurve: "continuous",
     overflow: "hidden",
     backgroundColor: c.tile,
   },
-  tileText: { ...words.label, color: c.ivory, textAlign: "center" },
+  tileText: { ...t.label, color: c.ivory, textAlign: "center" },
   beside: { flexShrink: 1, textAlign: "left" },
   row: {
     flexDirection: "row",

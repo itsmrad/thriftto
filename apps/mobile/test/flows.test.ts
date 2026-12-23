@@ -80,6 +80,12 @@ const iosNative = {
   View: "View",
   Text: "Text",
   Easing: { out: () => undefined, bezier: () => undefined },
+  Animated: {
+    Value: class {
+      interpolate() {}
+    },
+    createAnimatedComponent: (component: unknown) => component,
+  },
   AccessibilityInfo: {
     announceForAccessibility() {},
     isReduceMotionEnabled: async () => true,
@@ -238,6 +244,13 @@ function loadScreen(
     "./confirm-area": require("../confirm-area.ts"),
     "./ConfirmArea": { ConfirmArea: "confirm-area" },
     "./Home": { Home: "home" },
+    "./kit/parts": {
+      Action: ({ label, ...props }: { label: string }) =>
+        createElement(realButton ?? "button", {
+          ...props,
+          accessibilityLabel: label,
+        } as object),
+    },
     "./prices": { pricesEndpoint: () => undefined },
     "./useAssistant": {
       useAssistant: () => undefined,
@@ -8805,9 +8818,7 @@ test("Android shows selected words and a pressed button through a see-through co
 test("round button ends don't cut the guest sign-in line or a wrapped filled button", () => {
   const radius = (
     node: ReturnType<ReactTestRenderer["root"]["find"]>,
-  ): unknown =>
-    iosNative.StyleSheet.flatten(node.props.style({ pressed: false }))
-      .borderRadius;
+  ): unknown => iosNative.StyleSheet.flatten(node.props.style).borderRadius;
   const page = require("../search.ts").setupPage("blinkit", "address");
   const { renderer } = renderScreen(
     "Stores",
