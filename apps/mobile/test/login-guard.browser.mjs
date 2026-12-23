@@ -1,5 +1,5 @@
-// Runs the shipped page scripts and the shipped cover rules in a real WebKit
-// against made-up pages. Nothing leaves the machine: every request is answered
+// Runs the shipped page scripts and the shipped cover rules in a real browser
+// engine against made-up pages. Nothing leaves the machine: every request is answered
 // here, and the browser's proxy points at a closed port. Run it by hand:
 //   node --test test/login-guard.browser.mjs
 //
@@ -9,7 +9,7 @@
 // cover did nothing against them.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { webkit } from "playwright";
+import * as playwright from "playwright";
 import {
   loginCallsScript,
   loginLookScript,
@@ -29,9 +29,15 @@ const X = SPOT.x + SPOT.w / 2;
 const Y = SPOT.y + SPOT.h / 2;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+// WebKit is the engine that matters (the iPhone's). LOGIN_ENGINE=chromium runs
+// the same tries where WebKit's system libraries are missing.
+const engine = process.env.LOGIN_ENGINE ?? "webkit";
+
 let browser;
 before(async () => {
-  browser = await webkit.launch({ proxy: { server: "http://127.0.0.1:9" } });
+  browser = await playwright[engine].launch({
+    proxy: { server: "http://127.0.0.1:9" },
+  });
 });
 after(() => browser.close());
 
@@ -50,6 +56,8 @@ async function start(layers, query = {}) {
     hasTouch: true,
     serviceWorkers: "block",
   });
+  // A try that cannot land (the button is gone) gives up quickly.
+  context.setDefaultTimeout(2000);
   const h = {
     context,
     layers,
@@ -66,11 +74,14 @@ async function start(layers, query = {}) {
     content:
       "window.webkit = { messageHandlers: { ReactNativeWebView: { postMessage: (data) => window.__native(data) } } };",
   });
-  for (const script of [
-    layers.taps && loginTapsScript,
-    layers.calls && loginCallsScript,
-    loginLookScript,
-  ])
+  // With both page layers on, this is the very script the app injects.
+  for (const script of layers.taps && layers.calls
+    ? [check.PAGE_SCRIPT]
+    : [
+        layers.taps && loginTapsScript,
+        layers.calls && loginCallsScript,
+        loginLookScript,
+      ])
     if (script) await context.addInitScript({ content: script });
   await context.route("**/*", async (route) => {
     const request = route.request();
@@ -158,6 +169,8 @@ async function atForm(layers, query) {
   await h.press();
   h.form = await h.frameAt("#phone");
   if (layers.cover) await h.uncovered();
+  // The app advert lies over everything until the page script hides it.
+  await h.page.locator("ola-bottom-sheet").waitFor({ state: "hidden" });
   return h;
 }
 
@@ -166,7 +179,11 @@ async function signedInLate(layers, query) {
   const h = await atForm(layers, query);
   h.frozenAt = Date.now();
   await h.form.evaluate(() => window.success());
-  if (query.after !== "list") h.button = await h.frameAt("#book");
+  if (query.after !== "list") {
+    h.button = await h.frameAt("#book");
+    // Proof the tries can land: nothing lies over the booking button.
+    await h.button.locator("#book").click({ trial: true, timeout: 2000 });
+  }
   return h;
 }
 

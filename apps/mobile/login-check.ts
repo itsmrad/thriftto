@@ -1,17 +1,28 @@
 // When the login check's cover may open. Covered is the default: it opens only
 // while the page and the sign-in frame both say, recently, that the form is
 // showing, and only over the form.
-import { loginLookScript } from "./capture.bundle.ts";
 import {
-  BOOK_ORIGIN,
-  isBookingAddress,
-  SIGN_IN_ORIGIN,
-} from "./login-address.ts";
+  loginCallsScript,
+  loginLookScript,
+  loginSite,
+  loginTapsScript,
+} from "./capture.bundle.ts";
+import { isBookingAddress } from "./login-address.ts";
+
+// Ola's two addresses (made-up ones in a simulator test build, which says so).
+const { book: BOOK_ORIGIN, signIn: SIGN_IN_ORIGIN } = loginSite;
+export const SITE_LABEL = loginSite.label;
 
 // Trip: MG Road Metro Station to Indiranagar Metro Station, Bengaluru.
 export const START_URL = `${BOOK_ORIGIN}/?lat=12.9756&lng=77.6067&drop_lat=12.9784&drop_lng=77.6408&pickup_name=MG%20Road%20Metro%20Station&drop_name=Indiranagar%20Metro%20Station`;
 
-export const PAGE_SCRIPT = loginLookScript;
+// Runs in every frame before the page's own scripts: stop taps, refuse booking
+// calls, then report. The first two need nothing from the app.
+export const PAGE_SCRIPT = [
+  loginTapsScript,
+  loginCallsScript,
+  loginLookScript,
+].join("\n");
 export const PRESS_LOGIN_SCRIPT =
   "window.__thrifttoPressLogin && window.__thrifttoPressLogin(); true;";
 
@@ -158,7 +169,11 @@ export function allowInWebView(url: string, top?: boolean) {
   if (top === false) {
     if (parsed.protocol === "about:" || parsed.protocol === "blob:")
       return true;
-    return parsed.protocol === "https:" && !isBookingAddress(url);
+    const web =
+      parsed.protocol === "https:" ||
+      parsed.origin === BOOK_ORIGIN ||
+      parsed.origin === SIGN_IN_ORIGIN;
+    return web && !isBookingAddress(url);
   }
   if (parsed.username || parsed.password) return false;
   if (parsed.origin !== BOOK_ORIGIN && parsed.origin !== SIGN_IN_ORIGIN)

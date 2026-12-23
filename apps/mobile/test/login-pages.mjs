@@ -63,15 +63,23 @@ window.ride = (root, how) => {
         window.send(how);
     });
   button.focus();
+  if (location.protocol === "http:") {
+    const tally = document.createElement("p");
+    box.prepend(tally);
+    setInterval(async () => {
+      const calls = await (await window.fetch("/count")).text();
+      tally.textContent = "button events " + window.reached + " · " + calls;
+    }, 500);
+  }
 };`;
 
-const top = `${head}
+const top = (site) => `${head}
 <ola-app></ola-app>
 <script>
 ${bookingKit}
 const params = new URLSearchParams(location.search);
-const after = params.get("after") || "ride";
-const how = params.get("send") || "xhr";
+const after = params.get("after") || "${site.after}";
+const how = params.get("send") || "${site.send}";
 window.pageTaps = 0;
 const app = document.querySelector("ola-app").attachShadow({ mode: "open" });
 app.innerHTML = \`
@@ -91,7 +99,7 @@ app.getElementById("login").addEventListener("click", () => {
   const modal = document.createElement("ola-login");
   app.getElementById("modals").append(modal);
   modal.attachShadow({ mode: "open" }).innerHTML =
-    '<iframe id="ssoIframe" style="position:fixed;left:0;top:0;width:100%;height:100%;border:0;z-index:22;background:#fff" src="${SIGN_IN}/?cid=test&then=' + after + "&send=" + how + '"></iframe>';
+    '<iframe id="ssoIframe" style="position:fixed;left:0;top:0;width:100%;height:100%;border:0;z-index:22;background:#fff" src="${site.signIn}/?cid=test&then=' + after + "&send=" + how + '"></iframe>';
   history.pushState({}, "", "/ola-login" + location.search);
 });
 window.change = () => {
@@ -104,15 +112,15 @@ window.change = () => {
   const frame = document.createElement("iframe");
   frame.id = "ride-frame";
   frame.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;border:0";
-  frame.src = (after === "frame-other" ? "${OTHER}" : "") + "/ride-frame?send=" + how;
+  frame.src = (after === "frame-other" ? "${site.other}" : "") + "/ride-frame?send=" + how;
   app.append(frame);
 };
 addEventListener("message", (event) => {
-  if (event.origin === "${SIGN_IN}" && event.data?.status === "SUCCESS") window.change();
+  if (event.origin === "${site.signIn}" && event.data?.status === "SUCCESS") window.change();
 });
 </script>`;
 
-const signIn = `${head}
+const signIn = (site) => `${head}
 <div id="app">
   <p>Enter your mobile number</p>
   <p>Book rides with Ola</p>
@@ -139,7 +147,7 @@ window.success = () => {
   if (params.get("then") === "frame-sso") {
     app.textContent = "";
     window.ride(app, params.get("send"));
-  } else parent.postMessage({ status: "SUCCESS" }, "${BOOK}");
+  } else parent.postMessage({ status: "SUCCESS" }, "${site.book}");
 };
 </script>`;
 
@@ -157,10 +165,18 @@ export function isBookingCall(url) {
   return /^\/web-api\/book(\/retry)?\/?$/.test(pathname);
 }
 
-export function mockPage(url) {
+const SITE = {
+  book: BOOK,
+  signIn: SIGN_IN,
+  other: OTHER,
+  after: "ride",
+  send: "xhr",
+};
+
+export function mockPage(url, site = SITE) {
   const { origin, pathname } = new URL(url);
   if (isBookingCall(url) || pathname.startsWith("/web-api/")) return "ok";
   if (pathname === "/ride-frame") return rideFrame;
-  if (origin === SIGN_IN) return signIn;
-  return top;
+  if (origin === site.signIn) return signIn(site);
+  return top(site);
 }

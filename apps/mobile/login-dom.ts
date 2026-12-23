@@ -1,5 +1,11 @@
 // What the login check's page scripts know about Ola's page.
 
+// Filled in when the scripts are built (scripts/bundle-capture.mjs).
+declare const __BOOK_ORIGIN__: string;
+declare const __SIGN_IN_ORIGIN__: string;
+export const BOOK_ORIGIN = __BOOK_ORIGIN__;
+export const SIGN_IN_ORIGIN = __SIGN_IN_ORIGIN__;
+
 // Every element, shadow roots included (Ola's page is built from them).
 export function deep(root: Document | ShadowRoot = document) {
   const all: Element[] = [];

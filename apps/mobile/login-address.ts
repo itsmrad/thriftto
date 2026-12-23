@@ -1,6 +1,4 @@
-// The addresses the login check knows. Shared by the app and its page scripts.
-export const BOOK_ORIGIN = "https://book.olacabs.com";
-export const SIGN_IN_ORIGIN = "https://accounts.olacabs.com";
+// Shared by the app and its page scripts.
 
 // Ola books at /web-api/book (and /web-api/book/retry). Any path that says
 // "book" is refused, except the cancel call. A path that can't be read is

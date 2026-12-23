@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
 import { type ComponentType, createElement } from "react";
 import { act, create, type ReactTestInstance } from "react-test-renderer";
+import { loginSite } from "../capture.bundle.ts";
 import { isBookingAddress } from "../login-address.ts";
 import * as check from "../login-check.ts";
 
@@ -158,6 +159,15 @@ test("only Ola's two addresses load as the page", () => {
     check.allowInWebView("https://book.olacabs.com/web-api/book", false),
     false,
   );
+});
+
+test("a normal build speaks to Ola's two addresses and no made-up one", () => {
+  assert.deepEqual(loginSite, {
+    book: "https://book.olacabs.com",
+    signIn: "https://accounts.olacabs.com",
+    label: "",
+  });
+  assert.doesNotMatch(check.PAGE_SCRIPT, /127\.0\.0\.1|localhost|8799|example/);
 });
 
 test("nothing names Uber or Rapido, and nothing reads or keeps input", () => {

@@ -30,6 +30,7 @@ import {
   PAGE_SCRIPT,
   PRESS_LOGIN_SCRIPT,
   type Rect,
+  SITE_LABEL,
   START_URL,
 } from "./login-check";
 import { Bar, Button, palette as c, scheme } from "./ui";
@@ -149,7 +150,7 @@ function Check() {
       <SafeAreaView style={s.root} edges={["top", "left", "right", "bottom"]}>
         {bar}
         <Text accessibilityRole="header" style={s.title}>
-          Ola login check
+          Ola login check{SITE_LABEL}
         </Text>
         <Text style={s.note}>
           Only the sign-in form takes taps. Nothing here can book a ride.
@@ -181,7 +182,7 @@ function Check() {
           <Text style={s.action}>Back</Text>
         </Button>
         <Text accessibilityRole="header" style={s.barTitle}>
-          Ola
+          Ola{SITE_LABEL}
         </Text>
         <Button
           accessibilityLabel="Sign in to Ola"

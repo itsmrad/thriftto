@@ -1,13 +1,14 @@
 // Says whether Ola's sign-in form is showing, for the native cover. Runs in the
 // page and in the sign-in frame. It looks at elements and where they are, never
 // at anything typed. (thriftto-login-look)
-import { BOOK_ORIGIN, SIGN_IN_ORIGIN } from "./login-address.ts";
 import {
+  BOOK_ORIGIN,
   deep,
   deepAt,
   formShown,
   isLogIn,
   riskWords,
+  SIGN_IN_ORIGIN,
   shown,
 } from "./login-dom.ts";
 
