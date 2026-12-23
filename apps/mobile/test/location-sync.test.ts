@@ -439,12 +439,12 @@ test("Minutes hours take precedence over a location picker", () => {
   ]);
 });
 
-test("Minutes preview distinguishes guest login from an exact saved address", () => {
+test("Minutes preview leaves a guest to set the place and selects an exact saved address", () => {
   assert.deepEqual(run("flipkart-minutes", "preview-ambiguous"), [
     "thriftto-location:test:manual",
   ]);
   assert.deepEqual(run("flipkart-minutes", "preview-guest"), [
-    "thriftto-location:test:login",
+    "thriftto-location:test:manual",
   ]);
   assert.deepEqual(run("flipkart-minutes", "preview-saved"), [
     "select",

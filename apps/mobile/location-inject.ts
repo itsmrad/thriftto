@@ -713,11 +713,6 @@ function sync() {
     if (target.provider === "flipkart-minutes") {
       const hours = minutesBanner();
       if (hours) return finish(hours);
-      if (
-        location.pathname === "/hyperlocal-preview-page" &&
-        /login to see saved addresses/i.test(label(document.body))
-      )
-        return finish("login");
     }
     if (target.provider === "jiomart" && (!target.check || target.waits)) {
       const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];
