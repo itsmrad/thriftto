@@ -16,12 +16,17 @@ function signedIn({
   own = saved,
   ownLate,
   account = "",
+  /** The user's own list loads so many looks after the window has opened. */
+  loads = 0,
+  shown = KAROL,
+  /** What the window shows after a row was pressed, in place of closing. */
+  left = "",
 }) {
   const page = storePage("blinkit", {
     handler: "[data-none]",
-    shown: { place: KAROL },
+    shown: { place: shown },
     head: ({ place }) =>
-      `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><div class="LocationBar__Title-sc-2" ${box(10, 4, 170, 20)}>Delivery in 8 minutes</div><div class="LocationBar__Subtitle-sc-3" data-line ${box(10, 28, 170, 20)}>${place}</div></div>${account && `<div class="ProfileButton__Text-sc-1" ${box(300, 10, 80, 30)}>${account}</div>`}`,
+      `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><div class="LocationBar__Title-sc-2" ${box(10, 4, 170, 20)}>Delivery in 8 minutes</div><div class="LocationBar__Subtitle-sc-3" data-line ${box(10, 28, 170, 20)}>${place}</div></div>${account && (account === "icon" ? `<div class="ProfileButton__Container-sc-1" ${box(300, 10, 40, 40)}><svg></svg></div>` : `<div class="ProfileButton__Text-sc-1" ${box(300, 10, 80, 30)}>${account}</div>`)}`,
   });
   const { document } = page;
   const pressed = [];
@@ -29,8 +34,14 @@ function signedIn({
     if (document.querySelector("[data-sheet]")) return;
     document.body.insertAdjacentHTML(
       "beforeend",
-      `<div class="ReactModalPortal" data-sheet><div class="LocationDropDown__LocationModal-sc-1" role="dialog" aria-modal="true" ${box(0, 60, 390, 780)}><input type="text" name="select-locality" class="LocationSearchBox__InputSelect-sc-3" placeholder="search delivery location" ${box(10, 110, 370, 40)}>${own}<div data-list ${box(10, 300, 370, 400)}></div></div></div>`,
+      `<div class="ReactModalPortal" data-sheet><div class="LocationDropDown__LocationModal-sc-1" role="dialog" aria-modal="true" ${box(0, 60, 390, 780)}><input type="text" name="select-locality" class="LocationSearchBox__InputSelect-sc-3" placeholder="search delivery location" ${box(10, 110, 370, 40)}>${loads ? "" : own}<div data-list ${box(10, 300, 370, 400)}></div></div></div>`,
     );
+    if (loads)
+      page.later(loads, () =>
+        document
+          .querySelector("[data-list]")
+          ?.insertAdjacentHTML("beforebegin", own),
+      );
     document.querySelector("input").addEventListener("input", () => {
       const show = () => {
         if (!stays) document.querySelector("[data-own]")?.remove();
@@ -42,9 +53,14 @@ function signedIn({
     });
   });
   document.addEventListener("click", ({ target }) => {
+    if (target.closest("[data-deliver]")) pressed.push("Deliver here");
     const hit = target.closest("[data-saved],[data-result]");
     if (!hit) return;
     pressed.push(hit.matches("[data-saved]") ? "saved address" : "result");
+    if (left) {
+      document.querySelector("[role=dialog]").innerHTML = left;
+      return;
+    }
     document.querySelector("[data-sheet]").remove();
     document.querySelector("[data-line]").textContent =
       `DLF Phase 5, ${DETAIL}`;
@@ -87,6 +103,10 @@ for (const [what, ownLate] of [
     `<div ${box(10, 160, 370, 30)}>Recent places</div>${row("saved", "DLF Phase 5", DETAIL, 200)}`,
   ],
   [
+    "stands under a heading in a box of its own",
+    `<div><div ${box(10, 160, 370, 30)}><span>Recent locations (3)</span></div><div>${row("saved", "DLF Phase 5", DETAIL, 200)}</div></div>`,
+  ],
+  [
     "is called Home",
     row("saved", "DLF Phase 5", DETAIL, 200).replace(
       "><div",
@@ -116,3 +136,71 @@ for (const [account, own, state, expected] of [
     assert.equal(look(page, "blinkit"), state);
     assert.deepEqual(pressed, expected);
   });
+
+// A phone's header may show only an icon, to a guest and to a signed-in user: nobody can tell.
+const alone = row("saved", "DLF Phase 5", DETAIL, 200);
+const market = row("result", "DLF Phase 5 Market", DETAIL, 470);
+for (const [what, options, state, expected] of [
+  ["a new row is left to the user", { results: result, own: "" }, "manual", []],
+  [
+    "a list of their own that loads a little late is waited for, and not pressed",
+    { results: market, own: alone, loads: 5 },
+    "manual",
+    [],
+  ],
+  [
+    "with that list known, the result is pressed",
+    {
+      results: result,
+      own: row("saved", "Karol Bagh", "New Delhi, Delhi, India", 200),
+      loads: 5,
+    },
+    "synced",
+    ["result"],
+  ],
+])
+  test(`Blinkit with only an account icon: ${what}`, () => {
+    const { page, pressed } = signedIn({ ...options, account: "icon" });
+    assert.equal(look(page, "blinkit"), state);
+    assert.deepEqual(pressed, expected);
+  });
+
+test("Blinkit: a placeholder without words is no list of their own", () => {
+  const { page, pressed } = signedIn({
+    results: "",
+    own: row("empty", "", "", 200),
+    ownLate: alone,
+    account: "My Account",
+  });
+  assert.equal(look(page, "blinkit"), "manual");
+  assert.deepEqual(pressed, []);
+});
+
+test("Blinkit: the old place in the header may be a neighbour with a longer name", () => {
+  const { page, pressed } = signedIn({
+    results: result,
+    own: "",
+    shown: `DLF Phase 5 Market, ${DETAIL}`,
+  });
+  assert.equal(look(page, "blinkit"), "synced");
+  assert.deepEqual(pressed, ["result"]);
+});
+
+test("Blinkit: under a heading of saved addresses that stays above the results, nothing is pressed", () => {
+  const { page, pressed } = signedIn({
+    results: result,
+    own: `<div><div ${box(10, 160, 370, 30)}>Your saved addresses</div>${row("saved", "Karol Bagh", "New Delhi, Delhi, India", 200)}</div>`,
+  });
+  assert.equal(look(page, "blinkit"), "manual");
+  assert.deepEqual(pressed, []);
+});
+
+test("Blinkit: a button on a saved address that is left after our row is not pressed", () => {
+  const { page, pressed } = signedIn({
+    results: result,
+    own: "",
+    left: `<div ${box(10, 200, 370, 100)}><p ${box(10, 200, 370, 30)}>Asha, Flat 3, Karol Bagh</p><button type="button" data-deliver ${box(10, 240, 200, 40)}>Deliver here</button></div>`,
+  });
+  assert.equal(look(page, "blinkit"), "manual");
+  assert.deepEqual(pressed, ["result"]);
+});

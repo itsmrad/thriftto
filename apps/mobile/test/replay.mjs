@@ -169,7 +169,7 @@ async function locationReplay(page, provider, chip, url) {
     </div>`,
   );
   await page.evaluate(
-    ({ saved, header, later }) => {
+    ({ saved, header, later, atOnce }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -184,21 +184,27 @@ async function locationReplay(page, provider, chip, url) {
           window.steps.push(event.target.value);
           choice.innerHTML = result;
         };
+      const take = () => {
+        dialog.hidden = true;
+        open.textContent = header;
+      };
       choice.onclick = () => {
         window.steps.push("choose");
-        confirm.hidden = false;
+        if (atOnce) take();
+        else confirm.hidden = false;
       };
       confirm.onclick = () => {
         window.steps.push("confirm");
-        dialog.hidden = true;
-        open.textContent = header;
+        take();
       };
     },
     // Instamart's header has to name the area as well as the PIN.
     {
       saved,
-      // What stood there before the typing is no result at Instamart and Zepto.
-      later: ["instamart", "zepto"].includes(provider),
+      // What stood there before the typing is no result at Instamart, Zepto and Blinkit.
+      later: ["instamart", "zepto", "blinkit"].includes(provider),
+      // Blinkit was seen to take a row without a confirm step.
+      atOnce: named,
       header: named
         ? `${locality}, India`
         : provider === "instamart"
@@ -226,7 +232,7 @@ async function locationReplay(page, provider, chip, url) {
   assert.deepEqual(await page.evaluate(() => window.steps), [
     "open",
     ...(saved ? [] : [provider === "jiomart" ? pin : locality]),
-    ...(saved ? [] : ["choose", "confirm"]),
+    ...(saved ? [] : named ? ["choose"] : ["choose", "confirm"]),
   ]);
   if (saved)
     await page.evaluate(() => {

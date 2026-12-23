@@ -6193,7 +6193,8 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
     for (const words of [ours, `Your order comes here: ${ours}`])
       assert.deepEqual(
         setUp(card(provider, words), provider).pressed,
-        rowAt(provider, "confirm"),
+        // Blinkit takes a row at once: a button that is left there is on a saved address.
+        provider === "blinkit" ? rowAt(provider) : rowAt(provider, "confirm"),
         `${provider} ${words}`,
       );
     for (const words of [
