@@ -1116,6 +1116,7 @@ async function run(id: string, quantity: number, expected: string) {
       before + 1 === quantity &&
       result.gained === 2 &&
       pressable(result.minus) &&
+      !refuses.test(saying(result.minus, params?.label)) &&
       pageState(0) === "ok"
     ) {
       if (!(await mayTap(true))) return;

@@ -1317,6 +1317,40 @@ test("Blinkit selected pack confirms a nested stepper or an exact cart delta, ne
   }
 });
 
+test("Blinkit's minus is left alone when it says an order, a payment or a consent", async () => {
+  for (const [says, corrections] of [
+    ["−", 1],
+    ["<span>−</span><span>Place order</span>", 0],
+    ['<span aria-label="Accept the terms">−</span>', 0],
+    ["Pay now", 0],
+  ] as const) {
+    const { document, href, add, bar, params } = blinkitPage();
+    let pressed = 0;
+    add.onclick = () => {
+      bar.textContent = "View cart · 4 items · ₹212";
+      add.outerHTML = `<div><button aria-label="Decrease quantity">${says}</button><div><span>2</span></div><div><button aria-label="Increase quantity">+</button></div></div>`;
+      const minus = document.querySelector("button");
+      const count = minus?.parentElement?.querySelector("div span");
+      assert.ok(minus && count);
+      minus.onclick = () => {
+        pressed++;
+        count.textContent = "1";
+        bar.textContent = "View cart · 3 items · ₹151";
+      };
+    };
+    const result = await runCart(document, href, params);
+    assert.equal(pressed, corrections, says);
+    // Two are in the store's cart then, and the app says so.
+    assert.deepEqual(
+      [result.status, result.reason, result.observed],
+      corrections
+        ? ["added", undefined, undefined]
+        : ["failed", "not_confirmed", 2],
+      says,
+    );
+  }
+});
+
 test("a stale cart total never confirms an item the card has rolled back", async () => {
   const { document, href, add, bar, params } = blinkitPage();
   const slot = add.parentElement;
