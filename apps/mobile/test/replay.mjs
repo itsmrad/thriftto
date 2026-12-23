@@ -1079,6 +1079,8 @@ for (const engine of [chromium, webkit]) {
         url,
         token: "replay",
         hasPoint: true,
+        // Off in the app; the press behind the switch stays replayed.
+        permit: true,
         check: false,
       };
       assert.equal(
