@@ -14,7 +14,7 @@ export default function Privacy() {
       <h1>Privacy</h1>
       <p className="lead">
         What the thriftto app and this website do with your information today.
-        Last updated 22 December 2026.
+        Last updated 23 December 2026.
       </p>
 
       <section>
@@ -115,10 +115,7 @@ export default function Privacy() {
           <li>
             These pages have no forms and load nothing from other websites.
           </li>
-          <li>
-            They set no cookies. Only a private preview of the site uses one, to
-            remember a colour theme.
-          </li>
+          <li>They set no cookies.</li>
           <li>
             The website’s code keeps no log of visits. Any computer that serves
             a website sees your network address.
