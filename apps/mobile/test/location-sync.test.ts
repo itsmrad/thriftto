@@ -840,6 +840,7 @@ test("Zepto and Minutes never confirm an area of the same name in another city",
         );
   };
   const chosen = "Sector 5, Gurugram";
+  const inSector = "DLF Phase 5, Sector 43, Gurugram";
   answers("synced", [
     [chosen, "Sector 5, Gurugram"],
     [chosen, "Home · Sector 5, Gurugram, Haryana"],
@@ -858,8 +859,20 @@ test("Zepto and Minutes never confirm an area of the same name in another city",
     ["MG Road, Bengaluru", "MG Road, Bangalore", "560001"],
     ["Karol Bagh, New Delhi", "Karol Bagh, Delhi", "110005"],
     ["Karol Bagh, Delhi", "Karol Bagh, New Delhi", "110005"],
+    // A sector between the area and its city, shown or left out.
+    [inSector, "DLF Phase 5, Sector 43, Gurugram, Haryana, India"],
+    [inSector, "DLF Phase 5, Gurugram"],
+    [`${inSector}, Haryana`, "DLF Phase 5, Sector 43, Gurgaon"],
   ]);
   answers("unknown", [
+    [inSector, "DLF Phase 5, Sector 43"],
+    [inSector, "DLF Phase 5, Sector 44, Gurugram"],
+    [inSector, "DLF Phase 5, Sector 43, Noida"],
+    [inSector, "Sector 43, Gurugram"],
+    [inSector, "DLF Phase 5"],
+    ["DLF Phase 5, Sector 43", "DLF Phase 5, Sector 43"],
+    // Another town before the city is still the city that must be shown.
+    ["Civil Lines, Sohna, Gurugram", "Civil Lines, Gurugram"],
     [chosen, "Sector 5, Noida"],
     [chosen, "Sector 5"],
     [chosen, "Home · Sector 5"],
@@ -940,6 +953,20 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
       `thriftto-location:test:${state}`,
       header,
     );
+});
+
+test("a block needs the user's own sector in the header: each sector can have one", () => {
+  for (const provider of ["blinkit", "zepto", "flipkart-minutes"] as const)
+    for (const [header, state] of [
+      ["Block B, Sector 43, Gurugram", "synced"],
+      ["Block B, Gurugram", "unknown"],
+      ["Block B, Sector 54, Gurugram", "unknown"],
+    ] as const)
+      assert.equal(
+        look(provider, "Block B, Sector 43, Gurugram", header).at(-1),
+        `thriftto-location:test:${state}`,
+        `${provider}: ${header}`,
+      );
 });
 
 test("every store's header may come late after another page load", () => {
