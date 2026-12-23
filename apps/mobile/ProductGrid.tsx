@@ -24,6 +24,7 @@ import { price } from "./products";
 import { quoteAge } from "./quotes";
 import {
   availableQuantity,
+  NO_PRICE,
   noneConfirmed,
   notCompared,
   type ProductPacks,
@@ -463,6 +464,7 @@ export function AddSheet({
   product,
   cart,
   connected,
+  elsewhere = [],
   unconfirmed,
   missing,
   now,
@@ -473,6 +475,7 @@ export function AddSheet({
   product: ProductPacks;
   cart: readonly CartItem[];
   connected: readonly Provider[];
+  elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   missing: readonly Provider[];
   now: Date;
@@ -643,8 +646,11 @@ export function AddSheet({
         )}
         {options.map(({ provider, item, deltaPaise, reason: why }) => {
           const store = STORES[provider].name;
-          const reason =
-            !item && missing.includes(provider) ? "Not compared" : why;
+          const reason = elsewhere.includes(provider)
+            ? NO_PRICE
+            : !item && missing.includes(provider)
+              ? "Not compared"
+              : why;
           const on = choice === provider;
           const age = item && quoteAge(item.observedAt, now);
           const unchecked = unconfirmed.includes(provider);

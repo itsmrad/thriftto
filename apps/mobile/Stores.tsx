@@ -1,5 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { randomUUID } from "expo-crypto";
+import {
+  CryptoDigestAlgorithm,
+  digestStringAsync,
+  randomUUID,
+} from "expo-crypto";
 import * as Location from "expo-location";
 import {
   type ComponentType,
@@ -40,6 +44,7 @@ import {
   signInRedirect,
   visibleDecision,
 } from "./bridge";
+import { ConfirmArea } from "./ConfirmArea";
 import { acceptCapture, PROVIDERS, type Provider, STORES } from "./capture";
 import {
   captureScript,
@@ -50,8 +55,14 @@ import {
   locationScript,
 } from "./capture.bundle";
 import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
+import {
+  comparedText,
+  type Header,
+  parseHeader,
+  placeOf,
+} from "./confirm-area";
 import type { Area, Coordinates } from "./location";
-import { logLeftSync, logLocationTrace } from "./location-trace";
+import { logByYou, logLeftSync, logLocationTrace } from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
 import { mock } from "./mock-origin";
 import {
@@ -79,7 +90,14 @@ import {
 } from "./search";
 import { accountPages, type Session } from "./session";
 import { logSessionTrace } from "./session-trace";
-import { NONE_CONFIRMED, noneConfirmed, UNCONFIRMED } from "./shopping";
+import {
+  anotherPlace,
+  BY_YOU,
+  NONE_CONFIRMED,
+  noneConfirmed,
+  notCompared,
+  UNCONFIRMED,
+} from "./shopping";
 import {
   minutesAddressMap,
   storePoint,
@@ -202,6 +220,31 @@ const shared = {
   webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
 };
 
+/** The user's own yes to what a store's page shows, by its digest. It is never the store's proof: the store stays in `unshown`. */
+type Yes = { digest: string; salt: string; pin: string; held: boolean };
+const digestOf = (provider: Provider, header: Header, salt: string) =>
+  digestStringAsync(
+    CryptoDigestAlgorithm.SHA256,
+    `${salt}:${comparedText(provider, header)}`,
+  );
+/** Saved answers for this PIN, of stores whose page proved nothing. */
+function savedYes(value: unknown, unshown: readonly unknown[], pin?: string) {
+  return Object.fromEntries(
+    PROVIDERS.flatMap((provider) => {
+      const yes = (value as Partial<Record<Provider, Yes>> | null)?.[provider];
+      return yes &&
+        unshown.includes(provider) &&
+        typeof yes.digest === "string" &&
+        /^[0-9a-f]{64}$/.test(yes.digest) &&
+        typeof yes.salt === "string" &&
+        yes.salt &&
+        yes.pin === pin
+        ? [[provider, { ...yes, held: yes.held !== false }]]
+        : [];
+    }),
+  ) as Partial<Record<Provider, Yes>>;
+}
+
 /** The same stores, each still to be set up. */
 const toSetUp = (states: Connections | null | undefined): Connections =>
   Object.fromEntries(
@@ -262,7 +305,40 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   const moved = useRef(false);
   const [firstRun, setFirstRun] = useState(false);
   const scope = area?.scope;
+  /** Not proven by the store's page. The user's yes changes only what counts. */
   const [unshown, setUnshown] = useState<Provider[]>([]);
+  const [yes, setYes] = useState<Partial<Record<Provider, Yes>>>({});
+  /** The user's yes ended because the store shows something else now. */
+  const [differs, setDiffers] = useState<Provider[]>([]);
+  /** Their page showed another place: until it proves the user's own, or the user says yes to a newer one, no price of theirs counts anywhere. */
+  const [elsewhere, setElsewhere] = useState<Provider[]>([]);
+  const byYou = useMemo(
+    () =>
+      unshown.filter((p) => yes[p] && !yes[p].held && !elsewhere.includes(p)),
+    [unshown, yes, elsewhere],
+  );
+  const notCounted = useMemo(
+    () => unshown.filter((p) => !byYou.includes(p)),
+    [unshown, byYou],
+  );
+  function markElsewhere(provider: Provider, on: boolean) {
+    // Its proof is gone too, so without the mark it is still only unconfirmed.
+    if (on)
+      setUnshown((stores) =>
+        stores.includes(provider) ? stores : [...stores, provider],
+      );
+    setElsewhere((stores) =>
+      stores.includes(provider) === on
+        ? stores
+        : on
+          ? [...stores, provider]
+          : stores.filter((store) => store !== provider),
+    );
+  }
+  function dropYes(provider: Provider) {
+    setYes(({ [provider]: _, ...rest }) => rest);
+    setDiffers((stores) => stores.filter((store) => store !== provider));
+  }
   useEffect(() => {
     if (!ready || list) return;
     let active = true;
@@ -303,9 +379,11 @@ export function useConnected(ready: boolean, area: Area | undefined) {
             return setStates((previous) => previous ?? {});
           // Saved before rule 1, the area's name alone confirmed these two: once more.
           // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
+          // Without a place name no store's place was ever read, whatever an older version saved.
           const listed = Array.isArray(restored.unshown);
           const doubted: readonly string[] =
-            !listed && ("unshown" in restored || "placeRule" in restored)
+            !area?.locality ||
+            (!listed && ("unshown" in restored || "placeRule" in restored))
               ? PROVIDERS
               : [
                   ...(listed ? restored.unshown : []),
@@ -313,15 +391,29 @@ export function useConnected(ready: boolean, area: Area | undefined) {
                     ? []
                     : ["zepto", "flipkart-minutes"]),
                 ];
+          // Missing before there was such a mark. Broken, it may have named any store.
+          const away: readonly string[] = Array.isArray(restored.elsewhere)
+            ? restored.elsewhere
+            : "elsewhere" in restored
+              ? PROVIDERS
+              : [];
           setUnshown((previous) => [
             ...previous,
             ...PROVIDERS.filter(
               (p) =>
                 saved[p] === "connected" &&
-                doubted.includes(p) &&
+                (doubted.includes(p) || away.includes(p)) &&
                 !previous.includes(p),
             ),
           ]);
+          setElsewhere((previous) =>
+            PROVIDERS.filter((p) => previous.includes(p) || away.includes(p)),
+          );
+          if (area?.locality && listed && restored.placeRule === 1)
+            setYes((previous) => ({
+              ...savedYes(restored.byYou, restored.unshown, area?.pin),
+              ...previous,
+            }));
         }
         setStates((previous) => ({ ...saved, ...previous }));
       })
@@ -329,19 +421,33 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     return () => {
       active = false;
     };
-  }, [ready, scope, list]);
+  }, [ready, scope, list, area?.pin, area?.locality]);
   useEffect(() => {
     if (ready && list === "read" && states)
       void AsyncStorage.setItem(
         CONNECTED_KEY,
-        JSON.stringify({ ...states, scope, unshown, placeRule: 1 }),
+        JSON.stringify({
+          ...states,
+          scope,
+          unshown,
+          placeRule: 1,
+          ...(Object.keys(yes).length && { byYou: yes }),
+          // Only which stores, never what they showed.
+          ...(elsewhere.length && { elsewhere }),
+        }),
       ).catch(() => undefined);
-  }, [ready, list, states, scope, unshown]);
+  }, [ready, list, states, scope, unshown, yes, elsewhere]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
   );
   function record(provider: Provider, state: Connection) {
+    // A yes outlasts the closed hours: after them the setup reads the place before the store counts.
+    if (
+      state !== "connected" &&
+      ![state, states?.[provider]].some((s) => typeof s === "object")
+    )
+      dropYes(provider);
     setStates((previous) =>
       previous?.[provider] === state
         ? previous
@@ -353,7 +459,64 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     sessions,
     observe,
     firstRun,
-    unshown,
+    /** The stores whose prices don't count. */
+    unshown: notCounted,
+    /** The stores that count on the user's word only. */
+    byYou,
+    /** Those of `unshown` whose prices count nowhere at all, as their page showed another place. */
+    elsewhere,
+    differs,
+    /** The user says yes to this header. `still` is asked last, as the digest takes a moment. */
+    sayYes: async (
+      provider: Provider,
+      header: Header,
+      still: () => boolean,
+    ) => {
+      if (!area) return false;
+      const salt = randomUUID();
+      const digest = await digestOf(provider, header, salt);
+      if (!still()) return false;
+      dropYes(provider);
+      markElsewhere(provider, false);
+      setYes((all) => ({
+        ...all,
+        [provider]: { digest, salt, pin: area.pin, held: false },
+      }));
+      logByYou(provider, true);
+      return true;
+    },
+    takeBack: dropYes,
+    /** A header was read, or couldn't be: the yes stands only for exactly the same one. */
+    heard: async (
+      provider: Provider,
+      header: Header | null,
+      still: () => boolean,
+    ) => {
+      const place = placeOf(provider, header, area ?? { pin: "" });
+      const { says } = place;
+      // Whatever proves nothing leaves the mark as it is: only proof or the user's yes ends it.
+      if (area && place.says === "other" && place.sure)
+        markElsewhere(provider, true);
+      const old = yes[provider];
+      if (!old) return false;
+      const same =
+        !!header &&
+        says === "place" &&
+        (await digestOf(provider, header, old.salt)) === old.digest;
+      if (!still()) return false;
+      if (!same) {
+        dropYes(provider);
+        // Nothing read, or no place in it, is no other place.
+        if (says !== "nothing") setDiffers((stores) => [...stores, provider]);
+        logByYou(provider, false);
+      } else
+        setYes((all) =>
+          all[provider]?.digest === old.digest
+            ? { ...all, [provider]: { ...old, held: false } }
+            : all,
+        );
+      return same;
+    },
     unread: list === "unread",
     readAgain: () => setList((now) => (now === "unread" ? undefined : now)),
     /** `forget` drops the stores too; otherwise each stays known but has to be set up for the new area. */
@@ -362,11 +525,24 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setList(moved.current ? undefined : "read");
       setSessions({});
       setUnshown([]);
+      setYes({});
+      setDiffers([]);
+      setElsewhere([]);
       setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
     states: states ?? {},
     record,
-    connect: (provider: Provider, missing = false) => {
+    /** `missing`: its page doesn't prove the place. `held`: a yes waits, too, until the header is read again. */
+    connect: (provider: Provider, missing = false, held = false) => {
+      if (!missing) {
+        dropYes(provider);
+        markElsewhere(provider, false);
+      } else if (held)
+        setYes((all) =>
+          all[provider]
+            ? { ...all, [provider]: { ...all[provider], held: true } }
+            : all,
+        );
       setUnshown((previous) =>
         missing && previous.includes(provider)
           ? previous
@@ -380,6 +556,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     disconnect: (provider: Provider) => {
       setSessions(({ [provider]: _, ...rest }) => rest);
       setUnshown((previous) => previous.filter((p) => p !== provider));
+      dropYes(provider);
+      markElsewhere(provider, false);
       setStates((previous) => {
         const { [provider]: _, ...rest } = previous ?? {};
         // Marked, so that the saved list doesn't bring it back once it is read.
@@ -428,6 +606,7 @@ export function StorePage({
   located,
   checkOnly = false,
   movedAway,
+  read,
   limited,
   tried,
   pin,
@@ -452,6 +631,8 @@ export function StorePage({
   checkOnly?: boolean;
   /** The store is changing its address by itself during the price check. */
   movedAway?: () => void;
+  /** What the page shows as its place, when it doesn't prove it. Null: nothing clear. */
+  read?: (header: Header | null) => void;
   /** A page that checks no store met a refusal or a check. */
   limited?: (reason: "blocked" | "captcha") => void;
   /** A page the user asked for at this store started to load. */
@@ -480,6 +661,8 @@ export function StorePage({
       ? uri
       : page.uri;
   const storefront = useRef<WebView>(null);
+  /** From the last look at this page. It can hold a home address: it is only shown. */
+  const header = useRef<Header | null>(null);
   const opened = useRef(false);
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
@@ -679,6 +862,7 @@ export function StorePage({
   const saidDone = useRef(false);
   function syncLocation(check: boolean, done = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
+    header.current = null;
     saidDone.current = done;
     channel.current = randomUUID();
     const target = accountOnly
@@ -790,6 +974,8 @@ export function StorePage({
           )
         ) {
           settled.current = true;
+          // On an open page the user may change the place until now.
+          if (!background && pinNotShown) read?.(moved ? null : header.current);
           done(pinNotShown || moved, moved && !pinNotShown);
         } else if (background) fallback("retry");
       },
@@ -936,6 +1122,10 @@ export function StorePage({
                 pressed.current = state.slice(7);
                 return;
               }
+              if (state.startsWith("place:")) {
+                header.current = parseHeader(state.slice(6));
+                return;
+              }
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
                   logLocationTrace(
@@ -964,6 +1154,7 @@ export function StorePage({
                 setNotice(connectionLabel(page.provider, closed));
                 return;
               }
+              if (background && state !== "synced") read?.(header.current);
               if (
                 state === "synced" ||
                 (state === "unknown" &&
@@ -1780,6 +1971,14 @@ export function ConnectStores({
   syncAll,
   pending = [],
   unshown = [],
+  byYou = [],
+  differs = [],
+  elsewhere = [],
+  looking = [],
+  places = {},
+  look,
+  confirmArea,
+  takeBack,
   synced = [],
   area,
   editLocation,
@@ -1798,6 +1997,15 @@ export function ConnectStores({
   sessions: ReturnType<typeof useConnected>["sessions"];
   pending?: readonly Provider[];
   unshown?: readonly Provider[];
+  byYou?: readonly Provider[];
+  differs?: readonly Provider[];
+  elsewhere?: readonly Provider[];
+  /** Their place is being read again. */
+  looking?: readonly Provider[];
+  places?: Partial<Record<Provider, Header | null>>;
+  look: (provider: Provider) => void;
+  confirmArea: (provider: Provider) => void;
+  takeBack: (provider: Provider) => void;
   synced?: readonly Provider[];
   area?: Area | undefined;
   editLocation: () => void;
@@ -1819,8 +2027,9 @@ export function ConnectStores({
       !connected.includes(provider) && typeof states[provider] !== "object",
   );
   const verified = connected.filter(
-    (provider) => !unshown.includes(provider),
+    (provider) => !unshown.includes(provider) && !byYou.includes(provider),
   ).length;
+  const [asking, setAsking] = useState<Provider>();
   const next =
     remaining.find(
       (provider) =>
@@ -1976,11 +2185,15 @@ export function ConnectStores({
                   retry: "Retry",
                   connected: "Connected",
                 }[access];
+        const confirmable =
+          on &&
+          !pending.includes(provider) &&
+          (byYou.includes(provider) || (unshown.includes(provider) && !failed));
         return (
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : on && byYou.includes(provider) ? `. ${BY_YOU}` : ""}`}
               accessibilityValue={session ? undefined : { text: account }}
               onPress={() => setup(provider)}
               style={[s.rowMain, large && s.stacked]}
@@ -2000,12 +2213,13 @@ export function ConnectStores({
                 </Text>
                 {area?.locality &&
                   typeof access !== "object" &&
-                  !pending.includes(provider) && (
+                  !pending.includes(provider) &&
+                  (!confirmable || instamartRefused(provider, result)) && (
                     <Text style={s.note}>
                       {instamartRefused(provider, result)
                         ? INSTAMART_BUSY
                         : on && unshown.includes(provider)
-                          ? `${UNCONFIRMED} · Check in ${name}`
+                          ? UNCONFIRMED
                           : on ||
                               (synced.includes(provider) &&
                                 (access === "retry" ||
@@ -2021,6 +2235,29 @@ export function ConnectStores({
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
+            {confirmable && (
+              <ConfirmArea
+                provider={provider}
+                area={area}
+                header={places[provider]}
+                byYou={byYou.includes(provider)}
+                differs={differs.includes(provider)}
+                elsewhere={elsewhere.includes(provider)}
+                looking={looking.includes(provider)}
+                asking={asking === provider}
+                ask={() => {
+                  setAsking(provider);
+                  if (places[provider] === undefined) look(provider);
+                }}
+                confirm={() => {
+                  setAsking(undefined);
+                  confirmArea(provider);
+                }}
+                takeBack={() => takeBack(provider)}
+                open={() => open(setupPage(provider, "address"))}
+                editLocation={editLocation}
+              />
+            )}
             {!pending.includes(provider) && (
               <Button
                 accessibilityLabel={
@@ -2079,6 +2316,7 @@ export function Results({
   connected,
   pending = [],
   unshown = [],
+  elsewhere = [],
   states,
   results,
   fix,
@@ -2090,6 +2328,7 @@ export function Results({
   /** Stores whose location is still being set: nothing is known about them yet. */
   pending?: readonly Provider[];
   unshown?: readonly Provider[];
+  elsewhere?: readonly Provider[];
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
@@ -2099,7 +2338,9 @@ export function Results({
     ...connected,
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
   ];
-  const none = noneConfirmed(connected, unshown);
+  const away = connected.filter((provider) => elsewhere.includes(provider));
+  const others = connected.filter((provider) => !away.includes(provider));
+  const none = noneConfirmed(others, unshown);
   // A store to check needs more than one line, which a sideways strip would cut off.
   const sideways =
     hasProducts && !connected.some((provider) => unshown.includes(provider));
@@ -2148,7 +2389,11 @@ export function Results({
     const access = accessOf(provider);
     if (typeof access === "object") return;
     const retrySetup = !on && !issue && access === "retry";
-    const address = issue?.address || access === "address" || retrySetup;
+    const address =
+      issue?.address ||
+      access === "address" ||
+      retrySetup ||
+      (!issue && away.includes(provider));
     fix(
       provider,
       (provider === "flipkart-minutes" && access === "login"
@@ -2166,6 +2411,7 @@ export function Results({
       return false;
     return (
       issues.some((entry) => entry.provider === provider) ||
+      away.includes(provider) ||
       !connected.includes(provider)
     );
   });
@@ -2244,22 +2490,27 @@ export function Results({
               </View>
             );
           const retrySetup = !on && !issue && access === "retry";
+          const moved =
+            away.includes(provider) && !issue && result !== "loading";
           const state =
             result === "loading"
               ? STATUS_TEXT.loading
-              : on && issue
-                ? (issue.address ??
-                  (result?.status === "timed_out"
-                    ? `${name} didn’t load. Open to check`
-                    : `${name}: ${issue.hint}`))
-                : on && result?.status === "found"
-                  ? `${result.items.length} found`
-                  : on && result?.status === "no_results"
-                    ? "No matches"
-                    : retrySetup
-                      ? `${name}: Couldn’t verify prices. Retry`
-                      : connectionLabel(provider, access);
+              : moved
+                ? anotherPlace(provider)
+                : on && issue
+                  ? (issue.address ??
+                    (result?.status === "timed_out"
+                      ? `${name} didn’t load. Open to check`
+                      : `${name}: ${issue.hint}`))
+                  : on && result?.status === "found"
+                    ? `${result.items.length} found`
+                    : on && result?.status === "no_results"
+                      ? "No matches"
+                      : retrySetup
+                        ? `${name}: Couldn’t verify prices. Retry`
+                        : connectionLabel(provider, access);
           const uncertain = on && unshown.includes(provider);
+          const check = `${moved ? "Change it" : "Check"} in ${name}`;
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -2272,6 +2523,7 @@ export function Results({
                   (issue || !on) && s.warn,
                   typeof result === "object" &&
                     result.status === "found" &&
+                    !moved &&
                     s.bestText,
                 ]}
               >
@@ -2281,10 +2533,10 @@ export function Results({
                     ? `${name} · Set location`
                     : state}
               </Text>
-              {uncertain && !none && <Text style={s.note}>{UNCONFIRMED}</Text>}
-              {uncertain && !issue && (
-                <Text style={s.action}>Check in {name}</Text>
+              {uncertain && !none && !moved && (
+                <Text style={s.note}>{UNCONFIRMED}</Text>
               )}
+              {uncertain && !issue && <Text style={s.action}>{check}</Text>}
               {(issue || !on) && (
                 <Icon name="arrow" size={16} color={c.warning} />
               )}
@@ -2302,7 +2554,7 @@ export function Results({
           ) : uncertain ? (
             <Button
               key={provider}
-              accessibilityLabel={`${name}: ${state}. ${UNCONFIRMED}. Check in ${name}`}
+              accessibilityLabel={`${moved ? state : `${name}: ${state}. ${UNCONFIRMED}`}. ${check}`}
               style={[s.chip, s.wrap]}
               onPress={() =>
                 fix(
@@ -2372,6 +2624,7 @@ export function Results({
                   ? "Try a shorter name or leave out the pack size."
                   : "Connect a store to start comparing prices."}
             </Text>
+            {!!away.length && <Text style={s.note}>{notCompared(away)}</Text>}
           </View>
         )
       )}

@@ -106,6 +106,7 @@ const stores = ["blinkit", "zepto"];
 type ScreenName =
   | "App"
   | "Cart"
+  | "ConfirmArea"
   | "Home"
   | "Stores"
   | "Shop"
@@ -152,7 +153,10 @@ function loadScreen(
         fontScale: overrides.fontScale ?? 1,
       }),
       Keyboard: { dismiss() {} },
-      AccessibilityInfo: { announceForAccessibility() {} },
+      AccessibilityInfo: {
+        announceForAccessibility() {},
+        sendAccessibilityEvent: overrides.sendAccessibilityEvent,
+      },
       Alert: { alert: overrides.alert ?? (() => {}) },
       FlatList: ({
         ListHeaderComponent,
@@ -218,6 +222,8 @@ function loadScreen(
       useReducedMotion: () => true,
     },
     "./Assistant": { Assistant: "assistant" },
+    "./confirm-area": require("../confirm-area.ts"),
+    "./ConfirmArea": { ConfirmArea: "confirm-area" },
     "./Home": { Home: "home" },
     "./prices": { pricesEndpoint: () => undefined },
     "./useAssistant": {
@@ -310,7 +316,8 @@ function renderScreen(
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(createElement(Component, props), {
-      createNodeMock: (node) => (node.type === "web" ? web : null),
+      createNodeMock: (node) =>
+        node.type === "web" || name === "ConfirmArea" ? (web ?? null) : null,
     });
   });
   const find = (type: string) =>
@@ -2311,6 +2318,77 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
   act(() => results.renderer.unmount());
 });
 
+test("a store's shown place can be read in large text, and a tap keeps the screen reader there", () => {
+  const sendAccessibilityEvent = test.mock.fn();
+  const line = {};
+  const base = {
+    provider: "zepto",
+    area: { locality: "Sample Area", pin: "400001" },
+    header: { text: "Sample Heights", label: "", parts: ["Sample Heights"] },
+    asking: false,
+    byYou: false,
+    ask() {},
+    confirm() {},
+    takeBack() {},
+    editLocation() {},
+  };
+  const { renderer, press } = renderScreen(
+    "ConfirmArea",
+    base,
+    { sendAccessibilityEvent, fontScale: 1.5 },
+    "ConfirmArea",
+    false,
+    line,
+  );
+  const change = (props: object) =>
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { ...renderer.root.props, ...props },
+        ),
+      ),
+    );
+  const focused = () => sendAccessibilityEvent.mock.callCount();
+  // Another store's question closes this one: no tap in this row, so the reader stays away.
+  change({ asking: true });
+  change({ asking: false });
+  assert.equal(focused(), 0);
+  // Check: the reader hears that the store is looked at, and then the question.
+  press("Check Zepto’s place");
+  change({ asking: true, looking: true });
+  assert.equal(focused(), 1);
+  change({ looking: false });
+  assert.equal(focused(), 2);
+  change({ looking: true });
+  change({ looking: false });
+  assert.equal(focused(), 2);
+  const [, actions] = renderer.root
+    .findAll((node) => String(node.type) === "View")
+    .slice(1);
+  assert.equal(
+    Object.assign({}, ...[actions?.props.style].flat(2).filter(Boolean))
+      .flexDirection,
+    "column",
+  );
+  // The place is never cut short.
+  for (const text of renderer.root.findAll((n) => String(n.type) === "Text"))
+    assert.equal(text.props.numberOfLines, undefined);
+  press("Yes, Sample Heights is my area for Zepto");
+  // The question closes first, and the tap is still good for the answer.
+  change({ asking: false });
+  assert.equal(focused(), 2);
+  change({ byYou: true });
+  assert.equal(focused(), 3);
+  assert.equal(sendAccessibilityEvent.mock.calls[0]?.arguments[0], line);
+  // What changes by itself must not pull the reader away.
+  change({ byYou: false });
+  assert.equal(focused(), 3);
+  change({ area: { pin: "400001" } });
+  press("Set your delivery place");
+  act(() => renderer.unmount());
+});
+
 test("guest onboarding walks through unconnected stores and offers login only where needed", () => {
   const open = test.mock.fn();
   const { renderer, press } = renderScreen(
@@ -4090,6 +4168,7 @@ test("Done verifies only the selected store, rejects unpriced pages and offers a
 });
 
 test("address setup is visible and script-free, then verifies just that store before connecting", () => {
+  const savedArea = { pin: "110001", locality: "Test City" };
   for (const provider of ["amazon-now", "flipkart-minutes"] as const) {
     const { ADDRESS_PAGES } = require("../search.ts");
     const { STORES } = require("../capture.ts");
@@ -4099,8 +4178,17 @@ test("address setup is visible and script-free, then verifies just that store be
       "App",
       {},
       {
+        // Without a place name the app asks for one first.
+        "./Cart.tsx": {
+          useCart: () => ({ cart: lines, ready: true, savedArea, update() {} }),
+        },
         "./Stores": {
-          useConnected: () => ({ connected: stores, connect, record }),
+          useConnected: () => ({
+            connected: stores,
+            connect,
+            record,
+            heard: async () => false,
+          }),
           HiddenPages: "jobs",
           ConnectStores: "stores",
           Results: "results",
@@ -4120,7 +4208,9 @@ test("address setup is visible and script-free, then verifies just that store be
     assert.equal(page.mode, "address");
     assert.equal(page.uri, ADDRESS_PAGES[provider]);
     let search!: Parameters<typeof startSearch>[0];
-    const modal = renderScreen("Stores", app.find("page").props, {
+    // And without one, as for a store that is connected already.
+    const props = { ...app.find("page").props, locality: undefined };
+    const modal = renderScreen("Stores", props, {
       "./search": {
         ...require("../search.ts"),
         startSearch: (options: typeof search) => {
@@ -5755,7 +5845,7 @@ test("places saved under the name-only rule are unconfirmed once, and nothing el
   async function start() {
     const screen = renderScreen(
       "Stores",
-      { area: { scope: "home" } },
+      { area: { scope: "home", locality: "Test City" } },
       {
         "@react-native-async-storage/async-storage": {
           multiGet: async (keys: string[]) => {

@@ -50,6 +50,14 @@ export function logLeftSync(provider: Provider, reason: string) {
     console.log(`[thriftto-location] ${provider} left the sync: ${reason}`);
 }
 
+/** The user's own word for a store's place. It is no proof, so it has its own words here. */
+export function logByYou(provider: Provider, stands: boolean) {
+  if (typeof __DEV__ !== "undefined" && __DEV__)
+    console.log(
+      `[thriftto-location] ${provider} ${stands ? "area confirmed by the user, not by its page" : "area no longer confirmed by the user"}`,
+    );
+}
+
 export function logLocationTrace(
   provider: Provider,
   raw: string,

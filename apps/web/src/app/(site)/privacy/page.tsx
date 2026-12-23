@@ -14,7 +14,7 @@ export default function Privacy() {
       <h1>Privacy</h1>
       <p className="lead">
         What the thriftto app and this website do with your information today.
-        Last updated 22 December 2026.
+        Last updated 23 December 2026.
       </p>
 
       <section>
@@ -42,9 +42,16 @@ export default function Privacy() {
           </li>
           <li>
             Your cart with its PIN code, saved items, recent searches and recent
-            items, and which stores you connected. If your saved cart can’t be
-            read in full, the app keeps a copy of it on your phone only, until
-            you empty the cart or delete the app.
+            items, which stores you connected, and which of those didn’t confirm
+            your area or showed another place (only the store, not the place it
+            showed). If your saved cart can’t be read in full, the app keeps a
+            copy of it on your phone only, until you empty the cart or delete
+            the app.
+          </li>
+          <li>
+            If you confirm yourself that a store shows your area: that answer,
+            your PIN code and a check value made from the text the store showed.
+            The text itself, which can hold your address, isn’t saved.
           </li>
           <li>Each store’s sign-in cookies, in the app’s browser storage.</li>
           <li>If you use AI help, a random ID for it.</li>
