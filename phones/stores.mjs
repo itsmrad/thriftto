@@ -51,7 +51,14 @@ stores.emit = (event, req, res) => {
     end(
       body &&
         names
-          .reduce((text, [from, to]) => text.replace(from, to), body)
+          .reduce(
+            // A name inside a link stays small letters: the app's readers accept no other link.
+            (text, [from, to]) =>
+              text.replace(from, (found) =>
+                found === found.toLowerCase() ? to.toLowerCase() : to,
+              ),
+            body,
+          )
           .replace("</body>", beat),
     );
   return emit(event, req, res);
