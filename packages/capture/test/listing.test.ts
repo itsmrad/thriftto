@@ -10,6 +10,7 @@ import {
 import {
   instamartSearchCards,
   parseInstamart,
+  readInstamart,
 } from "../dist/parsers/instamart.js";
 import { parseZepto } from "../dist/parsers/zepto.js";
 
@@ -384,4 +385,80 @@ test("product pages never fall back to listing links", () => {
     "https://blinkit.com/prn/a/prid/101",
   );
   assert.deepEqual(parseBlinkit(document, url), []);
+});
+
+test("an Instamart product that is already in the store's cart keeps its price in the results", () => {
+  const card = (name: string, price: number, control: string) =>
+    `<div><div data-testid="item-collection-card-full"><div>${control}</div><img alt="${name}"></div>
+      <div><div><div>500 ml</div></div><div><div>${price}</div></div></div></div>`;
+  const { document, url } = page(
+    card(
+      "Sample Milk",
+      27,
+      '<button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button>',
+    ) +
+      card(
+        "Other Milk",
+        31,
+        '<button data-testid="buttonpair-add" aria-label="Add item to cart"></button>',
+      ),
+    "https://www.swiggy.com/instamart/search?query=milk",
+  );
+  assert.deepEqual(
+    parseInstamart(document, url).map((row) => [
+      row.label,
+      row.priceInr,
+      row.available,
+    ]),
+    [
+      ["Sample Milk", "27", true],
+      ["Other Milk", "31", true],
+    ],
+  );
+});
+
+for (const [pack, size] of [
+  ["1 dozen", undefined],
+  ["1 bunch", undefined],
+  ["1 pack (200 g)", undefined],
+  ["1 piece (550 g - 650 g)", undefined],
+  ["500-600 g", "600 g"],
+] as const)
+  test(`an Instamart card sold as "${pack}" is seen, and never shown under a size it doesn't have`, () => {
+    const { document, url } = page(
+      `<div><div data-testid="item-collection-card-full"><img alt="Sample Fruit">
+        <button data-testid="buttonpair-add" aria-label="Add item to cart"></button></div>
+        <div><div><div>${pack}</div></div><div><div>49</div></div></div></div>`,
+      "https://www.swiggy.com/instamart/search?query=fruit",
+    );
+    const report = readInstamart(document, url);
+    assert.equal(report.cardsSeen, 1, "the page counts as still empty");
+    if (size) assert.notEqual(report.candidates[0]?.pack, size);
+  });
+
+test("an Instamart card nothing can be told about is never priced, and the page is not read as a whole", () => {
+  const card = (name: string, size: string, control: string) =>
+    `<div><div data-testid="item-collection-card-full">${control}<img alt="${name}"></div>
+      <div><div><div>${size}</div></div><div><div>49</div></div></div></div>`;
+  const add =
+    '<button data-testid="buttonpair-add" aria-label="Add item to cart"></button>';
+  const { document, url } = page(
+    card("Sample Milk", "500 ml", add) +
+      card("Sample Curd", "500 ml", '<button aria-label="Save"></button>') +
+      card(
+        "Sample Ghee",
+        "500 ml",
+        "<button>+</button><button hidden>−</button>",
+      ) +
+      card("Sample Eggs", "1 dozen", add),
+    "https://www.swiggy.com/instamart/search?query=milk",
+  );
+  const report = readInstamart(document, url);
+  assert.equal(report.cardsSeen, 4);
+  assert.deepEqual(
+    report.candidates.map((row) => row.label),
+    ["Sample Milk"],
+  );
+  assert.ok(report.flags.some((flag) => flag.code === "packUnknown"));
+  assert.ok(report.flags.some((flag) => flag.code === "availabilityUnknown"));
 });

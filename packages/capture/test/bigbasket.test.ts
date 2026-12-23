@@ -301,3 +301,20 @@ test("a BigBasket card in hours is not quick, whatever bbnow mark it also has", 
   const flag = `<script id="__NEXT_DATA__" type="application/json">{"is_bbnow":true}</script>`;
   assert.deepEqual(quick(`${flag}${related}`), [true]);
 });
+
+test("fruit and vegetables sold by the piece, with their weight beside it, are found", () => {
+  const card = (n: number, name: string, pack: string) =>
+    `<li><a href="/pd/1000${n}/fresho-sample/"><img alt="${name} ${pack}"></a><div><h3><a href="/pd/1000${n}/fresho-sample/"><div><div>fresho!</div><div>10 mins</div></div><div>${name}</div></a><p>${pack}</p></h3></div><div><span>₹3${n}</span><s>₹52</s></div><button>Add</button></li>`;
+  const { document, url } = page(
+    card(1, "Cauliflower", "1 pc (approx. 400 to 600 g)") +
+      card(2, "Banana", "6 pcs (approx. 900 g)") +
+      card(3, "Tomato", "1 kg"),
+    new URL("https://www.bigbasket.com/ps/?q=vegetables"),
+  );
+  const report = readBigbasket(document, url);
+  assert.deepEqual(
+    report.candidates.map((row) => row.productId),
+    ["10001", "10002", "10003"],
+    JSON.stringify(report.flags),
+  );
+});

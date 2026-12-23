@@ -349,11 +349,37 @@ export function explicitStock(
   return signal;
 }
 
+const MEASURE = String.raw`(?:k?g|gm|gms|grams?|ml|l|ltr|litres?|liters?|pcs?|pieces?)\b`;
+// What one unit costs ("₹6.20/100 ml") is not a size of the pack.
+const UNIT_PRICE = new RegExp(
+  String.raw`(?:₹|\brs\.?|\binr)\s*[\d,.]+\s*(?:\/|\bper\b)\s*(?:[\d.]+\s*)?${MEASURE}`,
+  "gi",
+);
+// Beside a number of pieces, their weight "approx." or from-to says nothing certain. The number does.
+const ABOUT_WEIGHT =
+  /(\b(?:pcs?|pieces?))\s*\((?=[^()]*(?:approx|\d[^()]*(?:-|–|\bto\b)\s*\d))[^()]*\)/gi;
+// A number that is only a part of what is written: "1/2 kg", ".5 kg", "1,500 g", "4*100 g", "70 g*12".
+const PART_NUMBER = new RegExp(
+  String.raw`(?:\d\s*[\/*]\s*\d+(?:\.\d+)?|(?:^|[\s(])\.\d+|\d,\d{3})\s*${MEASURE}|(?:g|l)\*\s*\d`,
+  "i",
+);
+// "500-600 g", "1 to 1.5 kg": the first number has no unit of its own.
+const FROM_TO = new RegExp(
+  String.raw`(?:^|[\s(])(\d+(?:\.\d+)?)\s*(?:-|–|—|~|\bto\b)\s*(\d+(?:\.\d+)?)\s*${MEASURE}`,
+  "gi",
+);
+
 export function packText(value: unknown): string | undefined {
   if (typeof value !== "string" || /[x×]\s*\d+\s*[x×]/i.test(value)) return;
+  const written = value.replace(UNIT_PRICE, " ").replace(ABOUT_WEIGHT, "$1");
+  if (PART_NUMBER.test(written)) return;
+  // "Pack of 2 - 500 g" is no range.
+  const ranged = written.replace(/\bpack\s+of\s+\d+/gi, "");
+  for (const [, from, to] of ranged.matchAll(FROM_TO))
+    if (Number(from) < Number(to)) return;
   let size: string | undefined;
   let count: string | undefined;
-  for (const [, group, prefix, amount, rawUnit, suffix] of value.matchAll(
+  for (const [, group, prefix, amount, rawUnit, suffix] of written.matchAll(
     PACK,
   )) {
     if (rawUnit) {

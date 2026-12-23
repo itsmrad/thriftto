@@ -198,7 +198,25 @@ function isSponsored(element: Element) {
   return false;
 }
 
-export function instamartCards(doc: Document) {
+// The counter that stands in place of "Add" once the product is in the store's cart. Its look here is assumed.
+const MORE =
+  /^(?:\+|increase(?: item)?(?: quantity)?|increment(?: quantity)?)$/i;
+const LESS =
+  /^(?:[-−–]|decrease(?: quantity)?|decrement(?: quantity)?|remove(?: one| item)?)$/i;
+
+function inCart(tile: Element) {
+  const controls = [...tile.querySelectorAll('button,[role="button"]')]
+    .filter((el) => !el.closest("[hidden]"))
+    .map((el) =>
+      (el.getAttribute("aria-label") || el.textContent || "").trim(),
+    );
+  return (
+    controls.some((c) => MORE.test(c)) && controls.some((c) => LESS.test(c))
+  );
+}
+
+/** `unread`: hears of each product card whose pack size can't be read. */
+export function instamartCards(doc: Document, unread?: () => void) {
   const rows: { element: Element; offer: ParsedOffer; sponsored: boolean }[] =
     [];
   for (const tile of doc.querySelectorAll(
@@ -210,7 +228,11 @@ export function instamartCards(doc: Document) {
       tile.querySelector("img[alt]")?.getAttribute("alt"),
     );
     const pack = packText(details?.firstElementChild?.textContent);
-    if (!element || !label || !pack || element.closest("[hidden]")) continue;
+    if (!element || !label || element.closest("[hidden]")) continue;
+    if (!pack) {
+      if (!isSponsored(element)) unread?.();
+      continue;
+    }
     const prices = details?.lastElementChild;
     const priceInr = sellingPrice(prices);
     const mrpInr = parseInr(
@@ -235,7 +257,7 @@ export function instamartCards(doc: Document) {
     );
     const available =
       availabilityFromText(element.textContent ?? "") ??
-      (add ? true : undefined);
+      (add || inCart(tile) ? true : undefined);
     if (available !== undefined) offer.available = available;
     rows.push({ element, offer, sponsored });
     if (rows.length === 100) break;
@@ -254,11 +276,14 @@ export function instamartSearchCards(doc: Document, id: string) {
 }
 
 function listing(doc: Document, url: URL): PageRead {
-  const rows = instamartCards(doc);
+  let unread = 0;
+  const rows = instamartCards(doc, () => unread++);
   const result: PageRead = {
     candidates: [],
-    flags: [],
-    cardsSeen: rows.length,
+    flags: unread
+      ? [{ code: "packUnknown", detail: "No pack size on the page" }]
+      : [],
+    cardsSeen: rows.length + unread,
   };
   const seen = new Set<string>();
   for (const { element, offer, sponsored } of rows) {
