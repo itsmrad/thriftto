@@ -224,6 +224,7 @@ function loadScreen(
       useReducedMotion: () => true,
     },
     "./Assistant": { Assistant: "assistant" },
+    "./back": { useBack() {} },
     "./confirm-area": require("../confirm-area.ts"),
     "./ConfirmArea": { ConfirmArea: "confirm-area" },
     "./Home": { Home: "home" },
@@ -2500,6 +2501,233 @@ test("on Android, focusing the search box selects its word, and typing never sel
   act(() => phone.find("TextInput").props.onFocus());
   assert.equal(phone.find("TextInput").props.selectTextOnFocus, true);
   act(() => phone.renderer.unmount());
+});
+
+/** The app on Android. `back` gives Back to the top layer first, as Android gives it to an open Modal. */
+function android(storesState: Record<string, unknown> = {}) {
+  const listeners: (() => boolean)[] = [];
+  const alert = test.mock.fn(
+    (
+      _title: string,
+      _text: string,
+      _buttons: { text: string; onPress?: () => void }[],
+      _options: { cancelable?: boolean },
+    ) => {},
+  );
+  const exitApp = test.mock.fn();
+  const { code } = transformSync(
+    readFileSync(new URL("../back.ts", import.meta.url), "utf8"),
+    { loader: "ts", format: "cjs" },
+  );
+  const back = { exports: {} };
+  runInNewContext(code, {
+    Date,
+    module: back,
+    require: (id: string) =>
+      id === "react"
+        ? require(id)
+        : {
+            Alert: { alert },
+            BackHandler: {
+              exitApp,
+              addEventListener: (_event: string, listener: () => boolean) => {
+                listeners.push(listener);
+                return {
+                  remove: () =>
+                    listeners.splice(listeners.indexOf(listener), 1),
+                };
+              },
+            },
+          },
+  });
+  let search!: Parameters<typeof startSearch>[0];
+  const cancel = test.mock.fn();
+  const updateCart = test.mock.fn();
+  // The same object on every render, as in the app: another one would set the area again each time.
+  const savedArea = { pin: "110001", locality: "Sample Area" };
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "./back": back.exports,
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: typeof search) => {
+          search = options;
+          return { cancel };
+        },
+      },
+      "./Cart.tsx": {
+        useCart: () => ({
+          cart: lines,
+          ready: true,
+          savedArea,
+          update: updateCart,
+        }),
+        CartSheet: "Cart",
+      },
+      "./Stores": {
+        useConnected: () => ({
+          connected: stores,
+          states: {},
+          record() {},
+          connect() {},
+          ...storesState,
+        }),
+        HiddenPages: "jobs",
+        ConnectStores: "chooser",
+        StorePage: "page",
+        Results: "results",
+      },
+    },
+  );
+  const shows = (type: string) =>
+    app.renderer.root.findAll((node) => String(node.type) === type).length > 0;
+  const layers = ["map-picker", "chooser", "Cart", "add-sheet", "page"];
+  const layer = () =>
+    app.renderer.root.findAll(
+      (node) =>
+        layers.includes(String(node.type)) &&
+        node.props.close &&
+        !node.props.background,
+    )[0];
+  return {
+    ...app,
+    top: () => layer()?.type,
+    listeners,
+    alert,
+    exitApp,
+    cancel,
+    updateCart,
+    shows,
+    answer: (...args: Parameters<typeof search.update>) =>
+      act(() => search.update(...args)),
+    back: () => {
+      const top = layer();
+      let handled = true;
+      act(() => {
+        if (top) top.props.close();
+        else handled = listeners.some((listener) => listener());
+      });
+      return handled;
+    },
+    search: (text: string) => {
+      act(() => app.find("TextInput").props.onChangeText(text));
+      app.press("Compare prices");
+    },
+  };
+}
+const foundMilk = { status: "found" as const, items: [offer] };
+
+test("Back goes from the results to home, and only home leaves the app", () => {
+  const app = android();
+  assert.equal(app.back(), false);
+  app.search("milk");
+  app.answer("blinkit", foundMilk);
+  assert.equal(app.find("list").props.count, 1);
+  assert.equal(app.shows("home"), false);
+  const cancelled = app.cancel.mock.callCount();
+  assert.equal(app.back(), true);
+  assert.ok(app.shows("home"));
+  assert.equal(app.shows("results"), false);
+  assert.equal(app.find("list").props.count, 0);
+  assert.equal(app.find("TextInput").props.value, "");
+  assert.equal(app.cancel.mock.callCount(), cancelled + 1);
+  assert.equal(app.updateCart.mock.callCount(), 0);
+  assert.equal(app.back(), false);
+  assert.equal(app.alert.mock.callCount(), 0);
+  act(() => app.renderer.unmount());
+});
+
+test("a store that answers after Back doesn’t bring the results back", () => {
+  const app = android();
+  app.search("milk");
+  app.back();
+  app.answer("blinkit", foundMilk);
+  assert.ok(app.shows("home"));
+  assert.equal(app.shows("results"), false);
+  assert.equal(app.find("list").props.count, 0);
+  act(() => app.renderer.unmount());
+});
+
+test("Back closes what lies on top first, one layer at a time", () => {
+  const app = android();
+  app.search("milk");
+  app.answer("blinkit", foundMilk);
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() =>
+    app.find("chooser").props.open({
+      provider: "blinkit",
+      uri: "https://blinkit.com/",
+      mode: "session",
+    }),
+  );
+  assert.equal(app.top(), "page");
+  app.back();
+  assert.equal(app.top(), "chooser");
+  app.back();
+  assert.equal(app.top(), undefined);
+  assert.ok(app.shows("results"));
+  app.back();
+  assert.ok(app.shows("home"));
+  assert.equal(app.back(), false);
+  act(() => app.renderer.unmount());
+});
+
+test("Back on home asks before it leaves a running set-up, once, and never stops it", () => {
+  const app = android();
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() => app.find("chooser").props.syncAll());
+  const waiting = () => {
+    app.press("Connect your stores. 2 of 7 connected");
+    const { pending } = app.find("chooser").props;
+    app.back();
+    return pending.length;
+  };
+  app.back();
+  assert.equal(waiting(), 7);
+  assert.equal(app.back(), true);
+  assert.equal(app.back(), true);
+  assert.equal(app.alert.mock.callCount(), 1);
+  const [title, , buttons, options] =
+    app.alert.mock.calls[0]?.arguments ?? assert.fail();
+  assert.equal(title, "Stores are still being set up");
+  assert.equal(options.cancelable, true);
+  assert.equal(buttons.map((button) => button.text).join(), "Stay,Leave");
+  buttons[0]?.onPress?.();
+  assert.equal(app.exitApp.mock.callCount(), 0);
+  buttons[1]?.onPress?.();
+  assert.equal(app.exitApp.mock.callCount(), 1);
+  assert.equal(waiting(), 7);
+
+  // Stores that finished, failed or wait for a sign-in no longer count.
+  for (let left = 7; left > 0; left--) {
+    const page = app.renderer.root.findAll(
+      (node) => String(node.type) === "page",
+    )[0]?.props;
+    act(() =>
+      left % 2
+        ? page?.done()
+        : page?.unverified("login", {
+            status: "attention",
+            reason: "login",
+            url: "https://example.org/",
+          }),
+    );
+  }
+  assert.equal(waiting(), 0);
+  assert.equal(app.back(), false);
+  assert.equal(app.alert.mock.callCount(), 1);
+  act(() => app.renderer.unmount());
+});
+
+test("the app stops listening for Back when it goes away", () => {
+  const app = android();
+  assert.equal(app.listeners.length, 1);
+  app.search("milk");
+  assert.equal(app.listeners.length, 1);
+  act(() => app.renderer.unmount());
+  assert.equal(app.listeners.length, 0);
 });
 
 test("locality or PIN changes queue all stores; display-only edits do not", () => {
