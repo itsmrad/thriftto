@@ -252,7 +252,11 @@ function loadScreen(
     },
     "./SwitchPin": { PinConfirmation: "approval" },
     // No lookup, so no screen test can reach a map service.
-    "./store-point": { pointStores: [], storePoint: async () => {} },
+    "./store-point": {
+      pointStores: [],
+      storePoint: async () => {},
+      ownPosition: require("../store-point.ts").ownPosition,
+    },
     "./location-trace": require("../location-trace.ts"),
     "./search": require("../search.ts"),
     "./pin-state": require("../pin-state.ts"),
@@ -2131,36 +2135,119 @@ test("Android mock pages answer as the store they stand in for", () => {
   }
 });
 
-test("the visible Minutes sheet supplies the chosen point only when Add New opens", () => {
-  const storePoint = require("../store-point.ts");
-  const map = "https://www.flipkart.com/address-map/changeShippingAddress/add";
+test("no page thriftto opens for a store can ask the phone for its position", () => {
+  const { setupPage, searchTarget } = require("../search.ts");
   const point = { latitude: 19, longitude: 73 };
-  const injectJavaScript = test.mock.fn((_script: string) => {});
+  const area = { pin: offer.pin, locality: "Sample Area", point };
+  const guarded = (
+    name: "Stores" | "Shop",
+    props: Record<string, unknown>,
+    component: string,
+    given: boolean,
+    what: string,
+  ) => {
+    const { renderer } = renderScreen(
+      name,
+      props,
+      { "./session": require("../session.ts") },
+      component,
+      false,
+      {
+        injectJavaScript() {},
+      },
+    );
+    const webs = renderer.root.findAll((node) => String(node.type) === "web");
+    assert.equal(webs.length, 1, what);
+    for (const { props: web } of webs) {
+      const script = web.injectedJavaScriptBeforeContentLoaded ?? "";
+      assert.match(script, /getPrototypeOf\(navigator\.geolocation\)/, what);
+      assert.equal(script.includes('"latitude":19'), given, what);
+      // iOS runs it in the store's frames too.
+      assert.equal(
+        web.injectedJavaScriptBeforeContentLoadedForMainFrameOnly,
+        false,
+        what,
+      );
+      assert.equal(web.geolocationEnabled, false, what);
+    }
+    act(() => renderer.unmount());
+  };
+  for (const provider of PROVIDERS) {
+    const told = [
+      "bigbasket",
+      "jiomart",
+      "instamart",
+      "flipkart-minutes",
+    ].includes(provider);
+    const { start } = STORES[provider];
+    for (const mode of ["session", "connect", "fix", "buy", "checkout"])
+      guarded(
+        "Stores",
+        { page: { provider, mode, uri: start }, displayArea: area },
+        "StorePage",
+        told,
+        `${provider} ${mode}`,
+      );
+    // Without an area name there is no set-up, but the page is still the store's.
+    guarded(
+      "Stores",
+      { page: setupPage(provider, "address"), displayArea: area },
+      "StorePage",
+      told,
+      `${provider} address`,
+    );
+    guarded(
+      "Stores",
+      {
+        jobs: [
+          {
+            kind: "search",
+            id: "a",
+            provider,
+            ...searchTarget(provider, "milk"),
+          },
+        ],
+        report() {},
+      },
+      "HiddenPages",
+      false,
+      `${provider} hidden`,
+    );
+  }
+  guarded("Shop", { initialPin: "" }, "default", false, "shop");
+  // Minutes' page in between, which switches the address before the search.
+  const search = searchTarget("flipkart-minutes", "milk");
   const { renderer, find } = renderScreen(
     "Stores",
     {
-      page: {
-        provider: "flipkart-minutes",
-        mode: "connect",
-        uri: "https://www.flipkart.com/my-account",
-      },
-      displayArea: { pin: offer.pin, point },
+      jobs: [
+        { kind: "search", id: "a", provider: "flipkart-minutes", ...search },
+      ],
+      report() {},
     },
-    { "./store-point": storePoint },
-    "StorePage",
-    false,
-    { injectJavaScript },
+    {},
+    "HiddenPages",
   );
-  const web = find("web");
-  assert.equal(web.props.injectedJavaScriptBeforeContentLoaded, undefined);
-  web.props.onNavigationStateChange({ url: web.props.source.uri });
-  web.props.onNavigationStateChange({ url: `${map}/edit` });
-  assert.equal(injectJavaScript.mock.callCount(), 0);
-  web.props.onNavigationStateChange({ url: `${map}?source=account` });
-  assert.equal(injectJavaScript.mock.callCount(), 1);
+  const { pathname, search: query } = new URL(search.url);
+  const between = new URL("https://www.flipkart.com/flipkart-minutes-store");
+  between.searchParams.set("marketplace", "HYPERLOCAL");
+  between.searchParams.set("autoSwitchAddress", "true");
+  between.searchParams.set("originalUrl", pathname + query);
+  act(() => {
+    find("web").props.onShouldStartLoadWithRequest({
+      url: between.href,
+      isTopFrame: true,
+    });
+  });
+  const { props } = find("web");
+  assert.equal(props.source.uri, between.href);
+  assert.match(
+    props.injectedJavaScriptBeforeContentLoaded,
+    /getPrototypeOf\(navigator\.geolocation\)/,
+  );
   assert.equal(
-    injectJavaScript.mock.calls[0]?.arguments[0],
-    storePoint.storePositionScript(map, point),
+    props.injectedJavaScriptBeforeContentLoadedForMainFrameOnly,
+    false,
   );
   act(() => renderer.unmount());
 });

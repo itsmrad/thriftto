@@ -106,11 +106,7 @@ import {
   notCompared,
   UNCONFIRMED,
 } from "./shopping";
-import {
-  minutesAddressMap,
-  storePoint,
-  storePositionScript,
-} from "./store-point";
+import { ownPosition, storePoint } from "./store-point";
 import { radius, space, type } from "./tokens";
 
 import {
@@ -937,10 +933,6 @@ export function StorePage({
     const timer = setTimeout(
       () => {
         channel.current = "";
-        if (point)
-          storefront.current?.injectJavaScript(
-            'window.dispatchEvent(new Event("thriftto-location-finished"));true;',
-          );
         setSyncing(false);
         setNotice(`Finish location on ${name}`);
         onTimeout("address", true);
@@ -948,7 +940,7 @@ export function StorePage({
       page.provider === "bigbasket" ? 22000 : storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [syncing, name, page.provider, point]);
+  }, [syncing, name, page.provider]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the host of a page that is neither the store's nor a known payment page. */
@@ -1062,8 +1054,6 @@ export function StorePage({
       guestNow={addressUrl !== page.uri}
     />
   );
-  const mapPoint =
-    !background && signIn === "flipkart-minutes" && displayArea?.point;
   const browser = (
     <>
       {verificationPages}
@@ -1074,17 +1064,15 @@ export function StorePage({
           ref: storefront,
           setSupportMultipleWindows: background || signIn === "instamart",
           source: { uri },
-          ...((mapPoint || page.mode === "session") && {
+          // A look at the place must not move it.
+          ...ownPosition(page.provider, checkOnly ? undefined : displayArea),
+          ...(page.mode === "session" && {
             onNavigationStateChange: ({ url }: { url: string }) => {
               // Not every change of address is a load, so this is watched too.
               if (url !== ownAddress.current) {
                 ownAddress.current = url;
                 dropSignIn();
               }
-              if (mapPoint && url.split("?")[0] === minutesAddressMap)
-                storefront.current?.injectJavaScript(
-                  storePositionScript(minutesAddressMap, mapPoint),
-                );
             },
           }),
           ...(page.mode === "checkout" && {
@@ -1095,15 +1083,6 @@ export function StorePage({
                 setShownHost(web.hostname);
             },
           }),
-          ...(sync &&
-            point && {
-              injectedJavaScriptBeforeContentLoaded: storePositionScript(
-                page.uri,
-                point,
-              ),
-              injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
-              geolocationEnabled: false,
-            }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return;
             if (nativeEvent.url) shown.current = nativeEvent.url;
@@ -1676,6 +1655,7 @@ function HiddenPage({
   if (switching)
     return createElement(Web, {
       ...shared,
+      ...ownPosition(job.provider),
       source: { uri: switching },
       style: StyleSheet.absoluteFill,
       onShouldStartLoadWithRequest: (request) => {
@@ -1869,11 +1849,14 @@ function JobPage({
     channel.invalidate();
     report(job.id, { type: "error", url: job.url });
   };
+  const position = ownPosition(job.provider);
   return createElement(Web, {
     ...shared,
+    ...position,
     ref: web,
     ...((job.kind === "search" || listed) && {
       injectedJavaScriptBeforeContentLoaded:
+        position.injectedJavaScriptBeforeContentLoaded +
         (job.kind === "search"
           ? `if(window===top)window.ReactNativeWebView?.postMessage(${JSON.stringify(ALIVE)});`
           : "") +
