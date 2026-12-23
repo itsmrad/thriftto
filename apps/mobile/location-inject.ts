@@ -1,5 +1,6 @@
 import { interruption, signInWall } from "./address-search";
 import type { Provider } from "./capture";
+import { parseHeader, placeOf } from "./confirm-area";
 import {
   covers,
   ownPage,
@@ -115,16 +116,23 @@ function plausibleCity(part: string) {
   );
 }
 
+/** An area that is only a number: one city can have two of "Sector 5" or "Block B". */
+const numbered =
+  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|stage)$/;
+
 function chosenPlace() {
-  const [area = "", second = "", ...more] = target.locality
-    .split(",")
-    .map(words);
+  const [area = "", ...rest] = target.locality.split(",").map(words);
+  // "DLF Phase 5, Sector 43, Gurugram": a sector or block is never the city.
+  const within: string[] = [];
+  while (/^(?:sector|block|phase|stage|pocket)\b/.test(rest[0] ?? ""))
+    within.push(rest.shift() ?? "");
+  const [second = "", ...more] = rest;
   const city =
     region.test(second) || (stateName(second) && !alsoCity.test(second))
       ? ""
       : second;
   const states = (city ? more : [second, ...more]).filter(Boolean);
-  return { area, city, states };
+  return { area, within, city, states };
 }
 
 /** Instamart's header as whole lines and comma parts. */
@@ -169,7 +177,7 @@ function onlyStreets(parts: string[], city: string) {
 }
 
 function provesChosen(el: HTMLElement, header = placeParts(el)) {
-  const { area, city, states } = chosenPlace();
+  const { area, within, city, states } = chosenPlace();
   while (/^(?:home|\d+ ?min(?:s|utes?)?)$/.test(header[0] ?? ""))
     header.shift();
 
@@ -208,6 +216,10 @@ function provesChosen(el: HTMLElement, header = placeParts(el)) {
     : place;
   if (!area || parts.shift() !== area || sameCity(area) === sameCity(city))
     return false;
+  // The header may leave out the user's own sector, but not show another. A "Block B" needs it: each sector has one.
+  for (const part of within)
+    if (parts[0] === part) parts.shift();
+    else if (numbered.test(area)) return false;
   const hasCity = !!city && cityName(parts[0] ?? "") === cityName(city);
   if (hasCity) parts.shift();
 
@@ -602,6 +614,55 @@ const permissionPress: Partial<Record<Provider, boolean>> = {
   instamart: false,
 };
 const permitted = () => target.permit ?? !!permissionPress[target.provider];
+const headerOf = (provider: Provider) =>
+  `${headers[provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
+
+/** The other place that the header surely shows, by the set-up's own rule, or "" where it names the user's. It never leaves the page. */
+function headerPlace() {
+  // Pages opened for no area have none to compare with.
+  if (typeof target === "undefined") return;
+  const [chip, second] = deliveryChips(headerOf(target.provider));
+  if (!chip || second) return;
+  const place = placeOf(
+    target.provider,
+    parseHeader(wholeHeader(chip)),
+    target,
+  );
+  const shown = shownPlace(chip);
+  const has = (text: string) =>
+    !!text &&
+    shown
+      .join("")
+      .replaceAll(" ", "")
+      .includes(words(text).replaceAll(" ", ""));
+  if (place.says === "other" && place.sure)
+    return has(place.shown) ? place.shown : undefined;
+  const { area, city } = chosenPlace();
+  return has(target.pin) ||
+    has(area) ||
+    (!!city && shown.some((part) => cityName(part) === cityName(city)))
+    ? ""
+    : undefined;
+}
+/** A store may draw its default place before the user's, so one look decides nothing. */
+export const SURE_MS = 2_000;
+let look = { place: "", since: 0, seen: 0 };
+/** For how long the looks have found the same other place. Once found, only the user's own place in the header ends it. */
+export function lookAway() {
+  let place: string | undefined;
+  try {
+    place = headerPlace();
+  } catch {
+    // An unreadable header proves nothing, and must not cost the page's answer.
+  }
+  const now = Date.now();
+  if (place !== undefined)
+    look =
+      place === look.place
+        ? { ...look, seen: now }
+        : { place, since: now, seen: now };
+  return look.place ? look.seen - look.since : undefined;
+}
 
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
@@ -654,12 +715,12 @@ function stopSign() {
   if (TERMS_WORDS.test(asked)) return "manual";
 }
 
-function sync() {
+export function sync() {
   const guestPin =
     target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
   const saved =
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
-  const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
+  const header = headerOf(target.provider);
   let opened = false;
   let dismissed = false;
   let retried = false;
@@ -1424,4 +1485,3 @@ function sync() {
   });
   setTimeout(inspect, 3500);
 }
-sync();
