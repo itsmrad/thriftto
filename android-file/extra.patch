@@ -1,5 +1,26 @@
+diff --git a/apps/mobile/Shop.tsx b/apps/mobile/Shop.tsx
+index 1fa8d0c8..92c358ea 100644
+--- a/apps/mobile/Shop.tsx
++++ b/apps/mobile/Shop.tsx
+@@ -46,6 +46,7 @@ import {
+ import { captureScript } from "./capture.bundle";
+ import { detectPin } from "./location";
+ import { permit } from "./locationPermission";
++import { mock } from "./mock-origin";
+ import { allowedStore } from "./only-stores";
+ import { PinConfirmation } from "./SwitchPin";
+ import { ownPosition } from "./store-point";
+@@ -410,7 +411,7 @@ export default function Shop({
+             key: store,
+             ref: web,
+             ...ownPosition(store),
+-            source: { uri: allowedStore(store) ? uri : "about:blank" },
++            source: { uri: !mock && allowedStore(store) ? uri : "about:blank" },
+             style: s.web,
+             originWhitelist: ["*"],
+             setSupportMultipleWindows: false,
 diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
-index 868aff53..0224e5f9 100644
+index 02578951..e2199169 100644
 --- a/apps/mobile/Stores.tsx
 +++ b/apps/mobile/Stores.tsx
 @@ -64,6 +64,7 @@ import {
@@ -10,7 +31,7 @@ index 868aff53..0224e5f9 100644
  import {
    comparedText,
    type Header,
-@@ -1233,7 +1234,7 @@ export function StorePage({
+@@ -1234,7 +1235,7 @@ export function StorePage({
        // Android gives a page a new code when it reports its start once more.
        target.token = channel.current;
        storefront.current?.injectJavaScript(
@@ -19,7 +40,7 @@ index 868aff53..0224e5f9 100644
        );
      };
      early.current = moved ? inject : undefined;
-@@ -1676,6 +1677,10 @@ export function StorePage({
+@@ -1677,6 +1678,10 @@ export function StorePage({
                  leg.current = "over";
                  return;
                }
@@ -31,25 +52,18 @@ index 868aff53..0224e5f9 100644
                  if (typeof __DEV__ !== "undefined" && __DEV__)
                    logLocationTrace(page.provider, state.slice(6));
 diff --git a/apps/mobile/location-inject.ts b/apps/mobile/location-inject.ts
-index 34a2470d..3e9755e2 100644
+index 5661e59e..7ca09aae 100644
 --- a/apps/mobile/location-inject.ts
 +++ b/apps/mobile/location-inject.ts
-@@ -27,6 +27,14 @@ import {
+@@ -27,6 +27,7 @@ import {
    windowWords,
  } from "./minutes-press";
  import { addressPrompt } from "./page-state";
-+import {
-+  type FirstPress,
-+  loadTime,
-+  type PressKind,
-+  pageTime,
-+  placeLineText,
-+  savedCount,
-+} from "./place-lines";
++import { type PressKind, placeLineText, savedCount } from "./place-lines";
  import {
    alsoCity,
    cityName,
-@@ -2142,6 +2150,84 @@ export function sync() {
+@@ -2098,6 +2099,53 @@ export function sync() {
    );
    let ticks = 0;
    let previous = "";
@@ -72,39 +86,9 @@ index 34a2470d..3e9755e2 100644
 +      // A line must never change what the run does.
 +    }
 +  }
-+  let first: FirstPress | undefined;
-+  /** Just before the first press on the store's header. Its load event may come later: each line asks again. */
-+  function noteFirst() {
-+    try {
-+      first ??= {
-+        state: document.readyState,
-+        at: pageTime(),
-+        load: undefined,
-+        window: "none",
-+      };
-+    } catch {
-+      // A line must never change what the run does.
-+    }
-+  }
-+  /** A look after that press found an open window, sheet or field, as this script knows them. */
-+  function noteWindow() {
-+    try {
-+      if (first?.window === "none") first.window = pageTime() - first.at;
-+    } catch {
-+      // A line must never change what the run does.
-+    }
-+  }
-+  function noteLoad() {
-+    try {
-+      if (first) first.load = loadTime();
-+    } catch {
-+      // A line must never change what the run does.
-+    }
-+  }
 +  function note() {
 +    if (__DEV__) {
 +      try {
-+        noteLoad();
 +        noteSaved();
 +        const chip = onlyChip(deliveryChips(header));
 +        post(
@@ -123,7 +107,6 @@ index 34a2470d..3e9755e2 100644
 +            savedAfter,
 +            check: target.check,
 +            exit: thrifttoExit.n,
-+            first,
 +          })}`,
 +        );
 +      } catch {
@@ -134,7 +117,7 @@ index 34a2470d..3e9755e2 100644
    function post(state: string) {
      if (target.say) return target.say(state);
      (
-@@ -2245,6 +2331,7 @@ export function sync() {
+@@ -2201,6 +2249,7 @@ export function sync() {
        if (rule) trace(`no share, ${rule}`);
      }
      if (__DEV__) trace(state);
@@ -142,7 +125,7 @@ index 34a2470d..3e9755e2 100644
      reportSession();
      const place = shown && state !== "synced" ? wholeHeader(shown) : "";
      if (place) post(`place:${place}`);
-@@ -2293,7 +2380,7 @@ export function sync() {
+@@ -2249,7 +2298,7 @@ export function sync() {
     */
    function press(
      control: HTMLElement,
@@ -151,39 +134,29 @@ index 34a2470d..3e9755e2 100644
      before?: () => void,
    ) {
      if (stopSign() || !known(control)) return false;
-@@ -2355,6 +2442,13 @@ export function sync() {
+@@ -2311,6 +2360,12 @@ export function sync() {
      before?.();
      // JioMart needs seconds after our row and again after its "Confirm Location": each gets a wait of its own.
      if (target.provider === "jiomart" && selected) ticks = 0;
 +    if (__DEV__) {
 +      pressed = kind === "step" && confirmed ? "confirm" : kind;
 +      confirmPressed ||= pressed === "confirm";
-+      if (kind === "opener") noteFirst();
 +      note(); // Before the click, which may leave the page.
 +      taken ||= /^(?:row|apply|confirm)$/.test(pressed);
 +    }
      control.click();
      return true;
    }
-@@ -2601,6 +2695,7 @@ export function sync() {
-         return;
-       }
-     }
-+    if (__DEV__ && dialogs.length) noteWindow();
-     if (target.provider === "bigbasket" && target.hasPoint && !target.check) {
-       const prompts = visible("[role=alertdialog]").filter((el) =>
-         /allow bigbasket to detect the current location of this device/i.test(
-@@ -2765,6 +2860,9 @@ export function sync() {
+@@ -2720,6 +2775,8 @@ export function sync() {
        );
      }
      if (__DEV__) {
 +      noteSaved();
-+      if (!closed) noteWindow();
 +      if (typed) rowsSeen = Math.max(rowsSeen, rows.length);
        trace = (step, chosen) => {
          const key = [
            step,
-@@ -3097,6 +3195,7 @@ export function sync() {
+@@ -3036,6 +3093,7 @@ export function sync() {
            ? target.pin
            : target.locality;
        if (__DEV__) trace("type");
@@ -191,7 +164,7 @@ index 34a2470d..3e9755e2 100644
        field.focus();
        Object.getOwnPropertyDescriptor(
          HTMLInputElement.prototype,
-@@ -3104,6 +3203,7 @@ export function sync() {
+@@ -3043,6 +3101,7 @@ export function sync() {
        )?.set?.call(field, query);
        field.dispatchEvent(new Event("input", { bubbles: true }));
        field.dispatchEvent(new Event("change", { bubbles: true }));
@@ -199,7 +172,7 @@ index 34a2470d..3e9755e2 100644
      } else if (guestPin) {
        if (!applied && typed && field?.value === target.pin) {
          const apply = visible(amazonApply);
-@@ -3115,7 +3215,7 @@ export function sync() {
+@@ -3054,7 +3113,7 @@ export function sync() {
          ) {
            applied = true;
            if (__DEV__) trace("apply");
@@ -208,7 +181,7 @@ index 34a2470d..3e9755e2 100644
          }
        }
      } else if (!selected && typed && field?.value === query) {
-@@ -3274,7 +3374,7 @@ export function sync() {
+@@ -3212,7 +3271,7 @@ export function sync() {
                return verdict("manual");
              applied = true;
              if (__DEV__) trace("apply");
@@ -217,7 +190,7 @@ index 34a2470d..3e9755e2 100644
            }
          }
        }
-@@ -3296,7 +3396,7 @@ export function sync() {
+@@ -3234,7 +3293,7 @@ export function sync() {
          )[0];
          // Nothing says which part of Minutes' row listens, so the press goes where a finger would.
          const part = minutes ? underMiddle(choice) : name;
@@ -226,16 +199,57 @@ index 34a2470d..3e9755e2 100644
        }
        stable = choice;
      } else if (
+diff --git a/apps/mobile/map-geo.ts b/apps/mobile/map-geo.ts
+index 68232024..fe1f045c 100644
+--- a/apps/mobile/map-geo.ts
++++ b/apps/mobile/map-geo.ts
+@@ -174,14 +174,16 @@ export async function geocode(
+   submitted = false,
+   selection?: Place,
+ ) {
+-  if (mock)
+-    return [
+-      {
+-        point: { latitude: 22, longitude: 80.1 },
+-        locality: "Example Park",
+-        pin: "500001",
+-      },
++  if (mock) {
++    // Android tester's overlay, never committed: the test map knows two places, each with its city.
++    const all: Place[] = [
++      { point: { latitude: 28.4756, longitude: 77.0931 }, locality: "DLF Phase 1, Gurugram", pin: "122002" },
++      { point: { latitude: 12.9784, longitude: 77.6408 }, locality: "Indiranagar, Bengaluru", pin: "560038" },
+     ];
++    return typeof input === "string"
++      ? all.filter((p) => p.locality.toLowerCase().includes(input.trim().toLowerCase()))
++      : all.filter((p) => input.latitude > 20 === p.point.latitude > 20);
++  }
+   const query = typeof input === "string" ? input.trim() : "";
+   const point = typeof input === "string" ? undefined : indiaPoint(input);
+   const picked =
+diff --git a/apps/mobile/mock-origin.ts b/apps/mobile/mock-origin.ts
+index 8fb4e909..56e67849 100644
+--- a/apps/mobile/mock-origin.ts
++++ b/apps/mobile/mock-origin.ts
+@@ -1,7 +1,6 @@
+ export function mockOrigin() {
+-  if (typeof __DEV__ === "undefined" || !__DEV__) return;
+-  const origin = process.env.EXPO_PUBLIC_STORE_MOCK_ORIGIN;
+-  if (origin && /^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(origin)) return origin;
++  // Rehearsal file only, never committed: made-up stores on the computer the phone hangs on.
++  return "http://127.0.0.1:9199";
+ }
+ 
+ export const mock = mockOrigin();
 diff --git a/apps/mobile/place-lines.ts b/apps/mobile/place-lines.ts
 new file mode 100644
-index 00000000..55a2e6bc
+index 00000000..ca835d8c
 --- /dev/null
 +++ b/apps/mobile/place-lines.ts
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,113 @@
 +/**
 + * LOCAL ONLY, never merged: one line for each step of the place script, to prove a place that was set out
-+ * of sight. Only our own words, yes or no and numbers: of at most two digits, times of at most three. Nothing
-+ * of the page.
++ * of sight. Only our own words, yes or no and numbers of at most two digits: nothing of the page.
 + */
 +/**
 + * In this patch the lines are on in every build, a release one too: the night's Pixel files are release builds.
@@ -253,17 +267,6 @@ index 00000000..55a2e6bc
 +  | "confirm"
 +  | "close";
 +
-+/** The FIRST press on the store's header. Times are tenths of a second, 999 is that or more. */
-+export type FirstPress = {
-+  state: "loading" | "interactive" | "complete";
-+  /** Since the page's start. */
-+  at: number;
-+  /** From the page's start to its load event, or that it hasn't come yet. Missing: the page can't tell. */
-+  load: number | "none" | undefined;
-+  /** From the press to the first look that found an open window. */
-+  window: number | "none";
-+};
-+
 +export type PlaceLine = {
 +  typed: boolean;
 +  rows: number;
@@ -274,13 +277,9 @@ index 00000000..55a2e6bc
 +  savedAfter: number | undefined;
 +  check: boolean;
 +  exit: number;
-+  first: FirstPress | undefined;
 +};
 +
 +const two = (n: number) => Math.min(99, Math.max(0, Math.trunc(n) || 0));
-+const three = (n: number) => Math.min(999, Math.max(0, Math.trunc(n) || 0));
-+const time = (n: number | "none" | undefined) =>
-+  typeof n === "number" ? three(n) : n;
 +const maybe = (n: number | undefined) => (n === undefined ? n : two(n));
 +
 +/** In the page. The keys stand in this order, or the app holds the line back. */
@@ -295,31 +294,12 @@ index 00000000..55a2e6bc
 +    savedAfter: maybe(line.savedAfter),
 +    check: !!line.check,
 +    exit: two(line.exit),
-+    ...(line.first && {
-+      state: line.first.state,
-+      at: three(line.first.at),
-+      load: time(line.first.load),
-+      window: time(line.first.window),
-+    }),
 +  });
-+
-+/** In the page: tenths of a second since its start, by its own clock. */
-+export const pageTime = () => three(performance.now() / 100);
-+
-+/** In the page: when its load event came, in the same tenths. */
-+export function loadTime(): FirstPress["load"] {
-+  const [page] = performance.getEntriesByType(
-+    "navigation",
-+  ) as PerformanceNavigationTiming[];
-+  if (!page) return undefined;
-+  return page.loadEventStart > 0 ? three(page.loadEventStart / 100) : "none";
-+}
 +
 +const yes = "(?:true|false)";
 +const count = "\\d{1,2}";
-+const tenths = '(?:\\d{1,3}|"none")';
 +const whole = new RegExp(
-+  `^\\{"typed":${yes},"rows":${count},"pressed":"(?:none|opener|step|row|apply|permission|confirm|close)","confirm":${yes},"header":${yes}(?:,"savedBefore":${count})?(?:,"savedAfter":${count})?,"check":${yes},"exit":${count}(?:,"state":"(?:loading|interactive|complete)","at":\\d{1,3}(?:,"load":${tenths})?,"window":${tenths})?\\}$`,
++  `^\\{"typed":${yes},"rows":${count},"pressed":"(?:none|opener|step|row|apply|permission|confirm|close)","confirm":${yes},"header":${yes}(?:,"savedBefore":${count})?(?:,"savedAfter":${count})?,"check":${yes},"exit":${count}\\}$`,
 +);
 +
 +/** In the app. The page could have sent anything: only a line that is wholly of this shape is printed. */
@@ -413,10 +393,10 @@ index ee9e5f47..58dd2095 100644
  // Not a script of its own: the small presses in bridge.ts and cart.ts carry it.
 diff --git a/apps/mobile/test/place-lines.test.ts b/apps/mobile/test/place-lines.test.ts
 new file mode 100644
-index 00000000..0b687dab
+index 00000000..3dee2ecf
 --- /dev/null
 +++ b/apps/mobile/test/place-lines.test.ts
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,201 @@
 +import assert from "node:assert/strict";
 +import test from "node:test";
 +import { runInNewContext } from "node:vm";
@@ -449,32 +429,15 @@ index 00000000..0b687dab
 +  return lines;
 +}
 +
-+/** Times are ms since the page's start. Ours: the script comes at 5.7 s, the load event at 8.9 s. */
-+type Page = {
-+  /** Blinkit takes a row at once, Instamart asks a guest with a button. */
-+  provider?: "blinkit" | "instamart";
-+  /** From the press to the window, or it never opens. */
-+  opens?: number;
-+  /** The page's own clock, where it isn't a good one. */
-+  performance?: unknown;
-+};
-+
-+/** A set-up of our made-up place on a made-up page, from opening its window to our row, or "Use this location". */
-+function setUp(script: string, page: Page = {}) {
-+  let now = 5700;
-+  const loaded = 8911;
-+  const { provider = "blinkit" } = page;
++/** A set-up of our made-up place on a made-up page, from opening its window to "Use this location". */
++function setUp(script: string) {
 +  const { document, window: dom } = parseHTML(
-+    `<html><body><div class="LocationBar__Container-x" data-testid="address-bar" aria-label="${name}">${flat}</div>${provider === "blinkit" ? "" : '<button data-testid="login">Login</button>'}</body></html>`,
++    `<html><body><div class="LocationBar__Container-x" aria-label="${name}">${flat}</div></body></html>`,
 +  );
 +  const chip = document.querySelector("div") as HTMLElement;
 +  const pressed: string[] = [];
 +  chip.addEventListener("click", () => {
 +    pressed.push("open");
-+    if (page.opens === undefined) open();
-+    else if (page.opens < Infinity) later.push([now + page.opens, open]);
-+  });
-+  function open() {
 +    document.body.insertAdjacentHTML(
 +      "beforeend",
 +      `<section role="dialog" aria-label="${name}"><input placeholder="Search for area" aria-label="${name} ${flat}">
@@ -483,23 +446,16 @@ index 00000000..0b687dab
 +    const section = document.querySelector("section") as HTMLElement;
 +    section.querySelector("input")?.addEventListener("input", () => {
 +      const list = section.querySelector("[role=listbox]") as HTMLElement;
-+      list.innerHTML = `<div role="option" class="LocationSearchList__LocationListItem-a">${locality}, Maharashtra ${provider === "blinkit" ? "" : pin}, India</div>`;
++      list.innerHTML = `<div class="LocationSearchList__LocationListItem-a">${locality}, Maharashtra, India</div>`;
 +      list.firstElementChild?.addEventListener("click", () => {
 +        pressed.push("row");
-+        const take = () => {
-+          section.remove();
-+          chip.removeAttribute("aria-label");
-+          chip.textContent = `${locality} ${pin}`;
-+        };
-+        if (provider === "blinkit") return take();
-+        section.innerHTML = `<p>${locality} ${pin}</p><button type="button">Use this location</button>`;
-+        section.querySelector("button")?.addEventListener("click", () => {
-+          pressed.push("confirm");
-+          take();
-+        });
++        // Blinkit takes a row at once (main since #87), so thriftto confirms nothing there.
++        section.remove();
++        chip.removeAttribute("aria-label");
++        chip.textContent = `${locality} ${pin}`;
 +      });
 +    });
-+  }
++  });
 +  let front: Element;
 +  Object.assign(dom.HTMLElement.prototype, {
 +    getBoundingClientRect(this: Element) {
@@ -508,26 +464,20 @@ index 00000000..0b687dab
 +    },
 +  });
 +  Object.assign(document, { elementFromPoint: () => front });
-+  Object.defineProperty(document, "readyState", {
-+    get: () => (now < loaded ? "interactive" : "complete"),
-+  });
 +  const said: string[] = [];
 +  const window = {
 +    ReactNativeWebView: { postMessage: (text: string) => said.push(text) },
 +  };
-+  const later: [number, () => void][] = [];
-+  const href =
-+    provider === "blinkit"
-+      ? "https://blinkit.com/"
-+      : "https://www.swiggy.com/instamart";
++  const later: (() => void)[] = [];
++  const href = "https://blinkit.com/";
 +  runInNewContext(script, {
 +    window,
 +    top: window,
 +    document,
-+    location: { href, pathname: provider === "blinkit" ? "/" : "/instamart" },
++    location: { href, pathname: "/" },
 +    navigator: {},
 +    target: {
-+      provider,
++      provider: "blinkit",
 +      pin,
 +      locality,
 +      url: href,
@@ -536,24 +486,9 @@ index 00000000..0b687dab
 +    },
 +    Event: dom.Event,
 +    HTMLInputElement: dom.HTMLInputElement,
-+    performance:
-+      "performance" in page
-+        ? page.performance
-+        : {
-+            now: () => now + 0.4,
-+            getEntriesByType: () => [
-+              { name: href, loadEventStart: now < loaded ? 0 : loaded + 0.6 },
-+            ],
-+          },
-+    setTimeout: (step: () => void, wait = 0) => later.push([now + wait, step]),
++    setTimeout: (step: () => void) => later.push(step),
 +  });
-+  for (let i = 0; later.length && i < 300; i++) {
-+    later.sort(([a], [b]) => a - b);
-+    const next = later.shift();
-+    if (!next) break;
-+    now = Math.max(now, next[0]);
-+    next[1]();
-+  }
++  for (let i = 0; later.length && i < 300; i++) later.shift()?.();
 +  const lines = said
 +    .filter((text) => text.startsWith("thriftto-location:test:line:"))
 +    .map((text) => text.slice("thriftto-location:test:line:".length));
@@ -561,96 +496,28 @@ index 00000000..0b687dab
 +}
 +
 +test("a set-up leaves one line for each step, of our own words and counts only", () => {
-+  // At Blinkit nothing is confirmed.
-+  for (const provider of ["blinkit", "instamart"] as const) {
-+    const asks = provider === "instamart";
-+    const { pressed, lines } = setUp(locationDebugScript, { provider });
-+    assert.deepEqual(pressed, ["open", "row", ...(asks ? ["confirm"] : [])]);
-+    const out = printed(lines);
-+    assert.doesNotMatch(out.join("\n"), made);
-+    assert.doesNotMatch(out.join("\n"), /held back/);
-+    // Three digits only in our own times.
-+    const times = /"(?:at|load|window)":\d{1,3}(?=[,}])/g;
-+    assert.doesNotMatch(out.join("\n").replace(times, ""), /\d{3}/);
-+    const data = lines.map((line) => JSON.parse(line));
-+    assert.deepEqual(
-+      data.map((line) => line.pressed),
-+      ["opener", "opener", "row", ...(asks ? ["confirm", "confirm"] : ["row"])],
-+      out.join("\n"),
-+    );
-+    assert.deepEqual(
-+      data.map((line) => line.typed),
-+      [false, true, true, true, ...(asks ? [true] : [])],
-+    );
-+    const end = data.at(-1);
-+    assert.equal(end.confirm, asks);
-+    assert.equal(end.header, true);
-+    assert.equal(end.rows, 1);
-+    assert.equal(end.savedBefore, 2);
-+    assert.ok(end.exit > 0);
-+    assert.ok(data.slice(0, -1).every((line) => line.exit === 0));
-+  }
-+});
-+
-+test("each line tells of the first press on the header: the page's state, its times and the window's", () => {
-+  const { lines } = setUp(locationDebugScript, { opens: 2300 });
-+  assert.doesNotMatch(printed(lines).join("\n"), /held back/);
++  const { pressed, lines } = setUp(locationDebugScript);
++  assert.deepEqual(pressed, ["open", "row"]);
++  const out = printed(lines);
++  assert.doesNotMatch(out.join("\n"), made);
++  assert.doesNotMatch(out.join("\n"), /\d{3}|held back/);
 +  const data = lines.map((line) => JSON.parse(line));
-+  // Before the press and its window: written just before the click.
-+  const press = { state: "interactive", at: 57, load: "none", window: "none" };
-+  const { typed, pressed, exit, state, at, load, window } = data[0];
 +  assert.deepEqual(
-+    { typed, pressed, exit, state, at, load, window },
-+    { typed: false, pressed: "opener", exit: 0, ...press },
++    data.map((line) => line.pressed),
++    ["opener", "opener", "row", "row"],
++    out.join("\n"),
 +  );
-+  // Looked for every 0.3 s: a window that opened after 2.3 s is found after 2.4 s.
-+  for (const line of data.slice(1)) {
-+    assert.equal(line.state, "interactive");
-+    assert.equal(line.at, 57);
-+    assert.equal(line.window, 24);
-+  }
-+  // The load event came later, and the last line knows it.
-+  assert.equal(data.at(-1).load, 89);
-+});
-+
-+test("a window that never opens is none, and a second press changes nothing of the first", () => {
-+  const { pressed, lines } = setUp(locationDebugScript, { opens: Infinity });
-+  assert.deepEqual(pressed, ["open", "open"]);
-+  const data = lines.map((line) => JSON.parse(line));
-+  assert.equal(data.length, 3);
-+  assert.ok(data.every((line) => line.at === 57 && line.window === "none"));
-+  assert.ok(data.every((line) => line.state === "interactive"));
-+  assert.ok(data.at(-1).exit > 0);
-+  assert.equal(data.at(-1).load, 89);
-+});
-+
-+test("a page whose clock is missing, broken or not its own changes no press and loses no line", () => {
-+  const good = setUp(locationDebugScript);
-+  const fails = () => {
-+    throw new Error(name);
-+  };
-+  const entries = [{ loadEventStart: name }];
-+  for (const performance of [
-+    undefined,
-+    { now: fails, getEntriesByType: fails },
-+    { now: () => 5700, getEntriesByType: fails },
-+    { now: () => 5700 },
-+    { now: () => 5700, getEntriesByType: () => [] },
-+    { now: () => name, getEntriesByType: () => entries },
-+    { now: () => 9876543210, getEntriesByType: () => entries },
-+  ]) {
-+    const { pressed, lines } = setUp(locationDebugScript, { performance });
-+    assert.deepEqual(pressed, good.pressed);
-+    assert.equal(lines.length, good.lines.length);
-+    const out = printed(lines).join("\n");
-+    assert.doesNotMatch(out, made);
-+    assert.doesNotMatch(out, /held back|\d{4}/);
-+  }
-+  // The plain script never asks for it.
-+  const plain = setUp(locationScript, {
-+    performance: { now: fails, getEntriesByType: fails },
-+  });
-+  assert.deepEqual(plain.pressed, good.pressed);
++  assert.deepEqual(
++    data.map((line) => line.typed),
++    [false, true, true, true],
++  );
++  const end = data.at(-1);
++  assert.equal(end.confirm, false);
++  assert.equal(end.header, true);
++  assert.equal(end.rows, 1);
++  assert.equal(end.savedBefore, 2);
++  assert.ok(end.exit > 0);
++  assert.ok(data.slice(0, -1).every((line) => line.exit === 0));
 +});
 +
 +test("in a release build the app prints nothing else of what that script sends", (t) => {
@@ -667,13 +534,10 @@ index 00000000..0b687dab
 +});
 +
 +test("the lines change nothing that is pressed, and the plain script sends none", () => {
-+  for (const provider of ["blinkit", "instamart"] as const) {
-+    const plain = setUp(locationScript, { provider });
-+    const { pressed } = setUp(locationDebugScript, { provider });
-+    assert.deepEqual(plain.pressed, pressed);
-+    assert.deepEqual(plain.lines, []);
-+    assert.doesNotMatch(plain.said.join("\n"), /trace:|line:/);
-+  }
++  const plain = setUp(locationScript);
++  assert.deepEqual(plain.pressed, ["open", "row"]);
++  assert.deepEqual(plain.lines, []);
++  assert.doesNotMatch(plain.said.join("\n"), /trace:|line:/);
 +});
 +
 +test("the app prints nothing of a line that is not wholly of our shape", () => {
@@ -687,21 +551,12 @@ index 00000000..0b687dab
 +    savedAfter: undefined,
 +    check: false,
 +    exit: 400001,
-+    first: { state: "loading", at: 400001, load: 9876543210, window: "none" },
 +  });
-+  assert.match(good, /"state":"loading","at":999,"load":999,"window":"none"}$/);
-+  assert.doesNotMatch(good.replaceAll("999", ""), /\d{3}/);
++  assert.doesNotMatch(good, /\d{3}/);
 +  const bad = [
 +    good.replace('"row"', `"${name}"`),
 +    good.replace('"row"', '"saved"'),
 +    good.replace('"rows":99', '"rows":4821'),
-+    good.replace('"loading"', `"${name}"`),
-+    good.replace('"at":999', '"at":4821'),
-+    good.replace('"at":999', '"at":"none"'),
-+    good.replace('"load":999', `"load":"${flat}"`),
-+    good.replace('"window":"none"', '"window":4821'),
-+    good.replace('"window":"none"', `"window":"${name}"`),
-+    good.replace(',"window":"none"', ""),
 +    good.replace("}", `,"note":"${flat}"}`),
 +    `${good}\n${name} ${phone}`,
 +  ];
