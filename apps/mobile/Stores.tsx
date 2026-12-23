@@ -2883,7 +2883,12 @@ export function ConnectStores({
   );
   const verified = connected.filter(
     (provider) => !uncounted.includes(provider) && !byYou.includes(provider),
-  ).length;
+  );
+  // A store that failed its setup has a state; one the user disconnected or never set up has none.
+  const unsynced = PROVIDERS.filter(
+    (provider) =>
+      !verified.includes(provider) && typeof states[provider] === "string",
+  );
   // Not read yet since the start: no claim about the place, and no warning either.
   const unshown = uncounted.filter((provider) => !waking.includes(provider));
   const [asking, setAsking] = useState<Provider>();
@@ -2976,7 +2981,7 @@ export function ConnectStores({
         {pending.length
           ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
           : area?.locality && !waking.length
-            ? `Location synced on ${verified} of ${connected.length} connected stores`
+            ? `Location synced on ${verified.length} of ${verified.length + unsynced.length} stores${unsynced.length ? `. Not synced: ${unsynced.map((provider) => STORES[provider].name).join(", ")}` : ""}`
             : `${connected.length} of ${openStoreCount(states)} connected`}
       </Text>
       <Button

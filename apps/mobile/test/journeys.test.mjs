@@ -2249,7 +2249,10 @@ test("a user's yes to the shown place lets the store count, and says whose word 
   ui.label(byYou);
   ui.label("Not my area, take back for Zepto");
   // The app never calls it synced, and the price from before may be from elsewhere.
-  assert.match(ui.text(), /Location synced on 1 of 2 connected stores/);
+  assert.match(
+    ui.text(),
+    /Location synced on 1 of 2 stores\. Not synced: Zepto/,
+  );
   await ui.press("Close store list");
   assert.equal(searching(ui), 2);
   await cheapZepto(ui);
@@ -2523,7 +2526,7 @@ test("the store's own proof replaces a yes", async (t) => {
   await sayYes(ui);
   await visitZepto(ui);
   await reread(ui, "zepto");
-  assert.match(ui.text(), /Location synced on 2 of 2 connected stores/);
+  assert.match(ui.text(), /Location synced on 2 of 2 stores/);
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
 });
 
@@ -5473,7 +5476,10 @@ test("a user's yes to the newest header brings a store back that was elsewhere, 
   assert.equal(markedIn(ui), undefined);
   // The user's word, never the store's proof.
   ui.label(confirmed);
-  assert.match(ui.text(), /Location synced on 1 of 2 connected stores/);
+  assert.match(
+    ui.text(),
+    /Location synced on 1 of 2 stores\. Not synced: Blinkit/,
+  );
   assert.deepEqual(JSON.parse(ui.saved.get(access)).unshown, ["blinkit"]);
   await ui.press("Close store list");
   await ui.press(/^View cart/);
