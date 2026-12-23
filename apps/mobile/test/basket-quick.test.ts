@@ -436,3 +436,67 @@ test("what changed between the look and the press is told, and nothing is presse
     assert.ok(coded);
   }
 });
+
+test("BigBasket: a quick mark elsewhere on the page says nothing about our card", async () => {
+  // The same product in a row of another shape, and in the page's own data, which stays as it was loaded.
+  const row = `<div><a href="/pd/${GOLD}/amul-milk/">Amul Gold Homogenised Milk</a><p>1 L</p><div>10 mins</div><span>₹83</span></div>`;
+  const data = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(
+    {
+      products: [
+        {
+          id: GOLD,
+          desc: "Amul Gold Homogenised Milk",
+          w: "1 L",
+          bbnow: true,
+          pricing: { discount: { prim_price: { sp: "83" }, mrp: "86" } },
+        },
+      ],
+    },
+  )}</script>`;
+  for (const other of [row, data]) {
+    for (const eta of ["", "2 days"]) {
+      const { result, pressed } = await add("bigbasket", {
+        html: gold({ eta }) + taaza + other,
+      });
+      assert.deepEqual(pressed, [], `${eta} ${other}`);
+      assert.equal(result.reason, "not_quick", `${eta} ${other}`);
+    }
+    // The mark goes only just before the press.
+    const { result, pressed } = await add("bigbasket", {
+      html: gold() + taaza + other,
+      found: (doc) => {
+        const mark = [...doc.querySelectorAll("li div")].find(
+          (el) => el.textContent === "10 mins",
+        );
+        assert.ok(mark);
+        mark.textContent = "2 days";
+      },
+    });
+    assert.deepEqual(pressed, [], other);
+    assert.equal(result.reason, "not_quick", other);
+    // Beside a marked card of our own it does no harm.
+    const both = await add("bigbasket", {
+      html: gold() + taaza + other,
+    });
+    assert.deepEqual(both.pressed, [first.bigbasket], other);
+  }
+});
+
+test("an Add button that shows an order or a payment is never pressed", async () => {
+  for (const words of ["Pay", "Place order"]) {
+    const { document } = parseHTML(`<main>${jiomartPage}</main>`);
+    const button = [
+      ...document.querySelectorAll("[data-product-slug] button"),
+    ].find((el) =>
+      /^add/i.test(el.getAttribute("aria-label") ?? el.textContent ?? ""),
+    );
+    assert.ok(button);
+    button.setAttribute("aria-label", "Add to cart");
+    button.textContent = words;
+    const { result, pressed } = await add("jiomart", {
+      html: document.querySelector("main")?.innerHTML ?? "",
+    });
+    assert.deepEqual(pressed, [], words);
+    assert.equal(result.status, "failed", words);
+  }
+});

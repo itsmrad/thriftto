@@ -1,4 +1,5 @@
 import {
+  bigbasketQuickCard,
   blinkitSearchCards,
   hostProvider,
   instamartSearchCards,
@@ -370,11 +371,12 @@ function stepperCount(node: Element) {
 let selectedCard: HTMLElement | undefined;
 /** The last look found our card ready, but without the store's quick mark. */
 let unmarked = false;
-/** The search's own sign: JioMart marks the card, and BigBasket's reader weighs the times on it. */
+/** The search's own sign, on the card itself. BigBasket's reader must not have a later time for the product, either. */
 const markedQuick = (card: Element, id: string) =>
   hostProvider(url) === "jiomart"
     ? !!card.querySelector(".productCard__cardWrapper.quickDelivery")
-    : !!parserFor(url)?.(document, url).some(
+    : bigbasketQuickCard(card) &&
+      !!parserFor(url)?.(document, url).some(
         (row) => row.productId === id && row.quickService,
       );
 
@@ -1084,8 +1086,7 @@ async function run(id: string, quantity: number, expected: string) {
       !current ||
       !pressable(current.button) ||
       // The product's own name may say "order" or "buy".
-      (hostProvider(url) === "amazon-now" &&
-        refuses.test(saying(current.button, params?.label))) ||
+      refuses.test(saying(current.button, params?.label)) ||
       current.count !== before ||
       paise(current.priceInr) !== paise(expected)
     )
