@@ -1,0 +1,1499 @@
+{
+  "DLF Phase 5": [
+    {
+      "properties": {
+        "name": "Protiviti Consulting",
+        "osm_key": "office",
+        "type": "house",
+        "housenumber": "Tower A Building 5",
+        "district": "Sector 25A",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0924441, 28.4902698]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Phase 2",
+        "osm_key": "railway",
+        "type": "house",
+        "district": "Sector 24",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0929909, 28.4875596]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Phase 2",
+        "osm_key": "railway",
+        "type": "house",
+        "district": "Sector 24",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0930062, 28.4875797]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Epitome",
+        "osm_key": "building",
+        "type": "house",
+        "housenumber": "5",
+        "locality": "DLF Phase 3-U Block",
+        "district": "Sector 24",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0924223, 28.489836]
+      }
+    },
+    {
+      "properties": {
+        "name": "Jawed Habib BeautyXpresso Beauty Salon",
+        "osm_key": "shop",
+        "type": "house",
+        "district": "Sector 25A",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0912123, 28.4956927]
+      }
+    },
+    {
+      "properties": {
+        "name": "F-5",
+        "osm_key": "highway",
+        "type": "street",
+        "locality": "DLF Phase 1 Block F",
+        "district": "Sector 26A",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0964906, 28.4649287]
+      }
+    },
+    {
+      "properties": {
+        "name": "U-5",
+        "osm_key": "highway",
+        "type": "street",
+        "locality": "DLF Phase 3-U Block",
+        "district": "Sector 24",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122010",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0935554, 28.492273]
+      }
+    }
+  ],
+  "DLF 5": [
+    {
+      "properties": {
+        "name": "DLF 5",
+        "osm_key": "boundary",
+        "type": "locality",
+        "district": "Sector 42",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1019864, 28.4550943]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF 5",
+        "osm_key": "boundary",
+        "type": "locality",
+        "district": "Sector 43",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0967596, 28.4528976]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF 5",
+        "osm_key": "boundary",
+        "type": "locality",
+        "district": "Sector 54",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1092294, 28.4459991]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF 5",
+        "osm_key": "boundary",
+        "type": "locality",
+        "district": "Sector 53",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0939178, 28.4467828]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF 5",
+        "osm_key": "place",
+        "type": "locality",
+        "district": "Sector 53",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122011",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0937399, 28.4471643]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Epitome",
+        "osm_key": "building",
+        "type": "house",
+        "housenumber": "5",
+        "locality": "DLF Phase 3-U Block",
+        "district": "Sector 24",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0924223, 28.489836]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Mullanpur",
+        "osm_key": "highway",
+        "type": "street",
+        "district": "Ward 5",
+        "city": "Dhanas",
+        "county": "Chandigarh",
+        "state": "Chandigarh",
+        "postcode": "160038",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [76.7466957, 30.7642803]
+      }
+    },
+    {
+      "properties": {
+        "name": "Assistant Comissioner of Police DLF Subdivision Gurugram",
+        "osm_key": "amenity",
+        "type": "house",
+        "locality": "DLF 5",
+        "district": "Sector 53",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0954743, 28.4513374]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Golf and Country Club",
+        "osm_key": "leisure",
+        "type": "house",
+        "locality": "DLF 5",
+        "district": "Sector 42",
+        "city": "Gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1064534, 28.4557466]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Golf Links Golf Course",
+        "osm_key": "leisure",
+        "type": "house",
+        "locality": "DLF 5",
+        "district": "Sector 42",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1047103, 28.4547327]
+      }
+    }
+  ],
+  "DLF Phase 5 Gurugram": [
+    {
+      "properties": {
+        "name": "Amazone Residency Dlf Phase 3 Gurugram",
+        "osm_key": "tourism",
+        "type": "house",
+        "district": "Sector 24",
+        "city": "gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122010",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1007617, 28.4977113]
+      }
+    },
+    {
+      "properties": {
+        "name": "Ambience Mall, Gurugram",
+        "osm_key": "shop",
+        "type": "house",
+        "housenumber": "NH 8",
+        "district": "Sector 24",
+        "city": "Gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0969541, 28.5042019]
+      }
+    },
+    {
+      "properties": {
+        "name": "Ellementry Gurugram",
+        "osm_key": "shop",
+        "type": "house",
+        "housenumber": "SG-83",
+        "locality": "IFFCO Chowk",
+        "district": "Sector 27",
+        "city": "gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0816731, 28.4673132]
+      }
+    },
+    {
+      "properties": {
+        "name": "Zoveya Spa & Home Massage Services in DLF Phase 3, Gurgaon",
+        "osm_key": "shop",
+        "type": "house",
+        "locality": "DLF Phase 3-U Block",
+        "district": "Sector 24",
+        "city": "Gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0964872, 28.4922426]
+      }
+    },
+    {
+      "properties": {
+        "name": "NutrioBox Gurugram",
+        "osm_key": "amenity",
+        "type": "house",
+        "district": "Sector 25",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.081751, 28.4798283]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Cyber Park",
+        "osm_key": "building",
+        "type": "house",
+        "district": "Sector 19",
+        "city": "Gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122008",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0897865, 28.5030249]
+      }
+    },
+    {
+      "properties": {
+        "name": "M Block, DLF City Phase 2",
+        "osm_key": "highway",
+        "type": "house",
+        "district": "Sector 18",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0820383, 28.490918]
+      }
+    },
+    {
+      "properties": {
+        "name": "Assistant Comissioner of Police DLF Subdivision Gurugram",
+        "osm_key": "amenity",
+        "type": "house",
+        "locality": "DLF 5",
+        "district": "Sector 53",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0954743, 28.4513374]
+      }
+    },
+    {
+      "properties": {
+        "name": "Cyber Crime Police Station Gurugram",
+        "osm_key": "amenity",
+        "type": "house",
+        "locality": "DLF 5",
+        "district": "Sector 53",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0954727, 28.4513798]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Golf and Country Club",
+        "osm_key": "leisure",
+        "type": "house",
+        "locality": "DLF 5",
+        "district": "Sector 42",
+        "city": "Gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1064534, 28.4557466]
+      }
+    }
+  ],
+  "DLF 5 Gurgaon": [
+    {
+      "properties": {
+        "name": "DLF 5",
+        "osm_key": "boundary",
+        "type": "locality",
+        "district": "Sector 42",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1019864, 28.4550943]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF 5",
+        "osm_key": "boundary",
+        "type": "locality",
+        "district": "Sector 43",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0967596, 28.4528976]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF 5",
+        "osm_key": "boundary",
+        "type": "locality",
+        "district": "Sector 54",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1092294, 28.4459991]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF 5",
+        "osm_key": "boundary",
+        "type": "locality",
+        "district": "Sector 53",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0939178, 28.4467828]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF 5",
+        "osm_key": "place",
+        "type": "locality",
+        "district": "Sector 53",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122011",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0937399, 28.4471643]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Epitome",
+        "osm_key": "building",
+        "type": "house",
+        "housenumber": "5",
+        "locality": "DLF Phase 3-U Block",
+        "district": "Sector 24",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0924223, 28.489836]
+      }
+    },
+    {
+      "properties": {
+        "name": "Protiviti Consulting",
+        "osm_key": "office",
+        "type": "house",
+        "housenumber": "Tower A Building 5",
+        "district": "Sector 25A",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0924441, 28.4902698]
+      }
+    },
+    {
+      "properties": {
+        "name": "Assistant Comissioner of Police DLF Subdivision Gurugram",
+        "osm_key": "amenity",
+        "type": "house",
+        "locality": "DLF 5",
+        "district": "Sector 53",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0954743, 28.4513374]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Golf and Country Club",
+        "osm_key": "leisure",
+        "type": "house",
+        "locality": "DLF 5",
+        "district": "Sector 42",
+        "city": "Gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1064534, 28.4557466]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Golf Links Golf Course",
+        "osm_key": "leisure",
+        "type": "house",
+        "locality": "DLF 5",
+        "district": "Sector 42",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1047103, 28.4547327]
+      }
+    }
+  ],
+  "Indiranagar": [
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "boundary",
+        "type": "district",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "postcode": "560038",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.6443636, 12.9810684]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "place",
+        "type": "city",
+        "county": "Dhule Taluka",
+        "state": "Maharashtra",
+        "postcode": "424006",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [74.7773105, 20.8282354]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "place",
+        "type": "city",
+        "county": "Gondiya Taluka",
+        "state": "Maharashtra",
+        "postcode": "441614",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [80.1593184, 21.4416647]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "place",
+        "type": "city",
+        "county": "Ner",
+        "state": "Maharashtra",
+        "postcode": "445102",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.9263365, 20.4264196]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "place",
+        "type": "locality",
+        "county": "Bangalore East",
+        "state": "Karnataka",
+        "postcode": "560008",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.6404672, 12.9732913]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "place",
+        "type": "city",
+        "county": "Rajura Taluka",
+        "state": "Maharashtra",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [79.4385981, 19.6360498]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "place",
+        "type": "city",
+        "county": "Chittaguppa taluku",
+        "state": "Karnataka",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1889052, 17.7569637]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "place",
+        "type": "city",
+        "county": "Pusad",
+        "state": "Maharashtra",
+        "postcode": "445204",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.5952124, 19.9166895]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "place",
+        "type": "district",
+        "city": "Ulvapadu",
+        "county": "Ulavapadu Mandal",
+        "state": "Andhra Pradesh",
+        "postcode": "523292",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [80.0192105, 15.1732768]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "place",
+        "type": "district",
+        "city": "Lendewadi Tanda",
+        "county": "Parli",
+        "state": "Maharashtra",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [76.5726685, 18.7802064]
+      }
+    }
+  ],
+  "Sector 43 Gurugram": [
+    {
+      "properties": {
+        "name": "Millennium City Centre Gurugram",
+        "osm_key": "railway",
+        "type": "house",
+        "locality": "IFFCO Chowk",
+        "district": "Sector 29",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122022",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0726571, 28.4593429]
+      }
+    },
+    {
+      "properties": {
+        "name": "ISKCON Sri Sri Radha Gopinath Temple Sector 45 Gurugram",
+        "osm_key": "landuse",
+        "type": "other",
+        "district": "Sector 45",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0626896, 28.4409592]
+      }
+    },
+    {
+      "properties": {
+        "name": "Gurugram New Sector Road Flyover",
+        "osm_key": "highway",
+        "type": "street",
+        "district": "Sector 81A",
+        "county": "Manesar",
+        "state": "Haryana",
+        "postcode": "122050",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [76.9577141, 28.3772676]
+      }
+    },
+    {
+      "properties": {
+        "name": "Gurugram Metro (Millenium City Centre-Subhash Chowk-Sector 4-Cyber City",
+        "osm_key": "railway",
+        "type": "house",
+        "locality": "Sector 14",
+        "district": "Sector 14",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122001",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [76.9987022, 28.4667515]
+      }
+    },
+    {
+      "properties": {
+        "name": "Civil Hospital, Sector 10, Gurugram",
+        "osm_key": "amenity",
+        "type": "house",
+        "locality": "Raj Nagar",
+        "district": "Sector 10",
+        "city": "Gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122001",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [76.9968009, 28.4561622]
+      }
+    },
+    {
+      "properties": {
+        "name": "Gurugram University",
+        "osm_key": "landuse",
+        "type": "other",
+        "locality": "Mayfield Garden",
+        "district": "Sector 51",
+        "city": "Gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122018",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0655926, 28.4238123]
+      }
+    }
+  ],
+  "Sector 43 Gurgaon": [
+    {
+      "properties": {
+        "name": "Sector 43",
+        "osm_key": "place",
+        "type": "district",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0858864, 28.4548735]
+      }
+    },
+    {
+      "properties": {
+        "name": "HUDA Sector 43",
+        "osm_key": "boundary",
+        "type": "locality",
+        "district": "Sector 43",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0932824, 28.4572578]
+      }
+    },
+    {
+      "properties": {
+        "name": "Mom's Dry Cleaners Laundry",
+        "osm_key": "shop",
+        "type": "house",
+        "housenumber": "332/43",
+        "locality": "HUDA Sector 43",
+        "district": "Sector 43",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0945539, 28.4551804]
+      }
+    },
+    {
+      "properties": {
+        "name": "Blessings Fertility Clinic",
+        "osm_key": "amenity",
+        "type": "house",
+        "housenumber": "885/43",
+        "locality": "HUDA Sector 43",
+        "district": "Sector 43",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0944323, 28.4553213]
+      }
+    },
+    {
+      "properties": {
+        "name": "Evolve Gym",
+        "osm_key": "leisure",
+        "type": "house",
+        "housenumber": "332/43",
+        "locality": "HUDA Sector 43",
+        "district": "Sector 43",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0945657, 28.455116]
+      }
+    },
+    {
+      "properties": {
+        "name": "Sector 30M Wide Road",
+        "osm_key": "highway",
+        "type": "street",
+        "district": "Sector 43",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0822054, 28.4606127]
+      }
+    },
+    {
+      "properties": {
+        "name": "Sector 42-43",
+        "osm_key": "railway",
+        "type": "house",
+        "locality": "HUDA Sector 43",
+        "district": "Sector 43",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0969288, 28.4574227]
+      }
+    },
+    {
+      "properties": {
+        "name": "Sector 42-43",
+        "osm_key": "railway",
+        "type": "house",
+        "district": "Sector 42",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0969529, 28.4574254]
+      }
+    },
+    {
+      "properties": {
+        "name": "Sector 42-43",
+        "osm_key": "railway",
+        "type": "house",
+        "district": "Sector 42",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0969755, 28.4574292]
+      }
+    },
+    {
+      "properties": {
+        "name": "Sector 42/43 Metro Station",
+        "osm_key": "highway",
+        "type": "house",
+        "locality": "HUDA Sector 43",
+        "district": "Sector 43",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0964521, 28.4580487]
+      }
+    }
+  ],
+  "DLF Phase 9": [
+    {
+      "properties": {
+        "name": "U-9",
+        "osm_key": "highway",
+        "type": "street",
+        "locality": "DLF Phase 3-U Block",
+        "district": "Sector 24",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122010",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0942355, 28.4933298]
+      }
+    }
+  ],
+  "DLF 9": [
+    {
+      "properties": {
+        "name": "DLF New Town Heights",
+        "osm_key": "landuse",
+        "type": "locality",
+        "district": "Sector 90",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [76.9304748, 28.4054432]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Garden City North Avenue Floors",
+        "osm_key": "landuse",
+        "type": "locality",
+        "district": "Sector 92",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [76.9101018, 28.4046785]
+      }
+    },
+    {
+      "properties": {
+        "name": "Building 9B",
+        "osm_key": "building",
+        "type": "house",
+        "housenumber": "9B",
+        "district": "Sector 25A",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122010",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0933577, 28.4950112]
+      }
+    },
+    {
+      "properties": {
+        "name": "Y9 Cafe & Restuarant",
+        "osm_key": "amenity",
+        "type": "house",
+        "locality": "Anjaiah Nagar",
+        "district": "Ward 106 Serilingampally",
+        "county": "Serilingampalle mandal",
+        "state": "Telangana",
+        "postcode": "500032",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [78.3602756, 17.4484432]
+      }
+    },
+    {
+      "properties": {
+        "name": "U-9",
+        "osm_key": "highway",
+        "type": "street",
+        "locality": "DLF Phase 3-U Block",
+        "district": "Sector 24",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122010",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0942355, 28.4933298]
+      }
+    }
+  ],
+  "DLF Phase 3": [
+    {
+      "properties": {
+        "name": "DLF Phase 3-T Block",
+        "osm_key": "landuse",
+        "type": "locality",
+        "district": "Sector 24",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1063146, 28.4911463]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Phase 3-V Block",
+        "osm_key": "landuse",
+        "type": "locality",
+        "district": "Sector 24",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1085617, 28.4935548]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Phase 3-U Block",
+        "osm_key": "landuse",
+        "type": "locality",
+        "district": "Sector 24",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122010",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.094639, 28.491359]
+      }
+    },
+    {
+      "properties": {
+        "name": "Zoveya Spa & Home Massage Services in DLF Phase 3, Gurgaon",
+        "osm_key": "shop",
+        "type": "house",
+        "locality": "DLF Phase 3-U Block",
+        "district": "Sector 24",
+        "city": "Gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0964872, 28.4922426]
+      }
+    },
+    {
+      "properties": {
+        "name": "Amazone Residency Dlf Phase 3 Gurugram",
+        "osm_key": "tourism",
+        "type": "house",
+        "district": "Sector 24",
+        "city": "gurugram",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122010",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1007617, 28.4977113]
+      }
+    },
+    {
+      "properties": {
+        "name": "H3/2",
+        "osm_key": "building",
+        "type": "house",
+        "housenumber": "H3/2",
+        "district": "Sector 26",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.1013938, 28.4755869]
+      }
+    },
+    {
+      "properties": {
+        "name": "DLF Epitome",
+        "osm_key": "building",
+        "type": "house",
+        "housenumber": "5",
+        "locality": "DLF Phase 3-U Block",
+        "district": "Sector 24",
+        "city": "Gurgaon",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122002",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0924223, 28.489836]
+      }
+    },
+    {
+      "properties": {
+        "name": "F-3",
+        "osm_key": "highway",
+        "type": "street",
+        "locality": "DLF Phase 1 Block F",
+        "district": "Sector 26A",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122009",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0970737, 28.4650094]
+      }
+    },
+    {
+      "properties": {
+        "name": "U-3",
+        "osm_key": "highway",
+        "type": "street",
+        "locality": "DLF Phase 3-U Block",
+        "district": "Sector 24",
+        "county": "Gurgaon",
+        "state": "Haryana",
+        "postcode": "122010",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.0930863, 28.4914138]
+      }
+    }
+  ],
+  "Indiranagar Bengaluru": [
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "boundary",
+        "type": "district",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "postcode": "560038",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.6443636, 12.9810684]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "railway",
+        "type": "house",
+        "locality": "Indiranagar 1st Stage",
+        "district": "Hoysala Nagara Central",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "postcode": "560038",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.6386612, 12.9783325]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar",
+        "osm_key": "place",
+        "type": "locality",
+        "district": "Manjunath Nagara",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "postcode": "560079",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.5452778, 12.9962979]
+      }
+    },
+    {
+      "properties": {
+        "name": "Healing Hands Clinic - Indiranagar, Bengaluru",
+        "osm_key": "amenity",
+        "type": "house",
+        "housenumber": "#516",
+        "locality": "Subedar Garden",
+        "district": "Indiranagar",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "postcode": "560038",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.6426202, 12.9783093]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar BDA Complex",
+        "osm_key": "landuse",
+        "type": "other",
+        "district": "Hoysala Nagara Central",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.6364403, 12.9818604]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar 3rd Stage",
+        "osm_key": "place",
+        "type": "locality",
+        "district": "Jogpalya",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "postcode": "560038",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.6388125, 12.9752555]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar 2nd Stage",
+        "osm_key": "place",
+        "type": "locality",
+        "district": "Hoysala Nagara Central",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.63869, 12.9770856]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar 1st Stage",
+        "osm_key": "place",
+        "type": "locality",
+        "district": "Hoysala Nagara Central",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "postcode": "560038",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.6391534, 12.979342]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar Basketball Club Grounds",
+        "osm_key": "landuse",
+        "type": "other",
+        "district": "Indiranagar",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.6396495, 12.9813175]
+      }
+    },
+    {
+      "properties": {
+        "name": "Indiranagar Park",
+        "osm_key": "leisure",
+        "type": "other",
+        "district": "Hoysala Nagara Central",
+        "city": "Bengaluru",
+        "county": "Bangalore North",
+        "state": "Karnataka",
+        "countrycode": "IN"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [77.6335205, 12.9790442]
+      }
+    }
+  ]
+}

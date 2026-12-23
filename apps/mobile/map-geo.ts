@@ -44,15 +44,32 @@ function part(...values: unknown[]) {
   return "";
 }
 
-function phase(text: string) {
-  return text
+const plain = (text: string) =>
+  text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .match(/\bphase\s*(\d+)\b/)?.[1];
+    .trim();
+const phase = (text: string) => plain(text).match(/\bphase\s*(\d+)\b/)?.[1];
+const sector = (text: string) =>
+  plain(text).match(/\bsector\s*(\d+[a-z]?)\b/)?.[1];
+
+/** "DLF 5" is how the map names "DLF Phase 5": the same number, and no word the user didn't type. */
+function shortPhase(name: string, expected: string) {
+  const words = plain(name).split(" ");
+  const asked = plain(expected).split(" ");
+  return (
+    words.length > 1 &&
+    words.at(-1) === phase(expected) &&
+    words.every((word) => asked.includes(word)) &&
+    !/\b(?:sector|block|pocket|ward|stage|tower)\b/.test(words.join(" "))
+  );
 }
 
 export function places(data: unknown, expected = ""): Place[] {
   const requested = phase(expected);
+  const inPhase = (name: string) =>
+    phase(name) === requested || shortPhase(name, expected);
+  const wanted = sector(expected);
   const features = record(data).features;
   const rows = Array.isArray(features)
     ? features
@@ -86,29 +103,58 @@ export function places(data: unknown, expected = ""): Place[] {
       props.county,
       props.state,
     );
-    const area = part(
+    const names = [
       props.neighbourhood,
       props.suburb,
       props.locality,
-      photon && !props.housenumber && props.osm_key === "place" && props.name,
+      photon &&
+        !props.housenumber &&
+        (props.osm_key === "place" ||
+          // An area's outline, not a whole city's or state's.
+          (props.osm_key === "boundary" &&
+            /^(?:district|locality)$/.test(String(props.type)))) &&
+        props.name,
       props.district,
       props.city_district,
       props.borough,
       props.hamlet,
-    );
+    ]
+      .map((name) => part(name))
+      .filter(Boolean);
+    if (requested && ![...names, city].some(inPhase)) continue;
+    const sectors = names.map(sector).filter(Boolean);
+    if (wanted && sectors.length && !sectors.includes(wanted)) continue;
+    const own = requested && names.find(inPhase);
+    const area =
+      // Saved as the user and the stores write it, so another phase there still reads as another one.
+      (own && (phase(own) ? own : own.replace(/\s*(\d+)$/, " Phase $1"))) ||
+      // "HUDA Sector 43" in "Sector 43".
+      (wanted &&
+        sector(names[0] ?? "") === wanted &&
+        names.find((name) => plain(name) === `sector ${wanted}`)) ||
+      names[0];
     const locality = [...new Set([area, city].filter(Boolean))].join(", ");
     if (!locality || locality.length > 80) continue;
-    if (requested && phase(locality) !== requested) continue;
     const postal = String(props.postcode ?? "").trim();
     const pin = indianPin.test(postal) ? postal : "";
     if (
       !result.some((place) => place.locality === locality && place.pin === pin)
     )
       result.push({ point, locality, pin });
-    if (result.length === 5) break;
   }
-  return result;
+  // The same area with its PIN says more.
+  return result
+    .filter(
+      ({ locality, pin }) =>
+        pin ||
+        !result.some((other) => other.pin && other.locality === locality),
+    )
+    .slice(0, 5);
 }
+
+/** The same place as the map's own names may have it, or the same text. */
+const mapWording = (query: string) =>
+  query.replace(/\bphase[\s-]*(?=\d)/i, "").replace(/\bgurugram\b/i, "Gurgaon");
 
 let nextFallback = 0;
 
@@ -147,6 +193,7 @@ export async function geocode(
   const params = point
     ? `lat=${point.latitude}&lon=${point.longitude}`
     : new URLSearchParams({ q: query }).toString();
+  let answered = false;
   async function lookup(url: string) {
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -160,8 +207,11 @@ export async function geocode(
         redirect: "error",
         headers: { "User-Agent": mapAgent, Accept: "application/json" },
       });
-      if (response.ok && !signal.aborted)
-        return places(await response.json(), expected);
+      if (response.ok && !signal.aborted) {
+        const found = places(await response.json(), expected);
+        answered = true;
+        return found;
+      }
     } catch {
     } finally {
       clearTimeout(timer);
@@ -169,9 +219,15 @@ export async function geocode(
     }
     return [];
   }
-  const primary = await lookup(
-    `https://photon.komoot.io/${point ? "reverse" : "api"}/?${params}&lang=en&limit=${point ? 1 : 10}${point ? "" : "&countrycode=in"}`,
-  );
+  const photon = (asked: string) =>
+    lookup(
+      `https://photon.komoot.io/${point ? "reverse" : "api"}/?${asked}&lang=en&limit=${point ? 1 : 10}${point ? "" : "&countrycode=in"}`,
+    );
+  let primary = await photon(params);
+  const other = mapWording(query);
+  // A service that refused or didn't answer isn't asked again.
+  if (!point && answered && !primary.length && other !== query)
+    primary = await photon(new URLSearchParams({ q: other }).toString());
   if (
     signal.aborted ||
     (!point && !submitted) ||
