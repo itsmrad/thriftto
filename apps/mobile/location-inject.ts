@@ -718,6 +718,10 @@ const permitted = () =>
   // Without our stand-in a store would get the phone's own position.
   ownPoint();
 
+/** A tick box, a choice or a switch. */
+const boxes =
+  "input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]";
+
 /** All that each store's location window says, its buttons included. Anything more, and the user taps. */
 const placeQuestions: Partial<Record<Provider, string[]>> = {
   bigbasket: [
@@ -740,14 +744,16 @@ function onlyAsksForPlace(control: Element, known: string[]) {
   const box = control.closest(
     "[role=alertdialog],[role=dialog],[aria-modal=true]",
   );
-  if (!box) return false;
+  if (!box || box.querySelector(boxes)) return false;
   const texts = (node: Node): string[] => {
     if (node.nodeType === 3) return [node.textContent ?? ""];
     const el = node as Element;
     if (el.matches?.("[hidden],[aria-hidden=true],svg,style,script")) return [];
     return [
-      el.getAttribute?.("aria-label") ?? "",
-      el.getAttribute?.("alt") ?? "",
+      // Words a window shows or reads out without a text of their own count as well.
+      ...["aria-label", "alt", "title", "placeholder", "value"].map(
+        (name) => el.getAttribute?.(name) ?? "",
+      ),
       ...Array.from(el.childNodes).flatMap(texts),
     ];
   };
@@ -928,8 +934,6 @@ export function sync() {
     "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]";
   /** A tick box, a choice or a switch, or what sends a form: the user's to press. */
   function answersOrSends(control: HTMLElement) {
-    const boxes =
-      "input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]";
     if (
       control.closest(`label,${boxes}`) ||
       control.querySelector(boxes) ||
