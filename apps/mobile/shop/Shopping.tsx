@@ -53,10 +53,16 @@ const covered = (hidden: boolean) => ({
     : ("auto" as const),
 });
 
-/** Searches the shops. `onOffers` hears every offer that was read; nothing is saved here. */
+/**
+ * Searches the shops. `onOffers` hears every offer that was read; nothing is saved here.
+ * `onVisit` hears when a shop's own page opens: there the user can change the place or the
+ * sign-in that a grocery store on the same site goes by.
+ */
 export function Shopping({
   onOffers,
+  onVisit,
 }: {
+  onVisit: (shop: ShopSource["id"]) => void;
   onOffers?: (offers: readonly Offer[]) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -120,6 +126,10 @@ export function Shopping({
       heard(read);
     });
   }
+  function enter(source: ShopSource, url: string) {
+    onVisit(source.id);
+    setVisit({ source, url });
+  }
   function leave() {
     looking.current?.abort();
     setOpen(undefined);
@@ -181,6 +191,7 @@ export function Shopping({
                     offer={offer}
                     shop={source.name}
                     now={now}
+                    width={columns === 1 ? "100%" : "50%"}
                     open={() =>
                       products[idOf(offer)]?.state === "ok"
                         ? setOpen(offer)
@@ -188,7 +199,6 @@ export function Shopping({
                     }
                   />
                 ))}
-                {offers.length < columns && <View style={s.tile} />}
               </View>
             ) : more ? (
               <Button
@@ -204,9 +214,7 @@ export function Shopping({
                 name={source.name}
                 read={reads[source.id]}
                 again={() => words && ask(source, words)}
-                open={() =>
-                  words && setVisit({ source, url: source.search(words) })
-                }
+                open={() => words && enter(source, source.search(words))}
               />
             )
           }
@@ -231,7 +239,7 @@ export function Shopping({
             again={() => look(open)}
             open={() => {
               const url = productLink(open.url);
-              if (url) setVisit({ source: shopOf(open), url });
+              if (url) enter(shopOf(open), url);
             }}
             close={leave}
           />
@@ -304,11 +312,13 @@ function Result({
   offer,
   shop,
   now,
+  width,
   open,
 }: {
   offer: Offer;
   shop: string;
   now: Date;
+  width: "50%" | "100%";
   open: () => void;
 }) {
   const mrp =
@@ -334,7 +344,7 @@ function Result({
         .filter(Boolean)
         .join(". ")}
       onPress={open}
-      style={s.tile}
+      style={[s.tile, { width }]}
     >
       <View style={s.picture}>
         <ProductImage uri={offer.imageUrl ?? undefined} provider="shop" large />
@@ -386,7 +396,6 @@ const s = StyleSheet.create({
   link: { ...t.bodyStrong, color: c.mint, paddingHorizontal: space.s },
   row: { flexDirection: "row" },
   tile: {
-    flex: 1,
     flexDirection: "column",
     alignItems: "stretch",
     justifyContent: "flex-start",

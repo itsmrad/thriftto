@@ -24,7 +24,11 @@ const amazon: ShopSource = {
     return words === null
       ? !!id(asked) && id(asked) === id(href)
       : /^(?:\/-\/[a-z]{2})?\/s(?:\/|$)/.test(to.pathname) &&
-          to.searchParams.get("k") === words;
+          to.searchParams.get("k") === words &&
+          // One department or a grocery store has its own stock and prices.
+          ![...to.searchParams.keys()].some((name) =>
+            /^(?:i|fpw|almbrandid)$/i.test(name),
+          );
   },
 };
 

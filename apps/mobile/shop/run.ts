@@ -1,7 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { AmazonRead } from "@thriftto/capture";
 import { readShopLink } from "@thriftto/core/links";
-import { type ListingKey, pageReadSchema } from "@thriftto/core/shop";
+import {
+  type ListingKey,
+  type Offer,
+  pageReadSchema,
+} from "@thriftto/core/shop";
 import { type Adapter, pageAnswerSchema } from "@thriftto/core/source";
 import { randomUUID } from "expo-crypto";
 import { pageScripts, sources } from "../capture.bundle.ts";
@@ -90,6 +94,9 @@ export function readPage(
               state: "blocked",
               retryAt: time(limiter.pause(source.site)),
             };
+          // A check is a refusal too, until the user has finished it.
+          if (answer.state === "needs-user" && answer.why === "check")
+            limiter.pause(source.site);
           if (answer.state === "ok" || answer.state === "empty")
             limiter.good(source.site);
           return answer;
@@ -131,6 +138,16 @@ function onHost(hosts: readonly string[], href: string) {
 }
 export const onShop = (source: ShopSource, href: string) =>
   onHost(source.hosts, href);
+
+/** The address and the key are of one product. */
+function names({ key, url }: Offer) {
+  const link = readShopLink(url);
+  return (
+    link.status === "product" &&
+    link.store === key.store &&
+    link.productId === key.storeProductId
+  );
+}
 
 const answerSchema = pageAnswerSchema(pageReadSchema);
 const misread = (code: string): Answer => ({ state: "changed", code });
@@ -186,6 +203,7 @@ export function pageAnswer(
     offers.some(
       (offer) =>
         offer.key.store !== source.id ||
+        !names(offer) ||
         offer.seen.page !== page ||
         offer.seen.by !== "this-phone" ||
         (page === "product" && !source.shows(url, offer.url)),

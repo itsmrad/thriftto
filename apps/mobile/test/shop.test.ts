@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -186,6 +186,7 @@ async function screen(
   const heard: (readonly Offer[])[] = [];
   const injected: string[] = [];
   const calls: string[] = [];
+  const visited: string[] = [];
   const { asked } = app;
   const loads: string[] = [];
   let renderer!: ReactTestRenderer;
@@ -193,6 +194,7 @@ async function screen(
     renderer = create(
       createElement(Shopping, {
         onOffers: (offers: readonly Offer[]) => heard.push(offers),
+        onVisit: (id: string) => visited.push(id),
       } as never),
       {
         createNodeMock: (node) => {
@@ -273,6 +275,7 @@ async function screen(
     heard,
     injected,
     calls,
+    visited,
     asked,
     loads: (shop = amazon) =>
       loads.filter((uri) => uri.includes(shop.hosts[0] as string)).length,
@@ -346,6 +349,13 @@ test("a check page on its own address asks for the user", async (t) => {
     name: "blocked",
   });
   assert.match(s.text(), /wants a quick check from you/);
+  // It counts as a refusal: the shop is left alone for a while.
+  await s.press("Try Amazon again");
+  assert.equal(s.loads(), 1);
+  assert.match(s.text(), /won’t ask again before/);
+  await act(async () => t.mock.timers.tick(60_001));
+  await s.press("Try Amazon again");
+  assert.equal(s.loads(), 2);
 });
 
 test("offline, no answer, refusals by status, and a slow page", async (t) => {
@@ -431,6 +441,7 @@ test("the hidden page stays in the shop and gets one script", async (t) => {
   const may = (url: string, isTopFrame?: boolean) =>
     s.web().onShouldStartLoadWithRequest?.({ url, isTopFrame } as never);
   assert.equal(may(SEARCH, true), true);
+  await s.fire("onLoad", { url: SEARCH });
   for (const url of [
     "https://amazon.in.evil.test/",
     "http://www.amazon.in/",
@@ -443,6 +454,27 @@ test("the hidden page stays in the shop and gets one script", async (t) => {
   await s.fire("onLoad", { url: SEARCH });
   await s.fire("onLoad", { url: SEARCH });
   assert.equal(s.injected.length, 1);
+});
+
+test("a page sent to another site before it was read is given up at once", async (t) => {
+  const s = await screen(t);
+  await s.search();
+  const may = (url: string, isTopFrame: boolean) =>
+    act(async () => {
+      assert.equal(
+        s.web().onShouldStartLoadWithRequest?.({ url, isTopFrame } as never),
+        false,
+      );
+    });
+  // A frame, an empty page or the shop's app says nothing about this page.
+  await may("https://ads.test/", false);
+  await may("about:blank", true);
+  await may("intent://www.amazon.in/#Intent;end", true);
+  assert.match(s.text(), /Searching Amazon/);
+  await may("https://evil.test/", true);
+  assert.match(s.text(), /can’t read Amazon/);
+  assert.equal(s.webs().length, 0);
+  assert.equal(s.injected.length, 0);
 });
 
 test("a page on another host gets no script and gives no price", async (t) => {
@@ -558,6 +590,14 @@ test("hostile messages give no price", () => {
       "otherPage",
     ],
     [change((said) => (said.href = "https://www.amazon.in/")), "otherPage"],
+    ...["i=nowstore", "i=amazonfresh", "fpw=alm", "almBrandId=x"].map(
+      (part) =>
+        [
+          change((said) => (said.href = `${SEARCH}&${part}`)),
+          "otherPage",
+        ] as const,
+    ),
+    [first((o) => (o.key.storeProductId = "B0G2B2QVLL")), "badAnswer"],
     [change((said) => delete said.href), "otherPage"],
     [change((said) => (said.pad = "x".repeat(1_000_000))), "tooLong"],
   ] as const)
@@ -597,6 +637,13 @@ test("a product answer must be the product asked for", () => {
   const said = JSON.parse(good);
   said.answer.data.offers[0].url = "https://www.amazon.in/dp/B0G2B2QVLL";
   assert.deepEqual(hear(JSON.stringify(said)), {
+    state: "changed",
+    code: "badAnswer",
+  });
+  // The page of the product asked for, but a key of another.
+  const wrongKey = JSON.parse(good);
+  wrongKey.answer.data.offers[0].key.storeProductId = "B0G2B2QVLL";
+  assert.deepEqual(hear(JSON.stringify(wrongKey)), {
     state: "changed",
     code: "badAnswer",
   });
@@ -675,6 +722,15 @@ test("three shops: each has its own results, fault and second try", async (t) =>
   await s.press("Show all 9 at Myntra");
   assert.match(s.text(), /Kurta 9/);
   assert.doesNotMatch(s.text(), /Show all/);
+  // The ninth stands alone in its row, as wide as the others.
+  const tiles = s.renderer.root
+    .findAll((node) => String(node.type) === "button")
+    .filter((node) => /^Kurta/.test(String(node.props.accessibilityLabel)));
+  assert.equal(tiles.length, 9);
+  for (const { props } of tiles) {
+    const style = Object.assign({}, ...[props.style].flat()) as Json;
+    assert.deepEqual([style.width, style.flex], ["50%", undefined]);
+  }
 });
 
 test("three shops: looking at one result leaves the other shop's search alone", async (t) => {
@@ -859,7 +915,10 @@ test("the shop's own page: nothing is put in, back and close work", async (t) =>
   await s.answer({ url: SEARCH, name: "search" });
   await s.press(/^Redmi 15C 5G Prime Edition/);
   await s.answer({ url: PHONE, name: "product" });
+  assert.deepEqual(s.visited, []);
   await s.press("Open on Amazon");
+  // Amazon Now goes by the same place and sign-in, so the app must hear of it.
+  assert.deepEqual(s.visited, ["amazon"]);
   // Search, product and shop page each keep clear of the status bar.
   const areas = s.renderer.root.findAll(
     (node) => String(node.type) === "SafeArea",
@@ -881,22 +940,64 @@ test("the shop's own page: nothing is put in, back and close work", async (t) =>
   for (const name of Object.keys(page))
     assert.doesNotMatch(name, /inject|onMessage/i);
   await act(
-    async () => void page.onNavigationStateChange?.({ canGoBack: true }),
+    async () =>
+      void page.onNavigationStateChange?.({ url: PHONE, canGoBack: true }),
   );
   await s.press("Back");
   assert.deepEqual(s.calls, ["back"]);
   assert.equal(s.webs().length, 1);
   await act(
-    async () => void page.onNavigationStateChange?.({ canGoBack: false }),
+    async () =>
+      void page.onNavigationStateChange?.({ url: PHONE, canGoBack: false }),
   );
   await act(async () => void s.app.back.at(-1)?.());
   assert.equal(s.webs().length, 0);
   assert.match(s.text(), /Sold by/);
   await s.press("Open on Amazon");
   await s.fire("onError", { code: -2, description: "" });
+  assert.deepEqual(s.visited, ["amazon", "amazon"]);
   assert.match(s.text(), /Amazon’s page didn’t load/);
+  assert.match(s.text(), /If you were ordering, look at your orders/);
+  assert.doesNotMatch(s.text(), /Nothing was sent/);
   await s.press("Close Amazon");
   assert.deepEqual(s.places(), []);
+});
+
+test("the bar names another site when the shop's page has moved there", async (t) => {
+  const s = await screen(t);
+  await s.search();
+  await s.answer({ url: SEARCH, name: "blocked" });
+  await s.press("Open Amazon");
+  assert.deepEqual(s.visited, ["amazon"]);
+  const moved = (url: string) =>
+    act(
+      async () =>
+        void s
+          .web()
+          .onNavigationStateChange?.({ url, canGoBack: true } as never),
+    );
+  assert.match(s.text(), /Amazon\nIts own page/);
+  await moved("https://www.amazon.in.evil.test/ap/signin");
+  assert.match(s.text(), /www\.amazon\.in\.evil\.test\nNot Amazon’s own page/);
+  assert.doesNotMatch(s.text(), /Its own page/);
+  for (const url of ["https://www.amazon.in/ap/signin", "about:blank"]) {
+    await moved(url);
+    assert.match(s.text(), /Amazon\nIts own page/, url);
+  }
+});
+
+// On iPhone it writes the app's own, older list over the browser's, for every
+// site: a grocery store's renewed sign-in would fall back.
+test("no page of shop/ copies the app's cookie list into the browser's", () => {
+  const folder = new URL("../shop/", import.meta.url);
+  const files = readdirSync(folder);
+  assert.ok(files.includes("ShopVisit.tsx") && files.includes("ShopPages.tsx"));
+  for (const name of files)
+    assert.doesNotMatch(
+      readFileSync(new URL(name, folder), "utf8"),
+      /sharedCookiesEnabled/,
+      name,
+    );
 });
 
 test("readProduct for the tracker", async (t) => {
@@ -938,8 +1039,8 @@ test("development: the saved pages stand in, and nothing else opens", async (t) 
   const may = (url: string) =>
     s.web().onShouldStartLoadWithRequest?.({ url, isTopFrame: true } as never);
   assert.equal(may(uri), true);
-  assert.equal(may(SEARCH), false);
   await s.fire("onLoad", { url: uri });
+  assert.equal(may(SEARCH), false);
   // The page's real address is the mock's; the script sees the shop's.
   const [data] = say(s.injected[0] ?? "", { url: uri, name: "search" });
   await s.fire("onMessage", { url: mock, data });

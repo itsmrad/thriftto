@@ -39,10 +39,14 @@ function HiddenPage({ load }: { load: Load }) {
         originWhitelist={["*"]}
         setSupportMultipleWindows={false}
         javaScriptCanOpenWindowsAutomatically={false}
-        onShouldStartLoadWithRequest={(request) =>
-          request.isTopFrame !== false &&
-          onShop(source, fromPage(request.url, url))
-        }
+        onShouldStartLoadWithRequest={(request) => {
+          if (request.isTopFrame === false) return false;
+          if (onShop(source, fromPage(request.url, url))) return true;
+          // Sent to another site before anything was read: nothing will come.
+          if (!asked.current && /^https?:/.test(request.url))
+            end({ state: "changed", code: "otherPage" });
+          return false;
+        }}
         onLoad={({ nativeEvent }) => {
           if (asked.current) return;
           if (!onShop(source, fromPage(nativeEvent.url, url)))

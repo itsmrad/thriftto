@@ -9,7 +9,6 @@ export const Web = WebView as unknown as ComponentType<{
   source: { uri: string };
   style?: object;
   originWhitelist?: string[];
-  sharedCookiesEnabled?: boolean;
   setSupportMultipleWindows?: boolean;
   javaScriptCanOpenWindowsAutomatically?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
@@ -17,7 +16,7 @@ export const Web = WebView as unknown as ComponentType<{
     url: string;
     isTopFrame?: boolean;
   }) => boolean;
-  onNavigationStateChange?: (page: { canGoBack: boolean }) => void;
+  onNavigationStateChange?: (page: { url: string; canGoBack: boolean }) => void;
   onLoad?: (event: Event<{ url: string }>) => void;
   onMessage?: (event: Event<{ url: string; data: string }>) => void;
   onHttpError?: (event: Event<{ statusCode: number }>) => void;
