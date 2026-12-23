@@ -840,6 +840,43 @@ function zeptoOwnHeading(row: HTMLElement) {
         ),
     );
 }
+/**
+ * Zepto's window for a place, known by its words whatever marks it has: the outermost box around "Your Location"
+ * without the page's own place and without a price. A line that isn't drawn on top is none.
+ */
+function zeptoWindow() {
+  const line = [...document.querySelectorAll<HTMLElement>("body *")].find(
+    (el) => {
+      if (
+        ![...el.childNodes].some(
+          (node) =>
+            node.nodeType === 3 &&
+            /^(?:your location|use my current location)$/.test(
+              words(node.textContent ?? ""),
+            ),
+        )
+      )
+        return false;
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + box.height / 2,
+      );
+      return !!hit && el.contains(hit);
+    },
+  );
+  let box: HTMLElement | undefined;
+  for (
+    let up = line?.closest(headers.zepto) ? null : line;
+    up &&
+    !up.matches("body,main") &&
+    !up.querySelector(`main,${headers.zepto}`) &&
+    !up.textContent?.includes("\u20B9");
+    up = up.parentElement
+  )
+    box = up;
+  return box;
+}
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const place = blinkitParts(minutesPlace(row));
@@ -1309,6 +1346,9 @@ function deliveryChips(selector: string) {
 }
 
 const signInRoute = /\/(?:log-?in|sign-?in|sign-?up|register|auth)(?:\/|$)/i;
+/** A line that only opens Zepto's search, in words for a place alone: a saved address can begin with "Search", too. */
+const zeptoSearch =
+  /^search(?: (?:a|an|by|for|in|or|the|your|new|delivery|address(?:es)?|area|building|landmark|locality|locations?|name|pin ?code|place|society|street))+$/;
 const guestCue = /log ?in to (?:see|view) (?:your )?saved address/i;
 const headerOf = (provider: Provider) =>
   `${headers[provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
@@ -1881,6 +1921,9 @@ export function sync() {
   let dismissed = false;
   let retried = false;
   let typed = false;
+  /** Zepto: the line that opens its search was pressed, and in how many looks it stood there before. */
+  let searchTapped = false;
+  let searchLooks = 0;
   let query = "";
   let applied = false;
   let pinShown = false;
@@ -2456,6 +2499,45 @@ export function sync() {
         )
       );
     });
+    // Signed in, Zepto's field may say nothing about itself, or be only a line to tap: its window says what it is for.
+    const own =
+      target.provider === "zepto" && opened && !selected
+        ? zeptoWindow()
+        : undefined;
+    if (own && !fields.length)
+      fields.push(
+        ...visible(
+          "input:not([type]),input[type=text],input[type=search]",
+          own,
+        ).filter(
+          (el) =>
+            !/password|one-time-code|security|otp|phone|mobile|\bname|flat|house|floor|coupon|product/i.test(
+              hint(el),
+            ),
+        ),
+      );
+    if (
+      own &&
+      !typed &&
+      !searchTapped &&
+      (!fields.length || fields[0]?.matches("[readonly]"))
+    ) {
+      const lines = fields.length
+        ? fields.filter(
+            (el) => own.contains(el) && !(el as HTMLInputElement).value,
+          )
+        : innermost(
+            visible("*", own).filter((el) =>
+              zeptoSearch.test(words(label(el))),
+            ),
+          );
+      // The window may still be on its way.
+      if (lines.length === 1 && lines[0] && ++searchLooks > 3) {
+        searchTapped = true;
+        if (!press(lines[0], "step")) return verdict("manual");
+        return setTimeout(step, 300);
+      }
+    }
     const field = fields[0] as HTMLInputElement | undefined;
     // Amazon Now lists the user's own addresses. They are never pressed: such a list only says who is signed in.
     const savedShown =
