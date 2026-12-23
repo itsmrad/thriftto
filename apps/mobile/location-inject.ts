@@ -327,6 +327,35 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   );
 }
 
+const zeptoPicker = '[data-testid="address-modal"]';
+/** Zepto's rows carry no mark, only a name and "area, city, state, India". This is the address, which a press reaches the row by. */
+function zeptoRows() {
+  const ends = Array.from(
+    document.querySelectorAll<HTMLElement>(`${zeptoPicker} *`),
+  ).filter((el) => /, ?india$/i.test(label(el)));
+  return ends.filter(
+    (el) => !ends.some((child) => child !== el && el.contains(child)),
+  );
+}
+/** The row's own name is our area, and its city is ours: a market or a sector in another city isn't. */
+function namesOurs(address: HTMLElement) {
+  const { area, city } = chosenPlace();
+  const isCity = (part = "") => !!city && cityName(part) === cityName(city);
+  const lines = shownPlace(address).length;
+  let row = address;
+  while (row.parentElement && shownPlace(row).length === lines)
+    row = row.parentElement;
+  const [name, ...place] = shownPlace(row);
+  // A label such as "Home" before it makes it an address of the user's own.
+  if (name !== area || !words(label(row)).startsWith(area)) return false;
+  if (place.indexOf("india") !== place.length - 1) return false;
+  const last = place.at(-2) ?? "";
+  const state = stateName(last);
+  return (
+    isCity(last) || (!!state && fitsPin(state) && isCity(place.at(-3) ?? ""))
+  );
+}
+
 /** Instamart's address has no marker of its own; it sits on the account icon's line. */
 function instamartAddress(icon: Element | null | undefined) {
   const line = icon?.getBoundingClientRect();
@@ -705,6 +734,8 @@ function sync() {
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
+    if (target.provider === "zepto" && !dialogs.length)
+      dialogs.push(...visible(zeptoPicker));
     const hint = (el: HTMLElement) =>
       ["placeholder", "aria-label", "data-testid", "autocomplete", "name"]
         .map((attr) => el.getAttribute(attr))
@@ -838,7 +869,8 @@ function sync() {
       return finish(
         !pinShown &&
           location.pathname !== "/hyperlocal-preview-page" &&
-          (target.provider === "zepto" ||
+          // With Zepto's list still open the user can pick there.
+          ((target.provider === "zepto" && closed) ||
             target.provider === "flipkart-minutes")
           ? "unknown"
           : "manual",
@@ -853,6 +885,8 @@ function sync() {
       : visible(
           '[role=listbox] [role=option],[role=dialog] [role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[class*="LocationSearchList__LocationListItem"],.pac-item,[aria-label*="location suggestion" i],[class*="AddressSearch"] li,[class*="LocationSearch"] li,[data-testid*="location-result" i],.AddressListModal__search-results .AddressListModal__search-result-item',
         );
+    const unmarked = target.provider === "zepto" && !rows.length;
+    if (unmarked) rows.push(...zeptoRows());
     const basketPicker =
       target.provider === "bigbasket" &&
       field?.closest(".chakra-modal__content");
@@ -1137,6 +1171,7 @@ function sync() {
       let choices = matchingPin.length
         ? matchingPin
         : rows.filter((row) => matches(row, saved || query === target.pin));
+      if (unmarked) choices = rows.filter(namesOurs);
       if (basketPicker || target.provider === "jiomart") {
         const exact = choices.filter((row) => {
           const title = row.querySelector<HTMLElement>(
@@ -1165,7 +1200,9 @@ function sync() {
         }
       }
       if (choices.length > 1) return finish("manual");
-      const choice = choices[0];
+      const choice = unmarked
+        ? visible(`${zeptoPicker} *`).find((el) => el === choices[0])
+        : choices[0];
       if (!rows.length && field && query === target.pin && !applied) {
         const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
         if (root && !root.matches("body,html,main")) {
