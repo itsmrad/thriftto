@@ -1290,7 +1290,7 @@ test("Blinkit icon-only stepper is readback only and requires one visible exact 
   }
 });
 
-test("Blinkit selected pack confirms a nested stepper or an exact cart delta, never a different total", async () => {
+test("Blinkit selected pack confirms a nested stepper or an exact cart delta, never a different total, and takes nothing out", async () => {
   for (const mode of ["stepper", "cart", "conflict", "hidden", "overshoot"]) {
     const { document, href, add, bar, params } = blinkitPage();
     let corrections = 0;
@@ -1315,10 +1315,12 @@ test("Blinkit selected pack confirms a nested stepper or an exact cart delta, ne
     const result = await runCart(document, href, params);
     assert.equal(
       result.status,
-      mode === "conflict" || mode === "hidden" ? "failed" : "added",
+      mode === "stepper" || mode === "cart" ? "added" : "failed",
       `${mode}: ${result.reason}`,
     );
-    assert.equal(corrections, mode === "overshoot" ? 1 : 0);
+    // Two after one tap: the basket may have held one before, so it is told and left alone.
+    if (mode === "overshoot") assert.equal(result.observed, 2);
+    assert.equal(corrections, 0);
   }
 });
 

@@ -38,17 +38,24 @@ const MINUS =
 const CONTROLS = 'button,[role="button"]';
 const SETTLE_MS = 8000;
 const CONFIRM_MS = 6000;
+/** A new quantity must stand still for this long. */
+const HOLD_MS = 1500;
 /** Instamart shows placeholders for up to a minute and more. The app gives the page 120 s, so a tap still has time. */
 const SLOW_MS = 90_000;
 /** BigBasket's products came up to 26 s after its page. The app gives these pages 120 s as well. */
 const LATE_MS = 30_000;
 /**
  * A store can draw "Add" first and hear later what its own basket holds. So our card must say the same for this long
- * before the press: its page has loaded, and this is time for another answer or two. A new amount starts it again.
+ * before the press: its page has loaded, and this is time for another answer or two. A new amount or a new button
+ * starts it again. Only time in which the page ran counts: a look after a pause counts for LOOK_MS at most, and after
+ * STALL_MS without a look the page may hear old answers only now, so it starts again.
  */
 const STEADY_MS = 2000;
+const LOOK_MS = 500;
+const STALL_MS = 1500;
+/** A bar with a value says how far something is, such as free delivery, not that the page loads. */
 const BUSY =
-  '[aria-busy="true"],[role="progressbar"],[class*="skeleton" i],[class*="shimmer" i],[class*="spinner" i]';
+  '[role="progressbar"]:not([aria-valuenow]),[class*="skeleton" i],[class*="shimmer" i],[class*="spinner" i]';
 const BASKET =
   '[data-testid="cart-bar"],[data-testid="cart-button"],a[href^="/cart"],a[href^="/viewcart"],a[href="/instamart/cart"],a[href^="/basket"]';
 const CARDS =
@@ -128,6 +135,19 @@ function visible(el: Element) {
     !(el as HTMLButtonElement).disabled &&
     el.getAttribute("aria-disabled") !== "true"
   );
+}
+
+const UNREAD = "[aria-hidden=true],[inert]";
+
+/** Drawn for the eye, also when screen readers are told to skip it, as they are for most spinners. */
+function onScreen(el: Element) {
+  const box = el.getBoundingClientRect();
+  if (!box.width || !box.height || el.closest("[hidden]")) return false;
+  const { visibility, display } = getComputedStyle(el);
+  if (visibility === "hidden" || display === "none") return false;
+  for (let up: Element | null = el; up; up = up.parentElement)
+    if (getComputedStyle(up).opacity === "0") return false;
+  return true;
 }
 
 /** The cards of a product that is known by its name and size only. Different products can share both. */
@@ -894,21 +914,29 @@ function rejection(lines: readonly Element[], card: Element) {
     return "not_confirmed";
 }
 
-/** The page shows how many things its basket holds. A 0 may stand there before it knows. */
+/** The links and buttons to the store's basket that are there for the user. */
+const baskets = () =>
+  [cartControl(), ...document.querySelectorAll(BASKET)].filter(
+    (el): el is Element => !!el && onScreen(el) && !el.closest(UNREAD),
+  );
+
+/**
+ * The page shows how many things its basket holds: "2 items", or a number with nothing but the basket's name beside it,
+ * so no price, minutes or other badge. A 0 may stand there before it knows. Flipkart's and Amazon's pages also link to
+ * their ordinary cart, which says nothing about ours, and we know no control of their quick basket.
+ */
 const basketKnown = () =>
-  [cartControl(), ...document.querySelectorAll(BASKET)].some(
+  !["flipkart-minutes", "amazon-now"].includes(hostProvider(url) ?? "") &&
+  baskets().some(
     (el) =>
-      el &&
-      visible(el) &&
-      ([label(el), el.textContent ?? ""].some((text) =>
-        /(?<!\d)[1-9]\d?\s*items?\b/i.test(text),
-      ) ||
-        [el, ...el.querySelectorAll("*")].some(
-          (leaf) =>
-            !leaf.childElementCount &&
-            visible(leaf) &&
-            /^[1-9]\d?$/.test(leaf.textContent?.trim() ?? ""),
-        )),
+      ![...el.querySelectorAll("*")].some(
+        (part) => /\d/.test(part.textContent ?? "") && !visible(part),
+      ) &&
+      [label(el), el.textContent?.trim() ?? ""].some((text) =>
+        /(?<!\d)[1-9]\d?\s*items?\b|^(?:(?:view |my )?(?:cart|basket)[\s,:(]*)?[1-9]\d?\)?(?:\s*(?:cart|basket))?$/i.test(
+          text,
+        ),
+      ),
   );
 
 /**
@@ -994,15 +1022,16 @@ async function tap(
       since = Date.now();
     }
     const age = Date.now() - start;
-    if (!evidence || Date.now() - since < 1500) return;
+    if (!evidence || Date.now() - since < HOLD_MS) return;
     if (removed) return age >= CONFIRM_MS ? { count: from + 1 } : undefined;
     if (next && age >= (messaged || !known ? CONFIRM_MS : 2500))
       return { ...next, gained: gained() };
-  }, CONFIRM_MS);
+    // A quantity that was away for a moment, and is back in time, still gets its 1.5 s.
+  }, CONFIRM_MS + HOLD_MS);
 }
 
 /** Asked right before every tap: a check or another place may have come since the last look. */
-async function mayTap(tapped = false) {
+async function mayTap() {
   for (const start = Date.now(); ; ) {
     if (!active()) return false;
     const page = pageState(0);
@@ -1014,7 +1043,7 @@ async function mayTap(tapped = false) {
     const away = lookAway();
     if (away === undefined) return true;
     if (away >= SURE_MS) {
-      postAway(tapped);
+      postAway();
       return false;
     }
     // Another place was there for a moment, and no header since.
@@ -1026,12 +1055,21 @@ async function mayTap(tapped = false) {
   }
 }
 
-/** The page itself says that it still loads: around or in our button, or in its link to the basket. A picture that loads says nothing. */
+/**
+ * The page itself says that it still loads: it is busy around our button or its basket, or a sign stands in one of them.
+ * A picture that loads says nothing, and a sign with a number in it is a counter.
+ */
 const basketUnknown = (button: Element) =>
-  !!button.closest('[aria-busy="true"]') ||
-  [button, ...document.querySelectorAll(BASKET)]
-    .flatMap((el) => [el, ...el.querySelectorAll("*")])
-    .some((el) => el.matches(BUSY) && visible(el));
+  [button, ...baskets()].some(
+    (el) =>
+      el.closest('[aria-busy="true"]') ||
+      [el, ...el.querySelectorAll("*")].some(
+        (part) =>
+          onScreen(part) &&
+          (part.matches('[aria-busy="true"]') ||
+            (part.matches(BUSY) && !/\d/.test(part.textContent ?? ""))),
+      ),
+  );
 
 /** Whether products stand in BigBasket's or JioMart's list, ours or others. */
 const listed = () =>
@@ -1054,8 +1092,10 @@ async function run(id: string, quantity: number, expected: string) {
   const limit = slow ? SLOW_MS : late ? LATE_MS : SETTLE_MS;
   const began = Date.now();
   let drawn: number | undefined;
-  /** What our card with its "Add" says, and since when. */
-  let held: { priceInr: string; since: number } | undefined;
+  /** Our card's "Add" and price, for how long they stand there, and when we last looked. */
+  let held:
+    | { button: Element; priceInr: string; ms: number; last: number }
+    | undefined;
   /** The last look found our card, but not yet for long enough or not yet with its basket. */
   let unsettled = false;
   const ready = await until(
@@ -1071,9 +1111,16 @@ async function run(id: string, quantity: number, expected: string) {
       if (!unsettled || !found || basketUnknown(found.button)) held = undefined;
       else {
         if (found.count) return found;
-        if (held?.priceInr !== found.priceInr)
-          held = { priceInr: found.priceInr, since: Date.now() };
-        return Date.now() - held.since >= STEADY_MS ? found : undefined;
+        const { button, priceInr } = found;
+        const last = Date.now();
+        const gap = held ? last - held.last : 0;
+        const same =
+          held?.button === button &&
+          held.priceInr === priceInr &&
+          gap <= STALL_MS;
+        const ms = held && same ? held.ms + Math.min(gap, LOOK_MS) : 0;
+        held = { button, priceInr, ms, last };
+        return ms >= STEADY_MS ? found : undefined;
       }
       // Products stand there: ours gets the usual time from then on.
       if (slow ? document.querySelector(CARDS) : late && listed())
@@ -1083,8 +1130,8 @@ async function run(id: string, quantity: number, expected: string) {
         ? "missing"
         : undefined;
     },
-    // A card that comes just before the limit still gets its time. At Instamart ten taps must follow within the app's 120 s.
-    slow ? limit : limit + STEADY_MS,
+    // A card that comes just before the limit still gets its time, and looking takes some too. At Instamart ten taps must follow within the app's 120 s.
+    slow ? limit : limit + STEADY_MS + 500,
   );
   if (!active()) return;
   const page = pageState(0);
@@ -1147,7 +1194,7 @@ async function run(id: string, quantity: number, expected: string) {
       return post({ status: "failed", reason: "not_confirmed", added });
     if (!active()) return;
     if (__DEV__ && added > 0) traceTarget(id, "before", current.element);
-    let result = await tap(
+    const result = await tap(
       id,
       current.button,
       current.element,
@@ -1160,27 +1207,7 @@ async function run(id: string, quantity: number, expected: string) {
         "after",
         result && "element" in result ? result.element : current.element,
       );
-    if (
-      blinkit &&
-      result &&
-      "minus" in result &&
-      result.minus &&
-      result.button !== result.minus &&
-      result.count === quantity + 1 &&
-      before + 1 === quantity &&
-      result.gained === 2 &&
-      pressable(result.minus) &&
-      pageState(0) === "ok"
-    ) {
-      if (!(await mayTap(true))) return;
-      result = await tap(
-        id,
-        result.minus,
-        current.element,
-        result.count,
-        false,
-      );
-    }
+    // More than ours on the card is told and never taken out again: the store's basket may have held it before.
     if (!active()) return;
     if (result && "away" in result) return postAway(true);
     if (result && "page" in result)
