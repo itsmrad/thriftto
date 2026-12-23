@@ -764,14 +764,14 @@ async function overlayReplay(page, mine) {
     touched(
       NOW_HOME,
       cover(
-        '<form style="position:absolute;left:25px;top:90px"><input data-testid="search-input" role="searchbox" style="width:40px;height:40px"><button type="button" aria-label="Search">Go</button></form><p>Milk ₹21</p>',
+        '<form style="position:absolute;left:25px;top:90px"><input readonly onclick="this.readOnly=false" data-testid="search-input" role="searchbox" style="width:40px;height:40px"><button type="button" aria-label="Search">Go</button></form><p>Milk ₹21</p>',
       ),
       `window.__thrifttoSettle=1500;window.__thrifttoQuery="milk";${captureScript}`,
     );
   await page.setViewportSize({ width: 390, height: 800 });
   await page.addInitScript(hurry);
   const wrong = [];
-  for (const [name, cover, read, press] of mine) {
+  const check = async ([name, cover, read, press]) => {
     const is = (what, actual, expected) => {
       if (`${actual}` !== `${expected}`)
         wrong.push(`${name}: ${what} ${actual}, not ${expected}`);
@@ -787,33 +787,38 @@ async function overlayReplay(page, mine) {
       is("covered", /^covered/.test(capture.diagnostic.facts ?? ""), true);
     const [status, added, clicks] = await tap(cover(results));
     is("add", [status === "added", added, clicks], [press, +press, +press]);
-    if (press) continue;
+    if (press) return;
     is("set-up presses", await setup(cover), 0);
     is("Amazon Now presses", await now(cover), 0);
-  }
+  };
+  for (const one of mine)
+    await check(one).catch((error) =>
+      wrong.push(`${one[0]}: ${error.message}`),
+    );
   assert.deepEqual(wrong, []);
   if (mine[0] !== cases[0]) return;
   const free = (html) => html;
   assert.ok((await setup(free)) > 0, "the set-up presses on a free page");
   assert.ok((await now(free)) > 0, "Amazon Now's search is typed there");
   const through = dim("pointer-events:none");
-  assert.deepEqual(
-    await tap(
-      results + through.replace("<div", '<div id="over"'),
-      1,
-      "",
-      1,
-      3000,
-    ),
-    ["added", 1, 1],
-    "a sheet that closes in time",
-  );
+  for (const over of [through, sheet(lower, offer)])
+    assert.deepEqual(
+      await tap(
+        results + over.replace("<div", '<div id="over"'),
+        1,
+        "",
+        1,
+        3000,
+      ),
+      ["added", 1, 1],
+      `closes in time: ${over}`,
+    );
   // The other presses of the set-up: a link inside its box, and the box around a header's words.
   for (const [provider, url, html] of [
     [
       "amazon-now",
       "https://www.amazon.in/",
-      '<p id="GLUXMobilePostalCodeLink" style="width:200px;height:40px"><a href="#pin">Enter a pincode</a></p>',
+      '<p id="GLUXMobilePostalCodeLink" style="width:200px;height:40px"><a href="#pin" onclick="return false">Enter a pincode</a></p>',
     ],
     [
       "bigbasket",
@@ -870,7 +875,7 @@ for (const engine of [chromium, webkit]) {
       }),
     );
     assert.deepEqual(
-      done.flatMap(({ reason }) => (reason ? [reason.message] : [])),
+      done.flatMap(({ reason }) => (reason ? [reason.stack] : [])),
       [],
     );
   });
