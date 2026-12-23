@@ -5623,6 +5623,11 @@ test("JioMart's place is searched by area and city, and its first row of that na
     [saved(`<i>2 km</i>${lines()}`), saved(lines())],
     [saved(lines()), saved(lines(" 122002"))],
     [saved(lines(", India")), saved(lines())],
+    // The city under its other name, both times.
+    [
+      saved(`${lines()}<i>2 km</i>`).replace("Gurugram", "Gurgaon"),
+      saved(lines()).replace("Gurugram", "Gurgaon"),
+    ],
     ["", saved(lines(), '<p box="20 152 360 6">Saved addresses</p>')],
     ["", saved(lines(), '<i box="20 152 360 6">Home</i>')],
   ] as const) {

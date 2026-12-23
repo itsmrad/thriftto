@@ -739,9 +739,9 @@ function namedRow(row: HTMLElement) {
 }
 /** JioMart: the row's place, up to its city, stood there before we typed, whatever label, distance or PIN was beside it. */
 function placeStood(row: HTMLElement, stood: Set<string>) {
-  const parts = partsBare(row).map(cityName);
+  const parts = partsBare(row);
   const place = parts
-    .slice(0, parts.indexOf(cityName(chosenPlace().city)) + 1)
+    .slice(0, parts.map(cityName).indexOf(cityName(chosenPlace().city)) + 1)
     .join("")
     .replaceAll(" ", "");
   const before = new RegExp(
