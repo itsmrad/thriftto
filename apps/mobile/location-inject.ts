@@ -957,8 +957,13 @@ function pinOnCard(panel: HTMLElement, button: HTMLElement) {
   });
 }
 /** A label of the user's own over an address, as "Home, Flat 3". "Near Post Office" is a place's name. */
-const ownLabel = (box: Element) =>
-  texts(box, [...box.querySelectorAll(mapBox)]).some((text) =>
+const ownLabel = (box: Element) => {
+  // JioMart's old list, faded out and no longer to be touched, labels nothing. One that fades in can be touched.
+  const shown = visible(jiomartList, box);
+  const gone = [...box.querySelectorAll<HTMLElement>(jiomartList)].filter(
+    (el) => faded(el) && !shown.includes(el),
+  );
+  return texts(box, [...box.querySelectorAll(mapBox), ...gone]).some((text) =>
     text
       .split(/[\n,⌄|•·:()]/)
       .map(apart)
@@ -971,6 +976,7 @@ const ownLabel = (box: Element) =>
           ).test(part),
       ),
   );
+};
 /**
  * Whether the card a button belongs to shows our place: the nearest box around it that says more than the
  * button does. Our area elsewhere in the sheet isn't it.

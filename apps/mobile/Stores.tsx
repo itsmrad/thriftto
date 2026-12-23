@@ -1253,7 +1253,7 @@ export function StorePage({
     });
   }
   const onBlank = useEffectEvent(noHeader);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each page Minutes moves on to gets its own time.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each page Minutes moves on to gets its own time, and JioMart's steps after our row.
   useEffect(() => {
     if (!syncing) return;
     const timer = setTimeout(
@@ -1666,6 +1666,8 @@ export function StorePage({
               if (state === "choosing") {
                 chose.current = true;
                 if (leg.current === "start") leg.current = "row";
+                // JioMart's map and then its header each take their time after our row.
+                if (page.provider === "jiomart") setMoves((count) => count + 1);
                 return;
               }
               if (state === "confirming") {

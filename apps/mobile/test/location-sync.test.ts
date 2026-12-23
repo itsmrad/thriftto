@@ -6281,13 +6281,14 @@ test("JioMart confirms only on its map step, never on an address of the user's o
   // What is only left over in the map's window, faded out, empty or under the map, holds nothing back.
   const typed = (at: string, style = "") =>
     `<input type="text" value="Sample Area, Sample City" box="${at}" style="${style}">`;
-  const result = (at: string, style = "") =>
-    `<div class="AddressListModal__search-result-item" box="${at}" style="${style}">Mum, ${address}</div>`;
+  const result = (at: string, style = "", called = "Mum") =>
+    `<div class="AddressListModal__search-result-item" box="${at}" style="${style}">${called}, ${address}</div>`;
   const faded = "opacity:0;pointer-events:none";
   const under = "20 200 340 40";
   const beside = "20 535 340 20";
   for (const next of [
     step(google, undefined, typed(beside, faded) + result(beside, faded)),
+    step(google, undefined, result(beside, faded, "Home")),
     step(`<div role="listbox" box="${under}"></div>${google}`),
     step(typed(under) + google),
   ]) {
@@ -6300,6 +6301,9 @@ test("JioMart confirms only on its map step, never on an address of the user's o
   for (const next of [
     step(result(under) + google),
     step(google, undefined, typed(beside)),
+    step(google, undefined, result(beside, "opacity:0", "Home")),
+    // A mark without words, as beside an address: whose it is can't be told.
+    step(google, undefined, `<div role="radio" box="${beside}"></div>`),
     `<div role="dialog" box="0 300 400 500" style="${over}"><h2 box="20 310 300 30">Select your location</h2><button type="button" id="manual" box="20 460 300 40">Select manually</button></div>`,
     step(""),
     step(google, "Deliver here"),
