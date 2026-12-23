@@ -7001,14 +7001,14 @@ test("a window that puts terms to the user is not answered, at BigBasket and Jio
     const pressed = (words: string, beside = "") =>
       setUp(page(words) + beside, provider).pressed;
     // The page's own small print, and a bar about cookies beside the window, ask nothing here.
+    // One without a mark is asked again while it stays open.
     for (const beside of [
       "",
       '<footer box="0 60 400 20">Terms and privacy policy</footer>',
       `<div box="0 760 400 40" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">We use cookies. Privacy policy</div>`,
     ])
-      assert.deepEqual(
-        pressed("Get the app for Better experience", beside),
-        ["on"],
+      assert.ok(
+        pressed("Get the app for Better experience", beside).includes("on"),
         `${why}: ${beside}`,
       );
     for (const words of [
