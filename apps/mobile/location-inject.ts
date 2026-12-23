@@ -2275,32 +2275,20 @@ export function sync() {
       );
     });
     const field = fields[0] as HTMLInputElement | undefined;
-    const savedChoices =
-      target.provider === "amazon-now"
-        ? visible(
-            '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
-          )
-        : [];
-    const savedRows = savedChoices.filter(
-      (el) =>
-        !savedChoices.some(
-          (child) => child !== el && el.contains(child) && matches(child, true),
-        ),
-    );
+    // Amazon Now lists the user's own addresses. They are never pressed: such a list only says who is signed in.
+    const savedShown =
+      target.provider === "amazon-now" &&
+      visible(
+        '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
+      ).length > 0;
     // A password or a one-time code has ended the step above. A phone field can stand beside an address: only a
     // page with nothing else to use asks for a sign-in with it.
     const phones = visible("input[type=tel]").length;
     // Amazon asks for one on a page of its own, so here it says nothing about a guest.
-    if (
-      target.provider !== "amazon-now" &&
-      !chips.length &&
-      !field &&
-      !savedRows.length &&
-      phones
-    )
+    if (target.provider !== "amazon-now" && !chips.length && !field && phones)
       return ++signIns < 3 ? setTimeout(step, 300) : finish("login");
     signIns = 0;
-    const closed = !dialogs.length && !field && !savedRows.length;
+    const closed = !dialogs.length && !field && !savedShown;
     // Beside a phone field the page isn't clear, so its header isn't handed to the user to judge.
     if (closed && !phones) shown = chip;
     // Now's home couldn't set the place and offers no saved one: a guest would never
@@ -2313,7 +2301,7 @@ export function sync() {
         !nowHome ||
         target.waits ||
         selected ||
-        savedRows.length ||
+        savedShown ||
         observeSession(document, target.provider, false, true) === "signed-in"
       )
         return verdict(state);
@@ -2342,7 +2330,7 @@ export function sync() {
     held = matched ? held + 1 : 0;
     const suggested = minutes && typed ? minutesRows(stood) : undefined;
     const rows = saved
-      ? (suggested?.rows ?? savedRows)
+      ? (suggested?.rows ?? [])
       : visible(
           '[role=listbox] [role=option],[role=dialog] [role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[class*="LocationSearchList__LocationListItem"],.pac-item,[aria-label*="location suggestion" i],[class*="AddressSearch"] li,[class*="LocationSearch"] li,[data-testid*="location-result" i],.AddressListModal__search-results .AddressListModal__search-result-item',
         );
@@ -2653,15 +2641,12 @@ export function sync() {
           if (!press(apply[0], "step", choosing)) return verdict("manual");
         }
       }
-    } else if (
-      !selected &&
-      ((saved && !minutes) || (typed && field?.value === query))
-    ) {
+    } else if (!selected && typed && field?.value === query) {
       if (__DEV__ && !stable) trace("suggestions");
       const matchingPin = rows.filter((row) => matches(row, true));
       let choices = matchingPin.length
         ? matchingPin
-        : rows.filter((row) => matches(row, saved || query === target.pin));
+        : rows.filter((row) => matches(row, query === target.pin));
       const byName = target.provider === "jiomart" && query !== target.pin;
       if (unmarked || byName) {
         choices = rows.filter(
@@ -2728,19 +2713,15 @@ export function sync() {
         );
       if (target.provider === "instamart")
         choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
-      // Only an address row is pressed: nothing that agrees to something, and no saved address of another area.
+      // Only an address row is pressed: nothing that agrees to something.
       const found = choices.length;
-      const area = words(target.locality.split(",")[0] ?? "");
       choices = choices.filter((row) => {
         // A word beside the address speaks for the row, too.
         const said = saying(wholeRow(row, rows), target.locality);
         return (
           !refuses.test(said) &&
           !leadsOff.test(said) &&
-          !/\b(?:edit|delete|remove|add new)\b/i.test(said) &&
-          (!saved ||
-            guestPin ||
-            (!!area && ` ${words(label(row))} `.includes(` ${area} `)))
+          !/\b(?:edit|delete|remove|add new)\b/i.test(said)
         );
       });
       // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.

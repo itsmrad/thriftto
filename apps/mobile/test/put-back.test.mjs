@@ -68,23 +68,25 @@ test("instamart: sharing the location is left to the user, and the old place sta
   assert.match(said.at(-1), /:tap-share$/);
 });
 
+test("amazon-now: a saved address is left to the user, and the old place stays till then", async (t) => {
+  const { page, said } = await putBack(t, "amazon-now", { handler: "#bar" });
+  assert.match(page.header(), /110005/);
+  assert.ok(!page.presses.includes("picker"), page.presses.join());
+  assert.match(said.at(-1), /:manual$/);
+});
+
 // Minutes' way, with a search and a map page, has its own test: minutes-place.test.mjs.
 for (const provider of PROVIDERS.filter(
-  (name) => name !== "instamart" && name !== "flipkart-minutes",
+  (name) => !["instamart", "flipkart-minutes", "amazon-now"].includes(name),
 ))
   test(`${provider}: "Sync to stores" replaces another place in the store's header and confirms the new one`, async (t) => {
-    const { ui, page, host, said } = await putBack(t, provider, {
-      // At Amazon only the control with its known mark is pressed, never a part of it.
-      ...(provider === "amazon-now" && { handler: "#bar" }),
-    });
+    const { ui, page, host, said } = await putBack(t, provider);
     assert.match(page.header(), new RegExp(`${ours.area}|${ours.pin}`));
     assert.doesNotMatch(page.header(), /Karol Bagh|110005|New Delhi/);
     assert.ok(!page.presses.includes("elsewhere"), page.presses.join());
     assert.match(said.at(-1), /:synced$/);
     // The app hears of a choice before the page can load again.
     assert.ok(said.some((text) => text.includes(":choosing")));
-    // Its price search has the same address as its place page, which this harness can't tell apart.
-    if (provider === "amazon-now") return;
     // Only its prices are left, and they say nothing about the place.
     await ui.capture(host.split(".").at(-2), [], "login");
     assert.equal(
