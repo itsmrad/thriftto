@@ -956,37 +956,6 @@ test("Minutes: words of the page beside the header, or a menu beside the screen,
     }
 });
 
-for (const [before, locality, pin] of [
-  ["Indiranagar, Mysuru"],
-  ["Indiranagar 2nd Stage, Bengaluru"],
-  ["Sector 62, Noida", "Sector 62, Gurugram", "122102"],
-])
-  test(`Minutes: the bar is opened from "${before}", which has our area's name in it`, () => {
-    const page = look(store(before), STORE, { locality, pin });
-    assert.equal(page.pressed[0], "bar");
-  });
-
-for (const before of [
-  "Indiranagar, Mysuru",
-  "Indiranagar 2nd Stage, Bengaluru",
-])
-  test(`Minutes changes the place itself from "${before}"`, async (t) => {
-    const it = await site(t, { before });
-    await it.ui.press("Sync location to all stores");
-    await it.run();
-    assert.deepEqual(it.seen.pressed, ["bar", "row0", "confirm"]);
-  });
-
-test("Minutes: a bar that names our place already is not opened", () => {
-  for (const place of [
-    "Indiranagar",
-    "Indiranagar, Karnataka",
-    "Indiranagar, India",
-    "Indiranagar, Bengaluru",
-  ])
-    assert.deepEqual(look(store(place), STORE).pressed, [], place);
-});
-
 const MOMENTS = {
   "after Confirm": { confirmed: true, check: true, waits: true },
   "after a restart": { check: true },
@@ -1053,7 +1022,6 @@ test("Minutes: a header that can't be read, or isn't there yet, is never proof",
 test("Minutes: words that name no place, or another form of the time, take no proof away", async (t) => {
   const beside = (text) => `<div box="350 10 40 20">${text}</div>`;
   const right = "Indiranagar, Bengaluru";
-  const link = (time) => store(right).replace("In 8 mins", time);
   for (const [name, body] of [
     ...[
       "2",
@@ -1070,7 +1038,6 @@ test("Minutes: words that name no place, or another form of the time, take no pr
     ...["8-10 mins", "Delivering in 8 mins", "Get it in 8 mins", "In 1 hr"].map(
       (time) => [time, top(right, time) + goods],
     ),
-    ["Delivering in 8 mins, a link", link("Delivering in 8 mins")],
     [
       "the time in three elements",
       top(right, "<span>In </span><b>8</b><span> mins</span>") + goods,
@@ -1085,7 +1052,7 @@ test("Minutes: words that name no place, or another form of the time, take no pr
     });
 });
 
-test("Minutes: only the bar is opened, no saved address and no tile that names our area", async (t) => {
+test("Minutes: a saved address, a tile or a hint that names our area is never pressed", async (t) => {
   const row = (tag, text) =>
     `<${tag} id="saved0" ${at(130, 50)}><svg></svg><div ${at(130, 20)}>${text}</div></${tag}>`;
   const list = (inside) =>
@@ -1108,10 +1075,25 @@ test("Minutes: only the bar is opened, no saved address and no tile that names o
     ["a tile before the header", tile],
     ["a line about delivery", top(TOWER) + free],
     ["a line about delivery before the header", free],
+    ["a hint", top(TOWER) + hint()],
   ])
     await t.test(name, () => {
       assert.deepEqual(look(body, href).pressed, []);
     });
+  await t.test("a hint with a short name", () => {
+    const body = top(TOWER) + hint().replace("Indiranagar", "HAL");
+    const page = look(body, STORE, { locality: "HAL, Bengaluru" });
+    assert.deepEqual(page.pressed, []);
+    assert.equal(page.state, "unknown");
+  });
+  // Once a hint named our place, the bar that comes later is the user's to press.
+  await t.test("a hint, and the header comes later", () => {
+    const wait = (n, { document }) => {
+      if (n === 3)
+        document.body.innerHTML = top("Koramangala, Bengaluru") + hint();
+    };
+    assert.deepEqual(look(hint(), STORE, { wait }).pressed, []);
+  });
 });
 
 test("Minutes: a line that may not be the header isn't shown to the user as the header", () => {

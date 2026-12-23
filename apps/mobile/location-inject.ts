@@ -492,8 +492,6 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   const pins = text.match(/\b\d{6}\b/g);
   // Another PIN refuses wherever it stands. In the header ours is proof only where the user can see it.
   if (pins && !pins.every((pin) => pin === target.pin)) return false;
-  if (deliveryChip && target.provider === "flipkart-minutes" && !leads(el))
-    return false;
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   if (deliveryChip ? shownPins(el).length : pins) return true;
   // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
@@ -633,13 +631,9 @@ const partsBare = (el: Element, parts = shownPlace(el)) =>
         .join(" "),
     )
     .filter(Boolean);
-/** The delivery time, as Minutes writes it over the place. */
-const minutesTime =
-  /^(?:(?:deliver(?:y|ing) |get it )?in )?\d+(?: \d+)? ?(?:min(?:s|utes?)?|hrs?|hours?)$/;
 /** Minutes' header without a sector or a street between our area and city. Anything else there stays, and refuses. */
 function minutesParts(el: Element) {
   const parts = partsBare(el);
-  while (minutesTime.test(parts[0] ?? "")) parts.shift();
   return blinkitParts(parts) ?? parts;
 }
 const hasOurCity = (parts: string[]) => {
@@ -688,34 +682,20 @@ function otherBar() {
     (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
   )[0];
 }
-/** Minutes' header names our place already, if only without its city: the window would ask a guest to sign in. */
-function namedInBar(el: HTMLElement) {
-  const { area, city, within } = chosenPlace();
-  if (!city) return mentionsArea(el);
-  const [first, ...rest] = minutesParts(el);
-  return (
-    first === area &&
-    rest.every((part) => {
-      const state = stateName(part);
-      return (
-        within.includes(part) ||
-        region.test(part) ||
-        hasOurCity([part]) ||
-        (!!state && fitsPin(state))
-      );
-    })
-  );
-}
+/** The delivery time, as Minutes writes it over the place. */
+const minutesTime =
+  /^(?:(?:deliver(?:y|ing) |get it )?in )?\d+(?: \d+)? ?(?:min(?:s|utes?)?|hrs?|hours?)$/;
 /** Words of Minutes' page that name no place, and the count on the basket. */
 const pageWord =
   /^(?:log ?in(?: sign ?up)?|sign ?in|cart|(?:my )?account|profile|search|flipkart(?: minutes)?|minutes|back|change|\d{1,2})$/;
 /**
- * Whether this is Minutes' header. It was only ever seen with the delivery time directly over the place: without the
+ * At Minutes, whether this is its header. It was only ever seen with the delivery time directly over the place: without the
  * time there the header is still empty, or elsewhere. And no other text stands above or beside it, as that may be the
  * header: a building there has no comma.
  */
 function leads(bar: HTMLElement) {
-  if (bar.matches(minutesMark)) return true;
+  if (target.provider !== "flipkart-minutes" || bar.matches(minutesMark))
+    return true;
   const { top, bottom } = bar.getBoundingClientRect();
   // The page's own header element is one without the time, too.
   let timed = !!bar.closest("header,[role=banner]");
@@ -765,9 +745,6 @@ function leads(bar: HTMLElement) {
   }
   return timed;
 }
-/** It has our area's name or PIN in it, but may be a tile or a hint and not the header: neither pressed nor shown to the user as the header. */
-const stray = (chip: HTMLElement) =>
-  (mentionsArea(chip) || shownPins(chip).includes(target.pin)) && !leads(chip);
 /** Every text on the page, each as the words of its element. It stays in the page. */
 const pageTexts = () =>
   new Set(
@@ -1941,6 +1918,7 @@ export function watch() {
         !interruption() &&
         !covered() &&
         matches(chip, needsPin(), true) &&
+        leads(chip) &&
         !namesElsewhere(chip)
       )
         now = label(chip);
@@ -2013,6 +1991,8 @@ export function sync() {
   /** Minutes: how many looks in a row have found the same "Confirm" again. */
   let agreed = 0;
   let shown: HTMLElement | undefined;
+  /** Minutes: a line named our place that may not be the header. */
+  let doubted = false;
   let interrupted = false;
   // amazon.in after Now's home had no place control: nothing is touched before it says guest.
   let unread = !!target.askAccount;
@@ -2577,10 +2557,9 @@ export function sync() {
     signIns = 0;
     const closed = !dialogs.length && !field && !savedShown;
     // Beside a phone field the page isn't clear, so its header isn't handed to the user to judge.
-    // A yes to a hint that names our place would confirm it. One that surely names another place still warns.
+    // A yes to a line that may be a hint would confirm it. One that surely names another place still warns.
     if (closed && !phones)
-      shown =
-        minutes && chip && stray(chip) && !headerPlace() ? undefined : chip;
+      shown = chip && !leads(chip) && !headerPlace() ? undefined : chip;
     // Now's home couldn't set the place and offers no saved one: a guest would never
     // get a PIN there, so the app goes on to amazon.in. A connected store that is only
     // read again stays where it is.
@@ -2612,11 +2591,15 @@ export function sync() {
           : "manual",
       );
     const pinRequired = needsPin();
-    const matched =
+    const ours =
       !!chip &&
       matches(chip, pinRequired, true) &&
       (!target.confirmed || namesBoth(chip)) &&
       !(target.moved && namesElsewhere(chip));
+    const matched = ours && leads(chip);
+    // A hint may name our place while the header doesn't: nothing is touched, and the user sets the place.
+    doubted ||= closed && ours && !matched && !target.check;
+    if (doubted && !matched) return setTimeout(step, 300);
     held = matched ? held + 1 : 0;
     const suggested = minutes && typed ? minutesRows(stood) : undefined;
     const rows = saved
@@ -2845,10 +2828,8 @@ export function sync() {
       !selected &&
       !typed &&
       !(target.provider === "instamart" && detected) &&
-      !(
-        minutes &&
-        (minutesWindow() || (chip && (namedInBar(chip) || stray(chip))))
-      )
+      // The right name without its city: Minutes would only ask a guest to sign in there.
+      !(minutes && (minutesWindow() || (chip && mentionsArea(chip))))
     ) {
       const bar = minutes && !chip ? otherBar() : undefined;
       const controls = bar
