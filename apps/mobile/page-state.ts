@@ -1,5 +1,5 @@
 import { interruption } from "./address-search";
-import { covers, dialogs, shown } from "./cover";
+import { covers, dialogs, measurable, shown, visible } from "./cover";
 import { capturePath } from "./paths";
 import { stopWords } from "./stop-words";
 
@@ -41,6 +41,31 @@ export function instamartWall() {
 export const addressPrompt =
   /(?:select|enter|detect|choose|set|add) (?:your )?(?:delivery )?(?:location|address|pincode)/i;
 
+/**
+ * JioMart's own question for a place (its words were seen 23 Dec 2026). Behind it stand products of a place that
+ * JioMart chose by itself, so they say nothing about the user's. A closed one may wait beside the screen.
+ */
+function jiomartAsks() {
+  if (!/(^|\.)jiomart\.com$/.test(location.hostname)) return false;
+  // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden words.
+  const text = document.body?.innerText ?? "";
+  if (!/select your location/i.test(text) || !/select manually/i.test(text))
+    return false;
+  return [...document.querySelectorAll<HTMLElement>("body *")].some((el) => {
+    if (!/^\s*select manually\s*$/i.test(el.textContent ?? "") || !visible(el))
+      return false;
+    if (el.checkVisibility?.({ opacityProperty: true }) === false) return false;
+    if (!measurable()) return true;
+    const box = el.getBoundingClientRect();
+    return (
+      box.bottom > 0 &&
+      box.top < innerHeight &&
+      box.right > 0 &&
+      box.left < innerWidth
+    );
+  });
+}
+
 /** `ended`: this is the last look. */
 export function pageState(found: number, ended = false): Page {
   if (
@@ -78,5 +103,6 @@ export function pageState(found: number, ended = false): Page {
   )
     return "location";
   if (!found && addressPrompt.test(text)) return "location";
+  if (found && jiomartAsks()) return "location";
   return "ok";
 }

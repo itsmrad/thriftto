@@ -47,8 +47,14 @@ const TEXT = /\bjiomart quick\b|\bquick delivery\b/i;
  * JioMart's own words, each tested against one element's whole text.
  * Empty until read on the real page: without them a card stays "not confirmed".
  */
-const JIOMART_WORDS: Words = { later: [], notHere: [] };
+const JIOMART_WORDS: Words = {
+  laterList: [/^delivery in \d{1,2} days or more$/i],
+  later: [],
+  notHere: [],
+};
 type Words = {
+  /** The line over a whole list whose cards say nothing of their delivery. */
+  laterList: readonly RegExp[];
   /** A card's delivery line that means later than quick delivery. */
   later: readonly RegExp[];
   /** JioMart's sentence that it doesn't deliver at this place. */
@@ -71,6 +77,50 @@ function saysNotHere(doc: Document, words: Words): boolean {
       says(el, words.notHere),
   );
 }
+
+const CARD = "[data-product-slug]";
+const HEADING = "h1, h2, h3, h4, h5, h6, [role=heading]";
+
+/** The cards of the list that such a line stands over. None if the page doesn't show which list it belongs to. */
+function laterCards(doc: Document, words: Words): Set<Element> {
+  const found = new Set<Element>();
+  const lines = [...doc.querySelectorAll("body *")].filter(
+    (el) =>
+      !el.closest(`script, style, template, [hidden], ${CARD}`) &&
+      el.checkVisibility?.() !== false &&
+      says(el, words.laterList) &&
+      ![...el.children].some((child) => says(child, words.laterList)),
+  );
+  /** Another heading or another such line begins another list. */
+  const begins = (el: Element) =>
+    lines.some((line) => el.contains(line)) ||
+    [el, ...el.querySelectorAll(HEADING)].some(
+      (part) => part.matches(HEADING) && !part.closest(CARD),
+    );
+  for (const line of lines) {
+    let at = line;
+    for (let box = at.parentElement; box; box = box.parentElement) {
+      const children = [...box.children];
+      const after = children.slice(children.indexOf(at) + 1);
+      const end = after.findIndex(begins);
+      const cards = (end < 0 ? after : after.slice(0, end)).flatMap((el) =>
+        el.matches(CARD) ? [el] : [...el.querySelectorAll(CARD)],
+      );
+      for (const card of cards) found.add(card);
+      // With cards only before it in its box, it is no line over a list.
+      if (cards.length || end >= 0 || box.querySelector(CARD)) break;
+      at = box;
+    }
+  }
+  return found;
+}
+
+/** JioMart's sign for quick delivery, as a class or as a word of its own. */
+const looksQuick = (card: Element) =>
+  !!card.querySelector(".quickDelivery") ||
+  [...card.querySelectorAll("*")].some((el) =>
+    /^quick$/i.test((el.textContent ?? "").trim()),
+  );
 
 function digitId(value: unknown): string | undefined {
   const raw =
@@ -281,13 +331,15 @@ function listing(doc: Document, url: URL, words: Words): PageRead | undefined {
     cardsSeen: cards.length,
   };
   const seen = new Set<string>();
+  const inLaterList = laterCards(doc, words);
   const later = [...cards].filter(
     (card) =>
-      !card.querySelector(".quickDelivery") &&
-      says(
-        card.querySelector(".productCard__deliveryPromiseMessage"),
-        words.later,
-      ),
+      !looksQuick(card) &&
+      (inLaterList.has(card) ||
+        says(
+          card.querySelector(".productCard__deliveryPromiseMessage"),
+          words.later,
+        )),
   ).length;
   for (const card of cards) {
     if (result.candidates.length >= 40) break;

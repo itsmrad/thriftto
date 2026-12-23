@@ -24,7 +24,6 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { WebView } from "react-native-webview";
 import { bridge, canInspect, visibleDecision } from "./bridge";
 import {
   acceptCapture,
@@ -59,6 +58,7 @@ import {
   Icon,
   scheme,
 } from "./ui";
+import { hosted, WebView } from "./WebView";
 
 type BrowserProps = {
   ref?: Ref<WebView>;
@@ -426,7 +426,7 @@ export default function Shop({
               const decision = visibleDecision(target, true);
               if (decision === "external") {
                 confirmExternal(target);
-              } else if (decision === "load") {
+              } else if (decision === "load" && hosted(target)) {
                 setUri(target);
                 setPageUrl(target);
               }

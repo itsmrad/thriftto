@@ -1345,3 +1345,48 @@ test("the development log says how often a page loaded and its last error status
     "[thriftto-search] instamart: www.swiggy.com/instamart/search · error · 0 ms · 0 cards · not parsed · loads 1 · status 503",
   ]);
 });
+
+test("JioMart's own question for a place counts with products behind it", () => {
+  const { buildSync } = require("esbuild") as typeof import("esbuild");
+  const [script] = buildSync({
+    entryPoints: [require.resolve("../page-state.ts")],
+    bundle: true,
+    write: false,
+    format: "iife",
+    globalName: "reader",
+  }).outputFiles;
+  const read = (
+    html: string,
+    found: number,
+    url = "https://www.jiomart.com/products?q=milk",
+  ) => {
+    const { document } = parseHTML(`<html><body>${html}</body></html>`);
+    Object.defineProperty(document.body, "innerText", {
+      get: () => document.body.textContent,
+    });
+    return runInNewContext(`${script?.text}reader.pageState(${found})`, {
+      document,
+      location: new URL(url),
+      URL,
+      innerWidth: 390,
+      innerHeight: 844,
+    });
+  };
+  const products = "<main><article>Sample Milk 500 ml ₹29</article></main>";
+  const ask = (button = "<button><svg></svg> Select manually</button>") =>
+    `<div><h2>Select your location</h2><p>Please enable location permission</p>${button}<button>Use my location</button></div>`;
+  assert.equal(read(products + ask(), 14), "location");
+  assert.equal(read(products + ask(), 0), "location");
+  assert.equal(read(products, 14), "ok");
+  // Only one half of it, a closed one, or another store's page.
+  assert.equal(read(`<p>Select your location</p>${products}`, 14), "ok");
+  assert.equal(read(`<button>Select manually</button>${products}`, 14), "ok");
+  assert.equal(
+    read(products + ask("<button hidden>Select manually</button>"), 14),
+    "ok",
+  );
+  assert.equal(
+    read(products + ask(), 14, "https://www.zepto.com/search?query=milk"),
+    "ok",
+  );
+});

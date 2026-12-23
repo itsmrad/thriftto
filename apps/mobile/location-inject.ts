@@ -616,9 +616,9 @@ function blinkitHeader(line: HTMLElement) {
   return !!place && provesChosen(line, place);
 }
 
-/** The parts of a place as the page shows them, without our own PIN. Another number stays, and then nothing fits. */
-const partsBare = (el: Element) =>
-  shownPlace(el)
+/** The parts of a place without our own PIN. Another number stays, and then nothing fits. */
+const partsBare = (el: Element, parts = shownPlace(el)) =>
+  parts
     .map((part) =>
       part
         .split(" ")
@@ -639,6 +639,35 @@ const savedHeading = () =>
   visible("body *").find(
     (el) => !el.childElementCount && /^saved addresses$/i.test(label(el)),
   );
+/**
+ * Minutes' bar while it names another place: the topmost "Area, City" at the header's place, whatever it names. It
+ * is only opened, and the window then proves itself by its own words. That the place is ours is read elsewhere.
+ */
+function otherBar() {
+  const bars = visible("body *").filter((el) => {
+    const box = el.getBoundingClientRect();
+    const parts = shownPlace(el);
+    return (
+      box.top >= 0 &&
+      box.top + box.height <= 230 &&
+      label(el).length < 150 &&
+      parts.length > 1 &&
+      parts.length < 7 &&
+      /\p{L},\s*\p{L}/u.test(label(el)) &&
+      !/₹|%|\b(?:off|add|\d+ ?min(?:s|utes?)?$)\b/i.test(label(el)) &&
+      !leadsOff.test(label(el)) &&
+      ![el, el.parentElement].some((at) =>
+        at?.querySelector("img,picture,button,[role=button],input"),
+      ) &&
+      !el.closest(
+        "a[href],button,form,main,section,article,footer,[role=dialog]",
+      )
+    );
+  });
+  return innermost(bars).sort(
+    (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
+  )[0];
+}
 /** Every text on the page, each as the words of its element. It stays in the page. */
 const pageTexts = () =>
   new Set(
@@ -775,10 +804,12 @@ function minutesConfirm() {
         .filter((part) => !mapCardWords.has(part)),
     ),
   ];
+  // A sector or a street may stand between, as in "DLF Phase 1, Sector 26, Gurugram": the PIN is ours, too.
+  const parts = blinkitParts(partsBare(card, place));
   return place[0] === chosenPlace().area &&
-    hasOurCity(partsBare(card)) &&
+    parts &&
     shownPins(card).length === 1 &&
-    provesChosen(card, place)
+    provesChosen(card, parts)
     ? button
     : undefined;
 }
@@ -1144,6 +1175,8 @@ const permitted = () =>
 const boxes =
   "input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]";
 
+/** Instamart says it to a guest only. */
+const guestLine = "login to see your saved addresses";
 /** All that each store's location window says, its buttons included. Anything more, and the user taps. */
 const placeQuestions: Partial<Record<Provider, string[]>> = {
   bigbasket: [
@@ -1156,7 +1189,7 @@ const placeQuestions: Partial<Record<Provider, string[]>> = {
   instamart: [
     "share location to find the closest instamart store",
     "search for an area or address",
-    "login to see your saved addresses",
+    guestLine,
     "share location",
     "or",
     "close",
@@ -1174,30 +1207,202 @@ function placeWindow(control: Element) {
     box = outer;
   return box;
 }
-/** What a window says besides the `known` words. */
+/** What an element says, its hidden words included, without the elements in `skip`. */
+function texts(node: Node, skip: Node[] = []): string[] {
+  if (skip.includes(node)) return [];
+  if (node.nodeType === 3) return [node.textContent ?? ""];
+  const el = node as Element;
+  if (el.matches?.("[hidden],svg,style,script")) return [];
+  return [
+    // Words a window shows or reads out without a text of their own count as well.
+    ...["aria-label", "alt", "title", "placeholder", "value"].map(
+      (name) => el.getAttribute?.(name) ?? "",
+    ),
+    ...Array.from(el.childNodes).flatMap((child) => texts(child, skip)),
+  ];
+}
+/** As the eye reads it: no accents, no letters in another width, nothing without a width. */
+const clean = (text: string) =>
+  text
+    .normalize("NFKD")
+    .replace(/[\p{M}\p{Cf}]/gu, "")
+    .trim();
+/** Its words, joined ones apart: "TermsOfUse" is three. */
+const apart = (text: string) =>
+  words(clean(text).replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
+/** Signs no address has, and letters this script can't judge. */
+const oddSigns = /[₹%!?]|(?!\p{Script=Latin})\p{L}/u;
+/**
+ * Words that ask, offer, bind or speak to the user, most by how they begin. A street that begins like one only
+ * leaves the tap to the user. Known limit: a line shaped fully like an address with a word nobody listed here
+ * still counts as an address.
+ */
+const notAnAddress =
+  /\b(?:term(?!inal)|t and cs?\b|tncs?\b|tcs\b|condition|polic(?:y|ies)|privacy|agree|accept|consent|notif|alert|updat|subscri|offer|allow|log ?in\b|sign ?in\b|sign ?up\b|order|reorder|preorder|place ?order|pay|prepay|autopay|paid|prepaid|upi\b|gpay|phone ?pe\b|net ?banking|cash|cod\b|emi\b|credit|debit|cards?\b|wallet|fees?\b|charg|costs?\b|prices?\b|amount|bill(?:s|ed|ing)?\b|refund|rs\d*\b|rupee|inr\d*\b|dues?\b|buy|purchas|check ?out|carts?\b|whatsapp|messag|sms\b|otp\b|confirm|verif|continu|proceed|click|tap(?:s|ped|ping)?\b|add(?:s|ed|ing)?\b|edit|delet|remov|shar(?:e[sd]?|ing)\b|your?\b|we\b|our\b)/;
+/**
+ * An entry of the user's own address list, or several: each has a number, a PIN or a state, and three parts or
+ * more between commas. It is read here only: nothing of it is kept, sent or named in a log.
+ */
+function savedEntry(node: Node): boolean {
+  const said = texts(node).map(clean).filter(Boolean);
+  if (
+    said.some((text) => {
+      const plain = text.replaceAll("&", " and ");
+      return (
+        oddSigns.test(text) ||
+        [words(plain), apart(plain)].some((words) => notAnAddress.test(words))
+      );
+    })
+  )
+    return false;
+  const parts = Array.from(node.childNodes).filter((child) =>
+    texts(child).some(clean),
+  );
+  // Every part counts, so nothing hides beside an address.
+  if (parts.length > 1 || (parts[0] && said.length > 1)) {
+    const entries = parts.filter(savedEntry);
+    return (
+      entries.length > 0 &&
+      parts.every(
+        (part) =>
+          entries.includes(part) ||
+          /^(?:home|work|office|other)$/.test(words(texts(part).join(" "))),
+      ) &&
+      // Words of the entry itself that are only read out stop it, too.
+      said.length === parts.flatMap((part) => texts(part)).filter(clean).length
+    );
+  }
+  if (parts[0]?.nodeType === 1) return savedEntry(parts[0]);
+  const text = said[0] ?? "";
+  return (
+    said.length === 1 &&
+    /\d/.test(text) &&
+    text.length < 200 &&
+    text.split(",").length > 2 &&
+    (/\b[1-9]\d{5}\b/.test(text) ||
+      text.split(",").some((part) => !!stateName(words(part))))
+  );
+}
+/** At Instamart "Saved addresses" and all that follows it in its block, if that is only addresses. None is ever pressed. */
+function savedList(box: Element): Element[] {
+  if (target.provider !== "instamart") return [];
+  const heads = [...box.querySelectorAll("*")].filter(
+    (el) =>
+      !el.childElementCount &&
+      words(el.textContent ?? "") === "saved addresses",
+  );
+  let head: Element | null = heads[0] ?? null;
+  if (heads.length !== 1 || !head) return [];
+  while (head && head !== box && !head.nextElementSibling)
+    head = head.parentElement;
+  if (
+    !head ||
+    head === box ||
+    words(texts(head).join(" ")) !== "saved addresses"
+  )
+    return [];
+  const list: Element[] = [head];
+  for (let el = head.nextElementSibling; el; el = el.nextElementSibling)
+    list.push(el);
+  return list.slice(1).every(savedEntry) ? list : [];
+}
+/** What a window says besides the `known` words and the user's own address list. */
 function otherWords(box: Element, known: string[]) {
-  const texts = (node: Node): string[] => {
-    if (node.nodeType === 3) return [node.textContent ?? ""];
-    const el = node as Element;
-    if (el.matches?.("[hidden],svg,style,script")) return [];
-    return [
-      // Words a window shows or reads out without a text of their own count as well.
-      ...["aria-label", "alt", "title", "placeholder", "value"].map(
-        (name) => el.getAttribute?.(name) ?? "",
-      ),
-      ...Array.from(el.childNodes).flatMap(texts),
-    ];
-  };
-  let rest = ` ${texts(box).map(words).filter(Boolean).join(" ")} `;
+  let rest = ` ${texts(box, savedList(box)).map(words).filter(Boolean).join(" ")} `;
   for (const part of known)
     while (rest.includes(` ${part} `)) rest = rest.replace(` ${part} `, " ");
   return rest.trim();
+}
+/** A row, a link, another button or a click handler around this one gets its click, too. Real links and labels are refused elsewhere. */
+function wrapped(control: Element, box: Element) {
+  const around =
+    "[onclick],button,li,tr,[role=button],[role=link],[role=listitem],[role=option],[role=row],[role=menuitem]";
+  const button = control.closest("button,[role=button]");
+  const own = words(control.textContent ?? "");
+  // The words of a button may have a mark of their own in it: that is one button.
+  const whole =
+    button &&
+    texts(button).every((text) => !words(text) || words(text) === own);
+  const outer = (whole ? button : control).parentElement?.closest(around);
+  return !!outer && outer !== box && box.contains(outer);
+}
+/** Instamart's window as a guest sees it: there is no address of the user's own to touch. */
+function guestWindow(control: Element) {
+  const box = placeWindow(control);
+  return (
+    !!box &&
+    !savedList(box).length &&
+    texts(box).some((text) => words(text) === guestLine)
+  );
+}
+/** Instamart's step for the point just shared: a window without a label or a row of an address list, and no such list on the page. */
+function sharedStep(button: HTMLElement) {
+  const box = placeWindow(button) ?? sheetAround(button);
+  const says = (root: Element) =>
+    ` ${texts(root).map(apart).filter(Boolean).join(" ")} `;
+  return (
+    !!box &&
+    !wrapped(button, box) &&
+    !/ (?:home|work|office|others?) /.test(says(box)) &&
+    !/ saved address/.test(
+      says(document.body).replaceAll(` ${guestLine} `, " "),
+    )
+  );
+}
+/** The texts of an element, each whole: an area is not the longer address that ends with it. */
+const wholeTexts = (el: Element) =>
+  `|${texts(el).map(words).filter(Boolean).join("|")}|`;
+/**
+ * A row of the user's own, not a search result: it has an address label, comes after a "Saved addresses" heading
+ * or stood there before anything was typed (`before`). A result that looks like one is the user's to tap.
+ */
+function ownRow(
+  row: HTMLElement,
+  rows: readonly HTMLElement[],
+  before: string,
+) {
+  const all = [...document.querySelectorAll("*")];
+  const heading = all.findIndex(
+    (el) =>
+      !el.matches("script,style") &&
+      [...el.childNodes].some((node) => {
+        const text = node.nodeType === 3 ? words(node.textContent ?? "") : "";
+        return /\bsaved address/.test(text) && text !== guestLine;
+      }),
+  );
+  return (
+    (heading >= 0 && all.indexOf(row) >= heading) ||
+    before.includes(wholeTexts(row)) ||
+    texts(wholeRow(row, rows)).some((text) =>
+      text
+        .split(/[\n,⌄|•·:]/)
+        .some((part, at) =>
+          (at
+            ? /^(?:home|work|office|others?)$/
+            : /^(?:home|work|office|others?)\b/
+          ).test(apart(part)),
+        ),
+    )
+  );
+}
+/** The heading of the address list stands there, and nothing under it yet. */
+function listLoading(control: Element) {
+  const box = placeWindow(control);
+  return (
+    !!box &&
+    /^saved addresses(?: loading| please wait)?$/.test(
+      otherWords(box, placeQuestions.instamart ?? []),
+    )
+  );
 }
 function onlyAsksForPlace(control: Element, known: string[]) {
   const box = placeWindow(control);
   // What a frame says can't be read.
   return (
-    !!box && !box.querySelector(`${boxes},iframe`) && !otherWords(box, known)
+    !!box &&
+    !box.querySelector(`${boxes},iframe`) &&
+    !(target.provider === "instamart" && wrapped(control, box)) &&
+    !otherWords(box, known)
   );
 }
 
@@ -1217,6 +1422,7 @@ function whyNoShare(): ShareRule | undefined {
   if (!box) return "no window";
   if (box.querySelector(boxes)) return "tick box";
   if (box.querySelector("iframe")) return "frame";
+  if (wrapped(share, box)) return "in a row or link";
   const rest = otherWords(box, placeQuestions.instamart ?? []);
   if (/\b(?:terms|policy|agree|accept|consent)/.test(rest)) return "terms";
   if (/\bnotif/.test(rest)) return "notifications";
@@ -1471,6 +1677,10 @@ export function sync() {
   let asked = 0;
   /** In how many looks in a row the header has shown our place. */
   let held = 0;
+  /** Instamart: what stood around the search field before thriftto typed. */
+  let beforeTyping = "";
+  /** Instamart: "Share location" was pressed on this page for a guest. */
+  let guestShare = false;
   /** Instamart: something of the page stands there, so what it lacks is judged. */
   let drawn = false;
   let blankWaits = 0;
@@ -1972,7 +2182,11 @@ export function sync() {
         // The header can render after the sheet: wait about 2 s to know the old address.
         if (!headerParts().length && headerWaits++ < 6)
           return setTimeout(step, 300);
+        // So can the rows of the address list. Every check runs again before the press.
+        if (permitted() && ticks < 30 && listLoading(leaf[0]))
+          return setTimeout(step, 300);
         detected = true;
+        guestShare = guestWindow(leaf[0]);
         if (__DEV__) trace("detect");
         // The user's own tap still gets the chosen point: see the listener above.
         if (!press(leaf[0], "permission")) return finish("manual");
@@ -1983,7 +2197,10 @@ export function sync() {
       minutes &&
       !target.check &&
       !target.byHand &&
-      location.pathname === "/hyperlocal-preview-page" &&
+      // The window has a page of its own, or lies over the store's.
+      /^\/(?:hyperlocal-preview-page|flipkart-minutes-store)$/.test(
+        location.pathname,
+      ) &&
       !!chosenPlace().city &&
       !!savedHeading();
     const fields = visible(
@@ -2182,6 +2399,12 @@ export function sync() {
       if (
         confirm.length === 1 &&
         button &&
+        // A signed-in user's card, or one after a reload, may be a saved address without a label: the user's.
+        (target.provider !== "instamart" ||
+          (guestShare &&
+            seenText(button) !== "deliver here" &&
+            // The outermost box of the button comes first.
+            sharedStep(found.find((box) => box.contains(button)) ?? button))) &&
         onOurCard(button, true) &&
         pressable(button)
       ) {
@@ -2273,13 +2496,15 @@ export function sync() {
       // The right name without its city: Minutes would only ask a guest to sign in there.
       !(target.provider === "flipkart-minutes" && chip && mentionsArea(chip))
     ) {
-      const controls =
-        chip &&
-        // Only Minutes' own bar is a link without an address.
-        !chip.closest(
-          `form,article,${target.provider === "flipkart-minutes" ? "a[href]" : "a"}:not(#nav-global-location-popover-link)`,
-        ) &&
-        !chip.matches("header,nav,[role=banner]")
+      const bar = minutes && !chip ? otherBar() : undefined;
+      const controls = bar
+        ? [bar]
+        : chip &&
+            // Only Minutes' own bar is a link without an address.
+            !chip.closest(
+              `form,article,${target.provider === "flipkart-minutes" ? "a[href]" : "a"}:not(#nav-global-location-popover-link)`,
+            ) &&
+            !chip.matches("header,nav,[role=banner]")
           ? [chip]
           : visible(
               'button,[role="button"],header [aria-label],[aria-label*="location" i],[aria-label*="address" i]',
@@ -2342,6 +2567,8 @@ export function sync() {
     ) {
       typed = true;
       if (minutes) stood = pageTexts();
+      if (target.provider === "instamart")
+        beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
         guestPin ||
         target.provider === "jiomart" ||
@@ -2440,6 +2667,8 @@ export function sync() {
                 row,
             ),
         );
+      if (target.provider === "instamart")
+        choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
       // Only an address row is pressed: nothing that agrees to something, and no saved address of another area.
       const found = choices.length;
       const area = words(target.locality.split(",")[0] ?? "");
@@ -2470,6 +2699,14 @@ export function sync() {
               ) && !el.closest("a"),
           );
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
+            // Such a button may stand on a saved address: at Instamart it is the user's.
+            if (
+              target.provider === "instamart" &&
+              /\bconfirm\b|\b(?:submit|apply|go) (?:location|address)\b/.test(
+                words(label(buttons[0])),
+              )
+            )
+              return verdict("manual");
             if (costs.test(saying(root, target.locality)))
               return verdict("manual");
             applied = true;
