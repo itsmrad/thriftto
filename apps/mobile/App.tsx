@@ -256,6 +256,8 @@ export function Locations({
   const input = useRef<TextInputInstance>(null);
   const cancel = useRef<(() => void) | null>(null);
   useEffect(() => () => cancel.current?.(), []);
+  /** The area as typed, while a look-up's city stands behind it. That city belongs to that PIN only. */
+  const typed = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (design.ios && message)
       AccessibilityInfo.announceForAccessibility(message);
@@ -273,7 +275,10 @@ export function Locations({
     stop();
     setPin(pin);
     setFound(city);
-    setLocality(withCity(locality, city));
+    const text = typed.current ?? locality;
+    const next = withCity(text, city);
+    typed.current = next === text ? undefined : text;
+    setLocality(next);
     setMessage(
       city
         ? `Suggested PIN: ${pin}, city: ${city}. Check both before syncing.`
@@ -382,6 +387,7 @@ export function Locations({
             value={value}
             onChangeText={(text) => {
               stop();
+              if (update === setLocality) typed.current = undefined;
               update(text);
             }}
             style={s.input}
@@ -419,6 +425,8 @@ export function Locations({
           value={pin}
           onChangeText={(value) => {
             stop();
+            setLocality(typed.current ?? locality);
+            typed.current = undefined;
             setPin(value);
           }}
           onFocus={() => {

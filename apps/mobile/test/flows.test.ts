@@ -1638,6 +1638,41 @@ test("for an area typed for elsewhere, the current location's PIN is named with 
   }
 });
 
+test("a looked-up city does not outlive the PIN it came with", async () => {
+  let at = ["560001", "Bengaluru"];
+  const form = addressForm(() => [
+    { isoCountryCode: "IN", postalCode: at[0], city: at[1] },
+  ]);
+  form.type("Area or locality", "DLF Phase 5");
+  await form.lookUp("Use current location");
+  form.type("Six-digit Indian PIN", "122009");
+  assert.equal(form.saved(), "DLF Phase 5 / 122009");
+  await form.lookUp("Use current location");
+  at = ["122002", "Gurugram"];
+  await form.lookUp("Use current location");
+  assert.equal(form.saved(), "DLF Phase 5, Gurugram / 122002");
+  form.end();
+});
+
+test("a typed second part gets no city behind it", async () => {
+  const form = addressForm(() => inCity("New Delhi"));
+  form.type("Area or locality", "Sector 5, Dwarka");
+  await form.lookUp("Use current location");
+  assert.equal(form.area(), "Sector 5, Dwarka");
+  form.end();
+});
+
+test("a city typed by hand stays when the PIN is changed, also the one a look-up had added", async () => {
+  const form = addressForm(() => inCity("Gurugram"));
+  form.type("Area or locality", "DLF Phase 5");
+  await form.lookUp("Use current location");
+  form.type("Area or locality", "DLF Phase 5, ");
+  form.type("Area or locality", "DLF Phase 5, Gurugram");
+  form.type("Six-digit Indian PIN", "122009");
+  assert.equal(form.saved(), "DLF Phase 5, Gurugram / 122009");
+  form.end();
+});
+
 test("a city the user takes out again stays out", async () => {
   const form = addressForm(() => inCity("Gurugram"));
   form.type("Area or locality", "DLF Phase 5");

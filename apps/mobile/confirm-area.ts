@@ -131,10 +131,13 @@ export function hasCity(text: string, found: string) {
 }
 /** A typed area with the city a look-up found. It only adds to what the user typed, and only a missing city. */
 export function withCity(text: string, found: string) {
-  const full = `${text.replace(/[\s,]+$/, "")}, ${found}`;
+  const base = text.replace(/[\s,]+$/, "");
+  const full = `${base}, ${found}`;
   // An area longer than 80 characters isn't restored.
   return found &&
     /\p{L}/u.test(text) &&
+    // A second part may be the user's own town: a city behind it could never be proven.
+    !base.includes(",") &&
     !hasCity(text, found) &&
     full.length <= 80
     ? full
