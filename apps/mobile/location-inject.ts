@@ -1328,7 +1328,7 @@ export function sync() {
       accountPage,
       unread,
     );
-    // iOS calls a move without a load a finished load, and the page before may still be drawn: two looks in a row must agree.
+    // A page that changes its address while it loads may still draw what was there: two looks in a row must agree. That only shortens the risk.
     if (
       target.accountOnly &&
       target.url !== accountPages[target.provider] &&

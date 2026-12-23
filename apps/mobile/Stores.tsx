@@ -786,6 +786,8 @@ export function StorePage({
   const [attempt, setAttempt] = useState(0);
   /** An account page that gave no answer is followed by one look at the next page. */
   const repeated = useRef(false);
+  /** iOS reports the end of a load for a mere change of address too, but no start. */
+  const freshLoad = useRef(false);
   // The user can sign out on the store's own page, so an answer read before it changed no longer counts.
   function dropSignIn() {
     if (page.mode !== "session") return;
@@ -1299,6 +1301,7 @@ export function StorePage({
           }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return sameStart(nativeEvent.url);
+            freshLoad.current = true;
             if (nativeEvent.url) shown.current = nativeEvent.url;
             // Counted before the page says whether it is a new one: a page that loads itself again may never say.
             if (same === undefined && endless("start", nativeEvent.url)) return;
@@ -1576,7 +1579,8 @@ export function StorePage({
             }
             setLoaded(true);
             if (accountOnly) {
-              readAccount(event.nativeEvent.url);
+              if (freshLoad.current) readAccount(event.nativeEvent.url);
+              freshLoad.current = false;
               return;
             }
             if (

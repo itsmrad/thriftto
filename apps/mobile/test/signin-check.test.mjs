@@ -190,17 +190,23 @@ for (const provider of checks) {
     assert.equal(page.ui.loads.length, loads, "no load of its own");
   });
 
-  for (const ios of [true, false])
-    test(`${name}: after signing out on ${ios ? "iOS" : "Android"} the page that is still drawn never says Signed in again`, async (t) => {
+  for (const [ios, back] of [
+    [true, false],
+    [true, true],
+    [false, false],
+    [false, true],
+  ])
+    test(`${name}: after signing out on ${ios ? "iOS" : "Android"} the page that is still drawn${back ? ", back at the account's address," : ""} never says Signed in again`, async (t) => {
       const page = await check(t, provider);
       const { origin } = new URL(accountPages[provider]);
       page.show("<button>Log out</button>");
       await page.load();
       assert.match(page.ui.text(), /Signed in/);
       await page.move(`${origin}/bye`, ios);
+      if (back) await page.move(accountPages[provider], ios);
       for (let i = 0; i < 20; i++) {
         assert.doesNotMatch(page.ui.text(), /Signed in/, `${i / 5} s`);
-        if (i === 5) page.show(nobody);
+        if (i === 7) page.show(nobody);
         await page.wait(0.2);
       }
       await page.ui.press(`Close ${name}`);

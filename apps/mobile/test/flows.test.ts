@@ -8466,6 +8466,8 @@ test("Retry on the sign-in check loads the account page afresh and drops the old
   );
   const url = "https://blinkit.com/account";
   const old = find("web").props;
+  // iOS and Android tell the start first; without it nothing is read.
+  act(() => old.onLoadStart({ nativeEvent: { url } }));
   act(() => old.onLoad({ nativeEvent: { url } }));
   act(() => old.onError({ nativeEvent: {} }));
   press("Retry");
