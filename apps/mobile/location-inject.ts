@@ -642,10 +642,15 @@ const innermost = (found: HTMLElement[]) =>
   found.filter(
     (el) => !found.some((other) => other !== el && el.contains(other)),
   );
-/** The heading over the user's own addresses in Minutes' window. A guest has none. */
+/** The heading exactly as it was seen. Only this one lets us type: "My saved addresses" may be a link in the store. */
+const seenHeading = (el: HTMLElement) =>
+  !el.childElementCount && /^saved addresses$/i.test(label(el));
+/** The heading over the user's own addresses in Minutes' window, in any such words. A guest has none. */
 const savedHeading = () =>
   visible("body *").find(
-    (el) => !el.childElementCount && /^saved addresses$/i.test(label(el)),
+    (el) =>
+      !el.childElementCount &&
+      /^(?:(?:your|my) )?saved addresses(?: \d+)?$/.test(words(label(el))),
   );
 /**
  * Minutes' bar while it names another place: the topmost "Area, City" at the header's place, whatever it names. It
@@ -740,17 +745,41 @@ function minutesRows(stood: Set<string>) {
         hasOurCity(minutesPlace(el)),
     ),
   );
-  const others = innermost(
-    fresh.filter((el) =>
-      minutesPlace(el).some(
-        (part) =>
-          part === "india" ||
-          endsInState(part) ||
-          !!stateName(part) ||
-          hasOurCity([part]),
-      ),
-    ),
-  ).filter((el) => !ours.some((row) => row.contains(el)));
+  const address = (el: Element) =>
+    minutesPlace(el).some(
+      (part) =>
+        part === "india" ||
+        endsInState(part) ||
+        !!stateName(part) ||
+        hasOurCity([part]),
+    );
+  const others = innermost(fresh.filter(address)).filter((el) => {
+    // Without a row of ours nothing is pressed, and the box around would be the whole page.
+    if (!ours.length) return true;
+    if (ours.some((row) => row.contains(el))) return false;
+    // A suggestion has a name beside its address. A line alone beside our row is a note on it, whatever it ends in.
+    let box: Element = el;
+    for (
+      let up = el.parentElement;
+      up && !ours.some((row) => up?.contains(row));
+      up = up.parentElement
+    )
+      box = up;
+    const all = words(texts(box).join(" "));
+    // The name stands in an element of its own: "Mum lives in <b>Haryana India</b>" is one line.
+    const loose = (up: Element) =>
+      [...up.childNodes].some(
+        (node) => node.nodeType === 3 && words(node.textContent ?? ""),
+      );
+    return [...box.querySelectorAll("*")].some((part) => {
+      if (!address(part) || words(texts(part).join(" ")) === all) return false;
+      for (let up = part.parentElement; up; up = up.parentElement) {
+        if (loose(up)) return false;
+        if (up === box) return true;
+      }
+      return false;
+    });
+  });
   return { ours, rows: [...ours, ...others] };
 }
 /** The row, from its name on, or any box around it up to the whole row, stood there before we typed. */
@@ -842,6 +871,23 @@ function zeptoOwnHeading(row: HTMLElement) {
         ),
     );
 }
+/** What only an address of the user's own has: a PIN, or its label on an icon or in a line beside the row. */
+function ownMark(whole: HTMLElement) {
+  const own = /^(?:home|work|office|others?)$/;
+  return (
+    // Any six digits: "Phase 1" and a "122002" in the next line have no blank between them here.
+    /\d{6}/.test(whole.textContent ?? "") ||
+    [whole.previousElementSibling, whole.nextElementSibling].some((el) =>
+      own.test(words(el?.textContent ?? "")),
+    ) ||
+    [whole, ...whole.querySelectorAll("*")].some((el) =>
+      [
+        ...["aria-label", "alt", "title"].map((name) => el.getAttribute(name)),
+        el.localName === "title" ? el.textContent : "",
+      ].some((text) => own.test(words(text ?? ""))),
+    )
+  );
+}
 /** Blinkit: a heading over places of the user's own stands before the row, in the nearest box that holds more than the heading. */
 function blinkitOwnHeading(row: HTMLElement) {
   return [...document.querySelectorAll("body *")].some((el) => {
@@ -866,7 +912,10 @@ function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const whole = wholeRow(row, rows);
   return (
     !!place &&
+    // Every suggestion ends so. One without it is an address of the user's own.
+    place.at(-1) === "india" &&
     provesChosen(row, place) &&
+    !ownMark(whole) &&
     !binds(whole) &&
     // A name, a label or a phone number beside it, but how far away it is says nothing.
     /^(?:\d+(?: \d+)? k?m)?$/.test(
@@ -1099,9 +1148,7 @@ function wholeRow(row: HTMLElement, rows: readonly HTMLElement[]) {
           !other.contains(row),
       ) ||
       showsOtherPin(around) ||
-      [...around.querySelectorAll<HTMLElement>("*")].some(
-        (el) => !el.childElementCount && /^saved addresses$/i.test(label(el)),
-      )
+      [...around.querySelectorAll<HTMLElement>("*")].some(seenHeading)
     )
       break;
     box = around;
@@ -2496,7 +2543,7 @@ export function sync() {
         location.pathname,
       ) &&
       !!chosenPlace().city &&
-      !!savedHeading();
+      visible("body *").some(seenHeading);
     const fields = visible(
       "input:not([type]),input[type=text],input[type=search],input[type=tel],input[type=number]",
     ).filter((el) => {
