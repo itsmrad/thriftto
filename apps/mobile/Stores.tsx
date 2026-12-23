@@ -506,6 +506,8 @@ export function StorePage({
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
   const restarted = useRef(false);
+  /** The place step has begun to set a place on this page. */
+  const chose = useRef(false);
   const activeUrl = useRef(page.uri);
   const ownAddress = useRef(page.uri);
   // The sign-in check has two answers. Without one in time, the page says it couldn't tell.
@@ -695,6 +697,7 @@ export function StorePage({
           ...(pressed.current && { shared: pressed.current }),
           check: check || checkOnly,
           ...(checkOnly && { waits: true }),
+          ...(done && { done: true }),
         };
     if (!accountOnly) {
       setSyncing(true);
@@ -853,8 +856,10 @@ export function StorePage({
           onLoadStart: () => {
             dropSignIn();
             setLoaded(false);
-            // Zepto's reload cut the first look off: once more, but never in a loop.
-            const again = page.provider === "zepto" && !restarted.current;
+            // The reload cut the first look off: once more, but never in a loop, and in the setup not after a choice.
+            const again =
+              !restarted.current &&
+              (page.provider === "zepto" || (background && !chose.current));
             if ((page.provider === "instamart" || again) && channel.current) {
               opened.current = false;
               restarted.current = true;
@@ -920,6 +925,10 @@ export function StorePage({
               if (accountOnly || !sync) return;
               if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
                 pressed.current = state.slice(7);
+                return;
+              }
+              if (state === "choosing") {
+                chose.current = true;
                 return;
               }
               if (state.startsWith("trace:")) {

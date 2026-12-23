@@ -361,7 +361,10 @@ function run(provider: Provider, mode = "match") {
   });
   Object.assign(document, { elementFromPoint: () => front });
   const window = {
-    ReactNativeWebView: { postMessage: (text: string) => actions.push(text) },
+    ReactNativeWebView: {
+      postMessage: (text: string) =>
+        text.endsWith(":choosing") || actions.push(text),
+    },
   };
   runInNewContext(mode === "debug" ? locationDebugScript : locationScript, {
     window,
@@ -1092,7 +1095,10 @@ function instamart(options: {
   });
   const url = setupPage("instamart", "address").uri;
   const window = {
-    ReactNativeWebView: { postMessage: (text: string) => actions.push(text) },
+    ReactNativeWebView: {
+      postMessage: (text: string) =>
+        text.endsWith(":choosing") || actions.push(text),
+    },
     dispatchEvent: () => actions.push("point off"),
   };
   const inject = (check: boolean) =>

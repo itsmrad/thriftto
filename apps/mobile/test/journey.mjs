@@ -120,6 +120,7 @@ export async function launch(
   stores = ["blinkit", "zepto"],
   replay,
   fees = "known-fees",
+  area = { pin: "560001", locality: "Test City" },
 ) {
   if (!replay)
     t.mock.timers.enable({
@@ -132,10 +133,7 @@ export async function launch(
   const saved = new Map();
   const scope = randomUUID();
   if (!first) {
-    saved.set(
-      "thriftto.confirmedPin",
-      JSON.stringify({ pin: "560001", locality: "Test City", scope }),
-    );
+    saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));
     saved.set(
       "thriftto.storeAccess",
       JSON.stringify({

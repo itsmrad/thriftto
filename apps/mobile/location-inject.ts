@@ -19,6 +19,8 @@ type Target = {
   hasPoint?: boolean;
   shared?: string;
   accountOnly?: boolean;
+  /** The user says the place is set. */
+  done?: boolean;
 };
 declare const target: Target;
 
@@ -312,6 +314,17 @@ function mentionsArea(el: HTMLElement) {
   );
 }
 
+/** The header names, as a part of its own, a state that our PIN isn't in: the store is set to another place. */
+function otherPlace(el: HTMLElement) {
+  const { area, city } = chosenPlace();
+  const parts = shownPlace(el).map(cityName);
+  return (
+    indianPin.test(target.pin) &&
+    !parts.some((part) => part === area || (city && part === cityName(city))) &&
+    parts.some((part) => stateName(part) && !fitsPin(stateName(part)))
+  );
+}
+
 /** For the development log: what the header shows, without a word of it. */
 function headerFacts(el: HTMLElement) {
   const pins: string[] = label(el).match(/\b\d{6}\b/g) ?? [];
@@ -528,8 +541,9 @@ function deliveryChips(selector: string) {
             (/^(?:pin\s*code\s*:?\s*)?\d{6}$/i.test(text) ||
               (el.matches("a:not([href])") &&
                 el.querySelector("svg") &&
-                (el.onclick || /\b\d{1,3}\s*min(?:s|utes)?\b/i.test(text)) &&
-                mentionsArea(el))))
+                (/\b\d{1,3}\s*min(?:s|utes)?\b/i.test(text)
+                  ? mentionsArea(el) || otherPlace(el)
+                  : el.onclick && mentionsArea(el)))))
         )
       )
         return false;
@@ -565,6 +579,41 @@ function deliveryChips(selector: string) {
   ];
 }
 
+/**
+ * What a finger touches on the store's place control: a click there reaches everything around it, but a
+ * click on the control never reaches what lies inside. First its middle, then the last line of its text.
+ * Nothing if something covers it, and the control itself if a part with another purpose lies there.
+ */
+function underFinger(control: HTMLElement, second: boolean) {
+  const box = control.getBoundingClientRect();
+  const middle = document.elementFromPoint(
+    box.left + box.width / 2,
+    box.top + box.height / 2,
+  );
+  if (!middle || !control.contains(middle)) return;
+  const line = visible("*", control)
+    .filter((el) => !el.children.length && label(el))
+    .at(-1);
+  const hit = (second && line) || middle;
+  // A drawing can't be clicked by a script, only what holds it.
+  const el = (hit.closest("svg")?.parentElement ?? hit) as HTMLElement;
+  const part = (selector: string) => {
+    const found = el.closest<HTMLElement>(selector);
+    return found !== control && control.contains(found) ? found : null;
+  };
+  const button = part("button,[role=button]");
+  return part("a[href],[role=link],input,select,textarea,form") ||
+    /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app)\b/i.test(
+      label(button ?? el),
+    ) ||
+    (button &&
+      !/\b(?:location|address|deliver\w*|pin ?code|\d{6})\b|,/i.test(
+        label(button),
+      ))
+    ? control
+    : el;
+}
+
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
   if (
@@ -578,6 +627,15 @@ function stopSign() {
   return stopWords(!!document.body?.innerText?.includes("₹"));
 }
 
+/** For the development log: dialogs, and anything else that lies fixed over the page. */
+const layers = () =>
+  visible("body *").filter(
+    (el) =>
+      el.matches("dialog,[role=dialog],[aria-modal=true]") ||
+      (typeof getComputedStyle === "function" &&
+        getComputedStyle(el).position === "fixed"),
+  );
+
 function sync() {
   const guestPin =
     target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
@@ -585,6 +643,8 @@ function sync() {
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
   const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
   let opened = false;
+  let before: HTMLElement[] | undefined;
+  let pressedInner = false;
   let dismissed = false;
   let retried = false;
   let typed = false;
@@ -600,6 +660,8 @@ function sync() {
     sharedHeader() !== undefined;
   let allowed = false;
   let headerWaits = 0;
+  /** The header, as last seen, names another place. */
+  let elsewhere = false;
   let stable: HTMLElement | undefined;
   let interrupted = false;
   document.addEventListener(
@@ -650,6 +712,11 @@ function sync() {
     }
     checkAccount();
     return;
+  }
+  /** The app is told first: after a reload it doesn't choose again. */
+  function choose(el: HTMLElement) {
+    post("choosing");
+    el.click();
   }
   function noteShare() {
     if (sharedHeader() !== undefined) return;
@@ -739,6 +806,7 @@ function sync() {
     const chips = deliveryChips(header);
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
     const chip = chips.length === 1 ? chips[0] : undefined;
+    if (chip) elsewhere = otherPlace(chip) && !target.done && !target.waits;
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
@@ -782,7 +850,7 @@ function sync() {
           buttons[0]
         ) {
           allowed = detected = true;
-          buttons[0].click();
+          choose(buttons[0]);
         }
         return setTimeout(step, 300);
       }
@@ -871,6 +939,7 @@ function sync() {
     if (ticks > 36)
       return finish(
         !pinShown &&
+          !elsewhere &&
           location.pathname !== "/hyperlocal-preview-page" &&
           (target.provider === "zepto" ||
             target.provider === "flipkart-minutes")
@@ -966,6 +1035,8 @@ function sync() {
           chosen,
           headerMatch: matched,
           ...(chip && headerFacts(chip)),
+          layerOpened: !!before && layers().some((el) => !before?.includes(el)),
+          pressedInner,
           header: summary(
             chip ??
               visible(
@@ -1007,7 +1078,7 @@ function sync() {
       if (leaf.length === 1 && leaf[0]) {
         detected = true;
         if (__DEV__) trace("detect");
-        leaf[0].click();
+        choose(leaf[0]);
         setTimeout(step, 300);
         return;
       }
@@ -1085,7 +1156,7 @@ function sync() {
               namesChosen(chip) &&
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
-          : closed && !pinShown;
+          : closed && !pinShown && !elsewhere;
       return finish(usable ? "unknown" : "manual");
     }
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
@@ -1104,7 +1175,7 @@ function sync() {
       const controls =
         chip &&
         !chip.closest(
-          "form,article,a:not(#nav-global-location-popover-link)",
+          "form,article,a[href]:not(#nav-global-location-popover-link)",
         ) &&
         !chip.matches("header,nav,[role=banner]")
           ? [chip]
@@ -1120,16 +1191,17 @@ function sync() {
                   ).trim(),
                 ) && !el.closest("a,form"),
             );
-      if (controls.length === 1 && controls[0]) {
-        if (__DEV__) trace("open");
+      const control = controls.length === 1 ? controls[0] : undefined;
+      const spot = control && underFinger(control, retried);
+      if (spot) {
+        if (__DEV__) {
+          pressedInner = spot !== control;
+          trace("open");
+          before = layers();
+        }
         opened = true;
-        const control = controls[0];
-        const trigger =
-          control.closest<HTMLElement>(
-            "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
-          ) ?? control;
-        if (!trigger.closest("form,[disabled],[aria-disabled=true]"))
-          trigger.click();
+        if (!control.closest("form,[disabled],[aria-disabled=true]"))
+          spot.click();
       }
     } else if (
       (!saved || guestPin) &&
@@ -1162,7 +1234,7 @@ function sync() {
         if (apply.length === 1 && apply[0]) {
           applied = true;
           if (__DEV__) trace("apply");
-          apply[0].click();
+          choose(apply[0]);
         }
       }
     } else if (!selected && (saved || (typed && field?.value === query))) {
@@ -1212,7 +1284,7 @@ function sync() {
           if (buttons.length === 1 && buttons[0]) {
             applied = true;
             if (__DEV__) trace("apply");
-            buttons[0].click();
+            choose(buttons[0]);
           }
         }
       }
@@ -1226,7 +1298,8 @@ function sync() {
           return finish("manual");
         selected = true;
         if (__DEV__) trace("choose", rows.indexOf(choice));
-        choice.click();
+        elsewhere = false;
+        choose(choice);
       }
       stable = choice;
     } else if (selected && !confirmed && dialogs.length === 1 && dialogs[0]) {
