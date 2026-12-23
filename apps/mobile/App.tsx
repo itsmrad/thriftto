@@ -96,6 +96,7 @@ import {
   type Connection,
   closeLatePage,
   connectionState,
+  emptyPage,
   fitting,
   initialConnection,
   instamartRefused,
@@ -1063,8 +1064,14 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     const starting = onFirstPage(asked ? providers : [], clearStops);
     // A search the app repeats keeps the answer of a store that refused, wanted a check or asked
     // for a sign-in. The user's own search asks it, and so does their Done on that store's page.
-    const before = (provider: Provider) =>
-      asked || report || provider === forStore ? undefined : stops[provider];
+    // A store that just answered 503 isn't loaded again, also not by the user's own search, while it rests.
+    const before = (provider: Provider) => {
+      if (report) return;
+      const rest = resting.current[provider];
+      if (rest && emptyPage(rest.outcome) && rest.until > Date.now())
+        return rest.outcome;
+      return asked || provider === forStore ? undefined : stops[provider];
+    };
     const score = relevance(next);
     if (providers.includes("instamart") && !before("instamart"))
       setRefusal(undefined);
@@ -1341,12 +1348,14 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     extraJobs.length,
   ]);
 
-  /** A check or a refusal takes the store out of the setup that is waiting. */
+  /** A check, a refusal or a 503 takes the store out of the setup that is waiting. */
   function noteStop(provider: Provider, outcome?: StoreResult) {
-    if (!outcome || !stopped(outcome)) return;
+    if (!outcome || !(stopped(outcome) || emptyPage(outcome))) return;
     // For a minute no setup, sync or new area loads it again. Only the user's own tap does.
     resting.current[provider] = { until: Date.now() + STORE_REST_MS, outcome };
-    setStops((all) => ({ ...all, [provider]: outcome }));
+    // A 503 is no lasting stop: it only rests.
+    if (!emptyPage(outcome))
+      setStops((all) => ({ ...all, [provider]: outcome }));
     setQueue((stores) => stores.filter((store) => store !== provider));
   }
   /** The store stays connected, but the app doesn't ask it again by itself. */

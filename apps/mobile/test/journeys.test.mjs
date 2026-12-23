@@ -4424,7 +4424,7 @@ for (const [step, place, price, count] of [
     await ui.tick(600_000);
     assert.deepEqual(loadsByStore(ui), each(count));
   });
-test("a 503 in a search is no lasting stop: the next search asks the store again", async (t) => {
+test("after a 503 in a search, a search right after it doesn't load the store again; a minute later one does", async (t) => {
   const ui = await results(t);
   await ui.press("Compare prices");
   await act(async () =>
@@ -4433,9 +4433,13 @@ test("a 503 in a search is no lasting stop: the next search asks the store again
     }),
   );
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
-  const loads = loadsByStore(ui).blinkit;
+  const loads = loadsByStore(ui);
   await ui.press("Compare prices");
-  assert.equal(loadsByStore(ui).blinkit, loads + 1);
+  assert.equal(loadsByStore(ui).blinkit, loads.blinkit);
+  assert.equal(loadsByStore(ui).zepto, loads.zepto + 1);
+  await ui.tick(60_000);
+  await ui.press("Compare prices");
+  assert.equal(loadsByStore(ui).blinkit, loads.blinkit + 1);
 });
 
 test("with only one store connected, a refused refresh loads it once", async (t) => {

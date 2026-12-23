@@ -702,6 +702,10 @@ export function stopped(result: StoreResult | "loading" | undefined) {
   );
 }
 
+/** HTTP 503 or a page that stayed empty. */
+export const emptyPage = (result: StoreResult | "loading" | undefined) =>
+  typeof result === "object" && result.status === "attention" && !!result.busy;
+
 /** The store's next page would say the same: a refusal, a check, a sign-in or a sheet over the page. */
 export const walled = (result: StoreResult) =>
   stopped(result) ||

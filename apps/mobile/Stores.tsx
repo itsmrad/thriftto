@@ -88,6 +88,7 @@ import {
   type Connections,
   connectionState,
   doneReads,
+  emptyPage,
   emptyText,
   INSTAMART_BUSY,
   initialConnection,
@@ -703,8 +704,6 @@ export type Visible = {
   placed?: boolean;
 };
 
-const emptyPage = (result: StoreResult | "loading" | undefined) =>
-  typeof result === "object" && result.status === "attention" && !!result.busy;
 const wantsShare = (result?: StoreResult) =>
   result?.status === "attention" && !!result.share;
 /** For an empty page: the place script gives up after a minute, a slow phone's a little later. */

@@ -4291,7 +4291,11 @@ test("a refusal while Minutes switches the address ends the search", () => {
       switching.onLoad({ nativeEvent: { url: to } });
     });
     const events = report.mock.calls.map((call) => call.arguments[1]);
-    assert.equal(events.at(-1).reason, reason);
+    const { settleSearch } = require("../search.ts");
+    const outcome = settleSearch(job, events.at(-1), new Date());
+    assert.equal(outcome?.reason, reason);
+    // Only the 503 is one the app lets rest.
+    assert.equal(outcome.busy, reason === "error" ? true : undefined);
     act(() => renderer.unmount());
   }
 });
