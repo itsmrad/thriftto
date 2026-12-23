@@ -44,6 +44,8 @@ type Play = {
   /** As the reader ran before it knew the limit. */
   blind?: boolean;
   breaks?: boolean;
+  /** Only the store's reader asks for the page's scripts, so only it throws. */
+  readerBreaks?: boolean;
   /** Where the page stands when it isn't the job's own address. */
   at?: string;
 };
@@ -96,6 +98,12 @@ function play(t: TestContext, options: Play) {
         document.querySelector = () => {
           throw new Error("REDACTED");
         };
+      const all = document.querySelectorAll.bind(document);
+      if (options.readerBreaks)
+        document.querySelectorAll = ((selector: string) => {
+          if (selector === "script") throw new Error("REDACTED");
+          return all(selector);
+        }) as typeof document.querySelectorAll;
       // Rendered text leaves out what is hidden.
       Object.defineProperty(document.body, "innerText", {
         get() {
@@ -201,6 +209,19 @@ test("an error inside the reader is an answer, not silence", (t) => {
   assert.equal(outcome, "unreadable");
   assert.ok(ms < 2_000);
   assert.match(result.diagnostic ?? "", / · 0 cards · parserError$/);
+  // Nor does "0 Items" speak for a page that the store's reader couldn't read.
+  const counter = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: () => "<div>\n0 Items\n</div>",
+    readerBreaks: true,
+  });
+  assert.equal(counter.outcome, "unreadable");
+  assert.match(counter.result.diagnostic ?? "", / · 0 cards · parserError$/);
+  assert.ok(
+    counter.ms >= settleMs("bigbasket"),
+    "not the reader's last resort",
+  );
 });
 
 test("cards that keep changing are read just before the limit", (t) => {

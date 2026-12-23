@@ -2026,13 +2026,17 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(connect.mock.callCount(), 6);
   assert.equal(find("chooser").props.area.pin, "560001");
   act(() => find("chooser").props.syncAll());
-  const timeout = () =>
-    act(() => jobs()[0]?.props.unverified("retry", { status: "timed_out" }));
-  timeout();
+  const fail = (outcome: object = { status: "timed_out" }) =>
+    act(() => jobs()[0]?.props.unverified("retry", outcome));
+  // A check that couldn't be read and one that got no answer are each tried once more.
+  fail({ status: "attention", reason: "unreadable" });
   assert.equal(jobs()[0]?.props.page.provider, "zepto");
-  for (let i = 0; i < 6; i++) act(() => jobs()[0]?.props.close());
+  fail();
+  for (let i = 0; i < 5; i++) act(() => jobs()[0]?.props.close());
   assert.equal(jobs()[0]?.props.page.provider, "blinkit");
-  timeout();
+  fail({ status: "attention", reason: "unreadable" });
+  assert.equal(jobs()[0]?.props.page.provider, "zepto");
+  fail();
   assert.equal(jobs().length, 0);
   act(() => renderer.unmount());
 });
