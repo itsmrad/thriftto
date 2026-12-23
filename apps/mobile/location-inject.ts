@@ -884,7 +884,9 @@ function sync() {
         ),
     );
     // A phone field can stand beside an address: only a page with nothing else to use asks for a sign-in with it.
+    // Amazon asks for one on a page of its own, so here it says nothing about a guest.
     if (
+      target.provider !== "amazon-now" &&
       !chips.length &&
       !field &&
       !savedRows.length &&

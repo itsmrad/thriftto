@@ -3449,3 +3449,48 @@ test("Amazon Now going on to amazon.in holds no other store's setup", async (t) 
   await ui.send(amazon(), `thriftto-location:${target.token}:unclear`);
   ui.label(/^Amazon Now, Set location/);
 });
+
+/** Amazon Now's place step for a guest whose home page has no place control; `then` answers amazon.in. */
+const overAmazon = (then) => async (ui, web) => {
+  await placed(ui, web, web.source.uri === NOW_HOME ? "no-control" : "synced");
+  if (web.source.uri !== NOW_HOME) return;
+  const page = () => ui.webs().find((w) => w.source.uri === AMAZON_IN);
+  assert.ok(page(), "no way to amazon.in");
+  await then(ui, page());
+};
+const NOW_HOME = "https://www.amazon.in/tez/browse/home";
+const AMAZON_IN = "https://www.amazon.in/";
+const answerThere = (state) => async (ui, web) => {
+  await ui.load(web);
+  // The helper files a page's scripts under the address it opened with.
+  const script = await ui.load({ source: { uri: NOW_HOME } });
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(web, `thriftto-location:${token}:${state}`);
+};
+const amazonVisits = (ui) => ui.loads.filter((url) => url === AMAZON_IN).length;
+
+test("a setup that got no answer in time tries amazon.in once more, and never a third time", async (t) => {
+  const slow = async (ui) => ui.tick(60_000);
+  const ui = await syncEvery(t, overAmazon(slow));
+  assert.equal(amazonVisits(ui), 2);
+  await ui.tick(600_000);
+  assert.equal(amazonVisits(ui), 2);
+});
+for (const [name, there, price] of [
+  ["a check", answerThere("captcha")],
+  ["a refusal", answerThere("blocked")],
+  ["a 429", limited],
+  ["a 503", overloaded],
+  ["a sign-in", redirect("/ap/signin")],
+  ["a sign-in field", answerThere("login")],
+  ["no place", answerThere("unknown")],
+  ["a covering sheet at the price", answerThere("synced"), "covered sheet"],
+  ["a sign-in at the price", answerThere("synced"), "login"],
+])
+  test(`after ${name} the setup doesn't open amazon.in a second time`, async (t) => {
+    const answer = price === "login" ? priced("login") : priced("ok", price);
+    const ui = await syncEvery(t, overAmazon(there), answer);
+    assert.equal(amazonVisits(ui), 1);
+    await ui.tick(600_000);
+    assert.equal(amazonVisits(ui), 1);
+  });

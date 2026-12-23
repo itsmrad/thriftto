@@ -10,6 +10,7 @@ import { restoreArea } from "../location.ts";
 import { logLocationTrace } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
 import { accountPages } from "../session.ts";
+import { layout } from "./layout.ts";
 
 const headers: Record<Provider, string> = {
   blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
@@ -2283,6 +2284,7 @@ function onAmazon(
     script = locationScript,
     later = "",
     check = false,
+    readAgain = false,
     provider = "amazon-now" as Provider,
     link = '<a id="GLUXMobilePostalCodeLink">Choose</a>',
   } = {},
@@ -2309,6 +2311,10 @@ function onAmazon(
   document.addEventListener("click", (event) =>
     tapped.push((event.target as Element).id),
   );
+  // Pages share one prototype, and an earlier test may have replaced its click.
+  dom.HTMLElement.prototype.click = function (this: Element) {
+    this.dispatchEvent(new dom.Event("click", { bubbles: true }));
+  };
   const window = {
     ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
   };
@@ -2324,6 +2330,7 @@ function onAmazon(
       url,
       token: "test",
       check,
+      waits: readAgain,
       ...(url === "https://www.amazon.in/" && { askAccount: true }),
     },
     Event: dom.Event,
@@ -2654,4 +2661,113 @@ test("Done on a page the store moved on to reads its header, and presses nothing
   const bare = look("<main><p>Help centre</p></main>");
   assert.equal(bare.state, "away");
   assert.ok(bare.waits < 5);
+});
+
+test("a connected Amazon Now that is only read again never goes on to amazon.in", () => {
+  for (const [page, state] of [
+    ["", "unknown"],
+    [signIn, "unknown"],
+    ["<button>Select location</button>", "unknown"],
+    ['<input type="tel" aria-label="Mobile number">', "unknown"],
+    // It names another place, so the user has to look.
+    ['<div id="glow-ingress-block">Delivering to 560001</div>', "manual"],
+  ] as const) {
+    const run = onAmazon(page, { url: nowHome, check: true, readAgain: true });
+    assert.equal(run.last, state, page);
+    assert.deepEqual(run.tapped, [], page);
+  }
+});
+
+test("a check or a refusal in words stops Amazon Now before its account and its place", () => {
+  const control = '<div id="glow-ingress-block">Delivery to somewhere</div>';
+  for (const [words, state] of [
+    ["Verify you are human", "captcha"],
+    ["Access Denied", "blocked"],
+  ])
+    for (const url of ["https://www.amazon.in/", nowHome])
+      for (const beside of [
+        "",
+        signIn,
+        control,
+        account("Hello, Zorblax"),
+        '<div role="dialog">Sign in to continue</div>',
+      ]) {
+        const { last, tapped } = onAmazon(`<p>${words}</p>${beside}`, { url });
+        assert.equal(last, state, `${url} ${beside}`);
+        assert.deepEqual(tapped, [], `${url} ${beside}`);
+      }
+});
+
+test("a phone field beside Amazon Now's place is no sign-in; a password or code field is one", () => {
+  const phone = '<input type="tel" aria-label="Mobile number">';
+  const guest = onAmazon(`${signIn}${phone}`);
+  assert.deepEqual(guest.tapped, ["GLUXMobilePostalCodeLink"]);
+  assert.notEqual(guest.last, "login");
+  const control = '<div id="glow-ingress-block">Delivery to somewhere</div>';
+  for (const beside of [control, "", "<button>Select location</button>"]) {
+    const home = onAmazon(`${beside}${phone}`, { url: nowHome });
+    assert.equal(home.last, "no-control", beside);
+  }
+  for (const field of [
+    '<input type="password">',
+    '<input autocomplete="one-time-code">',
+  ])
+    for (const [url, beside] of [
+      ["https://www.amazon.in/", signIn],
+      [nowHome, control],
+    ] as const) {
+      const { last, tapped } = onAmazon(`${beside}${field}`, { url });
+      assert.equal(last, "login", `${url} ${field}`);
+      assert.deepEqual(tapped, [], `${url} ${field}`);
+    }
+});
+
+test("under a sheet that covers the page nothing of Amazon's place step is pressed or typed in", () => {
+  const sheet =
+    '<div role="dialog" box="0 0 400 800" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Welcome<button box="20 700 360 40">Continue</button></div>';
+  const page = {
+    [nowHome]:
+      '<div id="glow-ingress-block" box="0 60 400 40">Delivery to somewhere</div>',
+    "https://www.amazon.in/": `<a id="nav-link-accountList" box="300 0 100 40">Hello, sign in</a>
+      <a id="GLUXMobilePostalCodeLink" box="0 60 400 40">Choose</a>`,
+    // The PIN entry is open already.
+    "https://www.amazon.in/#open": `<a id="nav-link-accountList" box="300 0 100 40">Hello, sign in</a>
+      <div id="GLUXZipUpdate" box="0 200 400 100"><input id="GLUXZipUpdateInput" box="20 210 200 40"><input type="submit" value="Apply" box="240 210 100 40"></div>`,
+  };
+  for (const [at, html] of Object.entries(page))
+    for (const over of ["", sheet]) {
+      const url = at.replace("#open", "");
+      const { document, ...screen } = layout(`${html}${over}`);
+      const touched: string[] = [];
+      for (const kind of ["click", "input", "focus"])
+        document.addEventListener(kind, () => touched.push(kind), true);
+      const posted: string[] = [];
+      const window = {
+        ReactNativeWebView: {
+          postMessage: (text: string) => posted.push(text),
+        },
+      };
+      const dom = document.defaultView as unknown as typeof globalThis;
+      runInNewContext(locationScript, {
+        ...screen,
+        window,
+        top: window,
+        document,
+        location: { href: url, pathname: new URL(url).pathname },
+        target: {
+          provider: "amazon-now",
+          ...area,
+          url,
+          token: "test",
+          check: false,
+          ...(url !== nowHome && { askAccount: true }),
+        },
+        Event: dom.Event,
+        HTMLInputElement: dom.HTMLInputElement,
+        setTimeout: (fn: () => void) => fn(),
+      });
+      if (over) assert.deepEqual(touched, [], at);
+      else assert.ok(touched.length, at);
+      assert.doesNotMatch(posted.at(-1) ?? "", /synced|login/, at);
+    }
 });
