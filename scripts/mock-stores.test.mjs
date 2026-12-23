@@ -30,9 +30,10 @@ test("loopback pages run the store location and capture bundles in WebKit", asyn
       const run = async (code) => {
         await page.evaluate(`window.messages=[];window.ReactNativeWebView={postMessage:m=>messages.push(m)};
         ((location)=>{${code}\n})(new URL(${JSON.stringify(url)}))`);
-        // The note "choosing" goes ahead of the result and is none.
+        // The notes "place:" and "choosing" go ahead of the result and are none.
         const result = await page.waitForFunction(
-          () => window.messages.find((m) => !m.endsWith(":choosing")),
+          () =>
+            window.messages.find((m) => !/:(?:place:.+|choosing)$/s.test(m)),
           undefined,
           { timeout: 12000 },
         );
