@@ -22,6 +22,7 @@ import {
   scheme,
   useQuoteTime,
 } from "../ui";
+import { Ad } from "./Ad";
 import {
   productLink,
   readPage,
@@ -36,8 +37,13 @@ import { ShopVisit } from "./ShopVisit";
 import { deliveryText, priceText, problem, rupees } from "./words";
 
 type Reads = Record<string, ShopRead | undefined>;
+/** Beside other shops, one shows this many results until the user asks for the rest. */
+const FIRST = 6;
 const shopOf = (offer: Offer) =>
   shops.find((shop) => shop.id === offer.key.store) as ShopSource;
+const idOf = ({ key }: Offer) => `${key.store}:${key.storeProductId}`;
+const found = (read: ShopRead | undefined) =>
+  read?.state === "ok" ? read.data.offers : [];
 
 /** A screen reader skips what lies under another view. */
 const covered = (hidden: boolean) => ({
@@ -59,19 +65,34 @@ export function Shopping({
   const [products, setProducts] = useState<Reads>({});
   const [open, setOpen] = useState<Offer>();
   const [visit, setVisit] = useState<{ source: ShopSource; url: string }>();
-  const running = useRef<AbortController>(undefined);
+  const [whole, setWhole] = useState<readonly string[]>([]);
+  const searching = useRef<AbortController>(undefined);
+  const looking = useRef<AbortController>(undefined);
   const now = useQuoteTime();
   const { fontScale } = useWindowDimensions();
   const columns = fontScale > 1.5 ? 1 : 2;
-  useEffect(() => () => running.current?.abort(), []);
+  useEffect(
+    () => () => {
+      searching.current?.abort();
+      looking.current?.abort();
+    },
+    [],
+  );
 
-  function begin() {
-    running.current?.abort();
-    running.current = new AbortController();
-    return running.current.signal;
-  }
   function heard(read: ShopRead) {
     if (read.state === "ok") onOffers?.(read.data.offers);
+  }
+  /** One shop's search. The other shops' results and faults stay as they are. */
+  function ask(source: ShopSource, asked: string) {
+    const signal = searching.current?.signal;
+    setReads((all) => ({ ...all, [source.id]: undefined }));
+    void readPage(source, "search", source.search(asked), signal).then(
+      (read) => {
+        if (signal?.aborted) return;
+        setReads((all) => ({ ...all, [source.id]: read }));
+        heard(read);
+      },
+    );
   }
   function search() {
     const asked = draft.trim();
@@ -79,22 +100,18 @@ export function Shopping({
     if (!asked || (asked === words && shops.some(({ id }) => !reads[id])))
       return;
     Keyboard.dismiss();
-    const signal = begin();
+    searching.current?.abort();
+    searching.current = new AbortController();
     setWords(asked);
-    setReads({});
     setProducts({});
-    for (const source of shops)
-      void readPage(source, "search", source.search(asked), signal).then(
-        (read) => {
-          if (signal.aborted) return;
-          setReads((all) => ({ ...all, [source.id]: read }));
-          heard(read);
-        },
-      );
+    setWhole([]);
+    for (const source of shops) ask(source, asked);
   }
   function look(offer: Offer) {
-    const id = offer.key.storeProductId;
-    const signal = begin();
+    const id = idOf(offer);
+    looking.current?.abort();
+    looking.current = new AbortController();
+    const { signal } = looking.current;
     setOpen(offer);
     setProducts((all) => ({ ...all, [id]: undefined }));
     void readProduct(offer.key, signal).then((read) => {
@@ -104,13 +121,23 @@ export function Shopping({
     });
   }
   function leave() {
-    running.current?.abort();
+    looking.current?.abort();
     setOpen(undefined);
   }
 
-  const offers = shops.flatMap(({ id }) => {
-    const read = reads[id];
-    return read?.state === "ok" ? read.data.offers : [];
+  // Shop after shop, each in its own order: nothing proves yet that two shops sell the same thing.
+  const rows = (words === undefined ? [] : shops).flatMap((source) => {
+    const offers = found(reads[source.id]);
+    const some = shops.length > 1 && !whole.includes(source.id);
+    const shown = some ? offers.slice(0, FIRST) : offers;
+    const lines: { source: ShopSource; offers?: Offer[]; more?: number }[] = [
+      { source },
+    ];
+    for (let i = 0; i < shown.length; i += columns)
+      lines.push({ source, offers: shown.slice(i, i + columns) });
+    if (shown.length < offers.length)
+      lines.push({ source, more: offers.length });
+    return lines;
   });
   return (
     <SafeAreaView style={s.root}>
@@ -139,24 +166,50 @@ export function Shopping({
           </Button>
         </View>
         <FlatList
-          key={columns}
-          data={offers}
-          numColumns={columns}
-          keyExtractor={({ key }) => `${key.store}:${key.storeProductId}`}
+          data={rows}
+          keyExtractor={({ source, offers, more }) =>
+            offers?.[0] ? idOf(offers[0]) : `${source.id}${more ? ":more" : ""}`
+          }
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={s.list}
-          renderItem={({ item }) => (
-            <Result
-              offer={item}
-              shop={shopOf(item).name}
-              now={now}
-              open={() =>
-                products[item.key.storeProductId]?.state === "ok"
-                  ? setOpen(item)
-                  : look(item)
-              }
-            />
-          )}
+          renderItem={({ item: { source, offers, more } }) =>
+            offers ? (
+              <View style={s.row}>
+                {offers.map((offer) => (
+                  <Result
+                    key={idOf(offer)}
+                    offer={offer}
+                    shop={source.name}
+                    now={now}
+                    open={() =>
+                      products[idOf(offer)]?.state === "ok"
+                        ? setOpen(offer)
+                        : look(offer)
+                    }
+                  />
+                ))}
+                {offers.length < columns && <View style={s.tile} />}
+              </View>
+            ) : more ? (
+              <Button
+                accessibilityLabel={`Show all ${more} at ${source.name}`}
+                onPress={() => setWhole((all) => [...all, source.id])}
+              >
+                <Text style={s.link}>
+                  Show all {more} at {source.name}
+                </Text>
+              </Button>
+            ) : (
+              <ShopState
+                name={source.name}
+                read={reads[source.id]}
+                again={() => words && ask(source, words)}
+                open={() =>
+                  words && setVisit({ source, url: source.search(words) })
+                }
+              />
+            )
+          }
           ListHeaderComponent={
             words === undefined ? (
               <View style={s.state}>
@@ -165,19 +218,7 @@ export function Shopping({
                   thriftto reads the shop’s own page on this phone.
                 </Text>
               </View>
-            ) : (
-              <View>
-                {shops.map((source) => (
-                  <ShopState
-                    key={source.id}
-                    name={source.name}
-                    read={reads[source.id]}
-                    again={search}
-                    open={() => setVisit({ source, url: source.search(words) })}
-                  />
-                ))}
-              </View>
-            )
+            ) : undefined
           }
         />
       </View>
@@ -185,7 +226,7 @@ export function Shopping({
         <View style={StyleSheet.absoluteFill} {...covered(!!visit)}>
           <ShopProduct
             row={open}
-            read={products[open.key.storeProductId]}
+            read={products[idOf(open)]}
             name={shopOf(open).name}
             again={() => look(open)}
             open={() => {
@@ -229,7 +270,9 @@ function ShopState({
   if (read.state === "ok")
     return (
       <Text accessibilityLiveRegion="polite" style={[s.note, s.state]}>
-        {read.data.offers.length} results at {name}, in its own order
+        {read.data.offers.length}{" "}
+        {read.data.offers.length === 1 ? "result" : "results"} at {name}, in its
+        own order
       </Text>
     );
   const { title, text, open: visit } = problem(read, name);
@@ -272,15 +315,19 @@ function Result({
     offer.pricePaise !== null && offer.mrpPaise !== null
       ? rupees(offer.mrpPaise)
       : undefined;
+  // Apart from the price: it needs a coupon, a card or an account.
+  const cheaper =
+    offer.withOffers && `${rupees(offer.withOffers.paise)} with offers`;
   const delivery = deliveryText(offer);
   const seen = quoteAge(offer.seen.at, now).label;
   return (
     <Button
       accessibilityLabel={[
-        offer.sponsored && "Sponsored",
+        offer.sponsored && "Ad",
         offer.title,
         `${priceText(offer)} at ${shop}`,
         mrp && `MRP ${mrp}`,
+        cheaper,
         delivery,
         seen,
       ]
@@ -290,24 +337,23 @@ function Result({
       style={s.tile}
     >
       <View style={s.picture}>
-        <ProductImage
-          uri={offer.imageUrl ?? undefined}
-          provider="amazon-now"
-          large
-        />
-        {offer.sponsored && <Text style={s.ad}>Sponsored</Text>}
+        <ProductImage uri={offer.imageUrl ?? undefined} provider="shop" large />
       </View>
       <Text numberOfLines={3} style={s.title}>
         {offer.title}
       </Text>
-      <Text style={[s.price, offer.pricePaise === null && s.none]}>
-        {priceText(offer)} <Text style={s.note}>{shop}</Text>
-      </Text>
+      <View style={s.prices}>
+        <Text style={[s.price, offer.pricePaise === null && s.none]}>
+          {priceText(offer)} <Text style={s.note}>{shop}</Text>
+        </Text>
+        {offer.sponsored && <Ad />}
+      </View>
       {mrp && (
         <Text style={s.note}>
           MRP <Text style={s.struck}>{mrp}</Text>
         </Text>
       )}
+      {cheaper && <Text style={s.note}>{cheaper}</Text>}
       {delivery && <Text style={s.note}>{delivery}</Text>}
       <Text style={s.note}>{seen}</Text>
     </Button>
@@ -338,6 +384,7 @@ const s = StyleSheet.create({
   act: { backgroundColor: c.green, paddingHorizontal: space.l },
   actText: { ...t.bodyStrong, color: c.onGreen },
   link: { ...t.bodyStrong, color: c.mint, paddingHorizontal: space.s },
+  row: { flexDirection: "row" },
   tile: {
     flex: 1,
     flexDirection: "column",
@@ -347,17 +394,11 @@ const s = StyleSheet.create({
     gap: space.xs,
   },
   picture: { marginBottom: space.xs },
-  ad: {
-    ...t.caption,
-    position: "absolute",
-    left: space.s,
-    top: space.s,
-    paddingHorizontal: space.s,
-    paddingVertical: space.xs,
-    borderRadius: radius.pill,
-    overflow: "hidden",
-    color: c.muted,
-    backgroundColor: c.surface,
+  prices: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: space.xs,
   },
   title: { ...t.label, color: c.ivory },
   price: { ...t.price, color: c.ivory, ...numerals },

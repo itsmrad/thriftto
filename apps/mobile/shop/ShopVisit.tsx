@@ -6,7 +6,7 @@ import { visibleDecision } from "../bridge";
 import { mock } from "../mock-origin";
 import { space, type as t } from "../tokens";
 import { Button, palette as c, confirmExternal, Icon } from "../ui";
-import { limiter, type ShopSource } from "./run";
+import { limiter, onShop, type ShopSource } from "./run";
 import { toPage, Web } from "./web";
 
 /** The shop's own page. thriftto reads, hides and presses nothing here. */
@@ -84,9 +84,15 @@ export function ShopVisit({
           onError={() => setFailed(true)}
           onShouldStartLoadWithRequest={(request) => {
             if (mock) return request.url === toPage(url);
-            const decision = visibleDecision(request.url, request.isTopFrame);
-            if (decision === "external") confirmExternal(request.url);
-            return decision === "load";
+            if (
+              request.isTopFrame === false ||
+              request.url === "about:blank" ||
+              onShop(source, request.url)
+            )
+              return true;
+            if (visibleDecision(request.url) !== "block")
+              confirmExternal(request.url);
+            return false;
           }}
         />
       )}

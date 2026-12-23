@@ -8,6 +8,8 @@ import { transformSync } from "esbuild";
 import { parseHTML } from "linkedom";
 import { type ComponentType, createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { pageScripts, sources } from "../capture.bundle.ts";
+import { mediaUrl } from "../capture.ts";
 import type { Load, ShopRead } from "../shop/run.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -26,8 +28,9 @@ const saved = (name: string) =>
   );
 
 /** The shop/ files as the app runs them, around stand-ins for the phone's own parts. */
-function load(mock?: string) {
+function load(mock?: string, extra: readonly object[] = []) {
   const back: (() => boolean)[] = [];
+  const asked: string[] = [];
   const stored = new Map<string, string>();
   const modules = new Map<string, Record<string, unknown>>();
   let ids = 0;
@@ -38,7 +41,7 @@ function load(mock?: string) {
       Text: "Text",
       TextInput: "TextInput",
       ScrollView: "ScrollView",
-      Keyboard: { dismiss() {} },
+      Keyboard: { dismiss: () => void asked.push("keyboard away") },
       useWindowDimensions: () => ({ width: 360, height: 720, fontScale: 1 }),
       BackHandler: {
         addEventListener: (_: string, listener: () => boolean) => {
@@ -47,9 +50,10 @@ function load(mock?: string) {
         },
       },
       FlatList: (props: {
-        data: Offer[];
+        data: object[];
         ListHeaderComponent: unknown;
-        renderItem: (row: { item: Offer }) => unknown;
+        keyExtractor: (item: object) => string;
+        renderItem: (row: { item: object }) => unknown;
       }) =>
         createElement(
           "list",
@@ -59,7 +63,7 @@ function load(mock?: string) {
             (item) =>
               createElement(
                 "row",
-                { key: item.key.storeProductId },
+                { key: props.keyExtractor(item) },
                 props.renderItem({ item }) as never,
               ) as never,
           ),
@@ -82,10 +86,14 @@ function load(mock?: string) {
       Button: "button",
       Icon: "icon",
       Skeleton: "skeleton",
-      confirmExternal: () => {},
+      confirmExternal: (url: string) => void asked.push(url),
       useQuoteTime: () => new Date(),
     },
     "../ProductImage": { ProductImage: "image" },
+    "../capture.bundle.ts": {
+      pageScripts,
+      sources: [...sources, ...extra],
+    },
     "../mock-origin.ts": { mock },
     "../mock-origin": { mock },
   };
@@ -121,7 +129,7 @@ function load(mock?: string) {
     modules.set(name, module.exports);
     return module.exports;
   }
-  return { file, back, stored };
+  return { file, back, stored, asked };
 }
 
 type Page = { url: string; name: string; sender?: string };
@@ -148,14 +156,19 @@ function say(code: string, { url, name }: Page, top?: object) {
   return said;
 }
 
-async function screen(t: TestContext, mock?: string) {
+async function screen(
+  t: TestContext,
+  mock?: string,
+  extra?: readonly object[],
+) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW });
-  const app = load(mock);
+  const app = load(mock, extra);
   const { Shopping } = app.file("Shopping.tsx") as { Shopping: ComponentType };
   const run = app.file("run.ts") as unknown as typeof import("../shop/run.ts");
   const heard: (readonly Offer[])[] = [];
   const injected: string[] = [];
   const calls: string[] = [];
+  const { asked } = app;
   let loads = 0;
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -237,6 +250,7 @@ async function screen(t: TestContext, mock?: string) {
     heard,
     injected,
     calls,
+    asked,
     loads: () => loads,
     webs,
     web,
@@ -253,6 +267,7 @@ test("a search reads one page and shows what it says", async (t) => {
   assert.match(s.text(), /What are you looking for/);
   assert.equal(s.loads(), 0);
   await s.search();
+  assert.deepEqual(s.asked, ["keyboard away"]);
   assert.equal(s.web().source.uri, SEARCH);
   assert.match(s.text(), /Searching Amazon/);
   // Android names only the sender's origin.
@@ -269,7 +284,7 @@ test("a search reads one page and shows what it says", async (t) => {
   assert.match(text, /₹99 delivery Tomorrow 12 pm - 4 pm, PIN 400017/);
   assert.match(text, /Out of stock Amazon/);
   assert.match(text, /Seen just now/);
-  assert.doesNotMatch(text, /lowest|best|sponsored/i);
+  assert.doesNotMatch(text, /lowest|best|\bAd\b/i);
   assert.equal(s.heard.length, 1);
   // The time is the app's, not the page's.
   assert.ok(
@@ -518,6 +533,18 @@ test("hostile messages give no price", () => {
     [change((said) => (said.pad = "x".repeat(1_000_000))), "tooLong"],
   ] as const)
     assert.deepEqual(hear(message), { state: "changed", code }, code);
+  // A picture from elsewhere goes, its offer stays.
+  for (const [url, kept] of [
+    ["https://m.media-amazon.com/images/I/1.jpg", true],
+    ["https://evil.test/1.jpg", false],
+    ["https://m.media-amazon.com.evil.test/1.jpg", false],
+  ] as const) {
+    const read = hear(first((o) => (o.imageUrl = url)));
+    assert.equal(
+      read?.state === "ok" && read.data.offers[0]?.imageUrl,
+      kept ? url : null,
+    );
+  }
   // A longer address of the same search is the same page.
   const longer = change((said) => {
     said.href = "https://www.amazon.in/s/ref=nb_sb_noss?k=phone&crid=1";
@@ -549,6 +576,211 @@ test("a product answer must be the product asked for", () => {
     state: "changed",
     code: "badAnswer",
   });
+});
+
+/** A made-up second shop beside Amazon. */
+const other = {
+  ...sources[0],
+  id: "myntra",
+  site: "myntra",
+  name: "Myntra",
+  hosts: ["www.myntra.com"],
+  pictures: ["assets.myntassets.com"],
+  search: (words: string) => `https://www.myntra.com/${words}`,
+  product: (id: string) => `https://www.myntra.com/${id}`,
+  shows: () => true,
+};
+async function twoShops(t: TestContext) {
+  const s = await screen(t, undefined, [other]);
+  const page = (host: string) => {
+    const found = s.webs().find((web) => web.source.uri.includes(host));
+    assert.ok(found, `no page of ${host}`);
+    return found;
+  };
+  /** Amazon's saved results, sent by Amazon or changed into the other shop's. */
+  const results = (
+    id: string,
+    edit: (offer: Json, index: number) => void = () => {},
+    count = 4,
+  ) => {
+    const load = s.run.mountedLoads().find((l) => l.source.id === id) as Load;
+    const amazon = s.run.shops[0] as Load["source"];
+    const [data = ""] = say(s.run.pageCode({ ...load, source: amazon }), {
+      url: SEARCH,
+      name: "search",
+    });
+    const said = JSON.parse(data);
+    said.href = load.url;
+    const { offers } = said.answer.data;
+    said.answer.data.offers = Array.from({ length: count }, (_, index) => {
+      const offer = structuredClone(offers[index % offers.length]);
+      if (id === "myntra") {
+        offer.key.store = id;
+        offer.key.storeProductId = String(10001 + index);
+        offer.url = `https://www.myntra.com/${10001 + index}`;
+        offer.title = `Kurta ${index + 1}`;
+      }
+      edit(offer, index);
+      return offer;
+    });
+    return act(
+      async () =>
+        void page(load.source.hosts[0] as string).onMessage?.({
+          nativeEvent: { url: load.url, data: JSON.stringify(said) },
+        }),
+    );
+  };
+  return { ...s, page, results };
+}
+
+test("two shops: each has its own results, fault and second try", async (t) => {
+  const s = await twoShops(t);
+  await s.search();
+  assert.equal(s.loads(), 2);
+  await s.results("amazon");
+  assert.match(
+    s.text(),
+    /4 results at Amazon[\s\S]*₹16,499[\s\S]*Searching Myntra/,
+  );
+  await act(
+    async () =>
+      void s
+        .page("myntra")
+        .onError?.({ nativeEvent: { code: -8, description: "" } }),
+  );
+  assert.match(s.text(), /4 results at Amazon[\s\S]*Myntra didn’t answer/);
+  // Only the shop that failed is asked again.
+  await s.press("Try Myntra again");
+  assert.equal(s.loads(), 3);
+  assert.equal(s.web().source.uri, "https://www.myntra.com/phone");
+  assert.match(s.text(), /4 results at Amazon[\s\S]*Searching Myntra/);
+  await s.results("myntra", undefined, 9);
+  // Long lists don't push the next shop away.
+  assert.match(s.text(), /9 results at Myntra[\s\S]*Kurta 6/);
+  assert.doesNotMatch(s.text(), /Kurta 7|lowest/i);
+  await s.press("Show all 9 at Myntra");
+  assert.match(s.text(), /Kurta 9/);
+  assert.doesNotMatch(s.text(), /Show all/);
+});
+
+test("two shops: looking at one result leaves the other shop's search alone", async (t) => {
+  const s = await twoShops(t);
+  await s.search();
+  await s.results("myntra", undefined, 1);
+  await s.press(/^Kurta 1/);
+  assert.equal(s.loads(), 3);
+  await s.press("Back to results");
+  assert.equal(s.webs().length, 1);
+  await s.results("amazon");
+  assert.match(s.text(), /4 results at Amazon/);
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  assert.equal(s.web().source.uri, PHONE);
+  await s.answer({ url: PHONE, name: "product" });
+  await s.press("Back to results");
+  await s.press(/^Kurta 1/);
+  assert.equal(s.loads(), 5);
+  assert.doesNotMatch(s.text(), /Sold by/);
+});
+
+test("an ad and a price with offers stand beside the price, never as it", async (t) => {
+  const s = await twoShops(t);
+  await s.search();
+  await s.results(
+    "myntra",
+    (offer, index) => {
+      offer.sponsored = index === 0 ? true : index === 1 ? null : false;
+      offer.pricePaise = index === 2 ? null : 72100;
+      offer.inStock = true;
+      offer.mrpPaise = null;
+      offer.delivery = null;
+      offer.withOffers = { paise: 55500, text: "Best price with a coupon" };
+    },
+    3,
+  );
+  const text = s.text();
+  assert.match(text, /Kurta 1\n₹721 Myntra\nAd\n₹555 with offers/);
+  assert.match(text, /Kurta 2\n₹721 Myntra\n₹555 with offers/);
+  assert.match(text, /Kurta 3\nNo price shown Myntra\n₹555 with offers/);
+  const labels = s.renderer.root
+    .findAll((node) => String(node.type) === "button")
+    .map((node) => String(node.props.accessibilityLabel));
+  assert.ok(
+    labels.some((label) =>
+      label.startsWith("Ad. Kurta 1. ₹721 at Myntra. ₹555 with offers"),
+    ),
+  );
+  await s.press(/^Ad\. Kurta 1/);
+  assert.match(s.text(), /₹721\nAd\nSeen just now at Myntra/);
+});
+
+test("a shop's own page opens inside, others are asked about first", async (t) => {
+  const s = await twoShops(t);
+  await s.search();
+  await s.results("amazon");
+  await act(
+    async () =>
+      void s.page("myntra").onHttpError?.({ nativeEvent: { statusCode: 403 } }),
+  );
+  await s.press("Open Myntra");
+  const may = (url: string, isTopFrame?: boolean) =>
+    s.web().onShouldStartLoadWithRequest?.({ url, isTopFrame } as never);
+  assert.equal(may("https://www.myntra.com/login", true), true);
+  assert.equal(may("https://www.google.com/recaptcha/", false), true);
+  s.asked.length = 0;
+  // Also another store thriftto knows: the bar above names Myntra.
+  for (const url of ["https://blinkit.com/", "https://evil.test/"])
+    assert.equal(may(url, true), false);
+  assert.deepEqual(s.asked, ["https://blinkit.com/", "https://evil.test/"]);
+  assert.equal(may("intent://www.myntra.com/#Intent;end", true), false);
+  assert.equal(s.asked.length, 2);
+});
+
+test("a store's picture is checked as before, a shop's was checked already", () => {
+  const { code } = transformSync(
+    readFileSync(new URL("../ProductImage.tsx", import.meta.url), "utf8"),
+    { loader: "tsx", jsx: "automatic", format: "cjs" },
+  );
+  const module = { exports: {} as Record<string, unknown> };
+  new Function("require", "module", "exports", code)(
+    (id: string) =>
+      ({
+        "react-native": {
+          View: "View",
+          Image: "Image",
+          StyleSheet: { create: (styles: unknown) => styles },
+        },
+        "./capture": { mediaUrl },
+        "./mock-origin": {},
+        "./tokens": { radius: {}, space: {} },
+        "./ui": { palette: {}, Icon: "icon" },
+      })[id] ?? require(id),
+    module,
+    module.exports,
+  );
+  const shown = (provider: string | undefined, uri: string | undefined) => {
+    let made!: ReactTestRenderer;
+    act(() => {
+      made = create(
+        createElement(
+          module.exports.ProductImage as ComponentType,
+          {
+            provider,
+            uri,
+          } as never,
+        ),
+      );
+    });
+    const [image] = made.root.findAll((node) => String(node.type) === "Image");
+    return image?.props.source.uri;
+  };
+  const amazon = "https://m.media-amazon.com/images/I/1.jpg";
+  const myntra = "https://assets.myntassets.com/1.jpg";
+  assert.equal(shown("amazon-now", amazon), amazon);
+  assert.equal(shown("amazon-now", myntra), undefined);
+  assert.equal(shown("blinkit", amazon), undefined);
+  assert.equal(shown(undefined, amazon), undefined);
+  assert.equal(shown("shop", myntra), myntra);
+  assert.equal(shown("shop", undefined), undefined);
 });
 
 test("a product: the row at once, then its page, once", async (t) => {
@@ -602,6 +834,14 @@ test("the shop's own page: nothing is put in, back and close work", async (t) =>
     (node) => String(node.type) === "SafeArea",
   );
   assert.equal(areas.length, 3);
+  // A screen reader hears only the page on top.
+  const silent = s.renderer.root.findAll(
+    (node) =>
+      String(node.type) === "View" &&
+      node.props.accessibilityElementsHidden &&
+      node.props.importantForAccessibility === "no-hide-descendants",
+  );
+  assert.equal(silent.length, 2);
   const page = s.web();
   assert.equal(page.source.uri, PHONE);
   assert.equal(s.injected.length, 2);

@@ -6,6 +6,7 @@ import { ProductImage } from "../ProductImage";
 import { quoteAge } from "../quotes";
 import { numerals, radius, space, type as t } from "../tokens";
 import { Button, palette as c, Icon, Skeleton, useQuoteTime } from "../ui";
+import { Ad } from "./Ad";
 import { PriceHistorySlot } from "./PriceHistorySlot";
 import type { ShopRead } from "./run";
 import { deliveryText, priceText, problem, rupees } from "./words";
@@ -62,7 +63,7 @@ export function ShopProduct({
         <View style={s.picture}>
           <ProductImage
             uri={offer.imageUrl ?? row.imageUrl ?? undefined}
-            provider="amazon-now"
+            provider="shop"
             large
           />
         </View>
@@ -76,10 +77,10 @@ export function ShopProduct({
               MRP <Text style={s.struck}>{rupees(offer.mrpPaise)}</Text>
             </Text>
           )}
+          {row.sponsored && <Ad />}
         </View>
         <Text style={s.note}>
           {quoteAge(offer.seen.at, now).label} at {name}
-          {offer.sponsored ? ", sponsored" : ""}
         </Text>
         <PriceHistorySlot offer={offer} />
         {!read && (
