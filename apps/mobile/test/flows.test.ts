@@ -6689,7 +6689,7 @@ const nowHomePage = "https://www.amazon.in/tez/browse/home";
 const amazonIn = "https://www.amazon.in/";
 
 /** Amazon Now in the setup, as a guest or not, with every script the app puts into it. */
-function nowSetup() {
+function nowSetup(props = {}) {
   const scripts: string[] = [];
   const searches: Parameters<typeof startSearch>[0][] = [];
   const done = test.mock.fn();
@@ -6703,6 +6703,7 @@ function nowSetup() {
       pin: offer.pin,
       done,
       unverified,
+      ...props,
     },
     {
       "./search": {
@@ -6810,15 +6811,16 @@ test("amazon.in sending the guest to its sign-in asks for a sign-in, and stops t
 });
 
 test("after a check page or a refusal Amazon Now is not tried on amazon.in", () => {
-  const checked = nowSetup();
-  checked.load(nowHomePage);
-  checked.say("check-page");
-  checked.say("manual");
-  checked.bounce();
-  assert.equal(checked.web().source.uri, nowHomePage);
-  assert.equal(checked.unverified.mock.calls[0]?.arguments[0], "address");
-  assert.equal(checked.searches.length, 0);
-  act(() => checked.renderer.unmount());
+  for (const stop of ["captcha", "blocked"]) {
+    const checked = nowSetup();
+    checked.load(nowHomePage);
+    checked.say(stop);
+    checked.bounce();
+    assert.equal(checked.web().source.uri, nowHomePage);
+    assert.equal(checked.unverified.mock.calls[0]?.arguments[1].reason, stop);
+    assert.equal(checked.searches.length, 0);
+    act(() => checked.renderer.unmount());
+  }
   for (const status of [403, 429, 503])
     for (const hop of [false, true]) {
       const now = nowSetup();
@@ -6827,7 +6829,8 @@ test("after a check page or a refusal Amazon Now is not tried on amazon.in", () 
       now.refuse(status);
       assert.equal(
         now.unverified.mock.calls[0]?.arguments[1].reason,
-        "blocked",
+        // Too busy to answer, which is no refusal.
+        status === 503 ? "error" : "blocked",
       );
       const scripts = now.scripts.length;
       const uri = now.web().source.uri;
@@ -6901,4 +6904,124 @@ test("Now's sign-in sheet at a later search opens the public listing, never a th
   assert.equal(last().type, "message");
   assert.equal(find("web").props.source.uri, listing);
   act(() => renderer.unmount());
+});
+
+test("on the open page a stop keeps Amazon Now off amazon.in, until the user's own Retry", () => {
+  const now = nowSetup({ background: false });
+  const asked = () => /"askAccount":true/.test(now.scripts.at(-1) ?? "");
+  const goOn = () => {
+    now.load(nowHomePage);
+    assert.equal(asked(), false);
+    now.say("no-control");
+    assert.equal(now.web().source.uri, amazonIn);
+    now.load(amazonIn);
+    assert.equal(asked(), true);
+  };
+  const retry = (name: RegExp) => {
+    now.bounce();
+    const button = now.renderer.root.findAll(
+      ({ props }) => name.test(props.accessibilityLabel ?? "") && props.onPress,
+    )[0];
+    act(() => button?.props.onPress());
+    assert.equal(now.web().source.uri, nowHomePage);
+  };
+  goOn();
+  // The price check of a signed-in user starts on the store's own home page ...
+  now.say("signed-in");
+  assert.equal(now.guestNow(), false);
+  now.refuse(403);
+  retry(/^Retry Amazon Now/);
+  now.load(nowHomePage);
+  now.say("captcha");
+  now.bounce();
+  assert.equal(now.web().source.uri, nowHomePage);
+  retry(/^Retry Amazon Now/);
+  // ... and nothing of that visit is left after the user's Retry.
+  now.load(nowHomePage);
+  now.refuse(503);
+  now.bounce();
+  assert.equal(now.web().source.uri, nowHomePage);
+  retry(/Amazon Now/);
+  goOn();
+  now.say("synced");
+  assert.equal(now.guestNow(), true);
+  act(() => now.renderer.unmount());
+});
+
+test("a sign-in at an Amazon Now search never leads to a third page load", () => {
+  const { NOW_HOME, NOW_SEARCH } = require("../bridge.ts");
+  const listing = `${NOW_SEARCH}&searchKeyword=milk`;
+  const signIn = "https://www.amazon.in/ap/signin";
+  // Where each sign-in shows itself, and what the app has loaded by the end.
+  const home = [NOW_HOME, listing];
+  for (const ios of [true, false])
+    for (const [ways, expected] of [
+      [["sheet", "sheet"], home],
+      [["sheet", "redirect"], home],
+      [["redirect", "sheet"], home],
+      [["redirect", "redirect"], home],
+      // The store has opened its results page itself.
+      [["results", "sheet"], home],
+      [["results", "redirect"], home],
+    ] as const) {
+      const report = test.mock.fn();
+      const { renderer, find } = renderScreen(
+        "Stores",
+        {
+          jobs: [
+            {
+              kind: "search",
+              id: "a",
+              provider: "amazon-now",
+              url: NOW_HOME,
+              storefrontQuery: "milk",
+            },
+          ],
+          report,
+        },
+        {
+          "./ui": { design: { ios }, palette: {} },
+          "./capture.bundle": require("../capture.bundle.ts"),
+          "./bridge": {
+            ...require("../bridge.ts"),
+            bridge: () => ({
+              allows: (url: string) => url !== signIn,
+              commit: () => true,
+              script: (code: string) => code,
+              accept: (_: string, data: string) => data,
+              invalidate() {},
+            }),
+          },
+        },
+        "HiddenPages",
+      );
+      const loads: string[] = [];
+      const load = (url: string) => {
+        loads.push(url);
+        act(() => find("web").props.onLoadStart({ nativeEvent: { url } }));
+      };
+      load(find("web").props.source.uri);
+      for (const way of ways) {
+        const web = find("web").props;
+        const url = loads.at(-1);
+        if (way === "results") load(listing);
+        else if (way === "redirect")
+          act(() => {
+            web.onShouldStartLoadWithRequest({ url: signIn, isTopFrame: true });
+          });
+        else {
+          // As the page's script marks it: never on the results page.
+          const sheet = url === NOW_HOME || undefined;
+          const data = JSON.stringify({ page: "login", sheet });
+          act(() => web.onMessage({ nativeEvent: { url, data } }));
+        }
+        if (find("web").props.source.uri !== web.source.uri)
+          load(find("web").props.source.uri);
+      }
+      const name = `${ios ? "iOS" : "Android"} ${ways.join(", ")}`;
+      assert.deepEqual(loads, expected, name);
+      const last = report.mock.calls.at(-1)?.arguments[1];
+      assert.ok(last.type === "message" || last.reason === "login", name);
+      act(() => renderer.unmount());
+    }
 });

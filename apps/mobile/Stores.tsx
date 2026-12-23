@@ -542,14 +542,16 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
-  /** Amazon Now's way to amazon.in: whether to ask who is there, what it said, and when not to go. */
+  /** Amazon Now's way to amazon.in: whether to ask who is there, and what it said. */
   const askAccount = useRef(false);
   const signedIn = useRef(false);
-  const noAmazon = useRef(false);
+  /** False after a check or a refusal: only the user's own retry goes there again. */
   function goToAmazon() {
+    if (halted.current) return false;
     opened.current = false;
     observe?.(page.provider, "recheck");
     setUri("https://www.amazon.in/");
+    return true;
   }
   /** The address the page shows now: a store moves on by itself. */
   const shown = useRef(page.uri);
@@ -650,6 +652,7 @@ export function StorePage({
   /** Loads the store's page once more, from the start. */
   function reload() {
     halted.current = false;
+    askAccount.current = signedIn.current = false;
     settled.current = false;
     opened.current = false;
     restarted.current = false;
@@ -956,15 +959,10 @@ export function StorePage({
                   logLocationTrace(page.provider, state.slice(6));
                 return;
               }
-              if (state === "check-page") {
-                noAmazon.current = true;
-                return;
-              }
               channel.current = "";
               setSyncing(false);
-              if (state === "no-control" && !noAmazon.current) {
+              if (state === "no-control" && goToAmazon()) {
                 askAccount.current = true;
-                goToAmazon();
                 return;
               }
               // Signed in there: go on as before, with the place unconfirmed.
@@ -1031,7 +1029,9 @@ export function StorePage({
             if (settled.current) return;
             if (refusedStatus(nativeEvent.statusCode)) return stop("blocked");
             // A store too busy to answer isn't asked again by the set-up itself.
-            if (!background || nativeEvent.statusCode !== 503) return;
+            if (nativeEvent.statusCode !== 503) return;
+            if (page.provider === "amazon-now") halted.current = true;
+            if (!background) return;
             settled.current = true;
             channel.current = "";
             unverified("retry", {
@@ -1119,12 +1119,10 @@ export function StorePage({
               page.provider === "amazon-now" &&
               request.isTopFrame !== false &&
               addressUrl === page.uri &&
-              !noAmazon.current &&
-              signInRedirect(page.uri, request.url)
-            ) {
-              goToAmazon();
+              signInRedirect(page.uri, request.url) &&
+              goToAmazon()
+            )
               return false;
-            }
             if (background) {
               if (request.isTopFrame === false) return false;
               if (isLocationPage(request.url)) return true;
@@ -1402,6 +1400,7 @@ function HiddenPage({
       : undefined;
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
+  const loads = useRef(0);
   /** The switch met a refusal or a check, so the search page isn't loaded again. */
   const turnedBack = useRef(false);
   function turnBack(reason: "blocked" | "captcha") {
@@ -1441,8 +1440,11 @@ function HiddenPage({
       guestSearch={guestSearch}
       job={job}
       report={(id, event) => {
+        if (event.type === "loading") loads.current++;
         if (
           !guestSearch &&
+          // From the results page it would be a third load, and the same page again.
+          loads.current < 2 &&
           job.kind === "search" &&
           job.provider === "amazon-now" &&
           job.storefrontQuery &&
