@@ -282,9 +282,9 @@ export function covers(dialog: Element) {
  * Whether a control may be pressed or typed in. It must be on top at its own middle, and nothing that covers
  * the page may lie over it: no sheet, whatever it is, and nothing that dims the page and lets taps through.
  * A control on the sheet itself is free, and one beside the store's own list. Without a layout there is nothing to
- * measure.
+ * measure. `own`: the window the control belongs to, where it stands beside its sheet and not on it.
  */
-export function pressable(control: Element) {
+export function pressable(control: Element, own?: Element) {
   if (!measurable()) return true;
   if (!onScreen(middle(control)))
     control.scrollIntoView({ block: "center", behavior: "instant" });
@@ -292,9 +292,13 @@ export function pressable(control: Element) {
   return (
     onScreen(at) &&
     control.contains(document.elementFromPoint(...at)) &&
-    !shown(dialogs).some((dialog) => over(dialog, control) && covers(dialog)) &&
+    !shown(dialogs).some(
+      (dialog) =>
+        !own?.contains(dialog) && over(dialog, control) && covers(dialog),
+    ) &&
     !layers((el) => el.contains(control)).some(
-      ({ root, paint }) => over(paint, control) && !ownPage(root),
+      ({ root, paint }) =>
+        !own?.contains(paint) && over(paint, control) && !ownPage(root),
     )
   );
 }

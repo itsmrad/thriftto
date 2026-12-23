@@ -1473,7 +1473,11 @@ function fingerprint(text: string) {
   return `${hash}`;
 }
 /** The header's fingerprints when "Share location" was first pressed; the app hands it back after a reload. */
-const page = window as Window & { __thrifttoShared?: string };
+const page = window as Window & {
+  __thrifttoShared?: string;
+  /** JioMart's advert was closed on this page. A page loaded again has its own. */
+  __thrifttoAdvert?: boolean;
+};
 function sharedHeader() {
   return page.__thrifttoShared ?? target.shared;
 }
@@ -1700,6 +1704,79 @@ function windowAround(control: HTMLElement) {
     if (!page) box = up;
   }
   return sheet ?? box;
+}
+
+/** What stands on JioMart's advert for its app beside its cross (seen 23 Dec 2026). */
+const advertSays =
+  /^(?:continue on web|get the app|download (?:the )?app(?: now)?)$/i;
+const placeQuestion =
+  /^(?:select manually|(?:use|share|confirm|enable|select|choose|change) (?:my |your )?(?:current |delivery )?location)$/i;
+/** What else stands on it, by kind and number, or "" for the advert as we know it. */
+function besideAdvert(cross: HTMLElement, advert: Element) {
+  // Also what is scrolled out of sight.
+  const inside = (selector: string) =>
+    standing(selector).filter((el) => advert.contains(el));
+  const ticks =
+    "input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]";
+  const others = (selector: string) =>
+    inside(selector).filter((el) => {
+      // Its text and its name, each on its own.
+      const says = [
+        // biome-ignore lint/performance/useDomNodeTextContent: only what it shows.
+        el.innerText?.trim() ?? "",
+        el.getAttribute("aria-label")?.trim() ?? "",
+      ].filter(Boolean);
+      return (
+        el !== cross &&
+        !(says.length && says.every((words) => advertSays.test(words)))
+      );
+    }).length;
+  return Object.entries({
+    button:
+      others("button,[role=button],input[type=submit],input[type=button]") +
+      inside("div,span,p").filter(
+        (el) =>
+          !el.closest("button,[role=button]") && placeQuestion.test(label(el)),
+      ).length,
+    link: others("a,[role=link]"),
+    box: others(ticks),
+    field: inside(
+      "input,select,textarea,iframe,[contenteditable],[role=textbox]",
+    ).filter((el) => !el.matches(`${ticks},[type=submit],[type=button]`))
+      .length,
+  })
+    .filter(([, count]) => count)
+    .map(([kind, count]) => ` ${kind}${Math.min(9, count)}`)
+    .join("");
+}
+let advertLooks = 0;
+/**
+ * Closes that advert by its own cross, once on each page. Tells what became of it, and whether to look again soon: it
+ * needs a moment to come and to go, five looks for each. An advert that is left is the user's.
+ */
+export function closeAdvert(press: (cross: HTMLElement) => unknown): {
+  became?: string;
+  again?: boolean;
+} {
+  if (typeof target === "undefined" || target.provider !== "jiomart") return {};
+  const cross = visible("button.AppDownloadSheet__closeBtn")[0];
+  if (page.__thrifttoAdvert) {
+    if ((cross || covered()) && advertLooks++ < 5) return { again: true };
+    return cross ? { became: "advert-left" } : {};
+  }
+  if (!cross || cross.closest("form,a,label")) return {};
+  // The cross stands above the sheet, so it may lie outside its box.
+  const advert = [windowAround(cross), ...standing(sheets)].find((box) =>
+    /\bget the jiomart app\b/.test(saying(box)),
+  );
+  if (!advert) return {};
+  const beside = besideAdvert(cross, advert);
+  if (beside) return { became: `advert-left${beside}` };
+  if (!pressable(cross, advert)) return { again: advertLooks++ < 5 };
+  page.__thrifttoAdvert = true;
+  advertLooks = 0;
+  press(cross);
+  return { became: "advert-closed", again: true };
 }
 
 /**
