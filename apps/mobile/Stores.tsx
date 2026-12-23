@@ -72,6 +72,7 @@ import {
   type Connection,
   type Connections,
   connectionState,
+  emptyText,
   INSTAMART_BUSY,
   initialConnection,
   instamartRefused,
@@ -2355,7 +2356,8 @@ export function Results({
     return (
       !unshown.includes(provider) &&
       typeof result === "object" &&
-      result.status === "no_results"
+      result.status === "no_results" &&
+      !result.says
     );
   });
   const skipped = providers.filter(
@@ -2522,7 +2524,7 @@ export function Results({
                   : on && result?.status === "found"
                     ? `${result.items.length} found`
                     : on && result?.status === "no_results"
-                      ? "No matches"
+                      ? emptyText(result)
                       : retrySetup
                         ? `${name}: Couldn’t verify prices. Retry`
                         : connectionLabel(provider, access);
