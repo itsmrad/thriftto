@@ -5654,6 +5654,36 @@ test("the place question, answered with another PIN than the cart's, asks about 
   assert.equal(JSON.parse(ui.saved.get("thriftto.cart"))[0].pin, "122009");
 });
 
+test("My items aren't in it frees a store's added line, so the PIN can change again", async (t) => {
+  const ui = await mixedCart(t);
+  await ui.press(/^View cart/);
+  const { says } = await adding(ui);
+  await says({ status: "added", added: 1, priceInr: "20" });
+  assert.equal(blinkitLine(ui).uncertain, true);
+  // Locked: the PIN can't change while an add may be in the store's cart.
+  await ui.press(/^Delivery PIN/);
+  await choosePlace(ui, "Test City", "560001");
+  assert.match(ui.text(), /Items may already be in a store cart/);
+  await ui.press("Keep current cart");
+  await ui.press(/^View cart/);
+  await ui.press("Check cart on Blinkit");
+  await ui.load(ui.webs()[0]);
+  await ui.press("I checked my cart on Blinkit");
+  const { note, buttons } = ui.alerts.at(-1);
+  assert.match(note, /what you added here is no longer in the store's cart/);
+  assert.deepEqual(
+    buttons.map((b) => b.text),
+    ["Keep locked", "My items aren't in it", "Order completed"],
+  );
+  await answer(ui, "My items aren't in it");
+  assert.equal(blinkitLine(ui).added, 0);
+  assert.equal(blinkitLine(ui).uncertain, undefined);
+  // Unlocked: the place can change again.
+  await ui.press(/^Delivery PIN/);
+  await choosePlace(ui, "Test City", "560001");
+  ui.label(/^Switch to 560001/);
+});
+
 test("without a place name the connected stores still work, and buying or checkout asks for nothing", async (t) => {
   const ui = await restart(t, await mixedCart(t), undefined, bare);
   await openStores(ui);
