@@ -490,12 +490,7 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   const pins = text.match(/\b\d{6}\b/g);
   // Another PIN refuses wherever it stands. In the header ours is proof only where the user can see it.
   if (pins && !pins.every((pin) => pin === target.pin)) return false;
-  if (
-    deliveryChip &&
-    target.provider === "flipkart-minutes" &&
-    !el.matches(minutesMark) &&
-    !leads(el)
-  )
+  if (deliveryChip && target.provider === "flipkart-minutes" && !leads(el))
     return false;
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   if (deliveryChip ? shownPins(el).length : pins) return true;
@@ -636,9 +631,13 @@ const partsBare = (el: Element, parts = shownPlace(el)) =>
         .join(" "),
     )
     .filter(Boolean);
+/** The delivery time, as Minutes writes it over the place. */
+const minutesTime =
+  /^(?:(?:deliver(?:y|ing) |get it )?in )?\d+(?: \d+)? ?(?:min(?:s|utes?)?|hrs?|hours?)$/;
 /** Minutes' header without a sector or a street between our area and city. Anything else there stays, and refuses. */
 function minutesParts(el: Element) {
   const parts = partsBare(el);
+  while (minutesTime.test(parts[0] ?? "")) parts.shift();
   return blinkitParts(parts) ?? parts;
 }
 const hasOurCity = (parts: string[]) => {
@@ -654,14 +653,15 @@ const savedHeading = () =>
   visible("body *").find(
     (el) => !el.childElementCount && /^saved addresses$/i.test(label(el)),
   );
+/** In Minutes' window every address is a saved one or a suggestion, never the bar. */
+const minutesWindow = () =>
+  location.pathname === "/hyperlocal-preview-page" || !!savedHeading();
 /**
  * Minutes' bar while it names another place: the topmost "Area, City" at the header's place, whatever it names. It
  * is only opened, and the window then proves itself by its own words. That the place is ours is read elsewhere.
  */
 function otherBar() {
-  // In the window every address is a saved one or a suggestion, never the bar.
-  if (location.pathname === "/hyperlocal-preview-page" || savedHeading())
-    return;
+  if (minutesWindow()) return;
   const bars = visible("body *").filter((el) => {
     const box = el.getBoundingClientRect();
     const parts = shownPlace(el);
@@ -704,48 +704,68 @@ function namedInBar(el: HTMLElement) {
     })
   );
 }
-/** Words of Minutes' page that name no place. */
+/** Words of Minutes' page that name no place, and the count on the basket. */
 const pageWord =
-  /^(?:log ?in|sign ?in|cart|account|profile|search|flipkart|minutes)$/;
+  /^(?:log ?in(?: sign ?up)?|sign ?in|cart|(?:my )?account|profile|search|flipkart(?: minutes)?|minutes|back|change|\d{1,2})$/;
 /**
- * Whether this can be Minutes' header: no other text stands above or beside it, as that may be the header, and a
- * building there has no comma. The delivery time may, in one small box with it: else the header has no place yet.
+ * Whether this is Minutes' header. It was only ever seen with the delivery time directly over the place: without the
+ * time there the header is still empty, or elsewhere. And no other text stands above or beside it, as that may be the
+ * header: a building there has no comma.
  */
 function leads(bar: HTMLElement) {
-  const { bottom } = bar.getBoundingClientRect();
-  const fine = (el: Element): boolean => {
-    if (el === bar || el.matches("svg,script,style,noscript")) return true;
-    if (!el.contains(bar)) {
-      const box = el.getBoundingClientRect();
-      if (unseen(el)) return true;
-      if (
-        box.width &&
-        box.height &&
-        (box.top >= bottom ||
-          box.right <= 0 ||
-          box.left >= globalThis.innerWidth)
-      )
-        return true;
-      const text = words(el.textContent ?? "");
-      if (!text || pageWord.test(text)) return true;
-      if (notPlace.test(text)) {
-        let both = el.parentElement;
-        while (both && !both.contains(bar)) both = both.parentElement;
-        return (
-          !!both &&
-          !both.matches("body,html") &&
-          both.getBoundingClientRect().height <= 150
-        );
-      }
-    }
-    return (
+  if (bar.matches(minutesMark)) return true;
+  const { top, bottom } = bar.getBoundingClientRect();
+  // The page's own header element is one without the time, too.
+  let timed = !!bar.closest("header,[role=banner]");
+  const around = (el: Element) => el !== bar && el.contains(bar);
+  for (const el of [document.body, ...document.body.querySelectorAll("*")]) {
+    if (
       ![...el.childNodes].some(
         (node) => node.nodeType === 3 && words(node.textContent ?? ""),
-      ) && [...el.children].every(fine)
-    );
-  };
-  return fine(document.body);
+      ) ||
+      el.closest("svg,script,style,noscript")
+    )
+      continue;
+    const box = el.getBoundingClientRect();
+    const drawn = box.width || box.height;
+    if (
+      drawn &&
+      (box.top >= bottom || box.right <= 0 || box.left >= globalThis.innerWidth)
+    )
+      continue;
+    // Something transparent may be a header that is still coming.
+    const style =
+      typeof getComputedStyle === "function" ? getComputedStyle(el) : undefined;
+    if (
+      (!drawn && style?.display !== "contents") ||
+      (style &&
+        (style.visibility !== "visible" ||
+          (style.overflow !== "visible" &&
+            (box.width <= 1 || box.height <= 1))))
+    )
+      continue;
+    // "In ", "8" and " mins" can be three elements.
+    let part: Element | null = el;
+    let text = "";
+    while (part && !around(part)) {
+      text = words(part.textContent ?? "");
+      if (minutesTime.test(text) || pageWord.test(text)) break;
+      part = part.parentElement;
+    }
+    if (!part || around(part)) {
+      if (bar.contains(el)) continue;
+      return false;
+    }
+    if (!minutesTime.test(text)) continue;
+    if (!bar.contains(part) && top - part.getBoundingClientRect().bottom >= 12)
+      return false;
+    timed = true;
+  }
+  return timed;
 }
+/** It has our area's name or PIN in it, but may be a tile or a hint and not the header: neither pressed nor shown to the user as the header. */
+const stray = (chip: HTMLElement) =>
+  (mentionsArea(chip) || shownPins(chip).includes(target.pin)) && !leads(chip);
 /** Every text on the page, each as the words of its element. It stays in the page. */
 const pageTexts = () =>
   new Set(
@@ -2546,7 +2566,10 @@ export function sync() {
     signIns = 0;
     const closed = !dialogs.length && !field && !savedShown;
     // Beside a phone field the page isn't clear, so its header isn't handed to the user to judge.
-    if (closed && !phones) shown = chip;
+    // A yes to a hint that names our place would confirm it. One that surely names another place still warns.
+    if (closed && !phones)
+      shown =
+        minutes && chip && stray(chip) && !headerPlace() ? undefined : chip;
     // Now's home couldn't set the place and offers no saved one: a guest would never
     // get a PIN there, so the app goes on to amazon.in. A connected store that is only
     // read again stays where it is.
@@ -2811,7 +2834,10 @@ export function sync() {
       !selected &&
       !typed &&
       !(target.provider === "instamart" && detected) &&
-      !(target.provider === "flipkart-minutes" && chip && namedInBar(chip))
+      !(
+        minutes &&
+        (minutesWindow() || (chip && (namedInBar(chip) || stray(chip))))
+      )
     ) {
       const bar = minutes && !chip ? otherBar() : undefined;
       const controls = bar
