@@ -587,7 +587,14 @@ function deliveryChips(selector: string) {
     });
   }
   const withPin = chips.filter((el) => /\b\d{6}\b/.test(label(el)));
-  if (withPin.length) chips = withPin;
+  // One without a PIN that names another place stays beside it: then neither proves ours.
+  if (withPin.length)
+    chips = chips.filter(
+      (el) =>
+        withPin.includes(el) ||
+        (namesElsewhere(el) &&
+          !withPin.some((other) => other.contains(el) || el.contains(other))),
+    );
   const leaf = chips.filter(
     (el) => !chips.some((other) => other !== el && el.contains(other)),
   );

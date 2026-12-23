@@ -3536,6 +3536,33 @@ function looked(
   return posted.at(-1)?.replace("thriftto-location:test:", "");
 }
 
+test("two visible headers that name different places prove neither, at every store", () => {
+  const wrong: string[] = [];
+  for (const provider of PROVIDERS) {
+    const header = (words: string, top: number) =>
+      `<header box="0 ${top} 400 60"><div ${headers[provider]} box="20 ${top + 10} 300 40">${words}</div></header>`;
+    const ours = "Sector 5, Gurugram, Haryana 122009";
+    const look = (first: string, second: string) =>
+      looked(provider, header(first, 0) + header(second, 70), false);
+    // The header of before still stands there, and the new one says where the store delivers now.
+    for (const other of [
+      "Deliver to New Delhi",
+      "Deliver to New Delhi 110005",
+      "Deliver to Karol Bagh, New Delhi, Delhi",
+    ])
+      for (const [first, second] of [
+        [ours, other],
+        [other, ours],
+      ] as const)
+        if (look(first, second) === "synced")
+          wrong.push(`${provider}: ${first} | ${second}`);
+    // One that names no place, only a time, says nothing against ours. (The others refuse any second header.)
+    if (!["blinkit", "instamart", "jiomart"].includes(provider))
+      assert.equal(look(ours, "Delivery in 10 mins"), "synced", provider);
+  }
+  assert.deepEqual(wrong, []);
+});
+
 test("a visible check or refusal wins over a header that proves the place, at every store", () => {
   const sheet = (words: string, attrs: string) =>
     `<div ${attrs} box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${words}</div>`;
