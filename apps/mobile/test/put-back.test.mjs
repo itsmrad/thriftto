@@ -265,6 +265,12 @@ for (const provider of PROVIDERS)
     assert.doesNotMatch(page.header(), /Karol Bagh|110005|New Delhi/);
     assert.ok(!page.presses.includes("elsewhere"), page.presses.join());
     assert.match(said.at(-1), /:synced$/);
+    // The app hears of a choice before the page can load again. Instamart says so in its own way.
+    assert.ok(
+      said.some((text) =>
+        text.includes(provider === "instamart" ? ":shared:" : ":choosing"),
+      ),
+    );
     // Its price search has the same address as its place page, which this harness can't tell apart.
     if (provider === "amazon-now") return;
     // Only its prices are left, and they say nothing about the place.
@@ -381,8 +387,79 @@ test("only a place that is surely another one asks for a new one; an unproven on
   assert.equal(end("Karol Bagh, New Delhi, Delhi, India"), "manual");
   assert.equal(end("Sector 43, Gurugram, Haryana, India"), "unknown");
   assert.equal(end("Old Delhi Road, Gurugram"), "unknown");
+  assert.equal(end("Sector 43, Haryana, India"), "unknown");
+  assert.equal(end("Golf Course Road, Gurugram, Delhi, India"), "unknown");
   assert.equal(end("Select Location"), "unknown");
   // "Done" on the store's page is the user's word, as before.
   assert.equal(end(OLD, { check: true, done: true }), "unknown");
   assert.equal(end(OLD, { check: true }), "manual");
+  // A look after a visit to the store only reads, as before.
+  assert.equal(end(OLD, { check: true, waits: true }), "unknown");
+});
+
+test("a header that never comes back after a choice is unconfirmed, not another place", () => {
+  const { head } = pages.blinkit;
+  const page = storePage("blinkit", {
+    head: (shown) => (shown === ours ? "" : head(shown)),
+  });
+  assert.equal(look(page, "blinkit"), "unknown");
+});
+
+test("Zepto: an open list whose rows can't be read asks for the place when the header shows another", () => {
+  const page = storePage("zepto", {
+    picker: dialog(`${field("Search a new address")}<p ${ROW}>${NEW}</p>`),
+  });
+  assert.equal(look(page, "zepto"), "manual");
+});
+
+test("a drawing at the middle of the place control is pressed through what holds it", () => {
+  const page = storePage("blinkit", {
+    handler: "[data-holder]",
+    head: ({ place }) =>
+      `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><div data-line ${box(10, 28, 170, 20)}>${place}</div><div data-holder ${box(180, 0, 30, 56)}><svg><path></path></svg></div></div>`,
+  });
+  // A real drawing has no click().
+  for (const el of page.document.querySelectorAll("svg,path"))
+    el.click = undefined;
+  assert.equal(look(page, "blinkit"), "synced");
+});
+
+/** A place control known only by its words, so the reader takes the box around them. */
+const unnamed =
+  (more = "") =>
+  ({ place }) =>
+    `<div id="bar" ${more} ${box(0, 0, 390, 56)}><span ${box(10, 4, 100, 20)}>Delivery in 8 mins</span><span data-inner ${box(10, 28, 100, 20)}>${place}</span></div>`;
+
+test("a place control whose middle is covered or that is switched off is never pressed", () => {
+  const covered = storePage("zepto", {
+    head: unnamed(),
+    extra: `<div ${box(150, 0, 240, 844)}>Get the app</div>`,
+  });
+  look(covered, "zepto");
+  assert.deepEqual(covered.presses, []);
+  const off = storePage("zepto", { head: unnamed('aria-disabled="true"') });
+  look(off, "zepto");
+  assert.deepEqual(off.presses, []);
+  // The same one is pressed when nothing speaks against it.
+  const free = storePage("zepto", { head: unnamed() });
+  look(free, "zepto");
+  assert.ok(free.presses.length);
+});
+
+test("Blinkit's open page isn't opened again after a load, and Done is passed on as the user's word", async (t) => {
+  const ui = await launch(t, false, ["blinkit"], undefined, undefined, area);
+  await openStores(ui);
+  await ui.press(/^Blinkit, Connected/);
+  const web = () => ui.webs().find(({ source }) => source.uri);
+  const target = async (script) =>
+    JSON.parse(/const target=(.*?);/.exec(await script)[1]);
+  assert.equal((await target(ui.load(web()))).check, false);
+  const second = await target(ui.load(web()));
+  assert.equal(second.check, true);
+  assert.equal(second.done, undefined);
+  await ui.send(web(), `thriftto-location:${second.token}:manual`);
+  await ui.press("Done with Blinkit");
+  const said = await target(ui.script(web().source.uri));
+  assert.equal(said.check, true);
+  assert.equal(said.done, true);
 });
