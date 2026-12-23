@@ -3037,7 +3037,8 @@ function setUp(
       check: false,
     },
     setTimeout: (fn: () => void) => {
-      assert.ok(++looks < 60);
+      // Instamart looks 200 times for a page that shows nothing of itself yet.
+      assert.ok(++looks < 220);
       fn();
     },
   });
