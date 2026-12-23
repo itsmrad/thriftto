@@ -4156,6 +4156,58 @@ test("a store report cannot start another cart line or mark an item as added", a
   act(() => renderer.unmount());
 });
 
+test("two of a product at Amazon Now: the app says it can't add them, opens no page and adds the others first", async () => {
+  const [line] = lines;
+  assert.ok(line);
+  const now = (productId: string, quantity: number) => ({
+    ...line,
+    provider: "amazon-now" as const,
+    productId,
+    key: `amazon-now:${productId}`,
+    productUrl: `https://www.amazon.in/dp/${productId}`,
+    quantity,
+    added: 0,
+  });
+  const two = now("B0ZORBLAX2", 2);
+  const one = now("B0ZORBLAX1", 1);
+  const asked: string[] = [];
+  for (const items of [[two], [two, one]]) {
+    const { renderer, find, press } = renderScreen(
+      "Cart",
+      {
+        cart: items,
+        connected: ["amazon-now"],
+        offers: [],
+        update: async () => assert.fail("Nothing is being added"),
+      },
+      {
+        "./cart": {
+          ...cart,
+          startCheckout: (next: Parameters<typeof cart.startCheckout>[0]) => {
+            asked.push(next.cart.map((item) => item.key).join());
+            return next.cart.includes(two)
+              ? cart.startCheckout(next)
+              : { cancel() {} };
+          },
+        },
+      },
+    );
+    press("Checkout on Amazon Now");
+    await act(async () => find("approval").props.onConfirm());
+    if (items.length === 1) {
+      renderer.root.findByProps({
+        children:
+          "thriftto can add only 1 of each item at Amazon Now. Please add your 2 on its page.",
+      });
+      renderer.root.findByProps({
+        accessibilityLabel: "Continue to Amazon Now",
+      });
+    }
+    act(() => renderer.unmount());
+  }
+  assert.deepEqual(asked, [two.key, one.key]);
+});
+
 test("a stale uncertain line never blocks a fresh sibling or gets replayed", async () => {
   let current = lines.map((item, index) =>
     index === 0
