@@ -179,7 +179,8 @@ function SearchBar({
         returnKeyType="search"
         autoCapitalize="none"
         autoCorrect={false}
-        selectTextOnFocus
+        // Android selects again when the box changes size, so it would replace the first letter.
+        selectTextOnFocus={design.ios || !focused}
         placeholder={`Search \u201C${placeholders[hint]}\u201D`}
         placeholderTextColor={c.placeholder}
         keyboardAppearance={scheme}
