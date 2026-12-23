@@ -7,9 +7,10 @@ import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { lowest } from "../grid.ts";
 import { restoreArea } from "../location.ts";
-import { logByYou, logLocationTrace, redact } from "../location-trace.ts";
+import { logByYou, logLocationTrace } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
 import { accountPages } from "../session.ts";
+import { logSessionTrace } from "../session-trace.ts";
 
 const headers: Record<Provider, string> = {
   blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
@@ -533,31 +534,6 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
   ]);
 });
 
-test("debug diagnostics preserve selectors and UI wording but not stored tokens", () => {
-  for (const text of [
-    "Enter pincode",
-    "Select location",
-    "Detect my location",
-    "Change",
-    "Apply",
-    "Deliver to",
-  ])
-    assert.equal(redact(text, area.pin, area.locality), text);
-  assert.equal(
-    redact("LocationBar__Container-sc-23", area.pin, area.locality, true),
-    "LocationBar__Container-sc-##",
-  );
-  assert.equal(redact("Sample Area 32", area.pin, area.locality), "… … ##");
-  assert.equal(
-    redact("Deliver to Private 400001", area.pin, area.locality),
-    "Deliver to … 400001",
-  );
-  assert.equal(
-    redact("Delivery in 16 minutes", area.pin, area.locality),
-    "Delivery in ## minutes",
-  );
-});
-
 test("BigBasket continues on web; JioMart recognizes its mobile result buttons", () => {
   assert.deepEqual(run("jiomart", "jiomart-prompt"), [
     "dismiss",
@@ -861,12 +837,7 @@ test("the development log says what a header shows, as yes or no", () => {
     const log = console.log;
     Object.assign(globalThis, { __DEV__: true });
     console.log = (text: string) => lines.push(text);
-    logLocationTrace(
-      "zepto",
-      line?.split("trace:")[1] ?? "",
-      "122001",
-      "Sector 5, Gurugram",
-    );
+    logLocationTrace("zepto", line?.split("trace:")[1] ?? "");
     console.log = log;
     Reflect.deleteProperty(globalThis, "__DEV__");
     assert.equal(lines.length, 1);
@@ -1073,13 +1044,11 @@ test("saved-address stores recognize a visible delivery PIN without a selector",
   }
 });
 
-test("step traces are debug-only and withhold non-UI words and non-PIN digits", () => {
+test("step traces are debug-only and name each step", () => {
   assert.doesNotMatch(locationScript, /trace:|pickerNodes/);
   const traces = run("blinkit", "debug").filter((line) =>
     line.includes("trace:"),
   );
-  assert.doesNotMatch(traces.join(""), /confidential|42|sample area/i);
-  assert.match(traces.join(""), /location … ## 400001/i);
   const data = traces.map((line) => JSON.parse(line.split("trace:")[1] ?? ""));
   assert.deepEqual(
     data.map((row) => row.step),
@@ -1087,6 +1056,132 @@ test("step traces are debug-only and withhold non-UI words and non-PIN digits", 
   );
   assert.equal(data.at(-1).headerMatch, true);
   assert.equal(data.at(-2).chosen, 0);
+});
+
+/** What the console shows of these messages in a development build. */
+function printed(provider: Provider, posted: string[]) {
+  const lines: string[] = [];
+  const log = console.log;
+  Object.assign(globalThis, { __DEV__: true });
+  console.log = (...args: unknown[]) => lines.push(args.join(" "));
+  try {
+    for (const text of posted) {
+      const [, kind, raw = ""] =
+        /^thriftto-location:test:(trace|account):(.*)$/s.exec(text) ?? [];
+      if (kind === "trace") logLocationTrace(provider, raw);
+      if (kind === "account") logSessionTrace(provider, raw);
+    }
+  } finally {
+    console.log = log;
+    Reflect.deleteProperty(globalThis, "__DEV__");
+  }
+  return lines;
+}
+const secret = "Hello, Asha Zorblax, 42 Quibble Street 400001";
+const leak = /asha|zorblax|quibble|street|400001|560042|\b42\b/i;
+/** A page full of the user's own words, with the picker shut or open on another address. */
+function privatePage(provider: Provider, open: boolean, target: object) {
+  const other = "Zorblax Meadows 560042";
+  const { document, window: dom } = parseHTML(
+    `<html><body><header class="zorblax"><a href="/account/asha" aria-label="${secret}">${secret}</a><button>Login</button>
+      <button data-testid="user-address" aria-label="${secret}">${secret}</button><div ${headers[provider]}>${secret}</div></header>${
+        open
+          ? `<div role="dialog" class="zorblax-sheet" data-testid="quibble" aria-label="${secret}"><input class="quibble" placeholder="${secret}" aria-label="${secret}">
+      <button class="zorblax-row" aria-label="${other}">${other}</button><div role="option" data-testid="saved-address" class="asha">${other}</div></div>`
+          : ""
+      }</body></html>`,
+  );
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  for (const link of document.querySelectorAll("a")) link.onclick = () => {};
+  const posted: string[] = [];
+  // The header handed over for the user's own yes is no trace: it is never printed.
+  const window = { ReactNativeWebView: { postMessage: answers(posted, []) } };
+  const href = Object.hasOwn(target, "accountOnly")
+    ? accountPages[provider]
+    : setupPage(provider, "address").uri;
+  runInNewContext(locationDebugScript, {
+    window,
+    top: window,
+    document,
+    location: { href, pathname: new URL(href ?? "").pathname },
+    target: {
+      provider,
+      pin: "400001",
+      locality: "Quibble Street, Zorblax",
+      url: href,
+      token: "test",
+      ...target,
+    },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return posted;
+}
+for (const provider of PROVIDERS)
+  test(`${provider}: no word, number or PIN of the page reaches the bridge's traces or the console`, () => {
+    for (const open of [false, true])
+      for (const target of [{}, { check: true }, { accountOnly: true }]) {
+        if ("accountOnly" in target && !accountPages[provider]) continue;
+        const posted = privatePage(provider, open, target);
+        assert.doesNotMatch(posted.join("\n"), leak);
+        const traces = posted.filter((text) => /:(trace|account):/.test(text));
+        assert.ok(traces.length, "no trace");
+        const lines = printed(provider, posted);
+        assert.equal(lines.length, traces.length);
+        assert.doesNotMatch(lines.join("\n"), /held back/);
+        assert.doesNotMatch(lines.join("\n"), leak);
+      }
+  });
+
+test("a line the page writes itself is held back unless it is ours to the last sign", () => {
+  const ours = '{"step":"inspect","picker":true,"suggestions":3}';
+  const account = '{"controls":3,"signIn":1}';
+  const show = (raw: string, kind = "trace") =>
+    printed("zepto", [`thriftto-location:test:${kind}:${raw}`]);
+  assert.deepEqual(show(ours), [
+    `[thriftto-location] {"provider":"zepto",${ours.slice(1)}`,
+  ]);
+  assert.deepEqual(show(account, "account"), [
+    `[thriftto-session] {"provider":"zepto",${account.slice(1)}`,
+  ]);
+  // The two that another branch adds pass too, as yes or no only.
+  assert.doesNotMatch(
+    String(show('{"step":"open","layerOpened":true,"pressedInner":false}')),
+    /held back/,
+  );
+  const held = ["thriftto-location", "thriftto-session"].map(
+    (tag) => `[${tag}] zepto: a line was held back`,
+  );
+  for (const raw of [
+    secret,
+    "",
+    "{}",
+    `{"step":"${secret}"}`,
+    '{"step":"closed:6 AM"}',
+    `{"step":"inspect","header":[{"button":"${secret}"}]}`,
+    `{"step":"inspect","layerOpened":"${secret}"}`,
+    '{"step":"inspect","suggestions":400001}',
+    // A PIN in pieces.
+    '{"step":"inspect","suggestions":40,"suggestions":0,"suggestions":1}',
+    `${ours}\n${secret}`,
+    `${secret}\n${ours}`,
+    ` ${ours}`,
+    '[["A","","Asha"]]',
+    '{"controls":400001}',
+    '{"controls":4,"controls":0}',
+    `{"controls":4,"hello":"${secret}"}`,
+  ]) {
+    assert.deepEqual(show(raw), [held[0]], raw);
+    assert.deepEqual(show(raw, "account"), [held[1]], raw);
+  }
 });
 
 for (const provider of PROVIDERS) {
