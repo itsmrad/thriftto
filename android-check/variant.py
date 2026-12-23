@@ -1,8 +1,10 @@
 """Test-only: patch the checkout on the runner for one build of the typing check.
 
-Usage: variant.py fix|base|later|alone
+Usage: variant.py fix|base|typing|now|later|alone
   fix    the repair as it is
   base   the app before the repair
+  typing only the typing repair
+  now    the next build
   later  the clear button gives the box the focus only once the empty box is drawn
   alone  the clear button leaves the focus alone
 Every build logs what the search box does, so no screen has to be read while typing.

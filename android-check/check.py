@@ -26,6 +26,8 @@ def check(name, ok, detail=""):
     note(f"{'OK   ' if ok else 'WRONG'} {build} {theme}: {name}. {detail}")
     if not ok:
         screencap(f"wrong-{build}-{theme}-{wrong}.png")
+        if job == "clear":
+            note("      " + " / ".join(connection()))
 
 
 def case(name, steps, *args):
@@ -135,8 +137,6 @@ def clear_and_type(name, pause):
     if "mInputShown=true" not in shell("dumpsys input_method", check=False):
         tap_box()
     typed(name, "oil", pause)
-    if field() != "oil":
-        note("      " + " / ".join(connection()))
 
 
 def clear_while_typing(name, pause):
@@ -162,13 +162,16 @@ def after_back(name, pause):
 
 
 def clearing():
-    for pace, pause in (("slow", 0.8), ("quick", 0.05)):
-        for run in (1, 2, 3, 4):
-            case(f"clear button on the results, then oil, {pace}, {run}", clear_and_type, pause)
-        for run in (1, 2):
-            case(f"clear button while typing, then oil, {pace}, {run}", clear_while_typing, pause)
-        if build != "base":
-            case(f"Back from the results, then oil, {pace}", after_back, pause)
+    """`watched` asks the system about the keyboard from the tap on, as the first run did. `quiet` waits."""
+    for run in range(1, 5):
+        for pace, pause in (("slow", 0.8), ("quick", 0.05)):
+            case(f"clear button, watched, {pace}, {run}", after_clear, pause)
+            if run < 4:
+                case(f"clear button, quiet, {pace}, {run}", clear_and_type, pause)
+    # The first run typed over a word before it.
+    for run in (5, 6):
+        case(f"oil over Milk, {run}", over_word, 0.8)
+        case(f"clear button, watched, slow, {run}", after_clear, 0.8)
 
 
 def tap_twice(name):
