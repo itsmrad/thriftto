@@ -2465,6 +2465,82 @@ test("a yes ends when only an earlier look on the open page read the place", asy
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
 });
 
+/** The store list is open, and Zepto's own map window proved the place: its header shows no more than the block. */
+async function mappedZepto(t) {
+  const ui = await results(t);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await syncOne(ui, "blinkit");
+  await shows(ui, "zepto", ["Block B"], "mapped");
+  await ui.capture("zepto", [milk("zepto", 0, 20)]);
+  await ui.tick(0);
+  return ui;
+}
+const isByYou = (ui) => ui.labels().some((label) => byYou.test(label));
+for (const [header, stands] of [
+  ["Block B", true],
+  ["Block C", false],
+  ["Home", false],
+])
+  test(`a place that Zepto's map window proved ${stands ? "counts" : "doesn't count"} after a restart when the header shows ${header}`, async (t) => {
+    const ui = await mappedZepto(t);
+    assert.ok(isByYou(ui));
+    assert.doesNotMatch(JSON.stringify([...ui.saved]), /Block B/);
+    const again = await restart(t, ui);
+    await again.search();
+    await cheapZepto(again);
+    await shows(again, "blinkit", undefined, "synced");
+    await shows(again, "zepto", [header]);
+    await again.tick(0);
+    assert.equal(
+      again.labels().some((label) => zeptoLowest.test(label)),
+      stands,
+    );
+    await openStores(again);
+    assert.equal(isByYou(again), stands);
+  });
+test("Zepto's map window proves the place also in a sync right after a restart", async (t) => {
+  const ui = await unsureZepto(t);
+  await sayYes(ui);
+  const again = await restart(t, ui);
+  await openStores(again);
+  await again.press("Sync location to all stores");
+  await syncOne(again, "blinkit");
+  await shows(again, "zepto", ["Block B"], "mapped");
+  await again.capture("zepto", [milk("zepto", 0, 20)]);
+  await again.tick(0);
+  assert.ok(isByYou(again));
+});
+test("a short header that Zepto's map window proved doesn't count any more once the user opened the page", async (t) => {
+  const ui = await mappedZepto(t);
+  await visitZepto(ui);
+  await shows(ui, "zepto", ["Block B"]);
+  await ui.tick(0);
+  ui.label(/^Zepto, Connected.*Location not confirmed$/);
+  assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+});
+
+for (const [name, done] of [
+  ["counts once the open page has closed as done", true],
+  ["doesn't count when the user closes the open page before that", false],
+])
+  test(`Zepto's map window ${name}`, async (t) => {
+    const ui = await results(t);
+    await openStores(ui);
+    await ui.press(/^Zepto, Connected/);
+    await shows(ui, "zepto", ["Block B"], "mapped");
+    await ui.tick(0);
+    assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+    if (done) await ui.capture("zepto", [milk("zepto", 0, 20)]);
+    else {
+      await ui.capture("zepto", [], "blocked");
+      await ui.press("Close Zepto");
+    }
+    await ui.tick(0);
+    assert.equal(isByYou(ui), done);
+    assert.equal(!!JSON.parse(ui.saved.get(access)).byYou, done);
+  });
+
 test("a yes that ended without a place in the text doesn't speak of another one", async (t) => {
   const ui = await unsureZepto(t);
   await sayYes(ui);
@@ -5835,6 +5911,18 @@ test("after a restart a cart refresh has each store's place read again, too", as
   assert.deepEqual(syncing(ui), []);
 });
 
+test("Amazon Now's products that come after 25 s still show their price", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const ui = await launch(t, false, ["amazon-now"]);
+  await ui.search();
+  await ui.tick(25_000);
+  await ui.capture("amazon", [sampleMilk("amazon-now", "30")]);
+  ui.label(/^Amazon Now: 1 found/);
+  ui.label(/₹30/);
+});
+
 test("Amazon Now going on to amazon.in holds no other store's setup", async (t) => {
   const ui = await launch(t, false, ["amazon-now"]);
   await openStores(ui);
@@ -5892,7 +5980,7 @@ const answerThere = (state) => async (ui, web) => {
 const amazonVisits = (ui) => ui.loads.filter((url) => url === AMAZON_IN).length;
 
 test("a setup that got no answer in time tries amazon.in once more, and never a third time", async (t) => {
-  const slow = async (ui) => ui.tick(60_000);
+  const slow = async (ui) => ui.tick(90_000);
   const ui = await syncEvery(t, overAmazon(slow));
   assert.equal(amazonVisits(ui), 2);
   await ui.tick(600_000);
@@ -6153,9 +6241,9 @@ test("every second try keeps 3x, also while other stores wait", async (t) => {
   for (const provider of PROVIDERS)
     assert.equal(
       held(provider)[1],
-      ["zepto", "instamart", "amazon-now", "jiomart"].includes(provider)
+      ["zepto", "instamart"].includes(provider)
         ? 60_000
-        : provider === "bigbasket"
+        : ["amazon-now", "jiomart", "bigbasket"].includes(provider)
           ? 90_000
           : 45_000,
       provider,

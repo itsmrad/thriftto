@@ -148,9 +148,9 @@ export const SETTLE_MS = 8_000;
 const SLOW_STORES: Partial<Record<Provider, number>> = {
   zepto: 20_000,
   instamart: 20_000,
-  "amazon-now": 20_000,
-  jiomart: 20_000,
-  // Its page has begun later than 15 s after the search, and its products came after 26 s.
+  "amazon-now": 30_000,
+  jiomart: 30_000,
+  // Their first products have come later than 20 s after the search.
   bigbasket: 30_000,
 };
 export const storeTimeout = (provider: Provider) =>
