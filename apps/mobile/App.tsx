@@ -570,6 +570,7 @@ function Compare() {
     connect,
     disconnect,
     firstRun,
+    off,
     reset,
     unshown = [],
     byYou = [],
@@ -1103,6 +1104,7 @@ function Compare() {
     const providers = PROVIDERS.filter(
       (provider) =>
         provider !== first?.provider &&
+        !off.includes(provider) &&
         !(visibleInstamart && provider === "instamart"),
     );
     if (first?.provider === "instamart" && visibleInstamart)

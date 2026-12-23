@@ -4918,3 +4918,58 @@ test("a saved area with a place name keeps confirmed stores confirmed after a re
   await searchBoth(ui);
   ui.label(/^Amul Toned Milk, 500 ml, ₹20, lowest of the 2 stores/);
 });
+
+/** "Sync to stores", with every page answering. */
+async function syncAll(ui) {
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await runSetup(ui, placed);
+}
+test("a store the user disconnected gets no page load from a sync, until it is connected again", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  let ui = await launch(t);
+  await openStores(ui);
+  await ui.press("Disconnect Blinkit");
+  await answer(ui, "Disconnect");
+  await ui.press("Close store list");
+  const loaded = () => loadsByStore(ui);
+  await syncAll(ui);
+  assert.equal(loaded().blinkit, 0);
+  assert.ok(loaded().zepto > 0);
+  assert.ok(loaded().bigbasket > 0, "a store never connected still joins");
+  // It is remembered. A name the app doesn't know is ignored.
+  ui = await restart(t, ui, (list) => ({
+    ...list,
+    off: [...list.off, "nope"],
+  }));
+  await syncAll(ui);
+  assert.equal(loaded().blinkit, 0);
+  assert.ok(loaded().zepto > 0);
+  // The user connects it again: it is synced like any other.
+  await ui.press("Blinkit, Set location");
+  await placedOnOpenPage(ui);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  if (has(ui, "Done with Blinkit")) await ui.press("Done with Blinkit");
+  if (has(ui, "Close store list")) await ui.press("Close store list");
+  const before = loaded().blinkit;
+  await syncAll(ui);
+  assert.ok(loaded().blinkit > before);
+});
+
+test("Forget saved location forgets which stores were disconnected", async (t) => {
+  const ui = await launch(t);
+  await openStores(ui);
+  await ui.press("Disconnect Blinkit");
+  await answer(ui, "Disconnect");
+  const off = async () =>
+    JSON.parse(await ui.storage.getItem("thriftto.storeAccess")).off;
+  assert.deepEqual(await off(), ["blinkit"]);
+  await ui.press("Close store list");
+  await ui.press(/^Delivery PIN/);
+  await ui.press("Enter address manually");
+  await ui.press("Forget saved location");
+  await answer(ui, "Forget");
+  assert.equal(await off(), undefined);
+});
