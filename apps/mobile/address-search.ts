@@ -24,7 +24,7 @@ const names = (el: Element) =>
 const noMail = (text: string) => text.replace(/mail[\s_-]*address/gi, "mail");
 
 /** What a field asks for. A PIN or an address can be typed in a phone keypad's field, too. */
-function asks(
+export function asks(
   field: Element,
 ): "location" | "secret" | "phone" | "mail" | undefined {
   const hint = noMail(
@@ -32,8 +32,6 @@ function asks(
   );
   if (field.matches('[type="password"]') || /one-time-code/.test(hint))
     return "secret";
-  // Amazon's PIN field, whatever keypad it asks for.
-  if (field.id === "GLUXZipUpdateInput") return "location";
   if (
     /location|pin[\s_-]*code|postal|address|locality|landmark|\b(?:area|city|society)\b/i.test(
       hint,
@@ -43,6 +41,8 @@ function asks(
   if (/\botp\b|password/i.test(hint)) return "secret";
   if (/phone|mobile/i.test(hint)) return "phone";
   if (field.matches('[type="email"]') || /mail/i.test(hint)) return "mail";
+  // Amazon's PIN field, whatever keypad it asks for, unless its own words say something else.
+  if (field.id === "GLUXZipUpdateInput") return "location";
   // A PIN is typed on a phone keypad, too, and only the words beside the field may say so.
   if (field.matches('[type="tel"]'))
     return /\b(?:pin|postal)[\s_-]*code\b/i.test(beside(field)) &&

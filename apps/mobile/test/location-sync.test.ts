@@ -3481,9 +3481,11 @@ function onAmazon(
     link = '<a id="GLUXMobilePostalCodeLink">Enter a pincode</a>',
     pinPresses = 0,
     onTap = () => {},
+    onInput = () => {},
   }: Partial<{
     pinPresses: number;
     onTap: (tapped: Element) => void;
+    onInput: (field: HTMLInputElement) => void;
     url: string;
     at: string;
     script: string;
@@ -3517,6 +3519,9 @@ function onAmazon(
     tapped.push((event.target as Element).id);
     onTap(event.target as Element);
   });
+  document.addEventListener("input", (event) =>
+    onInput(event.target as HTMLInputElement),
+  );
   // Pages share one prototype, and an earlier test may have replaced its click.
   dom.HTMLElement.prototype.click = function (this: Element) {
     this.dispatchEvent(new dom.Event("click", { bubbles: true }));
@@ -4190,6 +4195,25 @@ test("a phone field beside Amazon Now's place is no sign-in; a password or code 
       assert.equal(last, "login", `${url} ${field}`);
       assert.deepEqual(tapped, [], `${url} ${field}`);
     }
+});
+
+test("amazon.in's PIN field that asks for a code, a phone or a mail address in words is a sign-in: nothing is typed", () => {
+  for (const [field, state, typed] of [
+    ['aria-label="Enter OTP" name="otp"', "login", []],
+    ['aria-label="Mobile number"', "login", []],
+    ['placeholder="Email"', "login", []],
+    ["", "manual", ["400001"]],
+    ['aria-label="Enter a pincode"', "manual", ["400001"]],
+  ] as const) {
+    const values: string[] = [];
+    const run = onAmazon(
+      `${signIn}<div id="GLUXZipUpdate"><input id="GLUXZipUpdateInput" type="tel" ${field}><input type="submit" id="apply" value="Apply"></div>`,
+      { link: "", onInput: (el) => values.push(el.value) },
+    );
+    assert.equal(run.last, state, field);
+    assert.deepEqual(values, typed, field);
+    assert.deepEqual(run.tapped, typed.length ? ["apply"] : [], field);
+  }
 });
 
 test("under a sheet that covers the page nothing of Amazon's place step is pressed or typed in", () => {

@@ -1182,19 +1182,26 @@ for (const engine of [chromium, webkit]) {
     const run = async (misses, script = locationScript, more = {}) => {
       const page = await context.newPage();
       page.setDefaultTimeout(25_000);
-      return amazonWindow(page, misses, script, more);
+      const read = await amazonWindow(page, misses, script, more);
+      await page.close();
+      return read;
     };
-    const [once, late, never, traced, refused, refilled, tel, under] =
-      await Promise.all([
-        run(0),
-        run(2),
-        run(9),
-        run(2, locationDebugScript),
-        run(0, locationScript, { refuses: true }),
-        run(0, locationScript, { old: "110001" }),
-        run(0, locationScript, { type: "tel" }),
-        run(0, locationScript, { late: true }),
-      ]);
+    // The script counts its looks: with more pages at once a busy machine draws them too late for it.
+    const pages = [];
+    for (const two of [
+      [[0], [2]],
+      [[9], [2, locationDebugScript]],
+      [
+        [0, locationScript, { refuses: true }],
+        [0, locationScript, { old: "110001" }],
+      ],
+      [
+        [0, locationScript, { type: "tel" }],
+        [0, locationScript, { late: true }],
+      ],
+    ])
+      pages.push(...(await Promise.all(two.map((page) => run(...page)))));
+    const [once, late, never, traced, refused, refilled, tel, under] = pages;
     const [header, link, apply] = [
       "glow-ingress-block",
       "GLUXMobilePostalCodeLink",

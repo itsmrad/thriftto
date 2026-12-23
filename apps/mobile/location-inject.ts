@@ -1,4 +1,4 @@
-import { interruption, signInWall } from "./address-search";
+import { asks, interruption, signInWall } from "./address-search";
 import {
   AMAZON_PLACE,
   amazonKnows,
@@ -2211,6 +2211,8 @@ export function sync() {
       !field.readOnly &&
       pressable(field)
     ) {
+      // Its own words ask for a code, a phone or a mail address.
+      if (guestPin && asks(field) !== "location") return finish("login");
       typed = true;
       query =
         guestPin ||

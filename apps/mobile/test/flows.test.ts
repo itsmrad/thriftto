@@ -9029,6 +9029,81 @@ test("a sign-in that amazon.in itself sends to is never swallowed once its load 
       }
 });
 
+// On Android a redirect from the server ends in a sign-in page without a word of amazon.in's own load.
+test("amazon.in answering with its sign-in before any load of its own is a sign-in, after a short wait", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const claim = `${amazonIn}ap/signin`;
+  const ask = (now: ReturnType<typeof nowSetup>) => {
+    let allowed: unknown;
+    act(() => {
+      allowed = now
+        .web()
+        .onShouldStartLoadWithRequest({ url: claim, isTopFrame: true });
+    });
+    return allowed;
+  };
+  const leave = (background: boolean) => {
+    const now = nowSetup({ background });
+    now.load(nowHomePage);
+    now.say("no-control");
+    assert.equal(now.web().source.uri, amazonIn);
+    return now;
+  };
+  const wait = (ms: number) => act(() => t.mock.timers.tick(ms));
+  for (const background of [true, false])
+    for (const opened of [true, false]) {
+      const now = leave(background);
+      // It may still be the page that is left.
+      if (opened) now.load(claim);
+      else assert.equal(ask(now), false);
+      assert.equal(now.unverified.mock.callCount(), 0);
+      wait(5_000);
+      if (background) {
+        assert.equal(now.unverified.mock.callCount(), 1);
+        assert.equal(now.unverified.mock.calls[0]?.arguments[0], "login");
+      } else {
+        assert.match(JSON.stringify(now.renderer.toJSON()), /Sign in to set/);
+        // The user's own tap opens it from then on.
+        assert.equal(ask(now), true);
+      }
+      act(() => now.renderer.unmount());
+    }
+  // One that comes later is told at once.
+  const late = leave(true);
+  wait(5_000);
+  assert.equal(late.unverified.mock.callCount(), 0);
+  ask(late);
+  assert.equal(late.unverified.mock.calls[0]?.arguments[0], "login");
+  act(() => late.renderer.unmount());
+  // The left page's sign-in says nothing once amazon.in's own load has started.
+  const there = leave(true);
+  ask(there);
+  there.event("onLoadStart", amazonIn);
+  wait(5_000);
+  assert.equal(there.unverified.mock.callCount(), 0);
+  act(() => there.renderer.unmount());
+});
+
+test("on the open page the user's own Sign in stays open after the set-up's time, or on another page of Now", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const request = { url: `${amazonIn}ap/signin`, isTopFrame: true };
+  for (const [name, then] of [
+    ["time", () => act(() => t.mock.timers.tick(60_000))],
+    [
+      "page",
+      (now: ReturnType<typeof nowSetup>) =>
+        now.load(`${amazonIn}tez/browse/category`),
+    ],
+  ] as const) {
+    const now = nowSetup({ background: false });
+    now.load(nowHomePage);
+    then(now);
+    assert.equal(now.web().onShouldStartLoadWithRequest(request), true, name);
+    assert.equal(now.web().source.uri, nowHomePage, name);
+    act(() => now.renderer.unmount());
+  }
+});
+
 test("on the open page the user's own Sign in on Now's home opens, once the set-up has answered there", () => {
   const claim = `${amazonIn}ax/claim?arb=1`;
   const now = nowSetup({ background: false });
@@ -9079,6 +9154,18 @@ test("presses of amazon.in's PIN link count for the whole set-up, also after the
   assert.match(now.scripts.at(-1) ?? "", /"pinPresses":2/);
   assert.equal(now.unverified.mock.callCount(), 0);
   act(() => now.renderer.unmount());
+  // The user's own Retry is a new set-up.
+  const again = nowSetup({ background: false });
+  again.load(nowHomePage);
+  again.say("no-control");
+  again.load(amazonIn);
+  again.say("pin-press");
+  again.say("captcha");
+  again.tap(/^Retry Amazon Now/);
+  again.load(nowHomePage);
+  assert.equal(again.scripts.length, 3);
+  assert.doesNotMatch(again.scripts.at(-1) ?? "", /"pinPresses":\d/);
+  act(() => again.renderer.unmount());
 });
 
 test("a checkout says whether it ends at a sign-in, also where the page moves on without a load", () => {

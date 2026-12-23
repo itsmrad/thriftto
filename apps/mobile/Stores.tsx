@@ -225,6 +225,8 @@ function noteRefusal(provider: Provider, refused: boolean) {
   return true;
 }
 const EMPTY = "about:blank";
+/** For how long a sign-in may still come from the page Amazon Now's set-up leaves for amazon.in. */
+const LEAVING_MS = 5_000;
 const refusedStatus = (status: number) => [403, 429].includes(status);
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
@@ -814,6 +816,8 @@ export function StorePage({
   const signedIn = useRef(false);
   /** Until amazon.in's own load starts, what comes is still the page it leaves. */
   const leaving = useRef(false);
+  /** A sign-in was passed over on that way. */
+  const passed = useRef(false);
   /** Now's home has answered, so on the open page a sign-in that follows is the user's own tap. */
   const homeSaid = useRef(false);
   /** How often amazon.in's PIN link was pressed in this set-up, also before the page loaded itself again. */
@@ -824,6 +828,7 @@ export function StorePage({
     clearTimeout(silence.current);
     opened.current = false;
     leaving.current = askAccount.current = true;
+    passed.current = false;
     // The page it leaves may still be read: its answer counts no more.
     channel.current = "";
     setSyncing(false);
@@ -839,13 +844,35 @@ export function StorePage({
       !signInRedirect(page.uri, url)
     )
       return false;
-    if (addressUrl !== page.uri) return leaving.current && !halted.current;
+    if (addressUrl !== page.uri) {
+      const pass = leaving.current && !halted.current;
+      passed.current ||= pass;
+      return pass;
+    }
     return (background || !homeSaid.current) && goToAmazon();
   }
   function arrived(url: string) {
     if (addressUrl !== page.uri && samePlacePage(url, addressUrl))
       leaving.current = false;
+    // On another page of the store a sign-in is the user's own tap, too.
+    if (url && !isLocationPage(url) && !signInRedirect(page.uri, url))
+      homeSaid.current = true;
   }
+  /** Android tells no start of a page that only redirects: a sign-in passed over since then was amazon.in's own. */
+  const endLeaving = useEffectEvent(() => {
+    if (!leaving.current) return;
+    leaving.current = false;
+    if (!passed.current || halted.current) return;
+    fallback("login");
+    if (background) return;
+    setLoaded(true);
+    setNotice({ text: "Sign in to set location" });
+  });
+  useEffect(() => {
+    if (addressUrl === page.uri) return;
+    const timer = setTimeout(() => endLeaving(), LEAVING_MS);
+    return () => clearTimeout(timer);
+  }, [addressUrl, page.uri]);
   /** The address the page shows now: a store moves on by itself. */
   const shown = useRef(page.uri);
   const isLocationPage = (url: string) =>
