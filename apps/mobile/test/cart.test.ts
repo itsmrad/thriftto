@@ -2335,3 +2335,23 @@ test("Amazon Now's Add button is left alone when it also orders, agrees or subsc
   for (const words of ["Subscribe", "Buy now", "I agree to the terms"])
     await assert.rejects(add(words), /0 !== 1/, words);
 });
+
+test("an Instamart item with an apostrophe in its name is added from the address its page really has", () => {
+  const chips = searchIdentity("instamart", "Zorblax's Chips", "50 g");
+  assert.ok(chips);
+  const cart = addToCart(
+    [],
+    review(pvid, {
+      ...chips,
+      provider: "instamart",
+      label: "Zorblax's Chips",
+      variant: "Zorblax's Chips",
+      pack: "50 g",
+      searchOnly: true,
+    }),
+  );
+  const [job] = fakeCheckout(cart, ["instamart"], "instamart").loads;
+  assert.ok(job?.kind === "cart");
+  const page = new URL(job.url).href;
+  assert.equal(bridge("add", job.url, job.productId).commit(page), true, page);
+});
