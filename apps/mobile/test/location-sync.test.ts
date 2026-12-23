@@ -90,6 +90,17 @@ function run(provider: Provider, mode = "match") {
       "beforeend",
       `<main>${listing(["PRODUCTA", "PRODUCTB"])}</main>`,
     );
+  const stopped: Record<string, string> = {
+    robot: '<p>Verify you are human</p><input type="password">',
+    "robot-frame": '<iframe src="https://example.com/challenge"></iframe>',
+    denied: '<p>Access denied</p><div role="dialog">Log in</div>',
+    "denied-priced": "<p>Access denied</p><span>₹32</span>",
+    "gps-denied": "<p>Location access denied. Enter your address below</p>",
+    "permission-denied": "<h1>Permission: Access denied</h1>",
+    "dash-denied": "<h1>Location - Access Denied</h1>",
+    traffic: "<p>Unusual traffic near you: delivery may take longer</p>",
+  };
+  document.body.insertAdjacentHTML("beforeend", stopped[mode] ?? "");
   if (mode === "closed")
     document.body.insertAdjacentHTML(
       "beforeend",
@@ -1915,4 +1926,56 @@ test("Blinkit's header without an area or PIN reads as not confirmed, so its pri
   const items = [quote("blinkit", "20"), quote("zepto", "30")];
   const pack = { pack: "500 ml", items };
   assert.equal(lowest(pack, now, ["blinkit"])?.item.provider, "zepto");
+});
+
+test("the place step reads a check or a refusal before sign-in and place", () => {
+  for (const provider of ["zepto", "jiomart"] as const)
+    for (const [mode, state] of [
+      ["robot", "captcha"],
+      ["robot-frame", "captcha"],
+      ["denied", "blocked"],
+    ] as const)
+      assert.deepEqual(
+        run(provider, mode),
+        [`thriftto-location:test:${state}`],
+        `${provider} ${mode}`,
+      );
+});
+
+test("words about the phone or the roads don't stop the place step", () => {
+  for (const provider of ["zepto", "jiomart"] as const)
+    for (const mode of ["denied-priced", "gps-denied", "traffic"])
+      assert.deepEqual(
+        run(provider, mode),
+        run(provider),
+        `${provider} ${mode}`,
+      );
+});
+
+test("only the plain phrase about the phone is let pass; a heading stays a refusal", () => {
+  for (const mode of ["permission-denied", "dash-denied"])
+    assert.deepEqual(
+      run("zepto", mode),
+      ["thriftto-location:test:blocked"],
+      mode,
+    );
+});
+
+test("an account page reads a check before it reads who is signed in", () => {
+  const posts: string[] = [];
+  const { document } = parseHTML(
+    "<html><body><p>Verify you are human</p><header><button>Login</button></header></body></html>",
+  );
+  Object.defineProperty(document.body, "innerText", {
+    get: () => document.body.textContent,
+  });
+  const window = {
+    ReactNativeWebView: { postMessage: (data: string) => posts.push(data) },
+  };
+  const href = "https://blinkit.com/account";
+  runInNewContext(
+    `const target=${JSON.stringify({ provider: "blinkit", url: href, token: "test", accountOnly: true })};${locationScript}`,
+    { document, window, top: window, location: new URL(href), setTimeout },
+  );
+  assert.deepEqual(posts, ["thriftto-location:test:captcha"]);
 });

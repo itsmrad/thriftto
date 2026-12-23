@@ -289,6 +289,24 @@ test("Minutes fallback is limited to an explicit primary-route 404", () => {
       `<header>REDACTED</header><article data-id="SAMPLE1234567890"><a href="/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890" aria-label="Toned Milk">Milk</a><span>500 ml</span><span>₹42</span><button>Add</button></article>`,
     );
     assert.equal(listing.result()?.candidates[0]?.priceInr, "42");
+    assert.ok(listing.reads() > 0);
+    const robot = "<p>Verify you are human</p>";
+    const card = `<article data-id="SAMPLE1234567890"><a href="/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890" aria-label="Toned Milk">Milk</a><span>500 ml</span><span>₹42</span><button>Add</button></article>`;
+    const checked = fixture(href, robot + card).result();
+    assert.equal(checked?.page, "captcha");
+    assert.deepEqual(checked?.candidates, []);
+    // Seen once, it stays the answer: a check that goes away doesn't turn into a price.
+    const passing = fixture(href, robot + card, (document) => {
+      for (const p of document.querySelectorAll("p")) p.remove();
+    }).result();
+    assert.equal(passing?.page, "captcha");
+    assert.deepEqual(passing?.candidates, []);
+    // A card the reader saw but couldn't read: "denied" may be one of the page's own words.
+    const unread = card.replace("₹42", "");
+    assert.notEqual(
+      fixture(href, `<p>Access denied</p>${unread}`).result()?.page,
+      "blocked",
+    );
   }
 });
 
@@ -305,7 +323,12 @@ test("Minutes recognizes visible Add labels and styled MRP on rendered cards", (
   assert.equal(item?.available, true);
 });
 
-function fixture(href: string, html: string) {
+function fixture(
+  href: string,
+  html: string,
+  /** What the page does before each of the reader's later looks. */
+  change?: (document: Document) => void,
+) {
   const { document } = parseHTML(`<html><body>${html}</body></html>`);
   const replies: string[] = [];
   const window = {
@@ -314,9 +337,12 @@ function fixture(href: string, html: string) {
   const channel = bridge("job", href);
   assert.ok(channel.commit(href));
   let now = 0;
+  // Read only behind a prompt, to tell a check page from it. A listing is read without.
+  let reads = 0;
   Object.defineProperty(document.body, "innerText", {
     get() {
-      throw new Error("must not read the whole page");
+      reads++;
+      return document.body.textContent;
     },
   });
   runInNewContext(
@@ -331,6 +357,7 @@ function fixture(href: string, html: string) {
       Date: { now: () => now },
       setTimeout: (f: () => void, delay: number) => {
         now += delay;
+        change?.(document);
         f();
       },
       getComputedStyle: (el: Element) => ({
@@ -341,6 +368,7 @@ function fixture(href: string, html: string) {
     },
   );
   return {
+    reads: () => reads,
     result: () => {
       assert.ok(!replies.join("").includes("REDACTED"));
       const text = channel.accept(href, replies[0] ?? "");
