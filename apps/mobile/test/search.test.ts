@@ -149,7 +149,7 @@ test("Minutes that opened while the app was closed comes back as a store that ne
       null,
     )["flipkart-minutes"];
   assert.deepEqual(restore(closed?.until), closed);
-  assert.equal(restore((closed?.until ?? 0) - 86_400_000), "login");
+  assert.equal(restore((closed?.until ?? 0) - 86_400_000), "address");
 });
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 
