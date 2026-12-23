@@ -746,6 +746,7 @@ export function StorePage({
   background = false,
   hurry = false,
   synced,
+  arrived,
   accepted,
   located,
   checkOnly = false,
@@ -771,6 +772,8 @@ export function StorePage({
   /** Another store waits: a set-up page that stays silent gives up its place early. */
   hurry?: boolean;
   synced?: () => void;
+  /** The page is there, so from now on it may take another place. */
+  arrived?: () => void;
   /** The store took the location; only its prices are left to check. */
   accepted?: (pinNotShown: boolean) => void;
   /** Set on a retry after that, to skip the location page. */
@@ -957,6 +960,13 @@ export function StorePage({
   /** Instamart's page lives, but shows nothing of itself yet: it gets longer. */
   const [blank, setBlank] = useState(false);
   const settled = useRef(false);
+  /** The store answered, or our script went in. */
+  const came = useRef(false);
+  function here() {
+    if (came.current) return;
+    came.current = true;
+    arrived?.();
+  }
   const wasRefused = useRef(!!dropRefusal);
   function fallback(
     state: Connection,
@@ -971,6 +981,7 @@ export function StorePage({
           : answer
             ? "no place chosen"
             : "page address differs",
+    unloaded = false,
   ) {
     // A store's own page is only for looking: nothing that fails there is a store check.
     if (settled.current || verification.current || page.mode === "session")
@@ -991,7 +1002,11 @@ export function StorePage({
     unverified(
       state,
       timeout || state === "retry"
-        ? { status: "timed_out", url: page.uri }
+        ? {
+            status: "timed_out",
+            url: page.uri,
+            ...(unloaded && { unloaded: true as const }),
+          }
         : {
             status: "attention",
             reason: state === "login" ? "login" : "location",
@@ -1157,6 +1172,7 @@ export function StorePage({
   /** `moved`: the store is on its way to this page by itself, and it may not be there yet. */
   function syncLocation(check: boolean, done = false, moved = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
+    here();
     header.current = null;
     byMap.current = false;
     saidDone.current = done;
@@ -1737,7 +1753,13 @@ export function StorePage({
           }),
           onError: () => {
             if (background) {
-              fallback("retry", false, false, "page didn't load");
+              fallback(
+                "retry",
+                false,
+                false,
+                "page didn't load",
+                !came.current,
+              );
               return;
             }
             verification.current?.cancel();
@@ -1749,6 +1771,7 @@ export function StorePage({
           },
           onHttpError: ({ nativeEvent }) => {
             clearTimeout(silence.current);
+            here();
             // Only the main page reports here, wherever on the store it is.
             if (settled.current) return;
             if (refusedStatus(nativeEvent.statusCode)) {
@@ -1770,6 +1793,7 @@ export function StorePage({
           },
           onLoad: function load(event) {
             shown.current = event.nativeEvent.url;
+            here();
             if (identity.wait(() => load(event))) return;
             if (endless("load", shown.current)) return setLoaded(true);
             noteSignIn(event.nativeEvent.url);

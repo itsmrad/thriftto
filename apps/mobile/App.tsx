@@ -575,6 +575,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   const placedAgain = useRef(new Set<Provider>());
   /** How often the user came back after the phone may have stopped a page: those that read or set a place again start anew. */
   const [returns, setReturns] = useState(0);
+  /** Stores whose page a set-up has reached since they were last connected: their place may be another one now. */
+  const reached = useRef(new Set<Provider>());
   /** Stores whose place was read again since the app was opened, or is to be. */
   const woken = useRef(new Set<Provider>());
   /** Location steps a sync has passed, so that its retry only checks prices. */
@@ -814,14 +816,13 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       ),
     [found, elsewhere, waking],
   );
-  /** A store that isn't read yet since the app was opened has no answer until its place is. */
+  /** A store that isn't read yet since the app was opened has no answer until its place is, or its page didn't load. */
   const answers = Object.fromEntries(
     Object.entries(storeResults).map(([provider, outcome]) => [
       provider,
       waking.includes(provider as Provider) &&
-      typeof outcome === "object" &&
-      (outcome.status === "found" || outcome.status === "no_results")
-        ? "loading"
+      (outcome === "loading" || replied(outcome))
+        ? (lateStores[provider as Provider] ?? "loading")
         : outcome,
     ]),
   ) as typeof storeResults;
@@ -1122,7 +1123,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
         }
         noteStop(provider, result);
         // What the set-up said of its delivery no longer holds.
-        if (outcome.status === "found") noteLate(provider);
+        if (outcome.status === "found" && !waking.includes(provider))
+          noteLate(provider);
         setStoreResults((all) => ({ ...all, [provider]: result }));
         report?.(result);
       },
@@ -1212,7 +1214,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       (store) => !woken.current.has(store) && !queue.includes(store),
     );
     if (!stores.length) return [];
-    for (const store of stores) woken.current.add(store);
+    for (const store of stores) {
+      woken.current.add(store);
+      noteLate(store);
+    }
     // Read while nobody knew the place, so no proof of today makes an old price count.
     void updateCart((current) =>
       inDoubt.reduce(
@@ -1756,6 +1761,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   }
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
+    reached.current.delete(provider);
     const old = storeResults[provider];
     if (old)
       setUnanswered((now) =>
@@ -2327,6 +2333,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                 complete();
                 if (moved) setDoubted((stores) => [...stores, provider]);
               }}
+              arrived={() => {
+                if (!recheck) reached.current.add(provider);
+              }}
               accepted={(missing) =>
                 located.current.set(`${runId}:${provider}`, missing)
               }
@@ -2352,6 +2361,20 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                   provider === "instamart" &&
                   located.current.has(`${runId}:${provider}`);
                 if (silent && !retry && !waited) return complete(true);
+                // Without a network nothing was learnt and nothing changed: the store stays as it was. One that
+                // still has to be read since the start is read with the user's next search.
+                if (
+                  outcome?.status === "timed_out" &&
+                  outcome.unloaded &&
+                  connected.includes(provider) &&
+                  (waking.includes(provider) ||
+                    (!recheck && !reached.current.has(provider)))
+                ) {
+                  woken.current.delete(provider);
+                  placedAgain.current.delete(provider);
+                  noteLate(provider, outcome);
+                  return complete();
+                }
                 if (recheck) {
                   noteStop(provider, outcome);
                   if (!answer && typeof state !== "object")

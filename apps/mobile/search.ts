@@ -614,7 +614,8 @@ export type StoreResult = {
       busy?: true;
       share?: true;
     }
-  | { status: "timed_out"; url: string }
+  /** `unloaded`: a set-up's or a look's page didn't load at all, as without a network. */
+  | { status: "timed_out"; url: string; unloaded?: true }
 );
 
 /** What a store's answer says about one search: products that don't fit it are no answer while other cards couldn't be confirmed. */
