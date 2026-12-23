@@ -386,6 +386,7 @@ test("one company, one sign-in button, no reload, and Back closes the page", () 
   );
   s.press("Sign in to Ola");
   assert.deepEqual(s.seen.injected, [check.PRESS_LOGIN_SCRIPT]);
+  s.send(top({ form: null }), BOOK);
   s.send(JSON.stringify({ t: "press", pressed: false }), BOOK);
   assert.match(s.text(), /LOG IN/);
   s.send(top({ signedIn: "yes" }), BOOK);

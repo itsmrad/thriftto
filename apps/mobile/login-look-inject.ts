@@ -1,120 +1,141 @@
-type Company = "uber" | "ola" | "rapido";
-type SignedIn = "yes" | "no" | "unknown";
-type FaresSeen = "yes" | "no";
+// Says whether Ola's sign-in form is showing, for the native cover. Runs in the
+// page and in the sign-in frame. It looks at elements and where they are, never
+// at anything typed. (thriftto-login-look)
+import { BOOK_ORIGIN, SIGN_IN_ORIGIN } from "./login-address.ts";
+import {
+  deep,
+  deepAt,
+  formShown,
+  isLogIn,
+  riskWords,
+  shown,
+} from "./login-dom.ts";
 
 declare const window: Window & {
-  ReactNativeWebView?: { postMessage: (message: string) => void };
-  __thrifttoLoginCompany?: Company;
+  webkit?: {
+    messageHandlers?: {
+      ReactNativeWebView?: { postMessage: (data: string) => void };
+    };
+  };
   __thrifttoLoginLook?: boolean;
+  __thrifttoPressLogin?: () => void;
 };
 
-const MARK = "thriftto-login-look";
+const ids = new WeakMap<Element, number>();
+let forms = 0;
+let page = 0;
+let address = "";
 
-function companyOf(): Company | undefined {
-  const named = window.__thrifttoLoginCompany;
-  if (named === "uber" || named === "ola" || named === "rapido") return named;
-  const host = location.hostname.toLowerCase();
-  if (host === "uber.com" || host.endsWith(".uber.com")) return "uber";
-  if (host === "olacabs.com" || host.endsWith(".olacabs.com")) return "ola";
-  if (host === "rapido.bike" || host.endsWith(".rapido.bike")) return "rapido";
+function send(message: object) {
+  // In a frame only WebKit's handler exists, not window.ReactNativeWebView.
+  window.webkit?.messageHandlers?.ReactNativeWebView?.postMessage(
+    JSON.stringify(message),
+  );
 }
 
-function shown(el: Element | null) {
-  if (!el) return false;
-  if (el.closest("[hidden],[aria-hidden='true'],[inert]")) return false;
-  const style = el.ownerDocument.defaultView?.getComputedStyle?.(el);
-  if (style && (style.display === "none" || style.visibility === "hidden"))
-    return false;
-  return true;
-}
-
-function collectPageText(root: Document | ShadowRoot | Node) {
-  const parts: string[] = [];
-  const walk = (node: Node | null) => {
-    if (!node) return;
-    if (node.nodeType === 3) {
-      const parent = node.parentElement;
-      if (parent && !shown(parent)) return;
-      const text = node.textContent?.trim();
-      if (text) parts.push(text);
-      return;
-    }
-    if (node.nodeType !== 1 && node.nodeType !== 9 && node.nodeType !== 11)
-      return;
-    if (node.nodeType === 1) {
-      const el = node as Element;
-      const tag = el.tagName;
-      if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") return;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (!shown(el) && tag !== "HTML" && tag !== "BODY") return;
-      if (el.shadowRoot) walk(el.shadowRoot);
-      if (tag === "IFRAME") {
-        try {
-          const frame = el as HTMLIFrameElement;
-          if (frame.contentDocument) walk(frame.contentDocument);
-        } catch {
-          /* cross-origin frames stay unread */
-        }
-      }
-    }
-    for (const child of node.childNodes) walk(child);
+// The part of the frame that is on screen, in the app's points.
+function onScreen(el: Element) {
+  const view = window.visualViewport;
+  const scale = view?.scale ?? 1;
+  const left = view?.offsetLeft ?? 0;
+  const top = view?.offsetTop ?? 0;
+  const width = view?.width ?? window.innerWidth;
+  const height = view?.height ?? window.innerHeight;
+  const rect = el.getBoundingClientRect();
+  const x1 = Math.max(rect.left, left);
+  const y1 = Math.max(rect.top, top);
+  const x2 = Math.min(rect.right, left + width);
+  const y2 = Math.min(rect.bottom, top + height);
+  if (x2 - x1 < 100 || y2 - y1 < 100) return;
+  return {
+    client: { x1, y1, x2, y2 },
+    points: {
+      x: Math.round((x1 - left) * scale),
+      y: Math.round((y1 - top) * scale),
+      w: Math.round((x2 - x1) * scale),
+      h: Math.round((y2 - y1) * scale),
+    },
   };
-  walk(root as Node);
-  return parts.join("\n");
 }
 
-function detectPage(text: string, company: Company) {
-  const login =
-    /\b(?:please\s+log\s*in|log\s*in(?:\s+to(?:\s+\w+)?)?|login|sign\s*in)\b/i.test(
-      text,
-    );
-  let signedIn: SignedIn = "unknown";
-  const clearYes =
-    company === "rapido"
-      ? false
-      : /\b(?:sign out|log out)\b/i.test(text) ||
-        (company === "ola" && /\byour rides\b/i.test(text));
-  if (clearYes && !login) signedIn = "yes";
-  else if (login && !clearYes) signedIn = "no";
-
-  const vehicle =
-    /\b(?:hatchback|sedan|auto|bike(?:\s+direct)?|mini|prime(?:\s+sedan|\s+suv)?|cab(?:\s+xl|\s+non\s+ac|\s+premium)?|uber\s*go|uberxl|premier|scooty|moto)\b/i;
-  const rupee = /(?:₹|rs\.?|inr)\s*\d/i;
-  const promo = /save\s+up\s+to\s*(?:₹|rs\.?|inr)\s*\d[\d,]*/gi;
-  const lines = text
-    .split(/\n+/)
-    .map((line) => line.replace(promo, " ").trim())
-    .filter(Boolean);
-  let faresSeen: FaresSeen = "no";
-  for (let i = 0; i < lines.length; i++) {
-    const slice = lines.slice(i, i + 3).join(" ");
-    if (vehicle.test(slice) && rupee.test(slice)) {
-      faresSeen = "yes";
-      break;
-    }
+function formIn(all: Element[]) {
+  const frames = all.filter(
+    (el) =>
+      el.tagName === "IFRAME" &&
+      (el as HTMLIFrameElement).src.startsWith(`${SIGN_IN_ORIGIN}/`) &&
+      shown(el),
+  );
+  const frame = frames[0];
+  if (frames.length !== 1 || !frame) return null;
+  const place = onScreen(frame);
+  if (!place) return null;
+  const { x1, y1, x2, y2 } = place.client;
+  // Nothing may lie over the form.
+  for (const x of [x1 + 4, (x1 + x2) / 2, x2 - 4])
+    for (const y of [y1 + 4, (y1 + y2) / 2, y2 - 4])
+      if (deepAt(x, y) !== frame) return null;
+  // No ride row or booking control may be reachable beside it.
+  for (const el of all) {
+    if (!riskWords(el) || !shown(el)) continue;
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    if (x >= x1 && x <= x2 && y >= y1 && y <= y2) continue;
+    const hit = deepAt(x, y);
+    if (hit && (hit === el || el.contains(hit))) return null;
   }
-  return { signedIn, faresSeen };
+  let id = ids.get(frame);
+  if (!id) {
+    forms++;
+    id = forms;
+    ids.set(frame, id);
+  }
+  return { ...place.points, id };
 }
 
-function send() {
+function report() {
   try {
-    const company = companyOf();
-    const post = window.ReactNativeWebView?.postMessage;
-    if (!company || !post || !MARK) return;
-    const result = detectPage(collectPageText(document), company);
-    post(
-      JSON.stringify({
-        signedIn: result.signedIn,
-        faresSeen: result.faresSeen,
-      }),
-    );
+    if (location.origin === SIGN_IN_ORIGIN) {
+      // Only the frame directly inside the page speaks for the form.
+      if (window !== window.top && window.parent === window.top)
+        send({ t: "frame", form: formShown() });
+      return;
+    }
+    if (window !== window.top || location.origin !== BOOK_ORIGIN) return;
+    if (address !== location.href) {
+      address = location.href;
+      page++;
+    }
+    const all = deep();
+    // The app advert would lie over the form. Hide it; press nothing.
+    for (const el of all)
+      if (el.tagName === "OLA-BOTTOM-SHEET")
+        (el as HTMLElement).style.setProperty("display", "none", "important");
+    const signedOut = all.some((el) => el.id === "login");
+    const signedIn = all.some((el) => el.id === "loggedIn");
+    send({
+      t: "top",
+      form: signedOut && !signedIn ? formIn(all) : null,
+      signedIn: signedIn === signedOut ? "unknown" : signedIn ? "yes" : "no",
+      page,
+    });
   } catch {
-    /* keep the page address out of a native inject warning */
+    // No answer keeps the cover shut.
   }
 }
 
-send();
 if (!window.__thrifttoLoginLook) {
   window.__thrifttoLoginLook = true;
-  setInterval(send, 2000);
+  if (window === window.top && location.origin === BOOK_ORIGIN) {
+    window.__thrifttoPressLogin = () => {
+      const found = deep().filter(isLogIn);
+      const only = found.length === 1 ? (found[0] as HTMLElement) : undefined;
+      only?.click();
+      send({ t: "press", pressed: !!only });
+    };
+  }
+  if (location.origin === BOOK_ORIGIN || location.origin === SIGN_IN_ORIGIN) {
+    report();
+    setInterval(report, 200);
+  }
 }

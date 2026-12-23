@@ -1,73 +1,153 @@
+// When the login check's cover may open. Covered is the default: it opens only
+// while the page and the sign-in frame both say, recently, that the form is
+// showing, and only over the form.
 import { loginLookScript } from "./capture.bundle.ts";
-
-export type Company = "uber" | "ola" | "rapido";
-export type SignedIn = "yes" | "no" | "unknown";
-export type FaresSeen = "yes" | "no";
-export type PageAnswers = { signedIn: SignedIn; faresSeen: FaresSeen };
-
-export const COMPANIES: readonly Company[] = ["uber", "ola", "rapido"];
-
-export const COMPANY_LABEL: Record<Company, string> = {
-  uber: "Uber",
-  ola: "Ola",
-  rapido: "Rapido",
-};
+import {
+  BOOK_ORIGIN,
+  isBookingAddress,
+  SIGN_IN_ORIGIN,
+} from "./login-address.ts";
 
 // Trip: MG Road Metro Station to Indiranagar Metro Station, Bengaluru.
-export const START_URL: Record<Company, string> = {
-  uber: "https://m.uber.com/go/home",
-  ola: "https://book.olacabs.com/?lat=12.9756&lng=77.6067&drop_lat=12.9784&drop_lng=77.6408&pickup_name=MG%20Road%20Metro%20Station&drop_name=Indiranagar%20Metro%20Station",
-  rapido:
-    "https://m.rapido.bike/unup-home/seo/MG%20Road%20Metro%20Station%2Cbengaluru/Indiranagar%20Metro%20Station%2Cbengaluru?version=v3",
+export const START_URL = `${BOOK_ORIGIN}/?lat=12.9756&lng=77.6067&drop_lat=12.9784&drop_lng=77.6408&pickup_name=MG%20Road%20Metro%20Station&drop_name=Indiranagar%20Metro%20Station`;
+
+export const PAGE_SCRIPT = loginLookScript;
+export const PRESS_LOGIN_SCRIPT =
+  "window.__thrifttoPressLogin && window.__thrifttoPressLogin(); true;";
+
+const STALE_MS = 1000;
+
+export type SignedIn = "yes" | "no" | "unknown";
+export type Rect = { x: number; y: number; w: number; h: number };
+type Top = {
+  at: number;
+  form: (Rect & { id: number }) | null;
+  page: number;
+  same: number;
+};
+export type Cover = {
+  active: boolean;
+  failed: boolean;
+  noLogin: boolean;
+  signedIn: SignedIn;
+  top?: Top;
+  frame?: { at: number; form: boolean };
 };
 
-const LOGIN_HOSTS = [
-  "uber.com",
-  "olacabs.com",
-  "rapido.bike",
-  "accounts.google.com",
-];
-
-function hostAllowed(hostname: string) {
-  const host = hostname.toLowerCase();
-  return LOGIN_HOSTS.some(
-    (root) => host === root || host.endsWith(`.${root}`),
-  );
+export function freshCover(): Cover {
+  return {
+    active: true,
+    failed: false,
+    noLogin: false,
+    signedIn: "unknown",
+  };
 }
 
-function uberHost(hostname: string) {
-  const host = hostname.toLowerCase();
-  return host === "uber.com" || host.endsWith(".uber.com");
+// Something changed: forget what the page said. Signed in is never forgotten.
+export function coverChanged({ top, frame, ...state }: Cover): Cover {
+  return state;
 }
 
-function appClaimed(parsed: URL) {
-  const host = parsed.hostname.toLowerCase();
-  const path = parsed.pathname.toLowerCase();
-  if (
-    host === "book.olacabs.com" &&
-    (path === "/app" || path.startsWith("/app/"))
-  )
-    return true;
-  if (
-    uberHost(host) &&
-    (/^\/(?:ul|looking|reserve)(?:\/|$)/.test(path) ||
-      /^\/go\/reserve(?:\/|$)/.test(path))
-  )
-    return true;
-  return false;
+export function coverActive(state: Cover, active: boolean): Cover {
+  return { ...coverChanged(state), active };
 }
 
-export function blockedLabel(url: string) {
+export function coverFailed(state: Cover): Cover {
+  return { ...coverChanged(state), failed: true };
+}
+
+function originOf(url: string) {
   try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "https:")
-      return parsed.protocol.replace(":", "") || "unknown link";
-    return parsed.hostname || "unknown link";
+    return new URL(url).origin;
   } catch {
-    return "unknown link";
+    return "";
   }
 }
 
+const has = (value: object, keys: string) =>
+  Object.keys(value).sort().join() === keys;
+
+function formOf(value: unknown): Top["form"] | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== "object" || !has(value, "h,id,w,x,y")) return;
+  const { x, y, w, h, id } = value as Record<string, unknown>;
+  const numbers = [x, y, w, h, id];
+  if (!numbers.every((n) => typeof n === "number" && Number.isFinite(n)))
+    return;
+  const form = value as Rect & { id: number };
+  return form.x >= 0 && form.y >= 0 && form.w > 0 && form.h > 0
+    ? form
+    : undefined;
+}
+
+// `url` is the address of the frame that spoke, as the web view reports it.
+export function coverMessage(
+  state: Cover,
+  data: string,
+  url: string,
+  now: number,
+): Cover {
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    return coverChanged(state);
+  }
+  if (!value || typeof value !== "object") return coverChanged(state);
+  const message = value as Record<string, unknown>;
+  const origin = originOf(url);
+  if (
+    message.t === "frame" &&
+    origin === SIGN_IN_ORIGIN &&
+    has(message, "form,t")
+  )
+    return { ...state, frame: { at: now, form: message.form === true } };
+  if (origin !== BOOK_ORIGIN) return coverChanged(state);
+  if (message.t === "press" && has(message, "pressed,t"))
+    return { ...state, noLogin: message.pressed !== true };
+  const { signedIn, page } = message;
+  const form = formOf(message.form);
+  if (
+    message.t !== "top" ||
+    !has(message, "form,page,signedIn,t") ||
+    form === undefined ||
+    typeof page !== "number" ||
+    (signedIn !== "yes" && signedIn !== "no" && signedIn !== "unknown")
+  )
+    return coverChanged(state);
+  const before = state.top;
+  const unchanged =
+    !!form && before?.form?.id === form.id && before.page === page;
+  return {
+    ...state,
+    signedIn: state.signedIn === "yes" ? "yes" : signedIn,
+    top: { at: now, form, page, same: unchanged ? before.same + 1 : 1 },
+  };
+}
+
+export function coverView(
+  state: Cover,
+  now: number,
+): { hole?: Rect; reason: string; signedIn: SignedIn } {
+  const { signedIn, top, frame } = state;
+  const shut = (reason: string) => ({ reason, signedIn });
+  if (state.failed) return shut("The page stopped. Tap Back.");
+  if (!state.active) return shut("Covered while you are away.");
+  if (signedIn === "yes") return shut("Signed in. The page stays covered.");
+  if (!top || now - top.at > STALE_MS) return shut("Checking the page.");
+  if (!top.form)
+    return shut(
+      state.noLogin
+        ? "Covered: Ola's LOG IN button was not found."
+        : "Covered until Ola's sign-in form is showing.",
+    );
+  if (top.same < 2 || !frame?.form || now - frame.at > STALE_MS)
+    return shut("Checking the sign-in form.");
+  const { x, y, w, h } = top.form;
+  return { hole: { x, y, w, h }, reason: "Only the sign-in form.", signedIn };
+}
+
+// Page loads. A frame may hold anything https, but no booking address.
 export function allowInWebView(url: string, top?: boolean) {
   let parsed: URL;
   try {
@@ -75,31 +155,14 @@ export function allowInWebView(url: string, top?: boolean) {
   } catch {
     return false;
   }
-  // Store pages let every frame load, including blob: and about: bot-check frames.
-  if (top === false) return true;
-  if (parsed.username || parsed.password) return false;
-  if (parsed.protocol === "about:" && parsed.pathname === "blank") return true;
-  if (parsed.protocol !== "https:") return false;
-  if (appClaimed(parsed)) return false;
-  return hostAllowed(parsed.hostname);
-}
-
-export function readAnswers(data: string): PageAnswers | undefined {
-  try {
-    const value: unknown = JSON.parse(data);
-    if (!value || typeof value !== "object") return;
-    const signedIn = "signedIn" in value ? value.signedIn : undefined;
-    const faresSeen = "faresSeen" in value ? value.faresSeen : undefined;
-    if (signedIn !== "yes" && signedIn !== "no" && signedIn !== "unknown")
-      return;
-    if (faresSeen !== "yes" && faresSeen !== "no") return;
-    if (Object.keys(value).length !== 2) return;
-    return { signedIn, faresSeen };
-  } catch {
-    return;
+  if (top === false) {
+    if (parsed.protocol === "about:" || parsed.protocol === "blob:")
+      return true;
+    return parsed.protocol === "https:" && !isBookingAddress(url);
   }
-}
-
-export function lookScript(company: Company) {
-  return `window.__thrifttoLoginCompany=${JSON.stringify(company)};${loginLookScript}`;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.origin !== BOOK_ORIGIN && parsed.origin !== SIGN_IN_ORIGIN)
+    return false;
+  // Ola's /app paths open its installed app.
+  return !/^\/app(\/|$)/i.test(parsed.pathname) && !isBookingAddress(url);
 }

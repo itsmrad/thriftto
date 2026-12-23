@@ -1,24 +1,35 @@
 import {
+  type ComponentRef,
   type ComponentType,
   createElement,
   type ReactNode,
   type Ref,
+  useEffect,
   useRef,
   useState,
 } from "react";
-import { StatusBar, StyleSheet, Text, View } from "react-native";
+import {
+  AppState,
+  Platform,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import {
   allowInWebView,
-  blockedLabel,
-  COMPANIES,
-  COMPANY_LABEL,
-  type Company,
-  type FaresSeen,
-  lookScript,
-  readAnswers,
-  type SignedIn,
+  coverActive,
+  coverChanged,
+  coverFailed,
+  coverMessage,
+  coverView,
+  freshCover,
+  PAGE_SCRIPT,
+  PRESS_LOGIN_SCRIPT,
+  type Rect,
   START_URL,
 } from "./login-check";
 import { Bar, Button, palette as c, scheme } from "./ui";
@@ -34,14 +45,18 @@ type WebProps = {
   javaScriptCanOpenWindowsAutomatically?: boolean;
   webviewDebuggingEnabled?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
+  allowsLinkPreview?: boolean;
+  injectedJavaScriptBeforeContentLoaded?: string;
+  injectedJavaScriptBeforeContentLoadedForMainFrameOnly?: boolean;
   renderError?: () => ReactNode;
   onShouldStartLoadWithRequest?: (request: {
     url: string;
     isTopFrame?: boolean;
   }) => boolean;
   onOpenWindow?: (event: NativeEvent<{ targetUrl: string }>) => void;
-  onLoad?: () => void;
-  onMessage?: (event: NativeEvent<{ data: string }>) => void;
+  onLoadStart?: () => void;
+  onNavigationStateChange?: () => void;
+  onMessage?: (event: NativeEvent<{ data: string; url: string }>) => void;
   onError?: () => void;
   onHttpError?: () => void;
   onLoadSubResourceError?: () => void;
@@ -52,152 +67,193 @@ type WebProps = {
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
 const Web = WebView as unknown as ComponentType<WebProps>;
 
-const shared = {
-  originWhitelist: ["*"],
-  sharedCookiesEnabled: true,
-  setSupportMultipleWindows: false,
-  javaScriptCanOpenWindowsAutomatically: false,
-  webviewDebuggingEnabled: false,
-};
+const SOURCE = { uri: START_URL };
+const CLEANUP = "When you're done, this simulator is erased.";
 
-const CLEANUP =
-  "When you're done, sign out of each company, then delete Expo Go.";
+// Everything except the hole takes the touch. With no hole, everything does.
+function Cover({ hole, reason }: { hole?: Rect; reason: string }) {
+  if (!hole)
+    return (
+      <View testID="cover" style={[s.shade, s.all]}>
+        <Text style={s.why}>{reason}</Text>
+      </View>
+    );
+  const { x, y, w, h } = hole;
+  return [
+    { left: 0, right: 0, top: 0, height: y },
+    { left: 0, right: 0, top: y + h, bottom: 0 },
+    { left: 0, width: x, top: y, height: h },
+    { left: x + w, right: 0, top: y, height: h },
+  ].map((place) => (
+    <View
+      key={Object.keys(place).join() + place.top}
+      testID="cover"
+      style={[s.shade, place]}
+    />
+  ));
+}
 
 function Check() {
   const web = useRef<WebView>(null);
-  const [company, setCompany] = useState<Company>();
-  const [uri, setUri] = useState("");
-  const [signedIn, setSignedIn] = useState<SignedIn>("unknown");
-  const [faresSeen, setFaresSeen] = useState<FaresSeen>("no");
-  const [blocked, setBlocked] = useState("");
-  const [loadFailed, setLoadFailed] = useState(false);
+  const keys = useRef<ComponentRef<typeof TextInput>>(null);
+  const cover = useRef(freshCover());
+  const shown = useRef(coverView(cover.current, 0));
+  const [view, setView] = useState(shown.current);
+  const [open, setOpen] = useState(false);
+  const [blocked, setBlocked] = useState(false);
 
-  function resetAnswers() {
-    setSignedIn("unknown");
-    setFaresSeen("no");
-    setBlocked("");
-    setLoadFailed(false);
+  function apply(next = cover.current) {
+    cover.current = next;
+    const now = coverView(next, Date.now());
+    if (JSON.stringify(now) === JSON.stringify(shown.current)) return;
+    if (shown.current.hole && !now.hole) {
+      // Take the keyboard away from the page: a key must not reach it either.
+      keys.current?.focus();
+      keys.current?.blur();
+    }
+    shown.current = now;
+    setView(now);
   }
 
-  function open(next: Company) {
-    resetAnswers();
-    setCompany(next);
-    setUri(START_URL[next]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: apply only reads refs.
+  useEffect(() => {
+    const timer = setInterval(() => apply(), 200);
+    const away = AppState.addEventListener("change", (state) =>
+      apply(coverActive(cover.current, state === "active")),
+    );
+    return () => {
+      clearInterval(timer);
+      away.remove();
+    };
+  }, []);
+
+  function restart(next: boolean) {
+    setBlocked(false);
+    apply(
+      coverActive(
+        freshCover(),
+        (AppState.currentState ?? "active") === "active",
+      ),
+    );
+    setOpen(next);
   }
 
-  function decide(url: string, top?: boolean) {
-    if (allowInWebView(url, top)) return true;
-    setBlocked(blockedLabel(url));
-    return false;
-  }
+  const bar = (
+    <StatusBar
+      barStyle={scheme === "light" ? "dark-content" : "light-content"}
+    />
+  );
 
-  const ignore = () => undefined;
-
-  if (!company)
+  if (!open)
     return (
       <SafeAreaView style={s.root} edges={["top", "left", "right", "bottom"]}>
-        <StatusBar
-          barStyle={scheme === "light" ? "dark-content" : "light-content"}
-        />
+        {bar}
         <Text accessibilityRole="header" style={s.title}>
-          Page check
+          Ola login check
         </Text>
         <Text style={s.note}>
-          Sign in and look at the fares only. Stop before any Book, Request or
-          Confirm button.
+          Only the sign-in form takes taps. Nothing here can book a ride.
         </Text>
-        {COMPANIES.map((id) => (
+        {Platform.OS === "ios" ? (
           <Button
-            key={id}
-            accessibilityLabel={COMPANY_LABEL[id]}
-            onPress={() => open(id)}
+            accessibilityLabel="Open Ola"
+            onPress={() => restart(true)}
             style={s.choice}
           >
-            <Text style={s.choiceLabel}>{COMPANY_LABEL[id]}</Text>
+            <Text style={s.choiceLabel}>Open Ola</Text>
           </Button>
-        ))}
+        ) : (
+          <Text style={s.note}>This check runs on an iPhone only.</Text>
+        )}
         <Text style={s.note}>{CLEANUP}</Text>
       </SafeAreaView>
     );
 
+  const failed = () => apply(coverFailed(cover.current));
+  const changed = () => apply(coverChanged(cover.current));
+  const ignore = () => undefined;
+
   return (
     <SafeAreaView style={s.root} edges={["top", "left", "right"]}>
-      <StatusBar
-        barStyle={scheme === "light" ? "dark-content" : "light-content"}
-      />
+      {bar}
       <Bar>
-        <Button
-          accessibilityLabel="Back to the three choices"
-          onPress={() => {
-            setCompany(undefined);
-            resetAnswers();
-          }}
-        >
+        <Button accessibilityLabel="Back" onPress={() => restart(false)}>
           <Text style={s.action}>Back</Text>
         </Button>
         <Text accessibilityRole="header" style={s.barTitle}>
-          {COMPANY_LABEL[company]}
+          Ola
         </Text>
         <Button
-          accessibilityLabel="Reload"
+          accessibilityLabel="Sign in to Ola"
           onPress={() => {
-            resetAnswers();
-            web.current?.reload();
+            apply({ ...cover.current, noLogin: false });
+            web.current?.injectJavaScript(PRESS_LOGIN_SCRIPT);
           }}
         >
-          <Text style={s.action}>Reload</Text>
+          <Text style={s.action}>Sign in to Ola</Text>
         </Button>
       </Bar>
-      <View style={s.status}>
-        <Text accessibilityLiveRegion="polite" style={s.statusLine}>
-          signed in: {signedIn} · fares seen: {faresSeen}
-          {blocked
-            ? blocked.includes(".")
-              ? ` · blocked: ${blocked}`
-              : ` · ${blocked}`
-            : ""}
-          {loadFailed ? " · Page did not load" : ""}
-        </Text>
-        <Text style={s.note}>
-          Sign in and look at the fares only. Stop before any Book, Request or
-          Confirm button.
-        </Text>
-        {company === "uber" && (
-          <Text style={s.note}>
-            Type MG Road Metro Station and Indiranagar Metro Station.
-          </Text>
-        )}
-        <Text style={s.note}>{CLEANUP}</Text>
+      <Text accessibilityLiveRegion="polite" style={s.status} numberOfLines={1}>
+        signed in: {view.signedIn}
+        {blocked ? " · a page or window was blocked" : ""}
+      </Text>
+      <TextInput
+        ref={keys}
+        style={s.keys}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        autoCorrect={false}
+        caretHidden
+      />
+      <View style={s.page}>
+        <View
+          testID="page"
+          style={s.page}
+          accessibilityElementsHidden={!view.hole}
+          importantForAccessibility={view.hole ? "auto" : "no-hide-descendants"}
+        >
+          {createElement(Web, {
+            ref: web,
+            source: SOURCE,
+            style: s.web,
+            // Every address is decided below, so none is handed to another app.
+            originWhitelist: ["*"],
+            sharedCookiesEnabled: true,
+            setSupportMultipleWindows: false,
+            javaScriptCanOpenWindowsAutomatically: false,
+            webviewDebuggingEnabled: false,
+            allowsBackForwardNavigationGestures: false,
+            allowsLinkPreview: false,
+            injectedJavaScriptBeforeContentLoaded: PAGE_SCRIPT,
+            injectedJavaScriptBeforeContentLoadedForMainFrameOnly: false,
+            renderError: () => <Text style={s.note}>Page did not load</Text>,
+            onShouldStartLoadWithRequest: (request) => {
+              const ok = allowInWebView(request.url, request.isTopFrame);
+              if (!ok) setBlocked(true);
+              return ok;
+            },
+            // A new window is never opened.
+            onOpenWindow: () => setBlocked(true),
+            onLoadStart: changed,
+            onNavigationStateChange: changed,
+            onMessage: (event) =>
+              apply(
+                coverMessage(
+                  cover.current,
+                  event.nativeEvent.data,
+                  event.nativeEvent.url,
+                  Date.now(),
+                ),
+              ),
+            onError: failed,
+            onHttpError: ignore,
+            onLoadSubResourceError: ignore,
+            onContentProcessDidTerminate: failed,
+            onRenderProcessGone: failed,
+          })}
+        </View>
+        <Cover {...view} />
       </View>
-      {createElement(Web, {
-        ...shared,
-        ref: web,
-        source: { uri },
-        style: s.web,
-        allowsBackForwardNavigationGestures: true,
-        renderError: () => <Text style={s.note}>Page did not load</Text>,
-        onShouldStartLoadWithRequest: (request) =>
-          decide(request.url, request.isTopFrame),
-        onOpenWindow: (event) => {
-          const target = event.nativeEvent.targetUrl;
-          if (decide(target, true)) setUri(target);
-        },
-        onLoad: () => {
-          setLoadFailed(false);
-          web.current?.injectJavaScript(lookScript(company));
-        },
-        onMessage: (event) => {
-          const answers = readAnswers(event.nativeEvent.data);
-          if (!answers) return;
-          setSignedIn(answers.signedIn);
-          setFaresSeen(answers.faresSeen);
-        },
-        onError: () => setLoadFailed(true),
-        onHttpError: ignore,
-        onLoadSubResourceError: ignore,
-        onContentProcessDidTerminate: () => setLoadFailed(true),
-        onRenderProcessGone: () => setLoadFailed(true),
-      })}
       <SafeAreaView edges={["bottom"]} />
     </SafeAreaView>
   );
@@ -244,13 +300,30 @@ const s = StyleSheet.create({
   },
   choiceLabel: { color: c.ivory, fontWeight: "700", fontSize: 17 },
   action: { color: c.mint, fontWeight: "600", fontSize: 15 },
-  status: { paddingBottom: 8 },
-  statusLine: {
+  status: {
     color: c.ivory,
     fontSize: 15,
     fontWeight: "600",
     paddingHorizontal: 20,
-    paddingTop: 8,
+    paddingVertical: 8,
   },
+  keys: { position: "absolute", width: 1, height: 1, opacity: 0 },
+  page: { flex: 1 },
   web: { flex: 1, backgroundColor: "#fff" },
+  shade: { position: "absolute", backgroundColor: "rgba(0,0,0,0.3)" },
+  all: {
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    justifyContent: "flex-end",
+  },
+  why: {
+    color: c.ivory,
+    backgroundColor: c.ink,
+    fontSize: 15,
+    fontWeight: "600",
+    textAlign: "center",
+    padding: 16,
+  },
 });
