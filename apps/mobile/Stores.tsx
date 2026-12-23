@@ -34,6 +34,8 @@ import {
   minutesLocationGate,
   nowListing,
   openStoreControl,
+  pageDocument,
+  renewable,
   searchDestinations,
   signInRedirect,
   visibleDecision,
@@ -49,7 +51,7 @@ import {
 } from "./capture.bundle";
 import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
 import type { Area, Coordinates } from "./location";
-import { logLocationTrace } from "./location-trace";
+import { logLeftSync, logLocationTrace } from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
 import { mock } from "./mock-origin";
 import {
@@ -218,6 +220,16 @@ function knownStores(raw: string | null | undefined) {
   }
 }
 
+/** Saved data that is cut off, or no record at all. */
+function damaged(raw: string) {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return !value || typeof value !== "object" || Array.isArray(value);
+  } catch {
+    return true;
+  }
+}
+
 export function useConnected(ready: boolean, area: Area | undefined) {
   const [sessions, setSessions] = useState<
     Partial<Record<Provider, Session | "price-gate">>
@@ -283,20 +295,33 @@ export function useConnected(ready: boolean, area: Area | undefined) {
             ...previous,
           }));
         }
+        // Left as it is until there is a store to save over it.
+        if (raw && damaged(raw)) return;
         if (raw && Object.keys(saved).length) {
           const restored = JSON.parse(raw);
           if (restored?.scope !== scope)
             return setStates((previous) => previous ?? {});
-          if (Array.isArray(restored?.unshown))
-            setUnshown((previous) => [
-              ...previous,
-              ...PROVIDERS.filter(
-                (p) =>
-                  saved[p] === "connected" &&
-                  restored.unshown.includes(p) &&
-                  !previous.includes(p),
-              ),
-            ]);
+          // Saved before rule 1, the area's name alone confirmed these two: once more.
+          // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
+          const listed = Array.isArray(restored.unshown);
+          const doubted: readonly string[] =
+            !listed && ("unshown" in restored || "placeRule" in restored)
+              ? PROVIDERS
+              : [
+                  ...(listed ? restored.unshown : []),
+                  ...(restored.placeRule === 1
+                    ? []
+                    : ["zepto", "flipkart-minutes"]),
+                ];
+          setUnshown((previous) => [
+            ...previous,
+            ...PROVIDERS.filter(
+              (p) =>
+                saved[p] === "connected" &&
+                doubted.includes(p) &&
+                !previous.includes(p),
+            ),
+          ]);
         }
         setStates((previous) => ({ ...saved, ...previous }));
       })
@@ -309,7 +334,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     if (ready && list === "read" && states)
       void AsyncStorage.setItem(
         CONNECTED_KEY,
-        JSON.stringify({ ...states, scope, unshown }),
+        JSON.stringify({ ...states, scope, unshown, placeRule: 1 }),
       ).catch(() => undefined);
   }, [ready, list, states, scope, unshown]);
   const connected = useMemo(
@@ -482,6 +507,8 @@ export function StorePage({
     pin &&
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
+  const restarted = useRef(false);
+  const [identity] = useState(() => pageDocument(randomUUID));
   const activeUrl = useRef(page.uri);
   const ownAddress = useRef(page.uri);
   // The sign-in check has two answers. Without one in time, the page says it couldn't tell.
@@ -538,13 +565,27 @@ export function StorePage({
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
   const wasRefused = useRef(!!dropRefusal);
-  function fallback(state: Connection, timeout = false, answer = false) {
+  function fallback(
+    state: Connection,
+    timeout = false,
+    answer = false,
+    reason = timeout
+      ? "no answer in time"
+      : state === "retry"
+        ? "no prices"
+        : state === "login"
+          ? "sent to sign-in"
+          : answer
+            ? "no place chosen"
+            : "page address differs",
+  ) {
     // A store's own page is only for looking: nothing that fails there is a store check.
     if (settled.current || verification.current || page.mode === "session")
       return;
     if (background) {
       settled.current = true;
       channel.current = "";
+      logLeftSync(page.provider, reason);
     } else if (!pauses || !wasRefused.current) return;
     unverified(
       state,
@@ -560,6 +601,11 @@ export function StorePage({
   }
   function refused(reason: "blocked" | "captcha" = "blocked") {
     settled.current = true;
+    if (background)
+      logLeftSync(
+        page.provider,
+        reason === "captcha" ? "wanted a check" : "refused",
+      );
     unverified("address", { status: "attention", reason, url: page.uri });
   }
   const pauses =
@@ -582,7 +628,7 @@ export function StorePage({
   useEffect(() => {
     if (!background) return;
     const timer = setTimeout(
-      () => onTimeout("retry"),
+      () => onTimeout("retry", false, false, "no answer in time"),
       3 * storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
@@ -594,6 +640,7 @@ export function StorePage({
     halted.current = false;
     settled.current = false;
     opened.current = false;
+    restarted.current = false;
     // The old page's one-time code goes with it.
     channel.current = "";
     ownAddress.current = activeUrl.current = page.uri;
@@ -628,8 +675,11 @@ export function StorePage({
     setNotice(ATTENTION_TEXT[reason]);
     if (busy && pauses) pause();
   }
-  function syncLocation(check: boolean) {
+  /** `done`: the user says the place is set, so prices may follow without proof of it. */
+  const saidDone = useRef(false);
+  function syncLocation(check: boolean, done = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
+    saidDone.current = done;
     channel.current = randomUUID();
     const target = accountOnly
       ? {
@@ -654,7 +704,7 @@ export function StorePage({
       setNotice(`Checking ${locality} on ${name}…`);
     }
     storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
+      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
   useEffect(() => {
@@ -707,6 +757,11 @@ export function StorePage({
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (state !== "connected") {
+          if (background)
+            logLeftSync(
+              page.provider,
+              `prices: ${outcome.status === "attention" ? outcome.reason : outcome.status}`,
+            );
           // Nothing the page does by itself after a check or a refusal checks it again.
           if (background || stopped(outcome)) settled.current = true;
           unverified(state, outcome);
@@ -798,11 +853,25 @@ export function StorePage({
               injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
               geolocationEnabled: false,
             }),
-          onLoadStart: () => {
+          onLoadStart: function begin({ nativeEvent }, same?: boolean) {
+            if (same) return;
+            if (sync && !design.ios && same === undefined) {
+              const from =
+                nativeEvent.url === activeUrl.current && channel.current;
+              if (from) channel.current = randomUUID();
+              const code = from ? { from, to: channel.current } : undefined;
+              const decided = (is: boolean) => begin({ nativeEvent }, is);
+              identity.ask(storefront.current, page.uri, code, code && decided);
+              if (code) return;
+            }
             dropSignIn();
             setLoaded(false);
-            if (page.provider === "instamart" && channel.current)
+            // Zepto's reload cut the first look off: once more, but never in a loop.
+            const again = page.provider === "zepto" && !restarted.current;
+            if ((page.provider === "instamart" || again) && channel.current) {
               opened.current = false;
+              restarted.current = true;
+            }
             channel.current = "";
             setSyncing(false);
           },
@@ -823,6 +892,7 @@ export function StorePage({
             onMessage: ({
               nativeEvent,
             }: NativeEvent<{ data: string; url: string }>) => {
+              if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
               if (
                 background &&
                 nativeEvent.data === "thriftto-location-ready"
@@ -889,13 +959,19 @@ export function StorePage({
                 closedMinutes(state, new Date());
               if (closed) {
                 settled.current = true;
+                if (background) logLeftSync(page.provider, "closed now");
                 unverified(closed, closed);
                 setNotice(connectionLabel(page.provider, closed));
                 return;
               }
               if (
                 state === "synced" ||
-                (state === "unknown" && addressUrl === page.uri)
+                (state === "unknown" &&
+                  addressUrl === page.uri &&
+                  // On the open page the user first gets the chance to set the place.
+                  (background ||
+                    saidDone.current ||
+                    page.provider === "instamart"))
               ) {
                 dropRefusal?.();
                 finish(state === "unknown");
@@ -916,7 +992,7 @@ export function StorePage({
           }),
           onError: () => {
             if (background) {
-              fallback("retry");
+              fallback("retry", false, false, "page didn't load");
               return;
             }
             verification.current?.cancel();
@@ -941,7 +1017,8 @@ export function StorePage({
               busy: true,
             });
           },
-          onLoad: (event) => {
+          onLoad: function load(event) {
+            if (identity.wait(() => load(event))) return;
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
             if (settled.current) return setLoaded(true);
@@ -1103,12 +1180,13 @@ export function StorePage({
                 retry ? `Retry ${name} sign-in check` : `Done with ${name}`
               }
               disabled={!loaded || !!jobs.length || syncing}
+              // A price alone never confirms the area.
               onPress={() => {
                 // Reading a refused page again would only repeat the refusal.
                 if (halted.current) return reload();
                 settled.current = false;
-                if (sync) syncLocation(true);
-                else finish();
+                if (sync) syncLocation(true, true);
+                else finish(!!pin);
               }}
               style={s.done}
             >
@@ -1366,6 +1444,8 @@ function JobPage({
   }, [job]);
   const started = useRef<string | undefined>(undefined);
   const injectedCart = useRef(false);
+  const [identity] = useState(() => pageDocument(randomUUID));
+  const injected = useRef<typeof channel>(undefined);
   const reloaded = useRef(false);
   const canReload = (url: string) =>
     (!!atDocumentEnd ||
@@ -1416,13 +1496,17 @@ function JobPage({
   }
   useEffect(() => () => channel.invalidate(), [channel]);
   function inject(url: string) {
+    if (identity.wait(() => inject(url))) return;
     if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
+    // Android: this document already has the script.
+    if (!design.ios && injected.current === channel) return;
     if (!started.current || !channel.commit(url)) return reject(url);
     const code =
       job.kind === "cart"
         ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
         : searchScript(job);
     injectedCart.current = job.kind === "cart";
+    injected.current = channel;
     // Said before the script goes in: until then nothing on the page can have been tapped.
     if (job.kind === "cart")
       report(job.id, { type: "loading", url: job.url, switched: true });
@@ -1461,7 +1545,18 @@ function JobPage({
         ? s.lazyListing
         : StyleSheet.absoluteFill,
     style: StyleSheet.absoluteFill,
-    onLoadStart: ({ nativeEvent }) => {
+    onLoadStart: function begin({ nativeEvent }, same?: boolean) {
+      if (same) started.current = nativeEvent.url;
+      if (same) return;
+      if (same === false) injected.current = undefined;
+      else if (!design.ios && channel.allows(nativeEvent.url)) {
+        const decided = started.current
+          ? (is: boolean) => begin({ nativeEvent }, is)
+          : undefined;
+        const code = channel.renew(randomUUID());
+        identity.ask(web.current, job.url, code, decided);
+        if (decided) return;
+      }
       if (canReload(nativeEvent.url) && channel.allows(nativeEvent.url)) {
         reloaded.current = true;
         if (job.kind === "search")
@@ -1506,6 +1601,7 @@ function JobPage({
     onOpenWindow: () => reject(),
     onLoad: ({ nativeEvent }) => inject(nativeEvent.url),
     onMessage: ({ nativeEvent }) => {
+      if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
       if (!started.current) return;
       const data = channel.accept(
         nativeEvent.url,

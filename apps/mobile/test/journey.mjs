@@ -141,6 +141,7 @@ export async function launch(
       JSON.stringify({
         scope,
         placeRule: 1,
+        unshown: [],
         ...Object.fromEntries(stores.map((store) => [store, "connected"])),
       }),
     );

@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import {
   bridge,
   canInspect,
+  pageDocument,
   signInRedirect,
   visibleDecision,
 } from "../bridge.ts";
@@ -157,6 +158,36 @@ test("H4: Android origin-only and iOS full URL require a verified top-level comm
     assert.equal(op.accept(sender, data), "ok");
   }
   assert.equal(bridge("x", url).commit("https://www.swiggy.com"), false);
+});
+test("Android: only the store's own origin can say which document a page is", () => {
+  const says = (sender: string) => {
+    let same: boolean | undefined;
+    const page = pageDocument(() => "id");
+    page.ask(null, url, undefined, (is) => {
+      same = is;
+    });
+    assert.equal(page.heard(sender, "thriftto-document:id:id"), same === true);
+    return same;
+  };
+  // An old Android System WebView names the full address, a newer one only the origin.
+  for (const sender of ["https://www.swiggy.com", url])
+    assert.equal(says(sender), true, sender);
+  for (const sender of [
+    "https://www.swiggy.com.other.example/instamart",
+    "https://www.swiggy.community",
+    "https://www.swiggy.com@other.example/instamart",
+    "https://www.swiggy.com:x@other.example/instamart",
+    "https://other.example/https://www.swiggy.com",
+    "https://swiggy.com",
+    "http://www.swiggy.com",
+    "https://www.swiggy.com:8443",
+    "www.swiggy.com",
+    "https://",
+    "about:blank",
+    "null",
+    "",
+  ])
+    assert.equal(says(sender), undefined, sender);
 });
 test("H3/H6: injection is main-frame only and bound to the committed URL", () => {
   const op = bridge("run", url);
