@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
-import { bridge } from "../bridge.ts";
+import { bridge, STILL_LOADING } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
 import type { Provider } from "../capture.ts";
 import {
+  closeLatePage,
   type Job,
   jobEnds,
+  LATE_PAGE_MS,
   type StoreResult,
   settleMs,
   startSearch,
@@ -15,7 +17,7 @@ import {
 } from "../search.ts";
 
 const require = createRequire(import.meta.url);
-const { parseHTML } = require(
+const { DOMParser, parseHTML } = require(
   require.resolve("linkedom", {
     paths: [new URL("../../../packages/capture", import.meta.url).pathname],
   }),
@@ -26,6 +28,8 @@ const cards: Partial<Record<Provider, (n: number) => string>> = {
     `<div><a href="/pn/milk-${n}/pvid/2a231315-2b07-4de0-af4a-3a4f9c48ad0${n}"><img src="https://cdn.example/${n}.jpg" alt="Sample Milk ${n}"><span>500 ml</span><span>₹2${n}</span></a><button>ADD</button></div>`,
   blinkit: (n) =>
     `<div role="button" data-pf="" data-product-id="23${n}"><div>Sample Milk ${n}</div><div>500 ml</div><span>₹2${n}</span><div role="button" data-pf="">ADD</div></div>`,
+  "flipkart-minutes": (n) =>
+    `<article data-id="SAMPLE123456789${n}"><a href="/sample/p/itm012345678${n}abc?marketplace=HYPERLOCAL&pid=SAMPLE123456789${n}" aria-label="Sample Milk ${n}">Milk</a><span>500 ml</span><span>₹2${n}</span><button>Add</button></article>`,
   instamart: (n) =>
     `<div><div data-testid="item-collection-card-full"><img alt="Sample Milk ${n}"><button data-testid="buttonpair-add" aria-label="Add item to cart"></button></div><div><div>500 ml</div><div><div>₹2${n}</div></div></div></div>`,
 };
@@ -42,6 +46,11 @@ type Play = {
   /** As the reader ran before it knew the limit. */
   blind?: boolean;
   breaks?: boolean;
+  /** A slow page may stay open, as in the app's main search. */
+  late?: boolean;
+  /** When the page itself has begun, before its document end. */
+  begins?: number;
+  each?: (ms: number) => void;
 };
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
@@ -52,13 +61,17 @@ function play(t: TestContext, options: Play) {
   const { provider } = options;
   const updates: { ms: number; result: StoreResult }[] = [];
   let posted = 0;
+  const reads: number[] = [];
+  let live: { document: Document; html: string } | undefined;
   let job: Job | undefined;
   const run = startSearch({
     query: "milk",
     connected: [provider],
     ...(options.timeoutMs && { timeoutMs: options.timeoutMs }),
-    mount: ([first]) => {
-      job ??= first;
+    ...(options.late && { late: true }),
+    mount: (active) => {
+      job ??= active[0];
+      if (options.late && !active.length) live = undefined;
     },
     update: (_, result) => updates.push({ ms: Date.now() - start, result }),
     done: () => {},
@@ -70,11 +83,15 @@ function play(t: TestContext, options: Play) {
   const script = channel.script(
     `window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
   );
-  let live: { document: Document; html: string } | undefined;
   const loads = [...options.ends];
-  const limit = options.timeoutMs ?? storeTimeout(provider);
+  const limit = options.late
+    ? LATE_PAGE_MS
+    : (options.timeoutMs ?? storeTimeout(provider));
   for (let ms = 0; ms <= limit + 3_000; ms += 25) {
     const html = options.page(ms);
+    options.each?.(ms);
+    if (options.begins === ms)
+      run.event(id, { type: "loading", url, alive: true });
     if (live && live.html !== html) {
       live.document.body.innerHTML = html;
       live.html = html;
@@ -91,6 +108,7 @@ function play(t: TestContext, options: Play) {
       // Rendered text leaves out what is hidden.
       Object.defineProperty(document.body, "innerText", {
         get() {
+          reads.push(Date.now() - start);
           const copy = document.body.cloneNode(true) as Element;
           for (const hidden of copy.querySelectorAll("[hidden]"))
             hidden.remove();
@@ -104,10 +122,12 @@ function play(t: TestContext, options: Play) {
           postMessage: (text: string) => {
             // A page that was loaded again is gone, with its timers.
             if (live !== page) return;
-            posted++;
+            if (!text.includes(STILL_LOADING)) posted++;
             assert.doesNotMatch(text, /REDACTED/);
             const data = channel.accept(url, text);
             if (data) run.event(id, { type: "message", data, url });
+            // The app closes the page of a job that has its answer.
+            if (updates.length) live = undefined;
           },
         },
       };
@@ -118,6 +138,7 @@ function play(t: TestContext, options: Play) {
         top: window,
         URL,
         URLSearchParams,
+        DOMParser,
         Date,
         setTimeout: (fn: () => void, delay: number) =>
           setTimeout(() => live === page && fn(), delay),
@@ -134,6 +155,7 @@ function play(t: TestContext, options: Play) {
     ms,
     result,
     posted,
+    reads,
     count: result.status === "found" ? result.items.length : 0,
     outcome: result.status === "attention" ? result.reason : result.status,
   };
@@ -159,10 +181,14 @@ test("a store's reader answers before the limit, however late its page is ready"
         // A wait cut short proves nothing about the store's range, so it is never "no matches".
         assert.equal(
           outcome,
-          count ? "found" : end === 1_000 ? "no_results" : "error",
+          count
+            ? "found"
+            : end === 1_000 && provider !== "instamart"
+              ? "no_results"
+              : "error",
           name,
         );
-        if (!count && end !== 1_000)
+        if (outcome === "error")
           assert.match(
             result.diagnostic ?? "",
             / · ok · \d+ ms · 0 cards · searchIncomplete$/,
@@ -229,9 +255,9 @@ test("knowing the limit never costs a card, nor an earlier answer outside the la
 
 test("a reader that answers after the limit adds no second answer", (t) => {
   const run = play(t, {
-    provider: "instamart",
+    provider: "zepto",
     ends: [8_000],
-    page: () => listing("instamart", 0),
+    page: () => listing("zepto", 0),
     blind: true,
   });
   assert.equal(run.outcome, "timed_out");
@@ -400,7 +426,7 @@ test("Instamart's address check is named once no cards came", (t) => {
   ] as const)
     assert.equal(
       play(t, { provider, ends: [1_000], page: () => html }).outcome,
-      "no_results",
+      provider === "instamart" ? "error" : "no_results",
     );
 });
 
@@ -408,9 +434,123 @@ test("prices on the page that nobody could read show in the technical line", (t)
   const read = (html: string) =>
     play(t, { provider: "instamart", ends: [1_000], page: () => html }).result;
   const unread = read("<div>Milk ₹30</div>");
-  assert.equal(unread.status, "no_results");
+  assert.equal(unread.status, "attention");
   assert.match(unread.diagnostic ?? "", / · 0 cards · \w+ · prices unread$/);
   assert.doesNotMatch(read("<p>Nothing here</p>").diagnostic ?? "", /unread/);
+});
+
+const placeholders = "<div><div></div><div></div></div>";
+
+test("Instamart's prices are read when they come after a minute and more", (t) => {
+  for (const cards of [21_000, 60_000, 100_000])
+    for (const end of [1_000, 9_000, 30_000]) {
+      const run = play(t, {
+        provider: "instamart",
+        late: true,
+        begins: 3_000,
+        ends: [end],
+        page: (ms) =>
+          ms < cards
+            ? placeholders
+            : listing("instamart", ms < cards + 500 ? 1 : 3),
+      });
+      const name = `ready ${end}, cards ${cards}: ${run.outcome} at ${run.ms}`;
+      assert.equal(run.count, 3, name);
+      assert.ok(run.ms >= cards && run.ms < Math.max(cards, end) + 6_000, name);
+      assert.equal(run.posted, 1);
+    }
+});
+
+test("Minutes' prices are read after either of its waits, 8 s for the page and 15 s in all", (t) => {
+  for (const end of [1_000, 9_000]) {
+    const run = play(t, {
+      provider: "flipkart-minutes",
+      late: true,
+      ends: [end],
+      page: (ms) =>
+        ms < 40_000 ? placeholders : listing("flipkart-minutes", 2),
+    });
+    assert.equal(
+      run.outcome,
+      "found",
+      `ready ${end}: ${run.result.diagnostic}`,
+    );
+    assert.equal(run.count, 2);
+    assert.ok(run.ms >= 40_000 && run.ms < 46_000, `${run.ms}`);
+  }
+});
+
+test("placeholders are never an answer, and a late page is read until its last moment only", (t) => {
+  const run = play(t, {
+    provider: "instamart",
+    late: true,
+    ends: [1_000],
+    page: () => placeholders,
+  });
+  assert.equal(run.outcome, "timed_out");
+  assert.equal(run.ms, LATE_PAGE_MS);
+  assert.equal(run.posted, 0);
+  assert.ok((run.reads.at(-1) ?? 0) <= LATE_PAGE_MS);
+  const between = (from: number, to: number) =>
+    new Set(run.reads.filter((ms) => ms >= from && ms < to)).size;
+  // Twice a second for the first 13 s, then once in 3 s.
+  assert.ok(between(2_000, 12_000) >= 19, `${between(2_000, 12_000)}`);
+  assert.ok(between(20_000, 50_000) <= 11, `${between(20_000, 50_000)}`);
+  assert.ok(between(20_000, 50_000) >= 9);
+});
+
+test("a closed late page is not read again", (t) => {
+  const run = play(t, {
+    provider: "instamart",
+    late: true,
+    ends: [1_000],
+    page: () => placeholders,
+    each: (ms) => {
+      if (ms === 40_000) closeLatePage();
+    },
+  });
+  assert.equal(run.ms, 40_000);
+  assert.equal(run.outcome, "error");
+  assert.ok((run.reads.at(-1) ?? 0) <= 40_000);
+});
+
+test("a page without a sign of life still ends at its limit", (t) => {
+  const run = play(t, {
+    provider: "instamart",
+    late: true,
+    ends: [30_000],
+    page: () => listing("instamart", 2),
+  });
+  assert.equal(run.outcome, "timed_out");
+  assert.equal(run.ms, 20_000);
+});
+
+test("a check, a refusal or a sign-in ends a late page at once", (t) => {
+  for (const [html, outcome] of [
+    ["<p>Verify you are human</p>", "captcha"],
+    ["<p>Access denied</p>", "blocked"],
+    ['<div role="dialog">Log in to continue</div>', "login"],
+  ] as const) {
+    const run = play(t, {
+      provider: "instamart",
+      late: true,
+      ends: [1_000],
+      page: (ms) => (ms < 50_000 ? placeholders : html),
+    });
+    assert.equal(run.outcome, outcome);
+    assert.ok(run.ms < 53_500, `${run.ms}`);
+  }
+});
+
+test("another store's late page without products is settled after its whole wait", (t) => {
+  const run = play(t, {
+    provider: "zepto",
+    late: true,
+    ends: [15_000],
+    page: () => "<p>Nothing here</p>",
+  });
+  assert.equal(run.outcome, "no_results");
+  assert.ok(run.ms > 20_000 && run.ms <= 15_000 + settleMs("zepto") + 1_000);
 });
 
 test("the development log says how often a page loaded and its last error status", (t) => {

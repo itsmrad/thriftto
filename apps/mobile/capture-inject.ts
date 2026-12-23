@@ -5,6 +5,7 @@ import {
   NOW_HOME,
   NOW_SEARCH,
   nowDestinations,
+  STILL_LOADING,
   searchDestinations,
 } from "./bridge";
 import { storeHost } from "./capture";
@@ -55,6 +56,10 @@ let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
 let previousListing: ListingMap | undefined;
+/** The app knows that nothing came so far. It decides how long this page stays open. */
+let told = false;
+/** Cards that never hold steady are sent then. */
+let until = started + (left > 0 ? wait : full);
 
 function current() {
   return destinations.includes(location.href) && document === initialDocument;
@@ -65,14 +70,20 @@ function post(message: string) {
   view.ReactNativeWebView?.postMessage(message);
 }
 
+function tell(message: string) {
+  if (told) return;
+  told = true;
+  view.ReactNativeWebView?.postMessage(STILL_LOADING + message);
+}
+
 function later(ms: number) {
-  const rest = started + wait - Date.now();
-  setTimeout(run, cut ? Math.max(1, Math.min(ms, rest)) : ms);
+  const rest = until - Date.now();
+  setTimeout(run, cut && !told ? Math.max(1, Math.min(ms, rest)) : ms);
 }
 
 function hold(cards: typeof steady & object) {
   const now = Date.now();
-  if (now - cards.since >= STABLE_MS || now - started >= wait)
+  if (now - cards.since >= STABLE_MS || now >= until)
     return post(cards.message);
   if (!observer && typeof MutationObserver === "function") {
     observer = new MutationObserver(() => {
@@ -109,19 +120,19 @@ function poll() {
       (results ? undefined : stopWords(true)) ??
       (needsNowLocation() ? "location" : "ok");
     if (gate !== "ok" || !submit || (!results && !steady && elapsed >= wait)) {
-      post(
-        JSON.stringify({
-          type: "thriftto-capture",
-          // A check page has no search to type into: say that, not "didn't load".
-          page: gate === "ok" ? (stopWords() ?? gate) : gate,
-          candidates: [],
-          diagnostic: {
-            cards: 0,
-            reason: gate === "ok" ? "searchIncomplete" : "none",
-          },
-        }),
-      );
-      return;
+      // A check page has no search to type into: say that, not "didn't load".
+      const page = gate === "ok" ? (stopWords() ?? gate) : gate;
+      const message = JSON.stringify({
+        type: "thriftto-capture",
+        page,
+        candidates: [],
+        diagnostic: {
+          cards: 0,
+          reason: gate === "ok" ? "searchIncomplete" : "none",
+        },
+      });
+      if (page !== "ok" || !submit || elapsed >= full) return post(message);
+      tell(message);
     }
     if (elapsed < Math.min(1000, wait) || (!results && !submit())) {
       later(250);
@@ -204,13 +215,21 @@ function poll() {
     (url.hostname === "www.bigbasket.com" &&
       !rows.some((row) => row.quickService === true));
   if (waitingForCards) steady = undefined;
-  if (waitingForCards && pending && elapsed < wait) {
-    later(500);
+  // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
+  // Instamart shows placeholders for a minute and more, Minutes for longer than its wait,
+  // and their words for "no matches" aren't known.
+  const open =
+    elapsed < full ||
+    (!!wait &&
+      !rows.length &&
+      (minutes || url.pathname === "/instamart/search"));
+  if (waitingForCards && pending && (elapsed < wait || (told && open))) {
+    // Reading a big page costs the phone time, so a late page is read less often.
+    later(elapsed < full ? 500 : 3_000);
     return;
   }
   const seen = report?.cardsSeen ?? rows.length;
-  // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
-  const unfinished = !!report && !seen && pending && elapsed < full;
+  const unfinished = !!report && !seen && pending && open;
   const reason = !report
     ? "parserError"
     : unfinished
@@ -241,11 +260,18 @@ function poll() {
         }
       : {}),
   });
+  if (unfinished && wait) {
+    tell(message);
+    return later(500);
+  }
   // A check seen once is the answer: cards read after it don't take it back.
   if (page === "captcha" || !rows.length || !wait) return post(message);
   const cards = `${rows.length}/${report?.cardsSeen ?? 0}`;
   if (steady?.cards === cards) steady.message = message;
-  else steady = { cards, since: Date.now(), message };
+  else {
+    if (told && !steady) until = Date.now() + full;
+    steady = { cards, since: Date.now(), message };
+  }
   hold(steady);
 }
 

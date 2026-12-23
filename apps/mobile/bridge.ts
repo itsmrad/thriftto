@@ -7,6 +7,8 @@ import {
 } from "./capture.ts";
 import { capturePath } from "./paths.ts";
 export const canInspect = capturePath;
+/** Before a reader's answer: that is all so far, and it goes on looking. */
+export const STILL_LOADING = "loading:";
 export const NOW_HOME = "https://www.amazon.in/tez/browse/home";
 export const NOW_SEARCH = AMAZON_NOW_ENTRY.replace(
   "/browse?",
@@ -280,7 +282,7 @@ export function bridge(
           )
             return envelope.data;
         }
-        closed = true;
+        if (product || !envelope.data.startsWith(STILL_LOADING)) closed = true;
         return envelope.data;
       } catch {
         return;

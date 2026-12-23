@@ -88,6 +88,7 @@ import {
   ADDRESS_PAGES,
   activeSyncStores,
   type Connection,
+  closeLatePage,
   connectionState,
   initialConnection,
   instamartRefused,
@@ -466,6 +467,9 @@ function Compare() {
   const request = useRef<AbortController | null>(null);
   const run = useRef<ReturnType<typeof startSearch> | null>(null);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
+  /** Its page is slow and stays open, but nothing waits for it. */
+  const [lateStore, setLateStore] = useState<Provider>();
+  const working = jobs.some((job) => job.provider !== lateStore);
   const listingAdd = useRef<ListingAdd>(undefined);
   const [storeResults, setStoreResults] = useState<
     Partial<Record<Provider, StoreResult | "loading">>
@@ -613,9 +617,12 @@ function Compare() {
    * A place that is only read again also goes on behind the cart, where its prices count.
    */
   const activeSync =
-    jobs.length || listSearching || (cartOpen && cartWorking) || page
+    working || listSearching || (cartOpen && cartWorking) || page
       ? []
-      : activeSyncStores(cartOpen ? rechecks : [...rechecks, ...queue]);
+      : activeSyncStores(cartOpen ? rechecks : [...rechecks, ...queue]).filter(
+          // JioMart's setup stays alone, also beside a late page.
+          (store) => !lateStore || (store !== lateStore && store !== "jiomart"),
+        );
   const [orders, setOrders] = useState<OrderSession>();
   const [handoff, setHandoff] = useState<Provider>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
@@ -656,6 +663,12 @@ function Compare() {
     },
     [],
   );
+  useEffect(() => {
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "background") closeLatePage();
+    });
+    return () => listener.remove();
+  }, []);
   const data = typeof result === "object" ? result : undefined;
   const group = data
     ? (data.groups.find((entry) => entry.sku === sku) ?? data.groups[0])
@@ -672,7 +685,7 @@ function Compare() {
     found,
     connected,
     unshown,
-    jobs.length ? undefined : ask,
+    working ? undefined : ask,
     query,
   );
   const products = showing && searched ? matches.products : [];
@@ -768,6 +781,7 @@ function Compare() {
   const visit = useEffectEvent((provider: Provider) => {
     located.current.delete(`${syncRun.current}:${provider}`);
     doubt(provider);
+    if (provider === lateStore) closeLatePage();
   });
   const visiting = page?.provider;
   // When the page opens, not when it closes: the app may be ended in between.
@@ -793,14 +807,21 @@ function Compare() {
     );
     setFound([]);
 
+    let open = 0;
+    let settled = false;
     const current = startSearch({
       parallel: PRODUCTION_PARALLEL,
+      late: true,
       ...(pin ? { pin } : {}),
       query: next,
       connected: providers,
-      mount: (active) => {
+      mount: (active, late) => {
         starting(active);
         setJobs(active);
+        setLateStore(late?.provider);
+        open = active.length;
+        // The late page ended after the search.
+        if (settled && !open && run.current === current) run.current = null;
       },
       moved: doubt,
       update: (provider, outcome) => {
@@ -838,7 +859,8 @@ function Compare() {
       },
       done: (items) => {
         if (run.current !== current) return;
-        run.current = null;
+        settled = true;
+        if (!open) run.current = null;
         AccessibilityInfo.announceForAccessibility(
           `${items.filter(score).length} prices from your stores`,
         );
@@ -1488,6 +1510,7 @@ function Compare() {
                 reduced={reduced}
                 connected={connected}
                 results={storeResults}
+                late={lateStore}
                 hasProducts={products.length > 0}
                 fix={(provider, uri, mode) => {
                   visitStore(provider);
@@ -1597,8 +1620,11 @@ function Compare() {
               unconfirmed={unshown}
               rechecking={doubted}
               reduced={reduced}
-              searching={jobs.length > 0}
-              working={setListSearching}
+              searching={working}
+              working={(on) => {
+                if (on) closeLatePage();
+                setListSearching(on);
+              }}
               answered={readElsewhere}
               asked={clearStops}
               drops={drops}
@@ -1679,6 +1705,7 @@ function Compare() {
         listingAdd={listingAdd}
         retainListing={
           !page &&
+          !lateStore &&
           !activeSync.includes("instamart") &&
           found.some((item) => item.provider === "instamart" && item.searchOnly)
         }

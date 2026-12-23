@@ -131,6 +131,7 @@ function loadScreen(
   const realButton = overrides.realButton ? loadUiButton(iosNative) : undefined;
   const deps: Record<string, unknown> = {
     "react-native": {
+      AppState: iosNative.AppState,
       Linking: overrides.Linking,
       StyleSheet: { create: (styles: unknown) => styles },
       View: "View",
@@ -2764,6 +2765,13 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
   let release: (() => void) | undefined;
   act(() => {
     release = listingAdd.current?.(cartJob, report);
+    // Another store's page is late now: the add still ends first.
+    renderer.update(
+      createElement(
+        renderer.root.type as ComponentType<Record<string, unknown>>,
+        { jobs: [], listingAdd, retainListing: false },
+      ),
+    );
   });
   assert.ok(find("web") === page, "the product page stays mounted");
   assert.equal(page.props.source.uri, url);
