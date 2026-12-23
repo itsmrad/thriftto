@@ -132,7 +132,7 @@ async function load(page, href, body) {
 }
 
 /** What the location script says ahead of its result: a note, not a result. */
-const note = /^thriftto-location:[^:]*:(?:shared|session|place):/;
+const note = /^thriftto-location:[^:]*:(?:(?:shared|session|place):|waiting$)/;
 
 async function inject(page, script) {
   await page.evaluate(script);
@@ -1127,6 +1127,8 @@ for (const engine of [chromium, webkit]) {
         url,
         token: "replay",
         hasPoint: true,
+        // Off in the app; the press behind the switch stays replayed.
+        permit: true,
         check: false,
       };
       assert.equal(
@@ -1209,7 +1211,53 @@ for (const engine of [chromium, webkit]) {
             `${store.store}, page ${i + 1}`,
           );
         }
+      // Instamart's prices have no rupee sign: they are products under a sheet all the same.
+      const store = stores.find(({ store }) => store === "instamart");
+      const { body, url } = fixturePage(store);
+      const app = (content) =>
+        `<p>Fresh food at home</p><div style="position:fixed;inset:0;${white}"><header>Sample Colony</header>${content}</div>`;
+      const sheets = [
+        "<h2>Welcome</h2><button>Login</button>",
+        "<p>Accept our terms to go on</p><button>Accept</button>",
+        "<h1>Access Denied</h1>",
+        '<p>Get ₹100 off your first order</p><input type="tel">',
+      ].map((words) =>
+        sheet("inset:0", `<header>Our store</header>${words}`, plain),
+      );
+      for (const over of ["", ...sheets])
+        for (const html of [body + over, app(body) + over, app(body + over)]) {
+          await load(page, url, html);
+          const read = await inject(
+            page,
+            `window.__thrifttoSettle=1500;${captureScript}`,
+          );
+          assert.equal(read.candidates.length, over ? 0 : store.count, html);
+        }
     });
+    await t.test(
+      "products under a sheet with terms that speaks of an app, an offer or cookies",
+      {
+        todo: "known: such a word makes the sheet harmless, and they are read",
+      },
+      async (t) => {
+        const page = await context.newPage();
+        t.after(() => page.close());
+        page.setDefaultTimeout(6000);
+        await page.addInitScript(hurry);
+        const { body, url } = fixturePage(
+          stores.find(({ store }) => store === "instamart"),
+        );
+        for (const shop of ["Our app", "Our offers", "Our cookies"]) {
+          const over = `<header>${shop}</header><p>Accept our terms to go on</p><button>Accept</button>`;
+          await load(page, url, body + sheet("inset:0", over, plain));
+          const read = await inject(
+            page,
+            `window.__thrifttoSettle=1500;${captureScript}`,
+          );
+          assert.equal(read.candidates.length, 0, shop);
+        }
+      },
+    );
     for (const store of stores)
       await t.test(store.store, async (t) => {
         const page = await context.newPage();

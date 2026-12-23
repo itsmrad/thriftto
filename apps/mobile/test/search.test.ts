@@ -236,7 +236,8 @@ test("BigBasket reports missing quick delivery evidence without accepting regula
     });
     const result = web.updates[0]?.[1];
     assert.ok(result);
-    assert.equal(connectionState(result), quickService ? "connected" : "retry");
+    // Nothing quick for one search is no fault of the set-up.
+    assert.equal(connectionState(result), "connected");
     if (!quickService) {
       assert.equal(result.status, "attention");
       assert.equal(result.reason, "quickService");

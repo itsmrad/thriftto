@@ -2952,6 +2952,67 @@ for (const [name, between, row] of [
     await resync(t, ui, "tap-share");
     ui.label(row);
   });
+/** The first set-up on Instamart's page: its script runs, and the page says each of these. */
+async function firstSetup(t, ...said) {
+  const ui = await launch(t, false, []);
+  const page = await startSync(t, ui);
+  const script = await ui.load(page());
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  const say = (state) => ui.send(page(), `thriftto-location:${token}:${state}`);
+  for (const state of said) await say(state);
+  const count = () => ui.loads.filter((uri) => uri === instamart).length;
+  return { ui, page, say, count, loads: count() };
+}
+test("Instamart's set-up waits along for a slow header, and a header that comes counts", async (t) => {
+  const { ui, page, say } = await firstSetup(t);
+  await ui.tick(3_000);
+  await say("waiting");
+  await ui.tick(65_000);
+  assert.ok(page(), "still open");
+  ui.label(/^Instamart, Syncing…/);
+  await say("synced");
+  assert.ok(ui.webs().some((w) => /instamart\/search/.test(w.source.uri)));
+});
+test("a set-up whose Instamart page never says it waits still ends in time", async (t) => {
+  const { ui, page } = await firstSetup(t);
+  await ui.tick(60_000);
+  assert.equal(page(), undefined);
+});
+for (const [name, end] of [
+  ["says so", ({ say }) => say("no-header")],
+  ["falls silent", ({ ui }) => ui.tick(120_000)],
+])
+  test(`an Instamart page that shows no header and ${name} is one clear row, not loaded again`, async (t) => {
+    const run = await firstSetup(t, "waiting");
+    const { ui } = run;
+    await end(run);
+    ui.label(/^Instamart, Retry/);
+    assert.match(ui.text(), /Its page didn’t load. Tap to try again/);
+    assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
+    await ui.tick(600_000);
+    assert.equal(run.count(), run.loads);
+    // The tap sets the place, it doesn't only look for prices.
+    await ui.press(/^Instamart, Retry/);
+    assert.equal(ui.webs()[0].source.uri, instamart);
+    assert.match(await ui.load(ui.webs()[0]), /const target=/);
+  });
+test("an open Instamart page without a header says it didn't load", async (t) => {
+  const ui = await launch(t, false, ["instamart"]);
+  await ui.press(/^Connect your stores/);
+  await ui.press(/^Instamart, Connected/);
+  await answerSync(ui, () => ui.webs()[0], "no-header");
+  assert.match(ui.text(), /Couldn’t load the store. Close and retry/);
+  assert.doesNotMatch(ui.text(), /Finish location/);
+});
+test("a set-up that needs the user's Share location says so in the row, and loads nothing again", async (t) => {
+  const run = await firstSetup(t, "tap-share");
+  const { ui } = run;
+  ui.label(/^Instamart, Set location/);
+  assert.match(ui.text(), /Tap “Share location” on Instamart, then Done/);
+  assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
+  await ui.tick(600_000);
+  assert.equal(run.count(), run.loads);
+});
 test("an unconfirmed Instamart does not outlive its delivery area", async (t) => {
   const ui = await launch(t, false, ["instamart"]);
   await answerSync(ui, await startSync(t, ui), "unknown");
@@ -5879,4 +5940,139 @@ test("Done may not read a sign-in, a check or a checkout, at any depth of the ad
       path,
     );
   assert.equal(doneReads("blinkit", `${home}prn/milk/prid/1`, home), true);
+});
+
+/** A set-up of every store, up to the page BigBasket or JioMart gets for its price check. */
+async function lateSetup(t, store, place) {
+  const first = PROVIDERS.filter((provider) => provider !== store).slice(0, 1);
+  const ui = await launch(t, false, first);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  for (let i = 0; i < 20 && !pageOf(ui, store); i++) {
+    await answerSync(ui, () => ui.webs().find(hostOf), "address");
+    await ui.tick(0);
+  }
+  await place(ui);
+  return ui;
+}
+const priceCheck = (reason, cards = 5) =>
+  JSON.stringify({
+    type: "thriftto-capture",
+    page: "ok",
+    candidates: [],
+    diagnostic: { cards, reason },
+  });
+const proven = (store) => (ui) =>
+  answerSync(ui, () => pageOf(ui, store), "synced");
+const laterRows = [
+  [
+    "bigbasket",
+    "hoursOnly:5-5",
+    /^BigBasket, BigBasket delivers in about 5 hours here/,
+  ],
+  [
+    "bigbasket",
+    "hoursOnly:3-5",
+    /^BigBasket, BigBasket delivers in 3 to 5 hours here/,
+  ],
+  [
+    "bigbasket",
+    "quickServiceUnknown",
+    /^BigBasket, Couldn’t confirm quick delivery at BigBasket/,
+  ],
+  [
+    "jiomart",
+    "quickServiceUnknown",
+    /^JioMart, Couldn’t confirm quick delivery at JioMart/,
+  ],
+];
+for (const [store, reason, row] of laterRows)
+  test(`${store}: a proven place stays set when its price check says ${reason}`, async (t) => {
+    const ui = await lateSetup(t, store, proven(store));
+    await ui.capture(store, priceCheck(reason));
+    const said = ui.label(row).accessibilityLabel;
+    assert.doesNotMatch(said, /Retry|not confirmed/);
+    assert.doesNotMatch(ui.text(), /Is this your area/);
+    const loads = loadsByStore(ui)[store];
+    for (let i = 0; i < 10 && ui.webs().some(hostOf); i++) {
+      await answerSync(ui, () => ui.webs().find(hostOf), "address");
+      await ui.tick(0);
+    }
+    await ui.tick(120_000);
+    assert.equal(loadsByStore(ui)[store], loads, "no second try");
+    assert.match(ui.text(), /Location synced on 1 of/);
+    const again = await restart(t, ui);
+    await openStores(again);
+    again.label(new RegExp(`^${row.source.slice(1, 8)}.*, Connected`));
+    assert.equal(loadsByStore(again)[store], 0);
+  });
+
+test("the row stops saying hours once a search finds BigBasket's quick prices", async (t) => {
+  const ui = await lateSetup(t, "bigbasket", proven("bigbasket"));
+  await ui.capture("bigbasket", priceCheck("hoursOnly:5-5"));
+  ui.label(/^BigBasket, .*5 hours here/);
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("bigbasket", [
+    {
+      ...milk("blinkit", 0, 29),
+      productUrl: "https://www.bigbasket.com/pd/400101/milk/",
+      productId: "400101",
+      quickService: true,
+    },
+  ]);
+  await ui.press("Clear search");
+  await openStores(ui);
+  // Another store's set-up clears the results of that search.
+  await ui.press(/^Blinkit, /);
+  await answerSync(ui, () => pageOf(ui, "blinkit"), "synced");
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await openStores(ui);
+  ui.label(/^Blinkit, Connected/);
+  ui.label(/^BigBasket, Connected/);
+  assert.doesNotMatch(ui.text(), /hours here/);
+});
+
+test("BigBasket's hours never prove its place: the user is asked, also without a quick price", async (t) => {
+  for (const reason of ["hoursOnly:5-5", "quickServiceUnknown"])
+    await t.test(reason, async (t) => {
+      const ui = await lateSetup(t, "bigbasket", (ui) =>
+        shows(ui, "bigbasket", ["Deliver to", "Test City"]),
+      );
+      await ui.capture("bigbasket", priceCheck(reason));
+      ui.label(/^BigBasket, .*Location not confirmed/);
+      await ui.press("Check BigBasket’s place");
+      ui.label(/^BigBasket shows this place:.*Is this your area\?/s);
+    });
+});
+
+test("only quick delivery is forgiven: what isn't read, refused or another store's stays a fault", async (t) => {
+  for (const [store, answer, row] of [
+    [
+      "bigbasket",
+      priceCheck("priceAmbiguous"),
+      /^BigBasket, Syncing|^BigBasket, Retry/,
+    ],
+    [
+      "jiomart",
+      priceCheck("hoursOnly:5-5"),
+      /^JioMart, Syncing|^JioMart, Retry/,
+    ],
+    ["zepto", priceCheck("hoursOnly:5-5"), /^Zepto, Syncing|^Zepto, Retry/],
+    [
+      "bigbasket",
+      JSON.stringify({
+        type: "thriftto-capture",
+        page: "blocked",
+        candidates: [],
+      }),
+      /^BigBasket, The store blocked/,
+    ],
+  ])
+    await t.test(`${store} ${row}`, async (t) => {
+      const ui = await lateSetup(t, store, proven(store));
+      await ui.capture(store, answer);
+      ui.label(row);
+      assert.doesNotMatch(ui.text(), /hours here|Couldn’t confirm quick/);
+    });
 });

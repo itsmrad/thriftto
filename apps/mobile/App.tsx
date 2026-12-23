@@ -484,6 +484,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   const [lateStore, setLateStore] = useState<Provider>();
   const working = jobs.some((job) => job.provider !== lateStore);
   const listingAdd = useRef<ListingAdd>(undefined);
+  /** How each store's last set-up ended without its place: the store list says what to do. */
+  const [ends, setEnds] = useState<Partial<Record<Provider, StoreResult>>>({});
   const [storeResults, setStoreResults] = useState<
     Partial<Record<Provider, StoreResult | "loading">>
   >({});
@@ -493,6 +495,15 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   const [stops, setStops] = useState<Partial<Record<Provider, StoreResult>>>(
     {},
   );
+  /** What a set-up's price check said of a store without quick delivery, for its row in the store list. */
+  const [lateStores, setLateStores] = useState<
+    Partial<Record<Provider, StoreResult>>
+  >({});
+  function noteLate(provider: Provider, late?: StoreResult) {
+    setLateStores(({ [provider]: _, ...rest }) =>
+      late ? { ...rest, [provider]: late } : rest,
+    );
+  }
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
   const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
@@ -944,6 +955,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           setFound((previous) => [...previous, ...items]);
         }
         noteStop(provider, result);
+        // What the set-up said of its delivery no longer holds.
+        if (outcome.status === "found") noteLate(provider);
         setStoreResults((all) => ({ ...all, [provider]: result }));
         report?.(result);
       },
@@ -1101,7 +1114,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     pricesRead.current.clear();
     setLastStore(undefined);
     setRefusal(undefined);
+    setEnds({});
     setStops({});
+    setLateStores({});
     setStoreResults({});
     setFound([]);
     setBasketOffers([]);
@@ -1159,6 +1174,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     setSynced([]);
     setRefusal(undefined);
     setStops({});
+    setLateStores({});
     setStoreResults({});
     setFound([]);
     // While the saved data can't be read, this may be the first run too.
@@ -1420,6 +1436,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     outcome: StoreResult,
   ) {
     record(provider, state);
+    setEnds((all) => ({ ...all, [provider]: outcome }));
     setStoreResults((all) =>
       Object.keys(all).length ? { ...all, [provider]: outcome } : all,
     );
@@ -1445,7 +1462,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     connect(provider, pinNotShown);
   }
 
-  function finishPage(pinNotShown = false, moved = false) {
+  function finishPage(pinNotShown = false, moved = false, late?: StoreResult) {
     if (page?.mode === "connect" || page?.mode === "fix") {
       const uri =
         ADDRESS_PAGES[page.provider] ??
@@ -1458,6 +1475,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     if (page && page.mode !== "buy") {
       if (page.provider === "instamart") setRefusal(undefined);
       connectStore(page.provider, pinNotShown);
+      noteLate(page.provider, late);
       if (moved) setDoubted((stores) => [...stores, page.provider]);
       compareAgain(page.provider);
     }
@@ -1952,7 +1970,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
               reduced
               reconcile={undefined}
               close={() => complete()}
-              done={(missing, moved) => {
+              done={(missing, moved, late) => {
                 if (syncRun.current !== runId) return;
                 if (recheck) {
                   if (!missing && asked.current.has(provider))
@@ -1967,6 +1985,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                 answered(provider);
                 if (provider === "instamart") turnedAway.current = false;
                 connectStore(provider, missing);
+                noteLate(provider, late);
                 complete();
                 if (moved) setDoubted((stores) => [...stores, provider]);
               }}
@@ -2040,7 +2059,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           after={lastStore}
           states={states}
           connected={connected}
+          ends={ends}
           results={{
+            ...lateStores,
             ...storeResults,
             ...stops,
             ...(refusal && { instamart: refusal }),

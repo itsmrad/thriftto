@@ -81,12 +81,15 @@ import {
   type Connections,
   connectionState,
   doneReads,
+  emptyText,
   INSTAMART_BUSY,
   initialConnection,
   instamartRefused,
   type Job,
   type JobEvent,
   jobEnds,
+  LATE_PAGE_MS,
+  lateText,
   openStoreCount,
   restoreConnections,
   STATUS_TEXT,
@@ -595,6 +598,12 @@ export type Visible = {
   optional?: true;
 };
 
+const emptyPage = (result: StoreResult | "loading" | undefined) =>
+  typeof result === "object" && result.status === "attention" && !!result.busy;
+const wantsShare = (result?: StoreResult) =>
+  result?.status === "attention" && !!result.share;
+/** For an empty page: the place script gives up after a minute, a slow phone's a little later. */
+const BLANK_MS = 90_000;
 const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
 
 export function connectionLabel(provider: Provider, state: Connection) {
@@ -664,8 +673,8 @@ export function StorePage({
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
-  /** `moved`: the place was confirmed, but the store changed its address after that. */
-  done: (pinNotShown?: boolean, moved?: boolean) => void;
+  /** `moved`: the place was confirmed, but the store changed its address after that. `late`: its answer without quick delivery. */
+  done: (pinNotShown?: boolean, moved?: boolean, late?: StoreResult) => void;
   unverified: (
     state: Connection,
     outcome: StoreResult,
@@ -792,6 +801,8 @@ export function StorePage({
     };
   }, [lookup]);
   const [syncing, setSyncing] = useState(false);
+  /** Instamart's page lives, but shows nothing of itself yet: it gets longer. */
+  const [blank, setBlank] = useState(false);
   const settled = useRef(false);
   const wasRefused = useRef(!!dropRefusal);
   function fallback(
@@ -858,10 +869,10 @@ export function StorePage({
     if (!background) return;
     const timer = setTimeout(
       () => onTimeout("retry", false, false, "no answer in time"),
-      3 * storeTimeout(page.provider),
+      blank ? LATE_PAGE_MS : 3 * storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [background, page.provider]);
+  }, [background, blank, page.provider]);
   const [hurried] = useState(hurry);
   const silence = useRef<ReturnType<typeof setTimeout>>(undefined);
   // A page that looks up its map point first hasn't started yet.
@@ -952,6 +963,7 @@ export function StorePage({
           ...(checkOnly && { waits: true }),
         };
     if (!accountOnly) {
+      setBlank(false);
       setSyncing(true);
       setNotice(`Checking ${locality} on ${name}…`);
     }
@@ -959,6 +971,21 @@ export function StorePage({
       `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
+  /** The page stayed empty. That is no work for the user, and the set-up doesn't load it again by itself. */
+  function noHeader() {
+    if (!background)
+      return setNotice("Couldn’t load the store. Close and retry.");
+    if (settled.current || verification.current) return;
+    settled.current = true;
+    logLeftSync(page.provider, "no header");
+    unverified("retry", {
+      status: "attention",
+      reason: "error",
+      url: page.uri,
+      busy: true,
+    });
+  }
+  const onBlank = useEffectEvent(noHeader);
   useEffect(() => {
     if (!syncing) return;
     const timer = setTimeout(
@@ -969,13 +996,18 @@ export function StorePage({
             'window.dispatchEvent(new Event("thriftto-location-finished"));true;',
           );
         setSyncing(false);
+        if (blank) return onBlank();
         setNotice(`Finish location on ${name}`);
         onTimeout("address", true);
       },
-      page.provider === "bigbasket" ? 22000 : storeTimeout(page.provider),
+      blank
+        ? BLANK_MS
+        : page.provider === "bigbasket"
+          ? 22000
+          : storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [syncing, name, page.provider, point]);
+  }, [syncing, blank, name, page.provider, point]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the host of a page that is neither the store's nor a known payment page. */
@@ -1001,6 +1033,7 @@ export function StorePage({
     setAskedAt(undefined);
     setNotice("Checking for prices…");
     let moved = false;
+    let late: StoreResult | undefined;
     verification.current = startSearch({
       query: "milk",
       ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
@@ -1024,6 +1057,7 @@ export function StorePage({
           return done(true);
         }
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
+        if (state === "connected" && outcome.status !== "found") late = outcome;
         if (state !== "connected") {
           if (background)
             logLeftSync(
@@ -1052,6 +1086,7 @@ export function StorePage({
         verification.current = undefined;
         if (settled.current) return;
         if (
+          late ||
           items.some(
             (item) =>
               item.provider === page.provider &&
@@ -1062,7 +1097,7 @@ export function StorePage({
           settled.current = true;
           // On an open page the user may change the place until now.
           if (!background && pinNotShown) read?.(moved ? null : header.current);
-          done(pinNotShown || moved, moved && !pinNotShown);
+          done(pinNotShown || moved, moved && !pinNotShown, late);
         } else if (background) fallback("retry");
       },
     });
@@ -1231,6 +1266,7 @@ export function StorePage({
                 pressed.current = state.slice(7);
                 return;
               }
+              if (state === "waiting") return setBlank(true);
               if (state.startsWith("place:")) {
                 header.current = parseHeader(state.slice(6));
                 return;
@@ -1271,6 +1307,21 @@ export function StorePage({
                 dropRefusal?.();
                 finish(state === "unknown");
                 return;
+              }
+              if (state === "no-header") return noHeader();
+              if (background && state === "tap-share") {
+                settled.current = true;
+                logLeftSync(page.provider, "wants a tap on Share location");
+                return unverified(
+                  "address",
+                  {
+                    status: "attention",
+                    reason: "location",
+                    url: page.uri,
+                    share: true,
+                  },
+                  true,
+                );
               }
               fallback(state === "login" ? "login" : "address", false, true);
               if (!background)
@@ -1528,7 +1579,7 @@ export function StorePage({
                     ? page.provider === "bigbasket"
                       ? "Sign in on BigBasket to view your basket."
                       : `You'll sign in on ${name} to check out.`
-                    : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
+                    : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first." : ""}`
                   : chooseAddress
                     ? `${page.optional ? "Signing in is optional" : page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
                     : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
@@ -2212,6 +2263,7 @@ export function ConnectStores({
   after,
   connected,
   states,
+  ends = {},
   results,
   open,
   disconnect,
@@ -2239,6 +2291,8 @@ export function ConnectStores({
   after?: Provider | undefined;
   connected: readonly Provider[];
   states: Connections;
+  /** How a set-up ended without the store's place. */
+  ends?: Partial<Record<Provider, StoreResult>>;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   open: (page: Visible) => void;
   disconnect: (provider: Provider) => void;
@@ -2321,7 +2375,13 @@ export function ConnectStores({
       });
     if (instamartRefused(provider, result))
       return open(setupPage(provider, "address"));
-    if (access === "retry" && typeof result === "object" && "url" in result)
+    if (
+      access === "retry" &&
+      typeof result === "object" &&
+      "url" in result &&
+      // Its place was never read.
+      !(provider === "instamart" && emptyPage(result))
+    )
       return open({ provider, uri: result.url, mode: "fix" });
     open(setupPage(provider, access));
   }
@@ -2411,8 +2471,9 @@ export function ConnectStores({
                       provider === "amazon-now")
                   ? "Status unknown"
                   : "Sign-in status unknown";
+        const late = on ? lateText(provider, result) : undefined;
         // A failed search never reads "Connected", and a check or a refusal shows either way.
-        const failed = on || stopped(result) ? attention : undefined;
+        const failed = !late && (on || stopped(result)) ? attention : undefined;
         const state = pending.includes(provider)
           ? "Syncing…"
           : failed
@@ -2423,12 +2484,13 @@ export function ConnectStores({
                 : ATTENTION_TEXT[failed.reason]
             : typeof access === "object"
               ? connectionLabel(provider, access)
-              : {
+              : (late ??
+                {
                   address: "Set location",
                   login: "Sign in",
                   retry: "Retry",
                   connected: "Connected",
-                }[access];
+                }[access]);
         const confirmable =
           on &&
           !pending.includes(provider) &&
@@ -2449,7 +2511,7 @@ export function ConnectStores({
                 <Text
                   style={[
                     s.badge,
-                    on && !failed && s.bestText,
+                    on && !failed && !late && s.bestText,
                     (access === "retry" || failed) && s.warn,
                   ]}
                 >
@@ -2473,7 +2535,13 @@ export function ConnectStores({
                               ? UNCONFIRMED
                               : access === "login"
                                 ? "Sign in to set location"
-                                : `Finish location on ${name}`}
+                                : access === "address" &&
+                                    wantsShare(ends[provider])
+                                  ? `Tap “Share location” on ${name}, then Done`
+                                  : access === "retry" &&
+                                      emptyPage(ends[provider])
+                                    ? "Its page didn’t load. Tap to try again"
+                                    : `Finish location on ${name}`}
                     </Text>
                   )}
               </View>
@@ -2590,7 +2658,8 @@ export function Results({
     return (
       !unshown.includes(provider) &&
       typeof result === "object" &&
-      result.status === "no_results"
+      result.status === "no_results" &&
+      !result.says
     );
   });
   const skipped = providers.filter(
@@ -2751,7 +2820,7 @@ export function Results({
                   : on && result?.status === "found"
                     ? `${result.items.length} found`
                     : on && result?.status === "no_results"
-                      ? "No matches"
+                      ? emptyText(result)
                       : retrySetup
                         ? `${name}: Couldn’t verify prices. Retry`
                         : connectionLabel(provider, access);
@@ -2794,7 +2863,9 @@ export function Results({
                       ? `${name} · Set location`
                       : on && !issue && result && result !== "loading"
                         ? // Only the mark tells the store otherwise.
-                          `${name} · ${state}`
+                          state.startsWith(name)
+                          ? state
+                          : `${name} · ${state}`
                         : state}
               </Text>
               {uncertain && !none && !moved && (
