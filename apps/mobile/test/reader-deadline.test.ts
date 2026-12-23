@@ -552,6 +552,20 @@ test("a check beside products wins over them at every store", (t) => {
     );
 });
 
+test("a check seen once is the answer at once, though the products beside it stay", (t) => {
+  for (const provider of ["blinkit", "zepto", "instamart"] as const) {
+    const run = play(t, {
+      provider,
+      ends: [1_000],
+      page: (ms) =>
+        (ms < 1_500 ? "<p>Verify you are human</p>" : "") +
+        listing(provider, 2),
+    });
+    assert.equal(run.outcome, "captcha", provider);
+    assert.ok(run.ms < 1_500, `${provider} at ${run.ms}`);
+  }
+});
+
 test("a listing that only mentions a refusal keeps its prices", (t) => {
   for (const provider of ["blinkit", "zepto"] as const) {
     const run = play(t, {
