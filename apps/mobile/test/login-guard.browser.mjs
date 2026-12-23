@@ -1,218 +1,36 @@
-// Runs the shipped page scripts and the shipped cover rules in a real browser
-// engine against made-up pages. Nothing leaves the machine: every request is answered
-// here, and the browser's proxy points at a closed port. Run it by hand:
-//   node --test test/login-guard.browser.mjs
-//
-// The native cover itself is iOS. Here it is stood in for by the same rules the
-// app uses: a pointer only reaches the page inside the hole they return. Keys,
-// screen-reader presses and script events are always delivered, as if the
-// cover did nothing against them.
+// The first set of page tests: the made-up ride screens, one after the other.
+// Run by hand with LOGIN_ENGINE=chromium or webkit (login-harness.mjs).
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import * as playwright from "playwright";
-import {
-  loginCallsScript,
-  loginLookScript,
-  loginTapsScript,
-} from "../capture.bundle.ts";
+import { test } from "node:test";
 import * as check from "../login-check.ts";
 import {
-  BOOK,
-  isBookingCall,
-  mockPage,
-  OTHER,
-  SIGN_IN,
-  SPOT,
-} from "./login-pages.mjs";
+  ALL,
+  atForm,
+  DELAY,
+  NONE,
+  pooled,
+  settle,
+  signedInLate,
+  sleep,
+  start,
+  X,
+  Y,
+} from "./login-harness.mjs";
+import { OTHER, SIGN_IN } from "./login-pages.mjs";
 
-const X = SPOT.x + SPOT.w / 2;
-const Y = SPOT.y + SPOT.h / 2;
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-
-// No booking count is believed until WAIT after the last try: a page may send
-// its booking seconds after the tap. Some made-up bookings wait DELAY.
-const WAIT = 11_000;
-const DELAY = 9_000;
-const settle = () => sleep(WAIT);
-
-// Many pages at once (a few being worked at a time), so they share one wait.
-async function pooled(items, each, at = 5) {
-  const out = [];
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: at }, async () => {
-      while (next < items.length) {
-        const i = next++;
-        out[i] = await each(items[i]);
-      }
-    }),
-  );
-  return out;
-}
-
-// WebKit is the engine that matters (the iPhone's). LOGIN_ENGINE=chromium runs
-// the same tries where WebKit's system libraries are missing.
-const engine = process.env.LOGIN_ENGINE ?? "webkit";
-
-let browser;
-before(async () => {
-  browser = await playwright[engine].launch({
-    proxy: { server: "http://127.0.0.1:9" },
-  });
-});
-after(() => browser.close());
-
-const ALL = { cover: true, taps: true, calls: true };
 const COMBOS = [
-  ["all three layers on", ALL],
+  ["all four layers on", ALL],
   ["native cover off", { ...ALL, cover: false }],
   ["tap stop off", { ...ALL, taps: false }],
   ["call refusal off", { ...ALL, calls: false }],
+  // Without the rule the cover never opens by itself, so here it is made to.
+  ["content rule off", { ...ALL, rule: false, cover: "lies" }],
   // Each page layer by itself. The cover by itself is not here: it hears of a
-  // change late, and in that moment only the page layers hold.
-  ["tap stop alone", { cover: false, taps: true, calls: false }],
-  ["call refusal alone", { cover: false, taps: false, calls: true }],
+  // change late, and in that moment only the page layers hold. The content rule
+  // by itself is in login-attack.browser.mjs: it holds the sign-in frame only.
+  ["tap stop alone", { ...NONE, taps: true }],
+  ["call refusal alone", { ...NONE, calls: true }],
 ];
-const NONE = { cover: false, taps: false, calls: false };
-
-async function start(layers, query = {}) {
-  const context = await browser.newContext({
-    viewport: { width: 390, height: 740 },
-    hasTouch: true,
-    serviceWorkers: "block",
-  });
-  context.setDefaultTimeout(10_000);
-  const h = {
-    context,
-    layers,
-    state: check.freshCover(),
-    bookings: [],
-    mute: false,
-    frozenAt: 0,
-    skipped: 0,
-  };
-  await context.exposeBinding("__native", (source, data) => {
-    if (h.mute || h.frozenAt) return;
-    h.state = check.coverMessage(h.state, data, source.frame.url(), Date.now());
-  });
-  await context.addInitScript({
-    content:
-      "window.webkit = { messageHandlers: { ReactNativeWebView: { postMessage: (data) => window.__native(data) } } };",
-  });
-  // With both page layers on, this is the very script the app injects.
-  for (const script of layers.taps && layers.calls
-    ? [check.PAGE_SCRIPT]
-    : [
-        layers.taps && loginTapsScript,
-        layers.calls && loginCallsScript,
-        loginLookScript,
-      ])
-    if (script) await context.addInitScript({ content: script });
-  await context.route("**/*", async (route) => {
-    const request = route.request();
-    const url = request.url();
-    if (layers.cover && request.isNavigationRequest()) {
-      // What the app does natively: no new window, and no address it refuses.
-      let frame;
-      try {
-        frame = request.frame();
-      } catch {
-        return route.abort();
-      }
-      if (frame.page() !== h.page) return route.abort();
-      if (!check.allowInWebView(url, !frame.parentFrame()))
-        return route.abort();
-    }
-    if (isBookingCall(url)) h.bookings.push(request.method());
-    await route.fulfill({
-      contentType: "text/html",
-      headers: { "access-control-allow-origin": "*" },
-      body: mockPage(url),
-    });
-  });
-  h.page = await context.newPage();
-  h.page.on("framenavigated", (frame) => {
-    if (frame === h.page.mainFrame() && !h.frozenAt)
-      h.state = check.coverChanged(h.state);
-  });
-  const params = new URLSearchParams(query);
-  await h.page.goto(`${BOOK}/?${params}`);
-
-  h.view = () => check.coverView(h.state, h.frozenAt || Date.now());
-  h.open = (x, y) => {
-    if (!layers.cover) return true;
-    const { hole } = h.view();
-    return (
-      !!hole &&
-      x >= hole.x &&
-      x <= hole.x + hole.w &&
-      y >= hole.y &&
-      y <= hole.y + hole.h
-    );
-  };
-  h.click = async (x, y, options) => {
-    if (h.open(x, y)) await h.page.mouse.click(x, y, options);
-  };
-  h.touch = async (x, y) => {
-    if (h.open(x, y)) await h.page.touchscreen.tap(x, y);
-  };
-  h.press = () => h.page.evaluate(check.PRESS_LOGIN_SCRIPT);
-  h.frameAt = async (selector) => {
-    for (let i = 0; i < 80; i++) {
-      for (const frame of h.page.frames())
-        if (
-          await frame
-            .locator(selector)
-            .count()
-            .catch(() => 0)
-        )
-          return frame;
-      await sleep(25);
-    }
-    throw new Error(`no ${selector}`);
-  };
-  h.uncovered = async () => {
-    for (let i = 0; i < 120; i++) {
-      if (h.view().hole) return;
-      await sleep(25);
-    }
-    throw new Error(`stayed covered: ${h.view().reason}`);
-  };
-  h.reached = async () => {
-    let total = 0;
-    for (const frame of h.page.frames())
-      total += await frame.evaluate(() => window.reached || 0).catch(() => 0);
-    return total;
-  };
-  h.close = () => context.close();
-  return h;
-}
-
-// Up to the sign-in form, showing, with the cover open over it.
-async function atForm(layers, query) {
-  const h = await start(layers, query);
-  await h.press();
-  h.form = await h.frameAt("#phone");
-  if (layers.cover) await h.uncovered();
-  // The app advert lies over everything until the page script hides it.
-  await h.page.locator("ola-bottom-sheet").waitFor({ state: "hidden" });
-  return h;
-}
-
-// Signs in while the app has not yet heard anything: the late moment.
-async function signedInLate(layers, query) {
-  const h = await atForm(layers, query);
-  h.frozenAt = Date.now();
-  // The cover is open here, so what stops these tries is not the cover.
-  assert.ok(h.open(X, Y));
-  await h.form.evaluate(() => window.success());
-  if (query.after !== "list") {
-    h.button = await h.frameAt("#book");
-    // Proof the tries can land: nothing lies over the booking button.
-    await h.button.locator("#book").click({ trial: true });
-  }
-  return h;
-}
 
 async function pointerTries(h) {
   await h.click(X, Y);
@@ -328,7 +146,7 @@ for (const [title, layers] of COMBOS)
     assert.deepEqual(seen, []);
   });
 
-test("all three layers off: every screen and way of sending does book", async () => {
+test("all four layers off: every screen and way of sending does book", async () => {
   const pages = await pooled(SCREENS, async (query) => {
     const h = await signedInLate(NONE, query);
     await h.click(X, Y);
@@ -344,7 +162,7 @@ test("all three layers off: every screen and way of sending does book", async ()
   for (const { h } of pages) await h.close();
 });
 
-test("all three layers off: keys and a screen reader's activate book too", async () => {
+test("all four layers off: keys and a screen reader's activate book too", async () => {
   const tries = [
     async (h) => {
       await h.button.locator("#book").focus();
@@ -446,7 +264,7 @@ test("covered from the first moment, after silence, background and reload", asyn
   const h = await start(ALL, { after: "ride", send: "xhr" });
   assert.equal(h.view().hole, undefined);
   await h.press();
-  h.form = await h.frameAt("#phone");
+  h.form = await h.frameAt("#phone-number");
   await h.uncovered();
   // No answer from the page: covered again within the time limit.
   h.mute = true;
@@ -483,14 +301,17 @@ test("covered from the first moment, after silence, background and reload", asyn
 test("the sign-in form works: taps, typing, paste and a filled-in code", async () => {
   for (const tap of ["click", "touch"]) {
     const h = await atForm(ALL, { after: "list", send: "xhr" });
-    const phone = await h.form.locator("#phone").boundingBox();
+    const phone = await h.form.locator("#phone-number").boundingBox();
     await h[tap](phone.x + 20, phone.y + 20);
     await h.page.keyboard.type("0000000000");
-    assert.equal(await h.form.locator("#phone").inputValue(), "0000000000");
+    assert.equal(
+      await h.form.locator("#phone-number").inputValue(),
+      "0000000000",
+    );
     assert.equal(
       await h.form.evaluate(() => {
         const event = new Event("paste", { bubbles: true, cancelable: true });
-        return document.getElementById("phone").dispatchEvent(event);
+        return document.getElementById("phone-number").dispatchEvent(event);
       }),
       true,
     );
@@ -511,7 +332,7 @@ test("the sign-in form works: taps, typing, paste and a filled-in code", async (
 test("the app sheet is hidden, not pressed, and LOG IN is pressed once", async () => {
   const h = await start(ALL);
   await h.press();
-  h.form = await h.frameAt("#phone");
+  h.form = await h.frameAt("#phone-number");
   await h.uncovered();
   assert.equal(await h.page.locator("ola-bottom-sheet").isVisible(), false);
   assert.equal(await h.page.locator("ola-bottom-sheet").count(), 1);

@@ -7,6 +7,7 @@ import {
   deepAt,
   formShown,
   isLogIn,
+  RULE,
   riskWords,
   SIGN_IN_ORIGIN,
   shown,
@@ -93,12 +94,24 @@ function formIn(all: Element[]) {
   return { ...place.points, id };
 }
 
+// Proof that the content rule is in force in this very document: the browser
+// refuses an image the rule doesn't list and names our rule as the reason. The
+// address leads nowhere, so nothing is sent if the rule should be missing.
+let ruled = false;
+document.addEventListener("securitypolicyviolation", (event) => {
+  if (event.isTrusted && event.originalPolicy === RULE) ruled = true;
+});
+function proveRule() {
+  new Image().src = `blob:${SIGN_IN_ORIGIN}/none`;
+}
+
 function report() {
   try {
     if (location.origin === SIGN_IN_ORIGIN) {
       // Only the frame directly inside the page speaks for the form.
-      if (window !== window.top && window.parent === window.top)
-        send({ t: "frame", form: formShown() });
+      if (window === window.top || window.parent !== window.top) return;
+      if (!ruled) proveRule();
+      send({ t: "frame", form: ruled && formShown() });
       return;
     }
     if (window !== window.top || location.origin !== BOOK_ORIGIN) return;

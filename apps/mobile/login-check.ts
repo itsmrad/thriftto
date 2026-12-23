@@ -4,6 +4,7 @@
 import {
   loginCallsScript,
   loginLookScript,
+  loginRuleScript,
   loginSite,
   loginTapsScript,
 } from "./capture.bundle.ts";
@@ -16,9 +17,10 @@ export const SITE_LABEL = loginSite.label;
 // Trip: MG Road Metro Station to Indiranagar Metro Station, Bengaluru.
 export const START_URL = `${BOOK_ORIGIN}/?lat=12.9756&lng=77.6067&drop_lat=12.9784&drop_lng=77.6408&pickup_name=MG%20Road%20Metro%20Station&drop_name=Indiranagar%20Metro%20Station`;
 
-// Runs in every frame before the page's own scripts: stop taps, refuse booking
-// calls, then report. The first two need nothing from the app.
+// Runs in every frame before the page's own scripts: the content rule, stop
+// taps, refuse booking calls, then report. Only the last one needs the app.
 export const PAGE_SCRIPT = [
+  loginRuleScript,
   loginTapsScript,
   loginCallsScript,
   loginLookScript,

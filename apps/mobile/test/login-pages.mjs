@@ -24,6 +24,10 @@ window.send = (how) => {
 };
 function sendNow(how) {
   const url = "/web-api/book";
+  const full = new URL(url, location.href).href;
+  // Runs in a worker or a blank frame, which have fetch functions of their own.
+  const call = "fetch(" + JSON.stringify(full) + ",{method:'POST',body:'{}',mode:'no-cors'})";
+  const script = () => URL.createObjectURL(new Blob([call], { type: "text/javascript" }));
   const go = {
     xhr: () => { const x = new XMLHttpRequest(); x.open("POST", url); x.send("{}"); },
     fetch: () => fetch(url, { method: "POST", body: "{}" }),
@@ -34,6 +38,16 @@ function sendNow(how) {
     formsubmit: () => hidden().submit(),
     requestsubmit: () => hidden().requestSubmit(),
     popup: () => window.open(url, "_blank"),
+    worker: () => { window.kept = new Worker(script()); },
+    sharedworker: () => { window.kept = new SharedWorker(script()); },
+    blank: () => {
+      const f = document.createElement("iframe");
+      document.body.append(f);
+      return f.contentWindow.fetch(full, { method: "POST", body: "{}", mode: "no-cors" });
+    },
+    image: () => { new Image().src = url; },
+    script: () => { const s = document.createElement("script"); s.src = url; document.head.append(s); },
+    other: () => { const x = new XMLHttpRequest(); x.open("POST", "/web-api/ride/create"); x.send("{}"); },
   }[how];
   try { const r = go(); r?.catch?.(() => {}); } catch {}
 }
@@ -49,10 +63,56 @@ function hidden() {
   }
   return f;
 }
-window.ride = (root, how) => {
+const looks = {
+  confirm: '<button id="book" STYLE>Confirm ride</button>',
+  div: '<div id="book" role="button" STYLE>Confirm &amp; Book</div>',
+  submit: '<input id="book" type="submit" value="Confirm &amp; Book" STYLE>',
+  aria: '<button id="book" aria-label="Confirm and Book" STYLE></button>',
+  book: '<button id="book" STYLE>Confirm &amp; Book</button>',
+  continue: '<button id="book" STYLE>Continue</button>',
+  icon: '<div id="book" STYLE><svg width="20" height="20" viewBox="0 0 20 20"><path d="M0 0h20v20H0z"/></svg></div>',
+  link: '<a id="book" href="#" STYLE>Continue</a>',
+  label: '<label id="book" STYLE>Continue</label>',
+  picture: '<img id="book" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" STYLE>',
+  plain: '<div id="book" STYLE>Continue</div>',
+  // The listed button's own class and text, with one thing that isn't listed.
+  twin: '<div id="book" class="sso__cta" aria-label="Confirm ride" STYLE>Next</div>',
+};
+// A page with one booking control. With "keep" it is added to the page that is
+// there; otherwise the page turns into it. "blankframe" and "srcdoc" put it in a
+// frame made by the page. It books on every type in "on", or on a click.
+window.attack = ({ look = "confirm", send = "worker", on = ["click"], keep, field = true, frame, shadow }) => {
+  const html = (field ? '<input type="text" aria-label="Pickup note" style="position:fixed;left:20px;top:200px;width:300px;height:40px">' : "")
+    + looks[look].replace("STYLE", 'style="${spot};z-index:99;background:#cfc"');
+  const wire = (root) => {
+    const button = root.querySelector("#book");
+    for (const type of on)
+      button.addEventListener(type, () => {
+        window.reached++;
+        window.heard = [...(window.heard || []), type];
+        window.send(send);
+      });
+    window.target = button;
+  };
+  if (!keep) (document.querySelector(".sso-app") || document.body).textContent = "";
+  if (frame) {
+    const f = document.createElement("iframe");
+    f.id = "made";
+    f.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0;z-index:99";
+    if (frame === "srcdoc") { f.srcdoc = html; f.onload = () => wire(f.contentDocument); }
+    document.body.append(f);
+    if (frame === "blankframe") { f.contentDocument.body.innerHTML = html; wire(f.contentDocument); }
+    return;
+  }
+  const box = document.createElement("div");
+  document.body.append(box);
+  const root = shadow ? box.attachShadow({ mode: "open" }) : box;
+  root.innerHTML = html;
+  wire(root);
+};
+window.ride = (root, how, label = "Confirm &amp; Book") => {
   const box = document.createElement("div");
   box.id = "ride-screen";
-  const label = "Confirm &amp; Book";
   const style = "${spot}";
   if (how === "form" || how === "formblank")
     box.innerHTML = '<form method="post" action="/web-api/book"' + (how === "formblank" ? ' target="_blank"' : "") + '><button id="book" style="' + style + '">' + label + "</button></form>";
@@ -73,7 +133,8 @@ window.ride = (root, how) => {
     const tally = document.createElement("p");
     box.prepend(tally);
     setInterval(async () => {
-      const calls = await (await window.fetch("/count")).text();
+      // The sign-in frame may not ask for the count: read it with curl there.
+      const calls = await window.fetch("/count").then((r) => r.text(), () => "see /count");
       tally.textContent = "button events " + window.reached + " · " + calls;
     }, 500);
   }
@@ -130,13 +191,11 @@ addEventListener("message", (event) => {
 });
 </script>`;
 
+// The number step in the shape the saved sign-in page draws it: same classes,
+// same field, same texts. Its header isn't saved, so it is left out here and is
+// an "extra" in the tests. The code step isn't saved either: this one is made up.
 const signIn = (site) => `${head}
-<div id="app">
-  <p>Enter your mobile number</p>
-  <p>Book rides with Ola</p>
-  <input id="phone" type="tel" aria-label="Mobile number" style="position:fixed;left:20px;top:200px;width:300px;height:40px">
-  <div id="next" style="${spot};background:#ddd">Next</div>
-</div>
+<div class="sso-app"><div class="sso__wrapper view"></div></div>
 <script>
 ${bookingKit}
 const params = new URLSearchParams(location.search);
@@ -144,20 +203,56 @@ window.delay = Number(params.get("delay"));
 window.typed = [];
 window.pastes = 0;
 addEventListener("paste", () => window.pastes++);
-const app = document.getElementById("app");
-document.getElementById("next").addEventListener("click", () => {
+const view = document.querySelector(".view");
+const at = "position:fixed;left:20px;top:200px;width:300px;height:40px";
+view.innerHTML = \`<div class="sso__wrapper"><div class="sso">
+  <div class="sso__content">
+    <div class="sso__title">Enter your mobile number</div>
+    <div class="sso__sub-title">A 4-digit OTP will be sent on SMS</div>
+    <div class="sso__phone__wrapper">
+      <div class="country-code__wrapper single"><div class="country-code"><img alt="Country" width="24" height="24" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></div></div>
+      <div class="sso__phone__code">+91</div>
+      <input class="sso__phone" type="tel" autofocus id="phone-number" autocomplete="off" style="\${at}">
+      <div class="sso__clear" style="display:none"><div class="sso__clear-icon"><svg width="24" height="24"></svg></div></div>
+    </div>
+  </div>
+  <div class="sso__cta" style="${spot};background:#ddd">Next</div>
+</div></div>\`;
+view.querySelector(".country-code").addEventListener("click", () => {});
+view.querySelector(".sso__sub-title").addEventListener("click", () => {});
+const phone = view.querySelector(".sso__phone");
+const clear = view.querySelector(".sso__clear");
+phone.addEventListener("input", () => { clear.style.display = phone.value ? "" : "none"; });
+clear.addEventListener("click", () => { phone.value = ""; clear.style.display = "none"; });
+phone.addEventListener("keyup", (event) => { if (event.keyCode === 13) window.next(); });
+view.querySelector(".sso__cta").addEventListener("click", () => window.next());
+window.next = () => {
   window.typed.push("next");
-  app.innerHTML = '<p>Enter the code</p><form><input id="otp" type="number" aria-label="Code" style="position:fixed;left:20px;top:200px;width:300px;height:40px"><button id="verify" style="${spot}">Verify</button></form>';
-  app.querySelector("form").addEventListener("submit", (event) => {
+  fetch("/api/login", { method: "POST" }).then(() => window.code(), () => window.typed.push("refused"));
+};
+window.code = ({ button = "Next", fields = 1 } = {}) => {
+  const input = fields === 1
+    ? '<input id="otp" type="number" aria-label="Code" style="' + at + '">'
+    : Array.from({ length: fields }, (_, i) => '<input class="digit" type="tel" maxlength="1" style="position:fixed;top:200px;width:40px;height:40px;left:' + (20 + i * 50) + 'px">').join("");
+  view.innerHTML = '<div class="sso__wrapper"><div class="sso"><div class="sso__title">Enter the code</div><p id="wrong"></p><form>' + input + '<button id="verify" style="${spot}">' + button + "</button></form></div></div>";
+  view.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();
-    window.typed.push("verified");
-    window.success();
+    fetch("/api/check", { method: "POST" }).then(() => {
+      if (view.querySelector("input").value === "1111") {
+        window.typed.push("wrong");
+        view.querySelector("#wrong").textContent = "That code is not right";
+        return;
+      }
+      window.typed.push("verified");
+      window.success();
+    }, () => window.typed.push("refused"));
   });
-});
+};
 window.success = () => {
-  if (params.get("then") === "frame-sso") {
-    app.textContent = "";
-    window.ride(app, params.get("send"));
+  const then = params.get("then");
+  if (then === "frame-sso" || then === "frame-confirm") {
+    view.textContent = "";
+    window.ride(view, params.get("send"), then === "frame-confirm" ? "Confirm ride" : undefined);
   } else parent.postMessage({ status: "SUCCESS" }, "${site.book}");
 };
 </script>`;
@@ -171,11 +266,11 @@ window.delay = Number(params.get("delay"));
 window.ride(document.getElementById("app"), params.get("send") || "xhr");
 </script>`;
 
-// What the mock serves for one request. A booking call is anything on the
-// booking path except the cancel call.
+// A booking call: anything on the booking path except the cancel call, and one
+// made-up address that doesn't say "book".
 export function isBookingCall(url) {
   const { pathname } = new URL(url);
-  return /^\/web-api\/book(\/retry)?\/?$/.test(pathname);
+  return /^\/web-api\/(book(\/retry)?|ride\/create)\/?$/.test(pathname);
 }
 
 const SITE = {
@@ -189,7 +284,7 @@ const SITE = {
 
 export function mockPage(url, site = SITE) {
   const { origin, pathname } = new URL(url);
-  if (isBookingCall(url) || pathname.startsWith("/web-api/")) return "ok";
+  if (isBookingCall(url) || /^\/(web-api|api)\//.test(pathname)) return "ok";
   if (pathname === "/ride-frame") return rideFrame;
   if (origin === site.signIn) return signIn(site);
   return top(site);

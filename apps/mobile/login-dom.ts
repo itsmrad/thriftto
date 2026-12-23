@@ -6,6 +6,20 @@ declare const __SIGN_IN_ORIGIN__: string;
 export const BOOK_ORIGIN = __BOOK_ORIGIN__;
 export const SIGN_IN_ORIGIN = __SIGN_IN_ORIGIN__;
 
+// All the sign-in frame may load or call, by host and path, from the saved
+// sign-in page and its scripts. What isn't listed fails, even if the sign-in
+// then fails with it.
+export const RULE = [
+  "default-src 'none'",
+  `connect-src ${SIGN_IN_ORIGIN}/api/ https://www.google.com/recaptcha/`,
+  "worker-src 'none'",
+  "form-action 'none'",
+  "frame-src https://www.google.com/recaptcha/",
+  `img-src data: https://olawebcdn.com ${SIGN_IN_ORIGIN}/en-in/images/`,
+  "style-src 'unsafe-inline'",
+  `script-src 'unsafe-inline' 'unsafe-eval' ${SIGN_IN_ORIGIN}/en-in/ https://olawebcdn.com/assets/ https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/`,
+].join("; ");
+
 // Every element, shadow roots included (Ola's page is built from them).
 export function deep(root: Document | ShadowRoot = document) {
   const all: Element[] = [];

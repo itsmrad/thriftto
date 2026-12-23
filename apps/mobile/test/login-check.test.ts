@@ -175,7 +175,9 @@ test("nothing names Uber or Rapido, and nothing reads or keeps input", () => {
     "LoginCheck.tsx",
     "login-check.ts",
     "login-address.ts",
+    "login-dom.ts",
     "login-look-inject.ts",
+    "login-rule-inject.ts",
     "login-taps-inject.ts",
     "login-calls-inject.ts",
   ]) {

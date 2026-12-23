@@ -29,6 +29,7 @@ const scripts = [
   ["listingScript", "listing-inject.ts", "__thrifttoListing"],
   ["cartScript", "cart-inject.ts", "thriftto-cart"],
   ["cartDebugScript", "cart-inject.ts", "thriftto-cart"],
+  ["loginRuleScript", "login-rule-inject.ts", "__thrifttoLoginRule"],
   ["loginTapsScript", "login-taps-inject.ts", "__thrifttoLoginTaps"],
   ["loginCallsScript", "login-calls-inject.ts", "__thrifttoLoginCalls"],
   ["loginLookScript", "login-look-inject.ts", "__thrifttoLoginLook"],
@@ -55,7 +56,7 @@ for (const [name, entry, marker] of scripts) {
   if (!code) throw new Error(`${entry} bundle was empty`);
   const listing = name === "listingScript";
   // These only stop things; they post nothing to the app.
-  const silent = name === "loginTapsScript" || name === "loginCallsScript";
+  const silent = /^login(Rule|Taps|Calls)Script$/.test(name);
   // This one names XMLHttpRequest to refuse addresses. It opens nothing itself.
   const refusal = name === "loginCallsScript";
   if (
