@@ -7264,6 +7264,145 @@ test("BigBasket's Allow is pressed once, only within the user's limits", () => {
   assert.equal(question({ target: { placed: false } }).state, "manual");
 });
 
+/** BigBasket's page after a restart: its question again, over a header that may name our place already. */
+function askedAgain({
+  header = "Sample Area, Sample City 400001",
+  words = "",
+  beside = "",
+  dim = "rgba(0, 0, 0, 0.48)",
+  top = 250,
+  held = false,
+  target = {},
+  look,
+}: {
+  header?: string;
+  /** The colour of what lies over the page for it, or "" without such a layer. */
+  dim?: string;
+  top?: number;
+  /** The window stands in a box over the whole page, as the store's other windows do. */
+  held?: boolean;
+  words?: string;
+  beside?: string;
+  target?: object;
+  look?: (document: Document) => void;
+} = {}) {
+  const fixed = "position:fixed;z-index:10;background-color:";
+  const { pressed, state } = setUp(
+    `<header box="0 0 400 60"><div ${headers.bigbasket} id="open" box="20 10 300 40">${header}</div></header><p box="20 100 150 40">Milk ₹27</p>${dim && `<div id="dim" box="0 0 400 800" style="${fixed}${dim}"></div>`}${held ? '<div class="chakra-modal__content-container" box="0 0 400 800" style="position:fixed;z-index:10">' : ""}<div role="alertdialog" id="ask" box="0 ${top} 400 ${550 - top}" style="${fixed}rgb(255, 255, 255)"><button id="close" aria-label="Close" box="340 260 40 40"></button>Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.${words}<button id="block" box="20 450 100 40">Block</button><button id="allow" box="200 450 100 40">Allow</button></div>${held ? "</div>" : ""}${beside}`,
+    "bigbasket",
+    undefined,
+    "/",
+    { navigator: standIn(), target: { hasPoint: true, ...target }, look },
+  );
+  return [pressed, state];
+}
+const restarts = [
+  ["restart", {}],
+  ["check run", { check: true, waits: true }],
+  ["check", { check: true }],
+] as const;
+
+test("BigBasket asks for the phone's position again over a header with our place: synced, and nothing is pressed", () => {
+  for (const [when, target] of restarts)
+    for (const header of [
+      undefined,
+      "<p>Sample Area</p><p>Sample City 400001</p>",
+    ])
+      for (const dim of [undefined, ""])
+        for (const held of [false, true])
+          assert.deepEqual(
+            askedAgain({ header, dim, held, target }),
+            [[], "synced"],
+            `${when}: ${header} ${dim} ${held}`,
+          );
+});
+
+test("BigBasket's question proves nothing where the header or anything else on the page speaks against our place", () => {
+  const over = (words: string, attrs = 'role="dialog"') =>
+    `<div ${attrs} box="0 200 400 600" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)">${words}</div>`;
+  const wrong: string[] = [];
+  for (const [when, target] of restarts) {
+    const cases: [string, Parameters<typeof askedAgain>[0], string?][] = [
+      ["another PIN", { header: "Other Area, Sample City 400002" }],
+      ["another area", { header: "Other Area, Sample City 400001" }],
+      ["two PINs", { header: "Sample Area 400001, 400002" }],
+      ["no PIN", { header: "Sample Area, Sample City" }],
+      ["no place", { header: "Select Location" }],
+      ["blank", { header: "" }],
+      [
+        "late",
+        {
+          header: "",
+          look: (document) => {
+            const chip = document.querySelector("#open");
+            if (chip) chip.textContent = "Sample Area, Sample City 400001";
+          },
+        },
+      ],
+      ["an opaque layer over it", { dim: "rgb(255, 255, 255)" }],
+      ["the question lies on it", { top: 0 }],
+      ["terms in it", { words: "<p>By allowing you accept the terms</p>" }],
+      ["a tick box in it", { words: '<input type="checkbox">' }],
+      [
+        "a frame in it",
+        { words: '<iframe src="https://x.example/"></iframe>' },
+      ],
+      ["a second window", { beside: over("Choose a store") }],
+      ["a second window, unmarked", { beside: over("Choose a store", "") }],
+      [
+        "a small second window",
+        {
+          beside:
+            '<div role="dialog" box="20 600 200 60" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)">Rate us</div>',
+        },
+      ],
+      ["a picture over it", { beside: over('<img alt="" src="/x.png">', "") }],
+      [
+        "a second question",
+        {
+          beside: over(
+            "Allow bigbasket to detect the current location of this device<button>Allow</button>",
+            'role="alertdialog"',
+          ),
+        },
+      ],
+      ["a sign-in", { beside: over("Log in to continue") }, "login"],
+      [
+        "a phone number",
+        { beside: over('Login<input type="tel" placeholder="Mobile number">') },
+        "login",
+      ],
+      [
+        "a password",
+        { beside: over('<input type="password" box="20 300 200 40">') },
+        "login",
+      ],
+      [
+        "a check",
+        {
+          beside: over("Complete the puzzle", 'class="h-captcha"'),
+        },
+        "captcha",
+      ],
+    ];
+    for (const [why, options, state = "manual"] of cases) {
+      const [pressed, end] = askedAgain({ ...options, target });
+      if (`${pressed}` || end !== state)
+        wrong.push(`${when}: ${why}: ${pressed} ${end}, not ${state}`);
+    }
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test("a place just chosen at BigBasket is still set with its Allow, whatever its header says", () => {
+  assert.deepEqual(askedAgain({ target: { placed: true } })[0], ["allow"]);
+  // Pressed before a reload: once is enough, and the rest is the user's.
+  assert.deepEqual(askedAgain({ target: { placed: true, shared: "0" } }), [
+    [],
+    "manual",
+  ]);
+});
+
 /** The slow look after the user's own pick: one header text for each look. */
 function watched(
   provider: Provider,
