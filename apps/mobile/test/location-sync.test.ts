@@ -5771,12 +5771,13 @@ test("Zepto's last window is the user's when it says or asks anything more, or o
 test("JioMart's slow answers after our row and after Confirm don't end the look, and a stuck page still does", () => {
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
   const card = `<div role="dialog" id="window" box="0 0 400 800" style="${over}"><div class="gm-style" box="0 50 400 500"></div><div box="0 560 400 240"><p box="20 570 300 30">Sample Area, Sample City 400001</p><button type="button" id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
-  /** After how many looks the map comes after our row, and the header after Confirm. */
-  const slow = (map: number, header: number, window = card) => {
+  const row = `<button type="button" data-later class="AddressListModal__search-result-item" id="row" box="20 200 360 50">Sample Area, Sample City, Maharashtra, India</button>`;
+  /** After how many looks the map comes after our row, the header after Confirm, and our row itself (0: once typed). */
+  const slow = (map: number, header: number, window = card, list = 0) => {
     let pressed = "";
     let waited = 0;
     return setUp(
-      `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400099</div></header><div role="dialog" id="picker" box="0 60 400 740" style="${over}"><input type="text" placeholder="Search for area" box="20 110 360 40"><div class="AddressListModal__search-results" box="0 190 400 600"><button type="button" data-later class="AddressListModal__search-result-item" id="row" box="20 200 360 50">Sample Area, Sample City, Maharashtra, India</button></div></div>`,
+      `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400099</div></header><div role="dialog" id="picker" box="0 60 400 740" style="${over}"><input type="text" placeholder="Search for area" box="20 110 360 40"><div class="AddressListModal__search-results" id="list" box="0 190 400 600">${list ? "" : row}</div></div>`,
       "jiomart",
       undefined,
       undefined,
@@ -5790,6 +5791,10 @@ test("JioMart's slow answers after our row and after Confirm don't end the look,
         },
         look: (document) => {
           waited++;
+          if (!pressed && waited === list)
+            document
+              .querySelector("#list")
+              ?.insertAdjacentHTML("beforeend", row);
           if (pressed === "row" && waited === map)
             document.body.insertAdjacentHTML("beforeend", window);
           const place = document.querySelector("#open");
@@ -5808,6 +5813,8 @@ test("JioMart's slow answers after our row and after Confirm don't end the look,
     assert.deepEqual(pressed, ["row", "confirm"], `${map}, ${header}`);
     assert.equal(state, "synced", `${map}, ${header}`);
   }
+  // Our row came late already, so the wait after it can't be what is left of the first.
+  assert.equal(slow(20, 1, card, 25).state, "synced");
   // Nothing is pressed twice, and neither wait goes on for ever.
   for (const [map, header, presses] of [
     [999, 1, ["row"]],
