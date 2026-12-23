@@ -309,17 +309,20 @@ test("after a restart Amazon Now and Zepto items are added from the store's sear
 function fakeCheckout(
   cart: CartItem[],
   connected: readonly Provider[] = ["zepto"],
+  provider: Provider = "zepto",
 ) {
   const loads: Job[] = [];
   const timers: Timer[] = [];
   let mounted: readonly Job[] = [];
+  let mounts = 0;
   const updates: [string, AddResult][] = [];
   let outcomes: Outcome[] | undefined;
   const run = startCheckout({
-    provider: "zepto",
+    provider,
     cart,
     connected,
     mount: (active) => {
+      mounts++;
       for (const job of active) if (!mounted.includes(job)) loads.push(job);
       mounted = active;
     },
@@ -354,6 +357,7 @@ function fakeCheckout(
     timers,
     updates,
     mounted: () => mounted,
+    mounts: () => mounts,
     outcomes: () => outcomes,
     reply,
   };
@@ -1290,6 +1294,118 @@ test("a refusal page after the tap is reported as blocked, never as added", asyn
   assert.equal(result.status, "attention");
   assert.equal(result.page, "blocked");
   assert.equal(result.added, 0);
+});
+
+/** Instamart's saved search page. Its products come at `comes` ms; until then `before` stands there. */
+async function slowInstamart(
+  comes: number,
+  params: object = {},
+  before = "<div><div></div></div>",
+  edit = (html: string) => html,
+) {
+  const [, html, href, item] = storePages()[0] as ReturnType<
+    typeof storePages
+  >[number];
+  const { document } = parseHTML(html);
+  for (const el of document.querySelectorAll("*"))
+    Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+      width: 40,
+      height: 20,
+    });
+  const products = edit(document.body.innerHTML);
+  document.body.innerHTML = before;
+  let clicks = 0;
+  let elapsed = 0;
+  let shown = false;
+  const result = await runCart(
+    document,
+    href,
+    { ...item, quantity: 1, ...params },
+    [],
+    undefined,
+    (now) => {
+      elapsed = now;
+      if (shown || now < comes) return;
+      shown = true;
+      document.body.innerHTML = products;
+      for (const add of document.querySelectorAll<HTMLElement>("button"))
+        add.onclick = () => {
+          clicks++;
+          add.outerHTML =
+            '<button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button>';
+        };
+    },
+  );
+  return { result, clicks, elapsed };
+}
+
+test("an Instamart add waits for products that come after a minute, and taps only ours at its price", async () => {
+  const added = await slowInstamart(60_000);
+  assert.equal(added.result.status, "added");
+  assert.equal(added.clicks, 1);
+
+  const dearer = await slowInstamart(60_000, { priceInr: "79" });
+  assert.equal(dearer.result.status, "price_changed");
+  assert.equal(dearer.clicks, 0);
+
+  // Other products stand there, so the page is ready and ours isn't on it.
+  const other = await slowInstamart(30_000, { productId: "search-other" });
+  assert.equal(other.result.reason, "price_unreadable");
+  assert.equal(other.clicks, 0);
+  assert.ok(other.elapsed < 40_000, `${other.elapsed}`);
+
+  const never = await slowInstamart(Number.POSITIVE_INFINITY);
+  assert.equal(never.result.reason, "price_unreadable");
+  assert.ok(never.elapsed >= 90_000 && never.elapsed < 91_000);
+
+  const refused = await slowInstamart(
+    60_000,
+    {},
+    undefined,
+    () => "<p>Access denied</p>",
+  );
+  assert.equal(refused.result.status, "attention");
+  assert.equal(refused.clicks, 0);
+  assert.ok(refused.elapsed < 61_000);
+});
+
+test("only an Instamart add outlives its usual limit, once its page can be read", () => {
+  for (const [provider, readable, limits] of [
+    ["instamart", true, [30_000, 30_000, 90_000]],
+    ["instamart", false, [30_000]],
+    ["zepto", true, [30_000, 30_000]],
+  ] as const) {
+    const milk = searchIdentity("instamart", "Amul Taaza Toned Milk", "500 ml");
+    assert.ok(milk);
+    const cart = addToCart(
+      [],
+      provider === "instamart"
+        ? review(pvid, { ...milk, provider, searchOnly: true })
+        : review(pvid),
+    );
+    const [item] = cart;
+    assert.ok(item);
+    const web = fakeCheckout(cart, [provider], provider);
+    if (readable)
+      web.run?.event(item.key, {
+        type: "loading",
+        switched: true,
+        alive: true,
+        url: web.loads[0]?.url ?? "",
+      });
+    for (let i = 0; i < web.timers.length; i++)
+      if (!web.timers[i]?.cleared) web.timers[i]?.fn();
+    assert.deepEqual(
+      web.timers.map((timer) => timer.ms),
+      limits,
+      `${provider}, ${readable}`,
+    );
+    const result = web.outcomes()?.[0]?.result;
+    assert.equal(result?.status, "failed");
+    assert.equal(untouched(result), !readable);
+    assert.equal(web.loads.length, 1);
+    assert.equal(web.mounts(), 2, "its start and its end");
+  }
 });
 
 test("scoped post-add steppers require an exact visible quantity, never a lone Remove", async () => {

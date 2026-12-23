@@ -141,6 +141,7 @@ function loadScreen(
   const realButton = overrides.realButton ? loadUiButton(iosNative) : undefined;
   const deps: Record<string, unknown> = {
     "react-native": {
+      AppState: iosNative.AppState,
       Linking: overrides.Linking,
       StyleSheet: { create: (styles: unknown) => styles },
       View: "View",
@@ -1386,7 +1387,6 @@ test("after an empty lookup only a second try asks once more", async (t) => {
   const app = setupWithLookup(
     { pin: "400001", locality: "Unfound Area" },
     () => [],
-    // A first run would leave Instamart to a visit.
     ["instamart"],
   );
   await app.settle();
@@ -1399,7 +1399,7 @@ test("after an empty lookup only a second try asks once more", async (t) => {
     assert.ok(page);
     const store: string = page.props.page.provider;
     const again = failed.includes(store);
-    // Instamart is past its location page here, so its second try never asks for the point.
+    // Instamart is past its location page here, so it never asks for the point again.
     if (store === "instamart" && !again) act(() => page.props.accepted(false));
     await act(async () => {
       if (again || !app.storePoint.pointStores.includes(store))
@@ -1416,9 +1416,9 @@ test("after an empty lookup only a second try asks once more", async (t) => {
       counts.push([store, app.asked.length]);
   }
   assert.deepEqual(counts, [
-    ["instamart", 1],
     ["bigbasket", 2],
     ["jiomart", 2],
+    ["instamart", 2],
   ]);
   act(() => app.renderer.unmount());
 });
@@ -2986,7 +2986,7 @@ for (const provider of PROVIDERS)
     blank.close();
   });
 
-test("first-run sync leaves Instamart for a visible visit", () => {
+test("the first sync takes all seven stores, Instamart last", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const { renderer, find } = renderScreen(
     "App",
@@ -3004,8 +3004,9 @@ test("first-run sync leaves Instamart for a visible visit", () => {
     },
   );
   act(() => find("chooser").props.syncAll());
-  assert.equal(find("chooser").props.pending.length, 6);
-  assert.ok(!find("chooser").props.pending.includes("instamart"));
+  const { pending } = find("chooser").props;
+  assert.equal(new Set(pending).size, 7);
+  assert.equal(pending.at(-1), "instamart");
   act(() => renderer.unmount());
 });
 
@@ -3100,11 +3101,11 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(connect.mock.callCount(), 0);
   for (const provider of [
     "zepto",
-    "instamart",
     "bigbasket",
     "amazon-now",
     "flipkart-minutes",
     "jiomart",
+    "instamart",
   ]) {
     const job = jobs()[0];
     assert.equal(job?.props.page.provider, provider);
@@ -3895,6 +3896,13 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
   let release: (() => void) | undefined;
   act(() => {
     release = listingAdd.current?.(cartJob, report);
+    // Another store's page is late now: the add still ends first.
+    renderer.update(
+      createElement(
+        renderer.root.type as ComponentType<Record<string, unknown>>,
+        { jobs: [], listingAdd, retainListing: false },
+      ),
+    );
   });
   assert.ok(find("web") === page, "the product page stays mounted");
   assert.equal(page.props.source.uri, url);

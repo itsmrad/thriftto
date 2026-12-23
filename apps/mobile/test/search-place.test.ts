@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
-import { ELSEWHERE, nowListing, unpriced } from "../bridge.ts";
+import { ELSEWHERE, nowListing, STILL_LOADING, unpriced } from "../bridge.ts";
 import { captureScript, cartScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { searchUrl } from "../search.ts";
@@ -47,6 +47,8 @@ type Play = {
   settle?: number;
   /** From this moment a check stands on the page. */
   captcha?: number;
+  /** Until this moment only placeholders stand where the products come. */
+  cards?: number | undefined;
 };
 /** One page on a fake clock. Gives what it told the app, when, and how often something was pressed. */
 function play(t: TestContext, options: Play) {
@@ -88,7 +90,14 @@ function play(t: TestContext, options: Play) {
   const start = Date.now();
   let shown: string | undefined;
   let checked = false;
+  const main = document.querySelector("main");
+  assert.ok(main);
+  if (options.cards) main.innerHTML = "<div><div></div><div></div></div>";
   const draw = () => {
+    if (options.cards && Date.now() - start >= options.cards) {
+      options.cards = undefined;
+      main.innerHTML = cards[provider];
+    }
     const html = options.header(Date.now() - start);
     if (html !== shown) chip.innerHTML = html ?? "";
     chip.toggleAttribute("hidden", html === undefined);
@@ -223,6 +232,31 @@ test("a header that turns to another place after the first price still takes the
   });
   assert.equal(turns.away, false);
   assert.ok(turns.ms <= 8_500, "and the search doesn't wait for ever");
+});
+
+test("a slow page that shows another place once its products come gives no prices", (t) => {
+  const late = (header: Play["header"]) => {
+    const page = play(t, { provider: "instamart", header, cards: 30_000 });
+    for (let ms = 0; ms < 40_000; ms += 50) {
+      t.mock.timers.tick(50);
+      page.draw();
+    }
+    assert.equal(page.posted.length, 2);
+    assert.ok(page.posted[0]?.text.startsWith(STILL_LOADING));
+    return page.posted[1]?.text ?? "";
+  };
+  assert.match(
+    late(() => ours),
+    /"priceInr":"27"/,
+  );
+  for (const header of [
+    () => other,
+    (ms: number) => (ms < 30_000 ? undefined : other),
+  ]) {
+    const answer = late(header);
+    assert.ok(answer.startsWith(ELSEWHERE));
+    assert.doesNotMatch(answer, /"priceInr"|Example|500001/);
+  }
 });
 
 test("at the deadline no price goes out under another place, and a short look still marks nothing", async (t) => {

@@ -10,7 +10,7 @@ import {
   shown as standing,
 } from "./cover";
 import { indianPin } from "./location";
-import { redact } from "./location-trace";
+import { placeShape, traceLine } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
 import {
   alsoCity,
@@ -23,7 +23,7 @@ import {
   words,
 } from "./place-words";
 import { accountPages, observeSession } from "./session";
-import { sessionRegion } from "./session-trace";
+import { sessionTrace } from "./session-trace";
 import { stopWords } from "./stop-words";
 
 type Target = {
@@ -746,10 +746,10 @@ export function sync() {
     );
   }
   let trace = (step: string, _chosen?: number) => {
-    if (__DEV__) post(`trace:${JSON.stringify({ step })}`);
+    if (__DEV__) post(`trace:${traceLine(placeShape, { step })}`);
   };
   function reportSession() {
-    if (__DEV__) post(`account:${JSON.stringify(sessionRegion(document))}`);
+    if (__DEV__) post(`account:${sessionTrace(document)}`);
     const session = observeSession(
       document,
       target.provider,
@@ -1082,55 +1082,6 @@ export function sync() {
         ].join(":");
         if (previous === key) return;
         previous = key;
-        const clean = (value: unknown, structural = false) =>
-          redact(value, target.pin, target.locality, structural);
-        const uiText = (el: HTMLElement, text: string | null) => {
-          if (!text || rows.some((row) => row.contains(el) || el.contains(row)))
-            return "";
-          if (
-            chip?.contains(el) ||
-            el.closest('[data-testid="user-address"],[class*="_location-eta"]')
-          ) {
-            if (/^location\b/i.test(text))
-              return clean(
-                text.replace(
-                  /^(location)\b(.*)/i,
-                  (_, key, tail) => key + tail.replace(/[\p{L}\p{M}]+/gu, "…"),
-                ),
-              );
-            const prefix = text
-              .trim()
-              .match(
-                /^(?:(?:select|set|choose|change|enter|update|detect) (?:my |your )?(?:delivery )?(?:address|location|pin ?code)|deliver(?:y|ing)? to|delivery in \d+ min(?:ute)?s?|location selector|delivery location)\b/i,
-              );
-            return clean(
-              `${prefix?.[0] ?? "…"}${text.includes(target.pin) ? ` ${target.pin}` : ""}`,
-            );
-          }
-          return clean(text);
-        };
-        const summary = (root?: HTMLElement) =>
-          root
-            ? [
-                root,
-                ...visible(
-                  "button,input,[role],[aria-label],[data-testid],[class]",
-                  root,
-                ),
-              ]
-                .slice(0, 20)
-                .map((el) => ({
-                  tag: clean(el.tagName, true),
-                  role: clean(el.getAttribute("role"), true),
-                  aria: uiText(el, el.getAttribute("aria-label")),
-                  className: clean(el.getAttribute("class"), true),
-                  testId: clean(el.getAttribute("data-testid"), true),
-                  placeholder: clean(el.getAttribute("placeholder")),
-                  button: el.matches("button,[role=button]")
-                    ? uiText(el, el.textContent)
-                    : "",
-                }))
-            : [];
         const data = {
           step,
           picker: !closed,
@@ -1139,22 +1090,8 @@ export function sync() {
           chosen,
           headerMatch: matched,
           ...(chip && headerFacts(chip)),
-          header: summary(
-            chip ??
-              visible(
-                'header,[role=banner],nav,[data-testid*="header" i],[class*="header" i],[class*="location" i]',
-              )[0] ??
-              visible("button,[role=button],[aria-label]")[0]?.parentElement ??
-              undefined,
-          ),
-          pickerNodes: summary(
-            dialogs[0] ??
-              field?.parentElement ??
-              savedRows[0]?.parentElement ??
-              undefined,
-          ),
         };
-        post(`trace:${JSON.stringify(data)}`);
+        post(`trace:${traceLine(placeShape, data)}`);
       };
       if (!previous) trace("inspect");
     }
