@@ -5041,7 +5041,9 @@ test("the reader in a hidden page knows when its own job runs out", (t) => {
       minutes.find("web").props.onShouldStartLoadWithRequest({ url: address });
     });
     assert.equal(minutes.find("web").props.source.uri, address);
-    act(() => minutes.find("web").props.onLoad());
+    act(() =>
+      minutes.find("web").props.onLoad({ nativeEvent: { url: address } }),
+    );
     load(minutes.find("web"));
     assert.equal(ends(minutes.find("web")), Date.now() + 15_000);
     run.cancel();
