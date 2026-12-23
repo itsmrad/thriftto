@@ -16,6 +16,7 @@
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.121",
     "@fastify/rate-limit": "11.3.1",
+    "@neon/functions": "0.11.0",
     "@thriftto/comparison": "workspace:*",
     "@thriftto/core": "workspace:*",
     "ai": "7.1.6",

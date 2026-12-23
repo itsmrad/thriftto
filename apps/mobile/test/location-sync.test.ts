@@ -152,6 +152,22 @@ function run(provider: Provider, mode = "match") {
         document.querySelector("[role=dialog]")?.remove();
       });
   }
+  if (mode === "again-sheet") {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      provider === "jiomart"
+        ? '<aside role="dialog"><button class="AppDownloadSheet__closeBtn"></button></aside><button id="other">Select manually</button>'
+        : '<aside role="dialog" class="chakra-modal__content"><button>Continue with web</button></aside>',
+    );
+    document
+      .querySelector("#other")
+      ?.addEventListener("click", () => assert.fail("opened the picker"));
+    document.querySelector("aside button")?.addEventListener("click", () => {
+      actions.push("web");
+      document.querySelector("aside")?.remove();
+      chip.textContent = area.pin;
+    });
+  }
   if (mode === "deliver")
     chip.outerHTML = `<header>Deliver to … ${area.pin}</header>`;
   if (mode === "debug")
@@ -355,9 +371,11 @@ function run(provider: Provider, mode = "match") {
       accountOnly,
       check:
         mode === "unknown" ||
+        mode.startsWith("again") ||
         mode === "select-location" ||
         mode.startsWith("zepto-header-") ||
         mode.startsWith("minutes-chip"),
+      ...(mode.startsWith("again") && { waits: true }),
     },
     Event: dom.Event,
     ...(mode === "hydrate" && {
@@ -376,6 +394,8 @@ function run(provider: Provider, mode = "match") {
     }),
     HTMLInputElement: dom.HTMLInputElement,
     setTimeout: (fn: () => void) => {
+      if (mode === "again") chip.textContent = `${area.locality}, ${area.pin}`;
+      if (mode === "again-other") chip.textContent = "Other Area 560001";
       if (mode === "account-delayed")
         chip.innerHTML = "<div><svg></svg>Log out</div>";
       if (mode === "interrupted")
@@ -569,6 +589,25 @@ test("Zepto falls back to a location control and verifies the chip after confirm
     "confirm",
     "thriftto-location:test:synced",
   ]);
+});
+
+test("reading a place again waits for its header and never opens or changes anything", () => {
+  for (const provider of PROVIDERS) {
+    const post = (state: string) => [`thriftto-location:test:${state}`];
+    assert.deepEqual(run(provider, "again"), post("synced"), provider);
+    assert.deepEqual(run(provider, "again-other"), post("manual"), provider);
+    // Without a header it ends too, and proves nothing.
+    assert.doesNotMatch(run(provider, "again-never").join(), /open|synced/);
+  }
+});
+
+test("reading a place again only closes the store's own app sheet", () => {
+  for (const provider of ["jiomart", "bigbasket"] as const)
+    assert.deepEqual(
+      run(provider, "again-sheet"),
+      ["web", "thriftto-location:test:synced"],
+      provider,
+    );
 });
 
 test("a user interaction stops the picker before it selects a location", () => {

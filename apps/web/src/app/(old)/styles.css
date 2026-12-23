@@ -209,8 +209,10 @@ main {
   background: var(--surface);
   color: var(--muted);
 }
+/* The input has no outline of its own: the ring goes around the whole field. */
 .search .field:focus-within {
-  border-color: var(--outline);
+  outline: 2px solid var(--ivory);
+  outline-offset: 2px;
 }
 .search .pin-field {
   flex: none;

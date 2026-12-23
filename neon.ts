@@ -5,7 +5,14 @@ export default defineConfig({
   buckets: {
     "report-pictures": { access: "private" },
   },
-  preview: {
-    realtime: true,
+  functions: {
+    upkeep: {
+      name: "Daily prices and deletions",
+      source: "apps/api/src/app/upkeep-function.ts",
+    },
+  },
+  // Each run wakes the database for minutes, and the Free plan has 100 hours.
+  triggers: {
+    upkeep: { type: "schedule", function: "upkeep", cron: "7 */6 * * *" },
   },
 });
