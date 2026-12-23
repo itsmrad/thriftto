@@ -445,7 +445,10 @@ function scopedListing(id: string, readback: boolean) {
   );
   const text = (el: Element) =>
     (el.textContent ?? "").trim().replace(/\s+/g, " ");
+  // BigBasket and JioMart number every flavour and pack: the id in the card's link is the product.
+  // The name there can differ from the one we saved, by a space, the brand or the pack.
   if (
+    provider === "amazon-now" &&
     !fields.some(
       (el) =>
         (!el.childElementCount && text(el) === params.label) ||
@@ -463,8 +466,7 @@ function scopedListing(id: string, readback: boolean) {
     listing &&
     (listing.store !== provider ||
       listing.available === false ||
-      listing.pack !== params.pack ||
-      listing.label !== params.label)
+      listing.pack !== params.pack)
   )
     return;
   const sizes = new Set(

@@ -849,7 +849,12 @@ test("listing adds bind one visible selling price, product, pack and stepper", a
       [card.replace("500 ml", "500 ml</span><span>1 l"), productId, 0],
       [card.replace("<button", "<button>Add</button><button"), productId, 0],
       [card.replace('id="add"', 'disabled id="add"'), productId, 0],
-      [card.replace("Milk", "Other"), productId, 0],
+      // Only Amazon Now goes by the name too: elsewhere the id in the link is the product.
+      [
+        card.replace("Milk", "Other"),
+        productId,
+        href.includes("amazon") ? 0 : 1,
+      ],
       [card.replace("500 ml", "Sponsored 500 ml"), productId, 0],
     ] as const) {
       const { document } = parseHTML(`<html><body>${html}</body></html>`);
