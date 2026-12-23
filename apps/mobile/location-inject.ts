@@ -662,7 +662,7 @@ function sync() {
     if (unread) {
       const who = observeSession(document, target.provider, false, true);
       if (who === "signed-in") return finish("signed-in");
-      // A control that comes late has this step's own time.
+      // A control may come late. The PIN step then gets only what is left of the time.
       if (who !== "guest")
         return ticks > 32 ? finish("unclear") : setTimeout(step, 300);
       unread = false;
