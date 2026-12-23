@@ -252,7 +252,7 @@ test("hidden cart pages load their product page once and never checkout pages", 
 
 type Timer = { fn: () => void; ms: number; cleared: boolean };
 
-test("after a restart an Amazon Now item is added from its search, never from Amazon's product page", () => {
+test("after a restart Amazon Now and Zepto items are added from the store's search, not from a product page", () => {
   const load = (provider: Provider, productId: string, productUrl: string) => {
     let job: Job | undefined;
     const [item] = addToCart(
@@ -289,7 +289,19 @@ test("after a restart an Amazon Now item is added from its search, never from Am
   );
   assert.equal(now.url, new URL(now.url).href);
   assert.equal(now.kind === "cart" && now.label, "Zorblax's Milk");
-  assert.equal(load("zepto", pvid, url(pvid))?.url, url(pvid));
+  // Nothing we know on Zepto's own product page says which button adds it; its search has the card.
+  const zepto = load("zepto", pvid, url(pvid));
+  assert.equal(
+    zepto?.url,
+    "https://www.zepto.com/search?query=Zorblax%27s%20Milk",
+  );
+  assert.equal(zepto.url, new URL(zepto.url).href);
+  assert.equal(zepto.kind === "cart" && zepto.label, "Zorblax's Milk");
+  assert.equal(
+    load("jiomart", "123456", "https://www.jiomart.com/p/groceries/x/123456")
+      ?.url,
+    "https://www.jiomart.com/p/groceries/x/123456",
+  );
 });
 
 function fakeCheckout(
