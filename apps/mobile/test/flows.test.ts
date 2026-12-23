@@ -17,6 +17,7 @@ import type { ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
 import { lowest } from "../grid.ts";
 import type { Area } from "../location.ts";
+import * as placeWatch from "../place-watch.ts";
 import type { startSearch } from "../search.ts";
 import * as shopping from "../shopping.ts";
 
@@ -197,6 +198,7 @@ function loadScreen(
     "expo-crypto": { randomUUID: () => "job" },
     "react-native-webview": { WebView: "web" },
     "./capture": require("../capture.ts"),
+    "./place-watch": placeWatch,
     "./shopping": shopping,
     "./quotes": require("../quotes.ts"),
     "./products": {
