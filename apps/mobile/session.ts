@@ -40,6 +40,8 @@ export function observeSession(
   let signed = false;
   let guest = false;
   let account = false;
+  // Words on the account control beyond the plain ones, perhaps a name.
+  let named = false;
   let edit = false;
   let addresses = false;
   const candidates = new Set(
@@ -113,11 +115,17 @@ export function observeSession(
       accountChip ||
       el.matches(controls[provider]) ||
       /^(?:(?:my|your) )?(?:account|profile|orders)$/i.test(label)
-    )
+    ) {
       account = true;
+      named ||=
+        !!label &&
+        !/^(?:(?:my|your) )?(?:account|profile|orders)(?: & lists)?$/i.test(
+          label,
+        );
+    }
   }
   signed ||= edit && addresses;
-  if (guest) return controlOnly && signed ? "unclear" : "guest";
+  if (guest) return controlOnly && (signed || named) ? "unclear" : "guest";
   if (signed) return "signed-in";
   return account ? "unclear" : undefined;
 }

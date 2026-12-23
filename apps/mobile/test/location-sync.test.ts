@@ -2046,3 +2046,20 @@ test("after a reload of amazon.in the account is still read first", () => {
   assert.deepEqual(signed.tapped, []);
   assert.equal(reloaded("Hello, sign in").last, "synced");
 });
+
+test("a name on the account control beside another Sign in is unclear, not a guest", () => {
+  const second = '<a id="nav-button-avatar">Sign in</a>';
+  for (const text of ["Zorblax ›", "नमस्ते, ज़ोरब्लैक्स"]) {
+    const run = onAmazon(`${account(text)}${second}`);
+    assert.equal(run.last, "unclear", text);
+    assert.deepEqual(run.tapped, [], text);
+  }
+  // Plain account words, or an icon alone, say nothing about who is there.
+  for (const text of ["Your Account", "Account & Lists", "<img>"])
+    assert.ok(
+      onAmazon(`${account(text)}${second}`).tapped.includes(
+        "GLUXMobilePostalCodeLink",
+      ),
+      text,
+    );
+});
