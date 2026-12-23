@@ -1067,10 +1067,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     // A store that just answered 503 isn't loaded again, also not by the user's own search, while it rests.
     const before = (provider: Provider) => {
       if (report) return;
-      const rest = resting.current[provider];
-      if (rest && emptyPage(rest.outcome) && rest.until > Date.now())
-        return rest.outcome;
-      return asked || provider === forStore ? undefined : stops[provider];
+      return (
+        busyRest(provider) ??
+        (asked || provider === forStore ? undefined : stops[provider])
+      );
     };
     const score = relevance(next);
     if (providers.includes("instamart") && !before("instamart"))
@@ -1082,6 +1082,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       ),
     }));
     if (!beside) setFound([]);
+    const asking = providers.filter((provider) => !before(provider));
+    // All of them rest or have stopped: there is no page to wait for, and the rows say why.
+    if (!asking.length) return;
 
     const mine = beside ? extraRun : run;
     let open = 0;
@@ -1091,7 +1094,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       late: true,
       ...(pin ? { pin } : {}),
       query: next,
-      connected: providers.filter((provider) => !before(provider)),
+      connected: asking,
       mount: (active, late) => {
         starting(active);
         (beside ? setExtraJobs : setJobs)(active);
@@ -1219,7 +1222,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   function wake(location = area): Provider[] {
     if (!location?.locality) return [];
     const stores = waking.filter(
-      (store) => !woken.current.has(store) && !queue.includes(store),
+      (store) =>
+        !woken.current.has(store) && !queue.includes(store) && !busyRest(store),
     );
     if (!stores.length) return [];
     for (const store of stores) woken.current.add(store);
@@ -1348,6 +1352,12 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     extraJobs.length,
   ]);
 
+  /** What the store answered, while it rests after a 503. */
+  function busyRest(provider: Provider) {
+    const rest = resting.current[provider];
+    if (rest && emptyPage(rest.outcome) && rest.until > Date.now())
+      return rest.outcome;
+  }
   /** A check, a refusal or a 503 takes the store out of the setup that is waiting. */
   function noteStop(provider: Provider, outcome?: StoreResult) {
     if (!outcome || !(stopped(outcome) || emptyPage(outcome))) return;
@@ -1356,6 +1366,11 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     // A 503 is no lasting stop: it only rests.
     if (!emptyPage(outcome))
       setStops((all) => ({ ...all, [provider]: outcome }));
+    else {
+      // Nor is its place read again by itself: a search after the rest does that.
+      woken.current.delete(provider);
+      setDoubted((stores) => stores.filter((store) => store !== provider));
+    }
     setQueue((stores) => stores.filter((store) => store !== provider));
   }
   /** The store stays connected, but the app doesn't ask it again by itself. */
