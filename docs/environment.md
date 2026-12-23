@@ -54,8 +54,12 @@ use. The `main` branch is production; develop and test on `dev`. Only
 
 ```sh
 neon link --branch dev   # asks for the project; writes .neon and .env.local, both git-ignored
-neon deploy              # applies neon.ts to the linked branch
+neon deploy --branch dev # applies neon.ts, and starts its schedule on a new branch
 ```
+
+The schedule runs the upkeep function every 6 hours. Each run wakes the
+database for minutes, so switch it off on `dev` after a test:
+`neon triggers list --branch dev`, then `neon triggers disable <id> --branch dev`.
 
 `.env.local` then holds the owner's `DATABASE_URL` and `DATABASE_URL_UNPOOLED`.
 Use them only to change tables and to set up the API's own login, which can
@@ -63,6 +67,7 @@ read and write just the rows it needs:
 
 ```sh
 cd apps/api
+umask 077   # the files below hold passwords
 node --env-file=../../.env.local node_modules/node-pg-migrate/bin/node-pg-migrate.js up --database-url-var DATABASE_URL_UNPOOLED
 node --env-file=../../.env.local scripts/api-login.mjs > ../../.env.api
 infisical secrets set --env=dev --path=/api --file=../../.env.api && rm ../../.env.api

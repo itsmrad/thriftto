@@ -8,7 +8,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 }
 if (!databaseUrl) throw new Error("THRIFTTO_DATABASE_URL is not set");
 
-const app = createApp(createPool(databaseUrl));
+const pool = createPool(databaseUrl);
+const app = createApp(pool);
+app.addHook("onClose", () => pool.end());
 await app.listen({ port, host: "127.0.0.1" });
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void app.close());
