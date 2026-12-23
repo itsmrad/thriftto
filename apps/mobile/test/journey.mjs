@@ -346,6 +346,8 @@ export async function launch(
     await press("Compare prices");
   }
   return {
+    /** The phone ends the app. What is saved stays. */
+    quit: () => act(async () => root.unmount()),
     alerts,
     loads,
     script: (url) => scripts.get(url),
