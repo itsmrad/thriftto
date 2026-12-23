@@ -92,6 +92,13 @@ for (const name of [
 ])
   native[name] = name;
 
+/** A real Response reads its body some turns later, sometimes after the step that asked for it. */
+const reply = (body, status = 200) => ({
+  ok: status < 400,
+  status,
+  json: async () => body,
+});
+
 export async function launch(
   t,
   first = false,
@@ -115,6 +122,7 @@ export async function launch(
       "thriftto.storeAccess",
       JSON.stringify({
         scope,
+        placeRule: 1,
         ...Object.fromEntries(stores.map((store) => [store, "connected"])),
       }),
     );
@@ -175,15 +183,12 @@ export async function launch(
       fetch: async (url, options) => {
         if (String(url).endsWith("/assist")) {
           const body = JSON.parse(options.body);
-          if (body.task === "status") return Response.json({ available: true });
+          if (body.task === "status") return reply({ available: true });
           requests.push(body);
-          return Response.json(
-            { error: "assistant budget reached" },
-            { status: 503 },
-          );
+          return reply({ error: "assistant budget reached" }, 503);
         }
         if (String(url).includes("reverse"))
-          return Response.json({
+          return reply({
             lat: 12,
             lon: 77,
             address: {
@@ -192,7 +197,7 @@ export async function launch(
               postcode: "560002",
             },
           });
-        return new Response(null, { status: 404 });
+        return reply(null, 404);
       },
     },
   };
