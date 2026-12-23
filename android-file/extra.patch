@@ -393,10 +393,10 @@ index ee9e5f47..58dd2095 100644
  // Not a script of its own: the small presses in bridge.ts and cart.ts carry it.
 diff --git a/apps/mobile/test/place-lines.test.ts b/apps/mobile/test/place-lines.test.ts
 new file mode 100644
-index 00000000..9d1cb60c
+index 00000000..3dee2ecf
 --- /dev/null
 +++ b/apps/mobile/test/place-lines.test.ts
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,201 @@
 +import assert from "node:assert/strict";
 +import test from "node:test";
 +import { runInNewContext } from "node:vm";
@@ -449,13 +449,10 @@ index 00000000..9d1cb60c
 +      list.innerHTML = `<div class="LocationSearchList__LocationListItem-a">${locality}, Maharashtra, India</div>`;
 +      list.firstElementChild?.addEventListener("click", () => {
 +        pressed.push("row");
-+        section.innerHTML = `<p>${locality} ${pin}</p><button type="button">Use this location</button>`;
-+        section.querySelector("button")?.addEventListener("click", () => {
-+          pressed.push("confirm");
-+          section.remove();
-+          chip.removeAttribute("aria-label");
-+          chip.textContent = `${locality} ${pin}`;
-+        });
++        // Blinkit takes a row at once (main since #87), so thriftto confirms nothing there.
++        section.remove();
++        chip.removeAttribute("aria-label");
++        chip.textContent = `${locality} ${pin}`;
 +      });
 +    });
 +  });
@@ -500,22 +497,22 @@ index 00000000..9d1cb60c
 +
 +test("a set-up leaves one line for each step, of our own words and counts only", () => {
 +  const { pressed, lines } = setUp(locationDebugScript);
-+  assert.deepEqual(pressed, ["open", "row", "confirm"]);
++  assert.deepEqual(pressed, ["open", "row"]);
 +  const out = printed(lines);
 +  assert.doesNotMatch(out.join("\n"), made);
 +  assert.doesNotMatch(out.join("\n"), /\d{3}|held back/);
 +  const data = lines.map((line) => JSON.parse(line));
 +  assert.deepEqual(
 +    data.map((line) => line.pressed),
-+    ["opener", "opener", "row", "confirm", "confirm"],
++    ["opener", "opener", "row", "row"],
 +    out.join("\n"),
 +  );
 +  assert.deepEqual(
 +    data.map((line) => line.typed),
-+    [false, true, true, true, true],
++    [false, true, true, true],
 +  );
 +  const end = data.at(-1);
-+  assert.equal(end.confirm, true);
++  assert.equal(end.confirm, false);
 +  assert.equal(end.header, true);
 +  assert.equal(end.rows, 1);
 +  assert.equal(end.savedBefore, 2);
@@ -538,7 +535,7 @@ index 00000000..9d1cb60c
 +
 +test("the lines change nothing that is pressed, and the plain script sends none", () => {
 +  const plain = setUp(locationScript);
-+  assert.deepEqual(plain.pressed, ["open", "row", "confirm"]);
++  assert.deepEqual(plain.pressed, ["open", "row"]);
 +  assert.deepEqual(plain.lines, []);
 +  assert.doesNotMatch(plain.said.join("\n"), /trace:|line:/);
 +});
