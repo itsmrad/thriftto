@@ -427,6 +427,40 @@ test("an address sheet that also offers a sign-in asks for the address, with or 
         );
 });
 
+test("a phone keypad's field for the PIN, named only by the words beside it, asks for a place", (t) => {
+  const offer = "<button>Login to see saved addresses</button>";
+  const field = '<input type="tel" maxlength="6">';
+  const read = (provider: Provider, sheet: string, count: number) =>
+    play(t, {
+      provider,
+      ends: [1_000],
+      page: () =>
+        `<div role="dialog">${sheet}</div>${listing(provider, count)}`,
+    }).outcome;
+  for (const provider of everyStore)
+    for (const count of cards[provider] ? [0, 2] : [0]) {
+      for (const sheet of [
+        `<p>Enter your PIN code</p>${field}${offer}`,
+        `<div><p>Enter your PIN code</p><div>${field}</div></div>${offer}`,
+        `<div><span>Pincode</span>${field}</div><p>Log in with your phone for offers</p>`,
+        `<p>Enter your PIN code</p>${field.replace("tel", "number")}${offer}`,
+      ])
+        assert.equal(
+          read(provider, sheet, count),
+          "location",
+          provider + sheet,
+        );
+      for (const sheet of [
+        `<p>Enter phone number</p>${field}<button>Log in</button>`,
+        `<div><p>Log in</p>${field}</div><p>We deliver to your PIN code</p>`,
+        `<p>Log in with your phone. We deliver to your PIN code</p>${field}`,
+        // The words belong to the field beside the phone's.
+        `<div><p>PIN code</p><input>${field}</div><p>Log in</p>`,
+      ])
+        assert.equal(read(provider, sheet, count), "login", provider + sheet);
+    }
+});
+
 test("a sheet beside prices that asks for nothing doesn't hide them", (t) => {
   for (const html of [
     '<div role="dialog"><p>Get the app on your phone</p></div>',

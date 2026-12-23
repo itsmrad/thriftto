@@ -289,6 +289,10 @@ test("Now types nothing behind a sign-in sheet, and names an address sheet that 
       "<p>Choose your delivery address</p><p>Sign in to see your addresses</p>",
       "location",
     ],
+    [
+      '<p>Enter your PIN code</p><input type="tel"><p>Login to see saved addresses</p>',
+      "location",
+    ],
   ] as const) {
     const { clicks, result, replies } = storefront({
       sheet: "before",

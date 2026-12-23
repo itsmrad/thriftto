@@ -36,8 +36,23 @@ function asks(field: Element): "location" | "secret" | "phone" | undefined {
   )
     return "location";
   if (/\botp\b|password/i.test(hint)) return "secret";
-  if (field.matches('[type="tel"]') || /phone|mobile/i.test(hint))
-    return "phone";
+  if (/phone|mobile/i.test(hint)) return "phone";
+  // A PIN is typed on a phone keypad, too, and only the words beside the field may say so.
+  if (field.matches('[type="tel"]'))
+    return /\b(?:pin|postal)[\s_-]*code\b/i.test(beside(field)) &&
+      !/phone|mobile|number|\botp\b|password/i.test(beside(field))
+      ? "location"
+      : "phone";
+}
+
+/** The words of a field's own small block: the nearest one with any, if no other field shares it. */
+function beside(field: Element) {
+  let block = field.parentElement;
+  while (block && !block.textContent?.trim()) block = block.parentElement;
+  if (!block || within(block, "input").length > 1) return "";
+  // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden words.
+  const words = block.innerText ?? block.textContent ?? "";
+  return words.length > 200 ? "" : words;
 }
 
 /** What lies on top at this point: the sheet itself, or what dims the whole page behind one. */
@@ -77,8 +92,8 @@ const signInWords =
 const typingWords =
   /\b(?:enter|verify|confirm|type)\b[^.!?]{0,30}\b(?:phone|mobile|number|code|digits)\b/i;
 
-const within = (dialog: Element, selector: string) =>
-  [...dialog.querySelectorAll(selector)].filter(visible);
+const within = (root: Element, selector: string) =>
+  [...root.querySelectorAll(selector)].filter(visible);
 function wording(dialog: HTMLElement) {
   const labels = [
     dialog,
