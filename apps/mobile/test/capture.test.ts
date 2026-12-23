@@ -519,11 +519,9 @@ test("slow storefronts get a longer search cap and settle", () => {
     assert.equal(storeTimeout(provider), 20_000);
     assert.equal(settleMs(provider), 13_000);
   }
-  for (const provider of [
-    "blinkit",
-    "bigbasket",
-    "flipkart-minutes",
-  ] as const) {
+  assert.equal(storeTimeout("bigbasket"), 30_000);
+  assert.equal(settleMs("bigbasket"), 23_000);
+  for (const provider of ["blinkit", "flipkart-minutes"] as const) {
     assert.equal(storeTimeout(provider), 15_000);
     assert.equal(settleMs(provider), 8_000);
   }
