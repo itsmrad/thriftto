@@ -73,7 +73,8 @@ export function openCartDrawer(
   return `(()=>{${cover}const page=document;let remaining=20;
     function open(){
       if(window!==top||document!==page||location.href!==${JSON.stringify(href)})return;
-      if(document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]')){
+      // Amazon Now's button is pressed beside an open dialog, as long as nothing lies over it.
+      if(${provider !== "amazon-now"}&&document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]')){
         if(--remaining>0)setTimeout(open,250);
         return;
       }

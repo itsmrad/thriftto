@@ -540,6 +540,28 @@ function stopSign() {
   return stopWords(!!document.body?.innerText?.includes("₹"));
 }
 
+/** Amazon's check or refusal in a shape stopSign() doesn't know. Without it the app would go on to amazon.in. */
+function amazonStop() {
+  if (
+    visible('[class*="captcha" i]').length ||
+    /(?:enter|type) the characters (?:you see|shown|below)/i.test(
+      label(document.body),
+    )
+  )
+    return "captcha";
+  // In a sheet such a word is no product's, whatever prices stand behind it.
+  const refused = visible(
+    "[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]",
+  ).some((el) => {
+    const words = label(el);
+    return (
+      /access denied|forbidden|\bblocked\b|too many requests/i.test(words) &&
+      !/location/i.test(words)
+    );
+  });
+  return refused ? "blocked" : undefined;
+}
+
 function sync() {
   const guestPin =
     target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
@@ -672,7 +694,9 @@ function sync() {
   function step() {
     if (window !== top || location.href !== target.url) return;
     shown = undefined;
-    const stop = stopSign();
+    const stop =
+      stopSign() ??
+      (target.provider === "amazon-now" ? amazonStop() : undefined);
     if (stop) return finish(stop);
     if (interrupted) return finish("manual");
     ticks++;

@@ -29,6 +29,7 @@ import {
 import { cartDiagnostic, safeNodes } from "../cart-diagnostic.ts";
 import { sensitivePath } from "../paths.ts";
 import type { Job, JobEvent } from "../search.ts";
+import { layout } from "./layout.ts";
 
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 const pvid2 = "3b231315-2b07-4de0-af4a-3a4f9c48ad0d";
@@ -239,6 +240,44 @@ test("payment handoffs use cart routes or a single visible storefront control", 
       assert.equal(clicks, expected);
     }
   }
+});
+
+test("Amazon Now's basket opens beside a small dialog, and nothing is pressed under one that covers it", () => {
+  const href = CHECKOUT_PAGES["amazon-now"].url;
+  const code = openCartDrawer("amazon-now", href, coverScript);
+  assert.ok(code);
+  const dialog = (box: string) =>
+    `<div role="dialog" box="${box}" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Welcome<button aria-label="Close">x</button></div>`;
+  /** `gone`: the look at the page before which the dialog closes. */
+  const presses = (over: string, gone?: number) => {
+    const { document, ...screen } = layout(
+      `<main box="0 0 400 800"><p box="20 100 100 30">Milk ₹27</p><button aria-label="Go to cart" box="300 10 80 40">Cart</button></main>${over}`,
+    );
+    const pressed: (string | null)[] = [];
+    document.addEventListener("click", (event) =>
+      pressed.push((event.target as Element).getAttribute("aria-label")),
+    );
+    let looks = 0;
+    const window = {};
+    runInNewContext(code, {
+      ...screen,
+      document,
+      window,
+      top: window,
+      location: { href },
+      setTimeout: (fn: () => void) => {
+        if (++looks === gone)
+          document.querySelector('[role="dialog"]')?.remove();
+        fn();
+      },
+    });
+    return pressed;
+  };
+  assert.deepEqual(presses(""), ["Go to cart"]);
+  assert.deepEqual(presses(dialog("20 700 360 80")), ["Go to cart"]);
+  for (const box of ["0 0 400 800", "0 320 400 480", "280 0 120 80"])
+    assert.deepEqual(presses(dialog(box)), [], box);
+  assert.deepEqual(presses(dialog("0 0 400 800"), 5), ["Go to cart"]);
 });
 
 test("hidden cart pages load their product page once and never checkout pages", () => {
