@@ -343,6 +343,8 @@ export function runJobs<T>(options: {
   timers?: Timers;
   parallel?: number;
   abort?: (result: T) => boolean;
+  /** A result after which that store's waiting jobs are dropped; the others go on. */
+  refused?: (result: T) => boolean;
 }) {
   const timers = options.timers ?? realTimers;
   const queue = [...options.jobs];
@@ -361,6 +363,9 @@ export function runJobs<T>(options: {
     results.set(id, result);
     options.update(run.job, result);
     if (options.abort?.(result)) queue.length = 0;
+    if (options.refused?.(result))
+      for (let i = queue.length - 1; i >= 0; i--)
+        if (queue[i]?.provider === run.job.provider) queue.splice(i, 1);
     fill();
   }
 
@@ -371,8 +376,12 @@ export function runJobs<T>(options: {
   }
 
   function fill() {
-    while (queue.length && active.size < (options.parallel ?? MAX_PARALLEL)) {
-      const job = queue.shift() as Job;
+    while (active.size < (options.parallel ?? MAX_PARALLEL)) {
+      // One page per store: a refusal must be known before that store is asked again.
+      const busy = new Set([...active.values()].map((run) => run.job.provider));
+      const next = queue.findIndex((job) => !busy.has(job.provider));
+      if (next < 0) break;
+      const [job] = queue.splice(next, 1) as [Job];
       active.set(job.id, { job, timer: limit(job) });
     }
     options.mount([...active.values()].map((run) => run.job));
@@ -437,7 +446,8 @@ export type StoreResult = {
       unconfirmed?: { reason: Attention; url: string };
     }
   | { status: "no_results" }
-  | { status: "attention"; reason: Attention; url: string }
+  /** `busy`: HTTP 503, so the set-up doesn't ask the store again by itself. */
+  | { status: "attention"; reason: Attention; url: string; busy?: true }
   | { status: "timed_out"; url: string }
 );
 
@@ -529,6 +539,7 @@ export function settleSearch(
         event.statusCode === 404
           ? (minutesFallback(job.url, event.statusCode) ?? job.url)
           : job.url,
+      ...(event.statusCode === 503 && { busy: true as const }),
       diagnostic: describe(event.reason ?? "error", 0, "not parsed"),
     };
   if (
@@ -635,6 +646,20 @@ export function settleSearch(
         ...session,
       }
     : { status: "no_results", diagnostic, ...session };
+}
+
+/** Says each of the stores once, when the first page for it starts to load. */
+export function onFirstPage(
+  stores: readonly Provider[],
+  tell: (started: Provider[]) => void,
+) {
+  const waiting = new Set(stores);
+  return (active: readonly Job[]) => {
+    const started = active
+      .map((job) => job.provider)
+      .filter((provider) => waiting.delete(provider));
+    if (started.length) tell(started);
+  };
 }
 
 export function startSearch(options: {

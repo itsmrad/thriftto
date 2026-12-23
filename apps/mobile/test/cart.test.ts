@@ -369,6 +369,20 @@ test("a login, location, captcha or error page aborts the rest", () => {
   }
 });
 
+test("a check page met by an add is reported as a check", () => {
+  const web = fakeCheckout(threeItems());
+  web.run?.event(`zepto:${pvid}`, {
+    type: "error",
+    url: url(pvid),
+    reason: "captcha",
+  });
+  const [first] = web.outcomes() ?? [];
+  assert.equal(
+    first?.result && "reason" in first.result && first.result.reason,
+    "captcha",
+  );
+});
+
 test("price changes and partial adds are reported, not hidden", () => {
   const web = fakeCheckout(threeItems());
   web.reply(`zepto:${pvid}`, {

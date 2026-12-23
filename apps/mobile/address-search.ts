@@ -36,8 +36,23 @@ function asks(field: Element): "location" | "secret" | "phone" | undefined {
   )
     return "location";
   if (/\botp\b|password/i.test(hint)) return "secret";
-  if (field.matches('[type="tel"]') || /phone|mobile/i.test(hint))
-    return "phone";
+  if (/phone|mobile/i.test(hint)) return "phone";
+  // A PIN is typed on a phone keypad, too, and only the words beside the field may say so.
+  if (field.matches('[type="tel"]'))
+    return /\b(?:pin|postal)[\s_-]*code\b/i.test(beside(field)) &&
+      !/phone|mobile|number|\botp\b|password/i.test(beside(field))
+      ? "location"
+      : "phone";
+}
+
+/** The words of a field's own small block: the nearest one with any, if no other field shares it. */
+function beside(field: Element) {
+  let block = field.parentElement;
+  while (block && !block.textContent?.trim()) block = block.parentElement;
+  if (!block || within(block, "input").length > 1) return "";
+  // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden words.
+  const words = block.innerText ?? block.textContent ?? "";
+  return words.length > 200 ? "" : words;
 }
 
 /** What lies on top at this point: the sheet itself, or what dims the whole page behind one. */
@@ -77,8 +92,8 @@ const signInWords =
 const typingWords =
   /\b(?:enter|verify|confirm|type)\b[^.!?]{0,30}\b(?:phone|mobile|number|code|digits)\b/i;
 
-const within = (dialog: Element, selector: string) =>
-  [...dialog.querySelectorAll(selector)].filter(visible);
+const within = (root: Element, selector: string) =>
+  [...root.querySelectorAll(selector)].filter(visible);
 function wording(dialog: HTMLElement) {
   const labels = [
     dialog,
@@ -100,15 +115,15 @@ function wants(dialog: HTMLElement) {
 
 /**
  * What an open sheet is. "login" needs proof, as it picks the word the user sees: a password or code field,
- * a phone field beside words of a sign-in, or such words and no address.
+ * or, on a sheet that lies over the page, words of a sign-in beside a phone field or without an address.
  * "covered" needs none: a sheet over the page that wants something typed may be a wall, so nothing behind it counts.
+ * An offer to sign in that covers nothing is neither: a guest can use the page.
  */
 function sheet(dialog: HTMLElement): Page | undefined {
   const fields = within(dialog, "input").map(asks);
   const text = wording(dialog);
-  const signIn = signInWords.test(text);
   const phone = fields.includes("phone") && !fields.includes("location");
-  if (fields.includes("secret") || (phone && signIn)) return "login";
+  if (fields.includes("secret")) return "login";
   if (
     !phone &&
     (fields.includes("location") ||
@@ -119,8 +134,8 @@ function sheet(dialog: HTMLElement): Page | undefined {
       /\b(?:location|pin\s*code|address(?:es)?|postal.code)\b/i.test(text))
   )
     return "location";
-  if (signIn) return "login";
-  if (wants(dialog) && covers(dialog)) return "covered";
+  if (wants(dialog) && covers(dialog))
+    return signInWords.test(text) ? "login" : "covered";
 }
 
 const shown = (selector: string) =>

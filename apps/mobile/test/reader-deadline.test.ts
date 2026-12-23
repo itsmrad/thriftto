@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -28,6 +29,10 @@ const cards: Partial<Record<Provider, (n: number) => string>> = {
     `<div role="button" data-pf="" data-product-id="23${n}"><div>Sample Milk ${n}</div><div>500 ml</div><span>₹2${n}</span><div role="button" data-pf="">ADD</div></div>`,
   instamart: (n) =>
     `<div><div data-testid="item-collection-card-full"><img alt="Sample Milk ${n}"><button data-testid="buttonpair-add" aria-label="Add item to cart"></button></div><div><div>500 ml</div><div><div>₹2${n}</div></div></div></div>`,
+  bigbasket: (n) =>
+    `<li><div><a href="/pd/40012${n}/sample-milk-${n}/"><img alt="Sample Milk ${n} 1 L" src="https://www.bbassets.com/media/uploads/p/s/40012${n}_8-sample-milk.jpg"></a></div><div><h3><a href="/pd/40012${n}/sample-milk-${n}/"><div><div>Sample</div><div>10 mins</div></div><div>Sample Milk ${n}</div></a><div><p>1 L </p></div></h3></div><div><span>₹2${n}</span></div><div role="group"><button><p>Add</p></button></div></li>`,
+  "flipkart-minutes": (n) =>
+    `<article data-id="SAMPLE123456789${n}"><a href="/sample/p/itm0123456789ab${n}?marketplace=HYPERLOCAL&pid=SAMPLE123456789${n}" aria-label="Sample Milk ${n}">Milk</a><span>500 ml</span><span>₹2${n}</span><button>Add</button></article>`,
 };
 const listing = (provider: Provider, count: number) =>
   Array.from({ length: count }, (_, i) => cards[provider]?.(i + 1)).join("");
@@ -139,6 +144,7 @@ function play(t: TestContext, options: Play) {
           getComputedStyle: (el: Element) => ({
             visibility: "visible",
             position: el.matches("i") ? "fixed" : "static",
+            textDecorationLine: "none",
           }),
         }),
         Date,
@@ -335,6 +341,34 @@ test("two offers to sign in and no products are no proof of a sign-in, and never
     );
 });
 
+test("an offer to sign in for the cart, a checkout or items added before is no wall on an empty page", (t) => {
+  const header = "<header><button>Log in</button></header>";
+  for (const provider of everyStore) {
+    const read = (html: string) =>
+      play(t, { provider, ends: [1_000], page: () => html }).outcome;
+    for (const words of [
+      "Login to see the items you added previously",
+      "Log in to view items in your cart",
+      "Login to see products in your cart",
+      "Login to proceed to checkout",
+      "Sign in to continue shopping",
+      "Log in to continue with your order",
+    ]) {
+      assert.equal(read(`<p>${words}</p>`), "no_results", provider + words);
+      // Two offers stay unproven, as on any empty page.
+      assert.equal(read(`${header} <p>${words}</p>`), "error", words);
+    }
+    for (const words of [
+      "Log in to see prices",
+      "Log in to continue",
+      "Sign in to view our products",
+      "Login to see all results",
+      "Sign in to continue to the store",
+    ])
+      assert.equal(read(`<p>${words}</p>`), "login", provider + words);
+  }
+});
+
 test("a sign-in wall is reported as one at every store: by its field, its sheet or its words", (t) => {
   for (const provider of everyStore)
     for (const html of [
@@ -397,6 +431,40 @@ test("an address sheet that also offers a sign-in asks for the address, with or 
           "location",
           `${provider}, ${count} cards: ${sheet}`,
         );
+});
+
+test("a phone keypad's field for the PIN, named only by the words beside it, asks for a place", (t) => {
+  const offer = "<button>Login to see saved addresses</button>";
+  const field = '<input type="tel" maxlength="6">';
+  const read = (provider: Provider, sheet: string, count: number) =>
+    play(t, {
+      provider,
+      ends: [1_000],
+      page: () =>
+        `<div role="dialog">${sheet}</div>${listing(provider, count)}`,
+    }).outcome;
+  for (const provider of everyStore)
+    for (const count of cards[provider] ? [0, 2] : [0]) {
+      for (const sheet of [
+        `<p>Enter your PIN code</p>${field}${offer}`,
+        `<div><p>Enter your PIN code</p><div>${field}</div></div>${offer}`,
+        `<div><span>Pincode</span>${field}</div><p>Log in with your phone for offers</p>`,
+        `<p>Enter your PIN code</p>${field.replace("tel", "number")}${offer}`,
+      ])
+        assert.equal(
+          read(provider, sheet, count),
+          "location",
+          provider + sheet,
+        );
+      for (const sheet of [
+        `<p>Enter phone number</p>${field}<button>Log in</button>`,
+        `<div><p>Log in</p>${field}</div><p>We deliver to your PIN code</p>`,
+        `<p>Log in with your phone. We deliver to your PIN code</p>${field}`,
+        // The words belong to the field beside the phone's.
+        `<div><p>PIN code</p><input>${field}</div><p>Log in</p>`,
+      ])
+        assert.equal(read(provider, sheet, count), "login", provider + sheet);
+    }
 });
 
 test("a sheet beside prices that asks for nothing doesn't hide them", (t) => {
@@ -488,6 +556,143 @@ test("a sheet that covers nothing leaves the prices, one over the middle or with
     const run = read(on, html);
     assert.equal(run.outcome, "error", name);
     assert.match(run.result.diagnostic ?? "", / · searchIncomplete$/, name);
+  }
+});
+
+test("a sign-in offer that covers nothing leaves a guest the prices, at every store", (t) => {
+  const jiomart = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const offers = [
+    "<p>Login for offers</p>",
+    "<p>Sign in for free delivery</p><button>Not now</button>",
+    '<p>Login for offers</p><input type="tel" placeholder="Phone number">',
+  ];
+  for (const provider of everyStore) {
+    const products = provider === "jiomart" ? jiomart : listing(provider, 2);
+    const read = (sheet: string, on: Play["on"], page = products) =>
+      play(t, {
+        provider,
+        ends: [1_000],
+        page: () => `${sheet}<i></i>${page}`,
+        ...(on && { on }),
+      });
+    const free = read("", () => "body").count;
+    assert.ok(free > 0, provider);
+    for (const offer of offers) {
+      const sheet = `<div role="dialog">${offer}</div>`;
+      const at = `${provider}: ${offer}`;
+      // A bar at the bottom edge, below the lowest of the nine points.
+      const bar = (y: number) => (y > 700 ? "[role=dialog]" : "body");
+      assert.equal(read(sheet, bar).count, free, at);
+      assert.equal(read(sheet, bar, "").outcome, "no_results", at);
+      // Over the middle, dimming the page, marked as modal or not measurable, it is a wall.
+      for (const [html, on] of [
+        [sheet, (y: number) => (y > 300 ? "[role=dialog] p" : "body")],
+        [sheet, () => "i"],
+        [sheet.replace("role", 'aria-modal="true" role'), () => "body"],
+        [sheet, undefined],
+      ] as const)
+        assert.equal(read(html, on).outcome, "login", at);
+    }
+    for (const secret of [
+      '<input type="password">',
+      '<input autocomplete="one-time-code">',
+      '<input placeholder="Enter OTP">',
+    ])
+      assert.equal(
+        read(`<div role="dialog">Login${secret}</div>`, () => "body").outcome,
+        "login",
+        provider + secret,
+      );
+    // The phone sheet over the page still stops every price.
+    assert.equal(read(phoneSheet, () => "[role=dialog]").outcome, "error");
+  }
+});
+
+test("a sign-in address that shows a check is a check", () => {
+  const { document } = parseHTML(
+    "<html><body><p>Verify you are human</p></body></html>",
+  );
+  Object.defineProperty(document.body, "innerText", {
+    get: () => document.body.textContent,
+  });
+  // The reader's own page check, as it is bundled into a page.
+  const { buildSync } = require("esbuild") as typeof import("esbuild");
+  const [script] = buildSync({
+    entryPoints: [require.resolve("../page-state.ts")],
+    bundle: true,
+    write: false,
+    format: "iife",
+    globalName: "reader",
+  }).outputFiles;
+  assert.equal(
+    runInNewContext(`${script?.text}reader.pageState(0)`, {
+      document,
+      location: new URL("https://www.zepto.com/login"),
+    }),
+    "captcha",
+  );
+});
+
+test("a lost location permission is a place prompt, not a refusal", (t) => {
+  for (const provider of ["blinkit", "instamart", "flipkart-minutes"] as const)
+    assert.equal(
+      play(t, {
+        provider,
+        ends: [9_000],
+        page: () =>
+          '<div role="dialog">Location access denied. Select your delivery location</div>',
+      }).outcome,
+      "location",
+      provider,
+    );
+  assert.equal(
+    play(t, {
+      provider: "blinkit",
+      ends: [9_000],
+      page: () =>
+        "<p>Our systems have detected unusual traffic from your computer network.</p>",
+    }).outcome,
+    "captcha",
+  );
+});
+
+test("a check beside products wins over them at every store", (t) => {
+  for (const provider of ["blinkit", "zepto"] as const)
+    assert.equal(
+      play(t, {
+        provider,
+        ends: [9_000],
+        page: () => `<p>Verify you are human</p>${listing(provider, 2)}`,
+      }).outcome,
+      "captcha",
+      provider,
+    );
+});
+
+test("a check seen once is the answer at once, though the products beside it stay", (t) => {
+  for (const provider of [
+    "blinkit",
+    "zepto",
+    "instamart",
+    "flipkart-minutes",
+  ] as const) {
+    const run = play(t, {
+      provider,
+      ends: [1_000],
+      page: (ms) =>
+        (ms < 1_500 ? "<p>Verify you are human</p>" : "") +
+        listing(provider, 2),
+    });
+    assert.equal(run.outcome, "captcha", provider);
+    assert.ok(run.ms < 1_500, `${provider} at ${run.ms}`);
   }
 });
 
