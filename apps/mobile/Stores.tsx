@@ -19,6 +19,7 @@ import {
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Modal,
   ScrollView,
   StatusBar,
@@ -623,6 +624,7 @@ export function StorePage({
   observe,
   displayArea,
   background = false,
+  hurry = false,
   synced,
   accepted,
   located,
@@ -644,6 +646,8 @@ export function StorePage({
   displayArea?: Area | undefined;
   observe?: ReturnType<typeof useConnected>["observe"];
   background?: boolean;
+  /** Another store waits: a set-up page that stays silent gives up its place early. */
+  hurry?: boolean;
   synced?: () => void;
   /** The store took the location; only its prices are left to check. */
   accepted?: (pinNotShown: boolean) => void;
@@ -838,6 +842,26 @@ export function StorePage({
     );
     return () => clearTimeout(timer);
   }, [background, page.provider]);
+  const [hurried] = useState(hurry);
+  const silence = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // A page that looks up its map point first hasn't started yet.
+  const awaited =
+    hurried && located === undefined && !(lookup && point === undefined);
+  useEffect(() => {
+    if (!awaited) return;
+    silence.current = setTimeout(
+      () => onTimeout("retry", false, false, "no answer in time"),
+      storeTimeout(page.provider),
+    );
+    // Silence while the app is away says nothing about the store: then 3x, as before.
+    const away = AppState.addEventListener("change", () =>
+      clearTimeout(silence.current),
+    );
+    return () => {
+      away.remove();
+      clearTimeout(silence.current);
+    };
+  }, [awaited, page.provider]);
   /** The page itself was refused or showed a check. */
   const halted = useRef(false);
   /** Loads the store's page once more, from the start. */
@@ -1008,6 +1032,7 @@ export function StorePage({
   });
   useEffect(() => resume(), []);
   function beginLocation(url: string) {
+    clearTimeout(silence.current);
     if (
       !sync ||
       !isLocationPage(url) ||
@@ -1216,6 +1241,7 @@ export function StorePage({
             fallback("retry");
           },
           onHttpError: ({ nativeEvent }) => {
+            clearTimeout(silence.current);
             // Only the main page reports here, wherever on the store it is.
             if (settled.current) return;
             if (refusedStatus(nativeEvent.statusCode)) return stop("blocked");
@@ -1294,6 +1320,7 @@ export function StorePage({
               addressUrl === page.uri &&
               signInRedirect(page.uri, request.url)
             ) {
+              clearTimeout(silence.current);
               opened.current = false;
               observe?.(page.provider, "recheck");
               setUri("https://www.amazon.in/");
