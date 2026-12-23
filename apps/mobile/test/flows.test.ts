@@ -5395,8 +5395,12 @@ test("a store that stays unconfirmed keeps its place in the list", async () => {
   assert.deepEqual(unshown(), ["zepto"]);
   // A new area keeps the store known; forgetting the location doesn't.
   const states = () => Object.entries(find("store-state").props.states);
+  act(() => find("store-state").props.record("amazon-now", "login"));
   act(() => find("store-state").props.reset());
-  assert.deepEqual(states(), [["zepto", "address"]]);
+  assert.deepEqual(states(), [
+    ["zepto", "address"],
+    ["amazon-now", "address"],
+  ]);
   act(() => find("store-state").props.reset(true));
   assert.deepEqual(states(), []);
   act(() => renderer.unmount());

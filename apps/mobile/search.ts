@@ -218,7 +218,8 @@ export function restoreConnections(
         state === "retry"
       )
         states[provider] =
-          provider === "flipkart-minutes" && state === "login"
+          state === "login" &&
+          (provider === "flipkart-minutes" || provider === "amazon-now")
             ? "address"
             : state;
       else if (

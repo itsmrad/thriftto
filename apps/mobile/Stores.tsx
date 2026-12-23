@@ -1771,10 +1771,7 @@ export function ConnectStores({
         !after || PROVIDERS.indexOf(provider) > PROVIDERS.indexOf(after),
     ) ?? remaining[0];
   const accessFor = (provider: Provider) =>
-    states[provider] ??
-    (area?.locality && provider === "amazon-now"
-      ? "address"
-      : initialConnection(provider));
+    states[provider] ?? initialConnection(provider);
   const ownPage = (provider: Provider): Visible => ({
     provider,
     uri: accountPages?.[provider] ?? STORES[provider].start,

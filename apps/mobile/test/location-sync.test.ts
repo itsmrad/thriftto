@@ -23,17 +23,36 @@ const headers: Record<Provider, string> = {
 const area = { locality: "Sample Area", pin: "400001" };
 const named = `${area.locality}, Sample City`;
 
-test("Minutes and Now start at the address page, including legacy Minutes login", () => {
+test("Minutes and Now start at the address page, including a saved old login", () => {
   for (const provider of ["flipkart-minutes", "amazon-now"] as const) {
     assert.equal(initialConnection(provider), "address");
     assert.equal(setupPage(provider).mode, "address");
+    assert.equal(
+      restoreConnections(`{"${provider}":"login"}`, null, null)[provider],
+      "address",
+    );
   }
+  // Other stores keep what they saved.
   assert.equal(
-    restoreConnections('{"flipkart-minutes":"login"}', null, null)[
-      "flipkart-minutes"
-    ],
-    "address",
+    restoreConnections('{"zepto":"login"}', null, null).zepto,
+    "login",
   );
+});
+
+test("a password or code field at Minutes and Now is still a sign-in", () => {
+  for (const provider of ["flipkart-minutes", "amazon-now"] as const)
+    for (const field of [
+      '<input type="password">',
+      '<input autocomplete="one-time-code">',
+    ])
+      assert.deepEqual(
+        signInLooks(
+          `<p>Login to see saved addresses</p><input placeholder="Search for area"><form>${field}</form>`,
+          { provider },
+        ),
+        ["login", 1],
+        `${provider} ${field}`,
+      );
 });
 
 function run(provider: Provider, mode = "match") {
@@ -818,10 +837,14 @@ test("the development log says what a header shows, as yes or no", () => {
   assert.equal(facts("Sector 5, 201301"), "pinShown areaPart");
 });
 
-/** Zepto's page with these parts; `wait` runs before each further look. */
+/** A store's page, Zepto's unless named, with these parts; `wait` runs before each further look. */
 function signInLooks(
   html: string,
-  { check = false, wait = (_: Document) => {} } = {},
+  {
+    check = false,
+    wait = (_: Document) => {},
+    provider = "zepto" as Provider,
+  } = {},
 ) {
   const { document, window: dom } = parseHTML(
     `<html><body>${html}</body></html>`,
@@ -845,7 +868,7 @@ function signInLooks(
     top: window,
     document,
     location: { href, pathname: "/" },
-    target: { provider: "zepto", ...area, url: href, token: "test", check },
+    target: { provider, ...area, url: href, token: "test", check },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
     setTimeout: (fn: () => void) => {
