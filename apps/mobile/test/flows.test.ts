@@ -2092,6 +2092,21 @@ function zeptoPage(props: Record<string, unknown> = {}) {
           return { cancel() {} };
         },
       },
+      "./ui": {
+        palette: {},
+        scheme: "light",
+        design: { ios: true },
+        Button: "button",
+        Bar: "bar",
+        Icon: "icon",
+        Mark: "mark",
+        Material: "material",
+        Sheet: "sheet",
+        Skeleton: "skeleton",
+        StoreMark: "store",
+        useQuoteTime: () => new Date(),
+        useReducedMotion: () => true,
+      },
       "./capture.bundle": require("../capture.bundle.ts"),
     },
     "StorePage",
@@ -2109,7 +2124,7 @@ function zeptoPage(props: Record<string, unknown> = {}) {
     done,
     web,
     uri,
-    start: () => act(() => web().onLoadStart()),
+    start: () => act(() => web().onLoadStart({ nativeEvent: { url: uri } })),
     load: (url = uri) => act(() => web().onLoad({ nativeEvent: { url } })),
     answer: (state: string) =>
       act(() =>
