@@ -3244,6 +3244,24 @@ test("BigBasket shows its guest login step and offers only the original basket e
   act(() => renderer.unmount());
 });
 
+test("JioMart's cart says one clear line about signing in, whatever way JioMart asks", () => {
+  const uri = "https://www.jiomart.com/cart";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page: { provider: "jiomart", mode: "checkout", uri } },
+    {},
+    "StorePage",
+  );
+  const shows = (url: string, line: RegExp) => {
+    act(() => find("web").props.onLoad({ nativeEvent: { url } }));
+    assert.match(JSON.stringify(renderer.toJSON()), line);
+  };
+  // A sign-in sheet inside the cart page changes no address.
+  shows(uri, /If JioMart asks you to sign in, do that first\./);
+  shows("https://www.jiomart.com/login", /You'll sign in on JioMart/);
+  act(() => renderer.unmount());
+});
+
 test("Amazon guest verification starts directly on the public listing after PIN sync", () => {
   const page = require("../search.ts").setupPage("amazon-now", "address");
   const { renderer, find } = renderScreen(
