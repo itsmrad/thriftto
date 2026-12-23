@@ -5730,28 +5730,6 @@ test('Zepto\'s last window: "Confirm Action" is pressed once after our own row, 
     }
 });
 
-test("Zepto's header is not pressed a second time while the window that the first press opened still stands", () => {
-  const field =
-    '<input id="field" placeholder="Search a new address" box="20 160 360 40">';
-  // Small, without a mark, and its field comes after the second try's time.
-  const low = { marks: "", box: "0 100 400 280" };
-  const { pressed, typed } = zeptoSigned(field, { ...low, late: 20 });
-  assert.deepEqual(pressed, ["open"]);
-  assert.deepEqual(typed, ["Sample Area, Sample City"]);
-  // Over the whole page, or with the header alone free, no second press comes at all.
-  for (const box of ["0 0 400 800", "0 60 400 740", "0 300 400 500"])
-    assert.deepEqual(
-      zeptoSigned("", { marks: "", box }).pressed,
-      ["open"],
-      box,
-    );
-  // Nothing opened: the second try stays.
-  assert.deepEqual(zeptoSigned("", { ...low, opens: false }).pressed, [
-    "open",
-    "open",
-  ]);
-});
-
 test("a header of Zepto's that was the same before counts only once its last window has closed", () => {
   const same = { before: "Block B", after: "Block B" };
   assert.equal(zeptoMap(same).state, "mapped");
@@ -6572,6 +6550,28 @@ test("BigBasket's Allow is pressed once, only within the user's limits", () => {
     assert.deepEqual(question(options).pressed, [], why);
   // Not pressed means the user's to tap, at once.
   assert.equal(question({ target: { placed: false } }).state, "manual");
+});
+
+test("Zepto's header is not pressed a second time while the window that the first press opened still stands", () => {
+  const field =
+    '<input id="field" placeholder="Search a new address" box="20 160 360 40">';
+  // Small, without a mark, and its field comes after the second try's time.
+  const low = { marks: "", box: "0 100 400 280" };
+  const { pressed, typed } = zeptoSigned(field, { ...low, late: 20 });
+  assert.deepEqual(pressed, ["open"]);
+  assert.deepEqual(typed, ["Sample Area, Sample City"]);
+  // Over the whole page, or with the header alone free, no second press comes at all.
+  for (const box of ["0 0 400 800", "0 60 400 740", "0 300 400 500"])
+    assert.deepEqual(
+      zeptoSigned("", { marks: "", box }).pressed,
+      ["open"],
+      box,
+    );
+  // Nothing opened: the second try stays.
+  assert.deepEqual(zeptoSigned("", { ...low, opens: false }).pressed, [
+    "open",
+    "open",
+  ]);
 });
 
 /** The slow look after the user's own pick: one header text for each look. */
