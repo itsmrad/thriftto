@@ -1,8 +1,10 @@
 """Test-only: patch the checkout on the runner for one build of the typing check.
 
-Usage: variant.py fix|base
-  fix   the repair as it is
-  base  the app before the repair
+Usage: variant.py fix|base|later|alone
+  fix    the repair as it is
+  base   the app before the repair
+  later  the clear button gives the box the focus only once the empty box is drawn
+  alone  the clear button leaves the focus alone
 Every build logs what the search box does, so no screen has to be read while typing.
 """
 import sys
@@ -31,4 +33,10 @@ swap(
     "        onFocus={() => {\n"
     '          console.log("[field] focus");\n',
 )
+build = sys.argv[1]
+clear = '            change("");\n            input.current?.focus();\n'
+if build == "later":
+    swap(clear, '            change("");\n            requestAnimationFrame(() => setTimeout(() => input.current?.focus()));\n')
+if build == "alone":
+    swap(clear, '            change("");\n')
 path.write_text(source)

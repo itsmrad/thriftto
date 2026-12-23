@@ -1,4 +1,4 @@
-"""Typing and Back on the emulator. Usage: check.py <out-dir> type|screens|setup|paybar <build> light|dark
+"""Typing and Back on the emulator. Usage: check.py <out-dir> type|clear|screens|setup|paybar <build> light|dark
 
 Every case is one line, OK or WRONG. Wrong lines of the repaired build fail the run; the other
 builds are there to show the fault, so theirs do not.
@@ -116,6 +116,59 @@ def after_clear(name, pause):
     keyboard()
     time.sleep(2)
     typed(name, "oil", pause)
+
+
+def connection():
+    """Which box the system thinks the keyboard writes to."""
+    text = shell("dumpsys input_method", check=False)
+    keep = r"mServedView=|mNextServedView=|mCurClient=|mBoundToMethod=|mInputStarted=|mInputConnection=|fallbackInputConnection|restarting=|mInputEditorInfo|initialSelStart|mStartInputConnection"
+    return [line.strip()[:160] for line in text.splitlines() if re.search(keep, line)][:14]
+
+
+def clear_and_type(name, pause):
+    """The clear button without the keyboard: where the box doesn't get the focus, it is tapped."""
+    fresh()
+    results()
+    shell("logcat -c")
+    tap("^Clear search$")
+    time.sleep(2)
+    if "mInputShown=true" not in shell("dumpsys input_method", check=False):
+        tap_box()
+    typed(name, "oil", pause)
+    if field() != "oil":
+        note("      " + " / ".join(connection()))
+
+
+def clear_while_typing(name, pause):
+    fresh()
+    tap_box()
+    keys("milk", 0.8)
+    time.sleep(1)
+    shell("logcat -c")
+    tap("^Clear search$")
+    time.sleep(1)
+    typed(name, "oil", pause)
+
+
+def after_back(name, pause):
+    fresh()
+    results()
+    shell(BACK)
+    wait("^Search for Milk$")
+    time.sleep(1)
+    shell("logcat -c")
+    tap_box()
+    typed(name, "oil", pause)
+
+
+def clearing():
+    for pace, pause in (("slow", 0.8), ("quick", 0.05)):
+        for run in (1, 2, 3, 4):
+            case(f"clear button on the results, then oil, {pace}, {run}", clear_and_type, pause)
+        for run in (1, 2):
+            case(f"clear button while typing, then oil, {pace}, {run}", clear_while_typing, pause)
+        if build != "base":
+            case(f"Back from the results, then oil, {pace}", after_back, pause)
 
 
 def tap_twice(name):
@@ -423,6 +476,6 @@ def onboard():
 shell(f"cmd uimode night {'yes' if theme == 'dark' else 'no'}")
 if job != "paybar":
     onboard()
-{"type": typing, "screens": screens, "setup": setups, "paybar": paybar}[job]()
+{"type": typing, "clear": clearing, "screens": screens, "setup": setups, "paybar": paybar}[job]()
 note(f"{job} {build} {theme}: {wrong} wrong")
 sys.exit(1 if wrong and build == "fix" else 0)

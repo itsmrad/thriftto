@@ -93,9 +93,10 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - screens fix light
-          - screens base light
-          - paybar fix light
+          - clear base light
+          - clear fix light
+          - clear later light
+          - clear alone light
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
