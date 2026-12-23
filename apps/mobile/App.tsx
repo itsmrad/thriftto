@@ -995,7 +995,7 @@ function Compare() {
 
   const searchAgain = useEffectEvent(({ text, asked }: Unanswered) => {
     // A search that never started is still the user's; one the app repeats is not.
-    if (text === query && draft === query && !searched)
+    if (text && text === query && draft === query && !searched)
       submit(text, area, connected, asked);
   });
   // It waits while the box is in use, as a search would take the keyboard away, and while a

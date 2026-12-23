@@ -2650,6 +2650,30 @@ test("a store that answers after Back doesn’t bring the results back", () => {
   act(() => app.renderer.unmount());
 });
 
+test("after Back, a store that connects again starts no empty search", () => {
+  const app = android();
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() => app.find("chooser").props.syncAll());
+  app.back();
+  app.search("milk");
+  app.answer("blinkit", foundMilk);
+  app.back();
+  const setUp = app.renderer.root.findAll(
+    (node) => String(node.type) === "page",
+  );
+  const blinkit = setUp.find(
+    (node) => node.props.page.provider === "blinkit",
+  )?.props;
+  assert.ok(blinkit);
+  act(() => blinkit.done());
+  assert.ok(app.shows("home"));
+  assert.doesNotMatch(
+    JSON.stringify(app.renderer.toJSON()),
+    /Enter a grocery to compare/,
+  );
+  act(() => app.renderer.unmount());
+});
+
 test("Back closes what lies on top first, one layer at a time", () => {
   const app = android();
   app.search("milk");
