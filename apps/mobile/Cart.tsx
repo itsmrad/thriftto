@@ -22,10 +22,12 @@ import {
   PIN_KEY,
   paise,
   parseCart,
+  readWhole,
   restoredPin,
   setPinned,
   setQuantity,
   startCheckout,
+  UNREADABLE_CART_KEY,
   untouched,
   updatePrice,
 } from "./cart";
@@ -123,18 +125,33 @@ async function keepSavedArea() {
   await AsyncStorage.setItem(INSTALLED_KEY, "1").catch(() => {});
   await AsyncStorage.removeItem(ERASE_KEY).catch(() => {});
   await SecureStore.deleteItemAsync(TOKEN_KEY).catch(() => {});
+  // An old address outside the secure storage that was broken.
+  await AsyncStorage.removeItem(PIN_KEY).catch(() => {});
 }
 
 async function readArea() {
   await forgetEarlierInstall();
   const secure = await SecureStore.getItemAsync(PIN_KEY);
-  const legacy = await AsyncStorage.getItem(PIN_KEY).catch(() => null);
+  const legacy = await AsyncStorage.getItem(PIN_KEY).catch((error) => {
+    if (secure === null) throw error;
+    return null;
+  });
+  const saved = secure ?? legacy;
+  const area = restoreArea(saved);
+  if (saved && !area) throw new Error("The saved address is broken");
   if (legacy !== null) {
-    if (!secure && restoreArea(legacy))
+    if (!secure && area)
       await SecureStore.setItemAsync(PIN_KEY, legacy, protectedArea);
     await AsyncStorage.removeItem(PIN_KEY).catch(() => {});
   }
-  return secure ?? legacy;
+  return area ?? null;
+}
+
+/** Tries once more. Undefined means it couldn't be read, null that nothing is saved. */
+function readTwice<T>(read: () => Promise<T>) {
+  return read()
+    .catch(read)
+    .catch(() => undefined);
 }
 
 export function useCart() {
@@ -143,34 +160,96 @@ export function useCart() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const latest = useRef(cart);
   const writes = useRef(Promise.resolve(true));
+  /** What still can't be read. Without the cart, its PIN isn't known, so the address waits too. */
+  const [unread, setUnread] = useState<"cart" | "area">();
+  const [cartBroken, setCartBroken] = useState(false);
+  /** Reading the cart again, on request, failed too. */
+  const [cartStuck, setCartStuck] = useState(false);
+  /** Changes made before the saved cart was read. */
+  const held = useRef<((current: CartItem[]) => CartItem[])[] | undefined>([]);
+  /** False when the saved cart couldn't be read, or not kept where a write would lose it. */
+  async function openCart(raw: string | null | undefined) {
+    if (!held.current) return true;
+    if (raw === undefined) return false;
+    const items = parseCart(raw, (clean) => {
+      writes.current = writes.current.then(() => persistCart(clean));
+    });
+    if (raw !== null && !readWhole(raw, items)) {
+      try {
+        const kept = await AsyncStorage.getItem(UNREADABLE_CART_KEY);
+        if (!kept?.includes(raw))
+          await AsyncStorage.setItem(
+            UNREADABLE_CART_KEY,
+            kept ? `${kept}\n${raw}` : raw,
+          );
+      } catch {
+        return false;
+      }
+      setCartBroken(true);
+    }
+    // A second tap on "Try again" may have been faster.
+    if (!held.current) return true;
+    const waiting = held.current;
+    held.current = undefined;
+    latest.current = items;
+    setCart(items);
+    for (const change of waiting) void update(change);
+    return true;
+  }
+  async function readSaved() {
+    const [raw, area] = await Promise.all([
+      held.current ? readTwice(() => AsyncStorage.getItem(CART_KEY)) : null,
+      readTwice(readArea),
+    ]);
+    if (!(await openCart(raw))) {
+      setUnread("cart");
+      setCartStuck(ready);
+    } else if (area === undefined) setUnread("area");
+    else {
+      const pin = restoredPin(latest.current, area?.pin ?? null);
+      if (pin) setSavedArea(area?.pin === pin ? area : { pin });
+      setUnread(undefined);
+    }
+    setReady(true);
+  }
+  async function startNewCart() {
+    // It may have been read while the question was open.
+    if (!held.current) return;
+    await persistCart([]);
+    await readSaved();
+  }
+  const start = useEffectEvent(readSaved);
   useEffect(() => {
-    void Promise.all([
-      AsyncStorage.getItem(CART_KEY),
-      readArea().catch(() => null),
-    ])
-      .then(([raw, saved]) => {
-        latest.current = parseCart(raw, (clean) => {
-          writes.current = writes.current.then(() => persistCart(clean));
-        });
-        const area = restoreArea(saved);
-        const pin = restoredPin(latest.current, area?.pin ?? null);
-        if (pin) setSavedArea(area?.pin === pin ? area : { pin });
-        setCart(latest.current);
-      })
-      .catch(() => setCart([]))
-      .finally(() => setReady(true));
+    void start();
   }, []);
   function update(change: (current: CartItem[]) => CartItem[]) {
+    if (held.current) {
+      held.current.push(change);
+      return Promise.resolve(false);
+    }
     const changed = change(latest.current);
     if (changed === latest.current) return writes.current;
     const next = changed.map(cleanCartImage);
+    const emptied = latest.current.length > 0 && !next.length;
     latest.current = next;
     setCart(next);
     writes.current = writes.current.then(() => persistCart(next));
+    if (emptied) {
+      // Who empties the cart also means the part of it that couldn't be shown.
+      setCartBroken(false);
+      writes.current = writes.current.then(
+        (saved) =>
+          saved &&
+          AsyncStorage.removeItem(UNREADABLE_CART_KEY).then(
+            () => true,
+            () => false,
+          ),
+      );
+    }
     return writes.current;
   }
   function savePin(area: Area | undefined) {
-    if (area) setSavedArea(area);
+    if (area && !unread) setSavedArea(area);
     writes.current = writes.current.then(() =>
       (area
         ? SecureStore.setItemAsync(
@@ -182,13 +261,29 @@ export function useCart() {
             .then(() => SecureStore.deleteItemAsync(PIN_KEY))
             .then(() => setSavedArea(undefined))
       ).then(
-        () => true,
+        () => {
+          // Nothing is left of the address that couldn't be read.
+          if (area && unread) setSavedArea(area);
+          setUnread((now) => (now === "area" ? undefined : now));
+          return true;
+        },
         () => false,
       ),
     );
     return writes.current;
   }
-  return { cart, update, ready, savedArea, savePin };
+  return {
+    cart,
+    update,
+    ready,
+    savedArea,
+    savePin,
+    unread,
+    cartBroken,
+    cartStuck,
+    readSaved,
+    startNewCart,
+  };
 }
 
 function outcomeText(item: CartItem, result: AddResult | undefined) {

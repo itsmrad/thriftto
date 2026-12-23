@@ -48,7 +48,7 @@ import {
 } from "./capture.bundle";
 import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
 import type { Area, Coordinates } from "./location";
-import { logLocationTrace } from "./location-trace";
+import { logLeftSync, logLocationTrace } from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
 import { mock } from "./mock-origin";
 import {
@@ -198,6 +198,34 @@ const shared = {
   webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
 };
 
+/** The same stores, each still to be set up. */
+const toSetUp = (states: Connections | null | undefined): Connections =>
+  Object.fromEntries(
+    PROVIDERS.filter((provider) => states?.[provider]).map((provider) => [
+      provider,
+      initialConnection(provider),
+    ]),
+  );
+
+/** The stores of a list saved for another area. */
+function knownStores(raw: string | null | undefined) {
+  try {
+    return toSetUp(JSON.parse(raw ?? "null"));
+  } catch {
+    return {};
+  }
+}
+
+/** Saved data that is cut off, or no record at all. */
+function damaged(raw: string) {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return !value || typeof value !== "object" || Array.isArray(value);
+  } catch {
+    return true;
+  }
+}
+
 export function useConnected(ready: boolean, area: Area | undefined) {
   const [sessions, setSessions] = useState<
     Partial<Record<Provider, Session | "price-gate">>
@@ -224,19 +252,27 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       });
   }
   const [states, setStates] = useState<Connections>();
+  /** Only a list that was read, or replaced on purpose, may be written. */
+  const [list, setList] = useState<"read" | "unread">();
+  /** The area changed before the list could be read. */
+  const moved = useRef(false);
   const [firstRun, setFirstRun] = useState(false);
   const scope = area?.scope;
   const [unshown, setUnshown] = useState<Provider[]>([]);
   useEffect(() => {
-    if (!ready || states) return;
+    if (!ready || list) return;
     let active = true;
-    void AsyncStorage.multiGet([
-      CONNECTED_KEY,
-      "thriftto.verifiedStores",
-      "thriftto.connectedStores",
-    ])
+    const read = () =>
+      AsyncStorage.multiGet([
+        CONNECTED_KEY,
+        "thriftto.verifiedStores",
+        "thriftto.connectedStores",
+      ]);
+    void read()
+      .catch(read)
       .then(([current, verified, legacy]) => {
         if (!active) return;
+        setList("read");
         setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
         const raw = current?.[1];
         const saved: Connections =
@@ -248,30 +284,55 @@ export function useConnected(ready: boolean, area: Area | undefined) {
                 legacy?.[1] ?? null,
                 scope,
               );
+        if (moved.current) {
+          moved.current = false;
+          return setStates((previous) => ({
+            ...knownStores(raw),
+            ...previous,
+          }));
+        }
+        // Left as it is until there is a store to save over it.
+        if (raw && damaged(raw)) return;
         if (raw && Object.keys(saved).length) {
           const restored = JSON.parse(raw);
-          if (restored?.scope !== scope) return setStates({});
-          if (Array.isArray(restored?.unshown))
-            setUnshown(
-              PROVIDERS.filter(
-                (p) => saved[p] === "connected" && restored.unshown.includes(p),
-              ),
-            );
+          if (restored?.scope !== scope)
+            return setStates((previous) => previous ?? {});
+          // Saved before rule 1, the area's name alone confirmed these two: once more.
+          // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
+          const listed = Array.isArray(restored.unshown);
+          const doubted: readonly string[] =
+            !listed && ("unshown" in restored || "placeRule" in restored)
+              ? PROVIDERS
+              : [
+                  ...(listed ? restored.unshown : []),
+                  ...(restored.placeRule === 1
+                    ? []
+                    : ["zepto", "flipkart-minutes"]),
+                ];
+          setUnshown((previous) => [
+            ...previous,
+            ...PROVIDERS.filter(
+              (p) =>
+                saved[p] === "connected" &&
+                doubted.includes(p) &&
+                !previous.includes(p),
+            ),
+          ]);
         }
         setStates((previous) => ({ ...saved, ...previous }));
       })
-      .catch(() => undefined);
+      .catch(() => active && setList("unread"));
     return () => {
       active = false;
     };
-  }, [ready, scope, states]);
+  }, [ready, scope, list]);
   useEffect(() => {
-    if (states)
+    if (ready && list === "read" && states)
       void AsyncStorage.setItem(
         CONNECTED_KEY,
-        JSON.stringify({ ...states, scope, unshown }),
+        JSON.stringify({ ...states, scope, unshown, placeRule: 1 }),
       ).catch(() => undefined);
-  }, [states, scope, unshown]);
+  }, [ready, list, states, scope, unshown]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
@@ -289,17 +350,15 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     observe,
     firstRun,
     unshown,
+    unread: list === "unread",
+    readAgain: () => setList((now) => (now === "unread" ? undefined : now)),
     /** `forget` drops the stores too; otherwise each stays known but has to be set up for the new area. */
     reset: (forget = false) => {
+      moved.current = !forget && list !== "read";
+      setList(moved.current ? undefined : "read");
       setSessions({});
       setUnshown([]);
-      setStates((previous) =>
-        Object.fromEntries(
-          PROVIDERS.filter((provider) => !forget && previous?.[provider]).map(
-            (provider) => [provider, initialConnection(provider)],
-          ),
-        ),
-      );
+      setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
     states: states ?? {},
     record,
@@ -319,7 +378,10 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setUnshown((previous) => previous.filter((p) => p !== provider));
       setStates((previous) => {
         const { [provider]: _, ...rest } = previous ?? {};
-        return rest;
+        // Marked, so that the saved list doesn't bring it back once it is read.
+        return list === "read"
+          ? rest
+          : ({ ...rest, [provider]: undefined } as Connections);
       });
     },
   };
@@ -435,6 +497,7 @@ export function StorePage({
     pin &&
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
+  const restarted = useRef(false);
   const activeUrl = useRef(page.uri);
   const ownAddress = useRef(page.uri);
   // The sign-in check has two answers. Without one in time, the page says it couldn't tell.
@@ -491,13 +554,27 @@ export function StorePage({
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
   const wasRefused = useRef(!!dropRefusal);
-  function fallback(state: Connection, timeout = false, answer = false) {
+  function fallback(
+    state: Connection,
+    timeout = false,
+    answer = false,
+    reason = timeout
+      ? "no answer in time"
+      : state === "retry"
+        ? "no prices"
+        : state === "login"
+          ? "sent to sign-in"
+          : answer
+            ? "no place chosen"
+            : "page address differs",
+  ) {
     // A store's own page is only for looking: nothing that fails there is a store check.
     if (settled.current || verification.current || page.mode === "session")
       return;
     if (background) {
       settled.current = true;
       channel.current = "";
+      logLeftSync(page.provider, reason);
     } else if (!pauses || !wasRefused.current) return;
     unverified(
       state,
@@ -513,6 +590,7 @@ export function StorePage({
   }
   function refused() {
     settled.current = true;
+    if (background) logLeftSync(page.provider, "refused");
     unverified("address", {
       status: "attention",
       reason: "blocked",
@@ -539,13 +617,16 @@ export function StorePage({
   useEffect(() => {
     if (!background) return;
     const timer = setTimeout(
-      () => onTimeout("retry"),
+      () => onTimeout("retry", false, false, "no answer in time"),
       3 * storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
   }, [background, page.provider]);
-  function syncLocation(check: boolean) {
+  /** `done`: the user says the place is set, so prices may follow without proof of it. */
+  const saidDone = useRef(false);
+  function syncLocation(check: boolean, done = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
+    saidDone.current = done;
     channel.current = randomUUID();
     const target = accountOnly
       ? {
@@ -619,7 +700,13 @@ export function StorePage({
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (state !== "connected") {
-          if (background) settled.current = true;
+          if (background) {
+            settled.current = true;
+            logLeftSync(
+              page.provider,
+              `prices: ${outcome.status === "attention" ? outcome.reason : outcome.status}`,
+            );
+          }
           unverified(state, outcome);
           if (!background && instamartRefused(provider, outcome))
             return pause();
@@ -711,8 +798,12 @@ export function StorePage({
           onLoadStart: () => {
             dropSignIn();
             setLoaded(false);
-            if (page.provider === "instamart" && channel.current)
+            // Zepto's reload cut the first look off: once more, but never in a loop.
+            const again = page.provider === "zepto" && !restarted.current;
+            if ((page.provider === "instamart" || again) && channel.current) {
               opened.current = false;
+              restarted.current = true;
+            }
             channel.current = "";
             setSyncing(false);
           },
@@ -794,13 +885,19 @@ export function StorePage({
                 closedMinutes(state, new Date());
               if (closed) {
                 settled.current = true;
+                if (background) logLeftSync(page.provider, "closed now");
                 unverified(closed, closed);
                 setNotice(connectionLabel(page.provider, closed));
                 return;
               }
               if (
                 state === "synced" ||
-                (state === "unknown" && addressUrl === page.uri)
+                (state === "unknown" &&
+                  addressUrl === page.uri &&
+                  // On the open page the user first gets the chance to set the place.
+                  (background ||
+                    saidDone.current ||
+                    page.provider === "instamart"))
               ) {
                 dropRefusal?.();
                 finish(state === "unknown");
@@ -821,7 +918,7 @@ export function StorePage({
           }),
           onError: () => {
             if (background) {
-              fallback("retry");
+              fallback("retry", false, false, "page didn't load");
               return;
             }
             verification.current?.cancel();
@@ -996,7 +1093,8 @@ export function StorePage({
                 retry ? `Retry ${name} sign-in check` : `Done with ${name}`
               }
               disabled={!loaded || !!jobs.length || syncing}
-              onPress={() => (sync ? syncLocation(true) : finish())}
+              // A price alone never confirms the area.
+              onPress={() => (sync ? syncLocation(true, true) : finish(!!pin))}
               style={s.done}
             >
               <Text style={s.doneLabel}>{retry ? "Retry" : "Done"}</Text>
