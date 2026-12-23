@@ -121,7 +121,9 @@ function citiesIn(text: string) {
   });
 }
 
-const commaParts = (text: string) => text.split(/[,⌄|•·]/);
+/** Cut off with dots, a part may be any longer name. */
+const commaParts = (text: string) =>
+  text.split(/[,⌄|•·]/).filter((part) => !/(?:…|\.{3})\s*$/.test(part));
 // What stands before the place on its line. A line break alone ends no part: "Delhi" over "Road" is one road.
 const lead =
   /^(?:(?:deliver(?:y|ing)?(?: to| in)?|\d+ min(?:s|utes?)?|in|to|home|work|office|other)\b ?)+/;
@@ -134,12 +136,14 @@ const wholeParts = (text: string) =>
 function wholeCities(parts: string[]) {
   return cities.filter(({ name }) => parts.includes(words(name)));
 }
-/** The PIN that ends a part, unless it may be a house number. */
+/** The PIN that ends a part, unless it may be the number of a house, an order, a phone or a price. */
 function endPin(part: string) {
   const [, before = "", pin = ""] =
     /^(.*?)(?<!\d)([1-9]\d{2}[^\S\n]*\d{3})\s*(?:india\s*)?$/is.exec(part) ??
     [];
-  return /\b(?:plot|flat|house|tower|sco)\b\W*(?:\w+\W+)?$/i.test(before)
+  return /\b(?:plot|flat|house|tower|sco|h|no|order|id|otp|call|help|phone)\b\W*(?:\w+\W+)?$|(?:₹|\brs\.?)\s*$/i.test(
+    before,
+  )
     ? ""
     : pin.replace(/\D/g, "");
 }
@@ -173,30 +177,34 @@ export function placeOf(
   const own = words(locality.split(",")[0] ?? "");
   const rest = locality.split(",").slice(1).join(",");
   const ownCities = citiesIn(rest).length ? citiesIn(rest) : citiesIn(locality);
+  const pinsIn = (text: string) =>
+    text
+      .match(/(?<!\d)\d{3}[^\S\n]*[-‐‑–]?[^\S\n]*\d{3}(?!\d)/g)
+      ?.map((found) => found.replace(/\D/g, "")) ?? [];
+  // Whatever stands beside the user's own PIN, the store may well be set to it.
+  const ownPin = pinsIn(header.text).includes(area.pin);
   const other = (shown: string, sure: boolean, ours = area.pin) => ({
     says: "other" as const,
     shown,
     ours,
-    sure,
+    sure: sure && !ownPin,
   });
-  const visible = [header.text, header.label];
+  // A label may be older than what the user sees, so it only raises a doubt.
+  const visible = [header.text];
   const against: ReturnType<typeof other>[] = [];
-  const pins =
-    all
-      .match(/(?<!\d)\d{3}[^\S\n]*[-‐‑–]?[^\S\n]*\d{3}(?!\d)/g)
-      ?.map((found) => found.replace(/\D/g, "")) ?? [];
-  const pin = pins.find((found) => found !== area.pin);
+  const pin = pinsIn(all).find((found) => found !== area.pin);
   if (pin) {
-    const sure = pins.includes(area.pin)
-      ? ""
-      : visible.flatMap(commaParts).map(endPin).find(Boolean);
+    const sure = visible.flatMap(commaParts).map(endPin).find(Boolean);
     against.push(other(sure || pin, !!sure));
   }
   // The area's own name may hold a city: "Delhi Gate" isn't Delhi.
   const isCity = citiesIn(own).some(({ name }) => words(name) === own);
   let left = ` ${words(all)} `.replace(/ (?:delhi )?ncr /g, " | ");
   if (own && !isCity) left = left.replaceAll(` ${own} `, " | ");
-  const parts = visible.flatMap(wholeParts);
+  // "Delhi" over "Road" is one road, but nothing follows the last line.
+  const parts = [header.text, header.text.split("\n").at(-1) ?? ""].flatMap(
+    wholeParts,
+  );
   const alone = wholeCities(parts);
   // Typed without a comma, the area ends in its city: "Delhi Road" has none.
   const mine = rest

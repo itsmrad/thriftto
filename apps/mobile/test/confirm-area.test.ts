@@ -344,7 +344,51 @@ test("a number that may be a house's, or that the page doesn't show, is never su
     parts: ["Sector 5", "Sample Colony 110005"],
   }))
     assert.ok(place.says === "other" && !place.sure);
+  // An old label beside what the user sees is a doubt, no more.
   for (const place of says({ ...header("Sector 5"), label: "Agra 282001" }))
+    assert.ok(place.says === "other" && !place.sure);
+});
+
+test("right prices are never thrown away over the user's own PIN, a cut-off name or a number that is no PIN", () => {
+  for (const text of [
+    "122009, Sample Colony, Faridabad",
+    "Sample Colony, Mumbai, Maharashtra 122009",
+    "Sample Colony, Kerala\n122 009",
+    "Flat 1, Delhi…",
+    "Flat 1, Delhi...",
+    "Sample Colony 1100 05…",
+    "H.No. 110 005, DLF Phase 5",
+    "8 mins • Order 482913",
+    "Help 1800 123 456",
+    "You saved ₹100500",
+    "Sector 43, Gurugram, Haryana",
+    "DLF Phase 5, Haryana",
+    "Sample Colony 110005\n122009",
+    "Gurugram, Delhi NCR",
+    "DLF Phase 5, Gurgaon",
+  ])
+    assert.ok(
+      !sure("DLF Phase 5, Gurugram", "122009", text).some(Boolean),
+      text,
+    );
+  for (const text of [
+    "Karol Bagh, New Delhi, Delhi, India",
+    "Deliver to New Delhi 110005",
+    "DLF Phase 5, Noida",
+    // The neighbour's PIN is another place, as in the set-up.
+    "Deliver to Gurugram 122099",
+    "Example Park 500001",
+    "Sample Colony\nMumbai",
+  ])
+    assert.ok(
+      sure("DLF Phase 5, Gurugram", "122009", text).every(Boolean),
+      text,
+    );
+  // The user's own PIN counts only where it can be seen.
+  for (const place of says({
+    ...header("Sample Colony 110005"),
+    parts: ["Sample Colony 110005", "122009"],
+  }))
     assert.ok(place.says === "other" && place.sure);
 });
 
