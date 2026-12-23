@@ -1,0 +1,661 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ListingKey, Offer } from "@thriftto/core/shop";
+import { GAP_MS, KEPT_POINTS } from "../history/history.ts";
+import {
+  CHECK_EVERY_MS,
+  KEPT_LISTINGS,
+  type ProductRead,
+  priceHistory,
+  type Storage,
+  WATCH_LIMIT,
+} from "../history/tracker.ts";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const T0 = Date.parse("2026-01-01T06:00:00.000Z");
+const INDEX = "thriftto.prices";
+
+/** AsyncStorage in a Map. `writes` counts down to the point where the app is
+ *  killed or the storage is full: from there nothing is written. */
+function disk() {
+  const map = new Map<string, string>();
+  const state = { writes: Number.POSITIVE_INFINITY, unreadable: false };
+  const write = () => {
+    if (state.writes-- <= 0) throw new Error("database or disk is full");
+  };
+  const read = () => {
+    if (state.unreadable) throw new Error("could not read");
+  };
+  const storage: Storage = {
+    async getItem(key) {
+      read();
+      return map.get(key) ?? null;
+    },
+    async setItem(key, value) {
+      write();
+      map.set(key, value);
+    },
+    async multiGet(keys) {
+      read();
+      return keys.map((key) => [key, map.get(key) ?? null] as const);
+    },
+    async multiSet(pairs) {
+      write();
+      for (const [key, value] of pairs) map.set(key, value);
+    },
+    async multiRemove(keys) {
+      write();
+      for (const key of keys) map.delete(key);
+    },
+    async getAllKeys() {
+      read();
+      return [...map.keys()];
+    },
+  };
+  return { map, state, storage };
+}
+
+const key = (id = "B0AAAAAAAA", variantKey = ""): ListingKey => ({
+  store: "amazon",
+  storeProductId: id,
+  variantKey,
+});
+const slot = (k: ListingKey) =>
+  `thriftto.price:${JSON.stringify([k.store, k.storeProductId, k.variantKey])}`;
+
+function offer(at: number, changes: Partial<Offer> = {}): Offer {
+  return {
+    key: key(),
+    url: "https://www.amazon.in/dp/B0AAAAAAAA",
+    title: "Steel kettle 1 l",
+    variantText: null,
+    variants: null,
+    imageUrl: "https://m.media-amazon.com/images/I/kettle.jpg",
+    attributes: {
+      brand: null,
+      model: null,
+      modelNumber: null,
+      gtin: null,
+      ramGb: null,
+      storageGb: null,
+      colour: null,
+      size: null,
+      pack: null,
+      condition: null,
+      bundle: null,
+    },
+    packText: null,
+    pricePaise: 100_000,
+    audience: "everyone",
+    mrpPaise: null,
+    inStock: true,
+    seller: null,
+    rating: null,
+    delivery: null,
+    extras: null,
+    sponsored: null,
+    withOffers: null,
+    place: null,
+    seen: {
+      at: new Date(at).toISOString(),
+      by: "this-phone",
+      page: "product",
+      method: "dom",
+    },
+    ...changes,
+  };
+}
+
+/** A tracker over a disk, with a phone clock that each sighting moves on. */
+function setup(on = disk()) {
+  const clock = { now: T0 };
+  const tracker = priceHistory(on.storage, () => clock.now);
+  const at = (time: number, changes?: Partial<Offer>) => {
+    clock.now = time;
+    return offer(time, changes);
+  };
+  return {
+    ...on,
+    clock,
+    tracker,
+    at,
+    see: (time: number, changes?: Partial<Offer>) =>
+      tracker.save([at(time, changes)]),
+    async story(of = key()) {
+      const story = await tracker.read(of);
+      assert.ok(story);
+      return story;
+    },
+    async points(of = key()) {
+      return (await this.story(of)).points.map((p) => [
+        Date.parse(p.fromAt) - T0,
+        Date.parse(p.toAt) - T0,
+        p.pricePaise,
+      ]);
+    },
+    async one() {
+      const [item] = (await tracker.watched()) ?? [];
+      assert.ok(item);
+      return item;
+    },
+  };
+}
+
+const found = (...offers: Offer[]): ProductRead => ({
+  state: "ok",
+  data: { offers },
+});
+
+test("an unchanged price moves the end of its point, over gaps of 48 hours", async () => {
+  const h = setup();
+  await h.see(T0);
+  // Twice in one minute, then the same price two days later.
+  await h.see(T0 + 30_000);
+  await h.see(T0 + 30_000 + GAP_MS);
+  assert.deepEqual(await h.points(), [[0, 30_000 + GAP_MS, 100_000]]);
+  assert.equal((await h.story()).days, 2);
+  await h.see(T0 + 30_001 + 2 * GAP_MS);
+  const story = await h.story();
+  assert.deepEqual(
+    story.points.map((p) => p.gapBefore),
+    [false, true],
+  );
+});
+
+test("one paisa is a new point; an unknown stock is not", async () => {
+  const h = setup();
+  await h.see(T0);
+  await h.see(T0 + 1000, { pricePaise: 99_999 });
+  await h.see(T0 + 2000, { pricePaise: 99_999, inStock: null });
+  await h.see(T0 + 3000, { pricePaise: 99_999 });
+  assert.deepEqual(await h.points(), [
+    [0, 0, 100_000],
+    [1000, 3000, 99_999],
+  ]);
+  await h.see(T0 + 4000, { pricePaise: 99_999, inStock: false });
+  assert.equal((await h.points()).length, 3);
+});
+
+test("only a price everyone pays, really read, is kept, for shops alone", async () => {
+  const h = setup();
+  const offers = { withOffers: { paise: 100, text: "with offers" } };
+  for (const changes of [
+    { audience: "member" as const },
+    { audience: null },
+    { pricePaise: null, ...offers },
+    { pricePaise: 0 },
+    { pricePaise: 67.5 },
+    { key: { ...key(), store: "blinkit" as const } },
+    { place: { pin: "560001", storeId: "s" } },
+    { key: key("B".repeat(120)) },
+  ])
+    assert.equal(await h.see(T0, changes), 0);
+  assert.equal(h.map.size, 0);
+  assert.equal(await h.see(T0, offers), 1);
+  // A picture address too long to keep is left out.
+  const long = `https://m.media-amazon.com/${"i".repeat(300)}`;
+  await h.see(T0, { key: key("B"), imageUrl: long });
+  assert.ok(!JSON.stringify([...h.map]).includes(long));
+  assert.equal((await h.story()).lowest?.pricePaise, 100_000);
+});
+
+test("lowest is there from the first price; thin until 14 days and 8 sightings", async () => {
+  const h = setup();
+  await h.see(T0, { pricePaise: 90_000 });
+  let story = await h.story();
+  assert.deepEqual(story.lowest, {
+    pricePaise: 90_000,
+    at: new Date(T0).toISOString(),
+  });
+  assert.equal(story.words, "Only 1 day of prices so far");
+  assert.equal(story.trackingSince, new Date(T0).toISOString());
+  for (let d = 1; d < 6; d++) await h.see(T0 + d * DAY);
+  await h.see(T0 + 20 * DAY);
+  assert.equal((await h.story()).thin, true, "8 days are needed");
+  // Sold out is never the lowest.
+  await h.see(T0 + 21 * DAY, { pricePaise: 1, inStock: false });
+  story = await h.story();
+  assert.equal(story.thin, false);
+  assert.equal(story.words, null);
+  assert.equal(story.lowest?.pricePaise, 90_000);
+
+  const short = setup();
+  for (let d = 0; d < 14; d++) await short.see(T0 + d * DAY);
+  assert.equal((await short.story()).thin, true, "14 days are needed");
+  await short.see(T0 + 14 * DAY);
+  assert.equal((await short.story()).thin, false);
+});
+
+test("the oldest points go at the cap, and the story says so", async () => {
+  const h = setup();
+  for (let i = 0; i <= KEPT_POINTS; i++)
+    await h.see(T0 + i * 1000, { pricePaise: 1000 + i });
+  const story = await h.story();
+  assert.equal(story.points.length, KEPT_POINTS);
+  assert.equal(story.cut, true);
+  assert.equal(story.trackingSince, new Date(T0 + 1000).toISOString());
+  assert.equal(story.lowest?.pricePaise, 1001);
+});
+
+test("a clock set back or forward does not bend the line", async () => {
+  const h = setup();
+  await h.see(T0);
+  await h.see(T0 + HOUR);
+  const line = [[0, HOUR, 100_000]];
+  // Late, and dated after the phone's own clock.
+  assert.equal(await h.tracker.save([offer(T0, { pricePaise: 1 })]), 0);
+  assert.equal(
+    await h.tracker.save([offer(T0 + 2 * DAY, { pricePaise: 1 })]),
+    0,
+  );
+  assert.deepEqual(await h.points(), line);
+  // A fast clock saved a point; with the clock right again it is not shown,
+  // and the next sighting removes it.
+  await h.see(T0 + 365 * DAY, { pricePaise: 1 });
+  h.clock.now = T0 + 2 * HOUR;
+  assert.deepEqual(await h.points(), line);
+  await h.see(T0 + 2 * HOUR);
+  h.clock.now = T0 + 400 * DAY;
+  assert.deepEqual(await h.points(), [[0, 2 * HOUR, 100_000]]);
+});
+
+test("each variant has its own line", async () => {
+  const h = setup();
+  await h.see(T0);
+  await h.see(T0, { key: key("B0AAAAAAAA", "red"), pricePaise: 1 });
+  assert.deepEqual(await h.points(), [[0, 0, 100_000]]);
+  assert.deepEqual(await h.points(key("B0AAAAAAAA", "red")), [[0, 0, 1]]);
+});
+
+test("the PIN is never written", async () => {
+  const h = setup();
+  const delivery = {
+    pin: "560001",
+    chargePaise: null,
+    dateText: "Tomorrow to 560001",
+    etaMinutes: null,
+  };
+  assert.equal(await h.see(T0, { delivery, title: "Kettle 560001" }), 0);
+  await h.see(T0, {
+    delivery,
+    imageUrl: "https://m.media-amazon.com/560001.jpg",
+  });
+  assert.ok(!JSON.stringify([...h.map]).includes("560001"));
+});
+
+test("the watch list takes 10, refuses the 11th and survives a restart", async () => {
+  const h = setup();
+  const of = (n: number) => h.at(T0 + n, { key: key(`B${n}`) });
+  for (let n = 0; n < WATCH_LIMIT; n++)
+    assert.equal(await h.tracker.watch(of(n)), "watched");
+  assert.equal(await h.tracker.watch(of(10)), "full");
+  // One already there is not an 11th.
+  assert.equal(await h.tracker.watch(of(3), 5), "watched");
+  const again = priceHistory(h.storage, () => h.clock.now);
+  const list = await again.watched();
+  assert.equal(list?.length, WATCH_LIMIT);
+  assert.equal(list?.[0]?.key.storeProductId, "B9");
+  assert.equal(
+    list?.find((w) => w.key.storeProductId === "B3")?.targetPaise,
+    5,
+  );
+  assert.equal(await again.unwatch(key("B3")), true);
+  assert.equal(await again.watch(of(10)), "watched");
+  // Without a price it can be watched all the same.
+  await again.unwatch(key("B4"));
+  const none = h.at(T0 + 20, { key: key("B11"), pricePaise: null });
+  assert.equal(await again.watch(none), "watched");
+  assert.equal((await again.watched())?.[0]?.current, null);
+  await again.watch(h.at(T0 + 30, { key: key("B11"), title: "x".repeat(300) }));
+  assert.equal((await again.watched())?.[0]?.title.length, 150);
+});
+
+test("a fall gives one notice, and another only after a rise", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  let time = T0;
+  const check = async (pricePaise: number, changes?: Partial<Offer>) => {
+    time += DAY;
+    const sighting = h.at(time, { pricePaise, ...changes });
+    const fallen = await h.tracker.checkWatched(async () => found(sighting));
+    return fallen.map((w) => w.fall);
+  };
+  assert.deepEqual(await check(100_000), []);
+  // Sold out, unknown stock and "for members" raise nothing.
+  assert.deepEqual(await check(1, { inStock: false }), []);
+  assert.deepEqual(await check(2, { inStock: null }), []);
+  assert.deepEqual(await check(3, { audience: "member" }), []);
+  assert.equal((await h.one()).fall, null);
+  assert.deepEqual(await check(90_000), [
+    { was: { paise: 100_000, at: T0 + DAY }, paise: 90_000, at: T0 + 5 * DAY },
+  ]);
+  // Further down is the same fall, from the same price.
+  assert.deepEqual(await check(80_000), []);
+  const standing = (await h.one()).fall;
+  assert.equal(standing?.paise, 80_000);
+  assert.equal(standing?.was?.paise, 100_000);
+  assert.deepEqual(await check(95_000), []);
+  assert.equal((await h.one()).fall, null);
+  assert.equal((await check(94_999))[0]?.was?.paise, 95_000);
+});
+
+test("a fall a search saw first, or saw without stock, is still told", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  await h.see(T0 + DAY, { pricePaise: 90_000, inStock: null });
+  assert.equal((await h.one()).fall, null);
+  await h.see(T0 + 2 * DAY, { pricePaise: 90_000 });
+  assert.equal((await h.one()).fall?.was?.paise, 100_000);
+  // Sold out since: the notice is not shown.
+  await h.see(T0 + 3 * DAY, { pricePaise: null, inStock: false });
+  const item = await h.one();
+  assert.equal(item.fall, null);
+  assert.equal(item.soldOutAt, new Date(T0 + 3 * DAY).toISOString());
+  // Nor once a lower price of unknown stock is the latest.
+  await h.see(T0 + 4 * DAY, { pricePaise: 90_000 });
+  await h.see(T0 + 5 * DAY, { pricePaise: 80_000, inStock: null });
+  assert.equal((await h.one()).fall, null);
+});
+
+test("an old sighting raises nothing", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  h.clock.now = T0 + DAY;
+  await h.tracker.save([offer(T0 + HOUR, { pricePaise: 1 })]);
+  assert.equal((await h.one()).fall, null);
+});
+
+test("a target already met is told once", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0), 100_000);
+  const check = (time: number) => {
+    const sighting = h.at(time);
+    return h.tracker.checkWatched(async () => found(sighting));
+  };
+  const [first] = await check(T0 + DAY);
+  assert.deepEqual(first?.fall, { was: null, paise: 100_000, at: T0 + DAY });
+  assert.deepEqual(await check(T0 + 2 * DAY), []);
+  // A rise that stays under the target is not a second fall to it.
+  await h.see(T0 + 2 * DAY + 1, { pricePaise: 99_000 });
+  await h.see(T0 + 2 * DAY + 2, { pricePaise: 99_500 });
+  assert.equal((await h.one()).fall, null);
+  await h.see(T0 + 3 * DAY, { pricePaise: 120_000 });
+  await h.see(T0 + 4 * DAY, { pricePaise: 120_000 });
+  // Back at the target is a fall like any other.
+  assert.equal((await check(T0 + 5 * DAY))[0]?.fall?.was?.paise, 120_000);
+});
+
+test("watching again does not ask for the target's notice again", async () => {
+  const h = setup();
+  const low = { pricePaise: 90_000 };
+  await h.tracker.watch(h.at(T0, low), 100_000);
+  await h.see(T0 + DAY, low);
+  assert.notEqual((await h.one()).fall, null);
+  await h.tracker.watch(h.at(T0 + 2 * DAY, low));
+  // A rise that stays under the target.
+  await h.see(T0 + 3 * DAY, { pricePaise: 95_000 });
+  assert.equal((await h.one()).fall, null);
+});
+
+test("no product is looked at again within 6 hours", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  let reads = 0;
+  const read = async () => {
+    reads++;
+    return found(offer(h.clock.now));
+  };
+  h.clock.now = T0 + HOUR;
+  // Two openings at once are one round.
+  await Promise.all([
+    h.tracker.checkWatched(read),
+    h.tracker.checkWatched(read),
+  ]);
+  assert.equal(reads, 1);
+  h.clock.now += CHECK_EVERY_MS - 1;
+  await h.tracker.checkWatched(read);
+  assert.equal(reads, 1);
+  h.clock.now += 1;
+  await h.tracker.checkWatched(read);
+  assert.equal(reads, 2);
+  // A clock set back does not stop the checks.
+  h.clock.now = T0 - DAY;
+  await h.tracker.checkWatched(read);
+  assert.equal(reads, 3);
+});
+
+async function three() {
+  const h = setup();
+  for (const [i, id] of ["A", "B", "C"].entries())
+    await h.tracker.watch(h.at(T0 + i, { key: key(id) }));
+  h.clock.now = T0 + DAY;
+  const asked: string[] = [];
+  const round = (answer: (id: string) => ProductRead) =>
+    h.tracker.checkWatched(async (k) => {
+      asked.push(k.storeProductId);
+      return answer(k.storeProductId);
+    });
+  const looks = async () =>
+    Object.fromEntries(
+      ((await h.tracker.watched()) ?? []).map((w) => [
+        w.key.storeProductId,
+        w.check?.ok,
+      ]),
+    );
+  const good = (id: string) =>
+    found(offer(h.clock.now, { key: key(id), pricePaise: 1 }));
+  return { ...h, asked, round, looks, good };
+}
+
+test("a check, sign-in, refusal, changed page or timeout stops the shop", async () => {
+  for (const stop of [
+    { state: "needs-user" },
+    { state: "blocked" },
+    { state: "changed" },
+    { state: "unreached", why: "timeout" },
+  ] as const) {
+    const h = await three();
+    await h.round((id) => (id === "B" ? stop : h.good(id)));
+    assert.deepEqual(h.asked, ["C", "B"], stop.state);
+    assert.deepEqual(await h.looks(), { C: true, B: false, A: undefined });
+    // The failed look changed no price.
+    assert.equal((await h.story(key("B"))).current?.pricePaise, 100_000);
+    // The one left out goes first next time.
+    h.asked.length = 0;
+    h.clock.now += CHECK_EVERY_MS;
+    await h.round(h.good);
+    assert.equal(h.asked[0], "A");
+  }
+});
+
+test("offline ends the round and marks nothing", async () => {
+  const h = await three();
+  await h.round(() => ({ state: "unreached", why: "offline" }));
+  assert.deepEqual(h.asked, ["C"]);
+  assert.deepEqual(await h.looks(), {
+    C: undefined,
+    B: undefined,
+    A: undefined,
+  });
+  await h.tracker.checkWatched(async () => {
+    throw new Error("no connection");
+  });
+  assert.equal((await h.one()).check, null);
+});
+
+test("a price is kept only for the listing and variant asked for", async () => {
+  const h = await three();
+  await h.round((id) =>
+    found(offer(h.clock.now, { key: key(id, "other"), pricePaise: 1 })),
+  );
+  assert.deepEqual(await h.looks(), { C: false, B: false, A: false });
+  assert.equal((await h.story(key("C"))).current?.pricePaise, 100_000);
+  assert.equal((await h.story(key("C", "other"))).current, null);
+  // An empty page is one product's trouble; sold out is a good look.
+  h.clock.now += CHECK_EVERY_MS;
+  await h.round((id) =>
+    id === "C"
+      ? { state: "empty" }
+      : found(
+          offer(h.clock.now, {
+            key: key(id),
+            pricePaise: null,
+            inStock: false,
+          }),
+        ),
+  );
+  assert.deepEqual(await h.looks(), { C: false, B: true, A: true });
+});
+
+test("killed between two writes: nothing is wrong and nothing is left over", async () => {
+  for (let writes = 0; writes < 2; writes++) {
+    const h = setup();
+    await h.see(T0);
+    h.state.writes = writes;
+    assert.equal(await h.see(T0 + HOUR, { key: key("B") }), 0);
+    await h.see(T0 + HOUR, { pricePaise: 1 });
+    h.state.writes = Number.POSITIVE_INFINITY;
+    assert.deepEqual(await h.points(), [[0, 0, 100_000]]);
+    const index = JSON.parse(h.map.get(INDEX) ?? "null");
+    for (const stored of h.map.keys())
+      assert.ok(
+        stored === INDEX ||
+          index.rows.some(
+            (row: [string]) => `thriftto.price:${row[0]}` === stored,
+          ),
+        stored,
+      );
+  }
+  const h = setup();
+  h.state.writes = 1;
+  assert.equal(await h.tracker.watch(h.at(T0)), "failed");
+  h.state.writes = Number.POSITIVE_INFINITY;
+  assert.deepEqual(await h.tracker.watched(), []);
+  // Nor for a listing that was already kept.
+  await h.see(T0);
+  h.state.writes = 1;
+  assert.equal(await h.tracker.watch(h.at(T0 + HOUR)), "failed");
+  h.state.writes = Number.POSITIVE_INFINITY;
+  assert.deepEqual(await h.tracker.watched(), []);
+});
+
+test("full or unreadable storage costs no crash and no price", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  h.state.writes = 0;
+  assert.equal(await h.see(T0 + HOUR, { pricePaise: 1 }), 0);
+  assert.equal(await h.tracker.unwatch(key()), false);
+  assert.deepEqual(await h.points(), [[0, 0, 100_000]]);
+  h.state.writes = Number.POSITIVE_INFINITY;
+  h.state.unreadable = true;
+  assert.equal(await h.see(T0 + HOUR, { pricePaise: 1 }), 0);
+  assert.equal(await h.tracker.read(key()), null);
+  assert.equal(await h.tracker.watched(), null);
+  assert.deepEqual(await h.tracker.checkWatched(async () => found()), []);
+  h.state.unreadable = false;
+  assert.deepEqual(await h.points(), [[0, 0, 100_000]]);
+});
+
+test("a broken value loses that product alone; a broken index loses none", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  await h.tracker.watch(h.at(T0, { key: key("B") }));
+  const good = h.map.get(slot(key())) as string;
+  for (const bad of [
+    "{",
+    "null",
+    good.replace("100000", "-1"),
+    good.replace("100000", '"1"'),
+    good.replace("B0AAAAAAAA", "B0ZZZZZZZZ"),
+  ]) {
+    h.map.set(slot(key()), bad);
+    assert.deepEqual(await h.points(), [], bad);
+    assert.equal((await h.points(key("B"))).length, 1);
+    assert.equal((await h.tracker.watched())?.length, 1);
+  }
+  h.map.set(slot(key()), good);
+  for (const bad of ["{", '{"v":1}']) {
+    h.map.set(INDEX, bad);
+    assert.equal((await h.tracker.watched())?.length, 2);
+  }
+  h.map.delete(INDEX);
+  await h.see(T0 + HOUR);
+  assert.equal((await h.tracker.watched())?.length, 2);
+  assert.equal(JSON.parse(h.map.get(INDEX) as string).rows.length, 2);
+});
+
+test("what a newer app saved is left as it is", async () => {
+  const h = setup();
+  await h.see(T0);
+  const newer = '{"v":2,"more":true}';
+  h.map.set(slot(key()), newer);
+  assert.equal(await h.see(T0 + HOUR), 0);
+  assert.equal(await h.tracker.watch(h.at(T0 + HOUR)), "failed");
+  assert.equal(await h.tracker.unwatch(key()), false);
+  assert.equal(await h.tracker.read(key()), null);
+  // Over the cap it stays too.
+  const many = Array.from({ length: KEPT_LISTINGS }, (_, i) =>
+    h.at(T0 + 2 * HOUR, { key: key(`n${i}`) }),
+  );
+  await h.tracker.save(many);
+  assert.equal(h.map.get(slot(key())), newer);
+
+  h.map.set(INDEX, '{"v":2}');
+  const before = JSON.stringify([...h.map]);
+  assert.equal(await h.see(T0 + 3 * HOUR, { key: key("B") }), 0);
+  assert.equal(await h.tracker.watched(), null);
+  assert.equal(await h.tracker.read(key("n1")), null);
+  assert.equal(JSON.stringify([...h.map]), before);
+});
+
+test("the cap keeps the watched and the most recently seen", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0, { key: key("watched") }));
+  await h.see(T0 + 1, { key: key("old") });
+  const many = Array.from({ length: KEPT_LISTINGS - 1 }, (_, i) =>
+    h.at(T0 + 2, { key: key(`n${i}`) }),
+  );
+  await h.tracker.save(many);
+  assert.equal(h.map.size, KEPT_LISTINGS + 1);
+  assert.equal(JSON.parse(h.map.get(INDEX) ?? "").rows.length, KEPT_LISTINGS);
+  assert.equal((await h.points(key("old"))).length, 0);
+  assert.equal((await h.points(key("watched"))).length, 1);
+});
+
+test("at its very largest, history stays under 1 MB", async () => {
+  const h = setup();
+  const wide = "क".repeat(300);
+  const keys = Array.from({ length: KEPT_LISTINGS + 5 }, (_, i) =>
+    key(`B${String(i).padStart(9, "0")}`, "v".repeat(73)),
+  );
+  const top = Number.MAX_SAFE_INTEGER - 1;
+  const sightings = (round: number) =>
+    keys.map((k) =>
+      h.at(T0 + round * 1000, {
+        key: k,
+        title: wide,
+        imageUrl: `https://m.media-amazon.com/${"i".repeat(273)}`,
+        pricePaise: top + (round % 2),
+      }),
+    );
+  for (let round = 0; round <= KEPT_POINTS; round++)
+    await h.tracker.save(sightings(round));
+  const last = sightings(KEPT_POINTS + 1);
+  let watched = 0;
+  for (const sighting of last.slice(-WATCH_LIMIT))
+    if (
+      (await h.tracker.watch(sighting, Number.MAX_SAFE_INTEGER)) === "watched"
+    )
+      watched++;
+  assert.equal(watched, WATCH_LIMIT);
+  await h.tracker.checkWatched(async (k) =>
+    found(offer(h.clock.now + 1, { key: k, pricePaise: 1 })),
+  );
+  assert.equal(h.map.size, KEPT_LISTINGS + 1);
+  let bytes = 0;
+  for (const [k, v] of h.map) bytes += Buffer.byteLength(k + v);
+  assert.ok(bytes < 1_000_000, `${bytes} bytes`);
+  // And the values really are as large as they get.
+  assert.ok(bytes > 700_000, `${bytes} bytes`);
+});
