@@ -1161,6 +1161,28 @@ for (const engine of [chromium, webkit]) {
             `${store.store}, page ${i + 1}`,
           );
         }
+      // Instamart's prices have no rupee sign: they are products under a sheet all the same.
+      const store = stores.find(({ store }) => store === "instamart");
+      const { body, url } = fixturePage(store);
+      const app = (content) =>
+        `<p>Fresh food at home</p><div style="position:fixed;inset:0;${white}"><header>Sample Colony</header>${content}</div>`;
+      const sheets = [
+        "<h2>Welcome</h2><button>Login</button>",
+        "<p>Accept our terms to go on</p><button>Accept</button>",
+        "<h1>Access Denied</h1>",
+        '<p>Get ₹100 off your first order</p><input type="tel">',
+      ].map((words) =>
+        sheet("inset:0", `<header>Our app</header>${words}`, plain),
+      );
+      for (const over of ["", ...sheets])
+        for (const html of [body + over, app(body) + over, app(body + over)]) {
+          await load(page, url, html);
+          const read = await inject(
+            page,
+            `window.__thrifttoSettle=1500;${captureScript}`,
+          );
+          assert.equal(read.candidates.length, over ? 0 : store.count, html);
+        }
     });
     for (const store of stores)
       await t.test(store.store, async (t) => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { locationScript } from "../capture.bundle.ts";
-import { covers, pageLayers, pressable, sheetsOn } from "../cover.ts";
+import { covers, ownPage, pageLayers, pressable, sheetsOn } from "../cover.ts";
 import { layout } from "./layout.ts";
 
 function screen(html: string) {
@@ -352,4 +352,109 @@ test("a store's own location button is pressed beside its placed list, never bes
       provider,
     );
   }
+});
+
+/** What asks something of the user on a page without a product. */
+const asking = [
+  "Slide to verify it is you",
+  "Security check. Complete the puzzle",
+  "Accept our terms to go on",
+  '<input type="tel" box="20 400 300 40">',
+  "Login to continue",
+];
+
+test("a sheet that starts well below the header is none of the store's own, on a page without products too", () => {
+  for (const [provider, chip] of stores)
+    for (const words of asking) {
+      const sheet = placed(words, "0 250 400 550");
+      assert.equal(
+        setUp(provider, chip, sheet, "Select Location").pressed,
+        false,
+        `${provider} ${words}`,
+      );
+      assert.notEqual(
+        setUp(provider, chip, sheet, "Sector 5, Gurugram, Haryana 122009")
+          .state,
+        "synced",
+        `${provider} ${words}`,
+      );
+    }
+});
+
+test("an amount in the header or on the cart's bar leaves the place, before the products come and after", () => {
+  const lists = {
+    loading: '<a href="/login">Login</a> Loading products',
+    products: products("₹27"),
+  };
+  const bar = (words: string) =>
+    `<div box="0 740 400 60" style="position:fixed;z-index:9;${white}">${words}</div>`;
+  for (const [provider, chip] of stores)
+    for (const [name, list] of Object.entries(lists))
+      for (const amount of [
+        '<b box="330 10 60 40">₹0</b>',
+        '<b box="330 10 60 40">₹120, View cart</b>',
+        bar("₹120, View cart"),
+      ])
+        assert.equal(
+          setUp(
+            provider,
+            chip,
+            amount.startsWith("<b")
+              ? amount + placed(list)
+              : placed(list) + amount,
+            "Sector 5, Gurugram, Haryana 122009",
+          ).state,
+          "synced",
+          `${provider} ${name} ${amount}`,
+        );
+});
+
+test("the store's own box holds most of the products, a sheet with a header of its own doesn't", () => {
+  const { find } = screen(
+    `${products("₹27")}<div id="s" ${full} style="position:fixed;${white}"><header>Our app</header>Now ₹0</div>`,
+  );
+  assert.equal(ownPage(find("#s")), false);
+  const app = screen(
+    `<p box="20 70 100 30">Milk ₹27</p><div id="s" ${full} style="position:fixed;${white}"><header>Our store</header>${products("₹27")}</div>`,
+  );
+  assert.equal(ownPage(app.find("#s")), true);
+});
+
+test("a page with nothing but a field is free, and not under what dims it", () => {
+  const field = '<input id="add" box="20 100 200 40">';
+  assert.equal(screen(field).free(), true);
+  assert.equal(
+    screen(
+      `${field}<div ${full} style="position:fixed;${dark};${through}"></div>`,
+    ).free(),
+    false,
+  );
+});
+
+test("Instamart's products are known by their cards, as its prices have no rupee sign", () => {
+  const cards = [70, 230, 390]
+    .map(
+      (top) =>
+        `<div data-testid="item-collection-card-full" box="0 ${top} 400 150"><div box="20 ${top} 200 30">Milk</div><div box="20 ${top + 40} 60 30">80</div></div>`,
+    )
+    .join("");
+  const app = `<div id="app" ${full} style="position:fixed;${white}"><header box="0 0 400 60">Sample Colony</header>${cards}`;
+  for (const words of [
+    "Welcome <button>Login</button>",
+    "Accept our terms",
+    "Access Denied",
+    'Get ₹100 off your first order <input type="tel">',
+  ]) {
+    const sheet = `<div id="s" ${full} style="position:fixed;${white}"><header box="0 0 400 60">Our app</header>${words}</div>`;
+    for (const html of [
+      cards + sheet,
+      `<p>Fresh food</p>${app}</div>${sheet}`,
+      `<p>Fresh food</p>${app}${sheet}</div>`,
+    ]) {
+      const { find, layers } = screen(html);
+      assert.deepEqual(layers(), ["s"], html);
+      assert.equal(ownPage(find("#s")), false, html);
+    }
+  }
+  assert.deepEqual(screen(`<p>Fresh food</p>${app}</div>`).layers(), []);
 });
