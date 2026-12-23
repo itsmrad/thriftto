@@ -795,9 +795,9 @@ function placeStood(row: HTMLElement, stood: Set<string>) {
   return [...stood].some((text) => before.test(text.replaceAll(" ", "")));
 }
 /** All words of the page in one line with the commas inside a text, without PINs and with a city under one name. It stays in the page. */
-const pageLine = () =>
+const pageLine = (skip: Node[] = []) =>
   ` ${sameCity(
-    texts(document.body)
+    texts(document.body, skip)
       .map((text) =>
         text
           .split(",")
@@ -841,6 +841,24 @@ function zeptoOwnHeading(row: HTMLElement) {
           words(el.textContent ?? ""),
         ),
     );
+}
+/** Blinkit: a heading over places of the user's own stands before the row, in the nearest box that holds more than the heading. */
+function blinkitOwnHeading(row: HTMLElement) {
+  return [...document.querySelectorAll("body *")].some((el) => {
+    const text = words(el.textContent ?? "");
+    if (
+      el.childElementCount ||
+      !(el.compareDocumentPosition(row) & 4) ||
+      !/^(?:saved|recent|previously used|address book|(?:(?:your|my) )?(?:saved|recent|recently used) (?:address(?:es)?|locations?|places?|searches)|(?:your|my) (?:address(?:es)?|places?))(?: \d+)?$/.test(
+        text,
+      )
+    )
+      return false;
+    let box = el.parentElement;
+    while (box && words(box.textContent ?? "") === text)
+      box = box.parentElement;
+    return !!box?.contains(row);
+  });
 }
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
@@ -1364,9 +1382,6 @@ export function lookAway() {
 /** Nor does a suggestion or saved row say these: they lead elsewhere. */
 const leadsOff =
   /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|allow|join|continue|offers?|pass)\b/i;
-/** Words that agree to something. */
-const agrees =
-  /\b(?:agree|agreeing|accept|accepting|consent|terms|conditions|policy)\b/i;
 /** A box that signs in, orders or agrees to something: nothing in it is pressed, however plain it looks. */
 const binds = (box: Element) =>
   !!box.querySelector("input,form,select,textarea") ||
@@ -1620,6 +1635,23 @@ function ownRow(
           ).test(apart(part)),
         ),
     )
+  );
+}
+/**
+ * BigBasket's results begin with the typed PIN and end in "India", as all that were seen. Anything else in its window,
+ * and what `stood` there before we typed, may be an address of the user's own.
+ */
+function basketResult(
+  row: HTMLElement,
+  rows: readonly HTMLElement[],
+  stood: Set<string>,
+) {
+  const parts = shownPlace(row);
+  return (
+    parts[0]?.split(" ")[0] === target.pin &&
+    parts.at(-1) === "india" &&
+    !stood.has(words(row.textContent ?? "")) &&
+    !ownRow(row, rows, "")
   );
 }
 /** The heading of the address list stands there, and nothing under it yet. */
@@ -1916,8 +1948,19 @@ export function sync() {
   let held = 0;
   /** Zepto: the parts of our address in the window whose button was pressed. */
   let mapped: string[] | undefined;
-  /** Instamart: what stood around the search field before thriftto typed. Zepto: what stood on the page. */
+  /** Instamart: what stood around the search field before thriftto typed. Zepto and Blinkit: what stood on the page. */
   let beforeTyping = "";
+  /** Blinkit: its list held places before thriftto typed: a signed-in user's own have loaded. */
+  let ownListed = false;
+  /** A placeholder of a list that still loads has no words. */
+  const namesPlace = (row: HTMLElement) => shownPlace(row).length > 1;
+  /** Blinkit: for how many looks that list was waited for. */
+  let ownWaits = 0;
+  /** Blinkit shows an account control, and it doesn't say "Login". It may be only an icon, for a guest too. */
+  const maybeSignedIn = () =>
+    target.provider === "blinkit" &&
+    !!document.querySelector('[class*="ProfileButton__"]') &&
+    observeSession(document, "blinkit", false, true) !== "guest";
   /** Instamart: "Share location" was pressed on this page for a guest. */
   let guestShare = false;
   /** Instamart: something of the page stands there, so what it lacks is judged. */
@@ -2002,6 +2045,15 @@ export function sync() {
     checkAccount();
     return;
   }
+  /** At these stores a card may be a saved address without a label: it is the user's, unless the page shows a guest, who has none. */
+  const cardIsOurs = (button: HTMLElement) =>
+    !["bigbasket", "instamart"].includes(target.provider) ||
+    (observeSession(document, target.provider, false, true) === "guest" &&
+      seenText(button) !== "deliver here" &&
+      !ownRow(button, [button], ""));
+  /** The button comes after a "Saved addresses" heading, or its window has an address label. */
+  const besideOwn = (button: HTMLElement, box: HTMLElement) =>
+    ownRow(button, [button], "") || ownRow(box, [box], "");
   /** The app is told first: after a reload it doesn't choose again. */
   const choosing = () => post("choosing");
   function noteShare() {
@@ -2289,7 +2341,7 @@ export function sync() {
       if (
         !opened &&
         manual &&
-        !(question && agrees.test(saying(question, target.locality))) &&
+        !(question && binds(question)) &&
         pressable(manual)
       ) {
         opened = true;
@@ -2662,11 +2714,12 @@ export function sync() {
         confirm.length === 1 &&
         button &&
         // A signed-in user's card, or one after a reload, may be a saved address without a label: the user's.
-        (target.provider !== "instamart" ||
-          (guestShare &&
+        (target.provider === "instamart"
+          ? guestShare &&
             seenText(button) !== "deliver here" &&
             // The outermost box of the button comes first.
-            sharedStep(found.find((box) => box.contains(button)) ?? button))) &&
+            sharedStep(found.find((box) => box.contains(button)) ?? button)
+          : cardIsOurs(button)) &&
         onOurCard(button, true) &&
         pressable(button)
       ) {
@@ -2828,6 +2881,16 @@ export function sync() {
           return verdict("manual");
       }
     } else if (
+      !typed &&
+      field &&
+      !rows.some(namesPlace) &&
+      ownWaits < 7 &&
+      maybeSignedIn()
+    ) {
+      // Two seconds for the user's own places to load, so that they are known. They cost the search no time.
+      ownWaits++;
+      ticks--;
+    } else if (
       (!saved || guestPin || (searches && !field?.value)) &&
       !typed &&
       fields.length === 1 &&
@@ -2836,9 +2899,16 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
-      if (minutes || ["zepto", "jiomart"].includes(target.provider))
+      if (
+        minutes ||
+        ["zepto", "jiomart", "blinkit", "bigbasket"].includes(target.provider)
+      )
         stood = pageTexts();
       if (target.provider === "zepto") beforeTyping = pageLine();
+      // The header is no saved place: the old one may only be a neighbour with a longer name.
+      if (target.provider === "blinkit")
+        beforeTyping = pageLine([...document.querySelectorAll(header)]);
+      ownListed = rows.some(namesPlace);
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
@@ -2873,10 +2943,14 @@ export function sync() {
       }
     } else if (!selected && typed && field?.value === query) {
       if (__DEV__ && !stable) trace("suggestions");
-      const matchingPin = rows.filter((row) => matches(row, true));
+      const offered =
+        target.provider === "bigbasket"
+          ? rows.filter((row) => basketResult(row, rows, stood))
+          : rows;
+      const matchingPin = offered.filter((row) => matches(row, true));
       let choices = matchingPin.length
         ? matchingPin
-        : rows.filter((row) => matches(row, query === target.pin));
+        : offered.filter((row) => matches(row, query === target.pin));
       const byName = target.provider === "jiomart" && query !== target.pin;
       if (unmarked || byName) {
         choices = rows.filter(
@@ -2942,8 +3016,25 @@ export function sync() {
               row.closest("button,[role=button]") ??
                 row.closest(blinkitList) ??
                 row,
-            ),
+            ) &&
+            // The user's own places look like results, and are never pressed.
+            !stoodBefore(row, wholeRow(row, rows), stood) &&
+            !zeptoStood(row, beforeTyping) &&
+            !blinkitOwnHeading(row) &&
+            !ownRow(row, rows, ""),
         );
+      // No list of their own seen, or it still stands there: what comes now may be (more of) that list.
+      // Only a proven guest has none.
+      if (
+        choices.length &&
+        maybeSignedIn() &&
+        (!ownListed ||
+          rows.some(
+            (row) =>
+              namesPlace(row) && stoodBefore(row, wholeRow(row, rows), stood),
+          ))
+      )
+        return finish("manual");
       // At JioMart this is the search for a PIN: by name it was asked above.
       if (target.provider === "instamart" || target.provider === "jiomart")
         choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
@@ -2974,7 +3065,14 @@ export function sync() {
       const choice = unmarked
         ? visible(`${zeptoPicker} *`).find((el) => el === choices[0])
         : choices[0];
-      if (!rows.length && field && query === target.pin && !applied) {
+      if (
+        !rows.length &&
+        field &&
+        query === target.pin &&
+        !applied &&
+        // BigBasket answers what is typed. While it is slow, a button there may stand on a saved address.
+        target.provider !== "bigbasket"
+      ) {
         const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
         if (root && !root.matches("body,html,main")) {
           const buttons = visible("button,[role=button]", root).filter(
@@ -2984,12 +3082,14 @@ export function sync() {
               ) && !el.closest("a"),
           );
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
-            // Such a button may stand on a saved address: at Instamart it is the user's, at these two beside one.
+            // Such a button may stand on a saved address: at Instamart it is the user's, at these two beside any address.
             if (
               (target.provider === "instamart" ||
                 (["blinkit", "zepto"].includes(target.provider) &&
-                  (label(root).includes(target.pin) ||
-                    words(label(root)).includes(chosenPlace().area)))) &&
+                  (besideOwn(buttons[0], root) ||
+                    label(root).includes(target.pin) ||
+                    words(label(root)).includes(chosenPlace().area) ||
+                    texts(root).some((text) => /\d.*,|,.*\d/.test(text))))) &&
               /\bconfirm\b|\b(?:submit|apply|go) (?:location|address)\b/.test(
                 words(label(buttons[0])),
               )
@@ -3027,8 +3127,9 @@ export function sync() {
     } else if (
       selected &&
       !confirmed &&
-      // Minutes confirms on its map page only.
+      // Minutes confirms on its map page only. Blinkit takes a row at once: a button there is on a saved address.
       !minutes &&
+      target.provider !== "blinkit" &&
       dialogs.length === 1 &&
       dialogs[0] &&
       // Its button there may take one of the user's own addresses.
@@ -3043,14 +3144,18 @@ export function sync() {
             el.textContent?.trim() ?? "",
           ) && !el.closest("form,a"),
       );
-      if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
+      if (
+        buttons.length === 1 &&
+        buttons[0] &&
+        // The store may still take our result by itself.
+        cardIsOurs(buttons[0]) &&
+        pressable(buttons[0])
+      ) {
         // BigBasket and JioMart show the place they are about to take on the button's card.
         if (
           costs.test(saying(dialogs[0], target.locality)) ||
           showsOtherPin(dialogs[0]) ||
-          (target.provider === "zepto" &&
-            (ownRow(buttons[0], [buttons[0]], "") ||
-              ownRow(dialogs[0], [dialogs[0]], ""))) ||
+          (target.provider === "zepto" && besideOwn(buttons[0], dialogs[0])) ||
           ((target.provider === "bigbasket" || target.provider === "jiomart") &&
             !onOurCard(buttons[0]))
         )
