@@ -252,6 +252,46 @@ test("hidden cart pages load their product page once and never checkout pages", 
 
 type Timer = { fn: () => void; ms: number; cleared: boolean };
 
+test("after a restart an Amazon Now item is added from its search, never from Amazon's product page", () => {
+  const load = (provider: Provider, productId: string, productUrl: string) => {
+    let job: Job | undefined;
+    const [item] = addToCart(
+      [],
+      review(productId, {
+        provider,
+        productUrl,
+        label: "Zorblax's Milk",
+      }),
+    );
+    assert.ok(item);
+    startCheckout({
+      provider,
+      cart: [item],
+      connected: [provider],
+      mount: ([next]) => {
+        job ??= next;
+      },
+      update: () => {},
+      done: () => {},
+      timers: { set: () => 0, clear: () => {} },
+    });
+    return job;
+  };
+  const now = load(
+    "amazon-now",
+    "B0ZORBLAX1",
+    "https://www.amazon.in/dp/B0ZORBLAX1",
+  );
+  assert.equal(
+    now?.url,
+    "https://www.amazon.in/tez/browse/search?" +
+      nowListing("Zorblax's Milk 500 ml").split("?")[1]?.replace("'", "%27"),
+  );
+  assert.equal(now.url, new URL(now.url).href);
+  assert.equal(now.kind === "cart" && now.label, "Zorblax's Milk");
+  assert.equal(load("zepto", pvid, url(pvid))?.url, url(pvid));
+});
+
 function fakeCheckout(
   cart: CartItem[],
   connected: readonly Provider[] = ["zepto"],
