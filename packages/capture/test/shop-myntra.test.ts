@@ -181,6 +181,31 @@ test("list: hostile values are dropped, not trusted", () => {
   assert.equal(pocket?.pricePaise, 54500);
 });
 
+test("list: ads, odd pictures, long names and too many rows", () => {
+  const [tee, polo] = rows(
+    search("search", (s) => {
+      const [first, second] = s.searchData.results.products;
+      first.searchImage = "http://assets.myntassets.com/h_($height)/1.jpg";
+      second.searchImage = "http://assets.myntassets.com/1.svg";
+      second.isPLA = true;
+      // "Ferrowick " and 289 letters end right inside the emoji.
+      second.additionalInfo = `${"c".repeat(289)}\u{1F600}`;
+    }),
+  );
+  assert.deepEqual([tee?.imageUrl, polo?.imageUrl], [null, null]);
+  assert.equal(polo?.sponsored, true);
+  assert.equal(polo?.title.length, 299);
+  const many = search("search", (s) => {
+    const [first] = s.searchData.results.products;
+    s.searchData.results.products = Array.from({ length: 250 }, (_, i) => ({
+      ...first,
+      productId: 3000000 + i,
+    }));
+  });
+  // 200 from the list and the two ads.
+  assert.equal(rows(many).length, 202);
+});
+
 test("product: one price the page states twice", () => {
   const { offer, flags } = only(product());
   assert.deepEqual(
@@ -244,6 +269,10 @@ test("product: a price needs the page's own product data", () => {
   assert.deepEqual(
     product((item) => delete item.price),
     none,
+  );
+  assert.deepEqual(
+    product((item) => delete item.name),
+    { state: "changed", code: "noTitle" },
   );
   assert.deepEqual(product(undefined, "https://www.myntra.com/2000002"), {
     state: "changed",

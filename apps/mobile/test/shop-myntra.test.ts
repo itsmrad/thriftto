@@ -84,6 +84,8 @@ test("the page script's answer passes the app's checks", () => {
     const answer = run.pageAnswer(load, href, said[0] ?? "");
     assert.ok(answer?.state === "ok", said[0]);
     assert.equal(answer.data.offers[0]?.pricePaise, price);
+    // Its picture host is one the source names.
+    assert.ok(answer.data.offers[0]?.imageUrl);
   }
 });
 

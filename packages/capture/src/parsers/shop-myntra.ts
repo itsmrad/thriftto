@@ -286,8 +286,8 @@ export function readMyntraSearch(
   const offers: Offer[] = [];
   const flags: PageFlag[] = [];
   for (const [id, same] of byId) {
-    // The row that is not an ad speaks for the product.
-    const { f } = same.find((row) => !row.ad) ?? (same[0] as (typeof same)[0]);
+    // The list's own row is first, ahead of the same product's ad.
+    const { f } = same[0] as (typeof same)[0];
     const brand = clean(f.brand);
     const name = clean(f.cardName);
     const title = cut(
