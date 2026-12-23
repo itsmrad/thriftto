@@ -2033,7 +2033,7 @@ test("a restart between two checkouts of a line whose price changed adds it no m
       apis: ["setTimeout", "setInterval", "Date"],
       now: Date.parse("2026-01-01T09:01:00Z"),
     });
-    return restart(t, ui, undefined, dlf);
+    return later(t, ui, undefined, dlf);
   };
   ui = await again();
   await ui.press(/^View cart/);
@@ -2113,6 +2113,7 @@ const restart = (
   ui,
   change = (list) => list,
   area = { pin: "560001", locality: "Test City" },
+  restarted = true,
 ) => {
   const list = JSON.parse(ui.saved.get(access));
   ui.saved.set(access, JSON.stringify(change(list)));
@@ -2121,8 +2122,13 @@ const restart = (
     "thriftto.confirmedPin",
     JSON.stringify({ ...area, scope: list.scope }),
   );
-  return launch(t, false, undefined, undefined, undefined, { kept: ui.saved });
+  return launch(t, false, undefined, undefined, undefined, {
+    kept: ui.saved,
+    restarted,
+  });
 };
+/** The app was opened again and has read each store's place since, so what is saved of them stands. */
+const later = (t, ui, change, area) => restart(t, ui, change, area, false);
 
 test("a user's yes to the shown place lets the store count, and says whose word it is", async (t) => {
   const log = t.mock.method(console, "log", () => {});
@@ -2246,10 +2252,9 @@ test("a saved yes ends when this version of the app knows that the same place is
   await cheapZepto(again);
   await shows(again, "zepto", parts);
   await again.tick(1000);
-  // The place was the user's word, so no set-up changes it.
-  assert.equal(pageOf(again, "zepto"), undefined);
-  await openStores(again);
-  again.label(/^Zepto, Connected.*Location not confirmed$/);
+  // It is another place, so thriftto sets the user's once by itself.
+  const page = await again.load(pageOf(again, "zepto"));
+  assert.doesNotMatch(page, /"waits":true/);
   assert.equal(JSON.parse(again.saved.get(access)).byYou, undefined);
 });
 
@@ -4827,7 +4832,7 @@ for (const [opener, close] of [
 test("another place outlasts a restart, a search, a refresh, time and a header that can't be read", async (t) => {
   const first = await mixedCart(t);
   await visitBlinkit(first, bagh);
-  const ui = await restart(t, first, undefined, dlf);
+  const ui = await later(t, first, undefined, dlf);
   const stands = async (why) => {
     assert.deepEqual(markedIn(ui), ["blinkit"], why);
     await ui.press(/^View cart/);
@@ -4840,7 +4845,6 @@ test("another place outlasts a restart, a search, a refresh, time and a header t
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
-  await shows(ui, "zepto", undefined, "synced");
   await stands("search");
   await ui.press(/^View cart/);
   await refreshCart(ui);
@@ -4891,7 +4895,7 @@ test("a doubtful reading never ends the mark of another place, only the proof of
     null,
   ])
     for (const again of [false, true]) {
-      if (again) ui = await restart(t, ui, undefined, dlf);
+      if (again) ui = await later(t, ui, undefined, dlf);
       else await visitBlinkit(ui, parts);
       assert.deepEqual(markedIn(ui), ["blinkit"], parts?.join());
       await ui.press(/^View cart/);
@@ -5022,9 +5026,9 @@ for (const [name, spoil, marked] of [
     const ui = await restart(t, first, spoil, dlf);
     assert.deepEqual(markedIn(ui), marked);
     await openStores(ui);
-    if (marked) ui.label(/^Blinkit, Connected.*Location not confirmed$/);
-    if (marked === PROVIDERS)
-      ui.label(/^Zepto, Connected.*Location not confirmed$/);
+    // Both are read again first.
+    ui.label(/^Blinkit, Connected$/);
+    ui.label(/^Zepto, Connected$/);
     // Whatever the list lost, no price counts before the place is read.
     await ui.press("Close store list");
     ui.label("Blinkit");
@@ -5129,7 +5133,7 @@ test("the cart says once per store why its lines count nowhere, and what the tot
 test("a cart with only lines from two other places has no total, and names no amount", async (t) => {
   const first = await mixedCart(t);
   await visitBlinkit(first, bagh);
-  const ui = await restart(
+  const ui = await later(
     t,
     first,
     (list) => ({ ...list, elsewhere: ["blinkit", "zepto"] }),
@@ -5161,16 +5165,14 @@ test("a total names every store it leaves out", () => {
     assert.equal(notInTotal(lines, stores), text);
 });
 
-test("the store list says what the store showed, and after a restart only that it was another place", async (t) => {
+test("the store list says what the store showed, and later only that it was another place", async (t) => {
   const first = await inGurugram(t);
   await visitBlinkit(first, bagh);
   await openStores(first);
   assert.match(first.text(), /Blinkit shows New Delhi, your area is 122009/);
   first.label("Change it in Blinkit");
-  const ui = await restart(t, first, undefined, dlf);
+  const ui = await later(t, first, undefined, dlf);
   await openStores(ui);
-  // Zepto isn't read yet, so nothing is claimed about its place.
-  assert.doesNotMatch(ui.text(), /Location synced/);
   assert.match(ui.text(), new RegExp(showed("Blinkit")));
   assert.doesNotMatch(ui.text(), /Blinkit shows|Is this your area/);
   assert.ok(!has(ui, "Check Blinkit’s place"));
@@ -5318,7 +5320,7 @@ test("a price read while the store was elsewhere is in no comparison after the y
 test("a store that was elsewhere can't be confirmed by a header from before a restart, or by one that names no place or speaks against the area", async (t) => {
   const first = await backInArea(t);
   first.label("Check Blinkit’s place");
-  const ui = await restart(t, first, undefined, dlf);
+  const ui = await later(t, first, undefined, dlf);
   const none = async (why) => {
     await openStores(ui);
     assert.match(ui.text(), /Blinkit show/, why);
@@ -5384,7 +5386,7 @@ test("what is already in the cart of a store that is elsewhere can still be chec
       apis: ["setTimeout", "setInterval", "Date"],
       now: Date.parse("2026-01-01T09:00:00Z"),
     });
-    const ui = await restart(t, first, undefined, dlf);
+    const ui = await later(t, first, undefined, dlf);
     await ui.press(/^View cart/);
     assert.match(cartText(ui), /Not in the total/);
     assert.equal(has(ui, "Check cart on Blinkit"), there);
@@ -5513,7 +5515,7 @@ test("a cart that was just reviewed can't go on to a store that turns out to be 
 test("a saved yes never lifts the mark of another place", async (t) => {
   const first = await unsureZepto(t);
   await sayYes(first);
-  const ui = await restart(t, first, (list) => ({
+  const ui = await later(t, first, (list) => ({
     ...list,
     elsewhere: ["zepto"],
   }));
@@ -5791,12 +5793,12 @@ for (const [end, parts, state] of [
     await searchBoth(ui);
     if (parts) assert.doesNotMatch(ui.text(), /₹20/);
     else ui.label(/^Amul Toned Milk, 500 ml, ₹20, lowest of the 2 stores/);
-    // And it stays so after the next start.
+    // And the mark is still there after the next start.
     const again = await restart(t, ui, undefined, dlf);
     await openStores(again);
-    again.label(
-      parts ? /^Blinkit, .*Location not confirmed$/ : /^Blinkit, Connected$/,
-    );
+    if (parts) assert.deepEqual(markedIn(again), ["blinkit"]);
+    // It is read again before anything is said against it.
+    again.label(/^Blinkit, Connected$/);
   });
 
 test("after a restart the prices of confirmed stores count only once each place was read again", async (t) => {

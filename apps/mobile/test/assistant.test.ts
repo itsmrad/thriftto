@@ -141,6 +141,7 @@ function preview(t: TestContext) {
     pin: string,
     connected: Provider[],
     unconfirmed: Provider[] = [],
+    waking: Provider[] = [],
   ) {
     flushSync(() =>
       root.render(
@@ -149,6 +150,9 @@ function preview(t: TestContext) {
           cart: [],
           connected,
           unconfirmed,
+          waking,
+          rechecking: waking,
+          reading: waking,
           pin,
           reduced: true,
           searching: false,
@@ -407,4 +411,17 @@ test("a store that answered, or wasn't asked, isn't called not compared", (t) =>
   );
   ui.finish(milk);
   assert.deepEqual(notCompared(ui), []);
+});
+
+test("a list says nothing against a store before its place was read, and searches it only then", (t) => {
+  const ui = preview(t);
+  const both: Provider[] = ["blinkit", "zepto"];
+  ui.render("560001", both, both, both);
+  assert.doesNotMatch(ui.text(), /not confirmed/);
+  ui.press("Search stores for 1 × milk 500 ml");
+  assert.match(ui.text(), /Checking your area…/);
+  assert.equal(ui.jobs().length, 0);
+  ui.render("560001", both, ["blinkit"]);
+  assert.doesNotMatch(ui.text(), /Checking your area…/);
+  assert.equal(ui.jobs().length, 2);
 });

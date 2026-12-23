@@ -429,7 +429,6 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         }
         // Left as it is until there is a store to save over it.
         if (raw && damaged(raw)) return;
-        let elsewhereThen: readonly string[] = [];
         if (raw && Object.keys(saved).length) {
           const restored = JSON.parse(raw);
           if (restored?.scope !== scope)
@@ -468,21 +467,19 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           setElsewhere((previous) =>
             PROVIDERS.filter((p) => previous.includes(p) || away.includes(p)),
           );
-          elsewhereThen = away;
           if (area?.locality && listed && restored.placeRule === 2)
             setYes((previous) => ({
               ...savedYes(restored.byYou, restored.unshown, area?.pin),
               ...previous,
             }));
         }
-        // Also a store that was in doubt: its look may have been cut off. One that showed another place keeps that mark,
-        // but for JioMart, whose place is gone in any case. Without a place name there is nothing to compare with.
+        // Also a store that was in doubt or showed another place: it is read again before anything is said against it.
+        // Without a place name there is nothing to compare with.
         const counted = PROVIDERS.filter(
           (p) =>
             !!area?.locality &&
             saved[p] === "connected" &&
-            !early.current.has(p) &&
-            (p === "jiomart" || !elsewhereThen.includes(p)),
+            !early.current.has(p),
         );
         setAsleep(counted);
         setStates((previous) => ({ ...saved, ...previous }));

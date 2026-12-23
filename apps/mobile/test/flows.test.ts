@@ -7357,12 +7357,13 @@ test("an Instamart refusal is named on the attention line while prices show", ()
 });
 
 test("a cart total says when it includes a price from an unconfirmed store", () => {
-  const notes = (unconfirmed: string[]) => {
+  const notes = (unconfirmed: string[], waking: string[] = []) => {
     const { renderer } = renderScreen("Cart", {
       cart: lines,
       offers: [],
       connected: stores,
       unconfirmed,
+      waking,
     });
     const found = renderer.root
       .findAll((node) => String(node.type) === "Text")
@@ -7377,6 +7378,8 @@ test("a cart total says when it includes a price from an unconfirmed store", () 
   );
   assert.equal(notes(["zepto"]).size, 0);
   assert.equal(notes([]).size, 0);
+  // Not read yet since the app was opened.
+  assert.equal(notes(["blinkit"], ["blinkit"]).size, 0);
 });
 
 test("with no confirmed store the results say so once, and each store offers a check", () => {
