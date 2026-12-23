@@ -1318,17 +1318,21 @@ test("Blinkit selected pack confirms a nested stepper or an exact cart delta, ne
 });
 
 test("Blinkit's minus is left alone when it says an order, a payment or a consent", async () => {
-  for (const [says, corrections] of [
+  for (const [says, corrections, around = "<div>"] of [
     ["−", 1],
+    ["−", 1, '<div role="button">'],
+    // A tap on it reaches the button around it, too.
+    ["−", 0, '<div role="button" aria-label="Place order">'],
+    ["−", 0, '<div role="button"><b>Pay now</b>'],
     ["<span>−</span><span>Place order</span>", 0],
     ['<span aria-label="Accept the terms">−</span>', 0],
     ["Pay now", 0],
-  ] as const) {
+  ] as [string, number, string?][]) {
     const { document, href, add, bar, params } = blinkitPage();
     let pressed = 0;
     add.onclick = () => {
       bar.textContent = "View cart · 4 items · ₹212";
-      add.outerHTML = `<div><button aria-label="Decrease quantity">${says}</button><div><span>2</span></div><div><button aria-label="Increase quantity">+</button></div></div>`;
+      add.outerHTML = `${around}<button aria-label="Decrease quantity">${says}</button><div><span>2</span></div><div><button aria-label="Increase quantity">+</button></div></div>`;
       const minus = document.querySelector("button");
       const count = minus?.parentElement?.querySelector("div span");
       assert.ok(minus && count);
@@ -1339,15 +1343,50 @@ test("Blinkit's minus is left alone when it says an order, a payment or a consen
       };
     };
     const result = await runCart(document, href, params);
-    assert.equal(pressed, corrections, says);
+    assert.equal(pressed, corrections, around + says);
     // Two are in the store's cart then, and the app says so.
     assert.deepEqual(
       [result.status, result.reason, result.observed],
       corrections
         ? ["added", undefined, undefined]
         : ["failed", "not_confirmed", 2],
-      says,
+      around + says,
     );
+  }
+});
+
+test("Blinkit's Add is left alone inside a button that says an order, but not for an offer on its card", async () => {
+  const milk = searchIdentity("blinkit", "Sample Milk", "500 ml");
+  assert.ok(milk);
+  for (const [offer, around, expected] of [
+    ["", "<div>", 1],
+    ["Buy 1 Get 1", "<div>", 1],
+    ["", '<div role="button" aria-label="Place order">', 0],
+  ] as const) {
+    const { document } = parseHTML(
+      `<html><body><div role="button" data-pf=""><div>Sample Milk</div><div>500 ml</div><span>₹27</span><i>${offer}</i>${around}<button>ADD</button></div></div></body></html>`,
+    );
+    for (const el of document.querySelectorAll("*"))
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 40,
+        height: 20,
+      });
+    const add = document.querySelector("button");
+    const box = add?.parentElement;
+    assert.ok(add && box);
+    let pressed = 0;
+    add.onclick = () => {
+      pressed++;
+      box.innerHTML = "<button>−</button><div>1</div><button>+</button>";
+    };
+    const result = await runCart(document, milk.productUrl, {
+      ...target,
+      productId: milk.productId,
+      priceInr: "27",
+      searchOnly: true,
+    });
+    assert.equal(pressed, expected, offer + around);
+    assert.equal(result.status, expected ? "added" : "failed", offer + around);
   }
 });
 

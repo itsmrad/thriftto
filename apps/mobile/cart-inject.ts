@@ -885,6 +885,20 @@ function rejection(lines: readonly Element[], card: Element) {
     return "not_confirmed";
 }
 
+/** A tap reaches the buttons around a control, too. Not read: the card, which may be one and names the product and its offers. */
+function refused(control: HTMLElement, card: Element) {
+  let el: Element | null = control;
+  do {
+    if (
+      (el === control || (blinkit && el.matches(CONTROLS))) &&
+      refuses.test(saying(el, params?.label))
+    )
+      return true;
+    el = el.parentElement;
+  } while (el && el !== card);
+  return false;
+}
+
 /**
  * Taps once and decides whether the store took it. Every confirmed quantity comes from here.
  * Stores draw a new quantity before their server accepts it and may take it back, so it must hold.
@@ -1086,7 +1100,7 @@ async function run(id: string, quantity: number, expected: string) {
       !current ||
       !pressable(current.button) ||
       // The product's own name may say "order" or "buy".
-      refuses.test(saying(current.button, params?.label)) ||
+      refused(current.button, current.element) ||
       current.count !== before ||
       paise(current.priceInr) !== paise(expected)
     )
@@ -1116,7 +1130,7 @@ async function run(id: string, quantity: number, expected: string) {
       before + 1 === quantity &&
       result.gained === 2 &&
       pressable(result.minus) &&
-      !refuses.test(saying(result.minus, params?.label)) &&
+      !refused(result.minus, result.element) &&
       pageState(0) === "ok"
     ) {
       if (!(await mayTap(true))) return;
