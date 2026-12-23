@@ -843,6 +843,21 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   /** An open sheet shows the current offers, so a store that answers late counts. */
   const latest = (opened: ProductPacks) =>
     matches.products.find((product) => product.key === opened.key) ?? opened;
+  /** For the product's page: once a store has answered, its offers from before are gone. */
+  const latestOffers = (opened: ProductPacks) => {
+    const product = latest(opened);
+    if (product !== opened) return product;
+    const packs = opened.packs
+      .map((pack) => ({
+        ...pack,
+        items: pack.items.filter(
+          (item) =>
+            counted.includes(item) || answers[item.provider] === "loading",
+        ),
+      }))
+      .filter((pack) => pack.items.length);
+    return { ...opened, packs };
+  };
   /** Also the stores whose dropped price a sheet still shows. */
   const unsureOn = (product: ProductPacks) => [
     ...unshown,
@@ -2226,8 +2241,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       )}
       {details && (
         <ProductSheet
-          product={latest(details)}
-          unconfirmed={unsureOn(latest(details))}
+          product={latestOffers(details)}
+          unconfirmed={unsureOn(latestOffers(details))}
+          results={answers}
           connected={connected}
           elsewhere={elsewhere}
           missing={missing}

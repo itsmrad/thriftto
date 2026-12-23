@@ -226,7 +226,13 @@ function render(component: string, props: Record<string, unknown>) {
   });
   const Component = module.exports[component];
   assert.ok(Component);
-  props = { connected: [], unconfirmed: [], missing: [], ...props };
+  props = {
+    connected: [],
+    unconfirmed: [],
+    missing: [],
+    results: {},
+    ...props,
+  };
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(createElement(Component, props));
