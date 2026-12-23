@@ -285,10 +285,12 @@ test("Now never interacts with an address sheet before or after submission", () 
 
 test("Now types nothing behind a sign-in sheet, and names an address sheet that offers one", () => {
   for (const [sheetText, reason] of [
-    ['<p>Welcome</p><input type="tel">', "error"],
+    ['<p>Welcome</p><input type="tel">', "login"],
+    ["<p>We need your number</p><button>Use mobile number</button>", "login"],
+    ["<p>Welcome</p><button>Continue</button>", "unverified"],
     ['<p>Log in</p><input type="tel">', "login"],
     ["<p>Sign in to continue</p>", "login"],
-    ['Enter phone<input inputmode="numeric" maxlength="10">', "error"],
+    ['Enter phone<input inputmode="numeric" maxlength="10">', "unverified"],
     [
       "<p>Choose your delivery address</p><p>Sign in to see your addresses</p>",
       "location",

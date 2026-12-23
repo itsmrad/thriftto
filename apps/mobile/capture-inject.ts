@@ -10,7 +10,13 @@ import {
 import { storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { minutesBanner } from "./minutes-hours";
-import { addressPrompt, type Page, pageState, signInWall } from "./page-state";
+import {
+  addressPrompt,
+  instamartWall,
+  type Page,
+  pageState,
+  signInWall,
+} from "./page-state";
 import { capturePath } from "./paths";
 import { observeSession } from "./session";
 import { stopWords } from "./stop-words";
@@ -200,9 +206,9 @@ function poll() {
     !gate &&
     !nowStore &&
     !found &&
-    elapsed >= full &&
     (page === "ok" || page === "location") &&
-    signInWall.test(rendered())
+    ((elapsed >= full && signInWall.test(rendered())) ||
+      (elapsed >= wait && instamartWall()))
   ) {
     page = "login";
     rule = "words";

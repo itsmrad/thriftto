@@ -11,6 +11,7 @@ import {
 } from "@thriftto/capture";
 import { askingSheets, overlaid } from "./address-search";
 import { safeNodes } from "./cart-diagnostic";
+import { pressable } from "./cover";
 import type { ListingMap } from "./listing";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
@@ -898,11 +899,11 @@ async function tap(
 async function run(id: string, quantity: number, expected: string) {
   const ready = await until(() => {
     const page = pageState(0);
-    // A sheet that wants something typed may still close.
+    // A sheet over the page may still close.
     if (page === "covered") return;
     if (page !== "ok") return "blocked";
     const found = target(id);
-    return found && !overlaid(found.button) ? found : undefined;
+    return found && pressable(found.button) ? found : undefined;
   }, SETTLE_MS);
   if (!active()) return;
   const page = pageState(0);
@@ -929,7 +930,7 @@ async function run(id: string, quantity: number, expected: string) {
     if (
       pageState(0) !== "ok" ||
       !current ||
-      overlaid(current.button) ||
+      !pressable(current.button) ||
       current.count !== before ||
       paise(current.priceInr) !== paise(expected)
     )
@@ -958,6 +959,7 @@ async function run(id: string, quantity: number, expected: string) {
       result.count === quantity + 1 &&
       before + 1 === quantity &&
       result.gained === 2 &&
+      pressable(result.minus) &&
       pageState(0) === "ok"
     )
       result = await tap(

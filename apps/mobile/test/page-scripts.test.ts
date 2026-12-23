@@ -110,6 +110,7 @@ const GOOD: Record<string, string> = {
   "capture-inject.ts": message("thriftto-capture"),
   "listing-inject.ts": 'document.title = "__thrifttoListing";',
   "cart-inject.ts": message("thriftto-cart"),
+  "cover.ts": "export const over = document.title;",
   "shop/amazon-inject.ts": message("thriftto-page"),
   "rides/rapido-inject.ts": message("thriftto-page"),
 };

@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
 import { bridge, canInspect, nowListing } from "../bridge.ts";
-import { cartDebugScript, cartScript } from "../capture.bundle.ts";
+import { cartDebugScript, cartScript, coverScript } from "../capture.bundle.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
 import {
   type AddResult,
@@ -163,9 +163,12 @@ test("payment handoffs use cart routes or a single visible storefront control", 
   );
   for (const provider of ["blinkit", "amazon-now"] as const) {
     const href = CHECKOUT_PAGES[provider].url;
-    const code = openCartDrawer(provider, href);
+    const code = openCartDrawer(provider, href, coverScript);
     assert.ok(code);
-    assert.equal(openCartDrawer(provider, `${href}checkout`), undefined);
+    assert.equal(
+      openCartDrawer(provider, `${href}checkout`, coverScript),
+      undefined,
+    );
     const control =
       provider === "blinkit"
         ? '<div class="CartButton__Button-sc-1fuy2nj-5">My Cart</div>'

@@ -1,4 +1,5 @@
 import { interruption } from "./address-search";
+import { pressable } from "./cover";
 
 function visible(element: HTMLElement) {
   if (
@@ -50,6 +51,7 @@ export function nowSearch(query: string) {
     if (
       !field ||
       fields.length !== 1 ||
+      !pressable(field) ||
       !query ||
       query.length > 256 ||
       /\p{Cc}/u.test(query)
@@ -90,6 +92,7 @@ export function nowSearch(query: string) {
         location.href !== href ||
         document !== original ||
         !visible(field) ||
+        !pressable(field) ||
         needsNowLocation() ||
         interruption()
       )
@@ -149,7 +152,8 @@ export function nowSearch(query: string) {
         );
       return false;
     }
-    if (buttons.length !== 1 || !buttons[0]) return false;
+    if (buttons.length !== 1 || !buttons[0] || !pressable(buttons[0]))
+      return false;
     submitted = true;
     buttons[0].click();
     return false;
