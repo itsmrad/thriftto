@@ -42,7 +42,12 @@ async function withoutPoint(t, provider, lookup, opts) {
     JSON.parse(/const target=(.*?);/.exec(script)[1]).hasPoint,
     undefined,
   );
-  const page = storePage(provider, opts);
+  // BigBasket's card is confirmed for a guest only.
+  const extra =
+    provider === "bigbasket"
+      ? `<button data-testid="loginButton" ${box(300, 60, 80, 40)}>Login/ Sign Up</button>`
+      : "";
+  const page = storePage(provider, { extra, ...opts });
   const said = await answer(ui, provider, page);
   return { ui, page, state: said.at(-1).split(":").at(-1) };
 }

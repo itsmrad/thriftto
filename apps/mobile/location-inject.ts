@@ -2009,25 +2009,12 @@ export function sync() {
     checkAccount();
     return;
   }
-  /**
-   * At BigBasket a button on an address of the user's own is theirs: one with a label, one that stood there before we
-   * typed and, where we chose no result, any beside an account control that isn't a guest's.
-   */
-  function basketStep(button: HTMLElement) {
-    if (target.provider !== "bigbasket") return true;
-    if (seenText(button) === "deliver here" || !sharedStep(button))
-      return false;
-    if (!selected) {
-      const who = observeSession(document, target.provider, false, true);
-      return !who || who === "guest";
-    }
-    const own = words(button.textContent ?? "");
-    for (let box = button.parentElement; box; box = box.parentElement) {
-      const text = words(box.textContent ?? "");
-      if (text !== own && stood.has(text)) return false;
-    }
-    return true;
-  }
+  /** At these stores a card may be a saved address without a label: it is the user's, unless the page shows a guest, who has none. */
+  const cardIsOurs = (button: HTMLElement) =>
+    !["bigbasket", "instamart"].includes(target.provider) ||
+    (observeSession(document, target.provider, false, true) === "guest" &&
+      seenText(button) !== "deliver here" &&
+      !ownRow(button, [button], ""));
   /** The app is told first: after a reload it doesn't choose again. */
   const choosing = () => post("choosing");
   function noteShare() {
@@ -2672,12 +2659,12 @@ export function sync() {
         confirm.length === 1 &&
         button &&
         // A signed-in user's card, or one after a reload, may be a saved address without a label: the user's.
-        (target.provider !== "instamart" ||
-          (guestShare &&
+        (target.provider === "instamart"
+          ? guestShare &&
             seenText(button) !== "deliver here" &&
             // The outermost box of the button comes first.
-            sharedStep(found.find((box) => box.contains(button)) ?? button))) &&
-        basketStep(found.find((box) => box.contains(button)) ?? button) &&
+            sharedStep(found.find((box) => box.contains(button)) ?? button)
+          : cardIsOurs(button)) &&
         onOurCard(button, true) &&
         pressable(button)
       ) {
@@ -3064,14 +3051,19 @@ export function sync() {
             el.textContent?.trim() ?? "",
           ) && !el.closest("form,a"),
       );
-      if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
+      if (
+        buttons.length === 1 &&
+        buttons[0] &&
+        // The store may still take our result by itself.
+        cardIsOurs(buttons[0]) &&
+        pressable(buttons[0])
+      ) {
         // BigBasket and JioMart show the place they are about to take on the button's card.
         if (
           costs.test(saying(dialogs[0], target.locality)) ||
           showsOtherPin(dialogs[0]) ||
           ((target.provider === "bigbasket" || target.provider === "jiomart") &&
-            !onOurCard(buttons[0])) ||
-          !basketStep(buttons[0])
+            !onOurCard(buttons[0]))
         )
           return verdict("manual");
         confirmed = true;

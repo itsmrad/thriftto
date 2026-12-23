@@ -195,7 +195,7 @@ function run(provider: Provider, mode = "match", places?: string[]) {
   if (mode.startsWith("allow")) {
     document.body.insertAdjacentHTML(
       "beforeend",
-      `<section role="alertdialog" aria-modal="true">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button>Block</button><button>Allow</button></section>`,
+      `<button data-testid="loginButton">Login/ Sign Up</button><section role="alertdialog" aria-modal="true">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button>Block</button><button>Allow</button></section>`,
     );
     const prompt = document.querySelector("section");
     assert.ok(prompt);
@@ -560,9 +560,11 @@ test("BigBasket only accepts the store's location prompt with a chosen point", (
     "thriftto-location:test:shared:0",
     "allow",
     "confirm",
+    "thriftto-location:test:session:guest",
     "thriftto-location:test:synced",
   ]);
   assert.deepEqual(run("bigbasket", "allow-no-point"), [
+    "thriftto-location:test:session:guest",
     "thriftto-location:test:manual",
   ]);
 });
@@ -2551,6 +2553,7 @@ test("a person's own tap on Share location counts like ours, but only if the hea
 
 test("in any other set-up both permission buttons are the user's, and their tap still ends as synced", () => {
   assert.deepEqual(run("bigbasket", "allow-off"), [
+    "thriftto-location:test:session:guest",
     "thriftto-location:test:manual",
   ]);
   assert.deepEqual(instamart({ placed: false }), ["tap-share"]);
@@ -5283,6 +5286,15 @@ const rowAt = (provider: Provider, ...then: string[]) =>
   provider === "flipkart-minutes" || provider === "amazon-now"
     ? []
     : ["row", ...then];
+/** The account control for a guest, where only then a card is confirmed. */
+const guestAt = (provider: Provider) => {
+  const mark = { bigbasket: "loginButton", instamart: "login" }[
+    provider as string
+  ];
+  return mark
+    ? `<button data-testid="${mark}" box="330 10 60 40">Login</button>`
+    : "";
+};
 /** A sheet with one row of the store's own kind of list. */
 const listed = (provider: Provider, words: string, inside = "") => {
   const kind =
@@ -5307,7 +5319,7 @@ const listed = (provider: Provider, words: string, inside = "") => {
             ? `400001, ${words.replace(" 400001", "")}, Maharashtra, India`
             : words,
         ];
-  return `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div ${mark} id="row" box="20 300 300 60">${text}${inside}</div></div>`;
+  return `${guestAt(provider)}<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div ${mark} id="row" box="20 300 300 60">${text}${inside}</div></div>`;
 };
 
 test("a row that orders, pays, agrees or installs is never pressed, though it names our area and PIN", () => {
@@ -5533,7 +5545,12 @@ test("BigBasket's list gives the one entry with our PIN, area and city, and leav
 });
 
 /** BigBasket's window with an address of the user's own. The entries come once the PIN is typed, `own` stands there or comes with them. */
-const basketWindow = (own: string, entries: string[][] = [], later = "") =>
+const basketSetUp = (
+  own: string,
+  entries: string[][] = [],
+  later = "",
+  more: Parameters<typeof setUp>[4] = {},
+) =>
   setUp(
     `<div data-testid="addressDropdown" box="0 0 400 50"><p box="10 10 300 30">Indiranagar, Bengaluru, 560038</p></div><div role="dialog" class="chakra-modal__content" box="0 100 400 700" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input placeholder="Search for area or street name" box="20 120 340 40"><div class="chakra-modal__body" box="0 170 400 600">${own}${entries
       .map(
@@ -5544,8 +5561,10 @@ const basketWindow = (own: string, entries: string[][] = [], later = "") =>
     "bigbasket",
     "Andheri West, Mumbai",
     "/",
-    { target: { pin: "400053" } },
-  ).pressed;
+    { target: { pin: "400053" }, ...more },
+  );
+const basketWindow = (...of: Parameters<typeof basketSetUp>) =>
+  basketSetUp(...of).pressed;
 
 test("BigBasket: an address of the user's own is never taken for a search result", () => {
   const detail = "Andheri West, Mumbai, Maharashtra, India";
@@ -5591,7 +5610,7 @@ test("BigBasket: no button on an address of the user's own is pressed", () => {
   // While the search is slow no entry stands there.
   for (const button of ["Confirm", "Confirm location", "Confirm address"])
     assert.deepEqual(basketWindow(card(flat, button)), [], button);
-  // Our result was tapped, and the window is still open.
+  // Our result was tapped: the store takes it by itself, some looks later.
   const results = [
     ["400053, Link Road", "Andheri West, Mumbai, Maharashtra, India"],
     ["400053", "Mumbai, Maharashtra, India"],
@@ -5604,15 +5623,34 @@ test("BigBasket: no button on an address of the user's own is pressed", () => {
     for (const words of [
       `<b>Home</b> ${flat}`,
       flat,
+      `Mum, ${flat}`,
       "<b>Home</b> Flat 1, Andheri West, Mumbai",
     ])
-      assert.deepEqual(
-        basketWindow(card(words, button), results),
-        ["row1"],
-        `${words} ${button}`,
-      );
-  // After "Allow" the window may list them.
-  const allowed = (words: string, button: string, account = "") =>
+      for (const late of [false, true]) {
+        const own = card(words, button);
+        const name = `${words} ${button} ${late}`;
+        const page = [
+          late ? "" : own,
+          results,
+          late ? own.replace("<div", "<div data-later") : "",
+        ] as const;
+        assert.deepEqual(basketWindow(...page), ["row1"], name);
+        let since = 0;
+        const { pressed, state } = basketSetUp(...page, {
+          look: (document) => {
+            if (!since || ++since < 5) return;
+            document.querySelector("[role=dialog]")?.remove();
+            const header = document.querySelector("[data-testid] p");
+            if (header) header.textContent = "Link Road, Mumbai, 400053";
+          },
+          after: (id) => {
+            if (id === "row1") since = 1;
+          },
+        });
+        assert.deepEqual([pressed, state], [["row1"], "synced"], name);
+      }
+  // After "Allow" the store's card is confirmed for a guest only: a user's may be one of theirs.
+  const allowed = (words: string, button: string, account: string) =>
     setUp(
       `<header box="0 0 400 60">${account}<div ${headers.bigbasket} box="20 10 300 40">Select Location</div></header><div id="ask" role="alertdialog" box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button type="button" id="allow" box="200 450 100 40">Allow</button></div>`,
       "bigbasket",
@@ -5631,17 +5669,80 @@ test("BigBasket: no button on an address of the user's own is pressed", () => {
         },
       },
     ).pressed;
-  const place = "Link Road, Andheri West, Mumbai 400053";
-  assert.deepEqual(allowed(place, "Confirm location"), ["allow", "take"]);
-  // Signed in, a card without a label may be one of theirs, too.
-  const user = '<div data-testid="userMenu" box="330 10 60 40">Asha</div>';
-  assert.deepEqual(allowed(place, "Confirm location", user), ["allow"]);
+  const guest = guestAt("bigbasket");
+  for (const place of [
+    "Link Road, Andheri West, Mumbai 400053",
+    "Link Road, near Post Office, Andheri West, Mumbai 400053",
+  ])
+    assert.deepEqual(
+      allowed(place, "Confirm location", guest),
+      ["allow", "take"],
+      place,
+    );
+  for (const account of [
+    "",
+    '<div data-testid="userMenu" box="330 10 60 40">Asha</div>',
+    '<button box="330 10 60 40">My Account</button>',
+  ])
+    assert.deepEqual(
+      allowed(`Mum, ${flat}`, "Confirm location", account),
+      ["allow"],
+      account,
+    );
   for (const [words, button] of [
     [flat, "Deliver here"],
     [`<b>Home</b> ${flat}`, "Confirm location"],
     [`<b>Saved addresses</b> ${flat}`, "Use this location"],
   ] as const)
-    assert.deepEqual(allowed(words, button), ["allow"], `${words} ${button}`);
+    assert.deepEqual(
+      allowed(words, button, guest),
+      ["allow"],
+      `${words} ${button}`,
+    );
+});
+
+test("Instamart: after our row was tapped, no button on an address of the user's own is pressed", () => {
+  const card = (button: string, attrs = "") =>
+    `<div id="card" ${attrs} box="0 480 400 90"><p box="20 480 300 30">Mum, H-12, Sample Area, Sample City 400001</p>${button}</div>`;
+  const window = (own: string) =>
+    `<header box="0 0 400 60"><div ${headers.instamart} box="20 10 300 40">Other Area, Other City</div></header><div role="dialog" box="0 80 400 720" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input type="text" placeholder="Search for an area or address" box="20 120 340 40"><div role="option" id="row" data-later box="20 300 340 50"><p box="20 300 340 20">Sample Area</p><p box="20 325 340 20">Sample City, Maharashtra 400001</p></div>${own}</div>`;
+  /** The store takes our row by itself, some looks after the tap. */
+  const run = (own: string, button = "") => {
+    let since = 0;
+    const { pressed, state } = setUp(
+      window(own),
+      "instamart",
+      undefined,
+      undefined,
+      {
+        after: (id, document) => {
+          if (id !== "row") return;
+          since = 1;
+          document
+            .getElementById("card")
+            ?.insertAdjacentHTML("beforeend", button);
+        },
+        look: (document) => {
+          if (!since || ++since < 5) return;
+          document.querySelector("[role=dialog]")?.remove();
+          const header = document.querySelector("header div");
+          if (header) header.textContent = "Sample Area, Sample City 400001";
+        },
+      },
+    );
+    return [pressed, state];
+  };
+  const taken = [["row"], "synced"];
+  assert.deepEqual(run(guestAt("instamart")), taken);
+  for (const says of [
+    "Confirm location",
+    "Use this location",
+    "Deliver here",
+  ]) {
+    const button = `<button type="button" id="take" box="20 520 200 40">${says}</button>`;
+    assert.deepEqual(run(card(button, "data-later")), taken, says);
+    assert.deepEqual(run(card(""), button), taken, `${says}, late`);
+  }
 });
 
 test("the script presses through its one gate and in no other way", () => {
@@ -6151,7 +6252,8 @@ test("BigBasket and JioMart confirm only a card that shows our place", () => {
   for (const provider of ["bigbasket", "jiomart"] as const) {
     assert.deepEqual(
       setUp(
-        sheet(row(provider) + card("Sample Area, Sample City 400001")),
+        guestAt(provider) +
+          sheet(row(provider) + card("Sample Area, Sample City 400001")),
         provider,
       ).pressed,
       ["row", "confirm"],
@@ -6248,7 +6350,8 @@ test("BigBasket's and JioMart's map: what its card asks, and what only looks lik
       assert.deepEqual(
         setUp(listed(provider, ours), provider, undefined, undefined, {
           after: (id, document) => {
-            if (id === "row") document.body.innerHTML = page;
+            if (id === "row")
+              document.body.innerHTML = guestAt(provider) + page;
           },
         }).pressed,
         presses ? ["row", "confirm"] : ["row"],
@@ -6260,7 +6363,7 @@ test("a page held still under the map is no sheet: its footer's terms don't stop
   const ours = "Sample Area, Sample City 400001";
   const held = "position:fixed";
   for (const provider of ["bigbasket", "jiomart"] as const) {
-    const page = `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Deliver to 400002</div></header><footer box="0 780 400 20">Terms and policy <input type="checkbox"></footer><div box="0 0 400 800" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><div box="0 560 400 230"><p box="20 600 360 80">${ours}</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
+    const page = `<header box="0 0 400 60">${guestAt(provider)}<div ${headers[provider]} box="20 10 300 40">Deliver to 400002</div></header><footer box="0 780 400 20">Terms and policy <input type="checkbox"></footer><div box="0 0 400 800" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><div box="0 560 400 230"><p box="20 600 360 80">${ours}</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
     for (const root of [false, true])
       assert.deepEqual(
         setUp(listed(provider, ours), provider, undefined, undefined, {
@@ -6290,7 +6393,7 @@ test("a header that shows our PIN ends nothing while the store still asks to con
         after: (id, document) => {
           if (id === "row") {
             looks = 1;
-            document.body.innerHTML = `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Deliver to 400001</div></header><div id="map" box="0 60 400 740" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><p id="card" box="20 600 360 80">Loading</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div>`;
+            document.body.innerHTML = `<header box="0 0 400 60">${guestAt(provider)}<div ${headers[provider]} box="20 10 300 40">Deliver to 400001</div></header><div id="map" box="0 60 400 740" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><p id="card" box="20 600 360 80">Loading</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div>`;
           } else document.getElementById("map")?.remove();
         },
         look: (document) => {
@@ -6490,7 +6593,7 @@ test("the sheet around a confirm or an Apply button speaks for it, too", () => {
   // BigBasket's window for the location, and then a sheet whose card shows our place.
   const mapped = (words: string) =>
     setUp(
-      `<header box="0 0 400 60"><div ${headers.bigbasket} box="20 10 300 40">Select Location</div></header><div id="ask" role="alertdialog" box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button type="button" id="allow" box="200 450 100 40">Allow</button></div>`,
+      `<header box="0 0 400 60">${guestAt("bigbasket")}<div ${headers.bigbasket} box="20 10 300 40">Select Location</div></header><div id="ask" role="alertdialog" box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button type="button" id="allow" box="200 450 100 40">Allow</button></div>`,
       "bigbasket",
       undefined,
       "/",
