@@ -105,7 +105,7 @@ jobs:
 
       - name: Walk the app
         timeout-minutes: 30
-        run: bash android-check/view.sh "$RUNNER_TEMP/results" "main a326622 + Android repair 2f1a3c5 (not on main yet)"
+        run: bash "android-check/$(cat android-check/what).sh" "$RUNNER_TEMP/results" "main a326622 + Android repair 2f1a3c5 (not on main yet)"
 
       - name: Clean the log and check for the private address
         id: clean
