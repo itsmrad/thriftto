@@ -146,7 +146,7 @@ type WebProps = {
   webviewDebuggingEnabled?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
   onLoad?: (event: NativeEvent<{ url: string }>) => void;
-  onNavigationStateChange?: (nav: { url: string; loading?: boolean }) => void;
+  onNavigationStateChange?: (nav: { url: string }) => void;
   onLoadStart?: (event: NativeEvent<{ url: string }>) => void;
   onShouldStartLoadWithRequest?: (request: {
     url: string;
@@ -204,10 +204,7 @@ function LocalWeb({ ref, ...props }: WebProps) {
       }) ??
         true),
     onNavigationStateChange: (nav) =>
-      props.onNavigationStateChange?.({
-        ...nav,
-        url: original(nav.url),
-      }),
+      props.onNavigationStateChange?.({ url: original(nav.url) }),
     onLoadStart: (e) => props.onLoadStart?.(event(e)),
     onLoad: (e) => props.onLoad?.(event(e)),
     onMessage: (e) => props.onMessage?.(event(e)),
@@ -634,6 +631,7 @@ type Notice = { text: string; short?: string; failed?: true };
 const QUIET: Notice = { text: "" };
 const UNLOADED: Notice = {
   text: "Couldn’t load the store. Close and retry.",
+  short: "Couldn’t load. Close and retry.",
   failed: true,
 };
 const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
@@ -966,7 +964,12 @@ export function StorePage({
       (page.mode === "session" && page.provider !== "instamart")
     ) {
       settled.current = true;
-      if (busy) setNotice({ text: INSTAMART_BUSY, failed: true });
+      if (busy)
+        setNotice({
+          text: INSTAMART_BUSY,
+          short: "Instamart is busy",
+          failed: true,
+        });
       else if (accountOnly)
         setNotice({ text: ATTENTION_TEXT[reason], failed: true });
       return limited?.(reason);
@@ -1010,7 +1013,7 @@ export function StorePage({
   }
   /** Reads who is signed in from the page that is open. Another page than the account's own is read once. */
   function readAccount(url: string) {
-    if (url !== page.uri) {
+    if (url.split("#")[0] !== page.uri) {
       // A sign-in form may only want the password again, so it says nothing.
       if (
         repeated.current ||
@@ -1277,19 +1280,12 @@ export function StorePage({
           // A look at the place must not move it.
           ...ownPosition(page.provider, checkOnly ? undefined : displayArea),
           ...(page.mode === "session" && {
-            onNavigationStateChange: ({
-              url,
-              loading,
-            }: {
-              url: string;
-              loading?: boolean;
-            }) => {
+            onNavigationStateChange: ({ url }: { url: string }) => {
               // Not every change of address is a load, so this is watched too.
               if (url !== ownAddress.current) {
                 ownAddress.current = url;
+                // The old page may still be drawn: nothing is read before the next load.
                 dropSignIn();
-                if (accountOnly && loaded && !loading && !halted.current)
-                  readAccount(url);
               }
             },
           }),
@@ -1465,7 +1461,10 @@ export function StorePage({
                 settled.current = true;
                 if (background) logLeftSync(page.provider, "closed now");
                 unverified(closed, closed);
-                setNotice({ text: connectionLabel(page.provider, closed) });
+                setNotice({
+                  text: connectionLabel(page.provider, closed),
+                  short: `Closed · opens ${closed.opens}`,
+                });
                 return;
               }
               if (background && state !== "synced") read?.(header.current);
@@ -1950,9 +1949,17 @@ export function StorePage({
             accessibilityLabel={`I checked my cart on ${name}`}
             disabled={!loaded}
             onPress={reconcile}
-            style={s.done}
+            style={[s.done, s.stripButton]}
           >
-            <Text style={s.doneLabel}>I checked my cart on {name}</Text>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+              maxFontSizeMultiplier={1.2}
+              style={s.doneLabel}
+            >
+              I checked my cart on {name}
+            </Text>
           </Button>
         )}
         <SafeAreaView edges={["bottom"]} />

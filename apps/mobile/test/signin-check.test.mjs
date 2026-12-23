@@ -33,6 +33,25 @@ async function check(t, provider) {
   let looks = 0;
   let current = 0;
   let at = accountPages[provider];
+  let here;
+  /** The app's newest script begins in the page that is open. */
+  const run = () => {
+    const mine = current;
+    const window = {
+      ReactNativeWebView: { postMessage: (data) => posted.push(data) },
+    };
+    runInNewContext(ui.script(accountPages[provider]), {
+      window,
+      top: window,
+      document,
+      location: here,
+      setTimeout: (run, ms) => {
+        looks++;
+        // The page takes its timers with it.
+        return setTimeout(() => mine === current && run(), ms);
+      },
+    });
+  };
   return {
     ui,
     posted,
@@ -44,39 +63,40 @@ async function check(t, provider) {
           getBoundingClientRect: () => ({ width: 20, height: 20 }),
         });
     },
-    /** A page has loaded in place of the one before. False: the app put no script into it. */
-    async load(url = accountPages[provider]) {
+    /**
+     * A page has loaded in place of the one before. False: the app put no script into it.
+     * `early`: iOS tells the new address before the load is allowed, so not yet as loading.
+     */
+    async load(url = accountPages[provider], early = false) {
       const event = { nativeEvent: { url } };
-      const before = ui.script(accountPages[provider]);
-      const mine = ++current;
+      current++;
       at = url;
+      here = new URL(url);
       // A phone reports the start and the end of a load one after the other.
       await act(async () => {
         web().onLoadStart(event);
-        web().onNavigationStateChange({ url, loading: true });
+        web().onNavigationStateChange({ url, loading: !early });
       });
+      const before = ui.script(accountPages[provider]);
       await act(async () => web().onLoad(event));
       await act(async () =>
         web().onNavigationStateChange({ url, loading: false }),
       );
-      const script = ui.script(accountPages[provider]);
-      if (script === before) return false;
-      const window = {
-        ReactNativeWebView: { postMessage: (data) => posted.push(data) },
-      };
-      runInNewContext(script, {
-        window,
-        top: window,
-        document,
-        location: new URL(url),
-        setTimeout: (run, ms) => {
-          looks++;
-          // The page takes its timers with it.
-          return setTimeout(() => mine === current && run(), ms);
-        },
-      });
+      if (ui.script(accountPages[provider]) === before) return false;
+      run();
       await this.wait(0);
       return true;
+    },
+    /** The page changes its address without a load. iOS reports a finished load all the same. */
+    async move(url, ios) {
+      const before = ui.script(accountPages[provider]);
+      at = here.href = url;
+      if (ios) await act(async () => web().onLoad({ nativeEvent: { url } }));
+      await act(async () =>
+        web().onNavigationStateChange({ url, loading: false }),
+      );
+      if (ui.script(accountPages[provider]) !== before) run();
+      await this.wait(0);
     },
     /** In small steps, so that each answer arrives when it is given. */
     async wait(seconds) {
@@ -168,6 +188,33 @@ for (const provider of checks) {
     assert.ok(!(await page.load(`${origin}/later`)), "a page after that");
     assert.ok(await page.load(), "its account page again");
     assert.equal(page.ui.loads.length, loads, "no load of its own");
+  });
+
+  for (const ios of [true, false])
+    test(`${name}: after signing out on ${ios ? "iOS" : "Android"} the page that is still drawn never says Signed in again`, async (t) => {
+      const page = await check(t, provider);
+      const { origin } = new URL(accountPages[provider]);
+      page.show("<button>Log out</button>");
+      await page.load();
+      assert.match(page.ui.text(), /Signed in/);
+      await page.move(`${origin}/bye`, ios);
+      for (let i = 0; i < 20; i++) {
+        assert.doesNotMatch(page.ui.text(), /Signed in/, `${i / 5} s`);
+        if (i === 5) page.show(nobody);
+        await page.wait(0.2);
+      }
+      await page.ui.press(`Close ${name}`);
+      const row = page.ui.label(new RegExp(`^${name}, Connected`));
+      assert.equal(row.accessibilityValue.text, "Sign-in status unknown");
+    });
+
+  test(`${name}: an ordinary link that iOS tells early is read after its load, and a change after the # isn't another page`, async (t) => {
+    const page = await check(t, provider);
+    const { origin } = new URL(accountPages[provider]);
+    page.show(nobody);
+    await page.load();
+    await page.move(`${accountPages[provider]}#top`, true);
+    assert.ok(await page.load(`${origin}/next`, true));
   });
 }
 

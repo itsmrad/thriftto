@@ -9391,7 +9391,7 @@ test("in every store and mode the page starts right under the bar, with one shor
     };
   let strips = 0;
   for (const provider of Object.keys(STORES) as (keyof typeof STORES)[])
-    for (const [mode, uri, extra] of [
+    for (const [mode, uri, extra, checked] of [
       ["session", accountPages[provider] ?? STORES[provider].start],
       ["session", STORES[provider].start],
       ["address", ADDRESS_PAGES[provider] ?? STORES[provider].start],
@@ -9403,6 +9403,7 @@ test("in every store and mode the page starts right under the bar, with one shor
         "checkout",
         cart.CHECKOUT_PAGES[provider]?.url ?? STORES[provider].start,
       ],
+      ["checkout", STORES[provider].start, {}, "cart"],
     ] as const)
       for (const ends of ["loaded", "refused", "broken"]) {
         const { renderer, find } = renderScreen(
@@ -9413,6 +9414,7 @@ test("in every store and mode the page starts right under the bar, with one shor
             locality: "Sample Area, Sample City",
             unverified: () => {},
             reduced: true,
+            reconcile: checked ? () => {} : undefined,
           },
           {
             fontScale: 3.571,
@@ -9474,7 +9476,14 @@ test("in every store and mode the page starts right under the bar, with one shor
         if (ends === "broken") act(() => find("web").props.onError(event));
         else act(() => find("web").props.onLoad(event));
         const said = look();
-        if (ends === "broken") assert.match(said[0] ?? "", /^Couldn’t load/);
+        if (checked) {
+          assert.match(said.join(), /^I checked my cart on [^,]+$/);
+          if (ends === "broken")
+            renderer.root.findByProps({
+              children: "Couldn’t load. Close and retry.",
+            });
+        } else if (ends === "broken")
+          assert.match(said[0] ?? "", /^Couldn’t load/);
         if (ends === "refused" && mode === "session" && accountPages[provider])
           if (uri === accountPages[provider])
             assert.deepEqual(said, ["The store blocked this search", "Retry"]);

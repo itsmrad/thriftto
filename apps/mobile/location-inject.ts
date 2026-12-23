@@ -1317,8 +1317,10 @@ export function sync() {
   };
   /** Only the store's account page has "Log out" as a plain word of its own. */
   const accountPage =
-    target.accountOnly && target.url === accountPages[target.provider];
+    target.accountOnly &&
+    target.url.split("#")[0] === accountPages[target.provider];
   let reported: ReturnType<typeof observeSession> | null = null;
+  let seen: ReturnType<typeof observeSession> | undefined;
   function reportSession() {
     const session = observeSession(
       document,
@@ -1326,6 +1328,15 @@ export function sync() {
       accountPage,
       unread,
     );
+    // iOS calls a move without a load a finished load, and the page before may still be drawn: two looks in a row must agree.
+    if (
+      target.accountOnly &&
+      target.url !== accountPages[target.provider] &&
+      session !== seen
+    ) {
+      seen = session;
+      return;
+    }
     // The account page is read many times: the app hears only what is new.
     if (target.accountOnly && session === reported) return session;
     reported = session;
