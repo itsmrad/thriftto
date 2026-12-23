@@ -936,7 +936,7 @@ function onlyChip(chips: HTMLElement[]) {
 
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
 const costs =
-  /\b(?:pay|payment|agree|agreeing|accept|accepting|consent|consenting|terms|policy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
+  /\b(?:pay|payment|agree|agreeing|accept|accepting|consent|consenting|acknowledge|terms|conditions|t cs|t c apply|policy|privacy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
 /** On the card that is confirmed these are the user's, too. "Your order will be delivered here" is no order. */
 const cardAsks =
   /\b(?:log ?in|sign ?in|sign ?up|otp|subscri\w+|charges?|fees?|order(?! (?:comes|will be delivered)))\b/i;
@@ -1435,6 +1435,40 @@ const binds = (box: Element) =>
   /\b(?:agree|agreeing|accept|accepting|consent|terms|policy|order|check ?out|purchase|buy|pay|payment|log ?in|sign ?in|sign ?up|mobile number|phone number|otp)\b/i.test(
     saying(box, target.locality),
   );
+/**
+ * A window that puts terms to the user, or may: in doubt it does. In an address row "T C" can be a street, so
+ * only a window is asked for these words.
+ */
+const asksTerms = (box: Element) =>
+  binds(box) ||
+  /\b(?:agreed|agreements?|acknowledg\w*|privacy|conditions?|t ?(?:and |n ?)?c ?s?|by (?:proceeding|continuing|clicking|tapping|using))\b/.test(
+    saying(box, target.locality),
+  );
+/**
+ * The window around a control: the outermost box that is marked as one or fixed over the page. Without such a box
+ * it is all around the control that holds no part of the page itself.
+ */
+function windowAround(control: HTMLElement) {
+  let sheet: HTMLElement | undefined;
+  let box = control;
+  let page = false;
+  for (
+    let up = control.parentElement;
+    up && !up.matches("body") && !up.querySelector(headers[target.provider]);
+    up = up.parentElement
+  ) {
+    if (
+      up.matches(sheets) ||
+      (typeof getComputedStyle === "function" &&
+        getComputedStyle(up).position === "fixed")
+    )
+      sheet = up;
+    const parts = "header,footer,nav,main";
+    page ||= up.matches(parts) || !!up.querySelector(parts);
+    if (!page) box = up;
+  }
+  return sheet ?? box;
+}
 
 /**
  * The user's yes: thriftto may answer these two location questions itself. One switch for each store.
@@ -2098,9 +2132,6 @@ export function sync() {
     (observeSession(document, target.provider, false, true) === "guest" &&
       seenText(button) !== "deliver here" &&
       !ownRow(button, [button], ""));
-  /** The button comes after a "Saved addresses" heading, or its window has an address label. */
-  const besideOwn = (button: HTMLElement, box: HTMLElement) =>
-    ownRow(button, [button], "") || ownRow(box, [box], "");
   /** The app is told first: after a reload it doesn't choose again. */
   const choosing = () => post("choosing");
   function noteShare() {
@@ -2384,11 +2415,10 @@ export function sync() {
               /^select manually$/i.test(label(el)) && !el.closest("form,a"),
           )
           .at(-1);
-      const question = manual && sheetAround(manual);
       if (
         !opened &&
         manual &&
-        !(question && binds(question)) &&
+        !asksTerms(windowAround(manual)) &&
         pressable(manual)
       ) {
         opened = true;
@@ -2417,7 +2447,7 @@ export function sync() {
       const web =
         box &&
         box !== document.body &&
-        !binds(box) &&
+        !asksTerms(box) &&
         !box.querySelector('[class*="LocationBar__"]') &&
         offer;
       // "Use my location" stands beside it, and is never pressed.
@@ -2429,7 +2459,7 @@ export function sync() {
         [...document.querySelectorAll('[class*="GetLocationModal__"]')].find(
           (box) => box.contains(answer),
         );
-      const manual = question && !binds(question) && answer;
+      const manual = question && !asksTerms(question) && answer;
       if (web || manual) {
         if (web) dismissed = true;
         else asked = ticks;
@@ -2487,7 +2517,7 @@ export function sync() {
         (el) =>
           /^continue with web$/i.test(el.textContent?.trim() ?? "") &&
           !el.closest("a,form") &&
-          !binds(el.closest(".chakra-modal__content") ?? el),
+          !asksTerms(windowAround(el)),
       );
       if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         dismissed = true;
@@ -3084,7 +3114,11 @@ export function sync() {
         return finish("manual");
       // At JioMart this is the search for a PIN: by name it was asked above.
       if (target.provider === "instamart" || target.provider === "jiomart")
-        choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
+        choices = choices.filter(
+          (row) =>
+            !ownRow(row, rows, beforeTyping) &&
+            !stoodBefore(row, wholeRow(row, rows), stood),
+        );
       // A mark on Zepto's row makes it no search result.
       if (target.provider === "zepto" && !unmarked)
         choices = choices.filter(
@@ -3117,8 +3151,8 @@ export function sync() {
         field &&
         query === target.pin &&
         !applied &&
-        // BigBasket answers what is typed. While it is slow, a button there may stand on a saved address.
-        target.provider !== "bigbasket"
+        // No other store was seen with a button for the PIN: one that stands there may take a saved address.
+        target.provider === "instamart"
       ) {
         const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
         if (root && !root.matches("body,html,main")) {
@@ -3129,14 +3163,8 @@ export function sync() {
               ) && !el.closest("a"),
           );
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
-            // Such a button may stand on a saved address: at Instamart it is the user's, at these two beside any address.
+            // Such a button may stand on a saved address: it is the user's.
             if (
-              (target.provider === "instamart" ||
-                (["blinkit", "zepto"].includes(target.provider) &&
-                  (besideOwn(buttons[0], root) ||
-                    label(root).includes(target.pin) ||
-                    words(label(root)).includes(chosenPlace().area) ||
-                    texts(root).some((text) => /\d.*,|,.*\d/.test(text))))) &&
               /\bconfirm\b|\b(?:submit|apply|go) (?:location|address)\b/.test(
                 words(label(buttons[0])),
               )
@@ -3177,10 +3205,10 @@ export function sync() {
       // Minutes confirms on its map page only. Blinkit takes a row at once: a button there is on a saved address.
       !minutes &&
       target.provider !== "blinkit" &&
+      // Zepto asks for its own "Confirm Action" only: another button may take one of the user's own addresses.
+      target.provider !== "zepto" &&
       dialogs.length === 1 &&
-      dialogs[0] &&
-      // Its button there may take one of the user's own addresses.
-      !dialogs[0].matches(zeptoPicker)
+      dialogs[0]
     ) {
       const buttons = visible(
         "button[type=button],[role=button]",
@@ -3202,7 +3230,6 @@ export function sync() {
         if (
           costs.test(saying(dialogs[0], target.locality)) ||
           showsOtherPin(dialogs[0]) ||
-          (target.provider === "zepto" && besideOwn(buttons[0], dialogs[0])) ||
           ((target.provider === "bigbasket" || target.provider === "jiomart") &&
             !onOurCard(buttons[0]))
         )

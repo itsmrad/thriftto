@@ -596,11 +596,11 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
     assert.deepEqual(run(provider, "mobile"), [
       "thriftto-location:test:synced",
     ]);
+  // No record shows such a button at JioMart: it answers what is typed.
   assert.deepEqual(run("jiomart", "apply"), [
     "open",
     area.pin,
-    "apply",
-    "thriftto-location:test:synced",
+    "thriftto-location:test:manual",
   ]);
   assert.deepEqual(run("amazon-now", "glow"), [
     "open",
@@ -683,13 +683,12 @@ test("Zepto checks the user address rather than the adjacent delivery time", () 
   ]);
 });
 
-test("Zepto falls back to a location control and verifies the chip after confirmation", () => {
+test("Zepto falls back to a location control, and a button it was never seen with is the user's", () => {
   assert.deepEqual(run("zepto", "confirm-location"), [
     "open",
     area.locality,
     "pick",
-    "confirm",
-    "thriftto-location:test:synced",
+    "thriftto-location:test:manual",
   ]);
 });
 
@@ -3117,10 +3116,10 @@ test("Instamart's search results are pressed, and never a row of the user's own"
 });
 
 test("after a PIN is typed at Instamart, no button that takes an address is pressed", () => {
-  const pressed = (button: string, provider: Provider = "instamart") =>
+  const pressed = (button: string) =>
     setUp(
       `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input type="tel" placeholder="Enter pin code" box="20 210 300 30"><div box="20 300 300 60">Home, Sample Area, Sample City 400001</div><button type="button" id="button" box="20 400 200 40">${button}</button></div>`,
-      provider,
+      "instamart",
       undefined,
       "/",
       { target: { hasPoint: true, placed: true } },
@@ -3136,10 +3135,9 @@ test("after a PIN is typed at Instamart, no button that takes an address is pres
     assert.deepEqual(pressed(button).pressed, [], button);
     assert.equal(pressed(button).state, "manual", button);
   }
-  // What only looks the PIN up is pressed as before, and so is the button at another store.
+  // What only looks the PIN up is pressed as before.
   for (const button of ["Apply", "Check pincode", "Search"])
     assert.deepEqual(pressed(button).pressed, ["button"], button);
-  assert.deepEqual(pressed("Confirm location", "jiomart").pressed, ["button"]);
 });
 
 test("a saved address at Instamart is never pressed, sent or logged, whatever becomes of the window", () => {
@@ -6520,8 +6518,10 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
     for (const words of [ours, `Your order comes here: ${ours}`])
       assert.deepEqual(
         setUp(card(provider, words), provider).pressed,
-        // Blinkit takes a row at once: a button that is left there is on a saved address.
-        provider === "blinkit" ? rowAt(provider) : rowAt(provider, "confirm"),
+        // Blinkit takes a row at once and Zepto has its own "Confirm Action": this button is on a saved address.
+        ["blinkit", "zepto"].includes(provider)
+          ? rowAt(provider)
+          : rowAt(provider, "confirm"),
         `${provider} ${words}`,
       );
     for (const words of [
@@ -6575,16 +6575,20 @@ test("a button that sends a form it stands outside of is never pressed", () => {
   }
   const sheet = (inside: string) =>
     `${form}<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${inside}</div>`;
-  for (const inside of [
-    '<button form="f" id="step" box="20 500 300 40">Select manually</button>',
-    '<input type="tel" placeholder="Enter pincode" box="20 300 300 40"><button form="f" id="step" box="20 500 300 40">Apply</button>',
-  ]) {
-    assert.deepEqual(setUp(sheet(inside), "jiomart").pressed, [], inside);
+  for (const [store, inside] of [
+    [
+      "jiomart",
+      '<button form="f" id="step" box="20 500 300 40">Select manually</button>',
+    ],
+    [
+      "instamart",
+      '<input type="tel" placeholder="Enter pincode" box="20 300 300 40"><button form="f" id="step" box="20 500 300 40">Apply</button>',
+    ],
+  ] as const) {
+    assert.deepEqual(setUp(sheet(inside), store).pressed, [], inside);
     assert.deepEqual(
-      setUp(
-        sheet(inside.replace('form="f"', 'type="button" form="f"')),
-        "jiomart",
-      ).pressed,
+      setUp(sheet(inside.replace('form="f"', 'type="button" form="f"')), store)
+        .pressed,
       ["step"],
       inside,
     );
@@ -6718,16 +6722,21 @@ test("the sheet around a confirm or an Apply button speaks for it, too", () => {
     assert.equal(mapped(words), false, `confirm: ${words}`);
   const typed = (provider: Provider, words: string) =>
     setUp(
-      `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Select location</div></header><div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><p box="20 260 300 30">${words}</p><input type="tel" placeholder="Enter pincode" box="20 300 300 40"><button type="button" id="apply" box="20 500 300 40">Confirm</button></div>`,
+      `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Select location</div></header><div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><p box="20 260 300 30">${words}</p><input type="tel" placeholder="Enter pincode" box="20 300 300 40"><button type="button" id="apply" box="20 500 300 40">Apply</button></div>`,
       provider,
     ).pressed.includes("apply");
-  // BigBasket answers what is typed, so no such button is pressed there.
-  assert.equal(typed("bigbasket", "Now: 400002"), false);
-  for (const provider of ["jiomart", "blinkit"] as const) {
-    // The place shown until now has another PIN: that holds nothing.
-    assert.equal(typed(provider, "Now: 400002"), true, provider);
-    for (const words of costly)
-      assert.equal(typed(provider, words), false, `${provider}: ${words}`);
+  // The place shown until now has another PIN: that holds nothing.
+  assert.equal(typed("instamart", "Now: 400002"), true);
+  for (const words of costly)
+    assert.equal(typed("instamart", words), false, words);
+  // These answer what is typed: no such button was seen there.
+  for (const provider of [
+    "bigbasket",
+    "jiomart",
+    "blinkit",
+    "zepto",
+  ] as const) {
+    assert.equal(typed(provider, "Now: 400002"), false, provider);
   }
 });
 
@@ -6927,146 +6936,255 @@ for (const provider of PROVIDERS)
     );
   });
 
-test("a window that agrees to terms is not answered, at BigBasket and JioMart either", () => {
-  const over =
-    'box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"';
-  const pressed = {
+const overPage =
+  'style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"';
+
+test("a window that puts terms to the user is not answered, at BigBasket and JioMart either", () => {
+  const over = `box="0 200 400 600" ${overPage}`;
+  const p = (words: string) => `<p box="20 250 300 40">${words}</p>`;
+  const button = (says: string) =>
+    `<button type="button" id="on" box="20 400 200 40">${says}</button>`;
+  const web = button("Continue with web");
+  const manually = button("Select manually");
+  const windows: [string, Provider, (words: string) => string][] = [
     // Its advert for the app, with the one way past it.
-    bigbasket: (words: string) =>
-      setUp(
-        `<div class="chakra-modal__content" ${over}><p box="20 250 300 40">${words}</p><button type="button" id="on" box="20 400 200 40">Continue with web</button></div>`,
-        "bigbasket",
-      ).pressed,
-    jiomart: (words: string) =>
-      setUp(
-        `<div role="dialog" ${over}><p box="20 250 300 40">${words}</p><button type="button" id="on" box="20 400 200 40">Select manually</button></div>`,
-        "jiomart",
-      ).pressed,
-  };
+    [
+      "bigbasket",
+      "bigbasket",
+      (words) =>
+        `<div class="chakra-modal__content" ${over}>${p(words)}${web}</div>`,
+    ],
+    [
+      "bigbasket, words outside its content",
+      "bigbasket",
+      (words) =>
+        `<div role="dialog" ${over}><div class="chakra-modal__content" box="0 300 400 300">${web}</div>${p(words)}</div>`,
+    ],
+    [
+      "bigbasket, words in the box around its marked content",
+      "bigbasket",
+      (words) =>
+        `<div ${over}><section role="dialog" class="chakra-modal__content" box="0 300 400 300">${web}</section>${p(words)}</div>`,
+    ],
+    [
+      "jiomart, marked",
+      "jiomart",
+      (words) => `<div role="dialog" ${over}>${p(words)}${manually}</div>`,
+    ],
+    [
+      "jiomart, with a header and a footer of its own",
+      "jiomart",
+      (words) =>
+        `<div role="dialog" ${over}><header>Your place</header>${manually}<footer>${p(words)}</footer></div>`,
+    ],
+    [
+      "jiomart, fixed only",
+      "jiomart",
+      (words) =>
+        `<div ${over}>${p(words)}<div box="0 390 400 60">${manually}</div></div>`,
+    ],
+    [
+      "jiomart, neither marked nor fixed",
+      "jiomart",
+      (words) =>
+        `<div box="0 200 400 600">${p(words)}<div box="0 390 400 60">${manually}</div></div>`,
+    ],
+    [
+      "jiomart, words in the outer of two dialogs",
+      "jiomart",
+      (words) =>
+        `<div role="dialog" ${over}><div role="dialog" box="0 300 400 300">${manually}</div>${p(words)}</div>`,
+    ],
+  ];
   const wrong: string[] = [];
-  for (const [store, press] of Object.entries(pressed)) {
-    assert.deepEqual(press("Get the app"), ["on"], store);
+  for (const [why, provider, page] of windows) {
+    const pressed = (words: string, beside = "") =>
+      setUp(page(words) + beside, provider).pressed;
+    // The page's own small print, and a bar about cookies beside the window, ask nothing here.
+    for (const beside of [
+      "",
+      '<footer box="0 60 400 20">Terms and privacy policy</footer>',
+      `<div box="0 760 400 40" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">We use cookies. Privacy policy</div>`,
+    ])
+      assert.deepEqual(
+        pressed("Get the app for Better experience", beside),
+        ["on"],
+        `${why}: ${beside}`,
+      );
     for (const words of [
       "By continuing you agree to our Terms and Conditions",
       "By continuing you consent to our Privacy Policy",
+      "By proceeding, T&amp;Cs apply",
+      "T&amp;C apply",
+      "TnC",
+      "Terms apply",
+      "By continuing, you acknowledge the T&amp;C and Privacy Notice",
+      "You acknowledge this",
+      "Conditions of use",
+      "See our privacy notice",
+      "By proceeding you go on with our rules",
     ])
-      if (press(words).length) wrong.push(`${store}: ${words}`);
+      if (pressed(words).length) wrong.push(`${why}: ${words}`);
   }
   assert.deepEqual(wrong, []);
 });
 
+test("no card is confirmed beside words that put terms to the user", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const pressed = (words: string) =>
+    setUp(
+      listed("bigbasket", ours).replace(
+        /<\/div>$/,
+        `<div box="20 400 300 100"><p data-later box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm location</button></div></div>`,
+      ),
+      "bigbasket",
+    ).pressed;
+  assert.deepEqual(pressed(ours), ["row", "confirm"]);
+  for (const words of [
+    "T&amp;Cs apply",
+    "T&amp;C apply",
+    "You acknowledge this",
+    "Conditions of use",
+    "Privacy notice",
+  ])
+    assert.deepEqual(pressed(`${ours}. ${words}`), ["row"], words);
+});
+
 /** A window with a search field, and what stands in it once something is typed. */
 const searchWindow = (inside: string, field = 'type="text"') =>
-  `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input ${field} placeholder="Search delivery location" box="20 210 300 30">${inside}</div>`;
+  `<div role="dialog" box="0 200 400 600" ${overPage}><input ${field} placeholder="Search delivery location" box="20 210 300 30">${inside}</div>`;
 const flatOf = "12 Fifth Main, Sample Area, Sample City, Maharashtra 400001";
 
 test("JioMart: when the PIN is typed, an address of the user's own is no search result", () => {
   // Typed without a city, the PIN is what is searched for.
   const pressed = (inside: string) =>
     setUp(searchWindow(inside), "jiomart", "Sample Area").pressed;
-  assert.deepEqual(
-    pressed(
-      '<div class="AddressListModal__search-results" box="0 250 400 300"><div id="result" data-later class="AddressListModal__search-result-item" box="20 300 300 60"><p class="AddressListModal__search-result-title" box="20 300 300 20">400001</p><p class="AddressListModal__search-result-description" box="20 325 300 20">Sample City, Maharashtra</p></div></div>',
-    ),
-    ["result"],
-  );
+  const result =
+    '<div class="AddressListModal__search-results" box="0 450 400 300"><div id="result" data-later class="AddressListModal__search-result-item" box="20 500 300 60"><p class="AddressListModal__search-result-title" box="20 500 300 20">400001</p><p class="AddressListModal__search-result-description" box="20 525 300 20">Sample City, Maharashtra</p></div></div>';
+  assert.deepEqual(pressed(result), ["result"]);
+  const row = (name: string, attrs = "") =>
+    `<div role="option" id="own" ${attrs} box="20 300 300 60">${name && `<b>${name}</b>`}<p>${flatOf}</p></div>`;
   for (const [why, inside] of [
     [
       "under its heading",
-      `<h3 box="20 250 300 20">Saved addresses</h3><div role="option" id="own" box="20 300 300 60">${flatOf}</div>`,
+      `<h3 box="20 250 300 20">Saved addresses</h3>${row("")}`,
     ],
-    [
-      "with a label",
-      `<div role="option" id="own" box="20 300 300 60"><b>Home</b><p>${flatOf}</p></div>`,
-    ],
-  ] as const)
+    ["with a label, late", row("Home", "data-later")],
+    // It stood there before we typed.
+    ...["", "Home", "Asha", "Hotel", "Friends and Family"].map((name) => [
+      `there before, "${name}"`,
+      row(name),
+    ]),
+  ] as [string, string][]) {
     assert.deepEqual(pressed(inside), [], why);
+    // Beside a result it is never the one that is pressed.
+    assert.ok(!pressed(inside + result).includes("own"), why);
+  }
 });
 
-test("after a PIN is typed, no button that takes an address of the user's own is pressed, at Blinkit and Zepto too", () => {
+test("after a PIN is typed, no button is pressed at Blinkit, Zepto and JioMart, whatever stands beside it", () => {
   const wrong: string[] = [];
-  for (const provider of ["blinkit", "zepto"] as const) {
-    const pressed = (inside: string, button: string) =>
-      setUp(
-        `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input type="tel" placeholder="Enter pincode" box="20 210 300 30">${inside}<button type="button" id="take" box="20 400 200 40">${button}</button></div>`,
-        provider,
-      ).pressed;
-    // Without an address of the user's own it applies the PIN.
-    assert.deepEqual(pressed("", "Confirm"), ["take"], provider);
-    for (const button of [
+  const field =
+    '<input type="tel" placeholder="Enter pincode" box="20 210 300 30">';
+  for (const provider of ["blinkit", "zepto", "jiomart"] as const)
+    for (const says of [
       "Confirm",
       "Confirm location",
       "Confirm address",
+      "Submit",
       "Submit address",
-    ])
-      for (const [why, own] of [
+      "Apply location",
+      "Go",
+      "Use this location",
+      "Deliver here",
+      // No record shows a button for the PIN alone either.
+      "Apply",
+      "Check",
+      "Search",
+    ]) {
+      const button = `<button type="button" id="take" box="20 400 200 40">${says}</button>`;
+      const inside = (own: string) =>
+        `<div role="dialog" box="0 200 400 600" ${overPage}>${field}${own}${button}</div>`;
+      for (const [why, page] of [
+        ["nothing", inside("")],
         [
           "ours",
-          '<h3 box="20 250 300 20">Saved addresses</h3><div box="20 300 300 60"><b>Home</b> 12 Fifth Main, Sample Area, Sample City 400001</div>',
-        ],
-        // It stands at another place than the chosen one, and is the user's all the same.
-        [
-          "elsewhere, with a label",
-          '<div box="20 300 300 60"><b box="20 300 300 20">Home</b><p box="20 325 300 20">Other Area</p></div>',
+          inside(
+            `<h3 box="20 250 300 20">Saved addresses</h3><div box="20 300 300 60"><b>Home</b> ${flatOf}</div>`,
+          ),
         ],
         [
-          "elsewhere, under its heading",
-          '<h3 box="20 250 300 20">Saved addresses</h3><p box="20 300 300 40">Other Area</p>',
+          "a label",
+          inside(
+            '<div box="20 300 300 60"><b box="20 300 300 20">Home</b><p box="20 325 300 20">Other Area</p></div>',
+          ),
         ],
         [
-          "elsewhere, without a word about it",
-          '<p box="20 300 300 40">12 Fifth Main, Other Area, Other City 400002</p>',
+          "an address without a digit",
+          inside(
+            '<p box="20 300 300 20">Asha</p><p box="20 325 300 20">Rose Villa, Other Area</p>',
+          ),
         ],
-      ] as const)
-        if (pressed(own, button).length)
-          wrong.push(`${provider}, ${button}, ${why}`);
-  }
+        [
+          "a name alone",
+          inside('<p box="20 300 300 20">Friends and Family</p>'),
+        ],
+        [
+          "a card outside the field's box",
+          `<div box="0 60 400 100"><p box="20 70 300 20">Home, 12 Fifth Main, Other Area</p></div><div box="0 200 400 600">${field}${button}</div>`,
+        ],
+      ] as const) {
+        const { pressed, state } = setUp(page, provider);
+        if (pressed.length) wrong.push(`${provider}, ${says}, ${why}`);
+        if (state === "synced")
+          wrong.push(`${provider}, ${says}, ${why}: synced`);
+      }
+    }
   assert.deepEqual(wrong, []);
 });
 
-test("after our own row, no button on an address of the user's own is pressed at Zepto", () => {
-  const own = "12 Fifth Main, Sample Area, Sample City, Maharashtra 400001";
+test('after our own row at Zepto, no button but its own "Confirm Action" is pressed', () => {
   const wrong: string[] = [];
-  const provider = "zepto";
+  const p = (words: string, y = 300) => `<p box="20 ${y} 300 20">${words}</p>`;
   for (const button of [
     "Confirm location",
     "Use this location",
     "Deliver here",
-  ]) {
-    // The sheet the store puts in the list's place once our row is pressed.
-    const then = (card: string) =>
-      setUp(
-        listed(provider, "Sample Area, Sample City 400001"),
-        provider,
+  ])
+    for (const [why, card] of [
+      ["our place alone", p("Sample Area, Sample City 400001")],
+      ["nothing yet", ""],
+      [
+        "under its heading",
+        `<h3 box="20 250 300 20">Saved addresses</h3>${p(flatOf)}`,
+      ],
+      ["with a label", p("Home") + p(flatOf, 325)],
+      ["a name of its own", p("Asha") + p(flatOf, 325)],
+      [
+        "a name of its own, elsewhere",
+        p("Asha") + p("12 Fifth Main, Other Area, Other City", 325),
+      ],
+    ] as const) {
+      const { pressed, state } = setUp(
+        listed("zepto", "Sample Area, Sample City 400001"),
+        "zepto",
         undefined,
         undefined,
         {
+          // The sheet the store puts in the list's place once our row is pressed.
           after: (id, document) => {
             if (id !== "row") return;
             document.querySelector("[role=dialog]")?.remove();
             document.body.insertAdjacentHTML(
               "beforeend",
-              `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${card}<button type="button" id="take" box="20 400 200 40">${button}</button></div>`,
+              `<div role="dialog" box="0 200 400 600" ${overPage}>${card}<button type="button" id="take" box="20 400 200 40">${button}</button></div>`,
             );
           },
         },
-      ).pressed;
-    assert.deepEqual(
-      then('<p box="20 300 300 40">Sample Area, Sample City 400001</p>'),
-      ["row", "take"],
-      button,
-    );
-    for (const [why, card] of [
-      [
-        "under its heading",
-        `<h3 box="20 250 300 20">Saved addresses</h3><p box="20 300 300 40">${own}</p>`,
-      ],
-      [
-        "with a label",
-        `<div box="20 300 300 60"><b box="20 300 300 20">Home</b><p box="20 325 300 20">${own}</p></div>`,
-      ],
-    ] as const)
-      if (then(card).includes("take")) wrong.push(`${button}, ${why}`);
-  }
+      );
+      // "manual" is the app's "Finish location".
+      if (pressed.join() !== "row" || state !== "manual")
+        wrong.push(`${button}, ${why}: ${pressed} ${state}`);
+    }
   assert.deepEqual(wrong, []);
 });
