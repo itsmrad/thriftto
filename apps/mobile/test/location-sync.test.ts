@@ -3356,3 +3356,67 @@ test("none of those pages ends as synced under its sheet, at any store", () => {
           `${provider} ${position} ${words}`,
         );
 });
+
+test("a tick box, a switch, a form's send, an offer or a way out of the store is never pressed", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const opener = (provider: Provider, inside: string) =>
+    `<header box="0 0 400 60">${inside.replace("OPEN", `${headers[provider]} id="open" box="20 10 300 40"`)}</header>`;
+  for (const provider of PROVIDERS_HERE) {
+    for (const [name, words] of [
+      ["tick box in it", '<input type="checkbox">'],
+      ["switch in it", '<span role="switch"></span>'],
+    ])
+      assert.deepEqual(
+        setUp(listed(provider, ours, words), provider).pressed,
+        [],
+        `${provider} ${name}`,
+      );
+    for (const row of [
+      `<label>${listed(provider, ours)}</label>`,
+      `<a href="https://play.example.com/app">${listed(provider, ours)}</a>`,
+      `<a href="market://details">${listed(provider, ours)}</a>`,
+      `<form>${listed(provider, ours)}</form>`,
+    ])
+      assert.deepEqual(setUp(row, provider).pressed, [], `${provider} ${row}`);
+  }
+  for (const provider of [
+    "zepto",
+    "bigbasket",
+    "amazon-now",
+    "flipkart-minutes",
+  ] as const)
+    for (const inside of [
+      "<label><div OPEN>Select location</div></label>",
+      '<div OPEN role="checkbox">Select location</div>',
+      "<form><button OPEN>Select location</button></form>",
+      '<a href="https://play.example.com/app"><div OPEN>Select location</div></a>',
+      "<div OPEN>Select location<input type='radio'></div>",
+      "<div OPEN>Get the app</div>",
+    ])
+      assert.deepEqual(
+        setUp(opener(provider, inside), provider).pressed,
+        [],
+        `${provider} ${inside}`,
+      );
+});
+
+test("BigBasket and JioMart confirm only a card that shows our place", () => {
+  const sheet = (inside: string) =>
+    `<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input type="text" placeholder="Search delivery location" box="20 260 300 30">${inside}</div>`;
+  const row = `<div data-testid="location-suggestion" id="row" box="20 300 300 60">Sample Area, Sample City 400001</div>`;
+  const card = (words: string) =>
+    `<div box="20 400 300 100"><p box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm Location</button></div>`;
+  for (const provider of ["bigbasket", "jiomart"] as const) {
+    assert.deepEqual(
+      setUp(sheet(row + card("Sample Area, Sample City 400001")), provider)
+        .pressed,
+      ["row", "confirm"],
+      provider,
+    );
+    assert.deepEqual(
+      setUp(sheet(row + card("Other Area, Sample City")), provider).pressed,
+      ["row"],
+      provider,
+    );
+  }
+});
