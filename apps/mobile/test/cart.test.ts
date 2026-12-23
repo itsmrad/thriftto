@@ -2320,3 +2320,68 @@ test("Amazon Now's Add button is left alone when it also orders, agrees or subsc
   for (const words of ["Subscribe", "Buy now", "I agree to the terms"])
     await assert.rejects(add(words), /0 !== 1/, words);
 });
+
+/** Zepto's card in its search: the name, the price beside the struck one, the pack and one ADD. Hand-written. */
+async function zeptoAdd(more = "", comes = 0) {
+  const { document } = parseHTML("<html><body></body></html>");
+  for (const tag of ["a", "span", "div", "button", "img", "s"])
+    Object.getPrototypeOf(document.createElement(tag)).getBoundingClientRect =
+      () => ({ width: 40, height: 20 });
+  let clicks = 0;
+  let drawn = false;
+  const draw = (now: number) => {
+    if (drawn || now < comes) return;
+    drawn = true;
+    document.body.innerHTML = `<a data-testid="product-card" href="${url(pvid)}"><div><img alt="Toned Milk"><button id="add">ADD</button><div><span>₹27</span><s>₹31</s></div>${more}<span>Toned Milk</span><span>500 ml</span></div></a>`;
+    const add = document.getElementById("add");
+    assert.ok(add);
+    add.onclick = () => {
+      clicks++;
+      add.outerHTML =
+        '<div><button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button></div>';
+    };
+  };
+  draw(0);
+  const { status, reason } = await runCart(
+    document,
+    "https://www.zepto.com/search?query=milk",
+    { ...target, label: "Toned Milk" },
+    [],
+    undefined,
+    draw,
+  );
+  return { clicks, status, reason };
+}
+
+test("a Zepto card with its savings badge beside the price is added, as its search reads it", async () => {
+  const added = { clicks: 1, status: "added", reason: undefined };
+  assert.deepEqual(await zeptoAdd(), added);
+  // The search takes the same card for ₹27: "Zepto split price nodes exclude the separate savings badge".
+  for (const badge of ["₹4", "₹4 OFF"])
+    assert.deepEqual(
+      await zeptoAdd(`<div><span>${badge}</span></div>`),
+      added,
+      badge,
+    );
+});
+
+test("a Zepto add waits for products as long as its search does", async () => {
+  const added = { clicks: 1, status: "added", reason: undefined };
+  assert.deepEqual(await zeptoAdd("", 6_000), added);
+  // Its search gives them 13 s after the page (settleMs).
+  assert.deepEqual(await zeptoAdd("", 11_000), added);
+});
+
+test("a second amount on a Zepto card that is not exactly its saving stops the add", async () => {
+  for (const more of [
+    "<div><span>₹5</span></div>",
+    "<div><span>₹4 extra</span></div>",
+    "<span>₹4</span><s>₹31</s>",
+    "<div><span>₹4</span></div><div><span>₹4</span><s>₹31</s></div>",
+  ])
+    assert.deepEqual(
+      await zeptoAdd(more),
+      { clicks: 0, status: "failed", reason: "price_unreadable" },
+      more,
+    );
+});

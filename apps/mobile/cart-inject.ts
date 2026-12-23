@@ -42,6 +42,8 @@ const CONFIRM_MS = 6000;
 const SLOW_MS = 90_000;
 /** BigBasket's products came up to 26 s after its page. The app gives these pages 120 s as well. */
 const LATE_MS = 30_000;
+/** Zepto's products are waited for as long as in its search (settleMs). */
+const ZEPTO_MS = 13_000;
 const CARDS =
   '[data-testid="item-collection-card-full"],[data-testid="buttonpair-add"]';
 
@@ -573,6 +575,25 @@ function scopedListing(id: string, readback: boolean) {
   }
 }
 
+/** Zepto shows in a badge what a product saves: "₹4", exactly the struck price less the one beside it, or "₹4 OFF". */
+function withoutSaving(prices: HTMLElement[], struck: HTMLElement[]) {
+  const text = (el: Element) => el.textContent?.trim() ?? "";
+  const left = prices.filter((el) => !/^₹\s*[\d,.]+\s*off$/i.test(text(el)));
+  const pairs = left.flatMap((price) =>
+    struck
+      .filter((old) => price.parentElement?.contains(old))
+      .map((old) => ({ price, old })),
+  );
+  const [pair] = pairs;
+  if (!pair || pairs.length !== 1) return left;
+  const saving =
+    paise(parseInr(text(pair.old)) ?? "") -
+    paise(parseInr(text(pair.price)) ?? "");
+  return left.filter(
+    (el) => el === pair.price || paise(parseInr(text(el)) ?? "") !== saving,
+  );
+}
+
 function listingTarget(id: string, readback: boolean) {
   const provider = hostProvider(url);
   if (
@@ -634,12 +655,13 @@ function listingTarget(id: string, readback: boolean) {
       ),
     );
   const packs = fields.filter((el) => packText(el.textContent));
-  const prices = fields.filter(
-    (el) =>
-      el.textContent?.includes("₹") &&
-      !el.closest("del,s,strike") &&
-      !getComputedStyle(el).textDecorationLine?.includes("line-through"),
-  );
+  const amounts = fields.filter((el) => el.textContent?.includes("₹"));
+  const struck = (el: Element) =>
+    !!el.closest("del,s,strike") ||
+    !!getComputedStyle(el).textDecorationLine?.includes("line-through");
+  let prices = amounts.filter((el) => !struck(el));
+  if (provider === "zepto")
+    prices = withoutSaving(prices, amounts.filter(struck));
   const price = prices[0];
   const priceInr = price && parseInr(price.textContent);
   const pack = packs[0];
@@ -1034,7 +1056,13 @@ async function run(id: string, quantity: number, expected: string) {
         ? "missing"
         : undefined;
     },
-    slow ? SLOW_MS : late ? LATE_MS : SETTLE_MS,
+    slow
+      ? SLOW_MS
+      : late
+        ? LATE_MS
+        : params?.label && hostProvider(url) === "zepto"
+          ? ZEPTO_MS
+          : SETTLE_MS,
   );
   if (!active()) return;
   const page = pageState(0);
