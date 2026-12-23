@@ -206,7 +206,8 @@ function Check() {
         autoCorrect={false}
         caretHidden
       />
-      <View style={s.page}>
+      {/* A new size (rotation) moves the form: cover until it is found again. */}
+      <View style={s.page} onLayout={changed}>
         <View
           testID="page"
           style={s.page}

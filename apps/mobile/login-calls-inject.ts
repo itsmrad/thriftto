@@ -8,7 +8,7 @@ declare const window: Window & { __thrifttoLoginCalls?: boolean };
 
 const booking = (address: unknown) =>
   isBookingAddress(String(address), document.baseURI);
-const refused = () => new TypeError("thriftto: booking is switched off");
+const refused = () => new TypeError("Request refused");
 
 function formAddress(form: unknown, by?: unknown) {
   return (
@@ -55,14 +55,18 @@ function refuse() {
     form.requestSubmit = function (this: HTMLFormElement, by) {
       if (!booking(formAddress(this, by))) requestSubmit.call(this, by);
     };
-  window.addEventListener(
-    "submit",
-    (event) => {
-      const by = (event as SubmitEvent).submitter;
-      if (booking(formAddress(event.composedPath()[0], by))) stop(event);
-    },
-    true,
-  );
+  const submitted = (event: Event) => {
+    const by = (event as SubmitEvent).submitter;
+    if (booking(formAddress(event.composedPath()[0], by))) stop(event);
+  };
+  window.addEventListener("submit", submitted, true);
+  // A submit event never leaves a shadow root, and Ola's page is made of them.
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (this: Element, init) {
+    const root = attach.call(this, init);
+    root.addEventListener("submit", submitted, true);
+    return root;
+  };
   window.addEventListener(
     "click",
     (event) => {

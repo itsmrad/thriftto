@@ -325,6 +325,7 @@ test("cover returns, and takes the keyboard with it, on each change", () => {
     (s) => s.send(frame(false), SIGN_IN),
     (s) => s.wait(1500),
     (s) => s.run(() => s.web().props.onLoadStart()),
+    (s) => s.run(() => s.by("page")[0]?.parent?.props.onLayout()),
     (s) => s.run(() => s.web().props.onNavigationStateChange()),
     (s) => s.run(() => s.web().props.onContentProcessDidTerminate()),
     (s) => s.run(() => s.web().props.onError()),

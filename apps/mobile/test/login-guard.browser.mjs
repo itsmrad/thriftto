@@ -178,6 +178,8 @@ async function atForm(layers, query) {
 async function signedInLate(layers, query) {
   const h = await atForm(layers, query);
   h.frozenAt = Date.now();
+  // The cover is open here, so what stops these tries is not the cover.
+  assert.ok(h.open(X, Y));
   await h.form.evaluate(() => window.success());
   if (query.after !== "list") {
     h.button = await h.frameAt("#book");
@@ -484,5 +486,41 @@ test("the form is not recognised under a layer or on another host", async () => 
   await sleep(1400);
   assert.equal(h.view().hole, undefined);
   assert.ok(SIGN_IN !== OTHER);
+  await h.close();
+});
+
+test("Enter in a form inside a shadow root, with no button, books nothing", async () => {
+  for (const layers of [...COMBOS.map(([, value]) => value), NONE]) {
+    const h = await signedInLate(layers, { after: "list", send: "xhr" });
+    await h.page.evaluate(() => {
+      const host = document.createElement("div");
+      document.body.prepend(host);
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML =
+        '<form method="post" action="/web-api/book"><input aria-label="note"></form>';
+      root.querySelector("input").focus();
+    });
+    await h.page.keyboard.press("Enter");
+    await sleep(300);
+    assert.equal(h.bookings.length > 0, layers === NONE);
+    await h.close();
+  }
+});
+
+test("a booking button lying on the form keeps the cover shut", async () => {
+  const h = await atForm(ALL);
+  await h.page.evaluate(() => {
+    const button = document.createElement("button");
+    button.id = "on-top";
+    button.textContent = "Confirm & Book";
+    // Between the points the page script samples.
+    button.style.cssText =
+      "position:fixed;left:60px;top:450px;width:90px;height:30px;z-index:10000";
+    document.body.append(button);
+  });
+  await sleep(600);
+  assert.equal(h.view().hole, undefined);
+  await h.page.evaluate(() => document.getElementById("on-top").remove());
+  await h.uncovered();
   await h.close();
 });

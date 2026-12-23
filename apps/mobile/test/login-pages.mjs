@@ -104,7 +104,9 @@ app.getElementById("login").addEventListener("click", () => {
 });
 window.change = () => {
   app.getElementById("modals").textContent = "";
-  app.getElementById("login")?.remove();
+  // As Ola's page does it: LOG IN stays, hidden.
+  const logIn = app.getElementById("login");
+  if (logIn) logIn.style.display = "none";
   app.querySelector("header").insertAdjacentHTML("beforeend", '<div id="loggedIn">me</div>');
   if (after === "list") return;
   if (after === "ride") return window.ride(app, how);

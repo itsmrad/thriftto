@@ -132,6 +132,8 @@ export function coverMessage(
   return {
     ...state,
     signedIn: state.signedIn === "yes" ? "yes" : signedIn,
+    // A form that is new or gone must be vouched for again by its own frame.
+    ...(unchanged ? {} : { frame: { at: 0, form: false } }),
     top: { at: now, form, page, same: unchanged ? before.same + 1 : 1 },
   };
 }

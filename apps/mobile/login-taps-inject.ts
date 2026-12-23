@@ -61,4 +61,11 @@ if (!window.__thrifttoLoginTaps) {
   // Added before any of the page's own scripts run, so this hears events first.
   for (const type of TYPES)
     window.addEventListener(type, stop, { capture: true, passive: false });
+  // A submit event never leaves a shadow root, and Ola's page is made of them.
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (this: Element, init) {
+    const root = attach.call(this, init);
+    root.addEventListener("submit", stop, true);
+    return root;
+  };
 }

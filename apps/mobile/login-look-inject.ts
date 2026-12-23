@@ -75,13 +75,12 @@ function formIn(all: Element[]) {
   for (const x of [x1 + 4, (x1 + x2) / 2, x2 - 4])
     for (const y of [y1 + 4, (y1 + y2) / 2, y2 - 4])
       if (deepAt(x, y) !== frame) return null;
-  // No ride row or booking control may be reachable beside it.
+  // No ride row or booking control may be reachable, beside the form or on it.
   for (const el of all) {
     if (!riskWords(el) || !shown(el)) continue;
     const rect = el.getBoundingClientRect();
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
-    if (x >= x1 && x <= x2 && y >= y1 && y <= y2) continue;
     const hit = deepAt(x, y);
     if (hit && (hit === el || el.contains(hit))) return null;
   }
@@ -112,8 +111,14 @@ function report() {
     for (const el of all)
       if (el.tagName === "OLA-BOTTOM-SHEET")
         (el as HTMLElement).style.setProperty("display", "none", "important");
-    const signedOut = all.some((el) => el.id === "login");
-    const signedIn = all.some((el) => el.id === "loggedIn");
+    // Ola's page hides the control that no longer applies rather than removing
+    // it (its own display: none). The whole header being hidden is different.
+    const has = (id: string) =>
+      all.some(
+        (el) => el.id === id && (el as HTMLElement).style.display !== "none",
+      );
+    const signedOut = has("login");
+    const signedIn = has("loggedIn");
     send({
       t: "top",
       form: signedOut && !signedIn ? formIn(all) : null,
