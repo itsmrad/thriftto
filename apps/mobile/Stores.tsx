@@ -883,6 +883,8 @@ export function StorePage({
     if (halted.current) return false;
     clearTimeout(silence.current);
     opened.current = false;
+    // Amazon also asks a user it knows for the password again: nothing is pressed for them.
+    askAccount.current = true;
     observe?.(page.provider, "recheck");
     setUri("https://www.amazon.in/");
     return true;
@@ -1622,10 +1624,7 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
-              if (state === "no-control" && goToAmazon()) {
-                askAccount.current = true;
-                return;
-              }
+              if (state === "no-control" && goToAmazon()) return;
               // Signed in there: go on as before, with the place unconfirmed.
               if (state === "signed-in") signedIn.current = true;
               if (

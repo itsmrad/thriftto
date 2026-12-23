@@ -36,10 +36,10 @@ const said = (el: Element) => {
  * whatever it looks like, nor one that says something else. A saved address is never one of them. The search field, "Add" and "Go to cart" have their marks where they are pressed.
  */
 export function amazonKnows(control: Element, href: string) {
-  const page = amazonPlacePage(href);
-  if (!page) return false;
+  // Now's home is only read: behind its place control stand the user's saved addresses, and its PIN is theirs to change.
+  if (amazonPlacePage(href) !== "front") return false;
   const pressed = control.matches("button,[role=button]");
-  // On both pages: what opens the place.
+  // What opens the place.
   if (
     control.matches(AMAZON_PLACE) ||
     (pressed &&
@@ -49,18 +49,15 @@ export function amazonKnows(control: Element, href: string) {
         )))
   )
     return true;
-  // amazon.in, for a guest: the PIN link and the button beside the PIN field.
+  // For a guest: the PIN link and the button beside the PIN field.
   return (
-    page === "front" &&
-    ((control.matches(
-      "#GLUXMobilePostalCodeLink,#GLUXMobilePostalCodeLink a",
-    ) &&
+    (control.matches("#GLUXMobilePostalCodeLink,#GLUXMobilePostalCodeLink a") &&
       /^(?:(?:or )?(?:enter|use|change|update|choose|select|add) )?(?:an? |your )?(?:indian |delivery |different |new )?(?:pin ?code|pin|location)$/i.test(
         said(control),
       )) ||
-      (control.matches(
-        "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
-      ) &&
-        /^(?:apply|submit|update)$/i.test(said(control))))
+    (control.matches(
+      "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
+    ) &&
+      /^(?:apply|submit|update)$/i.test(said(control)))
   );
 }

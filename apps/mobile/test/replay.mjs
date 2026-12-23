@@ -218,13 +218,13 @@ async function locationReplay(page, provider, chip, url) {
     page,
     `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
   );
-  // Saved addresses are never pressed, so nothing is proven.
+  // Saved addresses are never pressed, so nothing is proven. Now's home isn't pressed at all.
   assert.equal(
     message,
-    `thriftto-location:replay:${!saved ? "synced" : provider === "amazon-now" ? "manual" : "unknown"}`,
+    `thriftto-location:replay:${!saved ? "synced" : provider === "amazon-now" ? "no-control" : "unknown"}`,
   );
   assert.deepEqual(await page.evaluate(() => window.steps), [
-    "open",
+    ...(provider === "amazon-now" ? [] : ["open"]),
     ...(saved ? [] : [provider === "jiomart" ? pin : locality]),
     ...(saved ? [] : ["choose", "confirm"]),
   ]);

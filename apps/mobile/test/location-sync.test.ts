@@ -574,7 +574,6 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
     "thriftto-location:test:synced",
   ]);
   assert.deepEqual(run("amazon-now", "disappear"), [
-    "open",
     "thriftto-location:test:no-control",
   ]);
   for (const provider of ["zepto", "flipkart-minutes"] as const)
@@ -588,8 +587,7 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
     "thriftto-location:test:synced",
   ]);
   assert.deepEqual(run("amazon-now", "glow"), [
-    "open",
-    "thriftto-location:test:manual",
+    "thriftto-location:test:no-control",
   ]);
   assert.deepEqual(run("bigbasket", "hydrate"), [
     "hydrate",
@@ -2134,8 +2132,16 @@ test("a line the page writes itself is held back unless it is ours to the last s
 for (const provider of PROVIDERS) {
   test(`${provider}: sync uses a unique visible choice and checks the header`, () => {
     assert.equal(setupPage(provider).mode, "address");
-    // Their saved addresses are the user's own. At Minutes thriftto types the place (minutes-place.test.mjs).
-    if (provider === "flipkart-minutes" || provider === "amazon-now") {
+    // Behind Now's place control are only the user's saved addresses, so it isn't pressed.
+    if (provider === "amazon-now") {
+      for (const mode of ["match", "ambiguous", "mismatch", "map"])
+        assert.deepEqual(run(provider, mode), [
+          "thriftto-location:test:no-control",
+        ]);
+      return;
+    }
+    // Minutes' saved addresses are the user's own: thriftto types the place (minutes-place.test.mjs).
+    if (provider === "flipkart-minutes") {
       for (const mode of ["match", "ambiguous", "mismatch", "map"])
         assert.deepEqual(run(provider, mode), [
           "open",
@@ -4205,6 +4211,28 @@ test("amazon.in is touched only for a guest, and only after its account control 
   }
 });
 
+test("whoever is signed in, a header with exactly our PIN counts without a press, and another PIN is left to the user", () => {
+  const shows = (pin: string) =>
+    `<div id="glow-ingress-block"><span id="glow-ingress-line2">Deliver to Zorblax - Sample City ${pin}</span></div>`;
+  for (const who of [
+    account("Hello, Zorblax"),
+    // The phone page's own line, which says no more than a name.
+    account("Zorblax ›"),
+    "",
+  ]) {
+    const ours = onAmazon(`${who}${shows(area.pin)}`, { url: nowHome });
+    assert.deepEqual([ours.last, ours.tapped], ["synced", []], who);
+    for (const beside of ["", "<button id='set'>Select location</button>"]) {
+      const page = `${who}${shows("560001")}${beside}`;
+      for (const url of [nowHome, "https://www.amazon.in/"]) {
+        const other = onAmazon(page, { url });
+        assert.deepEqual(other.tapped, [], `${url} ${page}`);
+        assert.notEqual(other.last, "synced", `${url} ${page}`);
+      }
+    }
+  }
+});
+
 test("the name on Amazon's account control is in no message", () => {
   const named = `<header><nav>${account("Hello, Zorblax")}<span id="nav-greeting-location">Deliver to Zorblax - Sample City</span><a id="nav-logobar-greeting">Zorblax ›</a></nav></header>`;
   for (const url of ["https://www.amazon.in/", nowHome])
@@ -4387,7 +4415,8 @@ test("at Amazon only a control with known marks is pressed", () => {
     "pin",
     "apply",
   ]);
-  assert.deepEqual(known(nowHome), opens);
+  // Only saved addresses stand behind the place control there.
+  assert.deepEqual(known(nowHome), []);
   for (const href of [
     "https://www.amazon.in/tez/browse/search",
     "https://www.amazon.in/gp/cart/view.html",
@@ -4827,7 +4856,8 @@ test("under a sheet that covers the page nothing of Amazon's place step is press
         HTMLInputElement: dom.HTMLInputElement,
         setTimeout: (fn: () => void) => fn(),
       });
-      if (over) assert.deepEqual(touched, [], at);
+      // Now's home is never pressed, with or without a sheet.
+      if (over || url === nowHome) assert.deepEqual(touched, [], at);
       else assert.ok(touched.length, at);
       assert.doesNotMatch(posted.at(-1) ?? "", /synced|login/, at);
     }
@@ -5273,12 +5303,7 @@ test("a street with such a word in its name is still chosen", () => {
 test("a place opener that also agrees or orders is not pressed", () => {
   const opener = (provider: Provider, words: string) =>
     `<header box="0 0 400 60"><div ${headers[provider]} id="open" box="20 10 300 40">${words}</div></header>`;
-  for (const provider of [
-    "zepto",
-    "bigbasket",
-    "amazon-now",
-    "flipkart-minutes",
-  ] as const) {
+  for (const provider of ["zepto", "bigbasket", "flipkart-minutes"] as const) {
     assert.ok(
       setUp(opener(provider, "Select location"), provider).pressed.includes(
         "open",
@@ -5827,10 +5852,10 @@ test("a button that sends a form it stands outside of is never pressed", () => {
     );
     const opener = (attrs: string) =>
       `${form}<header box="0 0 400 60"><button ${attrs} box="20 10 300 40"><div ${headers[provider]} id="open" box="20 10 300 40">Select location</div></button></header>`;
-    // The first press falls on the button around it, so only whether there is one counts.
-    assert.notEqual(
-      setUp(opener('type="button" form="f"'), provider).pressed.length,
-      0,
+    // The first press falls on the button around it, so only whether there is one counts. Now's home gets none.
+    assert.equal(
+      setUp(opener('type="button" form="f"'), provider).pressed.length > 0,
+      provider !== "amazon-now",
       provider,
     );
     assert.deepEqual(setUp(opener('form="f"'), provider).pressed, [], provider);

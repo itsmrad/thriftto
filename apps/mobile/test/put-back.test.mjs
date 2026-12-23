@@ -68,11 +68,11 @@ test("instamart: sharing the location is left to the user, and the old place sta
   assert.match(said.at(-1), /:tap-share$/);
 });
 
-test("amazon-now: a saved address is left to the user, and the old place stays till then", async (t) => {
+test("amazon-now: its home page is only read, and the old place stays till the user changes it", async (t) => {
   const { page, said } = await putBack(t, "amazon-now", { handler: "#bar" });
   assert.match(page.header(), /110005/);
-  assert.ok(!page.presses.includes("picker"), page.presses.join());
-  assert.match(said.at(-1), /:manual$/);
+  assert.deepEqual(page.presses, []);
+  assert.match(said.at(-1), /:no-control$/);
 });
 
 // Minutes' way, with a search and a map page, has its own test: minutes-place.test.mjs.

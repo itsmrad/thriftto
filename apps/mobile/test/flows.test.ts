@@ -9142,13 +9142,14 @@ test("after a check page or a refusal Amazon Now is not tried on amazon.in", () 
       assert.equal(now.searches.length, 0);
       act(() => now.renderer.unmount());
     }
-  // Amazon sending the home page to sign-in means a guest: unchanged.
+  // Amazon sending the home page to sign-in may want a known user's password again: amazon.in is asked who is there.
   const sent = nowSetup();
   sent.load(nowHomePage);
   sent.bounce();
   assert.equal(sent.web().source.uri, amazonIn);
+  sent.event("onLoadStart", amazonIn);
   sent.load(amazonIn);
-  assert.doesNotMatch(sent.scripts.at(-1) ?? "", /"askAccount"/);
+  assert.match(sent.scripts.at(-1) ?? "", /"askAccount":true/);
   act(() => sent.renderer.unmount());
 });
 

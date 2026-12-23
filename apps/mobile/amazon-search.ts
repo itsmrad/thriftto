@@ -119,27 +119,14 @@ export function nowSearch(query: string) {
         'button[aria-label="Search" i],[role="button"][aria-label="Search" i],button[data-testid="search-submit"], [role="button"][data-testid="search-submit"]',
       ),
     ].filter(visible);
+    // Without a button the word is sent as the keyboard's "go" sends it, on Now's home, too: Enter, and then the form around the field.
     if (
       !buttons.length &&
-      location.pathname === "/tez/browse/search" &&
       field.matches('[data-testid="search-input"][role=searchbox]') &&
-      field.form &&
-      field.form.querySelectorAll("input").length === 1 &&
-      !field.form.hasAttribute("action")
-    ) {
-      submitted = true;
-      field.form.requestSubmit();
-      return false;
-    }
-    if (
-      !buttons.length &&
-      field.closest("[role=search]") &&
-      field.matches('[data-testid="search-input"][role=searchbox]') &&
-      !field.closest("form") &&
       typeof KeyboardEvent === "function"
     ) {
       submitted = true;
-      for (const type of ["keydown", "keypress", "keyup"])
+      const free = ["keydown", "keypress", "keyup"].map((type) =>
         field.dispatchEvent(
           new KeyboardEvent(type, {
             key: "Enter",
@@ -149,7 +136,9 @@ export function nowSearch(query: string) {
             bubbles: true,
             cancelable: true,
           }),
-        );
+        ),
+      );
+      if (free[0] && free[1]) field.closest("form")?.requestSubmit();
       return false;
     }
     if (buttons.length !== 1 || !buttons[0] || !pressable(buttons[0]))
