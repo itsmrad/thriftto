@@ -102,12 +102,12 @@ test("selected text stays readable and the cursor stays strong", () => {
       "utf8",
     );
     const count = (text: string) => source.split(text).length - 1;
-    const inputs = count("selectionColor=");
+    const inputs = count("<TextInput\n");
     assert.equal(count("selectionColor={c.selection}"), inputs, name);
     // Android would take both from the see-through selection.
     assert.equal(count("cursorColor={c.ivory}"), inputs, name);
     assert.equal(count("selectionHandleColor={c.ivory}"), inputs, name);
     return inputs;
   });
-  assert.deepEqual(all, [2, 1, 3]);
+  assert.deepEqual(all, [3, 1, 3]);
 });

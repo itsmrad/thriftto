@@ -361,6 +361,9 @@ export function Locations({
           <TextInput
             accessibilityLabel={title}
             placeholder={title}
+            selectionColor={c.selection}
+            cursorColor={c.ivory}
+            selectionHandleColor={c.ivory}
             placeholderTextColor={c.placeholder}
             autoComplete="off"
             autoCorrect={false}
