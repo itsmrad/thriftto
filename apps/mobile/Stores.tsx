@@ -858,7 +858,8 @@ export function StorePage({
   /** Zepto after Done: without new words the bar reads as before, and the tap seems to have done nothing. */
   const unread: Notice = {
     text: `Couldn’t confirm ${locality?.split(",")[0]} on Zepto. Choose it, close any window, tap Done.`,
-    failed: true,
+    // Not `failed`: the strip it would take holds the sign-in offer.
+    short: "Area not confirmed. Choose it, tap Done",
   };
   const guest =
     initialConnection(page.provider) === "address" && page.mode === "address";
@@ -1609,7 +1610,9 @@ export function StorePage({
                 return;
               }
               if (state === "session:unclear") {
-                setAccountShown(true);
+                // Elsewhere a guest may have only an account icon, which proves nothing.
+                if (["zepto", "jiomart"].includes(page.provider))
+                  setAccountShown(true);
                 return observe?.(page.provider, "recheck");
               }
               if (state === "session:guest" || state === "session:signed-in") {

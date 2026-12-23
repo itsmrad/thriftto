@@ -7244,6 +7244,33 @@ test("the bar asks for no sign-in once the store's page shows an account", () =>
     );
     act(() => known.renderer.unmount());
   }
+  // A guest's phone header may show only an account icon: elsewhere that proves nothing.
+  const page = setupPage("blinkit", "address");
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page, pin: offer.pin, locality: "Sample Area" },
+    { "./capture.bundle": require("../capture.bundle.ts") },
+    "StorePage",
+    false,
+    { injectJavaScript() {} },
+  );
+  act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+  act(() =>
+    find("web").props.onMessage({
+      nativeEvent: {
+        url: page.uri,
+        data: "thriftto-location:job:session:unclear",
+      },
+    }),
+  );
+  assert.equal(
+    renderer.root.findAllByProps({
+      accessibilityLabel:
+        "Sign in on Blinkit for saved addresses and faster checkout",
+    }).length,
+    1,
+  );
+  act(() => renderer.unmount());
 });
 
 test("Done at Zepto that reads no area says so", () => {
@@ -7258,6 +7285,13 @@ test("Done at Zepto that reads no area says so", () => {
   zepto.press("Done with Zepto");
   zepto.answer("manual");
   assert.ok(shows(zepto));
+  // A guest can still sign in for a saved address.
+  assert.ok(
+    zepto.renderer.root.findByProps({
+      accessibilityLabel:
+        "Sign in on Zepto for saved addresses and faster checkout",
+    }),
+  );
   assert.equal(zepto.done.mock.callCount(), 0);
   act(() => zepto.renderer.unmount());
   // The page gives no answer at all.

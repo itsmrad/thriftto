@@ -2478,7 +2478,7 @@ async function mappedZepto(t) {
 }
 const byMap = /^Zepto, Connected.*Zepto’s map confirmed this area$/;
 /** Counted on a yes: the user's, or here the one the map gave. */
-const isByYou = (ui) => ui.labels().some((label) => byMap.test(label));
+const isByMap = (ui) => ui.labels().some((label) => byMap.test(label));
 test("a place that Zepto's map window proved isn't called the user's own yes", async (t) => {
   const ui = await mappedZepto(t);
   ui.label(byMap);
@@ -2492,7 +2492,7 @@ for (const [header, stands] of [
 ])
   test(`a place that Zepto's map window proved ${stands ? "counts" : "doesn't count"} after a restart when the header shows ${header}`, async (t) => {
     const ui = await mappedZepto(t);
-    assert.ok(isByYou(ui));
+    assert.ok(isByMap(ui));
     assert.doesNotMatch(JSON.stringify([...ui.saved]), /Block B/);
     const again = await restart(t, ui);
     await again.search();
@@ -2505,7 +2505,7 @@ for (const [header, stands] of [
       stands,
     );
     await openStores(again);
-    assert.equal(isByYou(again), stands);
+    assert.equal(isByMap(again), stands);
   });
 test("Zepto's map window proves the place also in a sync right after a restart", async (t) => {
   const ui = await unsureZepto(t);
@@ -2517,7 +2517,7 @@ test("Zepto's map window proves the place also in a sync right after a restart",
   await shows(again, "zepto", ["Block B"], "mapped");
   await again.capture("zepto", [milk("zepto", 0, 20)]);
   await again.tick(0);
-  assert.ok(isByYou(again));
+  assert.ok(isByMap(again));
 });
 test("a short header that Zepto's map window proved doesn't count any more once the user opened the page", async (t) => {
   const ui = await mappedZepto(t);
@@ -2545,7 +2545,7 @@ for (const [name, done] of [
       await ui.press("Close Zepto");
     }
     await ui.tick(0);
-    assert.equal(isByYou(ui), done);
+    assert.equal(isByMap(ui), done);
     assert.equal(!!JSON.parse(ui.saved.get(access)).byYou, done);
   });
 
