@@ -1543,7 +1543,23 @@ test("JioMart's advert for its app over the results is closed by its own cross, 
     const { outcome, count, presses, facts } = read(page);
     assert.deepEqual([outcome, count], [usual.outcome, usual.count]);
     assert.deepEqual(presses, cross);
-    assert.match(facts ?? "", /advert-closed$/);
+    assert.match(facts ?? "", /advert-closed page-same$/);
+  }
+  // Its last line may be text or a link: it is never pressed, and nothing else gets by with it.
+  const line = "Sign in for saved addresses and faster checkout";
+  for (const [html, kind] of [
+    [`<p>${line}</p>`, "text"],
+    [`<a href="/login">${line}</a>`, "link"],
+  ] as const) {
+    const { outcome, count, presses, facts } = read((since) =>
+      since === undefined ? advert(html) + cards : cards,
+    );
+    assert.deepEqual([outcome, count], [usual.outcome, usual.count], kind);
+    assert.deepEqual(presses, cross, kind);
+    assert.match(
+      facts ?? "",
+      new RegExp(`advert-closed line-${kind} page-same$`),
+    );
   }
   const ends = (page: Parameters<typeof read>[0]) => {
     const { outcome, count, presses, facts } = read(page);
@@ -1569,10 +1585,20 @@ test("JioMart's advert for its app over the results is closed by its own cross, 
     ["<button>Sign in</button>", "button1"],
     ['<button>Later</button><a href="/x">More</a>', "button1 link1"],
     ["<button></button>", "button1"],
+    [`<a href="/login">${line}</a><a href="/x">More</a>`, "link1"],
   ] as const) {
     const { presses, facts } = ends(() => advert(more) + cards);
     assert.deepEqual(presses, [], more);
     assert.match(facts, new RegExp(`advert-left ${named}$`), more);
+  }
+  // A cross that can't be told from a control around it, or that holds more itself.
+  for (const [from, to] of [
+    ['aria-label="Close"></button>', `>${line}</button>`],
+    [/(<button class.*?<\/button>)/, '<a href="/login">$1</a>'],
+  ] as const) {
+    const joined = advert().replace(from, to);
+    assert.notEqual(joined, advert());
+    assert.deepEqual(ends(() => joined + cards).presses, []);
   }
   const other = ends(() => advert("", "Set your address") + cards);
   assert.deepEqual(other.presses, []);
