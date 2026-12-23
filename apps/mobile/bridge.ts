@@ -91,6 +91,13 @@ export function signInRedirect(start: string, target: string) {
   );
 }
 
+/** A store sent the page to a check. It is never loaded again by the app itself. */
+export function checkRedirect(target: string) {
+  return /^\/(?:captcha|challenge|errors\/validateCaptcha)\/?$/i.test(
+    URL.parse(target)?.pathname ?? "",
+  );
+}
+
 export function searchDestinations(href: string) {
   const urls = [href];
   const source = parseUrl(href);

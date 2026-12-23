@@ -1,5 +1,6 @@
 import { interruption } from "./address-search";
 import { capturePath } from "./paths";
+import { stopWords } from "./stop-words";
 
 export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
 
@@ -14,7 +15,7 @@ export function pageState(
       location.pathname,
     )
   )
-    return "login";
+    return stopWords() ?? "login";
   if (!capturePath(location.href)) return "blocked";
   const gate = interruption();
   if (gate) return gate;
@@ -33,19 +34,8 @@ export function pageState(
     /we['’]ll be back shortly/.test(text)
   )
     return "blocked";
-  if (
-    !found &&
-    /access denied|request blocked|403 forbidden|you have been blocked/.test(
-      text,
-    )
-  )
-    return "blocked";
-  if (
-    /verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|unusual traffic/.test(
-      text,
-    )
-  )
-    return "captcha";
+  const stop = stopWords(!!found);
+  if (stop) return stop;
   if (
     !found &&
     settled &&

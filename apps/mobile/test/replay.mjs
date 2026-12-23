@@ -202,9 +202,12 @@ async function locationReplay(page, provider, chip, url) {
     "confirm",
   ]);
   if (provider === "zepto" || provider === "flipkart-minutes") {
-    for (const [text, result] of [
-      [locality, "synced"],
-      ["Delivery", "unknown"],
+    // The area's name alone is no proof, with its city it is.
+    const inCity = `${locality}, Sample City`;
+    for (const [text, chosen, result] of [
+      [locality, locality, "unknown"],
+      [inCity, inCity, "synced"],
+      ["Delivery", locality, "unknown"],
     ]) {
       await page.evaluate((chipText) => {
         window.messages = [];
@@ -212,7 +215,7 @@ async function locationReplay(page, provider, chip, url) {
       }, text);
       const response = await inject(
         page,
-        `(()=>{const target=${JSON.stringify({ ...target, check: true })};${locationScript}})()`,
+        `(()=>{const target=${JSON.stringify({ ...target, locality: chosen, check: true })};${locationScript}})()`,
       );
       assert.equal(response, `thriftto-location:replay:${result}`);
     }

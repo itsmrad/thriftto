@@ -13,6 +13,7 @@ import { minutesBanner } from "./minutes-hours";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
 import { observeSession } from "./session";
+import { stopWords } from "./stop-words";
 import { readerFor } from "./store-parser";
 
 type CaptureWindow = Window & {
@@ -101,13 +102,18 @@ function poll() {
       submit = nowSearch(view.__thrifttoQuery);
     }
     const elapsed = Date.now() - started;
-    const gate = interruption() ?? (needsNowLocation() ? "location" : "ok");
     const results = url.searchParams.has("searchKeyword");
+    // A check is read before anything is typed or pressed.
+    const gate =
+      interruption() ??
+      (results ? undefined : stopWords(true)) ??
+      (needsNowLocation() ? "location" : "ok");
     if (gate !== "ok" || !submit || (!results && !steady && elapsed >= wait)) {
       post(
         JSON.stringify({
           type: "thriftto-capture",
-          page: gate,
+          // A check page has no search to type into: say that, not "didn't load".
+          page: gate === "ok" ? (stopWords() ?? gate) : gate,
           candidates: [],
           diagnostic: {
             cards: 0,
@@ -153,6 +159,10 @@ function poll() {
   let rows = report?.candidates ?? [];
   const elapsed = Date.now() - started;
   const page =
+    // These stores' pages skip the reading below, so their check pages are read here.
+    (!gate && state
+      ? stopWords(!!(rows.length || report?.cardsSeen))
+      : undefined) ??
     state ??
     pageState(
       Math.max(rows.length, report?.cardsSeen ?? 0),
@@ -231,7 +241,8 @@ function poll() {
         }
       : {}),
   });
-  if (!rows.length || !wait) return post(message);
+  // A check seen once is the answer: cards read after it don't take it back.
+  if (page === "captcha" || !rows.length || !wait) return post(message);
   const cards = `${rows.length}/${report?.cardsSeen ?? 0}`;
   if (steady?.cards === cards) steady.message = message;
   else steady = { cards, since: Date.now(), message };
