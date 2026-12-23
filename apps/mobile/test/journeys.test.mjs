@@ -5874,6 +5874,82 @@ for (const [name, there, price] of [
     assert.equal(amazonVisits(ui), 1);
   });
 
+/** Amazon Now's price page with one product; `more` is what else it says. */
+const nowPage = (more) =>
+  JSON.stringify({
+    type: "thriftto-capture",
+    page: "ok",
+    candidates: [eggs("amazon-now")],
+    ...more,
+  });
+const unshownIn = (ui) => JSON.parse(ui.saved.get(access)).unshown;
+/** The place that Amazon Now's price page was told. */
+const nowTarget = (ui) => {
+  const { source, injectedJavaScript } = pageOf(ui, "amazon");
+  const code = injectedJavaScript ?? ui.script(source.uri);
+  return JSON.parse(/const target=(.*?);/.exec(code)[1]);
+};
+
+for (const [name, who, more, confirmed] of [
+  ["signed in, our PIN in its header", "signed-in", { pinSeen: true }, true],
+  ["signed in, no PIN in its header", "signed-in", {}, false],
+  ["a guest, no PIN in its header", "guest", {}, true],
+])
+  test(`Amazon Now's set-up counts by the page its prices come from: ${name}`, async (t) => {
+    const there = async (ui, web) => {
+      await ui.load(web);
+      const script = await ui.load({ source: { uri: NOW_HOME } });
+      const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+      await ui.send(web, `thriftto-location:${token}:session:${who}`);
+      await ui.send(web, `thriftto-location:${token}:synced`);
+    };
+    let told;
+    const ui = await syncEvery(t, overAmazon(there), async (ui, web) => {
+      if (!hostOf(web)?.includes("amazon")) return priced()(ui, web);
+      told ??= nowTarget(ui);
+      await ui.capture("amazon", nowPage(more));
+    });
+    assert.equal(told.signedIn, who === "guest" ? undefined : true);
+    assert.equal(unshownIn(ui).includes("amazon-now"), !confirmed);
+    ui.label(/^Amazon Now, Connected/);
+  });
+
+test("a signed-in user's later Amazon Now search counts only with our PIN in its header, after a restart too", async (t) => {
+  const user = (list) => ({ ...list, amazonUser: true });
+  const guest = await inGurugram(t, ["amazon-now"]);
+  const search = async (ui, more) => {
+    await ui.search();
+    const target = nowTarget(ui);
+    await ui.capture("amazon", nowPage(more));
+    await ui.tick(0);
+    return target;
+  };
+  // A guest, or nobody known: as before.
+  assert.deepEqual(await search(guest, { session: "guest" }), {
+    provider: "amazon-now",
+    ...dlf,
+  });
+  await search(guest, {});
+  assert.deepEqual(unshownIn(guest), []);
+  const ui = await restart(t, guest, user, dlf);
+  assert.equal((await search(ui, { pinSeen: true })).signedIn, true);
+  assert.deepEqual(unshownIn(ui), []);
+  await search(ui, {});
+  assert.deepEqual(unshownIn(ui), ["amazon-now"]);
+  await openStores(ui);
+  assert.match(ui.text(), /Location not confirmed/);
+  // The page itself may be the first to say it, and that is remembered.
+  const late = await restart(
+    t,
+    guest,
+    ({ amazonUser: _, ...list }) => ({ ...list, unshown: [] }),
+    dlf,
+  );
+  await search(late, { session: "signed-in" });
+  assert.deepEqual(unshownIn(late), ["amazon-now"]);
+  assert.equal(JSON.parse(late.saved.get(access)).amazonUser, true);
+});
+
 /** "Sync to stores", with every page answering. */
 async function syncAll(ui) {
   await openStores(ui);

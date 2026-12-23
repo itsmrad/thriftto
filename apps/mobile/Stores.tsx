@@ -309,10 +309,17 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   const [sessions, setSessions] = useState<
     Partial<Record<Provider, Session | "price-gate">>
   >({});
+  /** Kept over a restart, as it decides what proves Amazon Now's place. Only whether, never who. */
+  const [amazonUser, setAmazonUser] = useState(false);
   function observe(
     provider: Provider,
     session: Session | "price-gate" | undefined | "recheck",
   ) {
+    if (
+      provider === "amazon-now" &&
+      (session === "signed-in" || session === "guest")
+    )
+      setAmazonUser(session === "signed-in");
     // Looking at the store again drops what was read, not what a price check asked for.
     if (session === "recheck")
       setSessions(({ [provider]: old, ...rest }) =>
@@ -412,6 +419,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           const restored = JSON.parse(raw);
           if (restored?.scope !== scope)
             return setStates((previous) => previous ?? {});
+          if (restored.amazonUser === true) setAmazonUser(true);
           // The area's name alone confirmed Zepto and Minutes before rule 1, Blinkit and BigBasket before rule 2: once more.
           // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
           // Without a place name no store's place was ever read, whatever an older version saved.
@@ -472,9 +480,10 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           ...(Object.keys(yes).length && { byYou: yes }),
           // Only which stores, never what they showed.
           ...(elsewhere.length && { elsewhere }),
+          ...(amazonUser && { amazonUser }),
         }),
       ).catch(() => undefined);
-  }, [ready, list, states, scope, unshown, yes, elsewhere, off]);
+  }, [ready, list, states, scope, unshown, yes, elsewhere, off, amazonUser]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
@@ -495,6 +504,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   return {
     connected,
     sessions,
+    amazonUser,
     observe,
     firstRun,
     off,
@@ -568,6 +578,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       moved.current = !forget && list !== "read";
       setList(moved.current ? undefined : "read");
       setSessions({});
+      setAmazonUser(false);
       setUnshown([]);
       setYes({});
       setDiffers([]);
@@ -745,6 +756,8 @@ export function StorePage({
   );
   /** The price check's own page showed another place, so the set-up confirms none. */
   const pricesAway = useRef(false);
+  /** The price check's own page didn't show a signed-in Amazon user's PIN, so the place stays unconfirmed. */
+  const pinUnseen = useRef(false);
   const watch = useContext(PlaceWatchContext);
   const priceWatch = useMemo(
     () => ({
@@ -753,6 +766,10 @@ export function StorePage({
         return (
           outer && {
             ...outer,
+            amazonUser: signedIn.current || outer.amazonUser,
+            unproven: () => {
+              pinUnseen.current = true;
+            },
             away: (provider: Provider) => {
               pricesAway.current = true;
               outer.away(provider);
@@ -1188,7 +1205,7 @@ export function StorePage({
     }
     if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
-    pricesAway.current = false;
+    pricesAway.current = pinUnseen.current = false;
     setRetry(false);
     setAskedAt(undefined);
     setNotice({ text: "Checking for prices…" });
@@ -1264,9 +1281,10 @@ export function StorePage({
           )
         ) {
           settled.current = true;
+          const unproven = pinNotShown || pinUnseen.current;
           // On an open page the user may change the place until now.
-          if (!background && pinNotShown) read?.(moved ? null : header.current);
-          done(pinNotShown || moved, moved && !pinNotShown, late);
+          if (!background && unproven) read?.(moved ? null : header.current);
+          done(unproven || moved, moved && !unproven, late);
         } else if (background) fallback("retry");
       },
     });
@@ -1490,6 +1508,7 @@ export function StorePage({
               if (state === "session:unclear")
                 return observe?.(page.provider, "recheck");
               if (state === "session:guest" || state === "session:signed-in") {
+                signedIn.current = state === "session:signed-in";
                 setKnownSignedIn(state === "session:signed-in");
                 if (accountOnly)
                   setNotice({
@@ -1538,8 +1557,6 @@ export function StorePage({
               setSyncing(false);
               homeSaid.current = true;
               if (state === "no-control" && goToAmazon()) return;
-              // Signed in there: go on as before, with the place unconfirmed.
-              if (state === "signed-in") signedIn.current = true;
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
@@ -1562,7 +1579,6 @@ export function StorePage({
               if (background && state !== "synced") read?.(header.current);
               if (
                 state === "synced" ||
-                state === "signed-in" ||
                 (state === "unknown" &&
                   addressUrl === page.uri &&
                   // On the open page the user first gets the chance to set the place.
@@ -2077,9 +2093,14 @@ function jobIdentity(job: Job) {
 type Report = (id: string, event: JobEvent) => void;
 export type ListingAdd = (job: Job, report: Report) => (() => void) | undefined;
 /** Tells the page the user's place, so that it can say whether its own header surely shows another one. */
-const placed = (provider: Provider, area: PlaceWatch["area"], code: string) =>
+const placed = (
+  provider: Provider,
+  area: PlaceWatch["area"],
+  code: string,
+  signedIn = false,
+) =>
   area
-    ? `(()=>{const target=${JSON.stringify({ provider, pin: area.pin, locality: area.locality ?? "" })};${code}})();`
+    ? `(()=>{const target=${JSON.stringify({ provider, pin: area.pin, locality: area.locality ?? "", ...(signedIn && { signedIn }) })};${code}})();`
     : code;
 /** A search page says this when its document begins, long before it can be read. */
 const ALIVE = "thriftto-alive";
@@ -2223,8 +2244,12 @@ function JobPage({
     [job],
   );
   const watch = useContext(PlaceWatchContext);
-  const { channel, atDocumentEnd, area } = useMemo(() => {
+  const { channel, atDocumentEnd, area, signedIn } = useMemo(() => {
     const area = watch.current?.area;
+    const signedIn =
+      job.kind === "search" &&
+      job.provider === "amazon-now" &&
+      watch.current?.amazonUser;
     const channel = bridge(
       jobIdentity(job),
       job.url,
@@ -2235,9 +2260,11 @@ function JobPage({
     );
     const atDocumentEnd =
       design.ios && job.kind === "search" && channel.commit(job.url)
-        ? channel.script(placed(job.provider, area, searchScript(job)))
+        ? channel.script(
+            placed(job.provider, area, searchScript(job), signedIn),
+          )
         : undefined;
-    return { channel, atDocumentEnd, area };
+    return { channel, atDocumentEnd, area, signedIn };
   }, [job, watch]);
   const started = useRef<string | undefined>(undefined);
   const injectedCart = useRef(false);
@@ -2313,7 +2340,7 @@ function JobPage({
         alive: true,
       });
     web.current?.injectJavaScript(
-      channel.script(placed(job.provider, area, code)),
+      channel.script(placed(job.provider, area, code, signedIn)),
     );
   }
   const injectListing = useEffectEvent(() => inject(job.url));
@@ -2449,14 +2476,22 @@ function JobPage({
           : untapped && beforeTap
             ? answer?.slice(beforeTap.length)
             : answer;
-      // Not for a page of the area before.
       const now = watch.current;
+      // Not for a page of the area before.
       if (
-        away &&
         now?.area?.pin === area?.pin &&
         now?.area?.locality === area?.locality
-      )
-        now?.away(job.provider);
+      ) {
+        if (away) now?.away(job.provider);
+        else if (
+          job.kind === "search" &&
+          job.provider === "amazon-now" &&
+          data?.includes('"priceInr"') &&
+          (signedIn || data.includes('"session":"signed-in"')) &&
+          !data.includes('"pinSeen":true')
+        )
+          now?.unproven(job.provider);
+      }
       if (job.kind === "cart" && receipt && data === receipt) {
         diagnostic?.finish("added");
         report(job.id, {

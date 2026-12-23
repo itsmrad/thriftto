@@ -33,7 +33,7 @@ import {
   words,
 } from "./place-words";
 import { refuses, saying } from "./press";
-import { accountPages, observeSession } from "./session";
+import { accountPages, controls, observeSession } from "./session";
 import { sessionTrace } from "./session-trace";
 import {
   CHALLENGE_WORDS,
@@ -66,6 +66,8 @@ type Target = {
   /** The user says the place is set. */
   done?: boolean;
   askAccount?: boolean;
+  /** Amazon Now's price page: its user is signed in, so only its header proves the place. */
+  signedIn?: boolean;
   /** How often this set-up has pressed amazon.in's PIN link before the page loaded itself again. */
   pinPresses?: number;
   /** The set-up that follows the user's own choice of a place. */
@@ -972,6 +974,19 @@ export function lookAway() {
   return look.place ? look.seen - look.since : undefined;
 }
 
+/** Whether the page's one place control shows the user's PIN, and no other. */
+export function showsOurPin() {
+  if (typeof target === "undefined" || !indianPin.test(target.pin))
+    return false;
+  const [chip, second] = deliveryChips(headerOf(target.provider));
+  if (!chip || second) return false;
+  const pins = [...shownPins(chip), ...(label(chip).match(/\b\d{6}\b/g) ?? [])];
+  return shownPins(chip).length > 0 && pins.every((pin) => pin === target.pin);
+}
+/** The app knows that this price page's Amazon user is signed in. */
+export const signedInHere = () =>
+  typeof target !== "undefined" && !!target.signedIn;
+
 /** Nor does a suggestion or saved row say these: they lead elsewhere. */
 const leadsOff =
   /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|allow|join|continue|offers?|pass)\b/i;
@@ -1333,7 +1348,7 @@ export function sync() {
   let stable: HTMLElement | undefined;
   let shown: HTMLElement | undefined;
   let interrupted = false;
-  // amazon.in after Now's home had no place control: nothing is touched before it says guest.
+  // amazon.in after Now's home had no place control: nothing is touched before it says who is there.
   let unread = !!target.askAccount;
   const nowHome = amazonPlacePage(target.url) === "home";
   document.addEventListener(
@@ -1366,6 +1381,26 @@ export function sync() {
       post(`trace:${traceLine(placeShape, { step, ...more })}`);
     }
   }
+  /** For the development log: where the links lead, without a query. `traceLine` lets only known words through. */
+  const marks = (...els: (Element | null | undefined)[]) => {
+    const [el] = els;
+    const href = (
+      el?.closest("a[href]") ?? el?.querySelector("a[href]")
+    )?.getAttribute("href");
+    return {
+      ids: els.map((el) => el?.id || "none").join(" "),
+      linkPath: !href
+        ? "none"
+        : /^javascript:/i.test(href)
+          ? "script"
+          : href
+              .replace(/^(?:https?:)?\/\/[^/?#]*/i, "")
+              .replace(/[?#].*$/s, "")
+              .split("/")
+              .filter(Boolean)
+              .join(" ") || "root",
+    };
+  };
   /** Only the store's account page has "Log out" as a plain word of its own. */
   const accountPage =
     target.accountOnly &&
@@ -1377,7 +1412,7 @@ export function sync() {
       document,
       target.provider,
       accountPage,
-      unread,
+      unread || !!target.askAccount,
     );
     // A page that changes its address while it loads may still draw what was there: two looks in a row must agree. That only shortens the risk.
     if (
@@ -1608,10 +1643,12 @@ export function sync() {
       return finish("login");
     if (unread) {
       const who = observeSession(document, target.provider, false, true);
-      if (who === "signed-in") return finish("signed-in");
+      const late = ticks > 32;
+      if (__DEV__ && (who === "signed-in" || late))
+        note(who ?? "unclear", marks(...visible(controls[target.provider])));
       // A control may come late. The PIN step then gets only what is left of the time.
-      if (who !== "guest")
-        return ticks > 32 ? finish("unclear") : setTimeout(step, 300);
+      if (who !== "guest" && who !== "signed-in")
+        return late ? finish("unclear") : setTimeout(step, 300);
       unread = false;
     }
     // To a guest the store only offers a sign-in: nothing is chosen for them, the user picks.
@@ -1636,6 +1673,12 @@ export function sync() {
       if (pinField) {
         if (__DEV__)
           note("pin-field", {
+            ids: marks(pinField, ...visible(amazonApply)).ids,
+            fieldType: pinField.getAttribute("type")?.toLowerCase() || "none",
+            fieldAttrs: pinField
+              .getAttributeNames()
+              .filter((name) => !/^(?:id|class|style)$/.test(name))
+              .join(" "),
             fieldTel: pinField.matches("[type=tel]"),
             // Whether its own words name a PIN: without them such a field is taken for a phone number.
             fieldNamed: /pin[\s_-]*code|postal/i.test(
@@ -1647,7 +1690,7 @@ export function sync() {
         // The link did its work: it isn't pressed again, also if it comes back.
         pinPresses = 3;
       } else if (link) {
-        if (__DEV__ && !pinPresses) note("pin-window");
+        if (__DEV__ && !pinPresses) note("pin-window", marks(links[0]));
         const says = `${label(link)} ${link.getAttribute("href")}`;
         // Amazon may not listen yet when its window opens: the same link again after 1.5 s, three times at most.
         if (
@@ -1912,18 +1955,10 @@ export function sync() {
     const closed = !dialogs.length && !field && !savedRows.length;
     // Beside a phone field the page isn't clear, so its header isn't handed to the user to judge.
     if (closed && !phones) shown = chip;
-    // Now's home couldn't set the place and offers no saved one: a guest would never
-    // get a PIN there, so the app goes on to amazon.in. A connected store that is only
-    // read again stays where it is.
+    // Now's home couldn't set the place: a PIN is only ever taken on amazon.in, so the app
+    // goes on there. A connected store that is only read again stays where it is.
     const give = (state: string) => {
-      if (
-        !nowHome ||
-        target.waits ||
-        selected ||
-        savedRows.length ||
-        observeSession(document, target.provider, false, true) === "signed-in"
-      )
-        return verdict(state);
+      if (!nowHome || target.waits) return verdict(state);
       // The header of a page the app leaves is not the user's to judge.
       shown = undefined;
       finish("no-control");
@@ -2223,11 +2258,14 @@ export function sync() {
           : target.locality;
       if (__DEV__) trace("type");
       field.focus();
-      Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value",
-      )?.set?.call(field, query);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
+      // Amazon's field may hold the PIN before: it is emptied first.
+      for (const text of guestPin && field.value ? ["", query] : [query]) {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set?.call(field, text);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
       field.dispatchEvent(new Event("change", { bubbles: true }));
     } else if (guestPin) {
       if (!applied && typed && field?.value === target.pin) {
@@ -2243,7 +2281,11 @@ export function sync() {
           if (!press(apply[0], "step", choosing)) return verdict("manual");
         }
       }
-    } else if (!selected && (saved || (typed && field?.value === query))) {
+    } else if (
+      !selected &&
+      // A saved address at Amazon is the user's own to pick.
+      ((saved && !nowHome) || (typed && field?.value === query))
+    ) {
       if (__DEV__ && !stable) trace("suggestions");
       const matchingPin = rows.filter((row) => matches(row, true));
       let choices = matchingPin.length

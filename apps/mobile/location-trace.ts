@@ -56,7 +56,17 @@ const allSteps = () => [
   ...steps,
   ...shareRules.map((rule) => `no share, ${rule}`),
 ];
-type Kind = "step" | "yes" | "count";
+/** Words of Amazon's own page that a line may hold, one by one. Any other is "other", or holds the line back. */
+const pageWords = {
+  // The ids of its own location window and header, without a digit: the ones it numbers are addresses.
+  ids: "(?:GLUX|glow-|nav-)[A-Za-z-]{1,40}|none|other",
+  path: "gp|ap|ax|css|homepage\\.html|signin|claim|account|your-account|address|address-selection|location|navigation|glow|ajax|portal-migration|tez|browse|home|script|root|none|other",
+  type: "text|tel|number|search|password|email|none|other",
+  attrs:
+    "type|name|value|placeholder|aria-label|aria-labelledby|autocomplete|inputmode|maxlength|pattern|required|readonly|none|other",
+};
+type Words = keyof typeof pageWords;
+type Kind = "step" | "yes" | "count" | Words;
 type Shape = Readonly<Record<string, Kind>>;
 /** All a place trace may hold, in this order. */
 export const placeShape = {
@@ -76,9 +86,13 @@ export const placeShape = {
   pressedInner: "yes",
   fieldTel: "yes",
   fieldNamed: "yes",
+  ids: "ids",
+  linkPath: "path",
+  fieldType: "type",
+  fieldAttrs: "attrs",
 } as const;
 
-/** A development line made of our own words, yes or no, and counts. Nothing of the page, not masked either. */
+/** A development line made of our own words, yes or no, counts and `pageWords`. Nothing else of the page, not masked either. */
 export function traceLine(shape: Shape, values: Record<string, unknown>) {
   const line: Record<string, unknown> = {};
   for (const [key, kind] of Object.entries(shape)) {
@@ -88,8 +102,17 @@ export function traceLine(shape: Shape, values: Record<string, unknown>) {
       line[key] = allSteps().includes(step) ? step : "other";
     } else if (kind === "yes") {
       if (typeof value === "boolean") line[key] = value;
-    } else if (Number.isInteger(value))
-      line[key] = Math.min(99, Math.max(0, Number(value)));
+    } else if (kind === "count") {
+      if (Number.isInteger(value))
+        line[key] = Math.min(99, Math.max(0, Number(value)));
+    } else if (typeof value === "string") {
+      const known = new RegExp(`^(?:${pageWords[kind]})$`);
+      line[key] = value
+        .split(" ")
+        .slice(0, 12)
+        .map((word) => (known.test(word) ? word : "other"))
+        .join(" ");
+    }
   }
   return JSON.stringify(line);
 }
@@ -109,6 +132,12 @@ export function logTrace(
     step: `"(?:${allSteps().join("|")})"`,
     yes: "(?:true|false)",
     count: "\\d{1,2}",
+    ...(Object.fromEntries(
+      Object.entries(pageWords).map(([kind, words]) => [
+        kind,
+        `"(?:${words})(?: (?:${words})){0,11}"`,
+      ]),
+    ) as Record<Words, string>),
   };
   const [first, ...rest] = Object.entries(shape).map(
     ([key, kind]) => `"${key}":${value[kind]}`,

@@ -17,7 +17,12 @@ import {
 } from "./bridge";
 import { type Provider, storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
-import { lookAway, SURE_MS } from "./location-inject";
+import {
+  lookAway,
+  SURE_MS,
+  showsOurPin,
+  signedInHere,
+} from "./location-inject";
 import { minutesBanner } from "./minutes-hours";
 import {
   addressPrompt,
@@ -89,9 +94,16 @@ function current() {
   return destinations.includes(location.href) && document === initialDocument;
 }
 
+/** Prices for a signed-in Amazon user count only where this page's own header shows our PIN: it goes with them. */
+const needsPinSeen = (message: string) =>
+  (nowStore || location.pathname === "/tez/browse") &&
+  (signedInHere() || message.includes('"session":"signed-in"'));
+
 function post(message: string) {
   observer?.disconnect();
   const away = lookAway();
+  if (away === undefined && needsPinSeen(message) && showsOurPin())
+    message = JSON.stringify({ ...JSON.parse(message), pinSeen: true });
   // Without a price, and marked only if the same other place has stood there long enough to be sure.
   view.ReactNativeWebView?.postMessage(
     away === undefined
@@ -127,7 +139,12 @@ function hold(cards: typeof steady & object) {
   const now = Date.now();
   if (
     now >= until ||
-    (now - cards.since >= STABLE_MS && (lookAway() ?? SURE_MS) >= SURE_MS)
+    (now - cards.since >=
+      // That header may be drawn a little after the prices.
+      (needsPinSeen(cards.message) && !showsOurPin()
+        ? 2 * SURE_MS
+        : STABLE_MS) &&
+      (lookAway() ?? SURE_MS) >= SURE_MS)
   )
     return post(cards.message);
   if (!observer && typeof MutationObserver === "function") {

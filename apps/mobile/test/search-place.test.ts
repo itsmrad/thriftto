@@ -41,7 +41,9 @@ type Play = {
   /** The header's HTML at this moment, in ms since the script went in. Undefined: none. */
   header: (ms: number) => string | undefined;
   /** Without one the page is told no place. */
-  area?: typeof place | undefined;
+  area?: (typeof place & { signedIn?: true }) | undefined;
+  /** Stands in the header beside the place. */
+  account?: string;
   /** The basket script instead of the reader. */
   add?: object;
   settle?: number;
@@ -61,7 +63,7 @@ function play(t: TestContext, options: Play) {
       ? nowListing("milk")
       : searchUrl(provider, "milk");
   const { document } = parseHTML(
-    `<html><body><header><div id="chip" ${headers[provider]}></div></header><main>${cards[provider]}</main></body></html>`,
+    `<html><body><header>${options.account ?? ""}<div id="chip" ${headers[provider]}></div></header><main>${cards[provider]}</main></body></html>`,
   );
   const chip = document.getElementById("chip");
   assert.ok(chip);
@@ -186,6 +188,60 @@ for (const provider of PROVIDERS)
       false,
     );
   });
+
+test("for a signed-in Amazon user the search page says whether its header shows exactly our PIN", async (t) => {
+  const provider = "amazon-now";
+  const name = '<a id="nav-logobar-greeting">Zorblax ›</a>';
+  const signIn = '<a id="nav-logobar-greeting">Sign in ›</a>';
+  const signedIn = { ...place, signedIn: true as const };
+  const seen = async (options: Omit<Play, "provider">) => {
+    const { report, text } = await read(t, { provider, ...options });
+    assert.equal(report.candidates.length, 1);
+    assert.doesNotMatch(text, /zorblax|Nagar/i);
+    return report.pinSeen;
+  };
+  // The app knows it, or only the page does.
+  for (const who of [
+    { area: signedIn },
+    { account: name },
+    { area: signedIn, account: signIn },
+  ]) {
+    for (const header of ["Deliver to 560001", ours, "Zorblax - 560001"])
+      assert.equal(await seen({ ...who, header: () => header }), true, header);
+    for (const header of [
+      undefined,
+      "",
+      "Zorblax - Bengaluru",
+      // The area and its city are no PIN.
+      "Sample Nagar, Bengaluru",
+      "560001 or 560002",
+    ])
+      assert.equal(
+        await seen({ ...who, header: () => header }),
+        undefined,
+        header,
+      );
+    // A header that is drawn a little after the prices is waited for.
+    assert.equal(
+      await seen({ ...who, header: (ms) => (ms < 2_500 ? undefined : ours) }),
+      true,
+    );
+  }
+  // For a guest nothing changes, neither the answer nor its time.
+  for (const header of [() => ours, () => undefined])
+    for (const account of ["", signIn]) {
+      const guest = await read(t, { provider, header, account });
+      assert.equal("pinSeen" in guest.report, false);
+      assert.ok(guest.ms < 3_000, `${guest.ms}`);
+    }
+  // Nor at another store.
+  const zepto = await read(t, {
+    provider: "zepto",
+    header: () => ours,
+    area: signedIn,
+  });
+  assert.equal("pinSeen" in zepto.report, false);
+});
 
 const readable = ["zepto", "blinkit", "instamart"] as const;
 test("a sector before the city and a state cut off by the page are no other place at any store", async (t) => {

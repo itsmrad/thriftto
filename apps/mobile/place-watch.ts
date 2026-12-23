@@ -4,6 +4,10 @@ import type { Area } from "./location";
 
 export type PlaceWatch = {
   area: Pick<Area, "pin" | "locality"> | undefined;
+  /** Amazon said that its user is signed in. */
+  amazonUser: boolean;
+  /** Prices for that user came from a page whose header doesn't show our PIN. */
+  unproven: (provider: Provider) => void;
   /** A page whose prices were read, or that was to take an item, surely shows another place. */
   away: (provider: Provider) => void;
 };

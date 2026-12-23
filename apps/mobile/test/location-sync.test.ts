@@ -577,8 +577,7 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
   ]);
   assert.deepEqual(run("amazon-now", "glow"), [
     "open",
-    "pick",
-    "thriftto-location:test:synced",
+    "thriftto-location:test:no-control",
   ]);
   assert.deepEqual(run("bigbasket", "hydrate"), [
     "hydrate",
@@ -2059,8 +2058,19 @@ test("a line the page writes itself is held back unless it is ours to the last s
 
 for (const provider of PROVIDERS) {
   test(`${provider}: sync uses a unique visible choice and checks the header`, () => {
-    const saved = provider === "amazon-now" || provider === "flipkart-minutes";
+    const saved = provider === "flipkart-minutes";
     assert.equal(setupPage(provider).mode, "address");
+    // Amazon Now's saved addresses are the user's own: thriftto only gives a PIN there.
+    if (provider === "amazon-now") {
+      for (const kind of [undefined, "ambiguous", "mismatch", "map"])
+        assert.deepEqual(
+          run(provider, kind),
+          ["open", "thriftto-location:test:no-control"],
+          kind,
+        );
+      assert.deepEqual(run(provider, "navigate"), ["open"]);
+      return;
+    }
     const start = saved
       ? ["open"]
       : [
@@ -3563,18 +3573,20 @@ function onAmazon(
 const account = (text: string) => `<a id="nav-link-accountList">${text}</a>`;
 const signIn = account("Hello, sign in Account & Lists");
 
-test("amazon.in is touched only for a guest, and only after its account control says so", () => {
+test("amazon.in is touched only after its account control says who is there", () => {
   const link = "GLUXMobilePostalCodeLink";
-  for (const guest of [
+  for (const known of [
     onAmazon(signIn),
     // A control that comes late.
     onAmazon("", { later: signIn }),
+    // The user's yes: signed in too, but only the PIN link, the PIN and Apply.
+    onAmazon(account("Hello, Zorblax")),
+    onAmazon(account("Zorblax ›")),
   ])
-    assert.ok(guest.tapped.includes(link), guest.said.join());
+    assert.deepEqual([...new Set(known.tapped)], [link], known.said.join());
   for (const [page, word] of [
-    [account("Hello, Zorblax"), "signed-in"],
     ["", "unclear"],
-    [account("Zorblax ›"), "unclear"],
+    [account("Zorblax"), "unclear"],
     [
       `${account("Hello, Zorblax")}<a id="nav-button-avatar">Sign in</a>`,
       "unclear",
@@ -3624,13 +3636,9 @@ test("the name on Amazon's account control is in no message", () => {
     }
 });
 
-test("Now's home with no place control goes to amazon.in, unless it says signed in", () => {
-  assert.equal(onAmazon("", { url: nowHome }).last, "no-control");
-  assert.equal(onAmazon(signIn, { url: nowHome }).last, "no-control");
-  assert.equal(
-    onAmazon(account("Hello, Zorblax"), { url: nowHome }).last,
-    "unknown",
-  );
+test("Now's home with no place control goes to amazon.in, whoever is there", () => {
+  for (const who of ["", signIn, account("Hello, Zorblax")])
+    assert.equal(onAmazon(who, { url: nowHome }).last, "no-control", who);
 });
 
 test("Now's home with a place control that leads nowhere goes on to amazon.in too", () => {
@@ -3647,15 +3655,16 @@ test("Now's home with a place control that leads nowhere goes on to amazon.in to
   for (const page of nowhere) {
     assert.equal(onAmazon(page, { url: nowHome }).last, "no-control", page);
     const signed = `${account("Hello, Zorblax")}${page}`;
-    assert.notEqual(
-      onAmazon(signed, { url: nowHome }).last,
-      "no-control",
-      signed,
-    );
+    assert.equal(onAmazon(signed, { url: nowHome }).last, "no-control", signed);
   }
-  // An offered saved address is the store's own way, also when none matches.
-  const saved = `${block("Delivery to somewhere")}<div role="dialog"><div data-testid="saved-address">560001</div></div>`;
-  assert.equal(onAmazon(saved, { url: nowHome }).last, "manual");
+  // A saved address is the user's own to pick, also where it fits: amazon.in's PIN needs none.
+  for (const row of ["560001", "Sample Area, Sample City 400001"])
+    for (const who of ["", signIn, account("Zorblax ›")]) {
+      const saved = `${who}${block("Delivery to somewhere")}<div role="dialog"><div data-testid="saved-address" id="row">${row}</div></div>`;
+      const { last, tapped } = onAmazon(saved, { url: nowHome });
+      assert.equal(last, "no-control", saved);
+      assert.ok(!tapped.includes("row"), saved);
+    }
   // amazon.in's PIN link leading nowhere asks for the address, never for a sign-in.
   assert.equal(onAmazon(signIn).last, "unknown");
 });
@@ -3691,12 +3700,8 @@ test("on Now's home nothing that agrees to something is pressed, for a guest nei
         `Continue with ${own}`,
       ])
         assert.deepEqual(tapped(words), [], `${name}: ${words}`);
-      // A known address row without such words is pressed, so the words are what stops it.
-      assert.deepEqual(
-        tapped(own),
-        name.startsWith("button") ? [] : ["row"],
-        name,
-      );
+      // Nor is an address row that fits.
+      assert.deepEqual(tapped(own), [], name);
     }
 });
 
@@ -3738,11 +3743,14 @@ test("amazon.in's PIN link and Apply are pressed only while they say so themselv
 
 test("what Amazon adds behind its place pages' address changes nothing, and another page is none", () => {
   const front = "https://www.amazon.in/";
-  const row =
-    '<div role="dialog"><div data-testid="saved-address" id="row">Sample Area, Sample City 400001</div></div>';
   for (const [page, html, tapped, last] of [
     [front, signIn, "GLUXMobilePostalCodeLink", undefined],
-    [nowHome, row, "row", undefined],
+    [
+      nowHome,
+      '<div id="glow-ingress-block">Delivery to somewhere</div>',
+      "glow-ingress-block",
+      undefined,
+    ],
     [nowHome, "", undefined, "no-control"],
   ] as const) {
     const plain = onAmazon(html, { url: page });
@@ -3800,7 +3808,7 @@ test("at Amazon only a control with known marks is pressed", () => {
     "pin",
     "apply",
   ]);
-  assert.deepEqual(known(nowHome), [...opens, "confirm", "saved"]);
+  assert.deepEqual(known(nowHome), opens);
   for (const href of [
     "https://www.amazon.in/tez/browse/search",
     "https://www.amazon.in/gp/cart/view.html",
@@ -3843,10 +3851,117 @@ test("after a reload of amazon.in the account is still read first", () => {
   const header = `<div id="glow-ingress-block">Delivering to ${area.pin}</div>`;
   const reloaded = (who: string) =>
     onAmazon(`${account(who)}${header}`, { check: true });
-  const signed = reloaded("Hello, Zorblax");
-  assert.equal(signed.last, "signed-in");
-  assert.deepEqual(signed.tapped, []);
-  assert.equal(reloaded("Hello, sign in").last, "synced");
+  for (const who of ["Hello, sign in", "Hello, Zorblax", "Zorblax ›"]) {
+    const { last, tapped } = reloaded(who);
+    assert.equal(last, "synced", who);
+    assert.deepEqual(tapped, [], who);
+  }
+  assert.equal(reloaded("Zorblax").last, "unclear");
+  // The app hears who is there before the result, and a header without our PIN proves nothing.
+  const { said } = reloaded("Zorblax ›");
+  assert.ok(said.indexOf("session:signed-in") >= 0);
+  for (const place of ["560001", "Zorblax - Sample City", area.locality])
+    assert.notEqual(
+      onAmazon(
+        `${account("Zorblax ›")}<div id="glow-ingress-block">Deliver to ${place}</div>`,
+        { check: true },
+      ).last,
+      "synced",
+      place,
+    );
+});
+
+test("amazon.in's PIN goes into an emptied field, and Apply is pressed only while the field holds exactly it", () => {
+  const run = (who: string, field: (el: Element) => void) => {
+    const values: string[] = [];
+    const pressed: string[] = [];
+    const { last } = onAmazon(
+      `${who}<div role="dialog"><div id="GLUXZipUpdate"><input id="GLUXZipUpdateInput" value="110001"><input type="submit" id="apply" value="Apply"></div></div>`,
+      {
+        link: "",
+        onTap: (el) => pressed.push(el.id),
+        onInput: (el) => {
+          values.push(el.value);
+          field(el);
+        },
+      },
+    );
+    return { values, pressed, last };
+  };
+  for (const who of [signIn, account("Zorblax ›")]) {
+    const plain = run(who, () => {});
+    assert.deepEqual(plain.values, ["", area.pin], who);
+    assert.deepEqual(plain.pressed, ["apply"], who);
+    // The page puts the old PIN back, or adds to ours.
+    for (const other of ["110001", `${area.pin}0`, ""]) {
+      const kept = run(who, (el) => {
+        (el as HTMLInputElement).value = other;
+      });
+      assert.deepEqual(kept.pressed, [], `${who} ${other}`);
+      assert.notEqual(kept.last, "synced");
+    }
+  }
+});
+
+test("the development log names Amazon's ids, the field's type, its attributes and the link's path, and nothing else", (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  const dev = globalThis as { __DEV__?: boolean };
+  dev.__DEV__ = true;
+  t.after(() => delete dev.__DEV__);
+  const who = (id = "nav-logobar-greeting") =>
+    `<a id="${id}" href="https://www.amazon.in/gp/css/homepage.html?name=zorblax">Zorblax ›</a>`;
+  const lines = (html: string, link: string) => {
+    log.mock.resetCalls();
+    const { said } = onAmazon(html, { link, script: locationDebugScript });
+    for (const line of said)
+      if (line.startsWith("trace:"))
+        logLocationTrace("amazon-now", line.slice(6));
+    const all = log.mock.calls.map((call) => String(call.arguments[0]));
+    assert.doesNotMatch(all.join("\n"), /zorblax|quibble|\d{2}|held back/i);
+    const at = (step: string) => {
+      const line = all.find((line) => line.includes(`"step":"${step}"`));
+      assert.ok(line, `${step} in ${all.join()}`);
+      return JSON.parse(line.slice(line.indexOf("{")));
+    };
+    return at;
+  };
+  const link =
+    '<div id="GLUXMobilePostalCodeLink"><a href="javascript:void(0)">Enter a pincode</a></div>';
+  const window = lines(who(), link);
+  assert.equal(window("signed-in").ids, "nav-logobar-greeting");
+  assert.equal(window("signed-in").linkPath, "gp css homepage.html");
+  assert.equal(window("pin-window").ids, "GLUXMobilePostalCodeLink");
+  assert.equal(window("pin-window").linkPath, "script");
+  // What the page may have written into them is not told.
+  const strange = lines(
+    who(),
+    link.replace("javascript:void(0)", "/gp/zorblax/9876543210/address?x=1"),
+  );
+  assert.equal(strange("pin-window").linkPath, "gp other other address");
+  const field = lines(
+    who(),
+    '<div id="GLUXZipUpdate"><input id="GLUXZipUpdateInput" type="tel" maxlength="6" placeholder="Zorblax 560001" data-zorblax="1" value="110001"></div><input type="submit" value="Apply">',
+  )("pin-field");
+  assert.equal(field.ids, "GLUXZipUpdateInput");
+  assert.equal(field.fieldType, "tel");
+  assert.equal(field.fieldAttrs, "type maxlength placeholder other value");
+  // The app's side takes no other words either, whoever sent the line.
+  for (const more of [
+    { ids: "Zorblax" },
+    { ids: "nav-560001" },
+    { linkPath: "gp zorblax" },
+    { fieldType: "560001" },
+    { fieldAttrs: "zorblax" },
+  ]) {
+    logLocationTrace(
+      "amazon-now",
+      JSON.stringify({ step: "pin-field", ...more }),
+    );
+    assert.match(
+      String(log.mock.calls.at(-1)?.arguments[0]),
+      /a line was held back$/,
+    );
+  }
 });
 
 test("a name on the account control beside another Sign in is unclear, not a guest", () => {
@@ -3907,6 +4022,9 @@ test("the development trace carries nothing of the store's page", () => {
   for (const line of traced)
     for (const [key, value] of Object.entries(JSON.parse(line.slice(6))))
       if (key === "step") assert.match(String(value), /^[a-z-]+$/);
+      // Amazon's own ids and fixed words: they have their own test.
+      else if (/^(?:ids|linkPath|fieldType|fieldAttrs)$/.test(key))
+        assert.equal(typeof value, "string");
       else assert.ok(["boolean", "number"].includes(typeof value), key);
 });
 
@@ -4554,7 +4672,7 @@ test("a control that agrees to something is never pressed, at any store", () => 
     assert.deepEqual(
       setUp(listed(provider, "Sample Area, Sample City 400001"), provider)
         .pressed,
-      ["row"],
+      rows(provider, "row"),
       provider,
     );
   }
@@ -4626,6 +4744,11 @@ test("a page the store moved on to proves the place only by its delivery header"
 });
 
 const PROVIDERS_HERE = Object.keys(headers) as Provider[];
+// Amazon Now's saved addresses stay the user's own: no row there is ever pressed.
+const rows = (provider: Provider, ...pressed: string[]) =>
+  provider === "amazon-now" ? [] : pressed;
+const unset = (provider: Provider) =>
+  provider === "amazon-now" ? "no-control" : "manual";
 /** A sheet with one row of the store's own kind of list. */
 const listed = (provider: Provider, words: string, inside = "") => {
   const kind =
@@ -4653,7 +4776,7 @@ test("a row that orders, pays, agrees or installs is never pressed, though it na
   for (const provider of PROVIDERS_HERE) {
     assert.deepEqual(
       setUp(listed(provider, ours), provider).pressed,
-      ["row"],
+      rows(provider, "row"),
       provider,
     );
     for (const words of [
@@ -4673,7 +4796,7 @@ test("a row that orders, pays, agrees or installs is never pressed, though it na
       ]) {
         const result = setUp(row, provider);
         assert.deepEqual(result.pressed, [], `${provider} ${words}`);
-        assert.equal(result.state, "manual", `${provider} ${words}`);
+        assert.equal(result.state, unset(provider), `${provider} ${words}`);
       }
   }
 });
@@ -4686,7 +4809,7 @@ test("a street with such a word in its name is still chosen", () => {
         provider,
         "Mehrauli By Pass Road, Sample City",
       ).pressed,
-      ["row"],
+      rows(provider, "row"),
       provider,
     );
 });
@@ -5204,7 +5327,7 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
     for (const words of [ours, `Your order comes here: ${ours}`])
       assert.deepEqual(
         setUp(card(provider, words), provider).pressed,
-        ["row", "confirm"],
+        rows(provider, "row", "confirm"),
         `${provider} ${words}`,
       );
     for (const words of [
@@ -5220,8 +5343,12 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
       `${ours}, not 400002`,
     ]) {
       const result = setUp(card(provider, words), provider);
-      assert.deepEqual(result.pressed, ["row"], `${provider} ${words}`);
-      assert.equal(result.state, "manual", `${provider} ${words}`);
+      assert.deepEqual(
+        result.pressed,
+        rows(provider, "row"),
+        `${provider} ${words}`,
+      );
+      assert.equal(result.state, unset(provider), `${provider} ${words}`);
     }
   }
 });
@@ -5238,7 +5365,7 @@ test("a button that sends a form it stands outside of is never pressed", () => {
   for (const provider of PROVIDERS_HERE) {
     assert.deepEqual(
       setUp(button(provider, 'type="button" form="f"'), provider).pressed,
-      ["row"],
+      rows(provider, "row"),
       provider,
     );
     assert.deepEqual(
@@ -5344,7 +5471,7 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
             ),
             provider,
           ).pressed,
-          pressed,
+          rows(provider, ...pressed),
           `${provider} ${name}`,
         );
   // Minutes' own list marks nothing: there the address line itself is the row.
@@ -5365,31 +5492,24 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
       );
 });
 
-test("Amazon Now's three confirm buttons are pressed on a plain card only", () => {
+test("on Now's home neither a saved address that fits nor the button confirming it is pressed", () => {
   const ours = "Sample Area, Sample City 400001";
   for (const button of [
     "Confirm location",
     "Use this location",
     "Deliver here",
-  ]) {
-    const pressed = (words: string) =>
+  ])
+    assert.deepEqual(
       setUp(
         listed("amazon-now", ours).replace(
           /<\/div>$/,
-          `<div box="20 400 300 100"><p box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">${button}</button></div></div>`,
+          `<div box="20 400 300 100"><p box="20 400 300 30">${ours}</p><button type="button" id="confirm" box="20 450 200 40">${button}</button></div></div>`,
         ),
         "amazon-now",
-      ).pressed;
-    assert.deepEqual(pressed(ours), ["row", "confirm"], button);
-    for (const words of [
-      `${ours}. By going on you accept the terms`,
-      `${ours}. I agree to the policy`,
-      `${ours}. Pay ₹200`,
-      `${ours}. Place your order`,
-      "Other Area, Other City 400002",
-    ])
-      assert.deepEqual(pressed(words), ["row"], `${button} ${words}`);
-  }
+      ).pressed,
+      [],
+      button,
+    );
 });
 
 test("the sheet around a confirm or an Apply button speaks for it, too", () => {

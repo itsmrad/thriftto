@@ -616,6 +616,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     connected,
     states = {},
     sessions,
+    amazonUser,
     observe,
     record,
     connect,
@@ -907,6 +908,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   useLayoutEffect(() => {
     watch.current = {
       area: savedArea,
+      amazonUser,
+      unproven: (provider) => {
+        if (confirmed.current.includes(provider)) connect(provider, true);
+      },
       away: (provider) => {
         keepPlace(provider);
         away(provider);

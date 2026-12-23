@@ -1047,14 +1047,24 @@ async function overlayReplay(page, mine) {
 }
 
 /**
- * amazon.in's window for a guest's place, built from what a tester read there on a phone; the words of the other
- * rows, too. `misses`: how many presses of the PIN link the page lets pass before it listens.
+ * amazon.in's window for a place, built from what a tester read there on a phone; the words of the other
+ * rows, too. `misses`: how many presses of the PIN link the page lets pass before it listens. `signed`: the
+ * page of a user, with made-up saved addresses; `linkless`: no PIN link there; `asks`: a question after Apply.
  */
 async function amazonWindow(
   page,
   misses,
   script,
-  { refuses, old = "", type = "text", late } = {},
+  {
+    refuses,
+    old = "",
+    type = "text",
+    late,
+    signed,
+    linkless,
+    keeps,
+    asks,
+  } = {},
 ) {
   const url = "https://www.amazon.in/";
   await page.setViewportSize({ width: 390, height: 800 });
@@ -1064,19 +1074,24 @@ async function amazonWindow(
     `<style>body{margin:0}[hidden]{display:none!important}#dim{position:fixed;inset:0;background:#0009;z-index:9}
     #GLUXMobileCore{position:fixed;left:0;right:0;bottom:0;height:420px;background:#fff;z-index:10;animation:up .3s}
     @keyframes up{from{transform:translateY(100%)}}#GLUXMobileCore>div{padding:14px}</style>
-    <header><a id="nav-link-accountList" href="#in">Hello, sign in Account &amp; Lists</a>
+    <header>${signed ? '<a id="nav-logobar-greeting" href="/gp/css/homepage.html">Zorblax ›</a>' : '<a id="nav-link-accountList" href="#in">Hello, sign in Account &amp; Lists</a>'}
     <div id="glow-ingress-block" role="button" style="height:44px"><span id="glow-ingress-single-line">Delivering to Sample City 121003 - Update location</span></div></header>
-    <p>Sign in to see products and offers available near you</p><main><p>Milk ₹21</p><p>Bread ₹40</p></main>
+    ${signed ? "" : "<p>Sign in to see products and offers available near you</p>"}<main><p>Milk ₹21</p><p>Bread ₹40</p></main>
     <div id="dim" hidden></div>
     <div id="GLUXMobileCore" role="dialog" hidden><h4>Choose your location</h4>
-      <div id="GLUXSignIn"><a class="a-link-normal" href="javascript:void(0)">Sign in to see your addresses</a></div>
-      <div id="GLUXMobilePostalCodeLink" class="a-spacing-medium a-declarative" role="link"><a class="a-link-normal" href="javascript:void(0)">Enter an Indian pincode</a></div>
+      ${
+        signed
+          ? `<div id="GLUXAddressList" role="radiogroup"><div id="GLUXAddressBlock-0" data-address-id="a" role="button">Zorblax, 1 Quibble Street, Sample Area, Sample City 560038 <b>Default address</b></div>
+      <div id="GLUXAddressBlock-1" data-address-id="b" role="button">Zorblax, 2 Quibble Street, Sample City 110001</div></div>`
+          : '<div id="GLUXSignIn"><a class="a-link-normal" href="javascript:void(0)">Sign in to see your addresses</a></div>'
+      }
+      ${linkless ? "" : '<div id="GLUXMobilePostalCodeLink" class="a-spacing-medium a-declarative" role="link"><a class="a-link-normal" href="javascript:void(0)">Enter an Indian pincode</a></div>'}
       <div id="GLUXLocate"><a class="a-link-normal" href="javascript:void(0)">Use my current location</a></div>
       <div id="GLUXZipUpdate" hidden><input id="GLUXZipUpdateInput" type="${type}" class="GLUX_Full_Width_Mobile_Zip" value="${old}"><input type="submit" value="Apply"></div>
     </div>`,
   );
   await page.evaluate(
-    ([misses, refuses, late]) => {
+    ([misses, refuses, late, keeps, asks]) => {
       const at = (id) => document.getElementById(id);
       const [core, link, zip] = [
         at("GLUXMobileCore"),
@@ -1102,7 +1117,7 @@ async function amazonWindow(
         setTimeout(() => veil.remove(), 1500);
       });
       window.times = [];
-      link.addEventListener("click", () => {
+      link?.addEventListener("click", () => {
         if (window.times.push(performance.now()) <= misses) return;
         link.hidden = true;
         zip.hidden = false;
@@ -1113,12 +1128,21 @@ async function amazonWindow(
           link.hidden = false;
           return;
         }
+        if (asks) {
+          zip.hidden = true;
+          core.insertAdjacentHTML(
+            "beforeend",
+            '<div id="ask"><p>Make this your default address?</p><button type="button">Use this location</button><button type="button">Not now</button></div>',
+          );
+          return;
+        }
         show(false);
+        if (keeps) return;
         at("glow-ingress-single-line").textContent =
           `Deliver to Sample City ${at("GLUXZipUpdateInput").value}`;
       });
     },
-    [misses, refuses, late],
+    [misses, refuses, late, keeps, asks],
   );
   const target = {
     provider: "amazon-now",
@@ -1142,6 +1166,7 @@ async function amazonWindow(
     pauses: window.times.slice(1).map((at, i) => at - window.times[i]),
     header: document.getElementById("glow-ingress-single-line").textContent,
     last: window.messages.at(-1).split(":").at(-1),
+    said: window.messages.join(),
     traced: window.messages
       .filter((m) => m.includes(":trace:"))
       .map((m) => JSON.parse(m.slice(m.indexOf("{"))).step),
@@ -1244,6 +1269,58 @@ for (const engine of [chromium, webkit]) {
       traced.traced.filter((step) => step.startsWith("pin-")),
       ["pin-window", "pin-link-1", "pin-link-2", "pin-link-3", "pin-field"],
     );
+  });
+  test(`${engine.name()}: signed in on amazon.in only the PIN link, the PIN and Apply are used`, async (t) => {
+    const context = await open(t);
+    const run = async (more = {}, script = locationScript) => {
+      const page = await context.newPage();
+      page.setDefaultTimeout(25_000);
+      const read = await amazonWindow(page, 0, script, {
+        signed: true,
+        old: "110001",
+        ...more,
+      });
+      await page.close();
+      return read;
+    };
+    // Two at a time, as above.
+    const [plain, traced] = await Promise.all([
+      run(),
+      run({}, locationDebugScript),
+    ]);
+    const [linkless, keeps] = await Promise.all([
+      run({ linkless: true }),
+      run({ keeps: true }),
+    ]);
+    const asks = await run({ asks: true });
+    const [header, link, apply] = [
+      "glow-ingress-block",
+      "GLUXMobilePostalCodeLink",
+      "GLUXZipUpdate",
+    ];
+    for (const page of [plain, traced])
+      assert.deepEqual(
+        [page.pressed, page.last, page.header],
+        [[header, link, apply], "synced", "Deliver to Sample City 560038"],
+      );
+    assert.match(plain.said, /:session:signed-in/);
+    assert.deepEqual(
+      [linkless.pressed, linkless.last],
+      [[header], "manual"],
+      "no PIN link: the saved address that fits stays the user's to pick",
+    );
+    assert.equal(keeps.last, "manual", "Amazon keeps its own PIN");
+    assert.ok(
+      keeps.pressed.every((id) => [header, link, apply].includes(id)),
+      keeps.pressed.join(),
+    );
+    assert.deepEqual(
+      [asks.pressed, asks.last],
+      [[header, link, apply], "manual"],
+      "a question after Apply is the user's",
+    );
+    for (const page of [plain, traced, linkless, keeps, asks])
+      assert.doesNotMatch(page.said, /zorblax|quibble/i);
   });
   test(`${engine.name()}: a store never gets the phone's own position`, async (t) => {
     const context = await open(t);

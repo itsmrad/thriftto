@@ -9295,18 +9295,35 @@ test("after a refusal or a 503 nothing is pressed on a page the user opened", ()
   }
 });
 
-test("signed in on amazon.in goes on as before, and confirms no place", () => {
-  const now = nowSetup();
-  now.load(nowHomePage);
-  now.say("no-control");
-  now.load(amazonIn);
-  now.say("signed-in");
-  assert.equal(now.searches.length, 1);
-  // The price check starts where it always did, not on the guest's public listing.
-  assert.equal(now.guestNow(), false);
-  now.price();
-  assert.equal(now.done.mock.calls[0]?.arguments[0], true);
-  act(() => now.renderer.unmount());
+test("signed in on amazon.in the PIN is set as for a guest, and the price check starts on Now's home", () => {
+  for (const [who, guest] of [
+    ["session:signed-in", false],
+    ["session:guest", true],
+  ] as const) {
+    const now = nowSetup();
+    now.load(nowHomePage);
+    // What Now's home said of the user is asked again on amazon.in.
+    now.say("session:signed-in");
+    now.say("no-control");
+    now.load(amazonIn);
+    now.say(who);
+    now.say("synced");
+    assert.equal(now.searches.length, 1);
+    assert.equal(now.guestNow(), guest, who);
+    now.price();
+    assert.equal(now.done.mock.calls[0]?.arguments[0], false);
+    act(() => now.renderer.unmount());
+  }
+  // Without a proven place nothing is searched, and the store waits for the user.
+  const manual = nowSetup();
+  manual.load(nowHomePage);
+  manual.say("no-control");
+  manual.load(amazonIn);
+  manual.say("session:signed-in");
+  manual.say("manual");
+  assert.equal(manual.searches.length, 0);
+  assert.equal(manual.unverified.mock.calls[0]?.arguments[0], "address");
+  act(() => manual.renderer.unmount());
 });
 
 test("an unclear account on amazon.in asks for the address and searches nothing", () => {
@@ -9452,7 +9469,8 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
   };
   goOn();
   // The price check of a signed-in user starts on the store's own home page ...
-  now.say("signed-in");
+  now.say("session:signed-in");
+  now.say("synced");
   assert.equal(now.guestNow(), false);
   now.refuse(403);
   retry(/^Retry Amazon Now/);

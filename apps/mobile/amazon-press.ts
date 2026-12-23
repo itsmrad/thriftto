@@ -49,29 +49,18 @@ export function amazonKnows(control: Element, href: string) {
         )))
   )
     return true;
-  // amazon.in, for a guest: the PIN link and the button beside the PIN field.
-  if (page === "front")
-    return (
-      (control.matches(
-        "#GLUXMobilePostalCodeLink,#GLUXMobilePostalCodeLink a",
-      ) &&
-        /^(?:(?:or )?(?:enter|use|change|update|choose|select|add) )?(?:an? |your )?(?:indian |delivery |different |new )?(?:pin ?code|pin|location)$/i.test(
-          said(control),
-        )) ||
+  // amazon.in: the PIN link and the button beside the PIN field. A saved address is the user's own to pick, on both.
+  return (
+    page === "front" &&
+    ((control.matches(
+      "#GLUXMobilePostalCodeLink,#GLUXMobilePostalCodeLink a",
+    ) &&
+      /^(?:(?:or )?(?:enter|use|change|update|choose|select|add) )?(?:an? |your )?(?:indian |delivery |different |new )?(?:pin ?code|pin|location)$/i.test(
+        said(control),
+      )) ||
       (control.matches(
         "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
       ) &&
-        /^(?:apply|submit|update)$/i.test(said(control)))
-    );
-  // Now's home: a saved address, and the button that confirms it.
-  return (
-    control.matches(
-      '[data-testid="saved-address"],[data-testid="saved-address-option"],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option]',
-    ) ||
-    (pressed &&
-      !!control.closest("[role=dialog],[aria-modal=true],dialog[open]") &&
-      /^(?:confirm location|use this location|deliver here)$/i.test(
-        said(control),
-      ))
+        /^(?:apply|submit|update)$/i.test(said(control))))
   );
 }
