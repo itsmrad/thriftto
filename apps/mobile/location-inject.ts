@@ -3,10 +3,12 @@ import type { Provider } from "./capture";
 import { parseHeader, placeOf } from "./confirm-area";
 import {
   covers,
+  measurable,
   ownPage,
   pageLayers,
   pressable,
   dialogs as sheets,
+  sheetsOn,
   shown as standing,
 } from "./cover";
 import { indianPin } from "./location";
@@ -551,6 +553,9 @@ function blinkitHeader(line: HTMLElement) {
   return !!place && provesChosen(line, place);
 }
 
+/** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
+const costs =
+  /\b(?:pay|payment|agree|agreeing|accept|accepting|consent|consenting|terms|policy|buy|purchase|checkout|check out|place (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
 /**
  * Whether the card a button belongs to shows our place: the nearest box around it that says more than the
  * button does. Our area elsewhere in the sheet isn't it.
@@ -563,8 +568,46 @@ function onOurCard(button: HTMLElement, pinOnly = false) {
     !!panel &&
     !panel.matches("body,main,html") &&
     label(panel).length < 450 &&
+    !costs.test(saying(panel, target.locality)) &&
     matches(panel, pinOnly)
   );
+}
+
+/** A PIN that isn't ours; the word after it may stand right beside its last digit. */
+const showsOtherPin = (el: HTMLElement) =>
+  !!label(el)
+    .match(/(?:^|\D)\d{6}(?!\d)/g)
+    ?.some((pin) => pin.slice(-6) !== target.pin);
+/**
+ * The whole row an address belongs to: a list may mark only the address line. The outermost box around it
+ * that holds no other address, no field and no heading of the list.
+ */
+function wholeRow(row: HTMLElement, rows: readonly HTMLElement[]) {
+  let box = row;
+  for (let up = row.parentElement; up; up = up.parentElement) {
+    const around = up;
+    if (
+      around.matches(
+        `body,main,html,form,ul,ol,[role=list],[role=listbox],[role=radiogroup],${sheets}`,
+      ) ||
+      around.querySelector(
+        "header,nav,input:not([type=radio],[type=checkbox])",
+      ) ||
+      rows.some(
+        (other) =>
+          around.contains(other) &&
+          !row.contains(other) &&
+          !other.contains(row),
+      ) ||
+      showsOtherPin(around) ||
+      [...around.querySelectorAll<HTMLElement>("*")].some(
+        (el) => !el.childElementCount && /^saved addresses$/i.test(label(el)),
+      )
+    )
+      break;
+    box = around;
+  }
+  return box;
 }
 
 /** Instamart's address has no marker of its own; it sits on the account icon's line. */
@@ -1119,7 +1162,8 @@ export function sync() {
     const button = control.closest("button");
     // A button of a form sends it unless it says otherwise.
     return (
-      !!button?.closest("form") && button.getAttribute("type") !== "button"
+      !!button?.matches("form *,[form]") &&
+      button.getAttribute("type") !== "button"
     );
   }
   /** A link that leads off the store: another site, or an app. */
@@ -1186,6 +1230,37 @@ export function sync() {
     before?.();
     control.click();
     return true;
+  }
+  /**
+   * Something the store didn't mark as a dialog lies over the page and has words of its own. A layer without
+   * any, or that only says it loads, can be the store's loading screen.
+   */
+  function spoken() {
+    if (!measurable()) return false;
+    const speaks = (el: HTMLElement) => {
+      // biome-ignore lint/performance/useDomNodeTextContent: only what the layer shows.
+      const text = el.innerText ?? el.textContent ?? "";
+      return /\p{L}/u.test(text.replace(/\b(?:loading|please wait)\b/gi, ""));
+    };
+    const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    /** On a page without a word there is nothing a layer could be seen to lie on, so its box and place tell. */
+    const raised = (el: HTMLElement) => {
+      if (!el.contains(middle)) return false;
+      const { position, zIndex } = getComputedStyle(el);
+      const box = el.getBoundingClientRect();
+      return (
+        (position === "fixed" ||
+          (position === "absolute" && Number(zIndex) > 0)) &&
+        box.width >= innerWidth * 0.8 &&
+        box.height >= innerHeight / 3
+      );
+    };
+    return [
+      ...pageLayers().flatMap((layer) =>
+        speaks(layer) ? [layer] : sheetsOn(layer),
+      ),
+      ...standing("body *").filter(raised),
+    ].some((el) => speaks(el) && !ownPage(el));
   }
   /** A sheet over the page, a harmless one too: what lies under it proves no place. */
   const covered = () =>
@@ -1338,7 +1413,7 @@ export function sync() {
         text.includes("₹") ||
         addressPrompt.test(text) ||
         /\b(?:log|sign)[- ]?in\b/i.test(text);
-      if (!drawn) {
+      if (!drawn && !spoken()) {
         ticks = 0;
         if (blankWaits++ === 10) post("waiting");
         return blankWaits > 200 ? finish("no-header") : setTimeout(step, 300);
@@ -1812,14 +1887,18 @@ export function sync() {
       // Only an address row is pressed: nothing that agrees to something, and no saved address of another area.
       const found = choices.length;
       const area = words(target.locality.split(",")[0] ?? "");
-      choices = choices.filter(
-        (row) =>
-          !refuses.test(saying(row, target.locality)) &&
-          !leadsOff.test(saying(row, target.locality)) &&
+      choices = choices.filter((row) => {
+        // A word beside the address speaks for the row, too.
+        const said = saying(wholeRow(row, rows), target.locality);
+        return (
+          !refuses.test(said) &&
+          !leadsOff.test(said) &&
+          !/\b(?:edit|delete|remove|add new)\b/i.test(said) &&
           (!saved ||
             guestPin ||
-            (!!area && ` ${words(label(row))} `.includes(` ${area} `))),
-      );
+            (!!area && ` ${words(label(row))} `.includes(` ${area} `)))
+        );
+      });
       if (choices.length > 1 || (found && !choices.length))
         return finish("manual");
       const choice = choices[0];
@@ -1871,8 +1950,10 @@ export function sync() {
       if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         // BigBasket and JioMart show the place they are about to take on the button's card.
         if (
-          (target.provider === "bigbasket" || target.provider === "jiomart") &&
-          !onOurCard(buttons[0])
+          costs.test(saying(dialogs[0], target.locality)) ||
+          showsOtherPin(dialogs[0]) ||
+          ((target.provider === "bigbasket" || target.provider === "jiomart") &&
+            !onOurCard(buttons[0]))
         )
           return verdict("manual");
         confirmed = true;
