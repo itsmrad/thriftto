@@ -329,6 +329,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
               : `${STORES[item.provider].name} shows ${result.observed}. You chose ${item.quantity}.`,
         price_unreadable:
           "Not added: couldn’t read the price in time. Try again.",
+        not_quick: `Not added: ${STORES[item.provider].name} doesn’t show quick delivery for this item now.`,
         two_alike: `Not added: ${STORES[item.provider].name} shows more than one of these at ${price(paise(item.priceInr))}, and thriftto can’t tell them apart. Add yours on ${STORES[item.provider].name}.`,
         too_slow: `Not added: ${STORES[item.provider].name} was too slow. Try again.`,
         timed_out: "Quantity not confirmed.",
@@ -362,6 +363,9 @@ export function CartSheet({
   elsewhere = [],
   unconfirmed,
   rechecking = [],
+  waking = [],
+  reading = [],
+  wake,
   working,
   open,
   close,
@@ -393,6 +397,12 @@ export function CartSheet({
   unconfirmed: readonly Provider[];
   /** Unconfirmed only until their place is read again, so nothing found there is dropped yet. */
   rechecking?: readonly Provider[];
+  /** Not read yet since the app was opened. Nothing is said against them before that failed. */
+  waking?: readonly Provider[];
+  /** Those of `waking` whose place is being read or set now. A refresh waits for them. */
+  reading?: readonly Provider[];
+  /** Has the places of all of `waking` read. */
+  wake?: () => void;
   /** Whether the cart has store pages of its own at work. */
   working?: (on: boolean) => void;
   open: (page: Visible) => void;
@@ -428,6 +438,11 @@ export function CartSheet({
   >();
   const busy = !!running || refreshing;
   const now = useQuoteTime();
+  /** A price read before the app was opened counts once the store's place was read again. */
+  const isCurrent = (item: CartItem, at = now) =>
+    !waking.includes(item.provider) && currentPrice(item, pin, at);
+  /** A refresh that waits for the stores' places. */
+  const [waiting, setWaiting] = useState<RecheckJob[]>();
   const counted = cart.filter((item) => !elsewhere.includes(item.provider));
   // A store may turn out to be elsewhere while the question is open: nothing is loaded there, or for its lines.
   const refreshable =
@@ -443,26 +458,31 @@ export function CartSheet({
     : refreshable.length
       ? { refresh: refreshable }
       : undefined;
-  const expired = counted.some((item) => !currentPrice(item, pin, now));
+  const expired = counted.some((item) => !isCurrent(item));
   const unset = PROVIDERS.filter(
     (provider) =>
       !connected.includes(provider) &&
       !elsewhere.includes(provider) &&
-      cart.some(
-        (item) => item.provider === provider && !currentPrice(item, pin, now),
-      ),
+      cart.some((item) => item.provider === provider && !isCurrent(item)),
   );
   const oldest = counted
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
   const summary = cartSummary(counted);
   const { stores, items: itemsTotal, fees, state, from } = summary;
-  const note = totalNote(counted, unconfirmed);
+  const doubtful = unconfirmed.filter((store) => !waking.includes(store));
+  const note = totalNote(counted, doubtful);
   const without = notInTotal(cart, elsewhere);
   const { suggestion, stale, plan } =
     busy || orders || review || expired || counted.length < cart.length
       ? { suggestion: undefined, stale: [] as string[], plan: undefined }
-      : basketAdvice(cart, offers, connected, unconfirmed, now);
+      : basketAdvice(
+          cart,
+          offers,
+          connected.filter((store) => !waking.includes(store)),
+          unconfirmed,
+          now,
+        );
   const explanation = useExplanation(ask, plan);
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
@@ -508,6 +528,23 @@ export function CartSheet({
   // biome-ignore lint/correctness/useExhaustiveDependencies: It runs when one of the stores changes.
   useEffect(() => compareAreas(), [areaKey]);
 
+  /** Its place first: what a store without it shows may be from anywhere. */
+  function askRefresh(queue: RecheckJob[]) {
+    if (!queue.some((job) => waking.includes(job.provider)))
+      return refresh(queue);
+    setMessage("");
+    wake?.();
+    setWaiting(queue);
+  }
+  const placesRead = useEffectEvent(() => {
+    if (!waiting) return;
+    setWaiting(undefined);
+    refresh(waiting.filter((job) => connected.includes(job.provider)));
+  });
+  const held = !!waiting?.some((job) => reading.includes(job.provider));
+  useEffect(() => {
+    if (waiting && !held) placesRead();
+  }, [waiting, held]);
   function refresh(queue: RecheckJob[]) {
     if (run.current || !queue.length || !pin) return;
     setMessage("");
@@ -647,7 +684,7 @@ export function CartSheet({
       step?.reply(INSTAMART_BUSY, "blocked");
       return;
     }
-    const fresh = pending.filter((item) => currentPrice(item, pin, new Date()));
+    const fresh = pending.filter((item) => isCurrent(item, new Date()));
     const first = fresh.find((item) => !byHand(item)) ?? fresh[0];
     if (!first) {
       step?.reply("Refresh a price before adding this item.", "blocked");
@@ -780,7 +817,7 @@ export function CartSheet({
           }
           onConfirm={() => {
             setApproval(undefined);
-            if ("refresh" in approval) refresh(approval.refresh);
+            if ("refresh" in approval) askRefresh(approval.refresh);
             else checkout(approval.provider);
           }}
         />
@@ -953,23 +990,27 @@ export function CartSheet({
           >
             {progress
               ? `Checked ${progress.done} of ${progress.total} searches`
-              : remaining
-                ? `${new Set(remaining.flatMap((job) => job.keys)).size} more not refreshed`
-                : expired
-                  ? "Some prices need refreshing"
-                  : stale.length
-                    ? "Some store prices expired"
-                    : oldest
-                      ? quoteAge(oldest, now).label.replace(
-                          /^Seen/,
-                          "Prices seen",
-                        )
-                      : ""}
+              : waiting
+                ? "Checking your area…"
+                : remaining
+                  ? `${new Set(remaining.flatMap((job) => job.keys)).size} more not refreshed`
+                  : expired
+                    ? "Some prices need refreshing"
+                    : stale.length
+                      ? "Some store prices expired"
+                      : oldest
+                        ? quoteAge(oldest, now).label.replace(
+                            /^Seen/,
+                            "Prices seen",
+                          )
+                        : ""}
           </Text>
-          {refreshing ? (
+          {refreshing || waiting ? (
             <Button
               accessibilityLabel="Stop refreshing prices"
-              onPress={() => stopRefresh.current?.()}
+              onPress={() =>
+                waiting ? setWaiting(undefined) : stopRefresh.current?.()
+              }
               style={s.left}
             >
               <Text style={s.action}>Stop</Text>
@@ -1253,8 +1294,8 @@ export function CartSheet({
           const out = elsewhere.includes(provider);
           const pending = items.filter((item) => !needsReview(item));
           const locked = !pending.length;
-          const ready = pending.some((item) => currentPrice(item, pin, now));
-          const outdated = items.some((item) => !currentPrice(item, pin, now));
+          const ready = pending.some((item) => isCurrent(item));
+          const outdated = items.some((item) => !isCurrent(item));
           const solo = (stores.length === 1 || !!orders) && !suggestion;
           const progress = threshold
             ? Math.min(100, Math.floor((subtotalPaise * 100) / threshold))
@@ -1293,15 +1334,12 @@ export function CartSheet({
                       {item.label}
                     </Text>
                     <Text
-                      style={[
-                        s.note,
-                        !out && !currentPrice(item, pin, now) && s.warnText,
-                      ]}
+                      style={[s.note, !out && !isCurrent(item) && s.warnText]}
                     >
                       {item.pack} ·{" "}
                       {out
                         ? NO_PRICE
-                        : item.observedAt
+                        : item.observedAt && !waking.includes(provider)
                           ? price(paise(item.priceInr))
                           : "Not confirmed"}
                     </Text>
@@ -1426,10 +1464,8 @@ export function CartSheet({
                   </View>
                   {!outdated && (
                     <>
-                      {unconfirmed.includes(provider) && (
-                        <Text style={s.note}>
-                          {totalNote(items, unconfirmed)}
-                        </Text>
+                      {doubtful.includes(provider) && (
+                        <Text style={s.note}>{totalNote(items, doubtful)}</Text>
                       )}
                       {Object.entries({
                         Delivery: lines.delivery,

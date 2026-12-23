@@ -197,6 +197,7 @@ test("visible DOM keeps the selling price and rejects another host", () => {
 const searchPage = new URL("https://www.jiomart.com/products?q=milk");
 // Made-up words: JioMart's own are still to be read on its page.
 const words = {
+  laterList: [/^made-up line over a list$/i],
   later: [/^made-up later line$/i],
   notHere: [/^made-up sentence: no delivery at this place$/i],
 };
@@ -254,4 +255,60 @@ test("until JioMart's words are known, both stay unconfirmed", () => {
     0,
     "quickServiceUnknown",
   ]);
+});
+
+test("JioMart's line over a list speaks for the cards of that list only", () => {
+  const grid = (cards: string) =>
+    `<div class="product-listing__searchResultGrid">${cards}</div>`;
+  const line = "<p><span>Delivery in 2 days or more</span></p>";
+  const head = (name: string) =>
+    `<h2>Showing results for "milk" in ${name}</h2>`;
+  const quick = grid(card(1, "Quick", true));
+  const slow = grid(card(2, "") + card(3, ""));
+  const all = `${head("ShopAll")}${line}`;
+  const says = (html: string) => {
+    const report = readJiomart(page(html, searchPage).document, searchPage);
+    return [
+      report.candidates.map((row) => row.quickService),
+      report.flags.some((flag) => flag.code === "laterOnly"),
+    ];
+  };
+  for (const [name, html, prices] of [
+    ["one list", all + slow, []],
+    [
+      "each list in its own section",
+      `<section>${head("Quick")}${quick}</section><section>${all}${slow}</section>`,
+      [true],
+    ],
+    ["side by side", head("Quick") + quick + all + slow, [true]],
+    ["the line in a box with its heading", `<div>${all}</div>${slow}`, []],
+    [
+      "the line inside the grid",
+      grid(`${line}${card(2, "")}${card(3, "")}`),
+      [],
+    ],
+  ] as const)
+    assert.deepEqual(says(html), [prices, true], name);
+  for (const [name, html] of [
+    ["no line", head("ShopAll") + slow],
+    ["the line under the cards", slow + all],
+    ["the line under the cards in their section", `<div>${slow}${all}</div>`],
+    ["another heading between them", `${all}${head("Offers")}${slow}`],
+    [
+      "an empty list, then another one",
+      `<section>${all}</section><section>${head("Offers")}${slow}</section>`,
+    ],
+    ["a list over it without a mark", head("Quick") + slow + all + slow],
+    ["a card that says Quick", all + grid(card(2, "") + card(3, "Quick"))],
+    [
+      "a marked card without a price",
+      all + grid(card(2, "") + card(3, "Quick", true).replace("₹30", "")),
+    ],
+    [
+      "a longer sentence",
+      `${head("ShopAll")}<p>Delivery in 2 days or more for some goods</p>${slow}`,
+    ],
+    ["a hidden line", `${head("ShopAll")}<div hidden>${line}</div>${slow}`],
+  ] as const)
+    assert.deepEqual(says(html), [[], false], name);
 });

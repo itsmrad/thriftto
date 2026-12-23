@@ -825,12 +825,12 @@ test("listing adds bind one visible selling price, product, pack and stepper", a
     [
       "https://www.bigbasket.com/ps/?q=milk",
       "123",
-      '<li><a href="/pd/123/milk/">Milk</a><span>500 ml</span><span>₹27</span><s>₹28</s><p>₹1 OFF</p><button id="add">Add</button></li>',
+      '<li><a href="/pd/123/milk/">Milk</a><div>10 mins</div><span>500 ml</span><span>₹27</span><s>₹28</s><p>₹1 OFF</p><button id="add">Add</button></li>',
     ],
     [
       "https://www.jiomart.com/products?q=milk",
       "123",
-      '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><h3>Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><s>₹28</s><button aria-label="Add to cart" id="add">Add</button></div></div>',
+      '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><div class="productCard__cardWrapper quickDelivery"><h3>Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><s>₹28</s><button aria-label="Add to cart" id="add">Add</button></div></div></div>',
     ],
     [
       nowListing("milk"),
@@ -849,7 +849,12 @@ test("listing adds bind one visible selling price, product, pack and stepper", a
       [card.replace("500 ml", "500 ml</span><span>1 l"), productId, 0],
       [card.replace("<button", "<button>Add</button><button"), productId, 0],
       [card.replace('id="add"', 'disabled id="add"'), productId, 0],
-      [card.replace("Milk", "Other"), productId, 0],
+      // Only Amazon Now goes by the name too: elsewhere the id in the link is the product.
+      [
+        card.replace("Milk", "Other"),
+        productId,
+        href.includes("amazon") ? 0 : 1,
+      ],
       [card.replace("500 ml", "Sponsored 500 ml"), productId, 0],
     ] as const) {
       const { document } = parseHTML(`<html><body>${html}</body></html>`);
@@ -1019,13 +1024,13 @@ function storePages() {
     ],
     [
       "bigbasket",
-      '<li><a href="/pd/123/milk/">Milk</a><span>500 ml</span><span>₹27</span><button>Add</button></li>',
+      '<li><a href="/pd/123/milk/">Milk</a><div>10 mins</div><span>500 ml</span><span>₹27</span><button>Add</button></li>',
       "https://www.bigbasket.com/ps/?q=milk",
       { ...target, productId: "123", label: "Milk" },
     ],
     [
       "jiomart",
-      '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><h3>Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><button>Add</button></div></div>',
+      '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><div class="productCard__cardWrapper quickDelivery"><h3>Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><button>Add</button></div></div></div>',
       "https://www.jiomart.com/products?q=milk",
       { ...target, productId: "123", label: "Milk" },
     ],

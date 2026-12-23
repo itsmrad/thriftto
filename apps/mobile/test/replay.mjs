@@ -169,7 +169,7 @@ async function locationReplay(page, provider, chip, url) {
     </div>`,
   );
   await page.evaluate(
-    ({ saved, header }) => {
+    ({ saved, header, later }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -177,9 +177,13 @@ async function locationReplay(page, provider, chip, url) {
         window.steps.push("open");
         dialog.hidden = false;
       };
+      const result = choice.innerHTML;
+      if (later) choice.innerHTML = "";
       if (!saved)
-        document.querySelector("input").oninput = (event) =>
+        document.querySelector("input").oninput = (event) => {
           window.steps.push(event.target.value);
+          choice.innerHTML = result;
+        };
       choice.onclick = () => {
         window.steps.push("choose");
         confirm.hidden = false;
@@ -193,6 +197,8 @@ async function locationReplay(page, provider, chip, url) {
     // Instamart's header has to name the area as well as the PIN.
     {
       saved,
+      // What stood there before the typing is no result at Instamart and Zepto.
+      later: ["instamart", "zepto"].includes(provider),
       header: named
         ? `${locality}, India`
         : provider === "instamart"
@@ -212,13 +218,20 @@ async function locationReplay(page, provider, chip, url) {
     page,
     `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
   );
-  assert.equal(message, "thriftto-location:replay:synced");
+  // Saved addresses are never pressed, so nothing is proven.
+  assert.equal(
+    message,
+    `thriftto-location:replay:${!saved ? "synced" : provider === "amazon-now" ? "manual" : "unknown"}`,
+  );
   assert.deepEqual(await page.evaluate(() => window.steps), [
     "open",
     ...(saved ? [] : [provider === "jiomart" ? pin : locality]),
-    "choose",
-    "confirm",
+    ...(saved ? [] : ["choose", "confirm"]),
   ]);
+  if (saved)
+    await page.evaluate(() => {
+      document.querySelector("[role=dialog]").hidden = true;
+    });
   if (provider === "zepto" || provider === "flipkart-minutes") {
     // The area's name alone is no proof, with its city it is.
     const inCity = `${locality}, Sample City`;

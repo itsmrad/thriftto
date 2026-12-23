@@ -13,6 +13,7 @@ const shareRules = [
   "no window",
   "tick box",
   "frame",
+  "in a row or link",
   "terms",
   "notifications",
   "order or pay",

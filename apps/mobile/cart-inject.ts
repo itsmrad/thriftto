@@ -1,4 +1,5 @@
 import {
+  bigbasketQuickCard,
   blinkitSearchCards,
   hostProvider,
   instamartSearchCards,
@@ -39,6 +40,8 @@ const SETTLE_MS = 8000;
 const CONFIRM_MS = 6000;
 /** Instamart shows placeholders for up to a minute and more. The app gives the page 120 s, so a tap still has time. */
 const SLOW_MS = 90_000;
+/** BigBasket's products came up to 26 s after its page. The app gives these pages 120 s as well. */
+const LATE_MS = 30_000;
 const CARDS =
   '[data-testid="item-collection-card-full"],[data-testid="buttonpair-add"]';
 
@@ -366,8 +369,19 @@ function stepperCount(node: Element) {
 }
 
 let selectedCard: HTMLElement | undefined;
+/** The last look found our card ready, but without the store's quick mark. */
+let unmarked = false;
+/** The search's own sign, on the card itself. BigBasket's reader must not have a later time for the product, either. */
+const markedQuick = (card: Element, id: string) =>
+  hostProvider(url) === "jiomart"
+    ? !!card.querySelector(".productCard__cardWrapper.quickDelivery")
+    : bigbasketQuickCard(card) &&
+      !!parserFor(url)?.(document, url).some(
+        (row) => row.productId === id && row.quickService,
+      );
 
 function scopedListing(id: string, readback: boolean) {
+  unmarked = false;
   if (!params?.label || params.quantity !== 1) return;
   const provider = hostProvider(url);
   let cards: HTMLElement[];
@@ -401,6 +415,9 @@ function scopedListing(id: string, readback: boolean) {
         productIdFromUrl("jiomart", `${url.origin}/product/${slug}`) === id
       );
     });
+    // The same product can stand in the list for later days, too.
+    const quick = cards.filter((card) => markedQuick(card, id));
+    if (quick.length) cards = quick;
   } else if (
     provider === "amazon-now" &&
     url.pathname === "/tez/browse/search"
@@ -445,7 +462,10 @@ function scopedListing(id: string, readback: boolean) {
   );
   const text = (el: Element) =>
     (el.textContent ?? "").trim().replace(/\s+/g, " ");
+  // BigBasket and JioMart number every flavour and pack: the id in the card's link is the product.
+  // The name there can differ from the one we saved, by a space, the brand or the pack.
   if (
+    provider === "amazon-now" &&
     !fields.some(
       (el) =>
         (!el.childElementCount && text(el) === params.label) ||
@@ -463,8 +483,7 @@ function scopedListing(id: string, readback: boolean) {
     listing &&
     (listing.store !== provider ||
       listing.available === false ||
-      listing.pack !== params.pack ||
-      listing.label !== params.label)
+      listing.pack !== params.pack)
   )
     return;
   const sizes = new Set(
@@ -517,6 +536,10 @@ function scopedListing(id: string, readback: boolean) {
       buttons.some((el) => PLUS.test(label(el)) || MINUS.test(label(el)))
     )
       return;
+    if (provider !== "amazon-now" && !markedQuick(element, id)) {
+      unmarked = true;
+      return;
+    }
     selectedCard = element;
     return { element, button, count: 0, priceInr, minus: undefined };
   }
@@ -975,8 +998,24 @@ async function mayTap(tapped = false) {
   }
 }
 
+/** Whether products stand in BigBasket's or JioMart's list, ours or others. */
+const listed = () =>
+  [
+    ...document.querySelectorAll(
+      'li,article,[role="listitem"],[data-product-slug]',
+    ),
+  ].some(
+    (card) =>
+      card.textContent?.includes("₹") &&
+      (card.hasAttribute("data-product-slug") ||
+        card.querySelector('a[href*="/pd/"]')),
+  );
+
 async function run(id: string, quantity: number, expected: string) {
   const slow = url.origin === "https://www.swiggy.com";
+  const late =
+    !!params?.label &&
+    ["bigbasket", "jiomart"].includes(hostProvider(url) ?? "");
   let drawn: number | undefined;
   const ready = await until(
     () => {
@@ -989,12 +1028,13 @@ async function run(id: string, quantity: number, expected: string) {
       // A sheet over the page may still close.
       if (page === "ok" && found && pressable(found.button)) return found;
       // Products stand there: ours gets the usual time from then on.
-      if (slow && document.querySelector(CARDS)) drawn ??= Date.now();
+      if (slow ? document.querySelector(CARDS) : late && listed())
+        drawn ??= Date.now();
       return drawn !== undefined && Date.now() - drawn >= SETTLE_MS
         ? "missing"
         : undefined;
     },
-    slow ? SLOW_MS : SETTLE_MS,
+    slow ? SLOW_MS : late ? LATE_MS : SETTLE_MS,
   );
   if (!active()) return;
   const page = pageState(0);
@@ -1009,7 +1049,7 @@ async function run(id: string, quantity: number, expected: string) {
         lookAway() === undefined &&
         unclear(id)) || {
         status: "failed",
-        reason: "price_unreadable",
+        reason: unmarked ? "not_quick" : "price_unreadable",
         added: 0,
       },
       untapped,
@@ -1033,13 +1073,20 @@ async function run(id: string, quantity: number, expected: string) {
   while (added < quantity) {
     if (!(await mayTap())) return;
     const current = target(id);
+    // Changed since the look above, and nothing was pressed yet.
+    if (late && !added && unmarked)
+      return post({ status: "failed", reason: "not_quick", added }, untapped);
+    if (late && !added && current && paise(current.priceInr) !== paise(seen))
+      return post(
+        { status: "price_changed", added, priceInr: current.priceInr },
+        untapped,
+      );
     if (
       pageState(0) !== "ok" ||
       !current ||
       !pressable(current.button) ||
       // The product's own name may say "order" or "buy".
-      (hostProvider(url) === "amazon-now" &&
-        refuses.test(saying(current.button, params?.label))) ||
+      refuses.test(saying(current.button, params?.label)) ||
       current.count !== before ||
       paise(current.priceInr) !== paise(expected)
     )
