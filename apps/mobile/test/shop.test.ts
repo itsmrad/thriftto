@@ -963,6 +963,18 @@ test("leaving also ends the searches that still wait for a place", async (t) => 
   assert.equal(s.run.mountedLoads().length, 0);
 });
 
+test("a refused shop is asked again at the time that was said, not before", () => {
+  const { problem } = load().file(
+    "words.ts",
+  ) as unknown as typeof import("../shop/words.ts");
+  const said = (retryAt: Date) =>
+    problem({ state: "blocked", retryAt: retryAt.toISOString() }, "Amazon")
+      .text;
+  assert.match(said(new Date(2026, 11, 23, 11, 55, 20)), /before 11:56/);
+  assert.match(said(new Date(2026, 11, 23, 11, 59, 1)), /before 12:00/);
+  assert.match(said(new Date(2026, 11, 23, 9, 5)), /before 9:05/);
+});
+
 test("prices are written the Indian way", () => {
   const { rupees } = load().file(
     "words.ts",

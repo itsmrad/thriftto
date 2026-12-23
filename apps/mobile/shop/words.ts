@@ -55,7 +55,10 @@ export function problem(
             open: true,
           };
     case "blocked": {
-      const at = new Date(read.retryAt);
+      // The next whole minute: in the one it ends in, the pause still holds.
+      const at = new Date(
+        Math.ceil(Date.parse(read.retryAt) / 60_000) * 60_000,
+      );
       const time = `${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
       return {
         title: `${name} refused this request`,
