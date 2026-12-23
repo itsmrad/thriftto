@@ -2137,6 +2137,8 @@ export function sync() {
       choosing();
     }
     before?.();
+    // JioMart needs seconds after our row and again after its "Confirm Location": each gets a wait of its own.
+    if (target.provider === "jiomart" && selected) ticks = 0;
     control.click();
     return true;
   }

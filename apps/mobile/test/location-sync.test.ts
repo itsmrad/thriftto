@@ -5768,6 +5768,58 @@ test("Zepto's last window is the user's when it says or asks anything more, or o
       assert.ok(!zeptoMap({ provider }).pressed.includes("last"), provider);
 });
 
+test("JioMart's slow answers after our row and after Confirm don't end the look, and a stuck page still does", () => {
+  const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
+  const card = `<div role="dialog" id="window" box="0 0 400 800" style="${over}"><div class="gm-style" box="0 50 400 500"></div><div box="0 560 400 240"><p box="20 570 300 30">Sample Area, Sample City 400001</p><button type="button" id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
+  /** After how many looks the map comes after our row, and the header after Confirm. */
+  const slow = (map: number, header: number) => {
+    let pressed = "";
+    let waited = 0;
+    return setUp(
+      `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400099</div></header><div role="dialog" id="picker" box="0 60 400 740" style="${over}"><input type="text" placeholder="Search for area" box="20 110 360 40"><div class="AddressListModal__search-results" box="0 190 400 600"><button type="button" data-later class="AddressListModal__search-result-item" id="row" box="20 200 360 50">Sample Area, Sample City, Maharashtra, India</button></div></div>`,
+      "jiomart",
+      undefined,
+      undefined,
+      {
+        after: (id, document) => {
+          pressed = id;
+          waited = 0;
+          document
+            .querySelector(id === "row" ? "#picker" : "#window")
+            ?.remove();
+        },
+        look: (document) => {
+          waited++;
+          if (pressed === "row" && waited === map)
+            document.body.insertAdjacentHTML("beforeend", card);
+          const place = document.querySelector("#open");
+          if (pressed === "confirm" && waited === header && place)
+            place.textContent = "Delivery to: Sample City 400001";
+        },
+      },
+    );
+  };
+  for (const [map, header] of [
+    [1, 1],
+    [20, 20],
+    [30, 30],
+  ] as const) {
+    const { pressed, state } = slow(map, header);
+    assert.deepEqual(pressed, ["row", "confirm"], `${map}, ${header}`);
+    assert.equal(state, "synced", `${map}, ${header}`);
+  }
+  // Nothing is pressed twice, and neither wait goes on for ever.
+  for (const [map, header, presses] of [
+    [999, 1, ["row"]],
+    [1, 999, ["row", "confirm"]],
+  ] as const) {
+    const { pressed, state, looks } = slow(map, header);
+    assert.deepEqual(pressed, presses);
+    assert.equal(state, "manual");
+    assert.ok(looks < 60, `${looks}`);
+  }
+});
+
 test("JioMart's place is searched by area and city, and its first row of that name is taken and confirmed", () => {
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
   const rest = "Gurugram, Haryana, India";
