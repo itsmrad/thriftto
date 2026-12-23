@@ -650,7 +650,8 @@ function sync() {
     if (
       interrupted ||
       document.querySelector(
-        'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i]',
+        // The last is Amazon's "Continue shopping" page, at whatever address it is served.
+        'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],form[action*="/errors/validateCaptcha" i]',
       )
     ) {
       // Told apart from a failed step: after a check page Amazon Now goes no further.

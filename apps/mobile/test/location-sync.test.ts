@@ -2021,3 +2021,18 @@ test("Now's home with a place control that leads nowhere goes on to amazon.in to
   // amazon.in's PIN link leading nowhere asks for the address, never for a sign-in.
   assert.equal(onAmazon(signIn).last, "unknown");
 });
+
+test("a Continue shopping check is left alone: no tap, and Amazon Now goes no further", () => {
+  const check =
+    '<form action="/errors/validateCaptcha"><button id="go">Continue shopping</button></form>';
+  for (const url of ["https://www.amazon.in/", nowHome])
+    for (const page of [check, `${signIn}${check}`]) {
+      const { said, last, tapped } = onAmazon(page, { url });
+      assert.ok(said.includes("check-page"), `${url} ${page}`);
+      assert.equal(last, "manual");
+      assert.deepEqual(tapped, []);
+    }
+  // The words alone are not the check.
+  const offer = "<button>Continue shopping</button>";
+  assert.equal(onAmazon(offer, { url: nowHome }).last, "no-control");
+});
