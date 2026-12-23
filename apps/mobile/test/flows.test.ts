@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import "./known-fees.ts";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -23,7 +23,7 @@ import * as cart from "../cart.ts";
 import { lowest } from "../grid.ts";
 import type { Area } from "../location.ts";
 import * as placeWatch from "../place-watch.ts";
-import type { startSearch } from "../search.ts";
+import { ADDRESS_PAGES, type startSearch } from "../search.ts";
 import * as shopping from "../shopping.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -121,12 +121,13 @@ type ScreenName =
   | "Shop"
   | "ProductImage"
   | "MapPicker"
-  | "SwitchPin";
+  | "SwitchPin"
+  | "WebView";
 
 function loadScreen(
   name: ScreenName,
   overrides: Record<string, unknown>,
-  dev: boolean,
+  dev = false,
 ) {
   const source = readFileSync(
     new URL(`../${name}.tsx`, import.meta.url),
@@ -296,7 +297,9 @@ function loadScreen(
     require: (id: string) =>
       id.startsWith("react/") || id === "react"
         ? require(id)
-        : (deps[id] ?? {}),
+        : id === "./WebView"
+          ? loadScreen("WebView", overrides)
+          : (deps[id] ?? {}),
   });
   return module.exports;
 }
@@ -8863,7 +8866,7 @@ const nowHomePage = "https://www.amazon.in/tez/browse/home";
 const amazonIn = "https://www.amazon.in/";
 
 /** Amazon Now in the setup, as a guest or not, with every script the app puts into it. */
-function nowSetup(props = {}) {
+function nowSetup(props = {}, ios?: boolean) {
   const scripts: string[] = [];
   const searches: Parameters<typeof startSearch>[0][] = [];
   const done = test.mock.fn();
@@ -8888,6 +8891,7 @@ function nowSetup(props = {}) {
         },
       },
       "./capture.bundle": require("../capture.bundle.ts"),
+      ios,
     },
     "StorePage",
     false,
@@ -9265,8 +9269,10 @@ test("a refusal in the price check keeps the open Amazon Now page off amazon.in"
 test("an Amazon Now page that keeps loading itself ends the setup after two reloads", () => {
   for (const background of [true, false])
     for (const at of [nowHomePage, amazonIn, "price"])
-      for (const only of ["onLoadStart", "onLoad"] as const) {
-        const now = nowSetup({ background });
+      for (const only of ["onLoadStart", "onLoad", "iPhone"] as const) {
+        const ios = only === "iPhone";
+        const event = ios ? "onLoadStart" : only;
+        const now = nowSetup({ background }, ios);
         const name = `${background} ${at} ${only}`;
         now.load(nowHomePage);
         if (at === amazonIn) {
@@ -9276,18 +9282,20 @@ test("an Amazon Now page that keeps loading itself ends the setup after two relo
         if (at === "price") now.say("synced");
         const uri = now.web().source.uri;
         // The first load is the app's own.
-        if (only === "onLoadStart") now.event(only, uri);
+        if (event === "onLoadStart") now.event(event, uri);
         const again = () => {
-          now.event(only, uri);
+          now.event(event, uri);
           // The store's question for a sign-in may not start it again either.
           now.bounce();
         };
         const limit = () =>
           background
             ? now.unverified.mock.callCount() > 0
-            : now.web().source.uri === "about:blank";
-        now.event(only, uri);
-        now.event(only, uri);
+            : now.web().source.html === "" &&
+              // iOS closes the app over "about:blank" as an address.
+              now.web().source.uri === undefined;
+        now.event(event, uri);
+        now.event(event, uri);
         assert.equal(limit(), false, name);
         again();
         assert.equal(limit(), true, name);
@@ -9300,7 +9308,15 @@ test("an Amazon Now page that keeps loading itself ends the setup after two relo
           const [state, result] = now.unverified.mock.calls[0]?.arguments ?? [];
           assert.deepEqual([state, result.reason], ["address", "location"]);
         } else {
+          // The empty page itself may load, and nothing runs in it.
+          assert.equal(
+            now.web().onShouldStartLoadWithRequest({ url: "about:blank" }),
+            true,
+            name,
+          );
+          now.event("onLoadStart", "about:blank");
           now.load("about:blank");
+          assert.equal(now.scripts.length, scripts, name);
           now.tap(/^Retry/);
           assert.equal(now.web().source.uri, nowHomePage, name);
           now.load(nowHomePage);
@@ -9308,6 +9324,105 @@ test("an Amazon Now page that keeps loading itself ends the setup after two relo
         }
         act(() => now.renderer.unmount());
       }
+});
+
+test("on an iPhone a page that only changes its address is no reload", () => {
+  const now = nowSetup({ background: false }, true);
+  now.event("onLoadStart", nowHomePage);
+  // iOS ends a "load" for every step in the page's history, without a start.
+  for (let i = 0; i < 10; i++) now.load(`${nowHomePage}?sheet=${i}`);
+  assert.equal(now.web().source.uri, nowHomePage);
+  act(() => now.renderer.unmount());
+});
+
+test("no web view ever gets an address without a host", () => {
+  const { WebView, hosted } = loadScreen(
+    "WebView",
+    {},
+  ) as unknown as typeof import("../WebView.tsx");
+  const given = (source: object) => {
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(createElement(WebView, { source }));
+    });
+    const props = renderer.root.find(
+      (node) => String(node.type) === "web",
+    ).props;
+    act(() => renderer.unmount());
+    return JSON.parse(JSON.stringify(props.source));
+  };
+  for (const uri of [
+    undefined,
+    null,
+    "",
+    "about:blank",
+    "about:srcdoc",
+    "data:text/html,x",
+    "javascript:void(0)",
+    "blob:https://blinkit.com/1",
+    "tel:1",
+    "upi://pay?am=1",
+    "file:///x",
+    "blinkit.com",
+    "/cart",
+    "https:",
+    "https://",
+    "https:///cart",
+    "https://?q=milk",
+    "https://:443/",
+  ]) {
+    assert.equal(hosted(uri), false, `${uri}`);
+    assert.deepEqual(given({ uri }), { html: "" }, `${uri}`);
+  }
+  for (const source of [
+    { uri: nowHomePage },
+    { uri: "https://blinkit.com" },
+    { uri: "https://blinkit.com?q=milk" },
+    { uri: "http://127.0.0.1:9089/store/x" },
+    { html: "<p>map</p>", baseUrl: "https://thriftto.app/" },
+  ])
+    assert.deepEqual(given(source), source);
+  for (const start of Object.values(ADDRESS_PAGES)) assert.ok(hosted(start));
+  for (const { start } of Object.values(STORES)) assert.ok(hosted(start));
+
+  // Nothing goes round that one place.
+  const folder = new URL("../", import.meta.url);
+  const direct = readdirSync(folder).filter(
+    (file) =>
+      /\.tsx?$/.test(file) &&
+      readFileSync(new URL(file, folder), "utf8").includes(
+        '"react-native-webview"',
+      ),
+  );
+  assert.deepEqual(direct, ["WebView.tsx"]);
+});
+
+test("a new window without an address leaves the open store page as it is", () => {
+  for (const name of ["Stores", "Shop"] as const) {
+    const { renderer, find } = renderScreen(
+      name,
+      name === "Shop"
+        ? { initialPin: "" }
+        : {
+            page: {
+              provider: "blinkit",
+              uri: "https://blinkit.com/",
+              mode: "buy",
+            },
+            reduced: true,
+          },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      name === "Shop" ? "default" : "StorePage",
+    );
+    const open = (targetUrl: string) =>
+      act(() => find("web").props.onOpenWindow({ nativeEvent: { targetUrl } }));
+    const before = find("web").props.source.uri;
+    open("about:blank");
+    assert.equal(find("web").props.source.uri, before, name);
+    open("https://blinkit.com/cart");
+    assert.equal(find("web").props.source.uri, "https://blinkit.com/cart");
+    act(() => renderer.unmount());
+  }
 });
 
 test("one Amazon Now page that reports its start again and again is no reload", () => {

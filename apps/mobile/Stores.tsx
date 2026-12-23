@@ -31,7 +31,6 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { WebView } from "react-native-webview";
 import { amazonPlacePage, samePlacePage } from "./amazon-press";
 import {
   bridge,
@@ -133,6 +132,7 @@ import {
   StoreMark,
   scheme,
 } from "./ui";
+import { hosted, WebView } from "./WebView";
 
 type NativeEvent<T> = { nativeEvent: T };
 type WebProps = {
@@ -172,7 +172,9 @@ const Web = mock ? LocalWeb : NativeWeb;
 function LocalWeb({ ref, ...props }: WebProps) {
   const inner = useRef<WebView>(null);
   const prefix = `${mock}/store/`;
-  const uri = prefix + encodeURIComponent(props.source.uri);
+  const uri = hosted(props.source.uri)
+    ? prefix + encodeURIComponent(props.source.uri)
+    : props.source.uri;
   const original = (url: string) => {
     if (url === uri) return props.source.uri;
     // Android messages name only the sender's origin.
@@ -1222,6 +1224,8 @@ export function StorePage({
   function endless(kind: "start" | "load", url: string) {
     if (page.provider !== "amazon-now" || !sync) return false;
     if (url === EMPTY) return true;
+    // iOS also reports the end of a load when a page only changes its address. A real load has its start counted.
+    if (design.ios && kind === "load") return false;
     const key = `${kind} ${url.split(/[?#]/)[0]}`;
     const last = begun.current[key];
     const now = Date.now();
@@ -1686,7 +1690,7 @@ export function StorePage({
               page.provider,
               !signIn,
             );
-            if (decision === "load") setUri(target);
+            if (decision === "load" && hosted(target)) setUri(target);
             else if (decision === "external") confirmExternal(target);
           },
         })}
