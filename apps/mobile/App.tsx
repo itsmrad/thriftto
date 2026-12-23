@@ -178,7 +178,9 @@ function SearchBar({
         placeholder={`Search \u201C${placeholders[hint]}\u201D`}
         placeholderTextColor={c.placeholder}
         keyboardAppearance={scheme}
-        selectionColor={c.green}
+        selectionColor={c.selection}
+        cursorColor={c.ivory}
+        selectionHandleColor={c.ivory}
         style={s.input}
       />
       {value.length > 0 && (
@@ -359,6 +361,9 @@ export function Locations({
           <TextInput
             accessibilityLabel={title}
             placeholder={title}
+            selectionColor={c.selection}
+            cursorColor={c.ivory}
+            selectionHandleColor={c.ivory}
             placeholderTextColor={c.placeholder}
             autoComplete="off"
             autoCorrect={false}
@@ -413,7 +418,9 @@ export function Locations({
           onSubmitEditing={confirmPin}
           placeholder="Indian PIN"
           placeholderTextColor={c.placeholder}
-          selectionColor={c.mint}
+          selectionColor={c.selection}
+          cursorColor={c.ivory}
+          selectionHandleColor={c.ivory}
           style={s.input}
         />
       </View>

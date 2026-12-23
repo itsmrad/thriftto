@@ -9,7 +9,6 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { quoteAge, unitPrice } from "./quotes";
 import { type RecentItem, recentItem } from "./recent-item";
 import {
@@ -274,23 +273,6 @@ export function Product({
           </View>
           {item && (
             <View style={{ width: size, height: size }}>
-              <View pointerEvents="none" style={s.halo}>
-                <Svg width="100%" height="100%">
-                  <Defs>
-                    <RadialGradient
-                      id="aura"
-                      cx="50%"
-                      cy="50%"
-                      rx="50%"
-                      ry="50%"
-                    >
-                      <Stop offset="0" stopColor={c.mint} stopOpacity={0.26} />
-                      <Stop offset="1" stopColor={c.mint} stopOpacity={0} />
-                    </RadialGradient>
-                  </Defs>
-                  <Rect width="100%" height="100%" fill="url(#aura)" />
-                </Svg>
-              </View>
               <Image source={item.image} style={s.art} resizeMode="contain" />
               <Button
                 accessibilityLabel={
@@ -393,13 +375,6 @@ const s = StyleSheet.create({
     marginTop: 10,
   },
   lowest: { fontSize: 14, fontWeight: "600", color: c.mint },
-  halo: {
-    position: "absolute",
-    width: "145%",
-    height: "145%",
-    left: "-22.5%",
-    top: "-22.5%",
-  },
   art: { width: "100%", height: "100%" },
   favorite: {
     position: "absolute",

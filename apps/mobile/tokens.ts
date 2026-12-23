@@ -1,6 +1,16 @@
 /** One design system for the shopping screens: spacing, type, radii, elevation and colour. */
 
-export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 32 } as const;
+import { type Palette as Plain, themes as shared } from "@thriftto/core/themes";
+import { radius as corner, space as step } from "@thriftto/core/tokens";
+
+export const space = {
+  xs: step.s1,
+  s: step.s2,
+  m: step.s3,
+  l: step.s4,
+  xl: step.s5,
+  xxl: step.s6,
+} as const;
 
 /** One family, three weights: regular for reading, semibold for labels, bold for prices and titles. */
 export const weights = {
@@ -30,7 +40,14 @@ export const type = {
 
 export const numerals = { fontVariant: ["tabular-nums" as const] };
 
-export const radius = { s: 8, m: 12, l: 16, xl: 24, pill: 999 } as const;
+export const radius = {
+  /** Inside a corner of m or l. */
+  s: 8,
+  m: corner.r1,
+  l: corner.r2,
+  xl: corner.r3,
+  pill: corner.pill,
+} as const;
 
 export const elevation = {
   sheet: "0px 12px 32px #0000004D",
@@ -40,51 +57,41 @@ export const elevation = {
 /** Text never scales past this in dense grid cells; layout heights use the same cap. */
 export const GRID_TEXT_SCALE = 1.5;
 
+/** The app's names for the shared colours of packages/core/themes/plain.css. */
+const names = (p: Plain) => ({
+  ink: p.bg,
+  surface: p.card,
+  raised: p.tile,
+  border: p.line,
+  ivory: p.ink,
+  muted: p.ink2,
+  placeholder: p.ink2,
+  outline: p.ctl,
+  mint: p.brand,
+  warning: p.bad,
+  amber: p.warn,
+  tinted: p.soft,
+  tile: p.tile,
+  tileBorder: p.line,
+  band: p.soft,
+  green: p.brand,
+  greenSoft: p.bg,
+  onGreen: p.onbrand,
+  glass: p.card,
+  pack: p.pack,
+  onpack: p.onpack,
+  blank: p.blank,
+  edge: p.edge,
+  press: p.press,
+  /** Ink at 8 %, seen on every ground. */
+  hint: `${p.ink}14`,
+  /** Ink at 25 %. */
+  selection: `${p.ink}40`,
+});
+
 export const themes = {
-  dark: {
-    ink: "#17161B",
-    surface: "#212027",
-    raised: "#302F36",
-    border: "#3F3F48",
-    ivory: "#F3F3F4",
-    muted: "#A1A1A8",
-    placeholder: "#8E8E95",
-    outline: "#6B6B72",
-    mint: "#3DCB6C",
-    warning: "#FFB4A1",
-    amber: "#F2B544",
-    tinted: "#13281B",
-    tile: "#212027",
-    tileBorder: "#212027",
-    band: "#29303D",
-    green: "#3DCB6C",
-    greenSoft: "#17161B",
-    onGreen: "#04150A",
-    glass: "#17161BB3",
-    hint: "#FFFFFF14",
-  },
-  light: {
-    ink: "#FFFFFF",
-    surface: "#FFFFFF",
-    raised: "#F2F3F5",
-    border: "#E3E3E6",
-    ivory: "#141416",
-    muted: "#5E5E66",
-    placeholder: "#6B6B73",
-    outline: "#8B8B93",
-    mint: "#0B7A2A",
-    warning: "#B3261E",
-    amber: "#B26B00",
-    tinted: "#E8F5EC",
-    tile: "#FFFFFF",
-    tileBorder: "#E3E3E6",
-    band: "#F2F4F8",
-    green: "#0B7A2A",
-    greenSoft: "#FFFFFF",
-    onGreen: "#FFFFFF",
-    glass: "#FFFFFFB3",
-    hint: "#0000000D",
-  },
+  dark: names(shared.plain.dark),
+  light: names(shared.plain.light),
 };
 
 export type Palette = (typeof themes)["dark"];
