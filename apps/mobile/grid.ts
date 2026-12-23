@@ -99,6 +99,29 @@ export function sortProducts(
     .map(({ product }) => product);
 }
 
+/**
+ * Cards already shown keep their place and their pack, so a store that answers late can't put another product or pack
+ * under a finger. New ones follow. A pack that no store has in stock gives way.
+ */
+export function keepPlaces(
+  products: readonly ProductPacks[],
+  shown: readonly ProductPacks[],
+) {
+  const place = new Map(shown.map(({ key }, index) => [key, index]));
+  const at = ({ key }: ProductPacks) => place.get(key) ?? shown.length;
+  // Matching products across stores writes "500 ml" as "500ml".
+  const size = (pack?: PackGroup) => pack?.pack.replace(/\s+/g, "");
+  return products
+    .map((product) => {
+      const was = size(shown[at(product)]?.packs[0]);
+      const pack = product.packs.find((entry) => size(entry) === was);
+      if (!pack?.items.some((item) => item.available)) return product;
+      const others = product.packs.filter((entry) => entry !== pack);
+      return { ...product, packs: [pack, ...others] };
+    })
+    .sort((a, b) => at(a) - at(b));
+}
+
 /** Cart lines for this exact product and pack, oldest first. */
 export function cartLines(
   cart: readonly CartItem[],

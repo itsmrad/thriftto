@@ -231,6 +231,7 @@ function render(component: string, props: Record<string, unknown>) {
     unconfirmed: [],
     missing: [],
     results: {},
+    counts: () => true,
     ...props,
   };
   let renderer!: ReactTestRenderer;
@@ -692,6 +693,8 @@ test("the chosen pack stays chosen when a late store changes the order", () => {
     connected: ["zepto", "blinkit"],
     missing: [],
     unconfirmed: [],
+    results: {},
+    counts: () => true,
     now,
     reduced: true,
   });
