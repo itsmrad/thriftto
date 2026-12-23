@@ -100,6 +100,18 @@ function post(message: string) {
   );
 }
 
+/** Amazon Now has a public listing to go to instead of a sign-in sheet. A password or
+ * code page, a check and a refusal get no such second page, nor does that listing itself. */
+function sheet(page: string) {
+  return nowStore &&
+    page === "login" &&
+    !new URL(location.href).searchParams.has("searchKeyword") &&
+    !signInFacts().secret &&
+    !stopWords()
+    ? { sheet: true }
+    : undefined;
+}
+
 function tell(message: string) {
   if (told) return;
   told = true;
@@ -192,6 +204,7 @@ function poll() {
       const message = JSON.stringify({
         type: "thriftto-capture",
         page,
+        ...sheet(gate),
         candidates: [],
         diagnostic: {
           cards: 0,

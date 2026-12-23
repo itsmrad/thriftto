@@ -29,6 +29,7 @@ import {
 import { cartDiagnostic, safeNodes } from "../cart-diagnostic.ts";
 import { sensitivePath } from "../paths.ts";
 import type { Job, JobEvent } from "../search.ts";
+import { layout } from "./layout.ts";
 
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 const pvid2 = "3b231315-2b07-4de0-af4a-3a4f9c48ad0d";
@@ -239,6 +240,61 @@ test("payment handoffs use cart routes or a single visible storefront control", 
       assert.equal(clicks, expected);
     }
   }
+});
+
+test("Amazon Now's basket opens beside a small dialog, and nothing is pressed under one that covers it", () => {
+  const href = CHECKOUT_PAGES["amazon-now"].url;
+  const code = openCartDrawer("amazon-now", href, coverScript);
+  assert.ok(code);
+  const dialog = (box: string) =>
+    `<div role="dialog" box="${box}" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Welcome<button aria-label="Close">x</button></div>`;
+  /** `gone`: the look at the page before which the dialog closes. */
+  const presses = (over: string, gone?: number, words = "Cart") => {
+    const { document, ...screen } = layout(
+      `<main box="0 0 400 800"><p box="20 100 100 30">Milk ₹27</p><button aria-label="Go to cart" box="300 10 80 40">${words}</button></main>${over}`,
+    );
+    const pressed: (string | null)[] = [];
+    document.addEventListener("click", (event) =>
+      pressed.push((event.target as Element).getAttribute("aria-label")),
+    );
+    let looks = 0;
+    const window = {};
+    runInNewContext(code, {
+      ...screen,
+      document,
+      window,
+      top: window,
+      location: { href },
+      setTimeout: (fn: () => void) => {
+        if (++looks === gone)
+          document.querySelector('[role="dialog"]')?.remove();
+        fn();
+      },
+    });
+    return pressed;
+  };
+  assert.deepEqual(presses(""), ["Go to cart"]);
+  for (const words of ["Place order", "I agree", "Subscribe", "Get the app"])
+    assert.deepEqual(presses("", undefined, words), [], words);
+  assert.deepEqual(presses(dialog("20 700 360 80")), ["Go to cart"]);
+  for (const box of ["0 0 400 800", "0 320 400 480", "280 0 120 80"])
+    assert.deepEqual(presses(dialog(box)), [], box);
+  assert.deepEqual(presses(dialog("0 0 400 800"), 5), ["Go to cart"]);
+  // A check, a refusal or a form in it holds the button back, however small it is.
+  for (const inside of [
+    "Verify you are human",
+    "Access Denied",
+    "<form><button>Continue shopping</button></form>",
+    'Sign in <input type="tel">',
+    "<button>Sign in</button>",
+    "<button>Log in to continue</button>",
+    "<button>Continue shopping</button>",
+  ])
+    assert.deepEqual(
+      presses(dialog("20 700 360 80").replace("Welcome", inside)),
+      [],
+      inside,
+    );
 });
 
 test("hidden cart pages load their product page once and never checkout pages", () => {
@@ -2010,4 +2066,29 @@ test("the bundled cart script stops on a sign-in page and stays off on checkout"
     },
   });
   assert.equal(posted, false);
+});
+
+test("Amazon Now's Add button is left alone when it also orders, agrees or subscribes", async () => {
+  const [name, html, href, params] = storePages().find(
+    ([provider]) => provider === "amazon-now",
+  ) as ReturnType<typeof storePages>[number];
+  const add = async (inside: string, label = "Milk") => {
+    const page = html
+      .replace('alt="Milk"', `alt="${label}"`)
+      .replace(
+        ">Add</button>",
+        ` aria-label="Add ${label} to cart">${inside}</button>`,
+      );
+    return drawnAdd(
+      [name, page, href, { ...params, label }] as never,
+      100,
+      Infinity,
+    );
+  };
+  assert.equal((await add("Add")).status, "added");
+  // The words of the product itself don't count.
+  assert.equal((await add("Add", "Order Of Nature Milk")).status, "added");
+  // The helper counts the presses: here there is none.
+  for (const words of ["Subscribe", "Buy now", "I agree to the terms"])
+    await assert.rejects(add(words), /0 !== 1/, words);
 });

@@ -19,6 +19,9 @@ const steps = [
   "captcha",
   "blocked",
   "closed",
+  "no-control",
+  "signed-in",
+  "unclear",
   "other",
 ];
 type Kind = "step" | "yes" | "count";

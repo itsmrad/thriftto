@@ -203,6 +203,7 @@ function loadScreen(
     "./MapPicker": { MapPicker: "map-picker" },
     "./map-geo": require("../map-geo.ts"),
     "./map-page": require("../map-page.ts"),
+    "./amazon-press": require("../amazon-press.ts"),
     "./bridge": require("../bridge.ts"),
     "expo-crypto": { randomUUID: () => "job" },
     "react-native-webview": { WebView: "web" },
@@ -3235,7 +3236,11 @@ function doneAfterMove(provider: Provider, moved: string, loads = false) {
     source: () => web().source.uri as string,
     disabled: () =>
       renderer.root.findByProps({ accessibilityLabel: label }).props.disabled,
-    read: sent.includes(`location.href!==${JSON.stringify(moved)}`),
+    read:
+      sent.includes(`location.href!==${JSON.stringify(moved)}`) ||
+      sent.includes(
+        `location.href.split(/[?#]/)[0]!==${JSON.stringify(moved.split("?")[0])}`,
+      ),
     moved: sent.includes('"moved":true'),
     readsOnly: sent.includes('"check":true') && !sent.includes('"waits"'),
     sent: scripts.length - before,
@@ -3264,7 +3269,12 @@ for (const provider of PROVIDERS)
       for (const loads of [false, true]) {
         const page = doneAfterMove(provider, moved, loads);
         assert.equal(page.read, true, `${moved} ${loads}`);
-        assert.equal(page.moved, true, moved);
+        // Amazon Now's address page stays the same one with a query.
+        assert.equal(
+          page.moved,
+          provider !== "amazon-now" || moved !== picked.href,
+          moved,
+        );
         assert.equal(page.readsOnly, true, moved);
         assert.doesNotMatch(page.notice, /return to the store home page/);
         // iOS may still name the page as it was loaded.
@@ -5427,6 +5437,58 @@ test("a store report cannot start another cart line or mark an item as added", a
   assert.equal(current[1]?.uncertain, undefined);
   assert.equal(find("sheet").props.title, "Before Blinkit");
   act(() => renderer.unmount());
+});
+
+test("two of a product at Amazon Now: the app says it can't add them, opens no page and adds the others first", async () => {
+  const [line] = lines;
+  assert.ok(line);
+  const now = (productId: string, quantity: number) => ({
+    ...line,
+    provider: "amazon-now" as const,
+    productId,
+    key: `amazon-now:${productId}`,
+    productUrl: `https://www.amazon.in/dp/${productId}`,
+    quantity,
+    added: 0,
+  });
+  const two = now("B0ZORBLAX2", 2);
+  const one = now("B0ZORBLAX1", 1);
+  const asked: string[] = [];
+  for (const items of [[two], [two, one]]) {
+    const { renderer, find, press } = renderScreen(
+      "Cart",
+      {
+        cart: items,
+        connected: ["amazon-now"],
+        offers: [],
+        update: async () => assert.fail("Nothing is being added"),
+      },
+      {
+        "./cart": {
+          ...cart,
+          startCheckout: (next: Parameters<typeof cart.startCheckout>[0]) => {
+            asked.push(next.cart.map((item) => item.key).join());
+            return next.cart.includes(two)
+              ? cart.startCheckout(next)
+              : { cancel() {} };
+          },
+        },
+      },
+    );
+    press("Checkout on Amazon Now");
+    await act(async () => find("approval").props.onConfirm());
+    if (items.length === 1) {
+      renderer.root.findByProps({
+        children:
+          "thriftto can add only 1 of each item at Amazon Now. Please add your 2 on its page.",
+      });
+      renderer.root.findByProps({
+        accessibilityLabel: "Continue to Amazon Now",
+      });
+    }
+    act(() => renderer.unmount());
+  }
+  assert.deepEqual(asked, [two.key, one.key]);
 });
 
 test("a stale uncertain line never blocks a fresh sibling or gets replayed", async () => {
@@ -8278,6 +8340,557 @@ test("a narrow unreadable chip keeps the full screen reader label", () => {
   assert.match(JSON.stringify(renderer.toJSON()), /"Zepto: Couldn’t read"/);
   press("Zepto: couldn’t read this store’s results. Opens Zepto.");
   act(() => renderer.unmount());
+});
+
+const nowHomePage = "https://www.amazon.in/tez/browse/home";
+const amazonIn = "https://www.amazon.in/";
+
+/** Amazon Now in the setup, as a guest or not, with every script the app puts into it. */
+function nowSetup(props = {}) {
+  const scripts: string[] = [];
+  const searches: Parameters<typeof startSearch>[0][] = [];
+  const done = test.mock.fn();
+  const unverified = test.mock.fn();
+  const screen = renderScreen(
+    "Stores",
+    {
+      page: require("../search.ts").setupPage("amazon-now", "address"),
+      background: true,
+      locality: "Sample Area",
+      pin: offer.pin,
+      done,
+      unverified,
+      ...props,
+    },
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: (typeof searches)[0]) => {
+          searches.push(options);
+          return { cancel() {} };
+        },
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript: (script: string) => scripts.push(script) },
+  );
+  const web = () => screen.find("web").props;
+  return {
+    ...screen,
+    scripts,
+    searches,
+    done,
+    unverified,
+    web,
+    load: (url: string) => act(() => web().onLoad({ nativeEvent: { url } })),
+    say: (state: string) =>
+      act(() =>
+        web().onMessage({
+          nativeEvent: {
+            url: web().source.uri,
+            data: `thriftto-location:job:${state}`,
+          },
+        }),
+      ),
+    refuse: (statusCode: number) =>
+      act(() =>
+        web().onHttpError({
+          nativeEvent: { url: web().source.uri, statusCode },
+        }),
+      ),
+    bounce: () =>
+      act(() => {
+        web().onShouldStartLoadWithRequest({
+          url: `${amazonIn}ap/signin`,
+          isTopFrame: true,
+        });
+      }),
+    event: (name: "onLoadStart" | "onLoad", url: string) =>
+      act(() => web()[name]({ nativeEvent: { url } })),
+    /** The user's own tap on the page's button. */
+    tap: (name: RegExp) => {
+      const button = screen.renderer.root.findAll(
+        ({ props }) =>
+          /^(?:Retry|Done)/.test(props.accessibilityLabel ?? "") &&
+          name.test(props.accessibilityLabel) &&
+          props.onPress,
+      )[0];
+      assert.ok(button);
+      act(() => button.props.onPress());
+    },
+    guestNow: () =>
+      screen.renderer.root.find((node) => node.props.guestNow !== undefined)
+        .props.guestNow,
+    price: () =>
+      act(() => searches[0]?.done([{ ...offer, provider: "amazon-now" }])),
+  };
+}
+
+test("Now's home without a place control sets the PIN on amazon.in and connects", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  assert.equal(now.web().source.uri, amazonIn);
+  assert.equal(now.searches.length, 0);
+  now.load(amazonIn);
+  assert.match(now.scripts.at(-1) ?? "", /"askAccount":true/);
+  now.say("synced");
+  assert.equal(now.guestNow(), true);
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], false);
+  act(() => now.renderer.unmount());
+});
+
+test("Amazon Now's place is set though Amazon adds a query, also after the PIN reloads the page", () => {
+  for (const background of [true, false]) {
+    const now = nowSetup({ background });
+    const home = `${nowHomePage}?ref_=x`;
+    const front = `${amazonIn}?ref_=x`;
+    const say = (url: string, state: string) =>
+      act(() =>
+        now.web().onMessage({
+          nativeEvent: { url, data: `thriftto-location:job:${state}` },
+        }),
+      );
+    now.load(home);
+    assert.equal(now.scripts.length, 1);
+    say(home, "no-control");
+    assert.equal(now.web().source.uri, amazonIn);
+    now.load(front);
+    assert.equal(now.scripts.length, 2);
+    assert.match(now.scripts.at(-1) ?? "", /"check":false/);
+    // Pressing Apply loads the page again: now it is only read, never set a second time.
+    now.event("onLoadStart", front);
+    act(() =>
+      now.web().onMessage({
+        nativeEvent: { url: front, data: "thriftto-document:job:new" },
+      }),
+    );
+    now.load(front);
+    assert.match(now.scripts.at(-1) ?? "", /"check":true/);
+    assert.equal(
+      now.scripts.filter((script) => script.includes('"check":false')).length,
+      2,
+    );
+    say(front, "synced");
+    now.price();
+    assert.equal(now.unverified.mock.callCount(), 0);
+    assert.equal(now.done.mock.callCount(), 1);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("on Android an Amazon Now page that only adds a query to its address goes on being read", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  const url = `${nowHomePage}?ref_=x`;
+  now.event("onLoadStart", url);
+  // The page's answer: still the same document.
+  act(() =>
+    now.web().onMessage({
+      nativeEvent: { url, data: "thriftto-document:job:job" },
+    }),
+  );
+  now.say("no-control");
+  assert.equal(now.web().source.uri, amazonIn);
+  act(() => now.renderer.unmount());
+});
+
+test("another Amazon page with the same query is never taken for the place page", () => {
+  for (const url of [
+    `${amazonIn}gp/cart/view.html?ref_=x`,
+    `${amazonIn}?ref_=x`,
+    `${nowHomePage}/more?ref_=x`,
+  ]) {
+    const now = nowSetup();
+    now.load(url);
+    assert.equal(now.scripts.length, 0, url);
+    assert.equal(now.unverified.mock.calls[0]?.arguments[0], "address", url);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("after a refusal or a 503 nothing is pressed on a page the user opened", () => {
+  const { CHECKOUT_PAGES } = require("../cart.ts");
+  const uri = CHECKOUT_PAGES["amazon-now"].url;
+  const page = { provider: "amazon-now", uri, mode: "checkout" };
+  // Without one, the store's own basket is opened.
+  const free = nowSetup({ page, background: false });
+  free.load(uri);
+  assert.match(free.scripts.join(""), /go to cart/i);
+  act(() => free.renderer.unmount());
+  for (const status of [403, 429, 503]) {
+    const now = nowSetup({ page, background: false });
+    now.refuse(status);
+    now.load(uri);
+    now.load(uri);
+    assert.deepEqual(now.scripts, [], `${status}`);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("signed in on amazon.in goes on as before, and confirms no place", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("signed-in");
+  assert.equal(now.searches.length, 1);
+  // The price check starts where it always did, not on the guest's public listing.
+  assert.equal(now.guestNow(), false);
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], true);
+  act(() => now.renderer.unmount());
+});
+
+test("an unclear account on amazon.in asks for the address and searches nothing", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("unclear");
+  assert.equal(now.unverified.mock.calls[0]?.arguments[0], "address");
+  assert.equal(now.searches.length, 0);
+  act(() => now.renderer.unmount());
+});
+
+test("amazon.in sending the guest to its sign-in asks for a sign-in, and stops there", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.bounce();
+  assert.equal(now.unverified.mock.calls[0]?.arguments[0], "login");
+  assert.equal(now.web().source.uri, amazonIn);
+  assert.equal(now.searches.length, 0);
+  act(() => now.renderer.unmount());
+});
+
+test("after a check page or a refusal Amazon Now is not tried on amazon.in", () => {
+  for (const stop of ["captcha", "blocked"]) {
+    const checked = nowSetup();
+    checked.load(nowHomePage);
+    checked.say(stop);
+    checked.bounce();
+    assert.equal(checked.web().source.uri, nowHomePage);
+    assert.equal(checked.unverified.mock.calls[0]?.arguments[1].reason, stop);
+    assert.equal(checked.searches.length, 0);
+    act(() => checked.renderer.unmount());
+  }
+  for (const status of [403, 429, 503])
+    for (const hop of [false, true]) {
+      const now = nowSetup();
+      now.load(nowHomePage);
+      if (hop) now.say("no-control");
+      now.refuse(status);
+      assert.equal(
+        now.unverified.mock.calls[0]?.arguments[1].reason,
+        // Too busy to answer, which is no refusal.
+        status === 503 ? "error" : "blocked",
+      );
+      const scripts = now.scripts.length;
+      const uri = now.web().source.uri;
+      now.load(uri);
+      now.bounce();
+      assert.equal(now.web().source.uri, uri, `${status}`);
+      assert.equal(now.scripts.length, scripts);
+      assert.equal(now.searches.length, 0);
+      act(() => now.renderer.unmount());
+    }
+  // Amazon sending the home page to sign-in means a guest: unchanged.
+  const sent = nowSetup();
+  sent.load(nowHomePage);
+  sent.bounce();
+  assert.equal(sent.web().source.uri, amazonIn);
+  sent.load(amazonIn);
+  assert.doesNotMatch(sent.scripts.at(-1) ?? "", /"askAccount"/);
+  act(() => sent.renderer.unmount());
+});
+
+test("Now's sign-in sheet at a later search opens the public listing, never a third page", () => {
+  const { NOW_HOME, NOW_SEARCH } = require("../bridge.ts");
+  const report = test.mock.fn();
+  const job = {
+    kind: "search",
+    id: "a",
+    provider: "amazon-now",
+    url: NOW_HOME,
+    storefrontQuery: "milk",
+  };
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { jobs: [job], report },
+    {
+      "./ui": { design: { ios: true }, palette: {} },
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./bridge": {
+        ...require("../bridge.ts"),
+        bridge: () => ({
+          allows: () => true,
+          commit: () => true,
+          script: (code: string) => code,
+          accept: (_: string, data: string) => data,
+          invalidate() {},
+        }),
+      },
+    },
+    "HiddenPages",
+  );
+  const load = () => {
+    const web = find("web").props;
+    act(() => web.onLoadStart({ nativeEvent: { url: web.source.uri } }));
+  };
+  const login = (sheet?: true) => {
+    const web = find("web").props;
+    const data = JSON.stringify({ page: "login", sheet });
+    act(() => web.onMessage({ nativeEvent: { url: web.source.uri, data } }));
+  };
+  const last = () => report.mock.calls.at(-1)?.arguments[1];
+  load();
+  // A password or code page is a real sign-in: the answer goes through.
+  login();
+  assert.equal(last().type, "message");
+  assert.equal(find("web").props.source.uri, NOW_HOME);
+  login(true);
+  assert.equal(last().switched, true);
+  const listing = `${NOW_SEARCH}&searchKeyword=milk`;
+  assert.equal(find("web").props.source.uri, listing);
+  load();
+  login(true);
+  assert.equal(last().type, "message");
+  assert.equal(find("web").props.source.uri, listing);
+  act(() => renderer.unmount());
+});
+
+test("on the open page a stop keeps Amazon Now off amazon.in, until the user's own Retry", () => {
+  const now = nowSetup({ background: false });
+  const asked = () => /"askAccount":true/.test(now.scripts.at(-1) ?? "");
+  const goOn = () => {
+    now.load(nowHomePage);
+    assert.equal(asked(), false);
+    now.say("no-control");
+    assert.equal(now.web().source.uri, amazonIn);
+    now.load(amazonIn);
+    assert.equal(asked(), true);
+  };
+  const retry = (name: RegExp) => {
+    now.bounce();
+    const button = now.renderer.root.findAll(
+      ({ props }) => name.test(props.accessibilityLabel ?? "") && props.onPress,
+    )[0];
+    act(() => button?.props.onPress());
+    assert.equal(now.web().source.uri, nowHomePage);
+  };
+  goOn();
+  // The price check of a signed-in user starts on the store's own home page ...
+  now.say("signed-in");
+  assert.equal(now.guestNow(), false);
+  now.refuse(403);
+  retry(/^Retry Amazon Now/);
+  now.load(nowHomePage);
+  now.say("captcha");
+  now.bounce();
+  assert.equal(now.web().source.uri, nowHomePage);
+  retry(/^Retry Amazon Now/);
+  // ... and nothing of that visit is left after the user's Retry.
+  now.load(nowHomePage);
+  now.refuse(503);
+  now.bounce();
+  assert.equal(now.web().source.uri, nowHomePage);
+  retry(/Amazon Now/);
+  goOn();
+  now.say("synced");
+  assert.equal(now.guestNow(), true);
+  act(() => now.renderer.unmount());
+});
+
+test("after a refusal or a 503 the open Amazon Now page gets no script, until the user's own tap", () => {
+  for (const status of [403, 429, 503]) {
+    const now = nowSetup({ background: false });
+    now.refuse(status);
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, 0, `${status}`);
+    now.tap(/Amazon Now/);
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, 1, `${status}`);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("a refusal in the price check keeps the open Amazon Now page off amazon.in", () => {
+  for (const outcome of [
+    { reason: "blocked" },
+    { reason: "captcha" },
+    { reason: "error", busy: true },
+  ]) {
+    const now = nowSetup({ background: false });
+    now.load(nowHomePage);
+    now.say("synced");
+    act(() =>
+      now.searches[0]?.update("amazon-now", {
+        status: "attention",
+        url: nowHomePage,
+        ...outcome,
+      } as import("../search.ts").StoreResult),
+    );
+    now.bounce();
+    assert.equal(now.web().source.uri, nowHomePage, outcome.reason);
+    const scripts = now.scripts.length;
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, scripts, outcome.reason);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("an Amazon Now page that keeps loading itself ends the setup after two reloads", () => {
+  for (const background of [true, false])
+    for (const at of [nowHomePage, amazonIn, "price"])
+      for (const only of ["onLoadStart", "onLoad"] as const) {
+        const now = nowSetup({ background });
+        const name = `${background} ${at} ${only}`;
+        now.load(nowHomePage);
+        if (at === amazonIn) {
+          now.say("no-control");
+          now.load(amazonIn);
+        }
+        if (at === "price") now.say("synced");
+        const uri = now.web().source.uri;
+        // The first load is the app's own.
+        if (only === "onLoadStart") now.event(only, uri);
+        const again = () => {
+          now.event(only, uri);
+          // The store's question for a sign-in may not start it again either.
+          now.bounce();
+        };
+        const limit = () =>
+          background
+            ? now.unverified.mock.callCount() > 0
+            : now.web().source.uri === "about:blank";
+        now.event(only, uri);
+        now.event(only, uri);
+        assert.equal(limit(), false, name);
+        again();
+        assert.equal(limit(), true, name);
+        const scripts = now.scripts.length;
+        for (let i = 0; i < 20; i++) again();
+        assert.equal(now.scripts.length, scripts, name);
+        if (background) {
+          // "address" is a state the app doesn't try again by itself.
+          assert.equal(now.unverified.mock.callCount(), 1, name);
+          const [state, result] = now.unverified.mock.calls[0]?.arguments ?? [];
+          assert.deepEqual([state, result.reason], ["address", "location"]);
+        } else {
+          now.load("about:blank");
+          now.tap(/^Retry/);
+          assert.equal(now.web().source.uri, nowHomePage, name);
+          now.load(nowHomePage);
+          assert.equal(now.scripts.length, scripts + 1, name);
+        }
+        act(() => now.renderer.unmount());
+      }
+});
+
+test("one Amazon Now page that reports its start again and again is no reload", () => {
+  for (const background of [true, false]) {
+    const now = nowSetup({ background });
+    now.load(nowHomePage);
+    for (let i = 0; i < 10; i++) {
+      now.event("onLoadStart", nowHomePage);
+      // The page's answer: still the same document.
+      act(() =>
+        now.web().onMessage({
+          nativeEvent: { url: nowHomePage, data: "thriftto-document:job:job" },
+        }),
+      );
+    }
+    assert.equal(now.unverified.mock.callCount(), 0);
+    assert.equal(now.web().source.uri, nowHomePage);
+    // Its place is still read.
+    now.say("no-control");
+    assert.equal(now.web().source.uri, amazonIn);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("a sign-in at an Amazon Now search never leads to a third page load", () => {
+  const { NOW_HOME, NOW_SEARCH } = require("../bridge.ts");
+  const listing = `${NOW_SEARCH}&searchKeyword=milk`;
+  const signIn = "https://www.amazon.in/ap/signin";
+  // Where each sign-in shows itself, and what the app has loaded by the end.
+  const home = [NOW_HOME, listing];
+  for (const ios of [true, false])
+    for (const [ways, expected] of [
+      [["sheet", "sheet"], home],
+      [["sheet", "redirect"], home],
+      [["redirect", "sheet"], home],
+      [["redirect", "redirect"], home],
+      // The store has opened its results page itself.
+      [["results", "sheet"], home],
+      [["results", "redirect"], home],
+    ] as const) {
+      const report = test.mock.fn();
+      const { renderer, find } = renderScreen(
+        "Stores",
+        {
+          jobs: [
+            {
+              kind: "search",
+              id: "a",
+              provider: "amazon-now",
+              url: NOW_HOME,
+              storefrontQuery: "milk",
+            },
+          ],
+          report,
+        },
+        {
+          "./ui": { design: { ios }, palette: {} },
+          "./capture.bundle": require("../capture.bundle.ts"),
+          "./bridge": {
+            ...require("../bridge.ts"),
+            bridge: () => ({
+              allows: (url: string) => url !== signIn,
+              commit: () => true,
+              renew() {},
+              script: (code: string) => code,
+              accept: (_: string, data: string) => data,
+              invalidate() {},
+            }),
+          },
+        },
+        "HiddenPages",
+      );
+      const loads: string[] = [];
+      const load = (url: string) => {
+        loads.push(url);
+        act(() => find("web").props.onLoadStart({ nativeEvent: { url } }));
+      };
+      load(find("web").props.source.uri);
+      for (const way of ways) {
+        const web = find("web").props;
+        const url = loads.at(-1);
+        if (way === "results") load(listing);
+        else if (way === "redirect")
+          act(() => {
+            web.onShouldStartLoadWithRequest({ url: signIn, isTopFrame: true });
+          });
+        else {
+          // As the page's script marks it: never on the results page.
+          const sheet = url === NOW_HOME || undefined;
+          const data = JSON.stringify({ page: "login", sheet });
+          act(() => web.onMessage({ nativeEvent: { url, data } }));
+        }
+        if (find("web").props.source.uri !== web.source.uri)
+          load(find("web").props.source.uri);
+      }
+      const name = `${ios ? "iOS" : "Android"} ${ways.join(", ")}`;
+      assert.deepEqual(loads, expected, name);
+      const last = report.mock.calls.at(-1)?.arguments[1];
+      assert.ok(last.type === "message" || last.reason === "login", name);
+      act(() => renderer.unmount());
+    }
 });
 
 test("Done on a page the store moved on to runs no script that traces the page", () => {

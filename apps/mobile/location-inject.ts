@@ -1,4 +1,10 @@
 import { interruption, signInWall } from "./address-search";
+import {
+  AMAZON_PLACE,
+  amazonKnows,
+  amazonPlacePage,
+  samePlacePage,
+} from "./amazon-press";
 import type { Provider } from "./capture";
 import { parseHeader, placeOf } from "./confirm-area";
 import {
@@ -59,6 +65,7 @@ type Target = {
   accountOnly?: boolean;
   /** The user says the place is set. */
   done?: boolean;
+  askAccount?: boolean;
   /** A test's way past the permission switch. */
   permit?: boolean;
 };
@@ -73,8 +80,7 @@ const headers: Record<Provider, string> = {
   bigbasket:
     '[class*="AddressDropdown"],[data-testid="addressDropdown"],[data-testid="location-dropdown"],[aria-label="Select Location" i]',
   jiomart: ".DeliverySection__addressCntAndDropdown",
-  "amazon-now":
-    '[data-testid="address-selection"],[data-testid="delivery-address"],#nav-global-location-popover-link,#glow-ingress-line2,#glow-ingress-block,#nav-global-location-data-modal-action,#nav-greeting-location',
+  "amazon-now": AMAZON_PLACE,
   "flipkart-minutes":
     '[data-testid="delivery-pincode"],[data-testid="address-selector"],[data-testid="pincode"],[aria-label^="Deliver to" i]',
 };
@@ -828,7 +834,14 @@ function deliveryChips(selector: string) {
     });
   }
   const withPin = chips.filter((el) => /\b\d{6}\b/.test(label(el)));
-  if (withPin.length) chips = withPin;
+  // One without a PIN that names another place stays beside it: then neither proves ours.
+  if (withPin.length)
+    chips = chips.filter(
+      (el) =>
+        withPin.includes(el) ||
+        (namesElsewhere(el) &&
+          !withPin.some((other) => other.contains(el) || el.contains(other))),
+    );
   const leaf = chips.filter(
     (el) => !chips.some((other) => other !== el && el.contains(other)),
   );
@@ -1020,6 +1033,28 @@ function stopSign() {
   // A store's home page shows prices beside its place, where "denied" may be a product.
   const stop = stopWords(priced);
   if (stop) return stop;
+  if (target.provider === "amazon-now") {
+    // Amazon's own words, also beside prices: after a miss the app would go on to amazon.in.
+    const page = label(document.body);
+    if (
+      /(?:enter|type) the characters (?:you see|shown|below)|not a robot|press (?:&|and) hold/i.test(
+        page,
+      )
+    )
+      return "captcha";
+    if (/too many requests/i.test(page)) return "blocked";
+    // In a sheet such a word is no product's, whatever prices stand behind it.
+    const refused = visible(
+      "[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]",
+    ).some((el) => {
+      const words = label(el);
+      return (
+        /access denied|forbidden|\bblocked\b/i.test(words) &&
+        !/location/i.test(words)
+      );
+    });
+    if (refused) return "blocked";
+  }
   // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
   const asked = priced ? "" : (document.body?.innerText ?? "");
   if (SIGN_IN_WORDS.test(asked)) return "login";
@@ -1037,7 +1072,7 @@ const layers = () =>
 
 export function sync() {
   const guestPin =
-    target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
+    target.provider === "amazon-now" && amazonPlacePage(target.url) === "front";
   const saved =
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
   const header = headerOf(target.provider);
@@ -1076,6 +1111,9 @@ export function sync() {
   let stable: HTMLElement | undefined;
   let shown: HTMLElement | undefined;
   let interrupted = false;
+  // amazon.in after Now's home had no place control: nothing is touched before it says guest.
+  let unread = !!target.askAccount;
+  const nowHome = amazonPlacePage(target.url) === "home";
   document.addEventListener(
     "pointerdown",
     () => {
@@ -1104,6 +1142,7 @@ export function sync() {
       document,
       target.provider,
       target.accountOnly,
+      unread,
     );
     if (session) post(`session:${session}`);
     return session;
@@ -1164,6 +1203,9 @@ export function sync() {
     if (place) post(`place:${place}`);
     post(state);
   }
+  /** At Amazon only what carries its known marks is pressed. */
+  const known = (control: HTMLElement) =>
+    target.provider !== "amazon-now" || amazonKnows(control, target.url);
   /** Amazon's own button that applies the typed PIN: the one submit that is pressed. */
   const amazonApply =
     "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]";
@@ -1209,7 +1251,7 @@ export function sync() {
     kind: "opener" | "step" | "close" | "permission",
     before?: () => void,
   ) {
-    if (stopSign()) return false;
+    if (stopSign() || !known(control)) return false;
     // A check nobody sees is none: the stop sign judged what shows.
     const over = interruption();
     if (over && over !== "captcha") {
@@ -1297,7 +1339,7 @@ export function sync() {
     return finish(covered() ? "manual" : state);
   }
   function step() {
-    if (window !== top || location.href !== target.url) return;
+    if (window !== top || !samePlacePage(location.href, target.url)) return;
     shown = undefined;
     const stop = stopSign();
     if (stop) return finish(stop);
@@ -1310,11 +1352,21 @@ export function sync() {
       visible("input[type=password],input[autocomplete=one-time-code]").length
     )
       return finish("login");
+    if (unread) {
+      const who = observeSession(document, target.provider, false, true);
+      if (who === "signed-in") return finish("signed-in");
+      // A control may come late. The PIN step then gets only what is left of the time.
+      if (who !== "guest")
+        return ticks > 32 ? finish("unclear") : setTimeout(step, 300);
+      unread = false;
+    }
     // To a guest the store only offers a sign-in: nothing is chosen for them, the user picks.
     // (Instamart says the same beside its own "Share location", which is not a choice of an address.)
     if (
       saved &&
       !guestPin &&
+      // Now's home sends a guest on to amazon.in, where the PIN needs no account.
+      !nowHome &&
       !target.check &&
       guestCue.test(document.body?.textContent ?? "") &&
       visible("div,span,p,a,button").some((el) => {
@@ -1331,7 +1383,7 @@ export function sync() {
     ) {
       const links = visible("#GLUXMobilePostalCodeLink");
       const link = links[0]?.querySelector("a") ?? links[0];
-      if (links.length === 1 && link && pressable(link)) {
+      if (links.length === 1 && link && known(link) && pressable(link)) {
         selected = true;
         if (!press(link, "step")) return verdict("manual");
         return setTimeout(step, 600);
@@ -1565,14 +1617,37 @@ export function sync() {
     // A password or a one-time code has ended the step above. A phone field can stand beside an address: only a
     // page with nothing else to use asks for a sign-in with it.
     const phones = visible("input[type=tel]").length;
-    if (!chips.length && !field && !savedRows.length && phones)
+    // Amazon asks for one on a page of its own, so here it says nothing about a guest.
+    if (
+      target.provider !== "amazon-now" &&
+      !chips.length &&
+      !field &&
+      !savedRows.length &&
+      phones
+    )
       return ++signIns < 3 ? setTimeout(step, 300) : finish("login");
     signIns = 0;
     const closed = !dialogs.length && !field && !savedRows.length;
     // Beside a phone field the page isn't clear, so its header isn't handed to the user to judge.
     if (closed && !phones) shown = chip;
+    // Now's home couldn't set the place and offers no saved one: a guest would never
+    // get a PIN there, so the app goes on to amazon.in. A connected store that is only
+    // read again stays where it is.
+    const give = (state: string) => {
+      if (
+        !nowHome ||
+        target.waits ||
+        selected ||
+        savedRows.length ||
+        observeSession(document, target.provider, false, true) === "signed-in"
+      )
+        return verdict(state);
+      // The header of a page the app leaves is not the user's to judge.
+      shown = undefined;
+      finish("no-control");
+    };
     if (ticks > 36)
-      return verdict(
+      return give(
         !pinShown &&
           !elsewhere &&
           !changed &&
@@ -1729,6 +1804,7 @@ export function sync() {
     if (
       (target.provider === "bigbasket" ||
         guestPin ||
+        nowHome ||
         // After another page load any store's header may come late.
         (!chip && ticks < 12)) &&
       target.check &&
@@ -1753,7 +1829,7 @@ export function sync() {
             !changed &&
             // Its question was open: there was no place.
             !asked;
-      return verdict(usable ? "unknown" : "manual");
+      return give(usable ? "unknown" : "manual");
     }
     if (
       opened &&
@@ -1818,8 +1894,13 @@ export function sync() {
         control &&
         !changed &&
         pressable(control) &&
-        underFinger(control, retried ? lineAtPress : undefined);
-      if (spot && pressable(spot)) {
+        (target.provider === "amazon-now"
+          ? // Amazon's marks are on the control, not on the words in it.
+            (control.closest<HTMLElement>(
+              "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
+            ) ?? control)
+          : underFinger(control, retried ? lineAtPress : undefined));
+      if (spot && known(spot) && pressable(spot)) {
         if (__DEV__) {
           pressedInner = spot !== control;
           trace("open");
@@ -1859,7 +1940,12 @@ export function sync() {
     } else if (guestPin) {
       if (!applied && typed && field?.value === target.pin) {
         const apply = visible(amazonApply);
-        if (apply.length === 1 && apply[0] && pressable(apply[0])) {
+        if (
+          apply.length === 1 &&
+          apply[0] &&
+          known(apply[0]) &&
+          pressable(apply[0])
+        ) {
           applied = true;
           if (__DEV__) trace("apply");
           if (!press(apply[0], "step", choosing)) return verdict("manual");

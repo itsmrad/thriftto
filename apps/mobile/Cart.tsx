@@ -12,6 +12,7 @@ import {
 } from "./capture";
 import {
   type AddResult,
+  byHand,
   CART_KEY,
   type CartItem,
   CHECKOUT_PAGES,
@@ -294,7 +295,10 @@ export function useCart() {
 }
 
 function outcomeText(item: CartItem, result: AddResult | undefined) {
-  if (!result) return `Add this item on ${STORES[item.provider].name}.`;
+  if (!result)
+    return byHand(item)
+      ? `thriftto can add only 1 of each item at ${STORES[item.provider].name}. Please add your ${item.quantity - item.added} on its page.`
+      : `Add this item on ${STORES[item.provider].name}.`;
   switch (result.status) {
     case "progress":
     case "added":
@@ -642,7 +646,8 @@ export function CartSheet({
       step?.reply(INSTAMART_BUSY, "blocked");
       return;
     }
-    const first = pending.find((item) => currentPrice(item, pin, new Date()));
+    const fresh = pending.filter((item) => currentPrice(item, pin, new Date()));
+    const first = fresh.find((item) => !byHand(item)) ?? fresh[0];
     if (!first) {
       step?.reply("Refresh a price before adding this item.", "blocked");
       setMessage("Refresh a price before adding this item.");

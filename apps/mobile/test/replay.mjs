@@ -365,7 +365,13 @@ function fixturePage({ store, fixture, href }) {
 async function replay(page, { store, fixture, href, count, expected, chip }) {
   const { url, ...saved } = fixturePage({ store, fixture, href });
   let { body } = saved;
-  await locationReplay(page, store, chip, url);
+  await locationReplay(
+    page,
+    store,
+    chip,
+    // The place is never set on a results page, and there Amazon's controls are none of ours.
+    store === "amazon-now" ? "https://www.amazon.in/tez/browse/home" : url,
+  );
   if (["blinkit", "zepto", "bigbasket", "flipkart-minutes"].includes(store))
     await hiddenReplay(page, store, chip, url);
   if (store in fixtures) await replayListing(page, store, url);
