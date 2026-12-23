@@ -273,8 +273,6 @@ function provesChosen(el: HTMLElement, header = placeParts(el)) {
   );
 }
 
-const nameOnly = () =>
-  target.provider === "zepto" || target.provider === "flipkart-minutes";
 const notPlace =
   /^(?:home|work|(?:delivery )?in|(?:(?:delivery )?in )?\d+ ?min(?:s|utes?)?)$/;
 /** Each piece of text on its own, so a wrong split can only refuse a place. The delivery time and a label may stand first. */
@@ -356,8 +354,9 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
-  // Without a PIN these headers must name the area and its city: "Sector 5" is in more than one.
-  if (deliveryChip && nameOnly()) return provesChosen(el, shownPlace(el));
+  // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
+  if (deliveryChip && (!saved || target.provider === "flipkart-minutes"))
+    return provesChosen(el, shownPlace(el));
   return (
     !saved &&
     !!words(target.locality) &&

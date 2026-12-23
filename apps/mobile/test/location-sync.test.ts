@@ -663,18 +663,27 @@ test("Zepto and Minutes accept an area with its city, and changed products prove
     ]);
 });
 
-/** One look at a header of Zepto or Minutes, as the "Done" button takes it. */
+/** One look at a store's header, as the "Done" button takes it. */
 function look(
-  provider: "zepto" | "flipkart-minutes",
+  provider: Provider,
   locality: string,
   header: string,
-  { pin = "122001", check = true, script = locationScript } = {},
+  {
+    pin = "122001",
+    check = true,
+    script = locationScript,
+    hasPoint = false,
+  } = {},
 ) {
   const { document, window: dom } = parseHTML(
     `<html><body>${
       provider === "zepto"
         ? `<div class="x_location-eta"><h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address">${header}</h3></button></div>`
-        : `<a><svg></svg><span>In 8 mins</span><div>${header}</div></a>`
+        : provider === "flipkart-minutes"
+          ? `<a><svg></svg><span>In 8 mins</span><div>${header}</div></a>`
+          : provider === "blinkit"
+            ? `<div ${headers.blinkit}><div>Delivery in 8 minutes</div><div>${header}</div></div>`
+            : `<div ${headers[provider]}>${header}</div>`
     }</body></html>`,
   );
   const posted: string[] = [];
@@ -698,7 +707,15 @@ function look(
     top: window,
     document,
     location: { href, pathname: "/" },
-    target: { provider, pin, locality, url: href, token: "test", check },
+    target: {
+      provider,
+      pin,
+      locality,
+      url: href,
+      token: "test",
+      check,
+      hasPoint,
+    },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
     setTimeout: (fn: () => void) => fn(),
@@ -761,6 +778,73 @@ test("Zepto and Minutes never confirm an area of the same name in another city",
       "Sector 5, Gurugram 122001, 201301",
     ])
       assert.doesNotMatch(look(provider, chosen, header).join(), /synced/);
+});
+
+test("Blinkit and BigBasket confirm a place without a PIN only by the area with its city", () => {
+  const answers = (state: string, cases: readonly (readonly string[])[]) => {
+    for (const provider of ["blinkit", "bigbasket"] as const)
+      for (const [locality = "", header = "", pin] of cases)
+        assert.equal(
+          look(provider, locality, header, pin ? { pin } : {}).at(-1),
+          `thriftto-location:test:${state}`,
+          `${provider}: ${locality} | ${header}`,
+        );
+  };
+  const chosen = "Sector 5, Gurugram";
+  answers("unknown", [
+    // The same name in another city.
+    ["Sector 5", "Sector 5, Noida, Uttar Pradesh, India"],
+    [chosen, "Sector 5, Noida, Uttar Pradesh, India"],
+    [chosen, "Sector 5, Gurugram Road, Noida"],
+    [chosen, "Sector 5, Gurugram, Noida"],
+    ["Karol Bagh, New Delhi", "Karol Bagh, New Delhi Road, Noida", "110005"],
+    [chosen, "Sector 5, Gurugram, Uttar Pradesh, India"],
+    // No city on one side: not confirmed, but nothing speaks against it.
+    ["Sector 5", "Sector 5"],
+    ["Sector 5", "Sector 5, Gurugram, Haryana, India"],
+    [chosen, "Sector 5"],
+    [chosen, "Sector 5, Haryana, India"],
+  ]);
+  answers("synced", [
+    // Area, city, state, country: the order seen on Blinkit's own page.
+    ["Karol Bagh, New Delhi", "Karol Bagh, New Delhi, Delhi, India", "110005"],
+    ["Karol Bagh, Delhi", "Karol Bagh, New Delhi, Delhi, India", "110005"],
+    [chosen, "Sector 5, Gurugram, Haryana, India"],
+    [chosen, "Sector 5, Gurugram"],
+    [chosen, "Sector 5, Gurgaon, Haryana, India"],
+    ["Sector 5, Gurgaon", "Sector 5, Gurugram, Haryana, India"],
+    ["MG Road, Bangalore", "MG Road, Bengaluru, Karnataka, India", "560001"],
+    ["MG Road, Bengaluru", "MG Road, Bangalore, Karnataka, India", "560001"],
+    // Our PIN is proof as before, whatever else stands there.
+    [chosen, "Tower 2, 122001"],
+    ["Sector 5", "Sector 5, 122001"],
+  ]);
+  answers("manual", [
+    [chosen, "Sector 5, Gurugram 201301"],
+    [chosen, "Sector 5, Gurugram 122001, 201301"],
+  ]);
+  // With a map point BigBasket's header still has to show the PIN.
+  for (const [header, state] of [
+    ["Sector 5, Gurugram", "unknown"],
+    ["Sector 5, Gurugram 122001", "synced"],
+    ["Sector 5, Gurugram 201301", "manual"],
+  ] as const)
+    assert.equal(
+      look("bigbasket", chosen, header, { hasPoint: true }).at(-1),
+      `thriftto-location:test:${state}`,
+      header,
+    );
+});
+
+test("a header that only asks for a place never confirms a store", () => {
+  for (const provider of PROVIDERS)
+    for (const locality of ["Sector 5", "Sector 5, Gurugram"])
+      for (const check of [true, false])
+        assert.doesNotMatch(
+          look(provider, locality, "Select Location", { check }).join(),
+          /synced/,
+          `${provider}: ${locality}`,
+        );
 });
 
 test("Minutes with the right name but no city is left alone, not opened for a guest", () => {
