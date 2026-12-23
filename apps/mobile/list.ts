@@ -352,11 +352,21 @@ export function compareList(
       (a.total ?? Number.MAX_SAFE_INTEGER) -
         (b.total ?? Number.MAX_SAFE_INTEGER),
   );
+  // Asked about a line and not answered. No card stands for such a store.
+  const unread = connected.filter((provider) =>
+    current.some(
+      ({ store, answered }) =>
+        answered &&
+        (!store || store === provider) &&
+        !answered.includes(provider),
+    ),
+  );
   // A failed search tells us nothing about missing items. Keep any offers for the split plan.
   return {
     stores: stores.filter(({ provider }) =>
       current.every((line) => line.answered?.includes(provider) !== false),
     ),
+    unread,
     plan,
   };
 }

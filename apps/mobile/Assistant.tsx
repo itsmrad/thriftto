@@ -25,6 +25,7 @@ import {
   leftOut,
   NONE_CONFIRMED,
   noneConfirmed,
+  notCompared,
   relevance,
   UNCONFIRMED,
 } from "./shopping";
@@ -111,7 +112,13 @@ export function Assistant({
     [],
   );
   const now = useQuoteTime();
-  const { stores, plan } = compareList(lines, connected, unconfirmed, now, pin);
+  const { stores, unread, plan } = compareList(
+    lines,
+    connected,
+    unconfirmed,
+    now,
+    pin,
+  );
   const none = noneConfirmed(connected, unconfirmed);
   const unsure = (provider: Provider) =>
     !none && unconfirmed.includes(provider);
@@ -432,7 +439,7 @@ export function Assistant({
                   ))}
                 </>
               )}
-              {plan?.best && plan.best.totalPaise !== null && (
+              {plan?.best && plan.best.totalPaise !== null ? (
                 <View style={s.card}>
                   <Text style={s.title}>
                     Possible plan · {price(plan.best.totalPaise)}
@@ -466,6 +473,11 @@ export function Assistant({
                     </Text>
                   ))}
                 </View>
+              ) : (
+                // The plan card says this itself, so only one of the two does.
+                !!unread.length && (
+                  <Text style={s.note}>{notCompared(unread)}</Text>
+                )
               )}
               {ready && !valid && (
                 <Text style={s.note}>

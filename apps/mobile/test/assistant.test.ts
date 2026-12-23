@@ -26,6 +26,7 @@ function preview(t: TestContext) {
   const root = createRoot(document.body);
   t.after(() => root.unmount());
   let jobs: readonly Job[] = [];
+  let write: (text: string) => void;
   let finish: (cards?: (provider: Provider) => object[] | undefined) => void;
   function load(name: string) {
     const source = readFileSync(
@@ -46,8 +47,16 @@ function preview(t: TestContext) {
           StyleSheet: { create: Object },
           Text: ({ children }: { children: ReactNode }) =>
             createElement("span", null, children),
-          TextInput: ({ value }: { value: string }) =>
-            createElement("textarea", { value, readOnly: true }),
+          TextInput(props: {
+            value: string;
+            onChangeText(text: string): void;
+          }) {
+            write = props.onChangeText;
+            return createElement("textarea", {
+              value: props.value,
+              readOnly: true,
+            });
+          },
           View: "div",
         };
       if (id === "./ui")
@@ -171,6 +180,10 @@ function preview(t: TestContext) {
     value: () => document.querySelector("textarea")?.value,
     render,
     press,
+    list(text: string) {
+      flushSync(() => write(text));
+      press("Preview list");
+    },
     disabled: (label: string) => button(label).disabled,
     jobs: () => jobs,
     finish: (cards?: Parameters<typeof finish>[0]) =>
@@ -185,6 +198,23 @@ function preview(t: TestContext) {
   };
 }
 
+const found = (provider: Provider, label: string, pack: string) => {
+  const n = label === "Onion" ? "2" : "1";
+  const id = `0a1b2c3d-1111-2222-3333-00000000000${n}`;
+  return {
+    productId: provider === "blinkit" ? n : id,
+    productUrl:
+      provider === "blinkit"
+        ? `https://blinkit.com/prn/x/prid/${n}`
+        : `https://www.zepto.com/pn/x/pvid/${id}`,
+    storeId: "web",
+    label,
+    variant: label,
+    pack,
+    priceInr: provider === "blinkit" ? "27" : "95",
+    available: true,
+  };
+};
 test("reopening the list starts with an empty input", (t) => {
   const ui = preview(t);
   assert.ok(ui.value());
@@ -250,23 +280,6 @@ test("the list says that no store is confirmed before its choices", (t) => {
 test("the pasted list sets a store with only some items apart, below the complete one", (t) => {
   const ui = preview(t);
   // Blinkit, connected first, is cheaper but has no onion.
-  const found = (provider: Provider, label: string, pack: string) => {
-    const n = label === "Onion" ? "2" : "1";
-    const id = `0a1b2c3d-1111-2222-3333-00000000000${n}`;
-    return {
-      productId: provider === "blinkit" ? n : id,
-      productUrl:
-        provider === "blinkit"
-          ? `https://blinkit.com/prn/x/prid/${n}`
-          : `https://www.zepto.com/pn/x/pvid/${id}`,
-      storeId: "web",
-      label,
-      variant: label,
-      pack,
-      priceInr: provider === "blinkit" ? "27" : "95",
-      available: true,
-    };
-  };
   function search(query: string, label: string, pack: string, at: Provider[]) {
     ui.press(`Search stores for 1 × ${query}`);
     ui.finish((provider) =>
@@ -321,4 +334,77 @@ test("with a store that gave no answer, the list only speaks for the stores chec
   assert.match(ui.text(), said);
   ui.pressStarting("Toned Milk · 500 ml · Blinkit");
   assert.match(ui.text(), said);
+});
+
+const milk = (provider: Provider) => [found(provider, "Toned Milk", "500 ml")];
+const searchMilk = "Search stores for 1 × milk 500 ml";
+const searchOnion = "Search stores for 1 × onion 1 kg";
+const notCompared = (ui: ReturnType<typeof preview>) =>
+  ui.text().match(/Not compared: [^.]*\./g) ?? [];
+
+test("an unreadable store is named before a product is chosen", (t) => {
+  const ui = preview(t);
+  ui.list("milk 500 ml");
+  ui.press(searchMilk);
+  assert.deepEqual(notCompared(ui), [], "still searching");
+  ui.finish((p) => (p === "blinkit" ? milk(p) : undefined));
+  assert.deepEqual(notCompared(ui), ["Not compared: Zepto."]);
+});
+
+test("the list names both stores when neither could be read", (t) => {
+  const ui = preview(t);
+  ui.list("milk 500 ml");
+  ui.press(searchMilk);
+  ui.finish();
+  assert.deepEqual(notCompared(ui), ["Not compared: Blinkit, Zepto."]);
+});
+
+test("an unreadable store is named when another line has no price anywhere", (t) => {
+  const ui = preview(t);
+  ui.list("milk 500 ml, onion 1 kg");
+  ui.press(searchMilk);
+  ui.finish(milk);
+  // The second line isn't searched yet, so nothing is said about it.
+  assert.deepEqual(notCompared(ui), []);
+  ui.press(searchOnion);
+  ui.finish((p) => (p === "blinkit" ? [] : undefined));
+  assert.deepEqual(notCompared(ui), ["Not compared: Zepto."]);
+});
+
+test("an unreadable store is named when the plan has no total", (t) => {
+  const ui = preview(t);
+  ui.list("milk 500 ml");
+  ui.press(searchMilk);
+  ui.finish((p) => (p === "blinkit" ? milk(p) : undefined));
+  ui.pressStarting("Toned Milk · 500 ml · Blinkit");
+  // Blinkit's fees are not known, so there is no total and no plan card.
+  assert.doesNotMatch(ui.text(), /Possible plan/);
+  assert.deepEqual(notCompared(ui), ["Not compared: Zepto."]);
+});
+
+test("beside a plan card an unreadable store is named once", (t) => {
+  const ui = preview(t);
+  ui.list("milk 500 ml");
+  ui.press(searchMilk);
+  ui.finish((p) => (p === "zepto" ? milk(p) : undefined));
+  ui.pressStarting("Toned Milk · 500 ml · Zepto");
+  assert.match(ui.text(), /Possible plan/);
+  assert.equal(notCompared(ui).length, 1);
+  assert.match(notCompared(ui).join(), /Blinkit/);
+});
+
+test("a store that answered, or wasn't asked, isn't called not compared", (t) => {
+  const ui = preview(t);
+  ui.list("milk 500 ml");
+  ui.press(searchMilk);
+  ui.finish(milk);
+  assert.deepEqual(notCompared(ui), []);
+  ui.list("milk 500 ml on Blinkit");
+  ui.press(searchMilk);
+  assert.deepEqual(
+    ui.jobs().map((job) => job.provider),
+    ["blinkit"],
+  );
+  ui.finish(milk);
+  assert.deepEqual(notCompared(ui), []);
 });
