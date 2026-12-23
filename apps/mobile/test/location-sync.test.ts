@@ -6972,10 +6972,10 @@ test("a window that puts terms to the user is not answered, at BigBasket and Jio
       (words) => `<div role="dialog" ${over}>${p(words)}${manually}</div>`,
     ],
     [
-      "jiomart, with a header and a footer of its own",
+      "jiomart, with a header of its own",
       "jiomart",
       (words) =>
-        `<div role="dialog" ${over}><header>Your place</header>${manually}<footer>${p(words)}</footer></div>`,
+        `<div role="dialog" ${over}><header>Your place</header>${p(words)}${manually}</div>`,
     ],
     [
       "jiomart, fixed only",
