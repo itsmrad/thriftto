@@ -437,7 +437,7 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
 
 /** The row's own name is our area, and its city is ours: a market or a sector in another city isn't. */
 function namesOurs(address: HTMLElement, list: string) {
-  const { area, city } = chosenPlace();
+  const { area, within, city } = chosenPlace();
   const isCity = (part = "") => !!city && cityName(part) === cityName(city);
   const lines = shownPlace(address).length;
   let row = address;
@@ -451,6 +451,19 @@ function namesOurs(address: HTMLElement, list: string) {
   // A label such as "Home" before it makes it an address of the user's own.
   if (name !== area || !words(label(row)).startsWith(area)) return false;
   if (place.indexOf("india") !== place.length - 1) return false;
+  // Beside our own sector, or an area that is only a number, another sector is another place.
+  const alone = numbered.test(area);
+  if (
+    (alone || within.length) &&
+    place.some(
+      (part) =>
+        /\b(?:sector|block|phase|pocket|ward|stage)\b/.test(part) &&
+        part !== area &&
+        !within.includes(part),
+    )
+  )
+    return false;
+  if (alone && !within.every((part) => place.includes(part))) return false;
   const last = place.at(-2) ?? "";
   const state = stateName(last);
   return (
