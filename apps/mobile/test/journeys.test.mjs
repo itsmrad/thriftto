@@ -2140,3 +2140,24 @@ test("a background sync sent to the sign-in page leaves sign-in unknown", async 
   });
   assert.ok(!ui.labels().some((l) => /^Zepto, .*(Guest|Signed in)/.test(l)));
 });
+
+test("stores saved in the old form start as not confirmed where the area's name alone confirmed them", async (t) => {
+  // The helper saves today's form: read it as it was before the place rule.
+  const get = Map.prototype.get;
+  const old = t.mock.method(Map.prototype, "get", function (key) {
+    const value = get.call(this, key);
+    if (key !== "thriftto.storeAccess" || !value) return value;
+    const list = JSON.parse(value);
+    return JSON.stringify({
+      ...list,
+      placeRule: undefined,
+      unshown: undefined,
+    });
+  });
+  const ui = await launch(t, false, ["blinkit", "zepto", "flipkart-minutes"]);
+  old.mock.restore();
+  ui.label(/^Zepto, Connected.*Location not confirmed/);
+  ui.label(/^Flipkart Minutes, Connected.*Location not confirmed/);
+  const blinkit = ui.label(/^Blinkit, Connected/).accessibilityLabel;
+  assert.doesNotMatch(blinkit, /Location not confirmed/);
+});
