@@ -1,6 +1,7 @@
 import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import { mediaUrl, PROVIDERS, type Provider, STORES } from "./capture";
 import { groceries, type RecentItem } from "./products";
+import { RidesEntry } from "./rides/Rides.tsx";
 import { type Connections, openStoreCount } from "./search";
 import { radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, StoreMark } from "./ui";
@@ -174,6 +175,7 @@ export function Home({
       ) : (
         <FirstRun manage={manage} />
       )}
+      <RidesEntry />
       {recent.length > 0 && (
         <>
           <Divider />
