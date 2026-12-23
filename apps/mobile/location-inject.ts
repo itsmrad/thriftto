@@ -747,6 +747,8 @@ function minutesRows(stood: Set<string>) {
         hasOurCity([part]),
     );
   const others = innermost(fresh.filter(address)).filter((el) => {
+    // Without a row of ours nothing is pressed, and the box around would be the whole page.
+    if (!ours.length) return true;
     if (ours.some((row) => row.contains(el))) return false;
     // A suggestion has a name beside its address. A line alone beside our row is a note on it, whatever it ends in.
     let box: Element = el;
@@ -756,10 +758,20 @@ function minutesRows(stood: Set<string>) {
       up = up.parentElement
     )
       box = up;
-    const all = words(box.textContent ?? "");
-    return [...box.querySelectorAll("*")].some(
-      (part) => address(part) && words(part.textContent ?? "") !== all,
-    );
+    const all = words(texts(box).join(" "));
+    // The name stands in an element of its own: "Mum lives in <b>Haryana India</b>" is one line.
+    const loose = (up: Element) =>
+      [...up.childNodes].some(
+        (node) => node.nodeType === 3 && words(node.textContent ?? ""),
+      );
+    return [...box.querySelectorAll("*")].some((part) => {
+      if (!address(part) || words(texts(part).join(" ")) === all) return false;
+      for (let up = part.parentElement; up; up = up.parentElement) {
+        if (loose(up)) return false;
+        if (up === box) return true;
+      }
+      return false;
+    });
   });
   return { ours, rows: [...ours, ...others] };
 }
@@ -858,7 +870,7 @@ function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const whole = wholeRow(row, rows);
   return (
     !!place &&
-    // Every suggestion ends so. One that ends in a PIN is an address of the user's own.
+    // Every suggestion ends so. One without it is an address of the user's own.
     place.at(-1) === "india" &&
     provesChosen(row, place) &&
     !binds(whole) &&

@@ -331,6 +331,31 @@ test('Minutes: a note that ends in a state and "India" is no suggestion, and the
     }
 });
 
+test("Minutes: a note with a marked word is no suggestion either", () => {
+  const ours = row(0, "DLF Phase 1", "Sector 26 Gurgaon Haryana India");
+  for (const said of ["Haryana India", "Haryana, India"]) {
+    const note = `<div ${at(200, 20)}>Mum lives in <b ${at(200, 20)}>${said}</b></div>`;
+    const { pressed } = inWindow(ours + note, { ...PHASE, own: "" });
+    assert.deepEqual(pressed, [], said);
+  }
+});
+
+test('Minutes: a row without "India", and ours beside one line alone, are the user\'s', () => {
+  const ours = row(0, "DLF Phase 1", "Sector 26 Gurgaon Haryana India");
+  for (const [name, list] of [
+    [
+      "no India",
+      row(0, "DLF Phase 1", "Gurugram, Haryana") +
+        row(1, "Sample Road", "Noida, Uttar Pradesh, India"),
+    ],
+    [
+      "one line",
+      `${ours}<div ${at(200, 20)}>Sample Road, Noida, Uttar Pradesh, India</div>`,
+    ],
+  ])
+    assert.deepEqual(inWindow(list, { ...PHASE, own: "" }).pressed, [], name);
+});
+
 test("Minutes: our own row is still pressed beside a suggestion without commas", () => {
   for (const other of [
     "Sector 26 Gurgaon Haryana India",
