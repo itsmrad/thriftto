@@ -211,12 +211,15 @@ const device = {
 
 export function Locations({
   area,
+  unread = false,
   forget,
   select,
   close,
   reduced,
 }: {
   area: Area | undefined;
+  /** An address is saved but can't be shown, so it can still be forgotten. */
+  unread?: boolean;
   forget?: () => void;
   select: (next: Area) => void;
   close: () => void;
@@ -412,7 +415,7 @@ export function Locations({
       >
         <Text style={s.pinLabel}>Sync to stores</Text>
       </Button>
-      {area?.locality && forget && (
+      {(area?.locality || unread) && forget && (
         <Button
           accessibilityLabel="Forget saved location"
           onPress={() => {
@@ -502,7 +505,16 @@ function Compare() {
   const { recent, remember } = useRecentSearches();
   const recentItems = useRecentItems();
   const input = useRef<TextInputInstance>(null);
-  const { cart, update: updateCart, ready, savedArea, savePin } = useCart();
+  const {
+    cart,
+    update: updateCart,
+    ready,
+    savedArea,
+    savePin,
+    unread,
+    cartBroken,
+    readSaved,
+  } = useCart();
   const {
     connected,
     states = {},
@@ -514,7 +526,13 @@ function Compare() {
     firstRun,
     reset,
     unshown = [],
-  } = useConnected(ready, savedArea);
+    unread: storesUnread,
+    readAgain,
+  } = useConnected(ready && !unread, savedArea);
+  function readAll() {
+    if (unread) void readSaved();
+    readAgain();
+  }
   const minutes = states["flipkart-minutes"];
   useEffect(() => {
     if (typeof minutes !== "object") return;
@@ -818,6 +836,22 @@ function Compare() {
     if (!same && (cart.length || next.locality || area?.locality))
       setStoresOpen(true);
   }
+  function cannotSave() {
+    Alert.alert(
+      "Couldn’t save location",
+      "thriftto couldn’t read what’s saved on this phone, so your location stays as it was.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Try again", onPress: readAll },
+      ],
+    );
+  }
+  /** While the old address can't be read, nothing of it goes before the new one is saved. */
+  function whenSaved(next: Area, apply: () => void) {
+    if (!unread) return apply();
+    if (unread === "cart") return cannotSave();
+    void savePin(next).then((saved) => (saved ? apply() : cannotSave()));
+  }
   function markSynced(provider: Provider) {
     setSynced((previous) =>
       previous.includes(provider) ? previous : [...previous, provider],
@@ -829,7 +863,9 @@ function Compare() {
     setRefusal(undefined);
     setStoreResults({});
     setFound([]);
-    const visibleInstamart = firstRun && !connected.includes("instamart");
+    // While the saved data can't be read, this may be the first run too.
+    const visibleInstamart =
+      (firstRun || unread) && !connected.includes("instamart");
     const providers = PROVIDERS.filter(
       (provider) =>
         provider !== first?.provider &&
@@ -849,6 +885,9 @@ function Compare() {
       setSwitchTo(next);
       return;
     }
+    whenSaved(next, () => applyArea(next));
+  }
+  function applyArea(next: Area) {
     if (next.locality || next.pin !== area?.pin) changeArea(next);
     if (next.locality && !sameDeliveryArea(area, next)) {
       syncStores(pendingStore);
@@ -1174,6 +1213,27 @@ function Compare() {
         contentContainerStyle={s.content}
         ListHeaderComponent={
           <>
+            {(unread || storesUnread) && (
+              <>
+                <Text accessibilityRole="alert" style={s.notice}>
+                  Couldn’t read what’s saved on this phone, so not every change
+                  can be saved.
+                </Text>
+                <Button
+                  accessibilityLabel="Try again to read saved data"
+                  onPress={readAll}
+                  style={s.ghost}
+                >
+                  <Text style={s.action}>Try again</Text>
+                </Button>
+              </>
+            )}
+            {cartBroken && (
+              <Text accessibilityRole="alert" style={s.notice}>
+                Some items in your saved cart couldn’t be read, so they’re not
+                shown.
+              </Text>
+            )}
             {browsing && (
               <Suggestions items={hints} choose={(text) => submit(text)} />
             )}
@@ -1663,8 +1723,10 @@ function Compare() {
           }}
           reduced={reduced}
           confirm={() => {
-            changeArea(switchTo);
-            if (switchTo.locality) syncStores(pendingStore);
+            whenSaved(switchTo, () => {
+              changeArea(switchTo);
+              if (switchTo.locality) syncStores(pendingStore);
+            });
             setPendingStore(undefined);
             setSwitchTo(undefined);
           }}
@@ -1686,6 +1748,7 @@ function Compare() {
       {picker && manual && (
         <Locations
           area={area}
+          unread={unread === "area"}
           forget={() => {
             const forgetSaved = (showStores: boolean) =>
               void savePin(undefined).then((removed) => {
