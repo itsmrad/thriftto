@@ -542,6 +542,22 @@ function blinkitHeader(line: HTMLElement) {
   return !!place && provesChosen(line, place);
 }
 
+/**
+ * Whether the card a button belongs to shows our place: the nearest box around it that says more than the
+ * button does. Our area elsewhere in the sheet isn't it.
+ */
+function onOurCard(button: HTMLElement, pinOnly = false) {
+  let panel = button.parentElement;
+  while (panel && words(label(panel)) === words(label(button)))
+    panel = panel.parentElement;
+  return (
+    !!panel &&
+    !panel.matches("body,main,html") &&
+    label(panel).length < 450 &&
+    matches(panel, pinOnly)
+  );
+}
+
 /** Instamart's address has no marker of its own; it sits on the account icon's line. */
 function instamartAddress(icon: Element | null | undefined) {
   const line = icon?.getBoundingClientRect();
@@ -1014,6 +1030,41 @@ function sync() {
     if (place) post(`place:${place}`);
     post(state);
   }
+  /** Amazon's own button that applies the typed PIN: the one submit that is pressed. */
+  const amazonApply =
+    "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]";
+  /** A tick box, a choice or a switch, or what sends a form: the user's to press. */
+  function answersOrSends(control: HTMLElement) {
+    const boxes =
+      "input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]";
+    if (
+      control.closest(`label,${boxes}`) ||
+      control.querySelector(boxes) ||
+      (control.matches("[type=submit],[type=reset]") &&
+        !control.matches(amazonApply))
+    )
+      return true;
+    const button = control.closest("button");
+    // A button of a form sends it unless it says otherwise.
+    return (
+      !!button?.closest("form") && button.getAttribute("type") !== "button"
+    );
+  }
+  /** A link that leads off the store: another site, or an app. */
+  function leaves(control: HTMLElement) {
+    const href = control.closest("a[href]")?.getAttribute("href")?.trim() ?? "";
+    if (
+      !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href) ||
+      /^javascript:/i.test(href)
+    )
+      return false;
+    const store = /^https?:\/\/[^/?#]+/i.exec(target.url)?.[0] ?? "";
+    const full = href.startsWith("//") ? `https:${href}` : href;
+    return !(
+      full === store ||
+      (/^[/?#]/.test(full.slice(store.length)) && full.startsWith(store))
+    );
+  }
   /**
    * The one way this script presses anything, and everything is asked fresh. The caller has recognised the
    * control by its place on the page and its words; anything unclear about the page or it, and it stays.
@@ -1054,9 +1105,11 @@ function sync() {
           control.closest<HTMLElement>("button,[role=button]") ?? control,
           target.locality,
         ),
-      )
+      ) ||
+      /^\s*(?:up ?to |flat )?\d+% off\b/i.test(control.textContent ?? "")
     )
       return false;
+    if (answersOrSends(control) || leaves(control)) return false;
     if (!pressable(control)) return false;
     before?.();
     control.click();
@@ -1477,23 +1530,10 @@ function sync() {
           ) && !btn.closest("a,form"),
       );
       const button = confirm[0];
-      let panel = button?.parentElement;
-      for (
-        let i = 0;
-        i < 4 &&
-        panel &&
-        !matches(panel, true) &&
-        !panel.matches("body,main,html");
-        i++
-      )
-        panel = panel.parentElement;
       if (
         confirm.length === 1 &&
         button &&
-        panel &&
-        !panel.matches("body,main,html") &&
-        label(panel).length < 450 &&
-        matches(panel, true) &&
+        onOurCard(button, true) &&
         pressable(button)
       ) {
         confirmed = true;
@@ -1647,9 +1687,7 @@ function sync() {
       field.dispatchEvent(new Event("change", { bubbles: true }));
     } else if (guestPin) {
       if (!applied && typed && field?.value === target.pin) {
-        const apply = visible(
-          "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
-        );
+        const apply = visible(amazonApply);
         if (apply.length === 1 && apply[0] && pressable(apply[0])) {
           applied = true;
           if (__DEV__) trace("apply");
@@ -1759,6 +1797,12 @@ function sync() {
           ) && !el.closest("form,a"),
       );
       if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
+        // BigBasket and JioMart show the place they are about to take on the button's card.
+        if (
+          (target.provider === "bigbasket" || target.provider === "jiomart") &&
+          !onOurCard(buttons[0])
+        )
+          return verdict("manual");
         confirmed = true;
         if (__DEV__) trace("confirm");
         if (!press(buttons[0], "step")) return verdict("manual");
