@@ -157,7 +157,7 @@ async function locationReplay(page, provider, chip, url) {
     `<button ${chip}>Set location</button>
     <div role="dialog" hidden>
       ${saved ? "" : '<input placeholder="Search locality">'}
-      <button data-testid="${saved ? "saved-address" : "location-suggestion"}">${pin}</button>
+      <button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}</button>
       <button type="button" hidden>Confirm location</button>
     </div>`,
   );
