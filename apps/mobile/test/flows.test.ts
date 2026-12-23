@@ -2833,6 +2833,53 @@ test("visible store failures discard the failing URL and disable reconciliation"
   );
 });
 
+test("at checkout the bar names the real host of a page that isn’t the store’s", () => {
+  const { find, renderer } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "zepto",
+        mode: "checkout",
+        uri: cart.CHECKOUT_PAGES.zepto.url,
+      },
+    },
+    {},
+    "StorePage",
+  );
+  const bar = (url: string) => {
+    act(() => find("web").props.onNavigationStateChange({ url }));
+    const title = renderer.root.findByProps({ accessibilityRole: "header" });
+    // Nothing of a long host is cut off.
+    assert.equal(title.props.numberOfLines, undefined);
+    return title.props.children;
+  };
+  const pay = "Pay on Zepto";
+  for (const url of [
+    "https://www.zepto.com/?cart=open",
+    "https://zepto.com/",
+    "https://accounts.zepto.com/login",
+    "https://api.razorpay.com/v1/checkout",
+  ])
+    assert.equal(bar(url), pay, url);
+  for (const [url, host] of [
+    ["https://www.zepto.com.example.org/pay", "www.zepto.com.example.org"],
+    ["https://notzepto.com/", "notzepto.com"],
+    ["https://example.org/www.zepto.com", "example.org"],
+    ["https://example.org/a@www.zepto.com/", "example.org"],
+    ["https://www.zepto.com@example.org/", "example.org"],
+    ["https://pages.razorpay.com/anybody", "pages.razorpay.com"],
+    ["https://www.blinkit.com/", "www.blinkit.com"],
+  ] as const) {
+    assert.equal(bar(url), host);
+    assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /pay on Zepto/i);
+  }
+  const links = ["about:blank", "upi://pay?am=1", "intent://pay#Intent;end"];
+  for (const url of links) assert.equal(bar(url), "www.blinkit.com");
+  assert.equal(bar("https://www.zepto.com/"), pay);
+  for (const url of links) assert.equal(bar(url), pay);
+  act(() => renderer.unmount());
+});
+
 test("BigBasket shows its guest login step and offers only the original basket externally", () => {
   const uri = cart.CHECKOUT_PAGES.bigbasket.url;
   const confirmExternal = test.mock.fn();
