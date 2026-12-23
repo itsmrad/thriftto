@@ -4873,6 +4873,30 @@ test("BigBasket and JioMart confirm only a card that shows our place", () => {
   }
 });
 
+test("BigBasket and JioMart confirm our place under a map with a bubble on its middle", () => {
+  const map = (words: string) =>
+    `<div id="map" box="0 0 400 800" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><div class="gm-style" box="0 100 400 450"></div><p box="80 250 240 150" style="position:absolute;z-index:25">Your order will be delivered here</p><div box="0 560 400 230"><p box="20 600 360 80">${words}</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
+  const ours = "Sample Area, Sample City 400001";
+  for (const provider of ["bigbasket", "jiomart"] as const)
+    for (const [words, pressed] of [
+      [ours, ["row", "confirm"]],
+      ["Sample Area, Sample City", ["row"]],
+      ["Other Area, Other City 400002", ["row"]],
+      [`${ours}, not 400002`, ["row"]],
+      [`${ours}. By going on you accept the terms`, ["row"]],
+    ] as const)
+      assert.deepEqual(
+        setUp(listed(provider, ours), provider, undefined, undefined, {
+          after: (id, document) => {
+            if (id === "row")
+              document.body.insertAdjacentHTML("beforeend", map(words));
+          },
+        }).pressed,
+        pressed,
+        `${provider} ${words}`,
+      );
+});
+
 test("no store's card is confirmed that agrees, orders or costs, or that shows another PIN", () => {
   const ours = "Sample Area, Sample City 400001";
   const card = (provider: Provider, words: string) =>

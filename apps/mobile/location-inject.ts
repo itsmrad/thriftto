@@ -1885,12 +1885,13 @@ export function sync() {
     }
     const map =
       visible('[data-testid*="map" i],.gm-style,.mapboxgl-map').length > 0;
+    // A bubble on its middle hides the map from us: then the card has to show our PIN.
     if (
-      map &&
       selected &&
       (target.provider === "jiomart" || target.provider === "bigbasket") &&
-      visible("button,[role=button]").some((el) =>
-        /^confirm location$/i.test(label(el)),
+      visible("button,[role=button]").some(
+        (el) =>
+          /^confirm location$/i.test(label(el)) && (map || onOurCard(el, true)),
       )
     ) {
       detected = true;
