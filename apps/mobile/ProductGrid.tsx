@@ -33,72 +33,89 @@ import {
 import { GRID_TEXT_SCALE, numerals, radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, Sheet, StoreDot, StoreMark } from "./ui";
 
-/** Columns that keep the pack chip and ADD on one row without truncating "500 ml". */
+/** The narrowest tile, at normal text, that shows the longest store name whole. */
+const NARROWEST = 104;
+
+/** Three columns from a 360 pt screen on, two if the text is larger. */
 export function gridColumns(width: number, fontScale: number) {
   const content = Math.min(width, 680) - 2 * space.m;
   const scale = Math.min(fontScale, GRID_TEXT_SCALE);
   const three = (content - 2 * space.m) / 3;
-  const columns = three / scale >= 112 ? 3 : 2;
+  const columns = three / scale >= NARROWEST ? 3 : 2;
   return {
     columns,
     tile: Math.floor((content - space.m * (columns - 1)) / columns),
   };
 }
 
-const CONTROL_WIDTH = 58;
+/** A finger needs 44 pt; these are drawn about 30 high. */
+const REACH = { top: 7, bottom: 7 };
 
 export function FilterBar({
+  missing,
   sort,
   setSort,
   brand,
   openBrands,
 }: {
+  missing: readonly Provider[];
   sort: Sort;
   setSort: (next: Sort) => void;
   brand: string | undefined;
   openBrands: (() => void) | undefined;
 }) {
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={s.chips}
-    >
-      {openBrands && (
-        <Button
-          accessibilityLabel={
-            brand ? `Brand: ${brand}. Change brand` : "Filter by brand"
-          }
-          onPress={openBrands}
-          style={[s.chip, !!brand && s.chipOn]}
-        >
-          <Text numberOfLines={1} style={[s.chipText, !!brand && s.chipTextOn]}>
-            {brand ?? "Brand"}
-          </Text>
-          <Icon name="down" size={14} color={brand ? c.green : c.muted} />
-        </Button>
-      )}
-      <View
-        accessibilityRole="radiogroup"
-        accessibilityLabel="Sort"
-        style={s.sorts}
+    <>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={s.chips}
       >
-        {SORTS.map((option) => (
+        {openBrands && (
           <Button
-            key={option}
-            accessibilityRole="radio"
-            accessibilityLabel={`Sort by ${option.toLowerCase()}`}
-            accessibilityState={{ checked: option === sort }}
-            onPress={() => setSort(option)}
-            style={[s.chip, option === sort && s.chipOn]}
+            accessibilityLabel={
+              brand ? `Brand: ${brand}. Change brand` : "Filter by brand"
+            }
+            hitSlop={REACH}
+            onPress={openBrands}
+            style={[s.chip, !!brand && s.chipOn]}
           >
-            <Text style={[s.chipText, option === sort && s.chipTextOn]}>
-              {option}
+            <Text
+              numberOfLines={1}
+              style={[s.chipText, !!brand && s.chipTextOn]}
+            >
+              {brand ?? "Brand"}
             </Text>
+            <Icon name="down" size={14} color={brand ? c.green : c.muted} />
           </Button>
-        ))}
-      </View>
-    </ScrollView>
+        )}
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Sort"
+          style={s.sorts}
+        >
+          {SORTS.map((option) => (
+            <Button
+              key={option}
+              accessibilityRole="radio"
+              accessibilityLabel={`Sort by ${option.toLowerCase()}`}
+              accessibilityState={{ checked: option === sort }}
+              hitSlop={REACH}
+              onPress={() => setSort(option)}
+              style={[s.chip, option === sort && s.chipOn]}
+            >
+              <Text style={[s.chipText, option === sort && s.chipTextOn]}>
+                {option}
+              </Text>
+            </Button>
+          ))}
+        </View>
+      </ScrollView>
+      {/* Said once for the whole list. No line limit, so names wrap and are never cut. */}
+      {!!missing.length && (
+        <Text style={s.left}>{notCompared(missing, true)}</Text>
+      )}
+    </>
   );
 }
 
@@ -224,8 +241,7 @@ export function GridSkeleton({
             <View style={s.boneTile} />
             <View style={[s.bone, s.bonePrice]} />
             <View style={[s.bone, s.boneName]} />
-            <View style={[s.bone, s.boneMeta]} />
-            <View style={[s.bone, s.boneUnit]} />
+            <View style={[s.bone, s.boneStore]} />
           </View>
         ),
       )}
@@ -251,6 +267,7 @@ export function ProductTile({
   missing,
   now,
   width,
+  sort,
   open,
   details,
   step,
@@ -263,6 +280,7 @@ export function ProductTile({
   missing: readonly Provider[];
   now: Date;
   width: number;
+  sort: Sort;
   open: () => void;
   details: () => void;
   step: (line: CartItem, quantity: number) => void;
@@ -294,46 +312,50 @@ export function ProductTile({
     : stale
       ? "price outdated"
       : "out of stock";
-  const fixed = (lineHeight: number, lines = 1) => ({
-    height: Math.ceil(lineHeight * lines * k),
+  // Every line keeps its room, so the grid stays put while stores answer.
+  const room = (style: { lineHeight: number }, count = 1) => ({
+    height: Math.ceil(style.lineHeight * count * k),
   });
+  const tight = width / k < NARROWEST;
   return (
     <View style={{ width }}>
-      <View style={s.card}>
+      <View>
         <Button
           accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${count ? `, ${count} in cart` : ""}`}
           accessibilityHint="Shows prices at every store"
           onPress={details}
-          style={s.tilePress}
+          style={s.card}
         >
           <ProductImage
             large
             bare
+            wide
             provider={pack.imageProvider}
             uri={pack.imageUrl}
           />
         </Button>
-        <View style={s.bar}>
-          <Text
-            numberOfLines={1}
-            maxFontSizeMultiplier={GRID_TEXT_SCALE}
-            style={s.packText}
-          >
-            {pack.pack}
-          </Text>
-        </View>
-      </View>
-      <View style={s.actions}>
+        {claim && (
+          <View pointerEvents="none" style={s.claim}>
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={GRID_TEXT_SCALE}
+              accessibilityLabel={claim.label}
+              style={s.claimText}
+            >
+              {claim.short}
+            </Text>
+          </View>
+        )}
         {count > 0 && last ? (
           <View style={[s.control, s.stepper]}>
             <Button
               accessibilityLabel={`Remove one ${last.label}, ${last.pack}`}
               disabled={needsReview(last)}
-              hitSlop={{ top: space.s, bottom: space.s }}
+              hitSlop={REACH}
               onPress={() => step(last, last.quantity - 1)}
               style={s.stepButton}
             >
-              <Icon name="minus" size={14} color={c.onGreen} />
+              <Icon name="minus" size={16} color={c.onGreen} />
             </Button>
             <Text
               accessibilityLiveRegion="polite"
@@ -346,11 +368,11 @@ export function ProductTile({
             <Button
               accessibilityLabel={`Add one more ${last.label}, ${last.pack}, ${last.pinned ? STORES[last.provider].name : "auto-adjust"}`}
               disabled={needsReview(last) || last.quantity >= MAX_QUANTITY}
-              hitSlop={{ top: space.s, bottom: space.s }}
+              hitSlop={REACH}
               onPress={() => step(last, last.quantity + 1)}
               style={s.stepButton}
             >
-              <Icon name="plus" size={14} color={c.onGreen} />
+              <Icon name="plus" size={16} color={c.onGreen} />
             </Button>
           </View>
         ) : (
@@ -361,37 +383,23 @@ export function ProductTile({
                 : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}`
             }
             disabled={!low && !stale}
+            hitSlop={REACH}
             onPress={stale ? refresh : open}
             style={[s.control, s.add, !low && !stale && s.addOff]}
           >
-            <View style={s.addInner}>
-              <Text
-                maxFontSizeMultiplier={GRID_TEXT_SCALE}
-                style={[
-                  s.addText,
-                  stale && s.checkText,
-                  !low && !stale && s.addTextOff,
-                ]}
-              >
-                {stale ? "CHECK" : "ADD"}
-              </Text>
-              {options && !stale ? (
-                <Text
-                  numberOfLines={1}
-                  maxFontSizeMultiplier={GRID_TEXT_SCALE}
-                  style={s.addOptions}
-                >
-                  {options}
-                </Text>
-              ) : null}
-            </View>
+            <Text
+              maxFontSizeMultiplier={GRID_TEXT_SCALE}
+              style={[s.addText, !low && !stale && s.addTextOff]}
+            >
+              {stale ? "CHECK" : "ADD"}
+            </Text>
           </Button>
         )}
       </View>
       <Text
         numberOfLines={1}
         maxFontSizeMultiplier={GRID_TEXT_SCALE}
-        style={[s.priceRow, fixed(t.price.lineHeight)]}
+        style={[s.priceRow, room(t.price)]}
       >
         {low ? (
           <>
@@ -407,51 +415,42 @@ export function ProductTile({
         )}
       </Text>
       <Text
-        numberOfLines={2}
+        numberOfLines={tight ? 3 : 2}
         maxFontSizeMultiplier={GRID_TEXT_SCALE}
-        style={[s.name, fixed(t.body.lineHeight, 2)]}
+        style={[s.name, room(t.meta, tight ? 3 : 2)]}
       >
         {shown.label}
       </Text>
       <Text
         numberOfLines={1}
         maxFontSizeMultiplier={GRID_TEXT_SCALE}
-        style={[s.meta, fixed(t.caption.lineHeight)]}
+        style={[s.meta, room(t.caption)]}
       >
-        {unit}
+        <Text style={s.packText}>{pack.pack}</Text>
+        {!!options && <Text> · {options}</Text>}
       </Text>
-      <View style={[s.metaRow, fixed(t.label.lineHeight)]}>
-        {low && <StoreDot provider={low.item.provider} />}
+      {sort === "Unit price" && (
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={GRID_TEXT_SCALE}
+          style={[s.meta, room(t.caption)]}
+        >
+          {unit}
+        </Text>
+      )}
+      <View style={[s.metaRow, room(t.caption, tight ? 2 : 1)]}>
+        {low && <StoreDot provider={low.item.provider} />}
+        <Text
+          numberOfLines={tight ? 2 : 1}
           maxFontSizeMultiplier={GRID_TEXT_SCALE}
           style={s.storeName}
         >
           {store ?? ""}
         </Text>
       </View>
-      {unsure && !noneConfirmed(connected, unconfirmed) ? (
+      {unsure && !noneConfirmed(connected, unconfirmed) && (
         <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.meta}>
           {UNCONFIRMED}
-        </Text>
-      ) : (
-        // Always takes its line, so the grid stays put while stores answer.
-        <Text
-          numberOfLines={1}
-          maxFontSizeMultiplier={GRID_TEXT_SCALE}
-          accessibilityLabel={claim?.label}
-          style={[s.meta, s.lowest, fixed(t.caption.lineHeight)]}
-        >
-          {claim?.short ?? ""}
-        </Text>
-      )}
-      {/* No line limit, so names wrap and are never cut; two lines are held so the grid stays put. */}
-      {!!missing.length && (
-        <Text
-          maxFontSizeMultiplier={GRID_TEXT_SCALE}
-          style={[s.meta, { minHeight: fixed(t.caption.lineHeight, 2).height }]}
-        >
-          {notCompared(missing, true)}
         </Text>
       )}
     </View>
@@ -747,73 +746,79 @@ const s = StyleSheet.create({
   skeletons: {
     flexDirection: "row",
     flexWrap: "wrap",
-    columnGap: space.s,
-    rowGap: space.xl,
+    gap: space.m,
     marginTop: space.s,
   },
-  bone: { backgroundColor: c.surface, borderRadius: space.xs },
+  bone: { backgroundColor: c.press, borderRadius: space.xs },
   boneTile: {
     width: "100%",
-    aspectRatio: 1,
+    aspectRatio: 1.2,
     borderRadius: radius.m,
-    backgroundColor: c.surface,
+    backgroundColor: c.tile,
   },
-  bonePrice: { width: "45%", height: t.price.lineHeight, marginTop: 44 },
-  boneName: { width: "90%", height: 2 * t.label.lineHeight, marginTop: 4 },
-  boneMeta: { width: "70%", height: t.caption.lineHeight, marginTop: 4 },
-  boneUnit: { width: "50%", height: t.caption.lineHeight },
+  bonePrice: { width: "45%", height: 18, marginTop: space.s },
+  boneName: { width: "90%", height: 32, marginTop: space.s },
+  boneStore: { width: "60%", height: 24, marginTop: space.s },
+  left: { ...t.caption, color: c.muted, marginBottom: space.s },
   card: {
+    minWidth: 0,
+    minHeight: 0,
     borderRadius: radius.m,
+    borderCurve: "continuous",
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
     backgroundColor: c.tile,
     overflow: "hidden",
   },
-  tilePress: { borderRadius: 0, minWidth: 0, minHeight: 0 },
-  bar: {
-    height: 36,
-    justifyContent: "center",
-    paddingLeft: 6,
-    paddingRight: CONTROL_WIDTH + 2,
-    backgroundColor: c.raised,
-  },
-  packText: { ...t.label, color: c.ivory },
-  actions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    marginTop: -38,
-    height: 40,
-  },
-  control: { width: CONTROL_WIDTH, minWidth: CONTROL_WIDTH, height: 40 },
-  add: {
-    minHeight: 40,
+  claim: {
+    position: "absolute",
+    top: space.xs,
+    left: space.xs,
+    maxWidth: "90%",
+    paddingHorizontal: 6,
+    paddingVertical: 1,
     borderRadius: radius.s,
-    borderWidth: 1.5,
+    backgroundColor: c.pack,
+  },
+  claimText: { ...t.micro, fontWeight: "600", color: c.onpack },
+  control: {
+    position: "absolute",
+    right: space.xs,
+    bottom: space.xs,
+    minHeight: 30,
+    borderRadius: radius.s,
+    borderCurve: "continuous",
+  },
+  add: {
+    minWidth: 48,
+    paddingHorizontal: space.s,
+    borderWidth: 1,
     borderColor: c.green,
     backgroundColor: c.greenSoft,
   },
-  addInner: { alignItems: "center" },
-  addOff: { borderColor: c.border, backgroundColor: c.surface },
-  addText: { ...t.bodyStrong, fontWeight: "700", color: c.green },
+  // Whole, or the picture would shine through.
+  addOff: { borderColor: c.border, opacity: 1 },
+  addText: { ...t.label, fontWeight: "700", color: c.green },
   addTextOff: { color: c.muted },
-  checkText: { ...t.label, fontWeight: "700" },
-  addOptions: { ...t.micro, color: c.muted, marginTop: -2 },
+  // As wide as the picture, so both signs have room for a finger.
   stepper: {
+    left: space.xs,
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: radius.s,
+    // Seen in dark, where it is white on a white photo.
+    borderWidth: 1,
+    borderColor: c.onGreen,
     backgroundColor: c.green,
   },
-  stepButton: { flex: 1, minWidth: 0, minHeight: 40, borderRadius: radius.s },
+  stepButton: { flex: 1, minWidth: 0, minHeight: 30, borderRadius: radius.s },
   stepCount: {
-    ...t.label,
-    fontWeight: "700",
+    ...t.bodyStrong,
     color: c.onGreen,
-    minWidth: 16,
+    minWidth: 20,
     textAlign: "center",
     ...numerals,
   },
-  priceRow: { marginTop: space.s },
+  priceRow: { marginTop: space.xs },
   price: { ...t.price, color: c.ivory, ...numerals },
   mrp: {
     ...t.micro,
@@ -822,12 +827,13 @@ const s = StyleSheet.create({
     ...numerals,
   },
   status: { ...t.meta, color: c.muted },
-  name: { ...t.body, color: c.ivory, marginTop: 2 },
-  storeName: { ...t.label, color: c.ivory, flexShrink: 1 },
+  name: { ...t.meta, color: c.ivory },
+  packText: { fontWeight: "600", color: c.ivory },
+  storeName: { ...t.caption, color: c.ivory, flexShrink: 1 },
   metaRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: space.xs,
   },
   meta: { ...t.caption, color: c.muted, flexShrink: 1 },
   metaBody: { ...t.meta, color: c.muted },

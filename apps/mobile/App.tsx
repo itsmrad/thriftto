@@ -1904,6 +1904,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
             missing={missing}
             now={now}
             width={tileWidth}
+            sort={sort}
             open={() => {
               Keyboard.dismiss();
               setAddFor(product);
@@ -2006,6 +2007,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
             )}
             {showing && searched && products.length > 0 && (
               <FilterBar
+                missing={missing}
                 sort={sort}
                 setSort={setSort}
                 brand={brand}
@@ -2706,7 +2708,7 @@ export default function App() {
 
 const s = StyleSheet.create({
   disclosure: { ...type.body, color: c.ivory },
-  gridRow: { gap: space.m, marginBottom: space.xl },
+  gridRow: { gap: space.m, marginBottom: space.m },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   shrink: { flexShrink: 1 },

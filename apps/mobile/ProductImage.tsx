@@ -10,17 +10,20 @@ export function ProductImage({
   provider,
   large = false,
   bare = false,
+  wide = false,
 }: {
   uri: string | undefined;
   provider: Provider | undefined;
   large?: boolean;
   bare?: boolean;
+  /** A little lower than a square, so more rows fit. */
+  wide?: boolean;
 }) {
   const [loaded, setLoaded] = useState<string>();
   const uri = mediaUrl(provider, source);
   const ready = !!uri && loaded === uri;
   const ground = bare
-    ? [styles.large, styles.bare]
+    ? [styles.large, styles.bare, wide && styles.wide]
     : large
       ? styles.large
       : styles.tile;
@@ -73,6 +76,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   bare: { borderRadius: 0, borderWidth: 0 },
+  wide: { aspectRatio: 1.2 },
   inset: {
     position: "absolute",
     top: space.s,
