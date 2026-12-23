@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { PROVIDERS, STORES } from "../apps/mobile/capture.ts";
 import { fixtures, zeptoId } from "../apps/mobile/test/listing-fixtures.ts";
+import { readShopLink } from "../packages/core/src/links.ts";
 
 const chips = {
   blinkit: 'class="LocationBar__Container"',
@@ -97,16 +98,19 @@ export function page(url, store) {
 }
 /** The shopping screen's saved pages, whole and unchanged. The search words choose one. */
 function shopPage(url) {
-  const q = url.searchParams.get("k");
+  const shop = /^www\.(amazon|flipkart|meesho|myntra)\.(?:in|com)$/.exec(
+    url.host,
+  )?.[1];
+  const words = [...url.searchParams.values()];
   const name =
-    q === null
+    readShopLink(url.href).status === "product"
       ? "product"
-      : ["blocked", "signin", "changed", "empty"].includes(q)
-        ? q
-        : "search";
+      : (["blocked", "signin", "changed", "empty"].find((word) =>
+          words.includes(word),
+        ) ?? "search");
   return readFileSync(
     new URL(
-      `../packages/capture/test/fixtures/shop-amazon-${name}.html`,
+      `../packages/capture/test/fixtures/shop-${shop}-${name}.html`,
       import.meta.url,
     ),
     "utf8",
@@ -137,8 +141,11 @@ export function mockServer() {
         target = URL.parse(decodeURIComponent(url.slice(7)));
       if (url.startsWith("/shop/")) {
         const shop = URL.parse(decodeURIComponent(url.slice(6)));
-        if (shop?.origin === "https://www.amazon.in")
-          return res.writeHead(200, HEADERS).end(shopPage(shop));
+        if (shop?.protocol === "https:") {
+          // Throws without a saved page, before anything is sent.
+          const html = shopPage(shop);
+          return res.writeHead(200, HEADERS).end(html);
+        }
       }
     } catch {}
     const store = PROVIDERS.find((id) => STORES[id].host === target?.host);

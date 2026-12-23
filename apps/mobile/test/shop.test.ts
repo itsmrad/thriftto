@@ -8,6 +8,8 @@ import { transformSync } from "esbuild";
 import { parseHTML } from "linkedom";
 import { type ComponentType, createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { pageScripts, sources } from "../capture.bundle.ts";
+import { mediaUrl } from "../capture.ts";
 import type { Load, ShopRead } from "../shop/run.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -25,9 +27,28 @@ const saved = (name: string) =>
     "utf8",
   );
 
+const amazon = sources.find(({ id }) => id === "amazon") as Load["source"];
+/** Made up, so these tests stay the same whatever shops are registered. */
+const others = ["Myntra", "Meesho", "Flipkart"].map((name) => {
+  const id = name.toLowerCase();
+  const host = `www.${id}.com`;
+  return {
+    ...amazon,
+    id,
+    site: id,
+    name,
+    hosts: [host],
+    pictures: [`pictures.${id}.com`],
+    search: (words: string) => `https://${host}/${words}`,
+    product: (product: string) => `https://${host}/${product}`,
+    shows: () => true,
+  } as Load["source"];
+});
+
 /** The shop/ files as the app runs them, around stand-ins for the phone's own parts. */
-function load(mock?: string) {
+function load(mock?: string, extra: readonly object[] = others) {
   const back: (() => boolean)[] = [];
+  const asked: string[] = [];
   const stored = new Map<string, string>();
   const modules = new Map<string, Record<string, unknown>>();
   let ids = 0;
@@ -38,7 +59,7 @@ function load(mock?: string) {
       Text: "Text",
       TextInput: "TextInput",
       ScrollView: "ScrollView",
-      Keyboard: { dismiss() {} },
+      Keyboard: { dismiss: () => void asked.push("keyboard away") },
       useWindowDimensions: () => ({ width: 360, height: 720, fontScale: 1 }),
       BackHandler: {
         addEventListener: (_: string, listener: () => boolean) => {
@@ -47,9 +68,10 @@ function load(mock?: string) {
         },
       },
       FlatList: (props: {
-        data: Offer[];
+        data: object[];
         ListHeaderComponent: unknown;
-        renderItem: (row: { item: Offer }) => unknown;
+        keyExtractor: (item: object) => string;
+        renderItem: (row: { item: object }) => unknown;
       }) =>
         createElement(
           "list",
@@ -59,7 +81,7 @@ function load(mock?: string) {
             (item) =>
               createElement(
                 "row",
-                { key: item.key.storeProductId },
+                { key: props.keyExtractor(item) },
                 props.renderItem({ item }) as never,
               ) as never,
           ),
@@ -82,10 +104,14 @@ function load(mock?: string) {
       Button: "button",
       Icon: "icon",
       Skeleton: "skeleton",
-      confirmExternal: () => {},
+      confirmExternal: (url: string) => void asked.push(url),
       useQuoteTime: () => new Date(),
     },
     "../ProductImage": { ProductImage: "image" },
+    "../capture.bundle.ts": {
+      pageScripts,
+      sources: [amazon, ...extra],
+    },
     "../mock-origin.ts": { mock },
     "../mock-origin": { mock },
   };
@@ -121,7 +147,7 @@ function load(mock?: string) {
     modules.set(name, module.exports);
     return module.exports;
   }
-  return { file, back, stored };
+  return { file, back, stored, asked };
 }
 
 type Page = { url: string; name: string; sender?: string };
@@ -148,15 +174,20 @@ function say(code: string, { url, name }: Page, top?: object) {
   return said;
 }
 
-async function screen(t: TestContext, mock?: string) {
+async function screen(
+  t: TestContext,
+  mock?: string,
+  extra: readonly object[] = others.slice(0, 2),
+) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW });
-  const app = load(mock);
+  const app = load(mock, extra);
   const { Shopping } = app.file("Shopping.tsx") as { Shopping: ComponentType };
   const run = app.file("run.ts") as unknown as typeof import("../shop/run.ts");
   const heard: (readonly Offer[])[] = [];
   const injected: string[] = [];
   const calls: string[] = [];
-  let loads = 0;
+  const { asked } = app;
+  const loads: string[] = [];
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(
@@ -166,7 +197,7 @@ async function screen(t: TestContext, mock?: string) {
       {
         createNodeMock: (node) => {
           if (node.type !== "web") return null;
-          loads++;
+          loads.push((node.props as Props).source.uri);
           return {
             injectJavaScript: (code: string) => injected.push(code),
             goBack: () => calls.push("back"),
@@ -175,17 +206,22 @@ async function screen(t: TestContext, mock?: string) {
       },
     );
   });
-  const webs = () =>
+  /** The pages of one shop, Amazon's unless another is named. */
+  const webs = (shop = amazon) =>
     renderer.root
       .findAll((node) => String(node.type) === "web")
-      .map((node) => node.props as Props);
-  const web = () => {
-    const [only, ...more] = webs();
-    assert.ok(only && !more.length, `${webs().length} pages`);
+      .map((node) => node.props as Props)
+      .filter(({ source }) => source.uri.includes(shop.hosts[0] as string));
+  const web = (shop = amazon) => {
+    const [only, ...more] = webs(shop);
+    assert.ok(only && !more.length, `${webs(shop).length} pages`);
     return only;
   };
-  const fire = (event: string, nativeEvent: unknown) =>
-    act(async () => void web()[event]?.({ nativeEvent }));
+  const fire = (event: string, nativeEvent: unknown, shop = amazon) =>
+    act(async () => void web(shop)[event]?.({ nativeEvent }));
+  /** Amazon's places at the page limiter. */
+  const places = () =>
+    run.limiter.pages().filter(({ source }) => source === amazon.id);
   const text = () => {
     const words = (node: unknown): string =>
       typeof node === "string"
@@ -237,7 +273,10 @@ async function screen(t: TestContext, mock?: string) {
     heard,
     injected,
     calls,
-    loads: () => loads,
+    asked,
+    loads: (shop = amazon) =>
+      loads.filter((uri) => uri.includes(shop.hosts[0] as string)).length,
+    places,
     webs,
     web,
     fire,
@@ -253,6 +292,7 @@ test("a search reads one page and shows what it says", async (t) => {
   assert.match(s.text(), /What are you looking for/);
   assert.equal(s.loads(), 0);
   await s.search();
+  assert.deepEqual(s.asked, ["keyboard away"]);
   assert.equal(s.web().source.uri, SEARCH);
   assert.match(s.text(), /Searching Amazon/);
   // Android names only the sender's origin.
@@ -269,7 +309,7 @@ test("a search reads one page and shows what it says", async (t) => {
   assert.match(text, /₹99 delivery Tomorrow 12 pm - 4 pm, PIN 400017/);
   assert.match(text, /Out of stock Amazon/);
   assert.match(text, /Seen just now/);
-  assert.doesNotMatch(text, /lowest|best|sponsored/i);
+  assert.doesNotMatch(text, /lowest|best|\bAd\b/i);
   assert.equal(s.heard.length, 1);
   // The time is the app's, not the page's.
   assert.ok(
@@ -319,9 +359,9 @@ test("offline, no answer, refusals by status, and a slow page", async (t) => {
     [
       "onError",
       { code: -8, description: "net::ERR_TIMED_OUT" },
-      /didn’t answer in time/,
+      /Amazon didn’t answer in time/,
     ],
-    ["onHttpError", { statusCode: 404 }, /can’t read/],
+    ["onHttpError", { statusCode: 404 }, /can’t read Amazon/],
   ] as const) {
     const s = await screen(t);
     await s.search();
@@ -336,7 +376,7 @@ test("offline, no answer, refusals by status, and a slow page", async (t) => {
   assert.equal(s.webs().length, 1);
   await act(async () => t.mock.timers.tick(1));
   assert.equal(s.webs().length, 0);
-  assert.match(s.text(), /didn’t answer in time/);
+  assert.match(s.text(), /Amazon didn’t answer in time/);
   assert.equal(s.loads(), 1);
 });
 
@@ -368,6 +408,7 @@ test("double search, a new search, and leaving in the middle", async (t) => {
   await s.search("kettle");
   assert.equal(s.loads(), 2);
   assert.equal(s.web().source.uri, "https://www.amazon.in/s?k=kettle");
+  assert.match(s.text(), /Searching Amazon/);
   // The first page speaks after its search is over.
   await act(
     async () =>
@@ -375,7 +416,10 @@ test("double search, a new search, and leaving in the middle", async (t) => {
   );
   assert.doesNotMatch(s.text(), /₹/);
   assert.equal(s.heard.length, 0);
-  assert.equal(s.run.mountedLoads().length, 1);
+  assert.equal(
+    s.run.mountedLoads().filter(({ source }) => source === amazon).length,
+    1,
+  );
   await act(async () => s.renderer.unmount());
   assert.equal(s.run.mountedLoads().length, 0);
   assert.deepEqual(s.run.limiter.pages(), []);
@@ -409,10 +453,10 @@ test("a page on another host gets no script and gives no price", async (t) => {
   assert.match(s.text(), /can’t read/);
 });
 
-const amazonLoad = (run: typeof import("../shop/run.ts"), url = SEARCH) =>
+const amazonLoad = (url = SEARCH) =>
   ({
     id: "code",
-    source: run.shops[0],
+    source: amazon,
     page: url === SEARCH ? "search" : "product",
     url,
     end() {},
@@ -422,7 +466,7 @@ test("the script answers only on the shop's own top page", () => {
   const run = load().file(
     "run.ts",
   ) as unknown as typeof import("../shop/run.ts");
-  const code = run.pageCode(amazonLoad(run));
+  const code = run.pageCode(amazonLoad());
   assert.equal(say(code, { url: SEARCH, name: "search" }).length, 1);
   assert.equal(say(code, { url: SEARCH, name: "search" }, {}).length, 0);
   for (const url of [
@@ -436,7 +480,7 @@ test("hostile messages give no price", () => {
   const run = load().file(
     "run.ts",
   ) as unknown as typeof import("../shop/run.ts");
-  const mine = amazonLoad(run);
+  const mine = amazonLoad();
   const [good = ""] = say(run.pageCode(mine), { url: SEARCH, name: "search" });
   const at = new Date(NOW);
   const hear = (message: string, sender = SEARCH, load = mine) =>
@@ -518,6 +562,18 @@ test("hostile messages give no price", () => {
     [change((said) => (said.pad = "x".repeat(1_000_000))), "tooLong"],
   ] as const)
     assert.deepEqual(hear(message), { state: "changed", code }, code);
+  // A picture from elsewhere goes, its offer stays.
+  for (const [url, kept] of [
+    ["https://m.media-amazon.com/images/I/1.jpg", true],
+    ["https://evil.test/1.jpg", false],
+    ["https://m.media-amazon.com.evil.test/1.jpg", false],
+  ] as const) {
+    const read = hear(first((o) => (o.imageUrl = url)));
+    assert.equal(
+      read?.state === "ok" && read.data.offers[0]?.imageUrl,
+      kept ? url : null,
+    );
+  }
   // A longer address of the same search is the same page.
   const longer = change((said) => {
     said.href = "https://www.amazon.in/s/ref=nb_sb_noss?k=phone&crid=1";
@@ -529,7 +585,7 @@ test("a product answer must be the product asked for", () => {
   const run = load().file(
     "run.ts",
   ) as unknown as typeof import("../shop/run.ts");
-  const mine = amazonLoad(run, PHONE);
+  const mine = amazonLoad(PHONE);
   const [good = ""] = say(run.pageCode(mine), { url: PHONE, name: "product" });
   const hear = (message: string) => run.pageAnswer(mine, PHONE, message);
   assert.equal(hear(good)?.state, "ok");
@@ -549,6 +605,190 @@ test("a product answer must be the product asked for", () => {
     state: "changed",
     code: "badAnswer",
   });
+});
+
+const [myntra, meesho] = others as [Load["source"], Load["source"]];
+async function shopsBeside(t: TestContext) {
+  const s = await screen(t);
+  /** Amazon's saved results, sent by Amazon or changed into the other shop's. */
+  const results = (
+    shop: Load["source"],
+    edit: (offer: Json, index: number) => void = () => {},
+    count = 4,
+  ) => {
+    const load = s.run
+      .mountedLoads()
+      .find(({ source }) => source === shop) as Load;
+    const [data = ""] = say(s.run.pageCode({ ...load, source: amazon }), {
+      url: SEARCH,
+      name: "search",
+    });
+    const said = JSON.parse(data);
+    said.href = load.url;
+    const { offers } = said.answer.data;
+    said.answer.data.offers = Array.from({ length: count }, (_, index) => {
+      const offer = structuredClone(offers[index % offers.length]);
+      if (shop !== amazon) {
+        offer.key.store = shop.id;
+        offer.key.storeProductId = String(10001 + index);
+        offer.url = shop.product(String(10001 + index));
+        offer.title = `Kurta ${index + 1}`;
+      }
+      edit(offer, index);
+      return offer;
+    });
+    return s.fire(
+      "onMessage",
+      { url: load.url, data: JSON.stringify(said) },
+      shop,
+    );
+  };
+  return { ...s, results };
+}
+
+test("three shops: each has its own results, fault and second try", async (t) => {
+  const s = await shopsBeside(t);
+  await s.search();
+  assert.equal(s.webs(myntra).length, 1);
+  await s.results(amazon);
+  assert.match(
+    s.text(),
+    /4 results at Amazon[\s\S]*₹16,499[\s\S]*Searching Myntra/,
+  );
+  await s.fire("onError", { code: -8, description: "" }, myntra);
+  assert.match(s.text(), /4 results at Amazon[\s\S]*Myntra didn’t answer/);
+  // Only the shop that failed is asked again.
+  await s.press("Try Myntra again");
+  assert.equal(s.loads(), 1);
+  assert.equal(s.loads(myntra), 2);
+  assert.equal(s.loads(meesho), 1);
+  assert.equal(s.web(myntra).source.uri, "https://www.myntra.com/phone");
+  assert.match(s.text(), /4 results at Amazon[\s\S]*Searching Myntra/);
+  await s.results(myntra, undefined, 9);
+  // Long lists don't push the next shop away.
+  assert.match(s.text(), /9 results at Myntra[\s\S]*Kurta 6/);
+  assert.doesNotMatch(s.text(), /Kurta 7|lowest/i);
+  await s.press("Show all 9 at Myntra");
+  assert.match(s.text(), /Kurta 9/);
+  assert.doesNotMatch(s.text(), /Show all/);
+});
+
+test("three shops: looking at one result leaves the other shop's search alone", async (t) => {
+  const s = await shopsBeside(t);
+  await s.search();
+  await s.results(myntra, undefined, 1);
+  await s.press(/^Kurta 1/);
+  assert.equal(s.loads(myntra), 2);
+  await s.press("Back to results");
+  assert.equal(s.webs(myntra).length, 0);
+  assert.equal(s.webs().length, 1);
+  await s.results(amazon);
+  assert.match(s.text(), /4 results at Amazon/);
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  assert.equal(s.web().source.uri, PHONE);
+  await s.answer({ url: PHONE, name: "product" });
+  await s.press("Back to results");
+  await s.press(/^Kurta 1/);
+  assert.equal(s.loads(myntra), 3);
+  assert.doesNotMatch(s.text(), /Sold by/);
+});
+
+test("an ad and a price with offers stand beside the price, never as it", async (t) => {
+  const s = await shopsBeside(t);
+  await s.search();
+  await s.results(
+    myntra,
+    (offer, index) => {
+      offer.sponsored = index === 0 ? true : index === 1 ? null : false;
+      offer.pricePaise = index === 2 ? null : 72100;
+      offer.inStock = true;
+      offer.mrpPaise = null;
+      offer.delivery = null;
+      offer.withOffers = { paise: 55500, text: "Best price with a coupon" };
+    },
+    3,
+  );
+  const text = s.text();
+  assert.match(text, /Kurta 1\n₹721 Myntra\nAd\n₹555 with offers/);
+  assert.match(text, /Kurta 2\n₹721 Myntra\n₹555 with offers/);
+  assert.match(text, /Kurta 3\nNo price shown Myntra\n₹555 with offers/);
+  const labels = s.renderer.root
+    .findAll((node) => String(node.type) === "button")
+    .map((node) => String(node.props.accessibilityLabel));
+  assert.ok(
+    labels.some((label) =>
+      label.startsWith("Ad. Kurta 1. ₹721 at Myntra. ₹555 with offers"),
+    ),
+  );
+  await s.press(/^Ad\. Kurta 1/);
+  assert.match(s.text(), /₹721\nAd\nSeen just now at Myntra/);
+});
+
+test("a shop's own page opens inside, others are asked about first", async (t) => {
+  const s = await shopsBeside(t);
+  await s.search();
+  await s.results(amazon);
+  await s.fire("onHttpError", { statusCode: 403 }, myntra);
+  await s.press("Open Myntra");
+  const may = (url: string, isTopFrame?: boolean) =>
+    s.web(myntra).onShouldStartLoadWithRequest?.({ url, isTopFrame } as never);
+  assert.equal(may("https://www.myntra.com/login", true), true);
+  assert.equal(may("https://www.google.com/recaptcha/", false), true);
+  s.asked.length = 0;
+  // Also another store thriftto knows: the bar above names Myntra.
+  for (const url of ["https://blinkit.com/", "https://evil.test/"])
+    assert.equal(may(url, true), false);
+  assert.deepEqual(s.asked, ["https://blinkit.com/", "https://evil.test/"]);
+  assert.equal(may("intent://www.myntra.com/#Intent;end", true), false);
+  assert.equal(s.asked.length, 2);
+});
+
+test("a store's picture is checked as before, a shop's was checked already", () => {
+  const { code } = transformSync(
+    readFileSync(new URL("../ProductImage.tsx", import.meta.url), "utf8"),
+    { loader: "tsx", jsx: "automatic", format: "cjs" },
+  );
+  const module = { exports: {} as Record<string, unknown> };
+  new Function("require", "module", "exports", code)(
+    (id: string) =>
+      ({
+        "react-native": {
+          View: "View",
+          Image: "Image",
+          StyleSheet: { create: (styles: unknown) => styles },
+        },
+        "./capture": { mediaUrl },
+        "./mock-origin": {},
+        "./tokens": { radius: {}, space: {} },
+        "./ui": { palette: {}, Icon: "icon" },
+      })[id] ?? require(id),
+    module,
+    module.exports,
+  );
+  const shown = (provider: string | undefined, uri: string | undefined) => {
+    let made!: ReactTestRenderer;
+    act(() => {
+      made = create(
+        createElement(
+          module.exports.ProductImage as ComponentType,
+          {
+            provider,
+            uri,
+          } as never,
+        ),
+      );
+    });
+    const [image] = made.root.findAll((node) => String(node.type) === "Image");
+    return image?.props.source.uri;
+  };
+  const amazon = "https://m.media-amazon.com/images/I/1.jpg";
+  const myntra = "https://assets.myntassets.com/1.jpg";
+  assert.equal(shown("amazon-now", amazon), amazon);
+  assert.equal(shown("amazon-now", myntra), undefined);
+  assert.equal(shown("blinkit", amazon), undefined);
+  assert.equal(shown(undefined, amazon), undefined);
+  assert.equal(shown("shop", myntra), myntra);
+  assert.equal(shown("shop", undefined), undefined);
 });
 
 test("a product: the row at once, then its page, once", async (t) => {
@@ -602,6 +842,16 @@ test("the shop's own page: nothing is put in, back and close work", async (t) =>
     (node) => String(node.type) === "SafeArea",
   );
   assert.equal(areas.length, 3);
+  // A screen reader hears only the page on top.
+  const silent = s.renderer.root.findAll(
+    (node) =>
+      String(node.type) === "View" &&
+      node.props.accessibilityElementsHidden &&
+      // Not the pages being read, which are never seen.
+      node.props.pointerEvents !== "none" &&
+      node.props.importantForAccessibility === "no-hide-descendants",
+  );
+  assert.equal(silent.length, 2);
   const page = s.web();
   assert.equal(page.source.uri, PHONE);
   assert.equal(s.injected.length, 2);
@@ -623,7 +873,7 @@ test("the shop's own page: nothing is put in, back and close work", async (t) =>
   await s.fire("onError", { code: -2, description: "" });
   assert.match(s.text(), /Amazon’s page didn’t load/);
   await s.press("Close Amazon");
-  assert.deepEqual(s.run.limiter.pages(), []);
+  assert.deepEqual(s.places(), []);
 });
 
 test("readProduct for the tracker", async (t) => {
@@ -671,6 +921,23 @@ test("development: the saved pages stand in, and nothing else opens", async (t) 
   const [data] = say(s.injected[0] ?? "", { url: uri, name: "search" });
   await s.fire("onMessage", { url: mock, data });
   assert.match(s.text(), /4 results at Amazon/);
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  await s.press("Back to results");
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  await s.fire("onError", { code: -8, description: "" });
+  await s.press("Open on Amazon");
+  assert.equal(may(`${mock}/shop/${encodeURIComponent(PHONE)}`), true);
+  assert.equal(may(PHONE), false);
+});
+
+test("leaving also ends the searches that still wait for a place", async (t) => {
+  const s = await screen(t, undefined, others);
+  await s.search();
+  const waiting = s.run.limiter.pages().filter(({ mounted }) => !mounted);
+  assert.equal(waiting.length, 1);
+  await act(async () => s.renderer.unmount());
+  assert.deepEqual(s.run.limiter.pages(), []);
+  assert.equal(s.run.mountedLoads().length, 0);
 });
 
 test("prices are written the Indian way", () => {
