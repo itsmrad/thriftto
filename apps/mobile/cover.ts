@@ -156,6 +156,29 @@ export function pageLayers() {
   return [...new Set(roots)];
 }
 
+/** Whether a layer lies on words of the page or on prices further down. One that leaves them free is a part of the page. */
+export function hides(layer: Element) {
+  const painted = layers(() => false)
+    .map(({ paint }) => paint)
+    .filter((paint) => layer.contains(paint));
+  return shown("body *").some((el) => {
+    if (el.childElementCount || !el.textContent?.trim() || layer.contains(el))
+      return false;
+    const [x, y] = middle(el);
+    if (!onScreen([x, y])) return el.textContent.includes("₹");
+    return painted.some((paint) => {
+      const box = paint.getBoundingClientRect();
+      return (
+        x >= box.left &&
+        x < box.right &&
+        y >= box.top &&
+        y < box.bottom &&
+        over(paint, el)
+      );
+    });
+  });
+}
+
 /** The outermost placed boxes with words that lie on a layer: a sheet beside what dims the page for it. */
 export function sheetsOn(layer: Element) {
   const sheets = shown("body *").filter(
