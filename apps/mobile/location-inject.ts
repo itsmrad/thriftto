@@ -488,6 +488,8 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   const pins = text.match(/\b\d{6}\b/g);
   // Another PIN refuses wherever it stands. In the header ours is proof only where the user can see it.
   if (pins && !pins.every((pin) => pin === target.pin)) return false;
+  if (deliveryChip && target.provider === "flipkart-minutes" && !leads(el))
+    return false;
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   if (deliveryChip ? shownPins(el).length : pins) return true;
   // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
@@ -676,6 +678,66 @@ function otherBar() {
   return innermost(bars).sort(
     (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
   )[0];
+}
+/** Minutes' header names our place already, if only without its city: the window would ask a guest to sign in. */
+function namedInBar(el: HTMLElement) {
+  const { area, city, within } = chosenPlace();
+  if (!city) return mentionsArea(el);
+  const [first, ...rest] = minutesParts(el);
+  return (
+    first === area &&
+    rest.every((part) => {
+      const state = stateName(part);
+      return (
+        within.includes(part) ||
+        region.test(part) ||
+        hasOurCity([part]) ||
+        (!!state && fitsPin(state))
+      );
+    })
+  );
+}
+/** Words of Minutes' page that name no place. */
+const pageWord =
+  /^(?:log ?in|sign ?in|cart|account|profile|search|flipkart|minutes)$/;
+/**
+ * Whether this can be Minutes' header: no other text stands above or beside it, as that may be the header, and a
+ * building there has no comma. The delivery time may, in one small box with it: else the header has no place yet.
+ */
+function leads(bar: HTMLElement) {
+  const { bottom } = bar.getBoundingClientRect();
+  const fine = (el: Element): boolean => {
+    if (el === bar || el.matches("svg,script,style,noscript")) return true;
+    if (!el.contains(bar)) {
+      const box = el.getBoundingClientRect();
+      if (unseen(el)) return true;
+      if (
+        box.width &&
+        box.height &&
+        (box.top >= bottom ||
+          box.right <= 0 ||
+          box.left >= globalThis.innerWidth)
+      )
+        return true;
+      const text = words(el.textContent ?? "");
+      if (!text || pageWord.test(text)) return true;
+      if (notPlace.test(text)) {
+        let both = el.parentElement;
+        while (both && !both.contains(bar)) both = both.parentElement;
+        return (
+          !!both &&
+          !both.matches("body,html") &&
+          both.getBoundingClientRect().height <= 150
+        );
+      }
+    }
+    return (
+      ![...el.childNodes].some(
+        (node) => node.nodeType === 3 && words(node.textContent ?? ""),
+      ) && [...el.children].every(fine)
+    );
+  };
+  return fine(document.body);
 }
 /** Every text on the page, each as the words of its element. It stays in the page. */
 const pageTexts = () =>
@@ -2737,8 +2799,7 @@ export function sync() {
       !selected &&
       !typed &&
       !(target.provider === "instamart" && detected) &&
-      // The right name without its city: Minutes would only ask a guest to sign in there.
-      !(target.provider === "flipkart-minutes" && chip && mentionsArea(chip))
+      !(target.provider === "flipkart-minutes" && chip && namedInBar(chip))
     ) {
       const bar = minutes && !chip ? otherBar() : undefined;
       const controls = bar

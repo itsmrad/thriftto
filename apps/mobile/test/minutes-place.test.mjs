@@ -904,3 +904,82 @@ test("Minutes: the map page the user reached is left alone, also after our own s
   assert.deepEqual(it.seen.pressed, ["bar"]);
   assert.ok(!it.seen.prices);
 });
+
+test("Minutes: a line below the header that names our place proves nothing while the header names another", () => {
+  const line = '<div box="20 108 300 20">Indiranagar, Bengaluru</div>';
+  const under = (inside) => `<div box="0 80 400 60">${inside}</div>`;
+  const hints = {
+    "with a lead": under(`<div ${at(84, 20)}>You seem to be at</div>${line}`),
+    alone: under(line),
+    "a delivery line": under(
+      `<div ${at(108, 20)}>Deliver to Indiranagar, Bengaluru</div>`,
+    ),
+    "with our PIN": under(
+      `<div ${at(108, 20)}>Deliver to Indiranagar, Bengaluru 560038</div>`,
+    ),
+  };
+  // The header of a saved address can be a building without a comma, and it can still be empty.
+  for (const header of [store, plain])
+    for (const place of [
+      "Sample Tower Koramangala",
+      "Koramangala",
+      "Koramangala, Bengaluru",
+      "",
+    ])
+      for (const [hint, below] of Object.entries(hints))
+        for (const [when, target] of [
+          ["after Confirm", { confirmed: true, check: true, waits: true }],
+          ["after a restart", { check: true }],
+          ["in the set-up", {}],
+        ]) {
+          const page = look(header(place) + below, STORE, { target });
+          const name = `"${place}", ${hint}, ${when}`;
+          assert.notEqual(page.state, "synced", name);
+        }
+});
+
+test("Minutes: words of the page beside the header, or a menu beside the screen, take no proof away", () => {
+  for (const beside of [
+    `<div box="340 10 50 20">Login</div>`,
+    `<div box="340 10 50 20">Cart</div>`,
+    `<div box="-300 0 280 800"><div box="-300 10 280 20">Orders</div></div>`,
+    `<div box="0 10 100 20" style="visibility:hidden">Koramangala</div>`,
+    `<div box="0 80 400 60">Offers in Koramangala</div>`,
+  ])
+    for (const header of [store, plain]) {
+      const body = beside + header("Indiranagar, Bengaluru");
+      const { state } = look(body, STORE, { target: { check: true } });
+      assert.equal(state, "synced", beside);
+    }
+});
+
+for (const [before, locality, pin] of [
+  ["Indiranagar, Mysuru"],
+  ["Indiranagar 2nd Stage, Bengaluru"],
+  ["Sector 62, Noida", "Sector 62, Gurugram", "122102"],
+])
+  test(`Minutes: the bar is opened from "${before}", which has our area's name in it`, () => {
+    const page = look(store(before), STORE, { locality, pin });
+    assert.equal(page.pressed[0], "bar");
+  });
+
+for (const before of [
+  "Indiranagar, Mysuru",
+  "Indiranagar 2nd Stage, Bengaluru",
+])
+  test(`Minutes changes the place itself from "${before}"`, async (t) => {
+    const it = await site(t, { before });
+    await it.ui.press("Sync location to all stores");
+    await it.run();
+    assert.deepEqual(it.seen.pressed, ["bar", "row0", "confirm"]);
+  });
+
+test("Minutes: a bar that names our place already is not opened", () => {
+  for (const place of [
+    "Indiranagar",
+    "Indiranagar, Karnataka",
+    "Indiranagar, India",
+    "Indiranagar, Bengaluru",
+  ])
+    assert.deepEqual(look(store(place), STORE).pressed, [], place);
+});
