@@ -124,12 +124,18 @@ const KINDS: [string, RegExp][] = [
 const PHONE = /\b(?:smart ?phones?|mobiles?|phones?|iphone)\b/;
 /** A word that makes another model of the same name. */
 const MODEL_WORDS = new Set(
-  "pro plus max ultra lite mini fe se neo prime turbo edge fold flip play power note air anc enc 4g 5g lte cellular edition special limited international global imported without".split(
+  "pro plus max ultra lite mini fe se anc 4g 5g".split(" "),
+);
+/** Words that may stand on one side only, because they tell no two products
+ *  apart. Every other word that one side lacks makes the pair "unsure", so this
+ *  list only grows on hand-checked real pairs. */
+const HARMLESS = new Set(
+  "with mic in on over the ear wireless bluetooth neckband earphones headphones headset gaming battery life playback playtime fast charge dual pair low latency magnetic buds app support ipx7 noise cancelling smartphone ram storage men sneakers homogenised homogenized pouch".split(
     " ",
   ),
 );
 const ACCESSORY =
-  /\b(?:(?<!charging )(?:case|cases)|covers?|cables?|straps?|chargers?|adapters?|adaptors?|protectors?|screen guard|tempered|skins?|stickers?|holders?|stand|mount|sleeve|ear ?pads?|cushions?|(?:ear|silicone) ?tips|lanyard|keychain|replacement|spare|dummy|toy|replica|copy|left|right|only|single|empty|bag|remote|box only)\b/;
+  /\b(?:(?<!charging )cases?|covers?|cables?|straps?|chargers?|adapters?|protectors?|screen guard|tempered|ear ?pads?|ear ?tips|replacement)\b/;
 const IN_THE_BOX =
   /\b(?:chargers?|cables?|adapters?)(?: is)? (?:in(?: the)? box|included)\b/g;
 const BUNDLE =
@@ -157,29 +163,10 @@ const MODEL_END =
 /** Digits that name no model: a year, "3d", "v5.3", "2 in 1", "5g". */
 const NOISE =
   /\b(?:(?:19|20)\d\d|\d+d|v ?\d+(?:\.\d+)?|\d+ in \d+|[2-6]g|\d+ ?x)\b/g;
-const GENERATION =
-  /\b(?:\d+(?:st|nd|rd|th)? gen(?:eration)?|gen(?:eration)? \d+|(?:19|20)\d\d(?= |[,)|]|$)|(?:mark|mk) ?(?:\d+|i+))\b/g;
 const AMOUNT =
   /(?<![\w.])(?:(\d+) ?[x*] ?)?(\d+(?:\.\d+)?)(ml|l|mg|gm|kg|pc)\b(?: ?[x*] ?(\d+)\b)?/g;
 const COUNT =
   /\b(?:pack|set|box|lot|combo|bundle|case)(?: of|-)? ?(\d+)\b|(?<![\w.])(\d+)[ -]?(?:packs?|pk|sets?|pairs?)\b|^(\d+) ?x |\((?:x ?(\d+)|(\d+) ?x)\)|\b(?:qty|quantity)[: ]*(\d+)\b/g;
-/** Words of which only one can be true. */
-const EITHER: [string, RegExp][] = [
-  ["buds", /\b(?:tws|true wireless|earbuds?)\b/],
-  ["neckband", /\bneckband\b/],
-  ["over", /\b(?:over|on)[ -]the[ -]ear\b|\b(?:over|on)[ -]ear\b/],
-];
-const PLUG: [string, RegExp][] = [
-  ["c", /\b(?:usb|type)[ -]?c\b/],
-  ["lightning", /\blightning\b/],
-  ["micro", /\bmicro[ -]?usb\b/],
-];
-const WEARER: [string, RegExp][] = [
-  ["men", /\b(?:men|mens|man)\b/],
-  ["women", /\b(?:women|womens|woman|ladies)\b/],
-  ["children", /\b(?:kids?|boys?|girls?|children|baby)\b/],
-];
-
 type Known = string | undefined;
 /** A field and the title must not contradict each other. */
 const agree = (field: Known, title: Known) =>
@@ -300,7 +287,8 @@ function gtinOf(raw: string | null): Known {
 function read(offer: Offer) {
   const { attributes, key } = offer;
   const title = clean(offer.title);
-  const text = `${title} | ${clean(offer.variantText ?? "")}`;
+  const line = clean(offer.variantText ?? "");
+  const text = `${title} | ${line}`;
   const words = wordsOf(title);
   const brand =
     // Meesho's "brand" is its supplier.
@@ -330,8 +318,6 @@ function read(offer: Offer) {
   ))
     if (n && unit && UNIT.has(unit) && !/^(?:[gt]b|pc)$/.test(unit))
       note(unit, String(Number(n)));
-  for (const [group, list] of Object.entries({ EITHER, PLUG, WEARER }))
-    for (const [value, re] of list) if (re.test(text)) note(group, value);
   const size = clean(attributes.size ?? "").replace(/^size /, "");
   const told =
     /\bsize[: ]*((?:uk|us|eu|ind)? ?\d+(?:\.\d+)?|xs|s|m|x*l)\b/.exec(
@@ -343,7 +329,6 @@ function read(offer: Offer) {
     words,
     brand: NO_BRAND.has(brand) ? "" : brand,
     kind,
-    kinds,
     pack,
     specs,
     storageGb: agree(attributes.storageGb?.toString(), mem.storageGb),
@@ -362,17 +347,10 @@ function read(offer: Offer) {
           : "new",
     bundle: attributes.bundle === true || BUNDLE.test(text),
     extra: ACCESSORY.test(text.replace(IN_THE_BOX, " ")),
-    /** Everything in the full text that may tell two models apart. */
-    marks: [
-      ...new Set([
-        ...wordsOf(text).filter((word) => MODEL_WORDS.has(word)),
-        ...Array.from(text.matchAll(GENERATION), ([found]) => join([found])),
-      ]),
-    ].sort(),
-    /** Words in another script or other digits: not understood. */
-    foreign: wordsOf(text)
-      .filter((word) => /[^\p{ASCII}]/u.test(word))
-      .sort(),
+    /** Every word but the pack, for the last look at what one side lacks. */
+    said: wordsOf(
+      `${kind === "packed" ? pack.nameText : title.replace(COUNT, " ")} | ${line}`,
+    ),
     // Core allows 300 characters, so a title that long was probably cut.
     cut: offer.title.length >= 300,
     pricePaise: offer.pricePaise,
@@ -522,8 +500,6 @@ const modelNotEqual: Rule = (a, b, kind) => {
     if (!models.equal || !models.enough) return missing("model");
     if (!["phone", "tablet", "earphones", "speaker", "packed"].includes(kind))
       return missing("modelNumber");
-    if (kind !== "packed" && a.marks.join() !== b.marks.join())
-      return missing("model");
   }
   if (codes.length)
     return conflict(
@@ -576,6 +552,22 @@ const conflictingSpecs: Rule = (a, b, kind) => {
   return;
 };
 
+/** Does `a` say something that `b` doesn't and that may matter? */
+function lacks(a: Side, b: Side, kind: string) {
+  const brand = a.brand || b.brand;
+  const packed = kind === "packed";
+  const known = new Set([
+    ...b.said,
+    ...(a.colour ?? "").split(" "),
+    ...(compareModels(a, b, packed).equal ? modelWords(a, brand, packed) : []),
+    ...a.words.slice(0, spells(a.words, brand)),
+  ]);
+  return a.said.some(
+    (word) =>
+      !known.has(word) && !HARMLESS.has(word) && !/^\d+[gt]b$/.test(word),
+  );
+}
+
 const detailsMissing: Rule = (a, b, kind) => {
   const names = new Set<AttributeName>();
   // Said by one side only counts for every kind of product.
@@ -593,16 +585,7 @@ const detailsMissing: Rule = (a, b, kind) => {
   // Two used items or two bundles are not alike by that word alone.
   if (a.condition !== "new") names.add("condition");
   if (a.bundle) names.add("bundle");
-  if (a.kinds.join() !== b.kinds.join() && a.kinds.length && b.kinds.length)
-    names.add("kind");
-  const hours = !a.specs.has("h") !== !b.specs.has("h");
-  if (
-    a.cut ||
-    b.cut ||
-    a.foreign.join() !== b.foreign.join() ||
-    // One name is sold with 25, 50 and 60 hours.
-    (hours && kind === "earphones" && !equalCode(a, b) && !equalGtin(a, b))
-  )
+  if (a.cut || b.cut || lacks(a, b, kind) || lacks(b, a, kind))
     names.add("specs");
   return names.size ? missing(...names) : undefined;
 };
