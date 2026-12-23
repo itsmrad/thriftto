@@ -137,6 +137,7 @@ export function storePage(provider, opts = {}) {
     );
   });
   let waiting;
+  const timers = [];
   const take = () => {
     document.querySelector("[role=dialog]").remove();
     document.querySelector("#outer").innerHTML = head(after);
@@ -166,6 +167,8 @@ export function storePage(provider, opts = {}) {
     document,
     presses,
     opened: () => opened,
+    /** Something the store does after so many waits of the app. */
+    later: (n, run) => timers.push({ n, run }),
     header: () => document.querySelector("#bar").textContent,
     /** Runs what the app injects, all its waits at once, and gives back what the page said. */
     run(script, href, extraGlobals = {}) {
@@ -182,6 +185,7 @@ export function storePage(provider, opts = {}) {
         Event: dom.Event,
         HTMLInputElement: dom.HTMLInputElement,
         setTimeout: (fn) => {
+          for (const timer of timers) if (!--timer.n) timer.run();
           if (waiting && !--waiting.n) {
             document.querySelector("[role=dialog]")?.append(waiting.button);
             waiting = undefined;

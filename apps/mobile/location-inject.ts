@@ -375,6 +375,10 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
+  if (deliveryChip && target.provider === "blinkit") {
+    const line = visible('[class*="LocationBar__Subtitle"]', el)[0];
+    if (line) return blinkitHeader(line);
+  }
   // Without a PIN these headers must name the area and its city: "Sector 5" is in more than one.
   if (deliveryChip && nameOnly()) return provesChosen(el, shownPlace(el));
   return (
@@ -382,6 +386,65 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
     !!words(target.locality) &&
     ` ${text} `.includes(` ${words(target.locality)} `)
   );
+}
+
+/** The row's own name is our area, and its city is ours: a market or a sector in another city isn't. */
+function namesOurs(address: HTMLElement, list: string) {
+  const { area, city } = chosenPlace();
+  const isCity = (part = "") => !!city && cityName(part) === cityName(city);
+  const lines = shownPlace(address).length;
+  let row = address;
+  while (
+    row.parentElement &&
+    !row.matches(list) &&
+    shownPlace(row).length === lines
+  )
+    row = row.parentElement;
+  const [name, ...place] = shownPlace(row);
+  // A label such as "Home" before it makes it an address of the user's own.
+  if (name !== area || !words(label(row)).startsWith(area)) return false;
+  if (place.indexOf("india") !== place.length - 1) return false;
+  const last = place.at(-2) ?? "";
+  const state = stateName(last);
+  return (
+    isCity(last) || (!!state && fitsPin(state) && isCity(place.at(-3) ?? ""))
+  );
+}
+
+const blinkitList = '[class*="LocationSearchList__LocationListContainer"]';
+/**
+ * Blinkit puts a sector or a street between the area and the city: "DLF Phase 5, Sector 43, Gurugram". That is
+ * how it writes our place, unless the area is only a number: one city can have two of "Sector 5".
+ * Gives the parts without them, or nothing where anything else stands there: that may be another place.
+ */
+function blinkitParts([name = "", ...rest]: string[]) {
+  const { city } = chosenPlace();
+  const at = rest.findIndex(
+    (part) => !!city && cityName(part) === cityName(city),
+  );
+  const between = rest.slice(0, Math.max(at, 0));
+  const numbered =
+    /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|stage)$/;
+  const street =
+    /\b(?:sector|block|phase|pocket|ward|stage|road|rd|marg|street|lane|main|cross)\b/;
+  if (
+    at < 0 ||
+    (between.length &&
+      (numbered.test(name) ||
+        !between.every((part) => street.test(part)) ||
+        !onlyStreets(between, city)))
+  )
+    return;
+  return [name, ...rest.slice(at)];
+}
+const blinkitRow = (row: HTMLElement) =>
+  namesOurs(row, blinkitList) && !!blinkitParts(shownPlace(row));
+/** Blinkit cuts a long header off: what stands before the dots counts as nothing. */
+function blinkitHeader(line: HTMLElement) {
+  const parts = shownPlace(line);
+  if (/(?:…|\.{3})\s*$/.test(line.textContent ?? "")) parts.pop();
+  const place = blinkitParts(parts);
+  return !!place && provesChosen(line, place);
 }
 
 /** Instamart's address has no marker of its own; it sits on the account icon's line. */
@@ -721,6 +784,10 @@ function sync() {
   let shownAtPress = "";
   let lineAtPress: HTMLElement | undefined;
   let changed = false;
+  /** The look in which Blinkit's own question was answered with "Select manually". */
+  let asked = 0;
+  /** In how many looks in a row the header has shown our place. */
+  let held = 0;
   let stable: HTMLElement | undefined;
   let shown: HTMLElement | undefined;
   let interrupted = false;
@@ -898,6 +965,39 @@ function sync() {
         return setTimeout(step, 300);
       }
     }
+    // On a first visit Blinkit offers its app and asks for a place before anything else can be reached.
+    if (target.provider === "blinkit" && !target.check) {
+      const says = (selector: string, text: RegExp) => {
+        const found = visible(selector).filter(
+          (el) =>
+            !el.children.length &&
+            text.test(label(el)) &&
+            !el.closest("form,a[href]"),
+        );
+        return found.length === 1 && found[0] && pressable(found[0])
+          ? found[0]
+          : undefined;
+      };
+      const offer = !dismissed && says("body *", /^continue on web$/i);
+      // Known by its box, which offers the app too and is no part of the page itself.
+      let box = offer ? offer.parentElement : null;
+      while (box && !/download the app now/i.test(label(box)))
+        box = box.parentElement;
+      const web =
+        box &&
+        box !== document.body &&
+        !box.querySelector('[class*="LocationBar__"]') &&
+        offer;
+      // "Use my location" stands beside it, and is never pressed.
+      const manual =
+        !asked && says('[class*="GetLocationModal__"] *', /^select manually$/i);
+      if (web || manual) {
+        if (web) dismissed = true;
+        else asked = ticks;
+        (web || manual || undefined)?.click();
+        return setTimeout(step, 300);
+      }
+    }
     const chips = deliveryChips(header);
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
     const chip = chips.length === 1 ? chips[0] : undefined;
@@ -1056,11 +1156,17 @@ function sync() {
       !!chip &&
       matches(chip, pinRequired, true) &&
       !(target.moved && namesElsewhere(chip));
+    held = matched ? held + 1 : 0;
     const rows = saved
       ? savedRows
       : visible(
           '[role=listbox] [role=option],[role=dialog] [role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[class*="LocationSearchList__LocationListItem"],.pac-item,[aria-label*="location suggestion" i],[class*="AddressSearch"] li,[class*="LocationSearch"] li,[data-testid*="location-result" i],.AddressListModal__search-results .AddressListModal__search-result-item',
         );
+    const blinkitRows =
+      target.provider === "blinkit"
+        ? visible('[class*="LocationSearchList__LocationDetailContainer"]')
+        : [];
+    if (blinkitRows.length) rows.splice(0, rows.length, ...blinkitRows);
     const basketPicker =
       target.provider === "bigbasket" &&
       field?.closest(".chakra-modal__content");
@@ -1245,6 +1351,15 @@ function sync() {
       setTimeout(step, 300);
       return;
     }
+    // Blinkit's header can show the row that was pressed before the store has taken it.
+    if (
+      closed &&
+      matched &&
+      target.provider === "blinkit" &&
+      selected &&
+      held < 2
+    )
+      return setTimeout(step, 300);
     if (closed && matched) return verdict("synced");
     if (
       (target.provider === "bigbasket" ||
@@ -1269,13 +1384,23 @@ function sync() {
           : closed && !pinShown && !elsewhere && !changed;
       return verdict(usable ? "unknown" : "manual");
     }
-    if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
+    if (
+      opened &&
+      !retried &&
+      !asked &&
+      !typed &&
+      !selected &&
+      closed &&
+      ticks >= 16
+    ) {
       opened = false;
       retried = true;
     }
     if (
       !opened &&
       closed &&
+      // "Select manually" may open the list by itself: about 3 s for that.
+      (!asked || ticks - asked > 10) &&
       !selected &&
       !typed &&
       !(target.provider === "instamart" && detected) &&
@@ -1401,6 +1526,7 @@ function sync() {
             });
         }
       }
+      if (blinkitRows.length) choices = rows.filter(blinkitRow);
       // Only an address row is pressed: nothing that agrees to something, and no saved address of another area.
       const found = choices.length;
       const area = words(target.locality.split(",")[0] ?? "");
@@ -1441,7 +1567,11 @@ function sync() {
         selected = true;
         if (__DEV__) trace("choose", rows.indexOf(choice));
         elsewhere = false;
-        choose(choice);
+        // The press goes to the name in Blinkit's row: seen to work there.
+        choose(
+          visible('[class*="LocationSearchList__LocationLabel"]', choice)[0] ??
+            choice,
+        );
       }
       stable = choice;
     } else if (selected && !confirmed && dialogs.length === 1 && dialogs[0]) {
