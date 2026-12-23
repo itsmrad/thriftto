@@ -738,17 +738,29 @@ function minutesRows(stood: Set<string>) {
         hasOurCity(minutesPlace(el)),
     ),
   );
-  const others = innermost(
-    fresh.filter((el) =>
-      minutesPlace(el).some(
-        (part) =>
-          part === "india" ||
-          endsInState(part) ||
-          !!stateName(part) ||
-          hasOurCity([part]),
-      ),
-    ),
-  ).filter((el) => !ours.some((row) => row.contains(el)));
+  const address = (el: Element) =>
+    minutesPlace(el).some(
+      (part) =>
+        part === "india" ||
+        endsInState(part) ||
+        !!stateName(part) ||
+        hasOurCity([part]),
+    );
+  const others = innermost(fresh.filter(address)).filter((el) => {
+    if (ours.some((row) => row.contains(el))) return false;
+    // A suggestion has a name beside its address. A line alone beside our row is a note on it, whatever it ends in.
+    let box: Element = el;
+    for (
+      let up = el.parentElement;
+      up && !ours.some((row) => up?.contains(row));
+      up = up.parentElement
+    )
+      box = up;
+    const all = words(box.textContent ?? "");
+    return [...box.querySelectorAll("*")].some(
+      (part) => address(part) && words(part.textContent ?? "") !== all,
+    );
+  });
   return { ours, rows: [...ours, ...others] };
 }
 /** The row, from its name on, or any box around it up to the whole row, stood there before we typed. */
@@ -846,6 +858,8 @@ function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const whole = wholeRow(row, rows);
   return (
     !!place &&
+    // Every suggestion ends so. One that ends in a PIN is an address of the user's own.
+    place.at(-1) === "india" &&
     provesChosen(row, place) &&
     !binds(whole) &&
     // A name, a label or a phone number beside it, but how far away it is says nothing.

@@ -303,6 +303,47 @@ test('Minutes: words beside a row stay its own, also when they end in "India"', 
   }
 });
 
+test('Minutes: a note that ends in a state and "India" is no suggestion, and the saved address beside it stays', () => {
+  const line = (top, text) => `<div ${at(top, 20)}>${text}</div>`;
+  const address = line(150, "DLF Phase 1, Gurugram 122002");
+  for (const said of [
+    "Mum lives in Haryana India",
+    "Mum's flat Haryana India",
+    "Mum lives in Gurgaon Haryana India",
+    "Mum lives in Haryana, India",
+    "Mum, India",
+  ])
+    for (const [name, inside] of [
+      ["a line of its own", address + line(172, said)],
+      ["in a box", `${address}<div ${at(172, 20)}>${line(172, said)}</div>`],
+      [
+        "with a label",
+        `${address}<div ${at(172, 44)}>${line(172, "Note")}${line(194, said)}</div>`,
+      ],
+      [
+        "beside an address that ends like a suggestion",
+        `<div ${at(150, 44)}>${line(150, "DLF Phase 1")}${line(172, "Sector 26 Gurgaon Haryana India")}</div>${line(196, said)}`,
+      ],
+    ]) {
+      const list = `<div id="moved" ${at(150, 70)}>${inside}</div>`;
+      const { pressed } = inWindow(list, { ...PHASE, own: "" });
+      assert.deepEqual(pressed, [], `${said}, ${name}`);
+    }
+});
+
+test("Minutes: our own row is still pressed beside a suggestion without commas", () => {
+  for (const other of [
+    "Sector 26 Gurgaon Haryana India",
+    "Sector 62 Noida Uttar Pradesh India",
+  ]) {
+    const list =
+      row(0, "DLF Phase 1", "Sector 26 Gurgaon Haryana India") +
+      row(1, "Sample Road", other);
+    const { pressed } = inWindow(list, { ...PHASE, own: "" });
+    assert.deepEqual(pressed, ["row0"], other);
+  }
+});
+
 test("Minutes: a suggestion of another place is the user's", () => {
   const one = (name, rest) => row(0, name, rest);
   for (const [name, list] of [
