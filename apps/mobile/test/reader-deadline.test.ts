@@ -1390,3 +1390,21 @@ test("JioMart's own question for a place counts with products behind it", () => 
     "ok",
   );
 });
+
+test("BigBasket's cards that come late get the same time for their minutes as cards that come at once", (t) => {
+  // The place stands, every card has its price; only the "10 mins" on them follows 2 s later.
+  for (const cardsAt of [2_000, 9_000, 14_000]) {
+    const run = play(t, {
+      provider: "bigbasket",
+      ends: [1_000],
+      page: (ms) =>
+        ms < cardsAt
+          ? "<main></main>"
+          : ms < cardsAt + 2_000
+            ? listing("bigbasket", 2).replaceAll("10 mins", "")
+            : listing("bigbasket", 2),
+    });
+    assert.equal(run.outcome, "found", `cards after ${cardsAt} ms`);
+    assert.equal(run.count, 2, `cards after ${cardsAt} ms`);
+  }
+});

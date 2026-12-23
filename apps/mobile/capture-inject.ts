@@ -75,6 +75,8 @@ let submit =
     ? nowSearch(view.__thrifttoQuery)
     : undefined;
 
+/** When this page first had products. */
+let cardsAt: number | undefined;
 let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
@@ -300,6 +302,7 @@ function poll() {
       rows = report.candidates;
     }
   }
+  if (rows.length) cardsAt ??= Date.now();
   const covered = page === "covered";
   // The store's words don't end the wait: "0 Items" may be the basket's counter.
   const pending =
@@ -310,7 +313,8 @@ function poll() {
     !rows.length ||
     // Its long wait is for a page without products: goods that only come later are told as soon as before.
     (url.hostname === "www.bigbasket.com" &&
-      elapsed < 8_000 &&
+      // Their minutes can follow the products, however late those came.
+      Date.now() - (cardsAt ?? 0) < 8_000 &&
       !rows.some((row) => row.quickService === true));
   if (waitingForCards) steady = undefined;
   // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
