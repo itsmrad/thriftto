@@ -226,7 +226,6 @@ export function instamartBusy() {
 }
 const shared = {
   originWhitelist: ["*"],
-  sharedCookiesEnabled: true,
   setSupportMultipleWindows: false,
   javaScriptCanOpenWindowsAutomatically: false,
   webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,

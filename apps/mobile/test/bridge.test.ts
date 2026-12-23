@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import {
@@ -282,4 +282,17 @@ test("visible store sheets load third-party frames such as reCAPTCHA but not new
     source("Stores"),
     /if \(request\.isTopFrame === false\) return false;/,
   );
+});
+
+// On iPhone the copying wrote the app's own, older list over the browser's: a renewed sign-in fell back, an ended one returned.
+test("no page copies the app's cookie list into the browser's", () => {
+  const app = new URL("../", import.meta.url);
+  const files = readdirSync(app).filter((name) => /\.tsx?$/.test(name));
+  assert.ok(files.includes("Stores.tsx") && files.includes("Shop.tsx"));
+  for (const name of files)
+    assert.doesNotMatch(
+      readFileSync(new URL(name, app), "utf8"),
+      /sharedCookiesEnabled(?!\?: boolean;|: false\b)/,
+      name,
+    );
 });

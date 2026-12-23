@@ -412,7 +412,6 @@ export default function Shop({
             source: { uri },
             style: s.web,
             originWhitelist: ["*"],
-            sharedCookiesEnabled: true,
             setSupportMultipleWindows: false,
             javaScriptCanOpenWindowsAutomatically: false,
             allowsBackForwardNavigationGestures: true,
