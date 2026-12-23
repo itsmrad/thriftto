@@ -1959,26 +1959,28 @@ export function StorePage({
         ) : (
           browser
         )}
-        {strip}
-        {reconcile && (
-          <Button
-            accessibilityLabel={`I checked my cart on ${name}`}
-            disabled={!loaded}
-            onPress={reconcile}
-            style={[s.done, s.stripButton]}
-          >
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
-              maxFontSizeMultiplier={1.2}
-              style={s.doneLabel}
+        {/* Around its content: Android gives an empty one no height, and the phone's home bar crossed the strip. */}
+        <SafeAreaView edges={["bottom"]} style={strip && s.foot}>
+          {strip}
+          {reconcile && (
+            <Button
+              accessibilityLabel={`I checked my cart on ${name}`}
+              disabled={!loaded}
+              onPress={reconcile}
+              style={[s.done, s.stripButton]}
             >
-              I checked my cart on {name}
-            </Text>
-          </Button>
-        )}
-        <SafeAreaView edges={["bottom"]} />
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+                maxFontSizeMultiplier={1.2}
+                style={s.doneLabel}
+              >
+                I checked my cart on {name}
+              </Text>
+            </Button>
+          )}
+        </SafeAreaView>
       </SafeAreaView>
     </Modal>
   );
@@ -3296,6 +3298,7 @@ const s = StyleSheet.create({
   instructions: { paddingHorizontal: 20, paddingBottom: 12 },
   heading: { flex: 1, alignItems: "center" },
   hint: { color: c.muted, fontSize: 12, lineHeight: 16 },
+  foot: { borderColor: c.border, borderTopWidth: StyleSheet.hairlineWidth },
   strip: {
     height: 44,
     flexDirection: "row",

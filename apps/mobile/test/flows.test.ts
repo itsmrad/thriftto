@@ -9515,8 +9515,19 @@ test("in every store and mode the page starts right under the bar, with one shor
             assert.ok(Number(hint.props.maxFontSizeMultiplier) <= 1.3);
             assert.ok(hint.props.accessibilityLabel);
           }
-          const below = parts.slice(web + 1).filter((n) => n.children);
+          // What stands below is inside the one part that keeps clear of the phone's home bar.
+          const [foot, ...others] = parts.slice(web + 1);
+          assert.ok(foot && !others.length, what);
+          assert.equal(foot.type, "SafeArea", what);
+          assert.equal(String(foot.props.edges), "bottom", what);
+          assert.equal(style(foot).height, undefined, what);
+          const below = (foot.children ?? []) as Shown[];
           assert.ok(below.length <= 1, what);
+          assert.equal(
+            "borderTopWidth" in style(foot),
+            below.length === 1 && !checked,
+            `${what}: a line on top of the strip only`,
+          );
           for (const strip of below) {
             strips++;
             assert.equal(style(strip).height, 44, what);
@@ -9553,4 +9564,22 @@ test("in every store and mode the page starts right under the bar, with one shor
         act(() => renderer.unmount());
       }
   assert.ok(strips > 0);
+});
+
+test("a long place ends in dots after the words that say what to do, on one line", () => {
+  const zepto = zeptoPage({ locality: "Banjara Hills Road No. 12, Hyderabad" });
+  zepto.load();
+  zepto.answer("manual");
+  const { props } = zepto.renderer.root.findByProps({
+    accessibilityLabel:
+      "Finish location on Zepto. Choose Banjara Hills Road No. 12, Hyderabad and tap Done.",
+  });
+  assert.equal(
+    props.children,
+    "Tap Done after picking Banjara Hills Road No. 12",
+  );
+  assert.equal(props.numberOfLines, 1);
+  // Cut at the end, which is also what a phone does by itself.
+  assert.equal(props.ellipsizeMode ?? "tail", "tail");
+  act(() => zepto.renderer.unmount());
 });
