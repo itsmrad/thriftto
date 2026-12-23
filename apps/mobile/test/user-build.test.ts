@@ -4,9 +4,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const app = join(import.meta.dirname, "..");
-const files = globSync(["*.{ts,tsx,json}", "{basket,engine,plugins}/**/*.ts"], {
-  cwd: app,
-}).map((name) => ({ name, code: readFileSync(join(app, name), "utf8") }));
+const files = globSync(
+  ["*.{ts,tsx,json}", "{basket,engine,plugins,shop}/**/*.{ts,tsx}"],
+  {
+    cwd: app,
+  },
+).map((name) => ({ name, code: readFileSync(join(app, name), "utf8") }));
 
 test("a build for users has no switch that only a test build may have", () => {
   assert.ok(files.length > 50);

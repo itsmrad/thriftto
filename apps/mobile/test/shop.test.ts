@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -131,6 +131,7 @@ function load(mock?: string, extra: readonly object[] = others) {
           const stub = stubs[id] as { default?: unknown };
           return stub.default ? { __esModule: true, ...stub } : stub;
         }
+        if (id === "../WebView") return file("../WebView.tsx");
         if (id.startsWith("./"))
           return file(
             /\.ts$/.test(id)
@@ -980,24 +981,16 @@ test("the bar names another site when the shop's page has moved there", async (t
   await moved("https://www.amazon.in.evil.test/ap/signin");
   assert.match(s.text(), /www\.amazon\.in\.evil\.test\nNot Amazon’s own page/);
   assert.doesNotMatch(s.text(), /Its own page/);
+  // Cut off, it would read like the shop's own.
+  const [host] = s.renderer.root.findAll(
+    ({ type, props }) =>
+      String(type) === "Text" && props.accessibilityRole === "header",
+  );
+  assert.equal(host?.props.numberOfLines, undefined);
   for (const url of ["https://www.amazon.in/ap/signin", "about:blank"]) {
     await moved(url);
     assert.match(s.text(), /Amazon\nIts own page/, url);
   }
-});
-
-// On iPhone it writes the app's own, older list over the browser's, for every
-// site: a grocery store's renewed sign-in would fall back.
-test("no page of shop/ copies the app's cookie list into the browser's", () => {
-  const folder = new URL("../shop/", import.meta.url);
-  const files = readdirSync(folder);
-  assert.ok(files.includes("ShopVisit.tsx") && files.includes("ShopPages.tsx"));
-  for (const name of files)
-    assert.doesNotMatch(
-      readFileSync(new URL(name, folder), "utf8"),
-      /sharedCookiesEnabled/,
-      name,
-    );
 });
 
 test("readProduct for the tracker", async (t) => {

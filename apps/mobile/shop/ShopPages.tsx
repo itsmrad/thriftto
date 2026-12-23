@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useWindowDimensions, View } from "react-native";
-import type { WebView } from "react-native-webview";
+import type { WebView } from "../WebView";
 import {
   type Load,
   mountedLoads,

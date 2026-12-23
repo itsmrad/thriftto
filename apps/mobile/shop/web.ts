@@ -1,6 +1,6 @@
 import type { ComponentType, Ref } from "react";
-import { WebView } from "react-native-webview";
 import { mock } from "../mock-origin.ts";
+import { WebView } from "../WebView";
 
 type Event<T> = { nativeEvent: T };
 // Platform prop types intersect to never under exactOptionalPropertyTypes.

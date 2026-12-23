@@ -1,11 +1,11 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { BackHandler, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import type { WebView } from "react-native-webview";
 import { visibleDecision } from "../bridge";
 import { mock } from "../mock-origin";
 import { space, type as t } from "../tokens";
 import { Button, palette as c, confirmExternal, Icon } from "../ui";
+import type { WebView } from "../WebView";
 import { limiter, onShop, type ShopSource } from "./run";
 import { fromPage, toPage, Web } from "./web";
 
@@ -49,7 +49,12 @@ export function ShopVisit({
           <Icon name="back" />
         </Button>
         <View style={s.names}>
-          <Text accessibilityRole="header" numberOfLines={1} style={s.name}>
+          <Text
+            accessibilityRole="header"
+            // Another site's address stays whole: its end says whose page it is.
+            numberOfLines={elsewhere ? undefined : 1}
+            style={s.name}
+          >
             {elsewhere ?? source.name}
           </Text>
           <Text numberOfLines={1} style={s.note}>

@@ -287,8 +287,13 @@ test("visible store sheets load third-party frames such as reCAPTCHA but not new
 // On iPhone the copying wrote the app's own, older list over the browser's: a renewed sign-in fell back, an ended one returned.
 test("no page copies the app's cookie list into the browser's", () => {
   const app = new URL("../", import.meta.url);
-  const files = readdirSync(app).filter((name) => /\.tsx?$/.test(name));
-  assert.ok(files.includes("Stores.tsx") && files.includes("Shop.tsx"));
+  const files = ["", "shop/"].flatMap((folder) =>
+    readdirSync(new URL(folder, app))
+      .filter((name) => /\.tsx?$/.test(name))
+      .map((name) => folder + name),
+  );
+  for (const name of ["Stores.tsx", "Shop.tsx", "shop/ShopVisit.tsx"])
+    assert.ok(files.includes(name), name);
   for (const name of files)
     assert.doesNotMatch(
       readFileSync(new URL(name, app), "utf8"),
