@@ -2707,7 +2707,8 @@ async function zeptoPriceCheck(t, page) {
 }
 test("after a check in an open page's price check, Retry checks the prices once more", async (t) => {
   const ui = await zeptoPriceCheck(t, "captcha");
-  assert.match(ui.text(), new RegExp(check));
+  // The page says why, not that the prices couldn't be verified.
+  assert.doesNotMatch(ui.text(), /Couldn’t verify prices/);
   const [web] = ui.webs();
   const script = ui.script(web.source.uri);
   // Nothing the page does by itself reads it again.
@@ -2718,6 +2719,13 @@ test("after a check in an open page's price check, Retry checks the prices once 
   await placedOnOpenPage(ui);
   assert.equal(ui.loads.length, loads + 1);
   assert.match(ui.loads.at(-1), /zepto\.com\/search/);
+  // The tap's own answer clears the stop.
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  if (has(ui, "Close store list")) ui.label(/^Zepto, Connected/);
+  else {
+    await openStores(ui);
+    ui.label(/^Zepto, Connected/);
+  }
 });
 test("Try again on a refused account page reads it again", async (t) => {
   const ui = await results(t);
