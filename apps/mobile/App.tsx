@@ -569,6 +569,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   const syncRun = useRef(0);
   /** The setup run that follows the user's own choice of a place. */
   const placedRun = useRef(-1);
+  /** Location questions that a run has answered: its second try leaves them alone. */
+  const shared = useRef(new Set<string>());
   const [retried, setRetried] = useState<Provider[]>([]);
   /** Stores whose lost place is set again by itself: one try, and what fails is the user's to finish. */
   const [placing, setPlacing] = useState<Provider[]>([]);
@@ -2295,7 +2297,12 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
               displayArea={area}
               page={{
                 ...setupPage(provider, "address"),
-                placed: placedRun.current === runId && !recheck && !retry,
+                placed:
+                  placedRun.current === runId &&
+                  !recheck &&
+                  // A lost place is set again by the app, not by the user.
+                  !placing.includes(provider) &&
+                  !shared.current.has(`${runId}:${provider}`),
               }}
               pin={area.pin}
               locality={area.locality}
@@ -2327,6 +2334,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                 complete();
                 if (moved) setDoubted((stores) => [...stores, provider]);
               }}
+              answering={() => shared.current.add(`${runId}:${provider}`)}
               accepted={(missing) =>
                 located.current.set(`${runId}:${provider}`, missing)
               }

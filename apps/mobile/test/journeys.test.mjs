@@ -916,6 +916,61 @@ test("Instamart's kept search page closes before its setup goes on", async (t) =
   assert.deepEqual(syncing(ui), ["www.swiggy.com"]);
 });
 
+/**
+ * Sets the first place. The first try of each store that has a location question of its own ends as `end`
+ * says; it returns which of their tries were told that the place was just set.
+ */
+async function placedTries(t, end) {
+  const ui = await launch(t, true);
+  await pickArea(ui);
+  const tries = { bigbasket: [], swiggy: [] };
+  for (let i = 0; i < 80; i++) {
+    const web = ui
+      .webs()
+      .find((web) => web.injectedJavaScript?.includes("location-ready"));
+    if (!web) {
+      await ui.tick(0);
+      continue;
+    }
+    const script = await ui.load(web);
+    const target = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    const store = Object.keys(tries).find((name) => hostOf(web).includes(name));
+    if (store) tries[store].push(!!target.placed);
+    if (store && tries[store].length === 1) await end(ui, web, target.token);
+    else await ui.send(web, `thriftto-location:${target.token}:address`);
+  }
+  return tries;
+}
+const pageError = (_, web) =>
+  act(async () => web.onError({ nativeEvent: { url: web.source.uri } }));
+for (const [name, end] of [
+  ["failed to load", pageError],
+  ["stayed silent", (ui) => ui.tick(61_000)],
+])
+  test(`after a page that ${name}, the setup's second try may still answer the location question`, async (t) => {
+    assert.deepEqual(await placedTries(t, end), {
+      bigbasket: [true, true],
+      swiggy: [true, true],
+    });
+  });
+test("a location question that was answered once is not answered again by the setup's second try", async (t) => {
+  const tries = await placedTries(t, async (ui, web, token) => {
+    await ui.send(web, `thriftto-location:${token}:shared:0`);
+    await pageError(ui, web);
+  });
+  assert.deepEqual(tries, { bigbasket: [true, false], swiggy: [true, false] });
+});
+test("a store that refuses gets no second try at its location question", async (t) => {
+  const tries = await placedTries(t, (_, web) =>
+    act(async () =>
+      web.onHttpError({
+        nativeEvent: { url: web.source.uri, statusCode: 403 },
+      }),
+    ),
+  );
+  assert.deepEqual(tries, { bigbasket: [true], swiggy: [true] });
+});
+
 test("an Instamart setup cut short after its place was accepted only checks prices again", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(null, { status: 404 }),

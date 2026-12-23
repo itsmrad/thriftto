@@ -746,6 +746,7 @@ export function StorePage({
   background = false,
   hurry = false,
   synced,
+  answering,
   accepted,
   located,
   checkOnly = false,
@@ -771,6 +772,8 @@ export function StorePage({
   /** Another store waits: a set-up page that stays silent gives up its place early. */
   hurry?: boolean;
   synced?: () => void;
+  /** The page's own location question is about to be answered. */
+  answering?: () => void;
   /** The store took the location; only its prices are left to check. */
   accepted?: (pinNotShown: boolean) => void;
   /** Set on a retry after that, to skip the location page. */
@@ -1621,6 +1624,7 @@ export function StorePage({
               }
               if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
                 pressed.current = state.slice(7);
+                answering?.();
                 return;
               }
               if (state === "waiting") return setBlank(true);
