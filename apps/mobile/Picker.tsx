@@ -290,16 +290,16 @@ export function ProductSheet({
           </View>
         </ScrollView>
         <SafeAreaView edges={["bottom"]} style={s.bar}>
-          <View style={s.grow}>
+          <View style={large ? s.whole : s.grow}>
             <Text style={s.barPrice}>{count > 1 ? total : price(value)}</Text>
-            <Text numberOfLines={1} style={s.meta}>
+            <Text numberOfLines={2} style={s.meta}>
               {group.pack} · {name}
             </Text>
           </View>
           {stale ? (
             <Button
               accessibilityLabel="Re-check prices"
-              style={s.outline}
+              style={[s.outline, large && s.fill]}
               onPress={() => {
                 close();
                 refresh();
@@ -339,7 +339,7 @@ export function ProductSheet({
                   add(item, count);
                   close();
                 }}
-                style={s.primary}
+                style={[s.primary, large && s.fill]}
               >
                 <Text style={s.primaryText}>Add</Text>
               </Button>
@@ -349,7 +349,7 @@ export function ProductSheet({
               accessibilityLabel={`Add ${item.label} from ${name}`}
               disabled={!limit}
               onPress={() => setQuantity(1)}
-              style={s.primary}
+              style={[s.primary, large && s.fill]}
             >
               <Text style={s.primaryText}>
                 {!item.available
@@ -491,6 +491,7 @@ const s = StyleSheet.create({
     justifyContent: "flex-start",
     gap: space.m,
     minHeight: 56,
+    paddingVertical: space.s,
     borderRadius: 0,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: c.border,
@@ -509,8 +510,11 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   radioOn: { backgroundColor: c.green, borderColor: c.green },
+  whole: { width: "100%" },
+  fill: { flexGrow: 1 },
   bar: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: space.s,
     paddingHorizontal: space.l,
@@ -539,7 +543,7 @@ const s = StyleSheet.create({
   primary: {
     minHeight: 52,
     minWidth: 112,
-    paddingHorizontal: space.xl,
+    paddingHorizontal: space.l,
     borderRadius: radius.l,
     backgroundColor: c.green,
   },
