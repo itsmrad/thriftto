@@ -17,6 +17,7 @@ export function parse(text) {
         location: match[3],
         ms: Number(match[4]),
         search: match[5],
+        total: Number(match[6]),
       });
     else if (line.startsWith("LOAD ")) {
       const url = line.slice(5);
@@ -48,7 +49,7 @@ export function judge(
   for (const store of stores) {
     const got = rows.filter((row) => row.store === store);
     lines.push(
-      `${store} ${got.map((row) => `location=${row.location}:${row.ms}ms,search=${row.search}`).join(" | ") || "no result"}`,
+      `${store} ${got.map((row) => `location=${row.location}:${row.ms}ms,search=${row.search}:${row.total}ms`).join(" | ") || "no result"}`,
     );
     if (got.length !== RUNS) missing = true;
     if (kind === "confirmed")
@@ -160,6 +161,46 @@ export function late({ rows, later }, text, stores) {
   };
 }
 
+/** The page before's answer says "sign in", so taking it would show. */
+export function refused({ rows, later }, text, stores) {
+  const marks = {};
+  for (const [, mark] of text.matchAll(/^PUSHED \S+ \S+ (.+)$/gm))
+    marks[mark] = (marks[mark] ?? 0) + 1;
+  const sent = (marks.asked ?? 0) + (marks["handed-code"] ?? 0);
+  const got = rows.filter((row) => stores.includes(row.store));
+  const taken =
+    got.some((row) =>
+      [row.location, row.search].includes("attention_login"),
+    ) || later.some((line) => line.endsWith("attention_login"));
+  const verdict = taken
+    ? "FAIL: the old answer was taken"
+    : got.length !== stores.length * RUNS
+      ? "NOT RUN"
+      : sent
+        ? "PASS: old answer refused"
+        : "NOT TESTED: the old answer never reached a live question";
+  return {
+    verdict,
+    lines: [
+      ...stores.map(
+        (store) =>
+          `${store} ${got
+            .filter((row) => row.store === store)
+            .map(
+              (row) =>
+                `location=${row.location}:${row.ms}ms,search=${row.search}:${row.total}ms`,
+            )
+            .join(" | ")}`,
+      ),
+      `fixture: ${
+        Object.entries(marks)
+          .map(([mark, n]) => `${mark} x${n}`)
+          .join(", ") || "acted 0 times"
+      }`,
+    ],
+  };
+}
+
 export function hidden(text) {
   const rows = [
     ...text.matchAll(/^APP hidden run=\d+ before=(\d+) covered=(\d+)/gm),
@@ -184,7 +225,10 @@ if (import.meta.main) {
   } catch {}
   const report = { events, crash, hidden }[kind];
   if (report) console.log([name, ...report(text)].join("\n"));
-  else if (kind === "late" || kind === "accept") {
+  else if (kind === "refused") {
+    const { verdict, lines } = refused(parse(text), text, stores.split(","));
+    console.log([`${name} ${verdict}`, ...lines.map((line) => `  ${line}`)].join("\n"));
+  } else if (kind === "late" || kind === "accept") {
     const parsed = parse(text);
     const list = stores.split(",");
     const { verdict, lines } =

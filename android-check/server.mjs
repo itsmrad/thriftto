@@ -59,8 +59,27 @@ const fixture = (mode) => `<script>(() => {
     envelope.data = JSON.stringify({ type: "thriftto-capture", page: "login", candidates: [], diagnostic: { cards: 0, reason: "none" } });
     return JSON.stringify(envelope);
   };
-  const move = () => history.pushState(null, "", kind === "same" ? location.href : kind === "hash" ? location.href + "#moved" : location.pathname + "?moved=1");
+  const move = () => history.pushState(null, "", kind === "same" || kind === "stale" ? location.href : kind === "hash" ? location.href + "#moved" : location.pathname + "?moved=1");
   let acted = false;
+  let held = null;
+  // copies / invents: the old document keeps its answer and our id for the next one.
+  const foreign = kind === "copies" || kind === "invents";
+  const kept = foreign ? JSON.parse(sessionStorage.getItem("kept") ?? "null") : null;
+  const invented = "11111111-invented";
+  if (kept) {
+    sessionStorage.removeItem("kept");
+    const wanted = kind === "copies" ? kept.id : invented;
+    try {
+      window.__thrifttoDocument = wanted;
+    } catch {}
+    send(kept.data);
+    mark(" early id=" + (window.__thrifttoDocument === wanted ? "set" : "not-set"));
+    // Fired only if the app takes this for the old document: it hands over the new code.
+    addEventListener("thriftto-document", () => {
+      send(kept.data);
+      mark(" handed-code");
+    });
+  }
   // "copied": every document draws the same "random" values, so an id the page makes up
   // comes out the same in the new document and only the app's one-time code differs.
   if (kind === "copied") {
@@ -84,9 +103,34 @@ const fixture = (mode) => `<script>(() => {
   window.ReactNativeWebView = {
     postMessage(data) {
       const reply = /^thriftto-location:[^:]+:(?!trace:|session:|account:)/.test(data) || (data.startsWith("{") && data.includes("thriftto-capture"));
+      if (kept && data.startsWith("thriftto-document:")) {
+        const id = data.split(":").slice(2).join(":");
+        mark(" answered=" + (id === kept.id ? "our-id" : id === invented ? "invented" : "its-own"));
+        return send(data);
+      }
+      // The answer under the old code arrives after the code was renewed.
+      if (held && reply) {
+        send(held);
+        held = null;
+        mark(" asked");
+        return setTimeout(() => send(data), 300);
+      }
       if (acted || !reply) return send(data);
       acted = true;
       const later = () => setTimeout(() => send(data), 500);
+      if (kind === "stale") {
+        held = forged(data, false);
+        return move();
+      }
+      if (foreign) {
+        if (!kept) {
+          sessionStorage.setItem("kept", JSON.stringify({ id: window.__thrifttoDocument ?? null, data: forged(data, false) }));
+          return location.reload();
+        }
+        send(kept.data);
+        mark(" asked");
+        return later();
+      }
       // Control: the forged answer under the current question must be taken.
       if (kind === "accept") {
         mark();
@@ -202,7 +246,15 @@ createServer((req, res) => {
             "Content-Security-Policy": `${headers["Content-Security-Policy"]}; connect-src 'self'; frame-src http://localhost:9089`,
           },
         );
-      res.end = (body) => end(body && body + fixture(CHECK_PUSH));
+      // A page that sets an id has to run before the app asks, so it goes first.
+      const first = /^(copies|invents)-/.test(CHECK_PUSH);
+      res.end = (body) =>
+        end(
+          body &&
+            (first
+              ? body.replace("<!doctype html>", () => "<!doctype html>" + fixture(CHECK_PUSH))
+              : body + fixture(CHECK_PUSH)),
+        );
     }
   }
   stores.emit("request", req, res);

@@ -86,11 +86,17 @@ jobs:
       - name: Prepare the builds
         timeout-minutes: 15
         run: |
-          read -r sha groups <android-check/target
+          read -r sha groups base <android-check/target
           sha=$(git rev-parse --verify "$sha^{commit}")
           { echo "FIX=$sha"; echo "CHECK_GROUPS=$groups"; } >>"$GITHUB_ENV"
           bash android-check/prepare.sh fix "$sha"
-          if [[ ",$groups," == *,1b,* ]]; then bash android-check/prepare.sh old "$OLD"; fi
+          # With a base commit, "old" is that base and the run compares before and after.
+          if [[ -n $base ]]; then
+            echo "CHECK_BASE=1" >>"$GITHUB_ENV"
+            bash android-check/prepare.sh old "$(git rev-parse --verify "$base^{commit}")"
+          elif [[ ",$groups," == *,1b,* ]]; then
+            bash android-check/prepare.sh old "$OLD"
+          fi
 
       - name: APK cache key
         id: key

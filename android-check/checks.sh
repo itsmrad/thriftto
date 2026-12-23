@@ -1,6 +1,6 @@
 #!/bin/bash
 # The chosen checks on the booted emulator. Verdicts go to <results>/summary.txt.
-# Usage: android-check/checks.sh <results-dir> <groups: 1b,events,2a,2b,late,after,1c,3,4>
+# Usage: android-check/checks.sh <results-dir> <groups: 1b,events,2a,2b,late,repair,after,1c,3,4>
 #        (after prepare.sh made .builds/fix, and .builds/old for 1b)
 set -uo pipefail
 out=${1:?results directory}
@@ -57,7 +57,11 @@ if wanted 1b; then
   report "1b with-fix (location confirmed within 20 s)" confirmed "$all" "$out/1b-with-fix.log"
   start_metro old
   CHECK_STORES=$all bash android-check/run.sh "$out/1b-without-fix.log"
-  report "1b without-fix (location times out)" timed_out "$all" "$out/1b-without-fix.log"
+  if [[ -n ${CHECK_BASE:-} ]]; then
+    report "1b before the repair (location confirmed within 20 s)" confirmed "$all" "$out/1b-without-fix.log"
+  else
+    report "1b without-fix (location times out)" timed_out "$all" "$out/1b-without-fix.log"
+  fi
 fi
 
 start_metro fix
@@ -79,11 +83,31 @@ if wanted 2b; then
 fi
 if wanted late; then
   # accept: the control. late: ids as they come. copied: the new page's id matches the old one's.
-  for mode in accept late copied; do
+  for mode in accept late; do
     log="$out/late-$mode.log"
     CHECK_STORES=$three CHECK_PUSH=$mode-search CHECK_LINGER=4000 bash android-check/run.sh "$log"
     report "late search reply, $mode" "${mode/#copied/late}" "$three" "$log"
   done
+fi
+# The cases for the address-change repair. An old answer that meets a live question must be refused.
+repair_cases() {
+  local when=$1 mode log
+  log="$out/$when-2a-hash-search.log"
+  CHECK_STORES=$three CHECK_PUSH=hash-search bash android-check/run.sh "$log"
+  report "$when: 2a hash-search (hash change before the reply)" push "$three" "$log"
+  for mode in stale-location stale-search copies-location copies-search invents-location invents-search; do
+    log="$out/$when-$mode.log"
+    CHECK_STORES=$three CHECK_PUSH=$mode CHECK_LINGER=2000 bash android-check/run.sh "$log"
+    report "$when: $mode" refused "$three" "$log"
+  done
+}
+if wanted repair; then
+  repair_cases after
+  if [[ -n ${CHECK_BASE:-} ]]; then
+    start_metro old
+    repair_cases before
+    start_metro fix
+  fi
 fi
 if wanted after; then
   fixture after after-location "new address right after the reply" "" 1 2 4000

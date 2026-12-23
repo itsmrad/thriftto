@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { crash, hidden, judge, late, parse } from "./summarize.mjs";
+import {
+  crash,
+  hidden,
+  judge,
+  late,
+  parse,
+  refused,
+} from "./summarize.mjs";
 
 const runs = (location, search, ms = 1200) =>
   [1, 2, 3]
@@ -60,4 +67,12 @@ test("a late search reply is a pass only if the search lived to refuse it", () =
   assert.match(of(runs("confirmed", "attention_error")), /^REFUSED, search had ended/);
   assert.match(of(runs("confirmed", "attention_login")), /^FAIL/);
   assert.match(of(runs("confirmed", "found")), /^NOT RUN/);
+});
+
+test("an old answer counts as refused only if it met a live question", () => {
+  const of = (text) => refused(parse(text), text, ["blinkit"]).verdict;
+  const sent = "PUSHED stale-search https://blinkit.com/s asked\n".repeat(3);
+  assert.match(of(`${runs("confirmed", "found")}\n${sent}`), /^PASS/);
+  assert.match(of(runs("confirmed", "attention_error")), /^NOT TESTED/);
+  assert.match(of(`${runs("attention_login", "not_run")}\n${sent}`), /^FAIL/);
 });
