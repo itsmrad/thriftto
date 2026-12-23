@@ -6826,3 +6826,27 @@ test("a price check that Instamart answers with a check page (HTTP 405) is not l
   // Its place page and one price page.
   assert.equal(loadsByStore(ui).instamart, 2);
 });
+
+test("a set-up right after a 503 makes no stop of it: a minute later a search the app repeats loads that store", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await act(async () =>
+    pageOf(ui, "blinkit").onHttpError({
+      nativeEvent: { url: pageOf(ui, "blinkit").source.uri, statusCode: 503 },
+    }),
+  );
+  await ui.capture("zepto", [milk("zepto", 0, 27)]);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("zepto", unreadable);
+  await ui.tick(60_000);
+  const before = loadsByStore(ui).blinkit;
+  await ui.press("Zepto: couldn’t read this store’s results. Opens Zepto.");
+  await ui.load(pageOf(ui, "zepto"));
+  await ui.press("Done with Zepto");
+  await answerSync(ui, () => pageOf(ui, "zepto"), "synced");
+  await ui.capture("zepto", [milk("zepto", 0, 27)]);
+  assert.equal(loadsByStore(ui).blinkit, before + 1);
+});
