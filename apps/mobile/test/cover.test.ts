@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { covers, pageLayers, pressable, sheetsOn } from "../cover.ts";
+import { runInNewContext } from "node:vm";
+import { locationScript } from "../capture.bundle.ts";
+import { covers, ownPage, pageLayers, pressable, sheetsOn } from "../cover.ts";
 import { layout } from "./layout.ts";
 
 function screen(html: string) {
@@ -242,4 +244,249 @@ test("without a layout every open dialog covers the page and nothing else can be
   assert.equal(covers(find("[role=dialog]")), true);
   assert.equal(free(), true);
   assert.deepEqual(layers(), []);
+});
+
+/** One set-up at a store, on a page that shows this place in its header: what it says at its end, and the presses. */
+function setUp(provider: string, chip: string, body: string, place: string) {
+  const { document, ...rest } = layout(
+    `<div box="0 0 400 60"><button ${chip} box="20 10 300 40">${place}</button></div>${body}`,
+  );
+  const posted: string[] = [];
+  let presses = 0;
+  document.addEventListener("click", () => presses++, true);
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  runInNewContext(locationScript, {
+    ...rest,
+    document,
+    window,
+    top: window,
+    location: { href: "https://example.com/", pathname: "/" },
+    target: {
+      provider,
+      pin: "122009",
+      locality: "Sector 5, Gurugram",
+      url: "https://example.com/",
+      token: "test",
+      check: false,
+    },
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return { state: posted.at(-1)?.split(":").at(-1), pressed: presses > 0 };
+}
+const stores = Object.entries({
+  blinkit: 'class="LocationBar__Container"',
+  zepto: 'data-testid="user-address"',
+  instamart: 'data-testid="address-bar"',
+  bigbasket: 'data-testid="addressDropdown"',
+  jiomart: 'class="DeliverySection__addressCntAndDropdown"',
+  "amazon-now": 'data-testid="delivery-address"',
+  "flipkart-minutes": 'data-testid="delivery-pincode"',
+});
+const products = (price: string) =>
+  [70, 110, 150, 190, 230, 270]
+    .map((top) => `<p box="20 ${top} 100 30">Milk <span>${price}</span></p>`)
+    .join("");
+const placed = (content: string, box = "0 60 400 740") =>
+  `<div box="${box}" style="position:fixed;${white}">${content}</div>`;
+/** How a store can write a price ... */
+const written = [
+  "₹27",
+  "₹<b>27</b>",
+  "₹27 (₹5 off)",
+  "₹27 <i>₹5 off</i>",
+  "<i>₹</i><b>27</b>",
+];
+/** ... and an amount that is none. */
+const promises = [
+  "Free delivery above ₹199",
+  "Free delivery above <b>₹199</b>",
+  "Free delivery above ₹<b>199</b>",
+  "₹100 off",
+  "Save ₹50",
+];
+
+test("a sheet beside products hides the place at every store, however their prices are written", () => {
+  const place = "Sector 5, Gurugram, Haryana 122009";
+  const sheet = placed(
+    '<header box="0 250 400 40">Our app</header>Download it',
+    "0 250 400 550",
+  );
+  for (const [provider, chip] of stores) {
+    const end = (body: string) => setUp(provider, chip, body, place).state;
+    for (const price of written) {
+      assert.equal(
+        end(products(price) + sheet),
+        "manual",
+        `${provider} ${price}`,
+      );
+      // Without the sheet, on the page or in the store's own placed list.
+      for (const body of [products(price), placed(products(price))])
+        assert.equal(end(body), "synced", `${provider} ${body}`);
+    }
+    for (const words of promises)
+      assert.equal(
+        end(
+          `<p box="200 10 200 40">${words}</p>${placed('<a href="/login">Login</a>')}`,
+        ),
+        "synced",
+        `${provider} ${words}`,
+      );
+  }
+});
+
+test("a store's own location button is pressed beside its placed list, never beside a sheet", () => {
+  for (const [provider, chip] of stores.slice(0, 2)) {
+    const pressed = (body: string) =>
+      setUp(provider, chip, body, "Set location").pressed;
+    assert.ok(pressed(products("₹27")), provider);
+    assert.ok(pressed(placed('<a href="/login">Login</a>')), provider);
+    for (const price of written)
+      assert.ok(
+        !pressed(products(price) + placed("Download app", "0 250 400 550")),
+        `${provider} ${price}`,
+      );
+    assert.ok(
+      !pressed(`<div ${full} style="position:fixed;${dark};${through}"></div>`),
+      provider,
+    );
+  }
+});
+
+/** What asks something of the user on a page without a product. */
+const asking = [
+  "Slide to verify it is you",
+  "Security check. Complete the puzzle",
+  "Accept our terms to go on",
+  '<input type="tel" box="20 400 300 40">',
+  "Login to continue",
+];
+
+test("a sheet that starts well below the header is none of the store's own, on a page without products too", () => {
+  for (const [provider, chip] of stores)
+    for (const words of asking) {
+      const sheet = placed(words, "0 250 400 550");
+      assert.equal(
+        setUp(provider, chip, sheet, "Select Location").pressed,
+        false,
+        `${provider} ${words}`,
+      );
+      assert.notEqual(
+        setUp(provider, chip, sheet, "Sector 5, Gurugram, Haryana 122009")
+          .state,
+        "synced",
+        `${provider} ${words}`,
+      );
+    }
+});
+
+test("a sheet with a part above the screen starts where it is seen", () => {
+  const sheet = placed(
+    '<p box="0 -100 400 50">Pull down</p>Slide to verify it is you',
+    "0 250 400 550",
+  );
+  for (const [provider, chip] of stores)
+    assert.equal(
+      setUp(provider, chip, sheet, "Select Location").pressed,
+      false,
+      provider,
+    );
+});
+
+test("an icon or a field behind the store's own list leaves the place", () => {
+  const place = "Sector 5, Gurugram, Haryana 122009";
+  for (const [provider, chip] of stores)
+    for (const behind of [
+      '<button box="20 200 40 40"></button>',
+      '<input box="20 200 200 40">',
+    ])
+      assert.equal(
+        setUp(
+          provider,
+          chip,
+          behind + placed('<a href="/login">Login</a>'),
+          place,
+        ).state,
+        "synced",
+        `${provider} ${behind}`,
+      );
+});
+
+test("an amount in the header or on the cart's bar leaves the place, before the products come and after", () => {
+  const lists = {
+    loading: '<a href="/login">Login</a> Loading products',
+    products: products("₹27"),
+  };
+  const bar = (words: string) =>
+    `<div box="0 740 400 60" style="position:fixed;z-index:9;${white}">${words}</div>`;
+  for (const [provider, chip] of stores)
+    for (const [name, list] of Object.entries(lists))
+      for (const amount of [
+        '<b box="330 10 60 40">₹0</b>',
+        '<b box="330 10 60 40">₹120, View cart</b>',
+        bar("₹120, View cart"),
+      ])
+        assert.equal(
+          setUp(
+            provider,
+            chip,
+            amount.startsWith("<b")
+              ? amount + placed(list)
+              : placed(list) + amount,
+            "Sector 5, Gurugram, Haryana 122009",
+          ).state,
+          "synced",
+          `${provider} ${name} ${amount}`,
+        );
+});
+
+test("the store's own box holds most of the products, a sheet with a header of its own doesn't", () => {
+  const { find } = screen(
+    `${products("₹27")}<div id="s" ${full} style="position:fixed;${white}"><header>Our app</header>Now ₹0</div>`,
+  );
+  assert.equal(ownPage(find("#s")), false);
+  const app = screen(
+    `<p box="20 70 100 30">Milk ₹27</p><div id="s" ${full} style="position:fixed;${white}"><header>Our store</header>${products("₹27")}</div>`,
+  );
+  assert.equal(ownPage(app.find("#s")), true);
+});
+
+test("a page with nothing but a field is free, and not under what dims it", () => {
+  const field = '<input id="add" box="20 100 200 40">';
+  assert.equal(screen(field).free(), true);
+  assert.equal(
+    screen(
+      `${field}<div ${full} style="position:fixed;${dark};${through}"></div>`,
+    ).free(),
+    false,
+  );
+});
+
+test("Instamart's products are known by their cards, as its prices have no rupee sign", () => {
+  const cards = [70, 230, 390]
+    .map(
+      (top) =>
+        `<div data-testid="item-collection-card-full" box="0 ${top} 400 150"><div box="20 ${top} 200 30">Milk</div><div box="20 ${top + 40} 60 30">80</div></div>`,
+    )
+    .join("");
+  const app = `<div id="app" ${full} style="position:fixed;${white}"><header box="0 0 400 60">Sample Colony</header>${cards}`;
+  for (const words of [
+    "Welcome <button>Login</button>",
+    "Accept our terms",
+    "Access Denied",
+    'Get ₹100 off your first order <input type="tel">',
+  ]) {
+    const sheet = `<div id="s" ${full} style="position:fixed;${white}"><header box="0 0 400 60">Our app</header>${words}</div>`;
+    for (const html of [
+      cards + sheet,
+      `<p>Fresh food</p>${app}</div>${sheet}`,
+      `<p>Fresh food</p>${app}${sheet}</div>`,
+    ]) {
+      const { find, layers } = screen(html);
+      assert.deepEqual(layers(), ["s"], html);
+      assert.equal(ownPage(find("#s")), false, html);
+    }
+  }
+  assert.deepEqual(screen(`<p>Fresh food</p>${app}</div>`).layers(), []);
 });
