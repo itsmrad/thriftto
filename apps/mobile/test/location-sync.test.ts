@@ -2445,6 +2445,13 @@ test("Instamart's Share location is pressed once, only within the user's limits"
     ],
     ["a frame", { words: '<iframe src="https://example.com/"></iframe>' }],
     ["a switch without words", { words: '<span role="switch"></span>' }],
+    [
+      "other words in a drawing",
+      {
+        wrap: () =>
+          '<button type="button" id="share"><svg><text>Use my current location</text></svg></button>',
+      },
+    ],
     ["other words", { button: "Use my current location" }],
     ["other words", { button: "Share your location" }],
   ];
@@ -2520,6 +2527,10 @@ test("only what is clearly an address counts as the user's list: anything else l
     ],
     ["a new address", savedList(`${savedHome}<div>Add new address</div>`)],
     ["a word beside an address", savedList(savedRow("Hurry", address))],
+    [
+      "labels without an address",
+      savedList(savedHome + savedRow("Home", "Work")),
+    ],
     ["a label read out", savedList(`<div aria-label="Agree">${beside}</div>`)],
     ["a title", savedList(`<div title="Hurry">${beside}</div>`)],
     ["a choice", savedList(`${savedHome}<input type="radio">`)],
@@ -2615,6 +2626,26 @@ test("every rule of an address line and every word that stops it is needed", () 
       "Messages",
       "SMS",
       "OTP",
+      "TCs apply",
+      "placeorder",
+      "GPay",
+      "PhonePe",
+      "Net banking",
+      "Cash on delivery",
+      "COD",
+      "EMI",
+      "Credit",
+      "Debit",
+      "Card",
+      "Wallet",
+      "Delivery fee 30",
+      "Delivery charges 30",
+      "Cost 30",
+      "Price 30",
+      "Amount",
+      "Bill",
+      "Refund",
+      "Proceed",
       "Confirm",
       "Verify",
       "Continue",
@@ -2647,6 +2678,11 @@ test("every rule of an address line and every word that stops it is needed", () 
       "Sign-up",
       "Get WhatsApp messages",
       "Tap to confirm",
+      "Credit card",
+      "Debit card",
+      "By proceeding",
+      // A street may begin so: that only leaves the tap to the user.
+      "Cash Lane",
       "नियम लागू",
       "விதிமுறைகள்",
       "Оrdеr",
@@ -2705,6 +2741,17 @@ test("rows of the address list that come late are waited for, and judged as ever
   assert.deepEqual(late(savedHome, { placed: false }), ["tap-share"]);
   // Rows that never come are the user's.
   assert.deepEqual(instamart({ list, after }), ["tap-share"]);
+  // Nothing is waited for where thriftto may not press: the user is asked at once.
+  const looks = (placed: boolean) =>
+    setUp(
+      '<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><button type="button" box="20 250 200 40">Share location</button><p box="20 410 300 20">Saved addresses</p></div>',
+      "instamart",
+      undefined,
+      "/",
+      { navigator: standIn(), target: { hasPoint: true, placed } },
+    ).looks;
+  assert.ok(looks(true) > 20);
+  assert.ok(looks(false) < 10);
 });
 
 test("after the share, Instamart's confirm button is pressed only on a guest's own step, never on a saved address", () => {
@@ -2788,6 +2835,14 @@ test("after the share, Instamart's confirm button is pressed only on a guest's o
         says,
       );
   }
+  // A button in a box marked as one, too, is one button, and the inner one takes the press.
+  const boxed = (around = 'role="button"') =>
+    card(ours).replace(
+      /<button.*<\/button>/,
+      (inner) => `<div ${around} id="outer" box="20 550 200 40">${inner}</div>`,
+    );
+  assert.deepEqual(presses(guest, boxed()), ["share", "confirm"]);
+  assert.deepEqual(presses(guest, boxed('role="listitem"')), ["share"]);
   // "Deliver here" is never pressed, whatever it stands on.
   assert.deepEqual(presses(guest, card(ours, "Deliver here")), ["share"]);
 });

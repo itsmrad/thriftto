@@ -1072,7 +1072,7 @@ const oddSigns = /[₹%!?]|(?!\p{Script=Latin})\p{L}/u;
  * still counts as an address.
  */
 const notAnAddress =
-  /\b(?:term(?!inal)|t and cs?\b|tncs?\b|condition|polic(?:y|ies)|privacy|agree|accept|consent|notif|alert|updat|subscri|offer|allow|log ?in\b|sign ?in\b|sign ?up\b|order|reorder|preorder|pay|prepay|autopay|paid|prepaid|upi\b|rs\d*\b|rupee|inr\d*\b|dues?\b|buy|purchas|check ?out|carts?\b|whatsapp|messag|sms\b|otp\b|confirm|verif|continu|click|tap(?:s|ped|ping)?\b|add(?:s|ed|ing)?\b|edit|delet|remov|shar(?:e[sd]?|ing)\b|your?\b|we\b|our\b)/;
+  /\b(?:term(?!inal)|t and cs?\b|tncs?\b|tcs\b|condition|polic(?:y|ies)|privacy|agree|accept|consent|notif|alert|updat|subscri|offer|allow|log ?in\b|sign ?in\b|sign ?up\b|order|reorder|preorder|place ?order|pay|prepay|autopay|paid|prepaid|upi\b|gpay|phone ?pe\b|net ?banking|cash|cod\b|emi\b|credit|debit|cards?\b|wallet|fees?\b|charg|costs?\b|prices?\b|amount|bill(?:s|ed|ing)?\b|refund|rs\d*\b|rupee|inr\d*\b|dues?\b|buy|purchas|check ?out|carts?\b|whatsapp|messag|sms\b|otp\b|confirm|verif|continu|proceed|click|tap(?:s|ped|ping)?\b|add(?:s|ed|ing)?\b|edit|delet|remov|shar(?:e[sd]?|ing)\b|your?\b|we\b|our\b)/;
 /**
  * An entry of the user's own address list, or several: each has a number, a PIN or a state, and three parts or
  * more between commas. It is read here only: nothing of it is kept, sent or named in a log.
@@ -2188,13 +2188,7 @@ export function sync() {
         (btn) =>
           /^(?:confirm location|confirm|use this location|deliver here)$/.test(
             seenText(btn),
-          ) &&
-          !btn.closest("a,form") &&
-          // A signed-in user's card, or one after a reload, may be a saved address without a label: the user's.
-          (target.provider !== "instamart" ||
-            (guestShare &&
-              seenText(btn) !== "deliver here" &&
-              sharedStep(btn))),
+          ) && !btn.closest("a,form"),
       );
       // A button inside a box marked as one, too, is one button.
       const confirm = found.filter(
@@ -2204,6 +2198,12 @@ export function sync() {
       if (
         confirm.length === 1 &&
         button &&
+        // A signed-in user's card, or one after a reload, may be a saved address without a label: the user's.
+        (target.provider !== "instamart" ||
+          (guestShare &&
+            seenText(button) !== "deliver here" &&
+            // The outermost box of the button comes first.
+            sharedStep(found.find((box) => box.contains(button)) ?? button))) &&
         onOurCard(button, true) &&
         pressable(button)
       ) {
