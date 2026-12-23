@@ -1182,13 +1182,16 @@ async function atCheckout(t) {
   await ui.press(/^Add Amul/);
   await ui.press(/^Add 1 Amul/);
   await ui.press(/^View cart/);
+  await toCheckout(ui);
+  return ui;
+}
+async function toCheckout(ui) {
   await ui.press("Checkout on Blinkit");
   await ui.press(/^Review on/);
   const [job] = ui.webs();
   await act(async () => job.onError({ nativeEvent: { url: job.source.uri } }));
   await ui.press(/^Continue to/);
   assert.deepEqual(uris(ui), ["https://blinkit.com/"]);
-  return ui;
 }
 test("after a store's checkout its place is read behind the open cart", async (t) => {
   const ui = await atCheckout(t);
@@ -1570,6 +1573,46 @@ test("a list leaves out only what Minutes said before it moved once more", async
   assert.equal(found("₹25 each"), 0);
   ui.label(/Flipkart Minutes · ₹26 each$/);
 });
+
+/** What can end a setup that has just set our address again. The cart is open afterwards. */
+const cutShort = {
+  "disconnecting another store": async (ui) => {
+    await ui.press("Disconnect Zepto");
+    await answer(ui, "Disconnect");
+    await reread(ui, "blinkit");
+    await ui.press("Close store list");
+    await ui.press(/^View cart/);
+  },
+  "a second sync": async (ui) => {
+    await ui.press("Disconnect Zepto");
+    await answer(ui, "Disconnect");
+    await ui.press("Sync location to all stores");
+    await syncOne(ui, "blinkit");
+    await ui.press("Close store list");
+    await ui.press(/^View cart/);
+  },
+  "the store's checkout": async (ui) => {
+    await ui.press("Close store list");
+    await ui.press(/^View cart/);
+    await toCheckout(ui);
+    await ui.press("Close Blinkit");
+  },
+};
+for (const [name, cut] of Object.entries(cutShort))
+  test(`a price read in doubt doesn't count after a setup that ${name} cut short`, async (t) => {
+    const ui = await results(t);
+    await visits["its sign-in page"](ui);
+    await ui.press("Compare prices");
+    await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
+    await ui.capture("zepto", []);
+    await ui.press(/^Add Amul/);
+    await ui.press(/^Add 1 Amul/);
+    await openStores(ui);
+    await ui.press("Sync location to all stores");
+    await answerSync(ui, () => pageOf(ui, "blinkit"), "synced");
+    await cut(ui);
+    assert.match(ui.text(), /Some prices need refreshing/);
+  });
 
 test("a store whose place can't be told stays in doubt", async (t) => {
   const ui = await results(t);
