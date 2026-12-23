@@ -480,11 +480,17 @@ test("a sheet stands on the page's own ground, comes up from below, and only fad
     return { node, style: styleOf(node) };
   };
   for (const [scheme, c] of palettes) {
-    const { style } = sheet(false, scheme);
+    const { node, style } = sheet(false, scheme);
     assert.equal(style.backgroundColor, c.surface);
     // No shadow shows on black, so the edge is a line.
     assert.equal(style.outlineColor, c.edge);
-    assert.equal(style.paddingBottom, 34);
+    // Without a footer the content itself keeps clear of the home indicator.
+    assert.equal(style.paddingBottom, undefined);
+    assert.equal(
+      flatten(only(node, "ScrollView").props.contentContainerStyle)
+        .paddingBottom,
+      34,
+    );
   }
   assert.equal(tokens.themes.light.surface, tokens.themes.light.ink);
   sheet(false);

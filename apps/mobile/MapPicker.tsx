@@ -512,5 +512,10 @@ const s = StyleSheet.create({
   },
   hint: { ...type.caption, color: c.muted },
   warning: { ...type.meta, color: c.warning },
-  link: { ...type.bodyStrong, color: c.green },
+  link: {
+    ...type.bodyStrong,
+    color: c.green,
+    flexShrink: 1,
+    textAlign: "center",
+  },
 });

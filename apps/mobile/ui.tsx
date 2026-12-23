@@ -152,6 +152,7 @@ export function Sheet({
 }) {
   const { height } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
+  const end = { paddingBottom: Math.max(bottom, space.l) };
   const below = useRef(new Animated.Value(reduced ? 0 : 1)).current;
   useEffect(() => {
     if (reduced) {
@@ -193,10 +194,8 @@ export function Sheet({
           <Animated.View
             style={[
               styles.sheet,
-              {
-                paddingBottom: Math.max(bottom, space.l),
-                transform: [{ translateY }],
-              },
+              footer ? end : undefined,
+              { transform: [{ translateY }] },
             ]}
             accessibilityViewIsModal
             onAccessibilityEscape={close}
@@ -216,7 +215,8 @@ export function Sheet({
             <ScrollView
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
-              contentContainerStyle={styles.content}
+              // Without a footer the content runs on to the screen's edge.
+              contentContainerStyle={[styles.content, !footer && end]}
             >
               {children}
             </ScrollView>
