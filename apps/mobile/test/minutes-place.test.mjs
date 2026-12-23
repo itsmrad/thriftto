@@ -275,13 +275,17 @@ test("Minutes: an address line with blanks for commas is read from its end, and 
       `Manesar Gurgaon ${end}`,
       `Gurgaon Manesar ${end}`,
       "Sector 26 Gurgaon Uttar Pradesh India",
-      `Sector 26 Gurgaon ${end} Nepal`,
       `Sector 26 Gurgaon ${end} 122009`,
     ]) {
       const other = ["DLF Phase 1", line];
       assert.deepEqual(pressed(other), [], line);
       assert.deepEqual(pressed(other, ours), ["row1"], line);
     }
+    // A row whose address ends in "India Nepal" is not read as ours, so
+    // nothing is pressed, even beside our own row.
+    const nepal = ["DLF Phase 1", `Sector 26 Gurgaon ${end} Nepal`];
+    assert.deepEqual(pressed(nepal), [], "India Nepal");
+    assert.deepEqual(pressed(nepal, ours), [], "India Nepal");
   }
 });
 
