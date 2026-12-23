@@ -1876,6 +1876,7 @@ export function ConnectStores({
 
 export function Results({
   connected,
+  pending = [],
   unshown = [],
   states,
   results,
@@ -1885,6 +1886,8 @@ export function Results({
 }: {
   reduced: boolean;
   connected: readonly Provider[];
+  /** Stores whose location is still being set: nothing is known about them yet. */
+  pending?: readonly Provider[];
   unshown?: readonly Provider[];
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
@@ -1905,6 +1908,7 @@ export function Results({
   const skipped = providers.filter(
     (provider) =>
       !connected.includes(provider) &&
+      !pending.includes(provider) &&
       !results[provider] &&
       typeof states[provider] !== "object",
   ).length;
@@ -1957,6 +1961,8 @@ export function Results({
   const needsUser = providers.filter((provider) => {
     const access = accessOf(provider);
     if (typeof access === "object") return false;
+    if (!connected.includes(provider) && pending.includes(provider))
+      return false;
     return (
       issues.some((entry) => entry.provider === provider) ||
       !connected.includes(provider)
@@ -2022,6 +2028,18 @@ export function Results({
                 <Text style={s.chipText}>
                   {connectionLabel(provider, access)}
                 </Text>
+              </View>
+            );
+          if (!on && pending.includes(provider))
+            return (
+              <View
+                key={provider}
+                accessible
+                accessibilityLabel={`${name}: Syncing…`}
+                style={s.chip}
+              >
+                <StoreMark small provider={provider} />
+                <Text style={s.chipText}>Syncing…</Text>
               </View>
             );
           const retrySetup = !on && !issue && access === "retry";

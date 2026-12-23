@@ -91,6 +91,7 @@ import {
   missingStores,
   openStoreCount,
   PRODUCTION_PARALLEL,
+  replied,
   type StoreResult,
   setupPage,
   startSearch,
@@ -443,6 +444,8 @@ function Compare() {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
+  /** A search that no store has answered yet. It runs once, when a store connects. */
+  const [unanswered, setUnanswered] = useState<string>();
   const devSession = useRef<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -483,7 +486,6 @@ function Compare() {
   const [queue, setQueue] = useState<Provider[]>([]);
   const syncRun = useRef(0);
   const [retried, setRetried] = useState<Provider[]>([]);
-  const activeSync = activeSyncStores(queue);
   /** Location steps a sync has passed, so that its retry only checks prices. */
   const located = useRef(new Map<string, boolean>());
   /** A refusal ends the carrying over of an unconfirmed Instamart, until it connects again. */
@@ -568,6 +570,15 @@ function Compare() {
     else if (cartPin) setArea({ pin: cartPin });
   }, [cartPin, savedArea]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [listSearching, setListSearching] = useState(false);
+  /**
+   * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
+   * The stores it was busy with start again after that.
+   */
+  const activeSync =
+    jobs.length || listSearching || cartOpen || page
+      ? []
+      : activeSyncStores(queue);
   const [orders, setOrders] = useState<OrderSession>();
   const [handoff, setHandoff] = useState<Provider>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
@@ -654,10 +665,21 @@ function Compare() {
   useEffect(() => {
     if (refused) turnedAway.current = true;
   }, [refused]);
+  /** Ends the search and the sync. A search, the cart or a store's page must not: nothing starts a sync again. */
   function cancel() {
     syncRun.current++;
     setQueue([]);
     setRetried([]);
+    cancelSearch();
+  }
+  /** A store's own page goes first: that store leaves the sync, and the others go on after it. */
+  function visitStore(provider: Provider) {
+    cancelSearch();
+    located.current.delete(`${syncRun.current}:${provider}`);
+    setRetried((stores) => stores.filter((store) => store !== provider));
+    setQueue((stores) => stores.filter((store) => store !== provider));
+  }
+  function cancelSearch() {
     request.current?.abort();
     request.current = null;
     run.current?.cancel();
@@ -744,7 +766,8 @@ function Compare() {
 
     setDraft(next);
     setQuery(next);
-    cancel();
+    setUnanswered(providers.length ? undefined : next);
+    cancelSearch();
     setFound([]);
     setStoreResults({});
     setResult(undefined);
@@ -787,6 +810,15 @@ function Compare() {
     );
   }
 
+  const searchAgain = useEffectEvent((text: string) => {
+    if (showing && text === query && !searched) submit(text);
+  });
+  useEffect(() => {
+    if (!unanswered || !connected.length) return;
+    setUnanswered(undefined);
+    searchAgain(unanswered);
+  }, [unanswered, connected.length]);
+
   /** An Instamart answer from outside the main search replaces an old refusal. */
   function answered(provider: Provider, outcome?: StoreResult) {
     if (provider !== "instamart") return;
@@ -803,6 +835,7 @@ function Compare() {
   /** Cart lines stay, but no price read for the old area counts any more. */
   function resetArea(pin?: string) {
     cancel();
+    if (area) setUnanswered(undefined);
     if (cart.length)
       void updateCart((current) =>
         unconfirmPrices(current, pin ? { pin } : {}),
@@ -883,7 +916,7 @@ function Compare() {
     setPicker(false);
     setPendingQuery(undefined);
     if (cart.length && cartPin !== next.pin) {
-      cancel();
+      cancelSearch();
       setSwitchTo(next);
       return;
     }
@@ -1073,7 +1106,8 @@ function Compare() {
 
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
-    if (unshown.includes(provider) || !connected.includes(provider)) {
+    const unsure = unshown.includes(provider) || !connected.includes(provider);
+    if (unsure) {
       // The latest cart: a line may have been added while the store was being checked.
       void updateCart((current) =>
         current.some((item) => item.provider === provider && item.observedAt)
@@ -1083,6 +1117,12 @@ function Compare() {
       setFound((items) => items.filter((item) => item.provider !== provider));
       dropOffers(provider);
     }
+    if (storeResults[provider]) setUnanswered(query);
+    // Without those prices, or after a failure, it counts as not compared until the next search.
+    setStoreResults((all) => {
+      const { [provider]: old, ...rest } = all;
+      return old && (unsure || !replied(old)) ? rest : all;
+    });
     connect(provider, pinNotShown);
   }
 
@@ -1099,7 +1139,7 @@ function Compare() {
     if (page && page.mode !== "buy") {
       if (page.provider === "instamart") setRefusal(undefined);
       connectStore(page.provider, pinNotShown);
-      if (!showing || queue.length) {
+      if (!showing) {
         // No search now, so old results without this store must not come back.
         setStoreResults({});
         setFound([]);
@@ -1165,7 +1205,7 @@ function Compare() {
           value={draft}
           browse={() => setBrowsing(true)}
           change={(text) => {
-            cancel();
+            cancelSearch();
             setDraft(text);
           }}
           submit={() => submit(draft)}
@@ -1272,6 +1312,7 @@ function Compare() {
             )}
             {showing && searched && (
               <Results
+                pending={queue}
                 unshown={unshown}
                 states={states}
                 reduced={reduced}
@@ -1279,7 +1320,7 @@ function Compare() {
                 results={storeResults}
                 hasProducts={products.length > 0}
                 fix={(provider, uri, mode) => {
-                  cancel();
+                  visitStore(provider);
                   const next =
                     mode === "address"
                       ? setupPage(provider, "address")
@@ -1386,6 +1427,7 @@ function Compare() {
               unconfirmed={unshown}
               reduced={reduced}
               searching={jobs.length > 0}
+              working={setListSearching}
               answered={answered}
               add={(lines) => {
                 const next = selection(lines, cart, area?.pin, new Date());
@@ -1444,7 +1486,7 @@ function Compare() {
             accessibilityLabel={`View cart, ${cartCount} items`}
             onPress={() => {
               Keyboard.dismiss();
-              cancel();
+              cancelSearch();
               setCartOpen(true);
             }}
             style={s.cart}
@@ -1463,6 +1505,7 @@ function Compare() {
         listingAdd={listingAdd}
         retainListing={
           !page &&
+          !activeSync.includes("instamart") &&
           found.some((item) => item.provider === "instamart" && item.searchOnly)
         }
       />
@@ -1548,7 +1591,7 @@ function Compare() {
                 located.current.set(`${runId}:${provider}`, missing)
               }
               located={
-                retry && provider === "instamart"
+                provider === "instamart"
                   ? located.current.get(`${runId}:${provider}`)
                   : undefined
               }
@@ -1594,7 +1637,7 @@ function Compare() {
             refusal ? { ...storeResults, instamart: refusal } : storeResults
           }
           open={(next) => {
-            cancel();
+            visitStore(next.provider);
             // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
             if (next.mode !== "session" && !area?.locality && !cartPin) {
               setPendingStore(next);

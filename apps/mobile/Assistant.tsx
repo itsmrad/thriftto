@@ -55,6 +55,7 @@ export function Assistant({
   answered,
   reduced,
   searching,
+  working,
 }: Props & {
   consent?: React.ReactNode;
   pin: string | undefined;
@@ -62,6 +63,7 @@ export function Assistant({
   answered: Parameters<typeof startSearch>[0]["update"];
   reduced: boolean;
   searching: boolean;
+  working: (on: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -163,7 +165,10 @@ export function Assistant({
       connected: line.store
         ? connected.filter((p) => p === line.store)
         : connected,
-      mount: setJobs,
+      mount: (active) => {
+        setJobs(active);
+        working(active.length > 0);
+      },
       update: (provider, result) => {
         if (replied(result)) heard.push(provider);
         answered(provider, result);
