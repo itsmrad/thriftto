@@ -7360,6 +7360,60 @@ test("Instamart: our area with its sector in the header is no address of the use
   assert.deepEqual(pressed(lines(own, 10), `${own} 122002`), []);
 });
 
+for (const provider of ["instamart", "zepto"] as const)
+  test(`${provider}: our result with its sector is pressed, though the area alone stood there before`, () => {
+    const row = (id: string, lines: string[], top: number) =>
+      `<div data-testid="address-suggestion" id="${id}" box="20 ${top} 300 60">${lines.map((line, at) => `<p box="20 ${top + 20 * at} 300 20">${line}</p>`).join("")}</div>`;
+    const area = "DLF Phase 1";
+    const city = "Gurugram, Haryana, India";
+    const pressed = (now: string, there: string, header = "Other Area") =>
+      setUp(
+        `<header box="0 0 400 60"><div ${headers[provider]} id="open" box="20 10 300 40">${header}</div></header>${searchWindow(`<div id="list" box="0 240 400 500">${there}</div>`)}`,
+        provider,
+        "DLF Phase 1, Sector 26, Gurugram",
+        "/",
+        {
+          target: { pin: "122002" },
+          before: (_, document) => {
+            const list = document.querySelector("#list");
+            if (!document.querySelector("input")?.value || !list?.id) return;
+            list.removeAttribute("id");
+            list.innerHTML = now;
+          },
+        },
+      ).pressed.filter((id) => id !== "open");
+    for (const lines of [
+      [area, `Sector 26, ${city}`],
+      [`${area}, Sector 26`, city],
+      [`${area}, Sector 26, ${city}`],
+    ]) {
+      const ours = row("result", lines, 500);
+      for (const there of [
+        [area],
+        [area, "Gurugram, Haryana"],
+        ["Asha", `${area}, Gurugram`],
+        ["DLF", city],
+        ["Phase 1", city],
+      ]) {
+        const old = row("old", there, 300);
+        const said = `${lines.join(" / ")} after ${there.join(" / ")}`;
+        assert.deepEqual(pressed(ours, old), ["result"], said);
+      }
+      // The header's place of now.
+      for (const header of [area, `<p>${area}</p><p>Gurugram, Haryana</p>`])
+        assert.deepEqual(pressed(ours, "", header), ["result"], header);
+    }
+    // With a street it is the user's own address, whatever new word is drawn beside it.
+    const flat = `12 Fifth Main, Sector 26, ${city}`;
+    const saved = row("old", [area, flat], 300);
+    for (const lines of [
+      [area, flat],
+      [area, `Nearest ${flat}`],
+      [area, "Currently selected", flat],
+    ])
+      assert.deepEqual(pressed(row("old", lines, 300), saved), []);
+  });
+
 /** A window with a search field, and what stands in it once something is typed. */
 const searchWindow = (inside: string, field = 'type="text"') =>
   `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input ${field} placeholder="Search delivery location" box="20 210 300 30">${inside}</div>`;

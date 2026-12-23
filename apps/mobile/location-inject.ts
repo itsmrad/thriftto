@@ -1766,8 +1766,12 @@ function stoodThere(row: HTMLElement, before: string) {
     .filter(Boolean)
     .sort((a, b) => b.length - a.length);
   // Of each part only what stood there: "nearest 12 fifth main" is "12 fifth main", and "nearest" alone is nothing.
-  const kept = all.flatMap(
-    (part) => known.find((old) => ` ${part} `.includes(` ${old} `)) ?? [],
+  // Our own area, sector and city are never such a word: "DLF Phase 1, Sector 26" is not the "DLF Phase 1" that stood there.
+  const ours = [area, ...chosenPlace().within, cityName(city)];
+  const kept = all.flatMap((part) =>
+    ours.includes(part)
+      ? part
+      : (known.find((old) => ` ${part} `.includes(` ${old} `)) ?? []),
   );
   const address = kept[0] === area ? kept.slice(1) : kept;
   return [
