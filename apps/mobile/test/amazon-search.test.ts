@@ -26,6 +26,7 @@ function storefront(
     reroute?: boolean;
     noSubmit?: boolean;
     sheet?: "before" | "after";
+    sheetText?: string;
   } = {},
 ) {
   const { document, window: dom } = parseHTML(`<html><body>
@@ -57,7 +58,7 @@ function storefront(
       <img alt="Sample Milk"><p>500 ml</p><p><span>₹</span><span>32</span></p>
       <button data-csa-c-content-id="AsinFaceout-AddToCart-TESTASIN01">Add</button></div></div>`;
   }
-  const sheet = `<div role="dialog" data-testid="address-bottom-sheet"><button>REDACTED</button></div>`;
+  const sheet = `<div role="dialog" ${options.sheetText ? "" : 'data-testid="address-bottom-sheet"'}>${options.sheetText ?? ""}<button>REDACTED</button></div>`;
   if (options.sheet === "before")
     document.body.insertAdjacentHTML("beforeend", sheet);
   Object.defineProperty(document.body, "innerText", {
@@ -220,5 +221,23 @@ test("Now never interacts with an address sheet before or after submission", () 
       result && result.status === "attention" && result.reason === "location",
     );
     assert.ok(!replies.join("").includes("REDACTED"));
+  }
+});
+
+test("Now types nothing behind a sign-in sheet, and names an address sheet that offers one", () => {
+  for (const [sheetText, reason] of [
+    ['<p>Welcome</p><input type="tel">', "login"],
+    ["<p>Sign in to continue</p>", "login"],
+    [
+      "<p>Choose your delivery address</p><p>Sign in to see your addresses</p>",
+      "location",
+    ],
+  ] as const) {
+    const { clicks, result } = storefront({ sheet: "before", sheetText });
+    assert.deepEqual(clicks, []);
+    assert.ok(
+      result && result.status === "attention" && result.reason === reason,
+      sheetText,
+    );
   }
 });

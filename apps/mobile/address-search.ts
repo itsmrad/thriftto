@@ -14,6 +14,56 @@ function visible(element: Element) {
   );
 }
 
+const names = (el: Element) =>
+  ["aria-label", "placeholder", "autocomplete", "name", "data-testid"]
+    .map((attr) => el.getAttribute(attr))
+    .join(" ");
+/** An email address says nothing about a delivery address. */
+const noMail = (text: string) => text.replace(/mail[\s_-]*address/gi, "mail");
+
+/** What a field asks for. A PIN or an address can be typed in a phone keypad's field, too. */
+function asks(field: Element): Page | undefined {
+  const hint = noMail(
+    `${names(field)} ${field.closest("label")?.textContent ?? ""}`,
+  );
+  if (
+    /location|pin[\s_-]*code|postal|address|locality|landmark|\barea\b/i.test(
+      hint,
+    )
+  )
+    return "location";
+  if (
+    field.matches('[type="password"],[type="tel"]') ||
+    /\botp\b|one-time-code|phone|mobile|password/i.test(hint)
+  )
+    return "login";
+}
+
+/** A sheet asks for a sign-in with its field, or when it speaks of nothing else: address sheets offer one, too. */
+function sheet(dialog: HTMLElement): Page | undefined {
+  const inside = (selector: string) =>
+    [...dialog.querySelectorAll(selector)].filter(visible);
+  const fields = inside("input").map(asks);
+  if (fields.includes("login") && !fields.includes("location")) return "login";
+  const labels = [dialog, ...inside("input,button,[role=button],label")];
+  // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden controls in rendered dialogs.
+  const shown = dialog.innerText ?? dialog.textContent ?? "";
+  const text = noMail(`${shown} ${labels.map(names).join(" ")}`);
+  if (
+    fields.includes("location") ||
+    dialog.matches(gate) ||
+    inside(gate).some((el) => !/mail[\s_-]*address/i.test(names(el))) ||
+    /\b(?:location|pin\s*code|address(?:es)?|postal.code)\b/i.test(text)
+  )
+    return "location";
+  if (
+    /\b(?:log[- ]?in|sign[- ]?in|otp|one.time.code|(?:phone|mobile) number|password)\b/i.test(
+      text,
+    )
+  )
+    return "login";
+}
+
 export function interruption(): Page | undefined {
   if (
     document.querySelector(
@@ -21,57 +71,19 @@ export function interruption(): Page | undefined {
     )
   )
     return "captcha";
-  if (
-    [
-      ...document.querySelectorAll(
-        'input[type="password"],input[autocomplete="one-time-code"]',
-      ),
-    ].some(visible)
-  )
+  const any = (selector: string) =>
+    [...document.querySelectorAll(selector)].some(visible);
+  if (any('input[type="password"],input[autocomplete="one-time-code"]'))
     return "login";
-  for (const dialog of document.querySelectorAll<HTMLElement>(dialogs)) {
-    if (!visible(dialog)) continue;
-    const labels = [
-      dialog,
-      ...dialog.querySelectorAll("input,button,[role=button],label"),
-    ]
-      .filter(visible)
-      .flatMap((node) =>
-        [
-          "aria-label",
-          "placeholder",
-          "autocomplete",
-          "type",
-          "name",
-          "data-testid",
-        ].map((attr) => node.getAttribute(attr)),
-      )
-      .join(" ");
-    // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden controls in rendered dialogs.
-    const shown = `${dialog.innerText ?? dialog.textContent ?? ""} ${labels}`;
-    // Instamart's location sheet only offers sign-in for saved addresses.
-    const text = /\bclosest instamart store\b/i.test(shown)
-      ? shown.replace(/\blogin to see your saved addresses\b/i, "")
-      : shown;
-    if (
-      /\b(?:log[- ]?in|sign[- ]?in|otp|one.time.code|phone(?: number)?|mobile number|tel|password)\b/i.test(
-        text,
-      )
-    )
-      return "login";
-    if (
-      dialog.matches(gate) ||
-      [...dialog.querySelectorAll(gate)].some(visible) ||
-      /\b(?:location|pin\s*code|address|postal.code)\b/i.test(text)
-    )
-      return "location";
-  }
+  const sheets = [...document.querySelectorAll<HTMLElement>(dialogs)]
+    .filter(visible)
+    .map(sheet);
+  if (sheets.includes("login")) return "login";
   if (
-    [
-      ...document.querySelectorAll(
-        '[data-testid="address-gate"],[data-testid="location-gate"],[data-testid="select-address"],[data-testid="address-picker"],[data-testid="location-picker"]',
-      ),
-    ].some(visible)
+    sheets.includes("location") ||
+    any(
+      '[data-testid="address-gate"],[data-testid="location-gate"],[data-testid="select-address"],[data-testid="address-picker"],[data-testid="location-picker"]',
+    )
   )
     return "location";
 }
