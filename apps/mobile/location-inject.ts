@@ -15,6 +15,7 @@ type Target = {
   hasPoint?: boolean;
   shared?: string;
   accountOnly?: boolean;
+  askAccount?: boolean;
 };
 declare const target: Target;
 
@@ -559,6 +560,9 @@ function sync() {
   let headerWaits = 0;
   let stable: HTMLElement | undefined;
   let interrupted = false;
+  // amazon.in after Now's home had no place control: nothing is touched before it says guest.
+  let unread = !!target.askAccount && !target.check;
+  const nowHome = target.url === "https://www.amazon.in/tez/browse/home";
   document.addEventListener(
     "pointerdown",
     () => {
@@ -586,6 +590,7 @@ function sync() {
       document,
       target.provider,
       target.accountOnly,
+      unread,
     );
     if (session) post(`session:${session}`);
     return session;
@@ -647,9 +652,20 @@ function sync() {
       document.querySelector(
         'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i]',
       )
-    )
+    ) {
+      // Told apart from a failed step: after a check page Amazon Now goes no further.
+      if (!interrupted && target.provider === "amazon-now") post("check-page");
       return finish("manual");
+    }
     ticks++;
+    if (unread) {
+      const who = observeSession(document, target.provider, false, true);
+      if (who === "signed-in") return finish("signed-in");
+      // A control that comes late has this step's own time.
+      if (who !== "guest")
+        return ticks > 32 ? finish("unclear") : setTimeout(step, 300);
+      unread = false;
+    }
     if (
       guestPin &&
       !selected &&
@@ -1031,7 +1047,9 @@ function sync() {
       } else changed = "";
     }
     if (
-      (target.provider === "bigbasket" || guestPin) &&
+      (target.provider === "bigbasket" ||
+        guestPin ||
+        (nowHome && !chips.length)) &&
       target.check &&
       closed &&
       !pinShown &&
@@ -1047,6 +1065,16 @@ function sync() {
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
           : closed && !pinShown;
+      // With no place control at all, a guest would never get a PIN on Now's home.
+      if (
+        usable &&
+        nowHome &&
+        !chips.length &&
+        !opened &&
+        !retried &&
+        observeSession(document, target.provider, false, true) !== "signed-in"
+      )
+        return finish("no-control");
       return finish(usable ? "unknown" : "manual");
     }
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {

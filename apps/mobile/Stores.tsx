@@ -460,6 +460,15 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
+  /** Amazon Now's way to amazon.in: whether to ask who is there, what it said, and when not to go. */
+  const askAccount = useRef(false);
+  const signedIn = useRef(false);
+  const noAmazon = useRef(false);
+  function goToAmazon() {
+    opened.current = false;
+    observe?.(page.provider, "recheck");
+    setUri("https://www.amazon.in/");
+  }
   const isLocationPage = (url: string) =>
     url === addressUrl ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
@@ -554,6 +563,7 @@ export function StorePage({
           token: channel.current,
           ...(point && { hasPoint: true }),
           ...(pressed.current && { shared: pressed.current }),
+          ...(askAccount.current && { askAccount: true }),
           check,
         };
     if (!accountOnly) {
@@ -653,7 +663,7 @@ export function StorePage({
     <HiddenPages
       jobs={jobs}
       report={verification.current?.event}
-      guestNow={addressUrl !== page.uri}
+      guestNow={addressUrl !== page.uri && !signedIn.current}
     />
   );
   const mapPoint =
@@ -763,8 +773,19 @@ export function StorePage({
                   );
                 return;
               }
+              if (state === "check-page") {
+                noAmazon.current = true;
+                return;
+              }
               channel.current = "";
               setSyncing(false);
+              if (state === "no-control" && !noAmazon.current) {
+                askAccount.current = true;
+                goToAmazon();
+                return;
+              }
+              // Signed in there: go on as before, with the place unconfirmed.
+              if (state === "signed-in") signedIn.current = true;
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
@@ -782,10 +803,11 @@ export function StorePage({
               }
               if (
                 state === "synced" ||
+                state === "signed-in" ||
                 (state === "unknown" && addressUrl === page.uri)
               ) {
                 dropRefusal?.();
-                finish(state === "unknown");
+                finish(state !== "synced");
                 return;
               }
               fallback(state === "login" ? "login" : "address", false, true);
@@ -793,11 +815,13 @@ export function StorePage({
                 setNotice(
                   state === "login"
                     ? "Sign in to set location"
-                    : state === "tap-share"
-                      ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
-                      : page.provider === "instamart"
-                        ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
-                        : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                    : state === "unclear"
+                      ? connectionLabel(page.provider, "address")
+                      : state === "tap-share"
+                        ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
+                        : page.provider === "instamart"
+                          ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                          : `Finish location on ${name}. Choose ${locality} and tap Done.`,
                 );
             },
           }),
@@ -814,6 +838,20 @@ export function StorePage({
             fallback("retry");
           },
           onHttpError: ({ nativeEvent }) => {
+            // Refused: Amazon Now gets no second try on another page.
+            if (
+              sync &&
+              page.provider === "amazon-now" &&
+              nativeEvent.url === addressUrl &&
+              [403, 429, 503].includes(nativeEvent.statusCode)
+            ) {
+              noAmazon.current = true;
+              channel.current = "";
+              setSyncing(false);
+              setNotice(ATTENTION_TEXT.blocked);
+              if (!settled.current) refused();
+              return;
+            }
             if (
               settled.current ||
               nativeEvent.url !== page.uri ||
@@ -885,11 +923,10 @@ export function StorePage({
               page.provider === "amazon-now" &&
               request.isTopFrame !== false &&
               addressUrl === page.uri &&
+              !noAmazon.current &&
               signInRedirect(page.uri, request.url)
             ) {
-              opened.current = false;
-              observe?.(page.provider, "recheck");
-              setUri("https://www.amazon.in/");
+              goToAmazon();
               return false;
             }
             if (background) {

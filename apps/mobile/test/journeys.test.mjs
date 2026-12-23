@@ -1768,3 +1768,40 @@ test("a background sync sent to the sign-in page leaves sign-in unknown", async 
   });
   assert.ok(!ui.labels().some((l) => /^Zepto, .*(Guest|Signed in)/.test(l)));
 });
+
+test("Amazon Now going on to amazon.in holds no other store's setup", async (t) => {
+  const ui = await launch(t, false, ["amazon-now"]);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  const amazon = () => pageOf(ui, "amazon.in");
+  // Stores ahead of Amazon Now leave the setup until it has a page.
+  while (!syncing(ui).includes("www.amazon.in")) {
+    const [next] = syncing(ui);
+    // A store that looks its position up first has no page yet.
+    if (!next) {
+      await ui.tick(2000);
+      continue;
+    }
+    const web = pageOf(ui, next);
+    const script = await ui.load(web);
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    await ui.send(web, `thriftto-location:${token}:manual`);
+  }
+  const beside = syncing(ui).find((host) => host !== "www.amazon.in");
+  assert.ok(beside, "no store beside Amazon Now");
+  let script = await ui.load(amazon());
+  let target = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(amazon(), `thriftto-location:${target.token}:no-control`);
+  assert.equal(amazon().source.uri, "https://www.amazon.in/");
+  // The store beside it finishes while Amazon is still on its way.
+  await syncOne(ui, beside.split(".").at(-2));
+  await ui.load(amazon());
+  // The helper files a page's scripts under the address it opened with.
+  script = await ui.load({
+    source: { uri: "https://www.amazon.in/tez/browse/home" },
+  });
+  target = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  assert.equal(target.askAccount, true);
+  await ui.send(amazon(), `thriftto-location:${target.token}:unclear`);
+  ui.label(/^Amazon Now, Set location/);
+});

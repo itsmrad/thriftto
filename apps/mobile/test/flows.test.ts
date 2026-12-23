@@ -5311,3 +5311,154 @@ test("every amount in the cart can drop below its label at large text, whole, an
   assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
   act(() => renderer.unmount());
 });
+
+const nowHomePage = "https://www.amazon.in/tez/browse/home";
+const amazonIn = "https://www.amazon.in/";
+
+/** Amazon Now in the setup, as a guest or not, with every script the app puts into it. */
+function nowSetup() {
+  const scripts: string[] = [];
+  const searches: Parameters<typeof startSearch>[0][] = [];
+  const done = test.mock.fn();
+  const unverified = test.mock.fn();
+  const screen = renderScreen(
+    "Stores",
+    {
+      page: require("../search.ts").setupPage("amazon-now", "address"),
+      background: true,
+      locality: "Sample Area",
+      pin: offer.pin,
+      done,
+      unverified,
+    },
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: (typeof searches)[0]) => {
+          searches.push(options);
+          return { cancel() {} };
+        },
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript: (script: string) => scripts.push(script) },
+  );
+  const web = () => screen.find("web").props;
+  return {
+    ...screen,
+    scripts,
+    searches,
+    done,
+    unverified,
+    web,
+    load: (url: string) => act(() => web().onLoad({ nativeEvent: { url } })),
+    say: (state: string) =>
+      act(() =>
+        web().onMessage({
+          nativeEvent: {
+            url: web().source.uri,
+            data: `thriftto-location:job:${state}`,
+          },
+        }),
+      ),
+    refuse: (statusCode: number) =>
+      act(() =>
+        web().onHttpError({
+          nativeEvent: { url: web().source.uri, statusCode },
+        }),
+      ),
+    bounce: () =>
+      act(() => {
+        web().onShouldStartLoadWithRequest({
+          url: `${amazonIn}ap/signin`,
+          isTopFrame: true,
+        });
+      }),
+    guestNow: () =>
+      screen.renderer.root.find((node) => node.props.guestNow !== undefined)
+        .props.guestNow,
+    price: () =>
+      act(() => searches[0]?.done([{ ...offer, provider: "amazon-now" }])),
+  };
+}
+
+test("Now's home without a place control sets the PIN on amazon.in and connects", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  assert.equal(now.web().source.uri, amazonIn);
+  assert.equal(now.searches.length, 0);
+  now.load(amazonIn);
+  assert.match(now.scripts.at(-1) ?? "", /"askAccount":true/);
+  now.say("synced");
+  assert.equal(now.guestNow(), true);
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], false);
+  act(() => now.renderer.unmount());
+});
+
+test("signed in on amazon.in goes on as before, and confirms no place", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("signed-in");
+  assert.equal(now.searches.length, 1);
+  // The price check starts where it always did, not on the guest's public listing.
+  assert.equal(now.guestNow(), false);
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], true);
+  act(() => now.renderer.unmount());
+});
+
+test("an unclear account on amazon.in asks for the address and searches nothing", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("unclear");
+  assert.equal(now.unverified.mock.calls[0]?.arguments[0], "address");
+  assert.equal(now.searches.length, 0);
+  act(() => now.renderer.unmount());
+});
+
+test("after a check page or a refusal Amazon Now is not tried on amazon.in", () => {
+  const checked = nowSetup();
+  checked.load(nowHomePage);
+  checked.say("check-page");
+  checked.say("manual");
+  checked.bounce();
+  assert.equal(checked.web().source.uri, nowHomePage);
+  assert.equal(checked.unverified.mock.calls[0]?.arguments[0], "address");
+  assert.equal(checked.searches.length, 0);
+  act(() => checked.renderer.unmount());
+  for (const status of [403, 429, 503])
+    for (const hop of [false, true]) {
+      const now = nowSetup();
+      now.load(nowHomePage);
+      if (hop) now.say("no-control");
+      now.refuse(status);
+      assert.equal(
+        now.unverified.mock.calls[0]?.arguments[1].reason,
+        "blocked",
+      );
+      const scripts = now.scripts.length;
+      const uri = now.web().source.uri;
+      now.load(uri);
+      now.bounce();
+      assert.equal(now.web().source.uri, uri, `${status}`);
+      assert.equal(now.scripts.length, scripts);
+      assert.equal(now.searches.length, 0);
+      act(() => now.renderer.unmount());
+    }
+  // Amazon sending the home page to sign-in means a guest: unchanged.
+  const sent = nowSetup();
+  sent.load(nowHomePage);
+  sent.bounce();
+  assert.equal(sent.web().source.uri, amazonIn);
+  sent.load(amazonIn);
+  assert.doesNotMatch(sent.scripts.at(-1) ?? "", /"askAccount"/);
+  act(() => sent.renderer.unmount());
+});

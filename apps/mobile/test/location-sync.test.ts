@@ -608,8 +608,9 @@ test("saved-address stores recognize a visible delivery PIN without a selector",
     assert.deepEqual(run(provider, "deliver"), [
       "thriftto-location:test:synced",
     ]);
+    // Nothing there to open: on Now's home that sends the setup on to amazon.in.
     assert.deepEqual(run(provider, "unknown"), [
-      "thriftto-location:test:unknown",
+      `thriftto-location:test:${provider === "amazon-now" ? "no-control" : "unknown"}`,
     ]);
   }
 });
@@ -1876,4 +1877,118 @@ test("Blinkit's header without an area or PIN reads as not confirmed, so its pri
   const items = [quote("blinkit", "20"), quote("zepto", "30")];
   const pack = { pack: "500 ml", items };
   assert.equal(lowest(pack, now, ["blinkit"])?.item.provider, "zepto");
+});
+
+const nowHome = "https://www.amazon.in/tez/browse/home";
+/** One run of the location script on Amazon: what it says, and what it taps. */
+function onAmazon(
+  html: string,
+  { url = "https://www.amazon.in/", script = locationScript, later = "" } = {},
+) {
+  const { document, window: dom } = parseHTML(
+    `<html><body>${html}<a id="GLUXMobilePostalCodeLink">Choose</a></body></html>`,
+  );
+  const posted: string[] = [];
+  const tapped: string[] = [];
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.defineProperty(dom.HTMLElement.prototype, "innerText", {
+    configurable: true,
+    get(this: Element) {
+      return this.textContent;
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  document.addEventListener("click", (event) =>
+    tapped.push((event.target as Element).id),
+  );
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  let waits = 0;
+  runInNewContext(script, {
+    window,
+    top: window,
+    document,
+    location: { href: url, pathname: new URL(url).pathname },
+    target: {
+      provider: "amazon-now",
+      ...area,
+      url,
+      token: "test",
+      check: false,
+      ...(url !== nowHome && { askAccount: true }),
+    },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => {
+      if (++waits === 5) document.body.insertAdjacentHTML("afterbegin", later);
+      fn();
+    },
+  });
+  Reflect.deleteProperty(dom.HTMLElement.prototype, "innerText");
+  const said = posted.map((text) =>
+    text.replace("thriftto-location:test:", ""),
+  );
+  return { said, last: said.at(-1), tapped };
+}
+
+const account = (text: string) => `<a id="nav-link-accountList">${text}</a>`;
+const signIn = account("Hello, sign in Account & Lists");
+
+test("amazon.in is touched only for a guest, and only after its account control says so", () => {
+  const link = "GLUXMobilePostalCodeLink";
+  for (const guest of [
+    onAmazon(signIn),
+    // A control that comes late.
+    onAmazon("", { later: signIn }),
+  ])
+    assert.ok(guest.tapped.includes(link), guest.said.join());
+  for (const [page, word] of [
+    [account("Hello, Zorblax"), "signed-in"],
+    ["", "unclear"],
+    [account("Zorblax ›"), "unclear"],
+    [
+      `${account("Hello, Zorblax")}<a id="nav-button-avatar">Sign in</a>`,
+      "unclear",
+    ],
+    // A sign-in button elsewhere on the page is not the account control.
+    ["<button>Sign in</button>", "unclear"],
+    // A check page is read before the account.
+    [`${signIn}<input id="captchacharacters">`, "manual"],
+  ] as const) {
+    const run = onAmazon(page);
+    assert.equal(run.last, word, page);
+    assert.deepEqual(run.tapped, [], page);
+  }
+  assert.ok(
+    onAmazon('<input id="captchacharacters">').said.includes("check-page"),
+  );
+});
+
+test("the name on Amazon's account control is in no message", () => {
+  const named = `<header><nav>${account("Hello, Zorblax")}<span id="nav-greeting-location">Deliver to Zorblax - Sample City</span><a id="nav-logobar-greeting">Zorblax ›</a></nav></header>`;
+  for (const url of ["https://www.amazon.in/", nowHome])
+    for (const script of [locationScript, locationDebugScript]) {
+      const { said } = onAmazon(named, { url, script });
+      assert.doesNotMatch(said.join(" "), /zorblax/i);
+      assert.ok(said.length);
+    }
+});
+
+test("Now's home with no place control goes to amazon.in, unless it says signed in", () => {
+  assert.equal(onAmazon("", { url: nowHome }).last, "no-control");
+  assert.equal(onAmazon(signIn, { url: nowHome }).last, "no-control");
+  assert.equal(
+    onAmazon(account("Hello, Zorblax"), { url: nowHome }).last,
+    "unknown",
+  );
+  // A place control, even one that leads nowhere, is the store's own way.
+  const control = '<div id="glow-ingress-block">Delivery to somewhere</div>';
+  assert.notEqual(onAmazon(control, { url: nowHome }).last, "no-control");
 });

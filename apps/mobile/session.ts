@@ -34,6 +34,8 @@ export function observeSession(
   doc: Document,
   provider: Provider,
   accountPage = false,
+  /** Ask only the account control, where a sign-in beside a name proves neither. */
+  controlOnly = false,
 ): Session | undefined {
   let signed = false;
   let guest = false;
@@ -42,7 +44,9 @@ export function observeSession(
   let addresses = false;
   const candidates = new Set(
     doc.querySelectorAll<HTMLElement>(
-      `${controls[provider]},header a,nav [aria-label],button,[role="button"]`,
+      controlOnly
+        ? controls[provider]
+        : `${controls[provider]},header a,nav [aria-label],button,[role="button"]`,
     ),
   );
   if (accountPage) {
@@ -113,7 +117,7 @@ export function observeSession(
       account = true;
   }
   signed ||= edit && addresses;
-  if (guest) return "guest";
+  if (guest) return controlOnly && signed ? "unclear" : "guest";
   if (signed) return "signed-in";
   return account ? "unclear" : undefined;
 }
