@@ -635,6 +635,32 @@ test("tile and sheets say how many stores were compared, and nothing with fewer 
   }
 });
 
+test("the product page's button is as wide in the cart as before, also with large text", () => {
+  const props = { product: product(quotes), now, reduced: true };
+  const width = (lines: cart.CartItem[], name: RegExp, ems: number) => {
+    const { renderer, label } = render("ProductSheet", {
+      ...props,
+      cart: lines,
+    });
+    const button = label(name);
+    const { minWidth, paddingHorizontal } = button.props.style;
+    const { style, maxFontSizeMultiplier = Infinity } = button.findByType(
+      "Text" as unknown as ComponentType,
+    ).props;
+    act(() => renderer.unmount());
+    return Math.max(
+      minWidth,
+      ems * style.fontSize * Math.min(2, maxFontSizeMultiplier) +
+        2 * paddingHorizontal,
+    );
+  };
+  // The words' widths in Helvetica Bold.
+  assert.equal(
+    width([], /^Add Amul.* from Zepto/, 5.28),
+    width(cart.addToCart([], quote("zepto", "25")), /In cart from Zepto/, 3.35),
+  );
+});
+
 test("a refused tap on the product page can be repeated", () => {
   const add = test.mock.fn(() => false);
   const { renderer, label } = render("ProductSheet", {

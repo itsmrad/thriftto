@@ -458,6 +458,29 @@ test("the product page of something in the cart shows that amount, up to the car
   ui.label("Quantity 10");
   assert.ok(ui.label("Increase quantity").disabled);
 });
+test("the plus on the product page leaves an auto-adjusted line on auto, as the list's does", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul.*auto-adjust/);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  await ui.press("Increase quantity");
+  const [line] = JSON.parse(ui.saved.get("thriftto.cart"));
+  assert.equal(line.quantity, 2);
+  assert.equal(line.pinned, undefined);
+});
+test("the product page stays on the chosen store when the stores are read again", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  await ui.press(/^Zepto, ₹30/);
+  await ui.press("Add Amul Toned Milk from Zepto");
+  await ui.tick(1000);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [milk("zepto", 0, 31)]);
+  assert.equal(ui.label(/^Zepto, ₹31/).accessibilityState.checked, true);
+  ui.label("Quantity 1");
+  assert.deepEqual(inCart(ui), [["zepto", 1]]);
+});
 test("grid ranks fresh offers", async (t) => {
   const ui = await results(t);
   await ui.press("Sort by price");
