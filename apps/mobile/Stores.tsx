@@ -216,6 +216,16 @@ function knownStores(raw: string | null | undefined) {
   }
 }
 
+/** Saved data that is cut off, or no record at all. */
+function damaged(raw: string) {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return !value || typeof value !== "object" || Array.isArray(value);
+  } catch {
+    return true;
+  }
+}
+
 export function useConnected(ready: boolean, area: Area | undefined) {
   const [sessions, setSessions] = useState<
     Partial<Record<Provider, Session | "price-gate">>
@@ -281,14 +291,20 @@ export function useConnected(ready: boolean, area: Area | undefined) {
             ...previous,
           }));
         }
+        // Left as it is until there is a store to save over it.
+        if (raw && damaged(raw)) return;
         if (raw && Object.keys(saved).length) {
           const restored = JSON.parse(raw);
           if (restored?.scope !== scope)
             return setStates((previous) => previous ?? {});
-          // Saved without `placeRule`, the area's name alone confirmed these two: once more.
+          // Saved before rule 1, the area's name alone confirmed these two: once more.
+          // So does a record whose list of unconfirmed stores is missing or broken.
+          const listed = Array.isArray(restored.unshown);
           const doubted = [
-            ...(Array.isArray(restored.unshown) ? restored.unshown : []),
-            ...(restored.placeRule ? [] : ["zepto", "flipkart-minutes"]),
+            ...(listed ? restored.unshown : []),
+            ...(listed && restored.placeRule === 1
+              ? []
+              : ["zepto", "flipkart-minutes"]),
           ];
           setUnshown((previous) => [
             ...previous,

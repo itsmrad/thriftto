@@ -759,6 +759,74 @@ test("saved data: a list from before the place rule that can't be read is neithe
   next.end();
 });
 
+const allThree = {
+  blinkit: "connected",
+  zepto: "connected",
+  "flipkart-minutes": "connected",
+  scope: homeScope,
+  unshown: [],
+  placeRule: 1,
+};
+
+test("saved data: a list that was read but is cut off stays on the phone until a store or area is set, and works after that", async () => {
+  const area = JSON.stringify(home);
+  const restart = async (from: Awaited<ReturnType<typeof startApp>>) => {
+    from.end();
+    // The harness's "job" is no scope id, and a restart would drop it.
+    const real = (saved = "") =>
+      saved.replaceAll('"job"', '"0f0e0d0c-0000-4000-8000-000000000002"');
+    return startApp(
+      {},
+      {
+        area: real(from.keychain.get(cart.PIN_KEY)),
+        list: real(from.disk.get("thriftto.storeAccess")),
+      },
+    );
+  };
+  for (const list of [
+    "{",
+    JSON.stringify(allThree).slice(0, -9),
+    "null",
+    "[]",
+  ]) {
+    const app = await startApp({}, { area, list });
+    assert.equal(app.disk.get("thriftto.storeAccess"), list);
+    assert.equal(app.access().connected.length, 0);
+    await act(async () => app.access().connect("zepto"));
+    const next = await restart(app);
+    assert.deepEqual([...next.access().connected], ["zepto"], list);
+    assert.deepEqual([...next.access().unshown], [], list);
+    next.end();
+  }
+  // A new area is the other way out.
+  const app = await startApp({}, { area, list: "{" });
+  await app.choose(elsewhere);
+  assert.equal(app.list().placeRule, 1);
+  const next = await restart(app);
+  assert.equal(next.unread(), false);
+  await act(async () => next.access().connect("zepto"));
+  const last = await restart(next);
+  assert.deepEqual([...last.access().connected], ["zepto"]);
+  last.end();
+});
+
+test("saved data: only the place rule with a list of unconfirmed stores confirms Zepto or Minutes", async () => {
+  const doubted = ["zepto", "flipkart-minutes"];
+  for (const damage of [
+    { placeRule: "invalid" },
+    { placeRule: 2 },
+    { unshown: "zepto" },
+    { unshown: undefined },
+  ]) {
+    const list = JSON.stringify({ ...allThree, ...damage });
+    const app = await startApp({}, { area: JSON.stringify(home), list });
+    assert.deepEqual([...app.access().unshown], doubted, list);
+    assert.deepEqual(app.list().unshown, doubted, list);
+    assert.equal(app.list().placeRule, 1);
+    app.end();
+  }
+});
+
 for (const what of ["cart", "area", "list"] as const) {
   test(`saved data: one failed read of the ${what} changes nothing`, async () => {
     const app = await startApp({ [what]: 1 });
