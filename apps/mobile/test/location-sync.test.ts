@@ -858,6 +858,32 @@ test("Zepto's one row that is our area in our city is chosen by its text, and it
     ]);
 });
 
+test("a row of another sector is never pressed, even as the only one, and a block needs its own", () => {
+  const block = "Block B, Sector 43, Gurugram";
+  const phase = "DLF Phase 5, Sector 43, Gurugram";
+  for (const [locality, name, address, pressed] of [
+    [block, "Block B", "Sector 43, Gurugram, Haryana", true],
+    [block, "Block B", "Sector 54, Gurugram, Haryana", false],
+    [block, "Block B", "Sector 54, Sector 43, Gurugram, Haryana", false],
+    [block, "Block B", "Gurugram, Haryana", false],
+    [block, "Block B", "Old Town, Gurugram, Haryana", false],
+    [phase, "DLF Phase 5", "Sector 43, Gurugram, Haryana", true],
+    [phase, "DLF Phase 5", "Gurugram, Haryana", true],
+    [phase, "DLF Phase 5", "Sector 54, Gurugram, Haryana", false],
+    [phase, "DLF Phase 5", "Block C, Gurugram, Haryana", false],
+    // Without a sector of the user's own, a name that stands for one place may have one.
+    ["DLF Phase 5, Gurugram", "DLF Phase 5", "Sector 43, Gurugram", true],
+    ["Sector 5, Gurugram", "Sector 5", "Gurugram, Haryana", true],
+    ["Sector 5, Gurugram", "Sector 5", "Sector 5, Gurugram, Haryana", true],
+    ["Sector 5, Gurugram", "Sector 5", "Phase 2, Gurugram, Haryana", false],
+  ] as const)
+    assert.deepEqual(
+      zeptoList([zeptoRow(name, address)], { locality, after: locality }),
+      pressed ? ["open", "row 0", "synced"] : ["open", "manual"],
+      `${locality} | ${name}, ${address}`,
+    );
+});
+
 test("Zepto's list is left to the user, with its page open, unless exactly one row is ours", () => {
   const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
   for (const rows of [
