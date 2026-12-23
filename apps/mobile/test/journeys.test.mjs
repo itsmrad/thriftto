@@ -918,9 +918,9 @@ test("Instamart's kept search page closes before its setup goes on", async (t) =
 
 /**
  * Sets the first place. The first try of each store that has a location question of its own ends as `end`
- * says; it returns which of their tries were told that the place was just set.
+ * says, and `next` follows each other page; it returns which of their tries were told that the place was just set.
  */
-async function placedTries(t, end) {
+async function placedTries(t, end, next) {
   const ui = await launch(t, true);
   await pickArea(ui);
   const tries = { bigbasket: [], swiggy: [] };
@@ -937,7 +937,10 @@ async function placedTries(t, end) {
     const store = Object.keys(tries).find((name) => hostOf(web).includes(name));
     if (store) tries[store].push(!!target.placed);
     if (store && tries[store].length === 1) await end(ui, web, target.token);
-    else await ui.send(web, `thriftto-location:${target.token}:address`);
+    else {
+      await ui.send(web, `thriftto-location:${target.token}:address`);
+      await next?.(ui);
+    }
   }
   return tries;
 }
@@ -960,13 +963,52 @@ test("a location question that was answered once is not answered again by the se
   });
   assert.deepEqual(tries, { bigbasket: [true, false], swiggy: [true, false] });
 });
-test("a store whose try was cut off by leaving the app gets no answer to its location question in the new try", async (t) => {
-  const tries = await placedTries(t, async (ui) => {
+/** The user opens Blinkit's own page, which holds the set-up, and is back from it `ms` later. */
+async function hold(ui, ms) {
+  await openStores(ui);
+  await ui.press(/^Blinkit, Set location/);
+  await ui.appState("background");
+  await ui.tick(ms);
+  await ui.appState("active");
+  await ui.press("Close Blinkit");
+}
+for (const [when, ms, may] of [
+  ["just under five minutes", 299_999, true],
+  ["five minutes", 300_000, false],
+  ["ten hours", 36_000_000, false],
+]) {
+  const does = may ? "may still answer" : "doesn't answer";
+  test(`a store's first try ${when} after the place was chosen ${does} the location question`, async (t) => {
+    let first = true;
+    const tries = await placedTries(
+      t,
+      (ui, web, token) => ui.send(web, `thriftto-location:${token}:address`),
+      async (ui) => {
+        if (first) await hold(ui, ms);
+        first = false;
+      },
+    );
+    assert.deepEqual(tries, { bigbasket: [may], swiggy: [may] });
+  });
+  test(`a store's second try ${when} after the place was chosen ${does} the location question`, async (t) => {
+    let failed = 0;
+    const tries = await placedTries(t, async (ui, web) => {
+      await pageError(ui, web);
+      if (++failed === 2) await hold(ui, ms);
+    });
+    assert.deepEqual(tries, { bigbasket: [true, may], swiggy: [true, may] });
+  });
+}
+test("a store whose try was cut off by leaving the app for hours doesn't answer the location question in the new try", async (t) => {
+  const { bigbasket } = await placedTries(t, async (ui, web, token) => {
+    if (!hostOf(web).includes("bigbasket"))
+      return ui.send(web, `thriftto-location:${token}:address`);
     await ui.appState("background");
-    await ui.tick(11_000);
+    // The phone stops the timers meanwhile.
+    t.mock.timers.setTime(Date.now() + 36_000_000);
     await ui.appState("active");
   });
-  assert.deepEqual(tries, { bigbasket: [true, false], swiggy: [true, false] });
+  assert.deepEqual(bigbasket, [true, false]);
 });
 test("a store that refuses gets no second try at its location question", async (t) => {
   const tries = await placedTries(t, (_, web) =>

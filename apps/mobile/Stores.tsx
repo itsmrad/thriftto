@@ -702,9 +702,11 @@ export type Visible = {
   mode: "connect" | "address" | "fix" | "buy" | "checkout" | "session";
   /** A sign-in the user chose: no page asked for it. */
   optional?: true;
-  /** The set-up that follows the user's own choice of a place. */
-  placed?: boolean;
+  /** The set-up that follows the user's own choice of a place: when that was. */
+  placed?: number;
 };
+/** This long after the choice a store's location question may be answered. Then the tap is the user's. */
+const PLACED_MS = 5 * 60_000;
 
 const emptyPage = (result: StoreResult | "loading" | undefined) =>
   typeof result === "object" && result.status === "attention" && !!result.busy;
@@ -1193,7 +1195,8 @@ export function StorePage({
           token: channel.current,
           ...(!isLocationPage(activeUrl.current) && { moved: true }),
           ...(point && { hasPoint: true }),
-          ...(page.placed && { placed: true }),
+          ...(page.placed &&
+            Date.now() - page.placed < PLACED_MS && { placed: true }),
           ...(pressed.current && { shared: pressed.current }),
           ...(askAccount.current && { askAccount: true }),
           check: check || checkOnly || (confirmed.current && !map),
