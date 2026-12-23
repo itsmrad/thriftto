@@ -223,7 +223,7 @@ async function locationReplay(page, provider, chip, url, card = false) {
         }
         if (ownStep) {
           document.querySelector("input").remove();
-          choice.outerHTML = `<p>Order will be delivered here</p><p>${result}</p>`;
+          choice.outerHTML = `<p>Order will be delivered here</p><p>${header}</p>`;
           confirm.textContent = "Confirm Action";
         }
         confirm.hidden = false;
