@@ -8,7 +8,8 @@
 import { BOOK_ORIGIN, isLogIn, SIGN_IN_ORIGIN } from "./login-dom.ts";
 import { everyWindow } from "./login-windows.ts";
 
-declare const window: Window & { __thrifttoLoginTaps?: boolean };
+// On the document, not the window: a frame may keep its window when it loads.
+declare const document: Document & { __thrifttoLoginTaps?: boolean };
 
 // What the browser itself tells a page: loading, playing, moving pictures, the
 // device. Every other event it has an "on..." name for is stopped, so one we
@@ -177,8 +178,8 @@ function hear(place: EventTarget) {
 }
 
 let guard: ReturnType<typeof everyWindow>;
-if (!window.__thrifttoLoginTaps) {
-  window.__thrifttoLoginTaps = true;
+if (!document.__thrifttoLoginTaps) {
+  document.__thrifttoLoginTaps = true;
   // Added before any of the page's own scripts run, so this hears events first.
   guard = everyWindow({ hear, root: hear });
 }

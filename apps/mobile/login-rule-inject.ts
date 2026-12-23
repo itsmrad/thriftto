@@ -4,8 +4,9 @@
 // and frames the page makes. It is put in before the page's first script.
 import { RULE, SIGN_IN_ORIGIN } from "./login-dom.ts";
 
-// Says which way the rule went in, for the tests.
-declare const window: Window & { __thrifttoLoginRule?: string };
+// Says which way the rule went in, for the tests. On the document, not the
+// window: a frame may keep its window when it loads.
+declare const document: Document & { __thrifttoLoginRule?: string };
 
 function put() {
   const head = document.createElement("head");
@@ -17,12 +18,12 @@ function put() {
 }
 
 // self.origin, not location.origin: a blank frame has its maker's origin.
-if (!window.__thrifttoLoginRule && self.origin === SIGN_IN_ORIGIN) {
+if (!document.__thrifttoLoginRule && self.origin === SIGN_IN_ORIGIN) {
   if (document.documentElement) {
-    window.__thrifttoLoginRule = "at once";
+    document.__thrifttoLoginRule = "at once";
     put();
   } else {
-    window.__thrifttoLoginRule = "first element";
+    document.__thrifttoLoginRule = "first element";
     new MutationObserver((_, observer) => {
       if (!document.documentElement) return;
       observer.disconnect();

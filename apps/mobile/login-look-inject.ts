@@ -19,9 +19,10 @@ declare const window: Window & {
       ReactNativeWebView?: { postMessage: (data: string) => void };
     };
   };
-  __thrifttoLoginLook?: boolean;
   __thrifttoPressLogin?: () => void;
 };
+// On the document, not the window: a frame may keep its window when it loads.
+declare const document: Document & { __thrifttoLoginLook?: boolean };
 
 const ids = new WeakMap<Element, number>();
 let forms = 0;
@@ -155,8 +156,8 @@ function report() {
   }
 }
 
-if (!window.__thrifttoLoginLook) {
-  window.__thrifttoLoginLook = true;
+if (!document.__thrifttoLoginLook) {
+  document.__thrifttoLoginLook = true;
   if (location.origin === SIGN_IN_ORIGIN) noteListeners();
   if (window === window.top && location.origin === BOOK_ORIGIN) {
     window.__thrifttoPressLogin = () => {

@@ -20,10 +20,15 @@ export function everyWindow({ hear, wrap, root }: Guard) {
         if (node.nodeType === 1) search(node as Element);
   });
 
+  const loaded = ({ currentTarget }: Event) =>
+    visit((currentTarget as HTMLIFrameElement).contentWindow as View | null);
+
   function search(from: Element) {
     for (const el of [from, ...from.querySelectorAll("*")]) {
-      if (/^(IFRAME|FRAME|OBJECT)$/.test(el.tagName))
+      if (/^(IFRAME|FRAME|OBJECT)$/.test(el.tagName)) {
         visit((el as HTMLIFrameElement).contentWindow as View | null);
+        el.addEventListener("load", loaded);
+      }
       if (el.shadowRoot) enter(el.shadowRoot);
     }
   }

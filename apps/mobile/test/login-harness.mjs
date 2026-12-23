@@ -8,18 +8,17 @@
 // screen-reader presses and script events are always delivered, as if the
 // cover did nothing against them.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { after, before } from "node:test";
+import { createServer as createSecureServer } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { before } from "node:test";
 import * as playwright from "playwright";
 import * as bundle from "../capture.bundle.ts";
 import * as check from "../login-check.ts";
-import {
-  BOOK,
-  isBookingCall,
-  mockPage,
-  SIGN_IN,
-  SPOT,
-} from "./login-pages.mjs";
+import { BOOK, isBookingCall, mockPage, SPOT } from "./login-pages.mjs";
 
 export const X = SPOT.x + SPOT.w / 2;
 export const Y = SPOT.y + SPOT.h / 2;
@@ -54,27 +53,51 @@ export let browser;
 before(async () => {
   browser = await playwright[engine].launch({
     proxy: { server: "http://127.0.0.1:9" },
+    args: engine === "chromium" ? ["--ignore-certificate-errors"] : [],
   });
 });
 
 // Playwright doesn't see every request (a shared worker's, for one). Those come
-// to this proxy, which lets nothing out and counts what asked for the ride
-// company's two hosts.
+// to this proxy, which lets nothing out: it answers them itself, and counts the
+// booking calls among them. Its certificate is made anew for each run.
+const folder = mkdtempSync(join(tmpdir(), "login-pages-"));
+const [key, cert] = ["key", "cert"].map((name) => join(folder, name));
+execFileSync(
+  "openssl",
+  [
+    ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"],
+    ...["-subj", "/CN=made-up-pages", "-keyout", key, "-out", cert],
+  ],
+  { stdio: "ignore" },
+);
+const tls = { key: readFileSync(key), cert: readFileSync(cert) };
+
 export async function deadEnd(count) {
-  const server = createServer((_, response) => response.destroy());
-  server.on("connect", ({ url }, socket) => {
-    if ([BOOK, SIGN_IN].includes(`https://${url.replace(/:443$/, "")}`))
-      count("unseen");
-    socket.on("error", () => {});
-    socket.destroy();
+  const inside = createSecureServer(tls, ({ headers, url, method }, answer) => {
+    if (isBookingCall(`https://${headers.host}${url}`))
+      count(`${method} (unseen)`);
+    answer.writeHead(200, { "access-control-allow-origin": "*" }).end("ok");
   });
+  const server = createServer((_, response) => response.destroy());
+  const sockets = new Set();
+  server.on("connect", (_, socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.write("HTTP/1.1 200 OK\r\n\r\n");
+    inside.emit("connection", socket);
+  });
+  inside.on("tlsClientError", () => {});
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  // A failed test closes nothing: don't keep the run alive for it.
+  server.unref();
   return {
     proxy: { server: `http://127.0.0.1:${server.address().port}` },
-    close: () => server.close(),
+    close: () => {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    },
   };
 }
-after(() => browser.close());
 
 // The four layers: the native cover, the tap stop, the wrapped calls and the
 // content rule (in the sign-in frame only).
@@ -100,6 +123,7 @@ export async function start(layers, query = {}) {
   const end = await deadEnd((what) => bookings.push(what));
   const context = await browser.newContext({
     proxy: end.proxy,
+    ignoreHTTPSErrors: true,
     viewport: { width: 390, height: 740 },
     hasTouch: true,
     serviceWorkers: "block",

@@ -7,7 +7,8 @@ import { isBookingAddress } from "./login-address.ts";
 import { BOOK_ORIGIN, SIGN_IN_ORIGIN } from "./login-dom.ts";
 import { everyWindow } from "./login-windows.ts";
 
-declare const window: Window & { __thrifttoLoginCalls?: boolean };
+// On the document, not the window: a frame may keep its window when it loads.
+declare const document: Document & { __thrifttoLoginCalls?: boolean };
 
 // self.origin: a blank frame has its maker's origin.
 const signInFrame = self.origin === SIGN_IN_ORIGIN;
@@ -118,7 +119,7 @@ function wrap(view: Window & typeof globalThis) {
   }
 }
 
-if (!window.__thrifttoLoginCalls) {
-  window.__thrifttoLoginCalls = true;
+if (!document.__thrifttoLoginCalls) {
+  document.__thrifttoLoginCalls = true;
   everyWindow({ hear, wrap, root });
 }

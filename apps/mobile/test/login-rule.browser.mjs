@@ -89,6 +89,7 @@ async function run({ html, code }, rule) {
   const end = await deadEnd((what) => calls.push(what));
   const context = await browser.newContext({
     proxy: end.proxy,
+    ignoreHTTPSErrors: true,
     serviceWorkers: "block",
   });
   context.setDefaultTimeout(8000);
@@ -110,7 +111,7 @@ async function run({ html, code }, rule) {
   const page = await context.newPage();
   await page.goto(`${BOOK}/`);
   const frame = page.frames().find((f) => f.url().startsWith(SIGN_IN));
-  const path = await frame.evaluate(() => window.__thrifttoLoginRule);
+  const path = await frame.evaluate(() => document.__thrifttoLoginRule);
   const proven = await frame.evaluate(RULE_PROOF).catch(() => "no answer");
   if (code)
     await frame.evaluate((text) => new Function(text)(), code).catch(() => {});
