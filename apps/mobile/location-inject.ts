@@ -1527,7 +1527,9 @@ function savedList(box: Element): Element[] {
   const list: Element[] = [head];
   for (let el = head.nextElementSibling; el; el = el.nextElementSibling)
     list.push(el);
-  return list.slice(1).every(savedEntry) ? list : [];
+  // A line or a gap without words is no entry, and nothing to stop for.
+  const entries = list.slice(1).filter((el) => texts(el).some(clean));
+  return entries.length && entries.every(savedEntry) ? list : [];
 }
 /** What a window says besides the `known` words and the user's own address list. */
 function otherWords(box: Element, known: string[]) {
