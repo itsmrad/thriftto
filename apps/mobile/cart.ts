@@ -398,8 +398,8 @@ export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
     return {
       status: "attention",
       reason:
-        job.provider === "instamart" && event.reason === "blocked"
-          ? "blocked"
+        event.reason === "blocked" || event.reason === "captcha"
+          ? event.reason
           : "error",
       url: job.url,
     };

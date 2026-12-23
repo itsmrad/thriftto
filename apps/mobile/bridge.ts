@@ -91,6 +91,13 @@ export function signInRedirect(start: string, target: string) {
   );
 }
 
+/** A store sent the page to a check. It is never loaded again by the app itself. */
+export function checkRedirect(target: string) {
+  return /^\/(?:captcha|challenge|errors\/validateCaptcha)\/?$/i.test(
+    URL.parse(target)?.pathname ?? "",
+  );
+}
+
 export function searchDestinations(href: string) {
   const urls = [href];
   const source = parseUrl(href);
@@ -174,6 +181,72 @@ export function minutesAddressSwitch(href: string, search: string) {
   );
 }
 
+/** In the page: sends under the code of the moment, and once more when that code is renewed. */
+export const renewable = `const renewable=(code,send)=>{let said=[];
+  const say=data=>{said.push([location.href,data]);send(code,data);};
+  window.addEventListener?.("thriftto-document",({detail})=>{if(detail.from!==code)return;code=detail.to;
+    const again=said;said=[];for(const [at,data] of again)if(at===location.href)say(data);});
+  return say;};`;
+
+/**
+ * Android reports a page that only changed its own address like a new load, so we ask the page which document it is.
+ * That is only a hint, a page can make it up. What counts is the exact origin and a one-time code that is new
+ * after every "load started": the page before never gets it, so nothing it still says is taken.
+ */
+export function pageDocument(newId: () => string) {
+  type Decided = ((same: boolean) => void) | undefined;
+  let doc: string | undefined;
+  let ask = "";
+  let origin: string | undefined;
+  let decided: Decided;
+  let waiting: (() => void) | undefined;
+  return {
+    /** After "load started". The new code goes only to the document we know, and never to another origin. */
+    ask(
+      web: { injectJavaScript: (code: string) => void } | null,
+      url: string,
+      code: { from: string; to: string } | undefined,
+      then: Decided,
+    ) {
+      origin = URL.parse(url)?.origin;
+      ask = newId();
+      doc ??= ask;
+      decided = then;
+      if (!then) waiting = undefined;
+      web?.injectJavaScript(`(()=>{if(window!==top||location.origin!==${JSON.stringify(origin)})return;
+        const key="__thrifttoDocument",code=${JSON.stringify(code ?? null)};
+        if(!(key in window))Object.defineProperty(window,key,{value:"${ask}"});
+        const doc=String(window[key]);
+        window.ReactNativeWebView.postMessage("thriftto-document:${ask}:"+doc);
+        if(code&&doc===${JSON.stringify(doc)})window.dispatchEvent(new CustomEvent("thriftto-document",{detail:code}));
+      })();true;`);
+    },
+    /** True while we wait for the answer: `then` runs after it. */
+    wait(then: () => void) {
+      if (decided) waiting = then;
+      return !!decided;
+    },
+    /** True if this message was the answer. */
+    heard(sender: string, data: string) {
+      const prefix = `thriftto-document:${ask}:`;
+      if (
+        !ask ||
+        URL.parse(sender)?.origin !== origin ||
+        !data.startsWith(prefix)
+      )
+        return false;
+      const same = data.slice(prefix.length) === doc;
+      const [decide, then] = [decided, waiting];
+      doc = data.slice(prefix.length);
+      ask = "";
+      decided = waiting = undefined;
+      decide?.(same);
+      then?.();
+      return true;
+    },
+  };
+}
+
 export function bridge(
   operation: string,
   href: string,
@@ -215,6 +288,13 @@ export function bridge(
     invalidate() {
       closed = true;
     },
+    /** A new one-time code. From here on nothing said under the old one counts. */
+    renew(to: string) {
+      if (!committed || closed) return;
+      const from = operation;
+      operation = to;
+      return { from, to };
+    },
     script(code: string) {
       if (!committed || closed) return "";
       const payload = JSON.stringify({ operation, href: committed, product });
@@ -223,9 +303,11 @@ export function bridge(
         const documentAtStart=document;
         const send=window.ReactNativeWebView.postMessage.bind(window.ReactNativeWebView);
         const context=${payload};
+        ${renewable}
+        const say=renewable(context.operation,(operation,data)=>send(JSON.stringify({...context,operation,data})));
         ((window)=>{${nowSearch ? `window.__thrifttoQuery=${JSON.stringify(nowQuery)};` : ""}${code}
         })({ReactNativeWebView:{postMessage(data){
-          if(allowed.includes(location.href)&&document===documentAtStart)send(JSON.stringify({...context,data}));
+          if(allowed.includes(location.href)&&document===documentAtStart)say(data);
         }}});
       })();true;`;
     },

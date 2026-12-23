@@ -122,10 +122,7 @@ export default function Privacy() {
           <li>
             These pages have no forms and load nothing from other websites.
           </li>
-          <li>
-            They set no cookies. Only a private preview of the site uses one, to
-            remember a colour theme.
-          </li>
+          <li>They set no cookies.</li>
           <li>
             The website’s code keeps no log of visits. Any computer that serves
             a website sees your network address.

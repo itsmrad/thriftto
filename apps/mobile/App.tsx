@@ -93,12 +93,14 @@ import {
   instamartRefused,
   type Job,
   missingStores,
+  onFirstPage,
   openStoreCount,
   PRODUCTION_PARALLEL,
   replied,
   type StoreResult,
   setupPage,
   startSearch,
+  stopped,
 } from "./search";
 import {
   addError,
@@ -455,12 +457,15 @@ export function Locations({
   );
 }
 
+/** A search to run again once a store connects. `asked`: it is still the user's own request. */
+type Unanswered = { text: string; asked: boolean };
+
 function Compare() {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
   /** A search that no store has answered yet. It runs once, when a store connects. */
-  const [unanswered, setUnanswered] = useState<string>();
+  const [unanswered, setUnanswered] = useState<Unanswered>();
   const devSession = useRef<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -474,6 +479,10 @@ function Compare() {
   >({});
   /** An Instamart refusal, or the newer reason that replaced it, kept apart from search results. */
   const [refusal, setRefusal] = useState<StoreResult>();
+  /** Checks and refusals by store, so that the store list still shows them. */
+  const [stops, setStops] = useState<Partial<Record<Provider, StoreResult>>>(
+    {},
+  );
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
   const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
@@ -595,8 +604,12 @@ function Compare() {
   const [cartOpen, setCartOpen] = useState(false);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
+  // Never a look on its own at a store that refused or wanted a check.
   const rechecks = doubted.filter(
-    (provider) => connected.includes(provider) && !queue.includes(provider),
+    (provider) =>
+      connected.includes(provider) &&
+      !queue.includes(provider) &&
+      !stops[provider],
   );
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
@@ -771,8 +784,11 @@ function Compare() {
     providers: readonly Provider[] = connected,
     report?: (result: StoreResult) => void,
     verify = false,
+    /** The user asked for this search, not the app by itself. */
+    asked = false,
   ) {
     if (!providers.length) return;
+    const starting = onFirstPage(asked ? providers : [], clearStops);
     const score = relevance(next);
     if (providers.includes("instamart")) setRefusal(undefined);
     setStoreResults(
@@ -785,7 +801,10 @@ function Compare() {
       ...(pin ? { pin } : {}),
       query: next,
       connected: providers,
-      mount: setJobs,
+      mount: (active) => {
+        starting(active);
+        setJobs(active);
+      },
       moved: doubt,
       update: (provider, outcome) => {
         noteRead(provider);
@@ -816,6 +835,7 @@ function Compare() {
               };
           setFound((previous) => [...previous, ...items]);
         }
+        noteStop(provider, result);
         setStoreResults((all) => ({ ...all, [provider]: result }));
         report?.(result);
       },
@@ -830,7 +850,13 @@ function Compare() {
     run.current = current;
   }
 
-  function submit(next: string, location = area, providers = connected) {
+  /** `asked`: the user asked for this search, so it isn't one the app runs again by itself. */
+  function submit(
+    next: string,
+    location = area,
+    providers = connected,
+    asked = true,
+  ) {
     if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
@@ -843,7 +869,7 @@ function Compare() {
 
     setDraft(next);
     setQuery(next);
-    setUnanswered(providers.length ? undefined : next);
+    setUnanswered(providers.length ? undefined : { text: next, asked });
     cancelSearch();
     setFound([]);
     setStoreResults({});
@@ -858,14 +884,15 @@ function Compare() {
       setPicker(true);
       return;
     }
-    beginSearch(next, location.pin, providers);
+    beginSearch(next, location.pin, providers, asked);
   }
   function beginSearch(
     next: string,
     pin: string,
     providers: readonly Provider[],
+    asked: boolean,
   ) {
-    searchStores(next, pin, providers);
+    searchStores(next, pin, providers, undefined, false, asked);
     scroll.current?.scrollToOffset({ offset: 0, animated: !reduced });
     if (!live) return;
     const controller = new AbortController();
@@ -887,8 +914,10 @@ function Compare() {
     );
   }
 
-  const searchAgain = useEffectEvent((text: string) => {
-    if (text === query && draft === query && !searched) submit(text);
+  const searchAgain = useEffectEvent(({ text, asked }: Unanswered) => {
+    // A search that never started is still the user's; one the app repeats is not.
+    if (text === query && draft === query && !searched)
+      submit(text, area, connected, asked);
   });
   // It waits while the box is in use, as a search would take the keyboard away, and while a
   // store's page or the cart is open, so that no store gets two pages.
@@ -898,6 +927,24 @@ function Compare() {
     searchAgain(unanswered);
   }, [unanswered, connected.length, typing, page, cartOpen]);
 
+  /** A check or a refusal takes the store out of the setup that is waiting. */
+  function noteStop(provider: Provider, outcome?: StoreResult) {
+    if (!outcome || !stopped(outcome)) return;
+    setStops((all) => ({ ...all, [provider]: outcome }));
+    setQueue((stores) => stores.filter((store) => store !== provider));
+  }
+  /**
+   * Only the user clears a stop, never a later answer: another page may answer late. A page
+   * they asked for clears it when it starts to load, not before: it may never start.
+   */
+  function clearStops(providers: readonly Provider[]) {
+    setStops((all) => {
+      const rest = { ...all };
+      for (const provider of providers) delete rest[provider];
+      return rest;
+    });
+  }
+
   /** The list or the cart read this store, maybe a new price. */
   function readElsewhere(provider: Provider, outcome?: StoreResult) {
     noteRead(provider);
@@ -905,6 +952,7 @@ function Compare() {
   }
   /** An Instamart answer from outside the main search replaces an old refusal. */
   function answered(provider: Provider, outcome?: StoreResult) {
+    noteStop(provider, outcome);
     if (provider !== "instamart") return;
     const reason = outcome && "url" in outcome ? outcome : undefined;
     setRefusal((old) =>
@@ -928,6 +976,7 @@ function Compare() {
     setSynced([]);
     setLastStore(undefined);
     setRefusal(undefined);
+    setStops({});
     setStoreResults({});
     setFound([]);
     setBasketOffers([]);
@@ -980,6 +1029,7 @@ function Compare() {
     cancel();
     setSynced([]);
     setRefusal(undefined);
+    setStops({});
     setStoreResults({});
     setFound([]);
     // While the saved data can't be read, this may be the first run too.
@@ -1023,6 +1073,7 @@ function Compare() {
   function removeStore(provider: Provider) {
     if (!connected.includes(provider)) return;
     disconnect(provider);
+    clearStops([provider]);
     if (provider === "instamart") setRefusal(undefined);
     setSynced((previous) => previous.filter((store) => store !== provider));
     setFound([]);
@@ -1223,7 +1274,7 @@ function Compare() {
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
     const old = storeResults[provider];
-    if (old) setUnanswered(query);
+    if (old) setUnanswered({ text: query, asked: false });
     if (
       !connected.includes(provider) ||
       (unshown.includes(provider) &&
@@ -1265,6 +1316,7 @@ function Compare() {
             (provider) =>
               provider === page.provider || connected.includes(provider),
           ),
+          false,
         );
     }
     setPage(undefined);
@@ -1550,6 +1602,7 @@ function Compare() {
               searching={jobs.length > 0}
               working={setListSearching}
               answered={readElsewhere}
+              asked={clearStops}
               drops={drops}
               moved={doubt}
               add={(lines) => {
@@ -1745,10 +1798,12 @@ function Compare() {
                   (outcome?.status === "timed_out" ||
                     outcome?.status === "no_results" ||
                     (outcome?.status === "attention" &&
-                      outcome.reason === "error"))
+                      outcome.reason === "error" &&
+                      !outcome.busy))
                 )
                   return complete(true);
                 if (recheck) {
+                  noteStop(provider, outcome);
                   // Whatever the reason, the store stays, as "Location not confirmed".
                   if (typeof state === "object") record(provider, state);
                   else if (instamartRefused(provider, outcome))
@@ -1783,9 +1838,11 @@ function Compare() {
           after={lastStore}
           states={states}
           connected={connected}
-          results={
-            refusal ? { ...storeResults, instamart: refusal } : storeResults
-          }
+          results={{
+            ...storeResults,
+            ...stops,
+            ...(refusal && { instamart: refusal }),
+          }}
           open={(next) => {
             visitStore(next.provider);
             // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
@@ -1831,6 +1888,7 @@ function Compare() {
           cart={cart}
           update={updateCart}
           answered={readElsewhere}
+          asked={clearStops}
           moved={doubt}
           connected={connected}
           unconfirmed={unshown}
@@ -1897,7 +1955,16 @@ function Compare() {
               ? () => answered(page.provider)
               : undefined
           }
+          tried={() => clearStops([page.provider])}
+          limited={(reason) =>
+            noteStop(page.provider, {
+              status: "attention",
+              reason,
+              url: page.uri,
+            })
+          }
           unverified={(state, outcome) => {
+            noteStop(page.provider, outcome);
             if (instamartRefused(page.provider, outcome))
               return setRefusal(outcome);
             if (page.provider === "instamart") setRefusal(undefined);

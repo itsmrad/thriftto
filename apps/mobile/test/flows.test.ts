@@ -16,6 +16,7 @@ import * as basket from "../basket/index.ts";
 import type { ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
 import { lowest } from "../grid.ts";
+import type { Area } from "../location.ts";
 import type { startSearch } from "../search.ts";
 import * as shopping from "../shopping.ts";
 
@@ -238,6 +239,7 @@ function loadScreen(
       instamartBusy: () => false,
     },
     "./SwitchPin": { PinConfirmation: "approval" },
+    "./location-trace": require("../location-trace.ts"),
     "./search": require("../search.ts"),
     "./pin-state": require("../pin-state.ts"),
     "./grid": require("../grid.ts"),
@@ -292,7 +294,10 @@ function renderScreen(
         ? () => {
             const useConnected = module.exports
               .useConnected as unknown as typeof import("../Stores.tsx").useConnected;
-            return createElement("store-state", useConnected(true, undefined));
+            return createElement(
+              "store-state",
+              useConnected(true, props.area as Area | undefined),
+            );
           }
         : module.exports[
             component ??
@@ -537,6 +542,7 @@ const storeList = JSON.stringify({
   zepto: "connected",
   scope: homeScope,
   unshown: ["zepto"],
+  placeRule: 1,
 });
 const lockedLines = lines.map((line, i) =>
   i ? line : { ...line, uncertain: true as const },
@@ -725,6 +731,108 @@ async function startApp(
     end: () => act(() => app.renderer.unmount()),
   };
 }
+
+test("saved data: a list from before the place rule that can't be read is neither written nor doubted yet", async () => {
+  const { placeRule: _, ...old } = JSON.parse(storeList);
+  const list = JSON.stringify({
+    ...old,
+    "flipkart-minutes": "connected",
+    unshown: ["blinkit"],
+  });
+  const saved = { area: JSON.stringify(home), list };
+  const app = await startApp({ list: 4 }, saved);
+  await app.retry();
+  assert.equal(app.unread(), true);
+  assert.equal(app.disk.get("thriftto.storeAccess"), list);
+  assert.deepEqual([...app.access().unshown], []);
+  await app.retry();
+  assert.equal(app.unread(), false);
+  // Read at last: what was unconfirmed stays so, and the two are doubted now.
+  const doubted = ["blinkit", "zepto", "flipkart-minutes"];
+  assert.deepEqual([...app.access().unshown], doubted);
+  assert.deepEqual([...app.access().connected], doubted);
+  assert.equal(app.list().placeRule, 1);
+  act(() => app.access().connect("zepto"));
+  const later = JSON.stringify(app.list());
+  app.end();
+  // Only once, also when the next start needs a second read.
+  const next = await startApp({ list: 1 }, { ...saved, list: later });
+  assert.deepEqual([...next.access().unshown], ["blinkit", "flipkart-minutes"]);
+  next.end();
+});
+
+const allThree = {
+  blinkit: "connected",
+  zepto: "connected",
+  "flipkart-minutes": "connected",
+  scope: homeScope,
+  unshown: [],
+  placeRule: 1,
+};
+
+test("saved data: a list that was read but is cut off stays on the phone until a store or area is set, and works after that", async () => {
+  const area = JSON.stringify(home);
+  const restart = async (from: Awaited<ReturnType<typeof startApp>>) => {
+    from.end();
+    // The harness's "job" is no scope id, and a restart would drop it.
+    const real = (saved = "") =>
+      saved.replaceAll('"job"', '"0f0e0d0c-0000-4000-8000-000000000002"');
+    return startApp(
+      {},
+      {
+        area: real(from.keychain.get(cart.PIN_KEY)),
+        list: real(from.disk.get("thriftto.storeAccess")),
+      },
+    );
+  };
+  for (const list of [
+    "{",
+    JSON.stringify(allThree).slice(0, -9),
+    "null",
+    "[]",
+  ]) {
+    const app = await startApp({}, { area, list });
+    assert.equal(app.disk.get("thriftto.storeAccess"), list);
+    assert.equal(app.access().connected.length, 0);
+    await act(async () => app.access().connect("zepto"));
+    const next = await restart(app);
+    assert.deepEqual([...next.access().connected], ["zepto"], list);
+    assert.deepEqual([...next.access().unshown], [], list);
+    next.end();
+  }
+  // A new area is the other way out.
+  const app = await startApp({}, { area, list: "{" });
+  await app.choose(elsewhere);
+  assert.equal(app.list().placeRule, 1);
+  const next = await restart(app);
+  assert.equal(next.unread(), false);
+  await act(async () => next.access().connect("zepto"));
+  const last = await restart(next);
+  assert.deepEqual([...last.access().connected], ["zepto"]);
+  last.end();
+});
+
+test("saved data: only the place rule with a list of unconfirmed stores confirms Zepto or Minutes", async () => {
+  const two = ["zepto", "flipkart-minutes"];
+  // With the list broken or gone, no store's warning is known: all of them are unconfirmed.
+  const all = ["blinkit", ...two];
+  for (const [damage, doubted] of [
+    [{ placeRule: "invalid" }, two],
+    [{ placeRule: 2 }, two],
+    // The old form, which never had to have a list.
+    [{ placeRule: undefined, unshown: undefined }, two],
+    [{ unshown: "zepto" }, all],
+    [{ unshown: undefined }, all],
+    [{ placeRule: undefined, unshown: "zepto" }, all],
+  ] as const) {
+    const list = JSON.stringify({ ...allThree, ...damage });
+    const app = await startApp({}, { area: JSON.stringify(home), list });
+    assert.deepEqual([...app.access().unshown], doubted, list);
+    assert.deepEqual(app.list().unshown, doubted, list);
+    assert.equal(app.list().placeRule, 1);
+    app.end();
+  }
+});
 
 for (const what of ["cart", "area", "list"] as const) {
   test(`saved data: one failed read of the ${what} changes nothing`, async () => {
@@ -989,7 +1097,7 @@ test("saved data: a first start with nothing saved works as before", async () =>
   const app = await startApp({}, {});
   assert.equal(app.unread(), false);
   assert.equal(app.access().firstRun, true);
-  assert.deepEqual(app.list(), { unshown: [] });
+  assert.deepEqual(app.list(), { unshown: [], placeRule: 1 });
   await app.choose(elsewhere);
   assert.equal(
     JSON.parse(app.keychain.get(cart.PIN_KEY) ?? "").pin,
@@ -1218,12 +1326,27 @@ test("a verified visible location starts one PIN-bound price check and never sen
   act(() => renderer.unmount());
 });
 
+/** Another document answers the question that Android's "load started" sets off. */
+function answerAsNewPage(
+  code: string,
+  url: string,
+  props: () => Record<string, (event: object) => void>,
+) {
+  const question = /thriftto-document:(\w+):/.exec(code)?.[0];
+  if (question)
+    props().onMessage?.({
+      nativeEvent: { url, data: `${question}new-${question}` },
+    });
+  return !!question;
+}
+
 test("Android location replies carry only the origin and still need the live page's one-time code", () => {
   const uri = "https://www.swiggy.com/instamart";
   const origin = "https://www.swiggy.com";
   function open(ios: boolean) {
     const startSearch = test.mock.fn((_options: unknown) => ({ cancel() {} }));
     let jobs = 0;
+    let token = "";
     const { renderer, find } = renderScreen(
       "Stores",
       {
@@ -1241,10 +1364,16 @@ test("Android location replies carry only the origin and still need the live pag
       },
       "StorePage",
       false,
-      { injectJavaScript() {} },
+      {
+        injectJavaScript(code: string) {
+          token = /"token":"(\w+)"/.exec(code)?.[1] ?? token;
+          answerAsNewPage(code, origin, () => props);
+        },
+      },
     );
     const { props } = find("web");
     return {
+      token: () => token,
       load() {
         act(() => props.onLoadStart({ nativeEvent: { url: uri } }));
         act(() => props.onLoad({ nativeEvent: { url: uri } }));
@@ -1272,17 +1401,19 @@ test("Android location replies carry only the origin and still need the live pag
     "null",
     "",
   ])
-    android.reply(other, "job1");
+    android.reply(other, android.token());
   android.reply(origin, "another-job");
   assert.equal(android.checks(), 0);
   // The old page answers while the next one loads, then again once it is up.
+  const old = android.token();
   android.leave();
-  android.reply(origin, "job1");
+  android.reply(origin, old);
   android.load();
-  android.reply(origin, "job1");
+  android.reply(origin, old);
   assert.equal(android.checks(), 0);
-  android.reply(origin, "job2");
-  android.reply(origin, "job2");
+  assert.notEqual(android.token(), old);
+  android.reply(origin, android.token());
+  android.reply(origin, android.token());
   assert.equal(android.checks(), 1);
   android.close();
 
@@ -1293,6 +1424,417 @@ test("Android location replies carry only the origin and still need the live pag
   iphone.reply(uri, "job1");
   assert.equal(iphone.checks(), 1);
   iphone.close();
+});
+
+/**
+ * An Android tab as the emulator showed it: "load started" also for a page that changes its own address, and only
+ * the origin on messages. What the page and the app tell each other waits until `flush`, so tests decide the order.
+ */
+function androidTab(
+  kind: "location" | "search" | "cart",
+  { ios = false, loaded = true, fullSender = false } = {},
+) {
+  const url = {
+    location: "https://www.swiggy.com/instamart",
+    search: "https://www.swiggy.com/instamart/search?query=milk",
+    cart: "https://blinkit.com/prn/milk/prid/123",
+  }[kind];
+  const answer = kind === "location" ? "synced" : "answer";
+  type Page = {
+    location: { href: string; origin: string };
+    /** What the app's own script in this document says and did. */
+    reply?: (data: string) => void;
+    scripts?: number;
+    /** Every code the page could listen to, and every message it sent. */
+    heard: unknown[];
+    sent: string[];
+    listeners: unknown[];
+  };
+  let page!: Page;
+  let ids = 0;
+  const toApp: (() => void)[] = [];
+  const toPage: (() => void)[] = [];
+  const report = test.mock.fn();
+  const startSearch = test.mock.fn((_options: unknown) => ({ cancel() {} }));
+  const script =
+    "globalThis.scripts=(globalThis.scripts??0)+1;globalThis.reply=data=>window.ReactNativeWebView.postMessage(data);";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    kind === "location"
+      ? {
+          background: true,
+          page: { provider: "instamart", uri: url, mode: "address" },
+          unverified: report,
+          pin: offer.pin,
+          locality: "Sample Area",
+        }
+      : {
+          jobs: [
+            kind === "search"
+              ? { kind, id: "i", provider: "instamart", url }
+              : {
+                  kind,
+                  id: "c",
+                  provider: "blinkit",
+                  url,
+                  productId: "123",
+                  quantity: 1,
+                  priceInr: "30",
+                },
+          ],
+          report,
+        },
+    {
+      "./search": { ...require("../search.ts"), startSearch },
+      "./capture.bundle": {
+        captureScript: script,
+        cartScript: script,
+        listingScript: "",
+        locationScript:
+          'globalThis.scripts=(globalThis.scripts??0)+1;globalThis.reply=state=>target.say?target.say(state):window.ReactNativeWebView.postMessage("thriftto-location:"+target.token+":"+state);',
+      },
+      "./ui": { design: { ios }, palette: {} },
+      "expo-crypto": { randomUUID: () => `id${++ids}` },
+    },
+    kind === "location" ? "StorePage" : "HiddenPages",
+    false,
+    {
+      injectJavaScript: (code: string) =>
+        toPage.push(() => runInNewContext(code, page)),
+    },
+  );
+  const tell = (name: string, event: object) =>
+    toApp.push(() =>
+      act(() => find("web").props[name]?.({ nativeEvent: event })),
+    );
+  const send = (from: Page, data: string) =>
+    tell("onMessage", {
+      url: ios || fullSender ? from.location.href : from.location.origin,
+      data,
+    });
+  const at = (href: string) => ({ href, origin: new URL(href).origin });
+  const tab = {
+    url,
+    answer,
+    page: () => page,
+    /** A real load: a new document. `id`: one the page made up or copied. */
+    open(href = url, id?: string) {
+      const listeners: ((event: object) => void)[] = [];
+      const sent: string[] = [];
+      const heard: unknown[] = [];
+      const window = {
+        location: at(href),
+        heard,
+        sent,
+        listeners,
+        document: {},
+        CustomEvent: class {
+          detail: unknown;
+          constructor(_: string, { detail }: { detail: unknown }) {
+            this.detail = detail;
+          }
+        },
+        addEventListener: (_: string, listener: (event: object) => void) =>
+          listeners.push(listener),
+        dispatchEvent: (event: { detail: unknown }) => {
+          heard.push(event.detail);
+          for (const listener of listeners) listener(event);
+        },
+        ReactNativeWebView: {
+          postMessage: (data: string) => {
+            sent.push(data);
+            send(window, data);
+          },
+        },
+        ...(id && { __thrifttoDocument: id }),
+      };
+      Object.assign(window, { window, top: window });
+      page = window;
+      tell("onLoadStart", { url: href });
+      return page;
+    },
+    load() {
+      runInNewContext(find("web").props.injectedJavaScript ?? "", page);
+      tell("onLoad", { url: page.location.href });
+    },
+    /** The page changes its own address. Android also says "load" when that is the same address. */
+    push(href = url) {
+      const same = href === page.location.href;
+      page.location = at(href);
+      if (ios) return;
+      tell("onLoadStart", { url: href });
+      if (same) tab.load();
+    },
+    say: (from: Page, data: string) => send(from, data),
+    toApp: () => toApp.shift()?.(),
+    toPage: () => toPage.shift()?.(),
+    flush() {
+      while (toApp.length || toPage.length) {
+        while (toApp.length) tab.toApp();
+        tab.toPage();
+      }
+    },
+    /** What the app took: the store is set up, or the answer it was given. */
+    taken: () =>
+      kind === "location"
+        ? startSearch.mock.calls.map(() => "synced")
+        : report.mock.calls
+            .map((call) => call.arguments[1])
+            .filter((event) => event.type === "message")
+            .map((event) => event.data),
+    errors: () =>
+      report.mock.calls
+        .map((call) => call.arguments[1])
+        .filter((event) => event.type === "error")
+        .map((event) => event.reason),
+    close: () => act(() => renderer.unmount()),
+  };
+  tab.open();
+  if (!loaded) return tab;
+  tab.load();
+  tab.flush();
+  assert.equal(page.scripts, 1);
+  return tab;
+}
+const pages = ["location", "search", "cart"] as const;
+
+test("Android: a page that changes its own address before it answers keeps its job", () => {
+  for (const kind of pages) {
+    // Said right after the change, before the app could ask.
+    const quick = androidTab(kind);
+    quick.push();
+    quick.page().reply?.(quick.answer);
+    quick.flush();
+    assert.deepEqual(quick.taken(), [quick.answer], kind);
+    assert.deepEqual(quick.errors(), [], kind);
+    // Asking again never runs the script, and so never presses, again.
+    assert.equal(quick.page().scripts, 1, kind);
+    quick.close();
+
+    // Said long after it.
+    const slow = androidTab(kind);
+    slow.push();
+    slow.flush();
+    slow.page().reply?.(slow.answer);
+    slow.page().reply?.(slow.answer);
+    slow.flush();
+    assert.deepEqual(slow.taken(), [slow.answer], kind);
+    assert.equal(slow.page().scripts, 1, kind);
+    slow.close();
+  }
+});
+
+test("Android: a page that changes its address before it has loaded is still read", () => {
+  for (const kind of pages) {
+    const tab = androidTab(kind, { loaded: false });
+    tab.push();
+    tab.push();
+    tab.load();
+    tab.flush();
+    assert.equal(tab.page().scripts, 1, kind);
+    tab.page().reply?.(tab.answer);
+    tab.flush();
+    assert.deepEqual(tab.taken(), [tab.answer], kind);
+    assert.deepEqual(tab.errors(), [], kind);
+    tab.close();
+  }
+  // An old Android System WebView names the sender's full address.
+  const old = androidTab("search", { loaded: false, fullSender: true });
+  old.push(`${old.url}&custom_back=true`);
+  old.load();
+  old.flush();
+  old.page().reply?.(old.answer);
+  old.flush();
+  assert.deepEqual(old.taken(), [old.answer]);
+  old.close();
+});
+
+test("Android: a load that waited for the page's answer is dropped once the page is at another address", () => {
+  const tab = androidTab("location");
+  tab.push();
+  tab.toApp();
+  tab.toApp();
+  tab.push("https://www.swiggy.com/instamart?storeId=2");
+  tab.flush();
+  tab.push();
+  tab.load();
+  tab.flush();
+  assert.equal(tab.page().scripts, 2);
+  tab.page().reply?.(tab.answer);
+  tab.flush();
+  assert.deepEqual(tab.taken(), [tab.answer]);
+  tab.close();
+});
+
+test("Android: a new document at an allowed address is read, also when it loads before it says who it is", () => {
+  const tab = androidTab("search");
+  const next = tab.open(`${tab.url}&custom_back=true`);
+  tab.load();
+  tab.flush();
+  assert.equal(next.scripts, 1);
+  next.reply?.(tab.answer);
+  tab.flush();
+  assert.deepEqual(tab.taken(), [tab.answer]);
+  tab.close();
+});
+
+test("Android: two address changes right after each other end with one question and one answer", () => {
+  for (const kind of pages) {
+    // The page hears both questions late.
+    const late = androidTab(kind);
+    late.push();
+    late.push();
+    late.page().reply?.(late.answer);
+    late.flush();
+    assert.deepEqual(late.taken(), [late.answer], kind);
+    assert.equal(late.page().scripts, 1, kind);
+    late.close();
+
+    // The first question is answered after the second change.
+    const crossed = androidTab(kind);
+    crossed.push();
+    crossed.toApp();
+    crossed.toPage();
+    crossed.push();
+    crossed.page().reply?.(crossed.answer);
+    crossed.flush();
+    assert.deepEqual(crossed.taken(), [crossed.answer], kind);
+    assert.deepEqual(crossed.errors(), [], kind);
+    assert.equal(crossed.page().scripts, 1, kind);
+    crossed.close();
+  }
+});
+
+test("Android: at another address only the same search still counts", () => {
+  const moved = androidTab("search");
+  moved.push(`${moved.url}&custom_back=true`);
+  moved.push(`${moved.url}&custom_back=true`);
+  moved.page().reply?.(moved.answer);
+  moved.flush();
+  assert.deepEqual(moved.taken(), [moved.answer]);
+  moved.close();
+  // An answer the app missed is not said again from another address.
+  const missed = androidTab("search");
+  missed.push();
+  missed.page().reply?.(missed.answer);
+  missed.push(`${missed.url}&custom_back=true`);
+  missed.flush();
+  assert.deepEqual(missed.taken(), []);
+  missed.close();
+  for (const [kind, other] of [
+    ["location", "https://www.swiggy.com/instamart?storeId=2"],
+    ["search", "https://www.swiggy.com/instamart/search?query=bread"],
+    ["cart", "https://blinkit.com/prn/bread/prid/456"],
+  ] as const) {
+    const tab = androidTab(kind);
+    const { reply } = tab.page();
+    // Said at the right address, but the app only asks once the page is somewhere else. Then it goes back.
+    tab.push();
+    reply?.(tab.answer);
+    tab.push(other);
+    tab.flush();
+    if (kind !== "location") assert.equal(tab.errors()[0], "navigation");
+    reply?.(tab.answer);
+    tab.push();
+    reply?.(tab.answer);
+    tab.flush();
+    assert.deepEqual(tab.taken(), [], kind);
+    tab.close();
+  }
+});
+
+test("Android: a new document ends or restarts the job, also after a form post or back, and the old answer never counts", () => {
+  // No id, one copied from the page before, and one that every page makes up.
+  for (const id of ["none", "copied", "invented"])
+    for (const kind of pages) {
+      const tab = androidTab(kind);
+      const before = tab.page() as ReturnType<typeof tab.page> & {
+        __thrifttoDocument?: string;
+      };
+      const known = before.__thrifttoDocument;
+      assert.ok(known);
+      // Its answer is on its way while the next page starts. A form post and "back" ask for no permission first.
+      const next = tab.open(
+        tab.url,
+        { none: undefined, copied: known, invented: "made-up" }[id],
+      );
+      before.reply?.(tab.answer);
+      tab.load();
+      tab.flush();
+      before.reply?.(tab.answer);
+      for (const data of before.sent) tab.say(next, data);
+      tab.flush();
+      assert.deepEqual(tab.taken(), [], `${kind} ${id}`);
+      // The new code goes only to the document we know, or to one that copied its id.
+      if (id !== "copied") assert.deepEqual(next.heard, [], `${kind} ${id}`);
+      if (kind !== "location") {
+        assert.equal(next.scripts, undefined, `${kind} ${id}`);
+        if (id !== "copied")
+          assert.equal(tab.errors()[0], "navigation", `${kind} ${id}`);
+      } else if (id !== "copied") {
+        assert.equal(next.scripts, 1);
+        next.reply?.(tab.answer);
+        tab.flush();
+        assert.deepEqual(tab.taken(), [tab.answer]);
+      }
+      tab.close();
+    }
+});
+
+test("Android: a page on another origin never gets a code and never answers", () => {
+  for (const kind of pages)
+    for (const reported of [true, false]) {
+      const tab = androidTab(kind);
+      const before = tab.page();
+      // `reported`: "load started" names the other site. Otherwise it is still about the page before.
+      if (!reported) tab.push();
+      const other = tab.open("https://other.example/instamart");
+      if (!reported) {
+        tab.toApp();
+        tab.toPage();
+      }
+      tab.flush();
+      assert.deepEqual([other.heard, other.sent], [[], []], kind);
+      for (const data of before.sent) tab.say(other, data);
+      before.reply?.(tab.answer);
+      tab.flush();
+      assert.deepEqual(tab.taken(), [], kind);
+      tab.close();
+    }
+});
+
+test("iPhone: an address change says nothing, a new load still ends or restarts the job, and no page is asked", () => {
+  for (const kind of pages) {
+    const kept = androidTab(kind, { ios: true });
+    kept.push();
+    kept.page().reply?.(kept.answer);
+    kept.flush();
+    assert.deepEqual(kept.taken(), [kept.answer], kind);
+    assert.ok(!kept.page().sent.some((data) => /document:/.test(data)), kind);
+    assert.deepEqual(kept.page().heard, []);
+    // The location script gets nothing new on iPhone.
+    if (kind === "location") assert.equal(kept.page().listeners.length, 0);
+    kept.close();
+  }
+  // A cart page that finishes loading somewhere else still ends the job.
+  const cart = androidTab("cart", { ios: true });
+  cart.push("https://blinkit.com/prn/bread/prid/456");
+  cart.load();
+  cart.flush();
+  assert.deepEqual(cart.errors(), ["navigation"]);
+  cart.close();
+  const tab = androidTab("location", { ios: true });
+  const before = tab.page();
+  const next = tab.open();
+  tab.load();
+  tab.flush();
+  before.reply?.("synced");
+  tab.flush();
+  assert.deepEqual(tab.taken(), []);
+  next.reply?.("synced");
+  tab.flush();
+  assert.deepEqual(tab.taken(), ["synced"]);
+  tab.close();
 });
 
 test("an Android Minutes sign-in gate is recognised from the opened page, not the origin-only sender", () => {
@@ -1464,7 +2006,7 @@ test("background Minutes starts on document readiness and accepts only its previ
   act(() => renderer.unmount());
 });
 
-test("an unshown PIN keeps priced results without a confirmation tap", () => {
+test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
   for (const background of [false, true]) {
     let search!: Parameters<typeof startSearch>[0];
     const done = test.mock.fn();
@@ -1474,7 +2016,7 @@ test("an unshown PIN keeps priced results without a confirmation tap", () => {
       uri: "https://blinkit.com/",
       mode: "address",
     };
-    const { renderer, find } = renderScreen(
+    const { renderer, find, press } = renderScreen(
       "Stores",
       {
         background,
@@ -1510,11 +2052,229 @@ test("an unshown PIN keeps priced results without a confirmation tap", () => {
       }),
     );
     assert.equal(done.mock.callCount(), 0);
+    if (!background) {
+      // The open page first lets the user set the place; "Done" says that it is set.
+      assert.equal(search, undefined);
+      press("Done with Blinkit");
+      act(() =>
+        web.props.onMessage({
+          nativeEvent: { url: page.uri, data: "thriftto-location:job:unknown" },
+        }),
+      );
+    }
     act(() => search.done([offer]));
     assert.equal(done.mock.callCount(), 1);
     assert.equal(done.mock.calls[0]?.arguments[0], true);
     assert.equal(unverified.mock.callCount(), 0);
     act(() => renderer.unmount());
+  }
+});
+
+/** Zepto's page in the setup or opened by the user, with every look the app takes at it. */
+function zeptoPage(props: Record<string, unknown> = {}) {
+  const uri = "https://www.zepto.com/";
+  const looks: boolean[] = [];
+  const searches: Parameters<typeof startSearch>[0][] = [];
+  const done = test.mock.fn();
+  const screen = renderScreen(
+    "Stores",
+    {
+      page: { provider: "zepto", uri, mode: "address" },
+      done,
+      unverified() {},
+      pin: offer.pin,
+      locality: "Sample Area",
+      ...props,
+    },
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: (typeof searches)[0]) => {
+          searches.push(options);
+          return { cancel() {} };
+        },
+      },
+      "./ui": {
+        palette: {},
+        scheme: "light",
+        design: { ios: true },
+        Button: "button",
+        Bar: "bar",
+        Icon: "icon",
+        Mark: "mark",
+        Material: "material",
+        Sheet: "sheet",
+        Skeleton: "skeleton",
+        StoreMark: "store",
+        useQuoteTime: () => new Date(),
+        useReducedMotion: () => true,
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
+    "StorePage",
+    false,
+    {
+      injectJavaScript: (script: string) =>
+        looks.push(/"check":true/.test(script)),
+    },
+  );
+  const web = () => screen.find("web").props;
+  return {
+    ...screen,
+    looks,
+    searches,
+    done,
+    web,
+    uri,
+    start: () => act(() => web().onLoadStart({ nativeEvent: { url: uri } })),
+    load: (url = uri) => act(() => web().onLoad({ nativeEvent: { url } })),
+    answer: (state: string) =>
+      act(() =>
+        web().onMessage({
+          nativeEvent: { url: uri, data: `thriftto-location:job:${state}` },
+        }),
+      ),
+  };
+}
+
+test("Zepto's open page stays when no place could be chosen, and a milk price never confirms one", () => {
+  for (const state of ["manual", "unknown"]) {
+    const zepto = zeptoPage();
+    zepto.load();
+    zepto.answer(state);
+    assert.ok(
+      zepto.renderer.root.findByProps({
+        children: "Finish location on Zepto. Choose Sample Area and tap Done.",
+      }),
+    );
+    assert.equal(zepto.searches.length, 0);
+    assert.equal(zepto.done.mock.callCount(), 0);
+    // Done reads the place again and changes nothing on the page.
+    zepto.press("Done with Zepto");
+    assert.deepEqual(zepto.looks, [false, true]);
+    zepto.answer("unknown");
+    act(() => zepto.searches[0]?.done([{ ...offer, provider: "zepto" }]));
+    assert.equal(zepto.done.mock.calls[0]?.arguments[0], true);
+    act(() => zepto.renderer.unmount());
+  }
+  const proven = zeptoPage();
+  proven.load();
+  proven.answer("manual");
+  proven.press("Done with Zepto");
+  proven.answer("synced");
+  act(() => proven.searches[0]?.done([{ ...offer, provider: "zepto" }]));
+  assert.equal(proven.done.mock.calls[0]?.arguments[0], false);
+  act(() => proven.renderer.unmount());
+});
+
+test("a price alone never confirms a PIN whose area has no name", () => {
+  const zepto = zeptoPage({ locality: undefined });
+  zepto.load();
+  zepto.press("Done with Zepto");
+  act(() => zepto.searches[0]?.done([{ ...offer, provider: "zepto" }]));
+  assert.equal(zepto.done.mock.calls[0]?.arguments[0], true);
+  act(() => zepto.renderer.unmount());
+});
+
+test("Zepto's place is read again after another page load, and chosen again only once", () => {
+  const cut = zeptoPage();
+  for (const _ of [1, 2, 3, 4]) {
+    cut.start();
+    cut.load();
+  }
+  assert.deepEqual(cut.looks, [false, false, true, true]);
+  act(() => cut.renderer.unmount());
+  // A place the user has set by then is only read.
+  const set = zeptoPage();
+  set.load();
+  set.answer("manual");
+  set.start();
+  set.load();
+  assert.deepEqual(set.looks, [false, true]);
+  set.answer("unknown");
+  assert.equal(set.searches.length, 0);
+  act(() => set.renderer.unmount());
+});
+
+test("a store that leaves the setup says why in one development line, without its address", () => {
+  const lines: string[] = [];
+  const log = console.log;
+  Object.assign(globalThis, { __DEV__: true });
+  console.log = (text: string) => lines.push(text);
+  try {
+    const moved = "https://www.zepto.com/private-area/400001";
+    for (const [leave, reason] of [
+      [(z) => z.load(moved), "page address differs"],
+      [
+        (z) =>
+          act(() => {
+            z.web().onShouldStartLoadWithRequest({ url: moved });
+          }),
+        "page address differs",
+      ],
+      [(z) => act(() => z.web().onError()), "page didn't load"],
+      [
+        (z) => {
+          z.load();
+          z.answer("manual");
+        },
+        "no place chosen",
+      ],
+      [
+        (z) => {
+          z.load();
+          z.answer("login");
+        },
+        "sent to sign-in",
+      ],
+      [
+        (z) => {
+          z.load();
+          z.answer("unknown");
+          act(() => {
+            z.searches[0]?.update("zepto", {
+              status: "attention",
+              reason: "login",
+              url: moved,
+            });
+            z.searches[0]?.done([]);
+          });
+        },
+        "prices: login",
+      ],
+      [
+        (z) => {
+          z.load();
+          z.answer("captcha");
+        },
+        "wanted a check",
+      ],
+      [
+        (z) =>
+          act(() => {
+            z.web().onHttpError({
+              nativeEvent: { url: z.uri, statusCode: 429 },
+            });
+          }),
+        "refused",
+      ],
+    ] as [(zepto: ReturnType<typeof zeptoPage>) => void, string][]) {
+      const zepto = zeptoPage({ background: true });
+      leave(zepto);
+      act(() => zepto.renderer.unmount());
+      assert.deepEqual(lines.splice(0), [
+        `[thriftto-location] zepto left the sync: ${reason}`,
+      ]);
+    }
+    // A page the user opened hasn't left anything.
+    const open = zeptoPage();
+    open.load();
+    open.answer("manual");
+    act(() => open.renderer.unmount());
+    assert.deepEqual(lines, []);
+  } finally {
+    console.log = log;
+    Reflect.deleteProperty(globalThis, "__DEV__");
   }
 });
 
@@ -1981,6 +2741,135 @@ test("Now redirects a guest to the exact public search only once", () => {
   act(() => renderer.unmount());
 });
 
+test("Now's check redirects and refusals never reach the guest listing or amazon.in", () => {
+  const { NOW_HOME } = require("../bridge.ts");
+  const job = {
+    kind: "search",
+    id: "a",
+    provider: "amazon-now",
+    url: NOW_HOME,
+    storefrontQuery: "milk",
+  };
+  const top = (url: string) => ({ url, isTopFrame: true });
+  for (const [path, reason] of [
+    ["/challenge", "captcha"],
+    ["/errors/validateCaptcha", "captcha"],
+    [undefined, "blocked"],
+  ] as const) {
+    const report = test.mock.fn();
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { jobs: [job], report },
+      {
+        "./ui": { design: { ios: true }, palette: {} },
+        "./capture.bundle": require("../capture.bundle.ts"),
+      },
+      "HiddenPages",
+    );
+    act(() => {
+      if (path)
+        find("web").props.onShouldStartLoadWithRequest(
+          top(`https://www.amazon.in${path}`),
+        );
+      else
+        find("web").props.onHttpError({
+          nativeEvent: { url: NOW_HOME, statusCode: 429 },
+        });
+    });
+    assert.equal(report.mock.calls.at(-1)?.arguments[1].reason, reason);
+    assert.equal(find("web").props.source.uri, NOW_HOME);
+    act(() => renderer.unmount());
+
+    const unverified = test.mock.fn();
+    const page = require("../search.ts").setupPage("amazon-now", "address");
+    const sync = renderScreen(
+      "Stores",
+      {
+        page,
+        background: true,
+        locality: "Sample Area",
+        pin: "400001",
+        unverified,
+      },
+      {},
+      "StorePage",
+    );
+    act(() => {
+      if (path)
+        sync
+          .find("web")
+          .props.onShouldStartLoadWithRequest(
+            top(`https://www.amazon.in${path}`),
+          );
+      else
+        sync.find("web").props.onHttpError({
+          nativeEvent: { url: page.uri, statusCode: 429 },
+        });
+    });
+    assert.equal(unverified.mock.calls[0]?.arguments[1].reason, reason);
+    assert.equal(sync.find("web").props.source.uri, page.uri);
+    act(() => sync.renderer.unmount());
+  }
+});
+
+test("a refusal while Minutes switches the address ends the search", () => {
+  const { url } = require("../search.ts").searchTarget(
+    "flipkart-minutes",
+    "milk",
+  );
+  const job = { kind: "search", id: "a", provider: "flipkart-minutes", url };
+  const to = `https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL&autoSwitchAddress=true&originalUrl=${encodeURIComponent("/search?q=milk")}`;
+  for (const [refuse, reason] of [
+    [
+      (web) => web.onHttpError({ nativeEvent: { url: to, statusCode: 429 } }),
+      "blocked",
+    ],
+    [
+      (web) =>
+        web.onShouldStartLoadWithRequest({
+          url: "https://www.flipkart.com/challenge",
+          isTopFrame: true,
+        }),
+      "captcha",
+    ],
+  ] as [
+    (
+      web: Record<
+        "onHttpError" | "onShouldStartLoadWithRequest",
+        (event: object) => void
+      >,
+    ) => void,
+    string,
+  ][]) {
+    const report = test.mock.fn();
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { jobs: [job], report },
+      {
+        "./ui": { design: { ios: true }, palette: {} },
+        "./capture.bundle": require("../capture.bundle.ts"),
+      },
+      "HiddenPages",
+    );
+    act(() => {
+      find("web").props.onShouldStartLoadWithRequest({
+        url: to,
+        isTopFrame: true,
+      });
+    });
+    const switching = find("web").props;
+    assert.equal(switching.source.uri, to);
+    act(() => {
+      refuse(switching as Parameters<typeof refuse>[0]);
+      // The refusal page loads all the same.
+      switching.onLoad({ nativeEvent: { url: to } });
+    });
+    const events = report.mock.calls.map((call) => call.arguments[1]);
+    assert.equal(events.at(-1).reason, reason);
+    act(() => renderer.unmount());
+  }
+});
+
 test("Instamart refuses sync without starting a second listing request", () => {
   const unverified = test.mock.fn();
   const injectJavaScript = test.mock.fn();
@@ -2139,7 +3028,13 @@ test("a reload remembers that Share location was pressed, and the tap message ne
       { "./store-point": require("../store-point.ts") },
       "StorePage",
       false,
-      { injectJavaScript },
+      {
+        injectJavaScript(code: string) {
+          const origin = "https://www.swiggy.com";
+          if (!answerAsNewPage(code, origin, () => find("web").props))
+            injectJavaScript(code);
+        },
+      },
     );
     await act(async () => {});
     const event = { nativeEvent: { url: page.uri } };
@@ -2362,7 +3257,10 @@ test("Android adds from the kept Instamart page at the address the store moved i
     { "./capture.bundle": require("../capture.bundle.ts") },
     "HiddenPages",
     false,
-    { injectJavaScript() {} },
+    {
+      injectJavaScript: (code: string) =>
+        answerAsNewPage(code, "https://www.swiggy.com", () => props),
+    },
   );
   const { props } = find("web");
   const reply = (body: object) =>
@@ -4845,6 +5743,65 @@ test("every store in the app without an answer is missing from a comparison", ()
     );
 });
 
+test("places saved under the name-only rule are unconfirmed once, and nothing else is lost", async () => {
+  const connected = {
+    zepto: "connected",
+    "flipkart-minutes": "connected",
+    blinkit: "connected",
+    jiomart: "login",
+    scope: "home",
+  };
+  let stored: string | undefined;
+  let broken = false;
+  const writes: string[] = [];
+  async function start() {
+    const screen = renderScreen(
+      "Stores",
+      { area: { scope: "home" } },
+      {
+        "@react-native-async-storage/async-storage": {
+          multiGet: async (keys: string[]) => {
+            if (broken) throw new Error("unreadable");
+            return keys.map((key, i) => [key, i ? null : (stored ?? null)]);
+          },
+          setItem: async (_: string, value: string) => {
+            stored = value;
+            writes.push(value);
+          },
+        },
+      },
+      "useConnected",
+    );
+    await act(async () => {});
+    return {
+      state: () => screen.find("store-state").props,
+      stop: () => act(() => screen.renderer.unmount()),
+    };
+  }
+  stored = JSON.stringify({ ...connected, unshown: ["blinkit"] });
+  const old = stored;
+  broken = true;
+  (await start()).stop();
+  assert.deepEqual(writes, []);
+  assert.equal(stored, old);
+  broken = false;
+  const doubted = ["blinkit", "zepto", "flipkart-minutes"];
+  for (const _ of ["first start", "second start"]) {
+    const app = await start();
+    assert.deepEqual([...app.state().unshown], doubted);
+    const { scope, ...states } = connected;
+    assert.deepEqual({ ...app.state().states }, states);
+    app.stop();
+  }
+  // Confirmed after the change, it stays confirmed.
+  const app = await start();
+  act(() => app.state().connect("zepto"));
+  app.stop();
+  const next = await start();
+  assert.deepEqual([...next.state().unshown], ["blinkit", "flipkart-minutes"]);
+  next.stop();
+});
+
 test("a store that stays unconfirmed keeps its place in the list", async () => {
   const { renderer, find } = renderScreen(
     "Stores",
@@ -5179,6 +6136,7 @@ test("an add to the Instamart cart clears an old refusal only with a real answer
       connected: ["instamart"],
       offers: [],
       answered: app.find("Cart").props.answered,
+      asked: app.find("Cart").props.asked,
       update: async (change: (items: typeof current) => typeof current) => {
         current = change(current);
         return true;
