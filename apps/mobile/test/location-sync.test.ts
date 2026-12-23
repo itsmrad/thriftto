@@ -1075,6 +1075,8 @@ test("a block, a phase or a lane without its sector is never proven by name, at 
     ["Pocket A, New Delhi", "Pocket A, New Delhi, Delhi", "110085"],
     ["5th Block, Bengaluru", "5th Block, Bengaluru, Karnataka", "560038"],
     ["4th Cross, Bengaluru", "4th Cross, Bengaluru, Karnataka", "560038"],
+    ["4th Cross Road, Bengaluru", "4th Cross Road, Bengaluru", "560038"],
+    ["5th Main Road, Bengaluru", "5th Main Road, Bengaluru", "560038"],
     ["Lane 4, Pune", "Lane 4, Pune, Maharashtra", "411038"],
     ["B, Noida", "B, Noida, Uttar Pradesh", "201301"],
     // Rohini and Dwarka both have one.

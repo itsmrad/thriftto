@@ -121,7 +121,7 @@ function plausibleCity(part: string) {
 
 /** An area that is only a number: one city can have two of "Sector 5" or "Block B". */
 const numbered =
-  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|pocket|ward|stage)$|^(?:lane|gali|street|cross|main) \S+$|^\d+\S* (?:lane|gali|street|cross|main)$|^(?:\d+\w?|\w)$/;
+  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|pocket|ward|stage)$|^(?:lane|gali|street|cross|main) \S+$|^\d+\S* (?:lane|gali|street|cross|main)(?: road)?$|^(?:\d+\w?|\w)$/;
 /**
  * Such an area without its sector names no one place, so nothing without a PIN proves it. Only a sector stands for
  * itself, and not in Delhi, where Rohini and Dwarka both have a Sector 5.
