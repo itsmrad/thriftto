@@ -1612,6 +1612,23 @@ function ownRow(
     )
   );
 }
+/**
+ * BigBasket's results begin with the typed PIN and end in "India", as all that were seen. Anything else in its window,
+ * and what `stood` there before we typed, may be an address of the user's own.
+ */
+function basketResult(
+  row: HTMLElement,
+  rows: readonly HTMLElement[],
+  stood: Set<string>,
+) {
+  const parts = shownPlace(row);
+  return (
+    parts[0]?.split(" ")[0] === target.pin &&
+    parts.at(-1) === "india" &&
+    !stood.has(words(row.textContent ?? "")) &&
+    !ownRow(row, rows, "")
+  );
+}
 /** The heading of the address list stands there, and nothing under it yet. */
 function listLoading(control: Element) {
   const box = placeWindow(control);
@@ -2636,8 +2653,8 @@ export function sync() {
         confirm.length === 1 &&
         button &&
         // A signed-in user's card, or one after a reload, may be a saved address without a label: the user's.
-        (target.provider !== "instamart" ||
-          (guestShare &&
+        (!["instamart", "bigbasket"].includes(target.provider) ||
+          ((guestShare || target.provider === "bigbasket") &&
             seenText(button) !== "deliver here" &&
             // The outermost box of the button comes first.
             sharedStep(found.find((box) => box.contains(button)) ?? button))) &&
@@ -2810,7 +2827,10 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
-      if (minutes || ["zepto", "jiomart"].includes(target.provider))
+      if (
+        minutes ||
+        ["zepto", "jiomart", "bigbasket"].includes(target.provider)
+      )
         stood = pageTexts();
       if (target.provider === "zepto") beforeTyping = pageLine();
       if (target.provider === "instamart")
@@ -2908,6 +2928,8 @@ export function sync() {
             });
         }
       }
+      if (target.provider === "bigbasket")
+        choices = choices.filter((row) => basketResult(row, rows, stood));
       if (target.provider === "blinkit")
         choices = rows.filter(
           (row) =>
@@ -2947,7 +2969,14 @@ export function sync() {
       const choice = unmarked
         ? visible(`${zeptoPicker} *`).find((el) => el === choices[0])
         : choices[0];
-      if (!rows.length && field && query === target.pin && !applied) {
+      if (
+        !rows.length &&
+        field &&
+        query === target.pin &&
+        !applied &&
+        // BigBasket answers what is typed. While it is slow, a button there may stand on a saved address.
+        target.provider !== "bigbasket"
+      ) {
         const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
         if (root && !root.matches("body,html,main")) {
           const buttons = visible("button,[role=button]", root).filter(

@@ -157,7 +157,7 @@ async function locationReplay(page, provider, chip, url) {
   const locality = named ? "Sample Area, Sample City" : "Sample Area";
   const row = named
     ? `<button class="LocationSearchList__LocationListContainer-a"><div class="LocationSearchList__LocationDetailContainer-b"><div class="LocationSearchList__LocationLabel-c">Sample Area</div><div>Sample City, India</div></div></button>`
-    : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}</button>`;
+    : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}${provider === "bigbasket" ? `, ${locality}, India` : ""}</button>`;
   await load(
     page,
     url,
@@ -197,8 +197,8 @@ async function locationReplay(page, provider, chip, url) {
     // Instamart's header has to name the area as well as the PIN.
     {
       saved,
-      // What stood there before the typing is no result at Instamart and Zepto.
-      later: ["instamart", "zepto"].includes(provider),
+      // What stood there before the typing is no result at these stores.
+      later: ["instamart", "zepto", "bigbasket"].includes(provider),
       header: named
         ? `${locality}, India`
         : provider === "instamart"
