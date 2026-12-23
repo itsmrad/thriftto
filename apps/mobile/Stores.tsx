@@ -84,6 +84,7 @@ import {
   type Job,
   type JobEvent,
   jobEnds,
+  LATE_PAGE_MS,
   lateText,
   openStoreCount,
   restoreConnections,
@@ -588,6 +589,12 @@ export type Visible = {
   optional?: true;
 };
 
+const emptyPage = (result: StoreResult | "loading" | undefined) =>
+  typeof result === "object" && result.status === "attention" && !!result.busy;
+const wantsShare = (result?: StoreResult) =>
+  result?.status === "attention" && !!result.share;
+/** For an empty page: the place script gives up after a minute, a slow phone's a little later. */
+const BLANK_MS = 90_000;
 const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
 
 export function connectionLabel(provider: Provider, state: Connection) {
@@ -765,6 +772,8 @@ export function StorePage({
     };
   }, [lookup]);
   const [syncing, setSyncing] = useState(false);
+  /** Instamart's page lives, but shows nothing of itself yet: it gets longer. */
+  const [blank, setBlank] = useState(false);
   const settled = useRef(false);
   const wasRefused = useRef(!!dropRefusal);
   function fallback(
@@ -831,10 +840,10 @@ export function StorePage({
     if (!background) return;
     const timer = setTimeout(
       () => onTimeout("retry", false, false, "no answer in time"),
-      3 * storeTimeout(page.provider),
+      blank ? LATE_PAGE_MS : 3 * storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [background, page.provider]);
+  }, [background, blank, page.provider]);
   const [hurried] = useState(hurry);
   const silence = useRef<ReturnType<typeof setTimeout>>(undefined);
   // A page that looks up its map point first hasn't started yet.
@@ -925,6 +934,7 @@ export function StorePage({
           ...(checkOnly && { waits: true }),
         };
     if (!accountOnly) {
+      setBlank(false);
       setSyncing(true);
       setNotice(`Checking ${locality} on ${name}…`);
     }
@@ -932,6 +942,21 @@ export function StorePage({
       `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
+  /** The page stayed empty. That is no work for the user, and the set-up doesn't load it again by itself. */
+  function noHeader() {
+    if (!background)
+      return setNotice("Couldn’t load the store. Close and retry.");
+    if (settled.current || verification.current) return;
+    settled.current = true;
+    logLeftSync(page.provider, "no header");
+    unverified("retry", {
+      status: "attention",
+      reason: "error",
+      url: page.uri,
+      busy: true,
+    });
+  }
+  const onBlank = useEffectEvent(noHeader);
   useEffect(() => {
     if (!syncing) return;
     const timer = setTimeout(
@@ -942,13 +967,18 @@ export function StorePage({
             'window.dispatchEvent(new Event("thriftto-location-finished"));true;',
           );
         setSyncing(false);
+        if (blank) return onBlank();
         setNotice(`Finish location on ${name}`);
         onTimeout("address", true);
       },
-      page.provider === "bigbasket" ? 22000 : storeTimeout(page.provider),
+      blank
+        ? BLANK_MS
+        : page.provider === "bigbasket"
+          ? 22000
+          : storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [syncing, name, page.provider, point]);
+  }, [syncing, blank, name, page.provider, point]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the host of a page that is neither the store's nor a known payment page. */
@@ -1199,6 +1229,7 @@ export function StorePage({
                 pressed.current = state.slice(7);
                 return;
               }
+              if (state === "waiting") return setBlank(true);
               if (state.startsWith("place:")) {
                 header.current = parseHeader(state.slice(6));
                 return;
@@ -1239,6 +1270,21 @@ export function StorePage({
                 dropRefusal?.();
                 finish(state === "unknown");
                 return;
+              }
+              if (state === "no-header") return noHeader();
+              if (background && state === "tap-share") {
+                settled.current = true;
+                logLeftSync(page.provider, "wants a tap on Share location");
+                return unverified(
+                  "address",
+                  {
+                    status: "attention",
+                    reason: "location",
+                    url: page.uri,
+                    share: true,
+                  },
+                  true,
+                );
               }
               fallback(state === "login" ? "login" : "address", false, true);
               if (!background)
@@ -2159,6 +2205,7 @@ export function ConnectStores({
   after,
   connected,
   states,
+  ends = {},
   results,
   open,
   disconnect,
@@ -2186,6 +2233,8 @@ export function ConnectStores({
   after?: Provider | undefined;
   connected: readonly Provider[];
   states: Connections;
+  /** How a set-up ended without the store's place. */
+  ends?: Partial<Record<Provider, StoreResult>>;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   open: (page: Visible) => void;
   disconnect: (provider: Provider) => void;
@@ -2268,7 +2317,13 @@ export function ConnectStores({
       });
     if (instamartRefused(provider, result))
       return open(setupPage(provider, "address"));
-    if (access === "retry" && typeof result === "object" && "url" in result)
+    if (
+      access === "retry" &&
+      typeof result === "object" &&
+      "url" in result &&
+      // Its place was never read.
+      !(provider === "instamart" && emptyPage(result))
+    )
       return open({ provider, uri: result.url, mode: "fix" });
     open(setupPage(provider, access));
   }
@@ -2422,7 +2477,13 @@ export function ConnectStores({
                               ? UNCONFIRMED
                               : access === "login"
                                 ? "Sign in to set location"
-                                : `Finish location on ${name}`}
+                                : access === "address" &&
+                                    wantsShare(ends[provider])
+                                  ? `Tap “Share location” on ${name}, then Done`
+                                  : access === "retry" &&
+                                      emptyPage(ends[provider])
+                                    ? "Its page didn’t load. Tap to try again"
+                                    : `Finish location on ${name}`}
                     </Text>
                   )}
               </View>

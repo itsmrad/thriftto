@@ -483,6 +483,8 @@ function Compare() {
   const [lateStore, setLateStore] = useState<Provider>();
   const working = jobs.some((job) => job.provider !== lateStore);
   const listingAdd = useRef<ListingAdd>(undefined);
+  /** How each store's last set-up ended without its place: the store list says what to do. */
+  const [ends, setEnds] = useState<Partial<Record<Provider, StoreResult>>>({});
   const [storeResults, setStoreResults] = useState<
     Partial<Record<Provider, StoreResult | "loading">>
   >({});
@@ -1100,6 +1102,7 @@ function Compare() {
     pricesRead.current.clear();
     setLastStore(undefined);
     setRefusal(undefined);
+    setEnds({});
     setStops({});
     setLateStores({});
     setStoreResults({});
@@ -1421,6 +1424,7 @@ function Compare() {
     outcome: StoreResult,
   ) {
     record(provider, state);
+    setEnds((all) => ({ ...all, [provider]: outcome }));
     setStoreResults((all) =>
       Object.keys(all).length ? { ...all, [provider]: outcome } : all,
     );
@@ -2043,6 +2047,7 @@ function Compare() {
           after={lastStore}
           states={states}
           connected={connected}
+          ends={ends}
           results={{
             ...lateStores,
             ...storeResults,

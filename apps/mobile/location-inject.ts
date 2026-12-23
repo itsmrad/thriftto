@@ -1,4 +1,4 @@
-import { interruption } from "./address-search";
+import { interruption, signInWall } from "./address-search";
 import type { Provider } from "./capture";
 import {
   covers,
@@ -11,6 +11,7 @@ import {
 import { indianPin } from "./location";
 import { placeShape, traceLine } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
+import { addressPrompt } from "./page-state";
 import {
   alsoCity,
   cityName,
@@ -635,6 +636,9 @@ function sync() {
   let allowed = false;
   let headerWaits = 0;
   let signIns = 0;
+  /** Instamart: something of the page stands there, so what it lacks is judged. */
+  let drawn = false;
+  let blankWaits = 0;
   let stable: HTMLElement | undefined;
   let shown: HTMLElement | undefined;
   let interrupted = false;
@@ -816,6 +820,27 @@ function sync() {
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
+    // Instamart can show placeholders for a minute. Until its header, a sheet, a price or a word about a
+    // place or a sign-in stands there, nothing is judged: 60 s, and the app hears of it after 3 s.
+    if (
+      target.provider === "instamart" &&
+      !drawn &&
+      (!target.check || target.waits)
+    ) {
+      // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
+      const text = document.body?.innerText ?? "";
+      if (signInWall.test(text)) return finish("login");
+      drawn =
+        !!(chips.length || dialogs.length || shareButtons().length) ||
+        text.includes("₹") ||
+        addressPrompt.test(text) ||
+        /\b(?:log|sign)[- ]?in\b/i.test(text);
+      if (!drawn) {
+        ticks = 0;
+        if (blankWaits++ === 10) post("waiting");
+        return blankWaits > 200 ? finish("no-header") : setTimeout(step, 300);
+      }
+    }
     const hint = (el: HTMLElement) =>
       ["placeholder", "aria-label", "data-testid", "autocomplete", "name"]
         .map((attr) => el.getAttribute(attr))
