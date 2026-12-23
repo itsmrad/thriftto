@@ -6831,3 +6831,22 @@ test("a sign-in asked for on a page opened from the cart leaves the waiting set-
   await runSetup(ui, placed);
   assert.equal(loadsByStore(ui).blinkit, blinkit);
 });
+
+test("a price check that Instamart answers with a check page (HTTP 405) is not loaded again", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const ui = await launch(t, false, []);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await runSetup(ui, placed, async (ui, web) => {
+    if (!web.source.uri.includes("swiggy")) return priced()(ui, web);
+    await act(async () =>
+      web.onHttpError({
+        nativeEvent: { url: web.source.uri, statusCode: 405 },
+      }),
+    );
+  });
+  // Its place page and one price page.
+  assert.equal(loadsByStore(ui).instamart, 2);
+});

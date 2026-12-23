@@ -229,7 +229,7 @@ function noteRefusal(provider: Provider, refused: boolean) {
   return true;
 }
 const EMPTY = "about:blank";
-const refusedStatus = (status: number) => [401, 403, 429].includes(status);
+const refusedStatus = (status: number) => [401, 403, 405, 429].includes(status);
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
 }
@@ -3008,7 +3008,12 @@ export function ConnectStores({
                   : "Sign-in status unknown";
         const late = on ? lateText(provider, result) : undefined;
         // A failed search never reads "Connected", and a check or a refusal shows either way.
-        const failed = !late && (on || stopped(result)) ? attention : undefined;
+        // Not set up after a new place: the row says why nothing happens there.
+        const failed =
+          !late &&
+          (on || stopped(result) || (access === "address" && emptyPage(result)))
+            ? attention
+            : undefined;
         const state = pending.includes(provider)
           ? "Syncing…"
           : failed
