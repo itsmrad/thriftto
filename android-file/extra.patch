@@ -20,7 +20,7 @@ index 1fa8d0c8..92c358ea 100644
              originWhitelist: ["*"],
              setSupportMultipleWindows: false,
 diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
-index 38676e76..82699a3a 100644
+index 02578951..e2199169 100644
 --- a/apps/mobile/Stores.tsx
 +++ b/apps/mobile/Stores.tsx
 @@ -64,6 +64,7 @@ import {
@@ -31,7 +31,7 @@ index 38676e76..82699a3a 100644
  import {
    comparedText,
    type Header,
-@@ -1228,7 +1229,7 @@ export function StorePage({
+@@ -1234,7 +1235,7 @@ export function StorePage({
        // Android gives a page a new code when it reports its start once more.
        target.token = channel.current;
        storefront.current?.injectJavaScript(
@@ -40,7 +40,7 @@ index 38676e76..82699a3a 100644
        );
      };
      early.current = moved ? inject : undefined;
-@@ -1670,6 +1671,10 @@ export function StorePage({
+@@ -1677,6 +1678,10 @@ export function StorePage({
                  leg.current = "over";
                  return;
                }
@@ -52,7 +52,7 @@ index 38676e76..82699a3a 100644
                  if (typeof __DEV__ !== "undefined" && __DEV__)
                    logLocationTrace(page.provider, state.slice(6));
 diff --git a/apps/mobile/location-inject.ts b/apps/mobile/location-inject.ts
-index ae1e7ac4..626b663a 100644
+index 5661e59e..7ca09aae 100644
 --- a/apps/mobile/location-inject.ts
 +++ b/apps/mobile/location-inject.ts
 @@ -27,6 +27,7 @@ import {
@@ -63,7 +63,7 @@ index ae1e7ac4..626b663a 100644
  import {
    alsoCity,
    cityName,
-@@ -2032,6 +2033,53 @@ export function sync() {
+@@ -2098,6 +2099,53 @@ export function sync() {
    );
    let ticks = 0;
    let previous = "";
@@ -117,7 +117,7 @@ index ae1e7ac4..626b663a 100644
    function post(state: string) {
      if (target.say) return target.say(state);
      (
-@@ -2135,6 +2183,7 @@ export function sync() {
+@@ -2201,6 +2249,7 @@ export function sync() {
        if (rule) trace(`no share, ${rule}`);
      }
      if (__DEV__) trace(state);
@@ -125,7 +125,7 @@ index ae1e7ac4..626b663a 100644
      reportSession();
      const place = shown && state !== "synced" ? wholeHeader(shown) : "";
      if (place) post(`place:${place}`);
-@@ -2183,7 +2232,7 @@ export function sync() {
+@@ -2249,7 +2298,7 @@ export function sync() {
     */
    function press(
      control: HTMLElement,
@@ -134,10 +134,10 @@ index ae1e7ac4..626b663a 100644
      before?: () => void,
    ) {
      if (stopSign() || !known(control)) return false;
-@@ -2243,6 +2292,12 @@ export function sync() {
-       choosing();
-     }
+@@ -2311,6 +2360,12 @@ export function sync() {
      before?.();
+     // JioMart needs seconds after our row and again after its "Confirm Location": each gets a wait of its own.
+     if (target.provider === "jiomart" && selected) ticks = 0;
 +    if (__DEV__) {
 +      pressed = kind === "step" && confirmed ? "confirm" : kind;
 +      confirmPressed ||= pressed === "confirm";
@@ -147,7 +147,7 @@ index ae1e7ac4..626b663a 100644
      control.click();
      return true;
    }
-@@ -2650,6 +2705,8 @@ export function sync() {
+@@ -2720,6 +2775,8 @@ export function sync() {
        );
      }
      if (__DEV__) {
@@ -156,7 +156,7 @@ index ae1e7ac4..626b663a 100644
        trace = (step, chosen) => {
          const key = [
            step,
-@@ -2957,6 +3014,7 @@ export function sync() {
+@@ -3036,6 +3093,7 @@ export function sync() {
            ? target.pin
            : target.locality;
        if (__DEV__) trace("type");
@@ -164,7 +164,7 @@ index ae1e7ac4..626b663a 100644
        field.focus();
        Object.getOwnPropertyDescriptor(
          HTMLInputElement.prototype,
-@@ -2964,6 +3022,7 @@ export function sync() {
+@@ -3043,6 +3101,7 @@ export function sync() {
        )?.set?.call(field, query);
        field.dispatchEvent(new Event("input", { bubbles: true }));
        field.dispatchEvent(new Event("change", { bubbles: true }));
@@ -172,7 +172,7 @@ index ae1e7ac4..626b663a 100644
      } else if (guestPin) {
        if (!applied && typed && field?.value === target.pin) {
          const apply = visible(amazonApply);
-@@ -2975,7 +3034,7 @@ export function sync() {
+@@ -3054,7 +3113,7 @@ export function sync() {
          ) {
            applied = true;
            if (__DEV__) trace("apply");
@@ -181,7 +181,7 @@ index ae1e7ac4..626b663a 100644
          }
        }
      } else if (!selected && typed && field?.value === query) {
-@@ -3130,7 +3189,7 @@ export function sync() {
+@@ -3212,7 +3271,7 @@ export function sync() {
                return verdict("manual");
              applied = true;
              if (__DEV__) trace("apply");
@@ -190,7 +190,7 @@ index ae1e7ac4..626b663a 100644
            }
          }
        }
-@@ -3152,7 +3211,7 @@ export function sync() {
+@@ -3234,7 +3293,7 @@ export function sync() {
          )[0];
          // Nothing says which part of Minutes' row listens, so the press goes where a finger would.
          const part = minutes ? underMiddle(choice) : name;
@@ -393,10 +393,10 @@ index ee9e5f47..58dd2095 100644
  // Not a script of its own: the small presses in bridge.ts and cart.ts carry it.
 diff --git a/apps/mobile/test/place-lines.test.ts b/apps/mobile/test/place-lines.test.ts
 new file mode 100644
-index 00000000..3dee2ecf
+index 00000000..9d1cb60c
 --- /dev/null
 +++ b/apps/mobile/test/place-lines.test.ts
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,204 @@
 +import assert from "node:assert/strict";
 +import test from "node:test";
 +import { runInNewContext } from "node:vm";
@@ -449,10 +449,13 @@ index 00000000..3dee2ecf
 +      list.innerHTML = `<div class="LocationSearchList__LocationListItem-a">${locality}, Maharashtra, India</div>`;
 +      list.firstElementChild?.addEventListener("click", () => {
 +        pressed.push("row");
-+        // Blinkit takes a row at once (main since #87), so thriftto confirms nothing there.
-+        section.remove();
-+        chip.removeAttribute("aria-label");
-+        chip.textContent = `${locality} ${pin}`;
++        section.innerHTML = `<p>${locality} ${pin}</p><button type="button">Use this location</button>`;
++        section.querySelector("button")?.addEventListener("click", () => {
++          pressed.push("confirm");
++          section.remove();
++          chip.removeAttribute("aria-label");
++          chip.textContent = `${locality} ${pin}`;
++        });
 +      });
 +    });
 +  });
@@ -497,22 +500,22 @@ index 00000000..3dee2ecf
 +
 +test("a set-up leaves one line for each step, of our own words and counts only", () => {
 +  const { pressed, lines } = setUp(locationDebugScript);
-+  assert.deepEqual(pressed, ["open", "row"]);
++  assert.deepEqual(pressed, ["open", "row", "confirm"]);
 +  const out = printed(lines);
 +  assert.doesNotMatch(out.join("\n"), made);
 +  assert.doesNotMatch(out.join("\n"), /\d{3}|held back/);
 +  const data = lines.map((line) => JSON.parse(line));
 +  assert.deepEqual(
 +    data.map((line) => line.pressed),
-+    ["opener", "opener", "row", "row"],
++    ["opener", "opener", "row", "confirm", "confirm"],
 +    out.join("\n"),
 +  );
 +  assert.deepEqual(
 +    data.map((line) => line.typed),
-+    [false, true, true, true],
++    [false, true, true, true, true],
 +  );
 +  const end = data.at(-1);
-+  assert.equal(end.confirm, false);
++  assert.equal(end.confirm, true);
 +  assert.equal(end.header, true);
 +  assert.equal(end.rows, 1);
 +  assert.equal(end.savedBefore, 2);
@@ -535,7 +538,7 @@ index 00000000..3dee2ecf
 +
 +test("the lines change nothing that is pressed, and the plain script sends none", () => {
 +  const plain = setUp(locationScript);
-+  assert.deepEqual(plain.pressed, ["open", "row"]);
++  assert.deepEqual(plain.pressed, ["open", "row", "confirm"]);
 +  assert.deepEqual(plain.lines, []);
 +  assert.doesNotMatch(plain.said.join("\n"), /trace:|line:/);
 +});
