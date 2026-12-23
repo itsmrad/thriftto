@@ -198,6 +198,24 @@ const shared = {
   webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
 };
 
+/** The same stores, each still to be set up. */
+const toSetUp = (states: Connections | null | undefined): Connections =>
+  Object.fromEntries(
+    PROVIDERS.filter((provider) => states?.[provider]).map((provider) => [
+      provider,
+      initialConnection(provider),
+    ]),
+  );
+
+/** The stores of a list saved for another area. */
+function knownStores(raw: string | null | undefined) {
+  try {
+    return toSetUp(JSON.parse(raw ?? "null"));
+  } catch {
+    return {};
+  }
+}
+
 export function useConnected(ready: boolean, area: Area | undefined) {
   const [sessions, setSessions] = useState<
     Partial<Record<Provider, Session | "price-gate">>
@@ -224,19 +242,27 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       });
   }
   const [states, setStates] = useState<Connections>();
+  /** Only a list that was read, or replaced on purpose, may be written. */
+  const [list, setList] = useState<"read" | "unread">();
+  /** The area changed before the list could be read. */
+  const moved = useRef(false);
   const [firstRun, setFirstRun] = useState(false);
   const scope = area?.scope;
   const [unshown, setUnshown] = useState<Provider[]>([]);
   useEffect(() => {
-    if (!ready || states) return;
+    if (!ready || list) return;
     let active = true;
-    void AsyncStorage.multiGet([
-      CONNECTED_KEY,
-      "thriftto.verifiedStores",
-      "thriftto.connectedStores",
-    ])
+    const read = () =>
+      AsyncStorage.multiGet([
+        CONNECTED_KEY,
+        "thriftto.verifiedStores",
+        "thriftto.connectedStores",
+      ]);
+    void read()
+      .catch(read)
       .then(([current, verified, legacy]) => {
         if (!active) return;
+        setList("read");
         setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
         const raw = current?.[1];
         const saved: Connections =
@@ -248,30 +274,42 @@ export function useConnected(ready: boolean, area: Area | undefined) {
                 legacy?.[1] ?? null,
                 scope,
               );
+        if (moved.current) {
+          moved.current = false;
+          return setStates((previous) => ({
+            ...knownStores(raw),
+            ...previous,
+          }));
+        }
         if (raw && Object.keys(saved).length) {
           const restored = JSON.parse(raw);
-          if (restored?.scope !== scope) return setStates({});
+          if (restored?.scope !== scope)
+            return setStates((previous) => previous ?? {});
           if (Array.isArray(restored?.unshown))
-            setUnshown(
-              PROVIDERS.filter(
-                (p) => saved[p] === "connected" && restored.unshown.includes(p),
+            setUnshown((previous) => [
+              ...previous,
+              ...PROVIDERS.filter(
+                (p) =>
+                  saved[p] === "connected" &&
+                  restored.unshown.includes(p) &&
+                  !previous.includes(p),
               ),
-            );
+            ]);
         }
         setStates((previous) => ({ ...saved, ...previous }));
       })
-      .catch(() => undefined);
+      .catch(() => active && setList("unread"));
     return () => {
       active = false;
     };
-  }, [ready, scope, states]);
+  }, [ready, scope, list]);
   useEffect(() => {
-    if (states)
+    if (ready && list === "read" && states)
       void AsyncStorage.setItem(
         CONNECTED_KEY,
         JSON.stringify({ ...states, scope, unshown }),
       ).catch(() => undefined);
-  }, [states, scope, unshown]);
+  }, [ready, list, states, scope, unshown]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
@@ -289,17 +327,15 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     observe,
     firstRun,
     unshown,
+    unread: list === "unread",
+    readAgain: () => setList((now) => (now === "unread" ? undefined : now)),
     /** `forget` drops the stores too; otherwise each stays known but has to be set up for the new area. */
     reset: (forget = false) => {
+      moved.current = !forget && list !== "read";
+      setList(moved.current ? undefined : "read");
       setSessions({});
       setUnshown([]);
-      setStates((previous) =>
-        Object.fromEntries(
-          PROVIDERS.filter((provider) => !forget && previous?.[provider]).map(
-            (provider) => [provider, initialConnection(provider)],
-          ),
-        ),
-      );
+      setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
     states: states ?? {},
     record,
@@ -319,7 +355,10 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setUnshown((previous) => previous.filter((p) => p !== provider));
       setStates((previous) => {
         const { [provider]: _, ...rest } = previous ?? {};
-        return rest;
+        // Marked, so that the saved list doesn't bring it back once it is read.
+        return list === "read"
+          ? rest
+          : ({ ...rest, [provider]: undefined } as Connections);
       });
     },
   };
@@ -360,6 +399,8 @@ export function StorePage({
   synced,
   accepted,
   located,
+  checkOnly = false,
+  movedAway,
   pin,
   locality,
   reconcile,
@@ -378,11 +419,16 @@ export function StorePage({
   accepted?: (pinNotShown: boolean) => void;
   /** Set on a retry after that, to skip the location page. */
   located?: boolean | undefined;
+  /** Only reads whether the store still shows the chosen place. It changes nothing there and searches nothing. */
+  checkOnly?: boolean;
+  /** The store is changing its address by itself during the price check. */
+  movedAway?: () => void;
   pin?: string | undefined;
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
-  done: (pinNotShown?: boolean) => void;
+  /** `moved`: the place was confirmed, but the store changed its address after that. */
+  done: (pinNotShown?: boolean, moved?: boolean) => void;
   unverified: (
     state: Connection,
     outcome: StoreResult,
@@ -466,6 +512,7 @@ export function StorePage({
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
     sync &&
+    !checkOnly &&
     (page.provider === "bigbasket" ||
       page.provider === "jiomart" ||
       page.provider === "instamart") &&
@@ -554,7 +601,8 @@ export function StorePage({
           token: channel.current,
           ...(point && { hasPoint: true }),
           ...(pressed.current && { shared: pressed.current }),
-          check,
+          check: check || checkOnly,
+          ...(checkOnly && { waits: true }),
         };
     if (!accountOnly) {
       setSyncing(true);
@@ -587,16 +635,25 @@ export function StorePage({
     if (verification.current || (!loaded && !background) || settled.current)
       return;
     if (chooseAddress) return done();
+    if (checkOnly) {
+      settled.current = true;
+      return done(pinNotShown);
+    }
     if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
     setNotice("Checking for prices…");
+    let moved = false;
     verification.current = startSearch({
       query: "milk",
       ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
       ...(pin && { pin }),
       connected: [page.provider],
       mount: setJobs,
+      moved: () => {
+        moved = true;
+        movedAway?.();
+      },
       update: (provider, outcome) => {
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
@@ -627,7 +684,7 @@ export function StorePage({
           )
         ) {
           settled.current = true;
-          done(pinNotShown);
+          done(pinNotShown || moved, moved && !pinNotShown);
         } else if (background) fallback("retry");
       },
     });
@@ -1177,7 +1234,14 @@ function HiddenPage({
         }
         report(id, event);
       }}
-      switchAddress={returned ? undefined : setSwitching}
+      switchAddress={
+        returned
+          ? undefined
+          : (url) => {
+              report(job.id, { type: "loading", url: job.url, moved: true });
+              setSwitching(url);
+            }
+      }
     />
   );
 }
@@ -1837,6 +1901,7 @@ export function ConnectStores({
 
 export function Results({
   connected,
+  pending = [],
   unshown = [],
   states,
   results,
@@ -1846,6 +1911,8 @@ export function Results({
 }: {
   reduced: boolean;
   connected: readonly Provider[];
+  /** Stores whose location is still being set: nothing is known about them yet. */
+  pending?: readonly Provider[];
   unshown?: readonly Provider[];
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
@@ -1866,6 +1933,7 @@ export function Results({
   const skipped = providers.filter(
     (provider) =>
       !connected.includes(provider) &&
+      !pending.includes(provider) &&
       !results[provider] &&
       typeof states[provider] !== "object",
   ).length;
@@ -1918,6 +1986,8 @@ export function Results({
   const needsUser = providers.filter((provider) => {
     const access = accessOf(provider);
     if (typeof access === "object") return false;
+    if (!connected.includes(provider) && pending.includes(provider))
+      return false;
     return (
       issues.some((entry) => entry.provider === provider) ||
       !connected.includes(provider)
@@ -1983,6 +2053,18 @@ export function Results({
                 <Text style={s.chipText}>
                   {connectionLabel(provider, access)}
                 </Text>
+              </View>
+            );
+          if (!on && pending.includes(provider))
+            return (
+              <View
+                key={provider}
+                accessible
+                accessibilityLabel={`${name}: Syncing…`}
+                style={s.chip}
+              >
+                <StoreMark small provider={provider} />
+                <Text style={s.chipText}>Syncing…</Text>
               </View>
             );
           const retrySetup = !on && !issue && access === "retry";

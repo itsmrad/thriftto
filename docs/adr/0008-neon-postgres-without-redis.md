@@ -1,6 +1,6 @@
 # 0008 Neon Postgres in Singapore, no Redis
 
-**State:** the [price-sharing API](../http-api.md#price-sharing-api) and its [migrations](../../apps/api/migrations) are tested in CI on a throwaway Postgres 18 and tried on a Neon test branch. In production there is an empty Neon project without tables, no app or page uses the API, and nobody shares prices. The job that will delete old observations is tested too, but runs nowhere yet, so nothing is deleted.
+**State:** the [price-sharing API](../http-api.md#price-sharing-api) and its [migrations](../../apps/api/migrations) are tested in CI on a throwaway Postgres 18 and tried on a Neon test branch. In production there is a Neon project without tables or data; no app or page uses it, and nobody shares prices. The job that will delete old observations is tested too, but runs nowhere yet, so nothing is deleted.
 
 **Problem.** Price history needs a database. This is a small project, and time spent on running a database is time not spent on the app.
 

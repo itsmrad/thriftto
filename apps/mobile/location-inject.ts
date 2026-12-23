@@ -11,7 +11,10 @@ type Target = {
   locality: string;
   url: string;
   token: string;
+  /** Only read the page: open and choose nothing. */
   check: boolean;
+  /** A check on a page that has only just loaded, so the header may still come. */
+  waits?: boolean;
   hasPoint?: boolean;
   shared?: string;
   accountOnly?: boolean;
@@ -672,7 +675,7 @@ function sync() {
       )
         return finish("login");
     }
-    if (target.provider === "jiomart" && !target.check) {
+    if (target.provider === "jiomart" && (!target.check || target.waits)) {
       const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];
       if (dismiss && !dismissed) {
         dismissed = true;
@@ -680,6 +683,7 @@ function sync() {
         return setTimeout(step, 300);
       }
       const manual =
+        !target.check &&
         !opened &&
         /select manually/i.test(label(document.body)) &&
         visible("button,[role=button],span,div")
@@ -706,7 +710,11 @@ function sync() {
         .join(" ");
     const pinHint =
       /pin[\s_-]*code|postal[\s_-]*code|zip[\s_-]*code|\bdelivery pin\b/i;
-    if (target.provider === "bigbasket" && !dismissed && !target.check) {
+    if (
+      target.provider === "bigbasket" &&
+      !dismissed &&
+      (!target.check || target.waits)
+    ) {
       const buttons = visible(".chakra-modal__content button").filter(
         (el) =>
           /^continue with web$/i.test(el.textContent?.trim() ?? "") &&
@@ -1037,6 +1045,8 @@ function sync() {
       !pinShown &&
       ticks < 32
     )
+      return setTimeout(step, 300);
+    if (target.waits && ticks < 32 && !(closed && pinShown))
       return setTimeout(step, 300);
     if (target.check || (closed && ticks > 32)) {
       const usable =

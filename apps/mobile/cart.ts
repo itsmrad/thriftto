@@ -21,6 +21,8 @@ import {
 
 export const CART_KEY = "thriftto.cart";
 export const PIN_KEY = "thriftto.confirmedPin";
+/** Saved carts that couldn't be read whole, as they were, one per line. */
+export const UNREADABLE_CART_KEY = "thriftto.cartUnreadable";
 
 export function restoredPin(cart: readonly CartItem[], saved: string | null) {
   return cart.length ? cart[0]?.pin : saved ? confirmPin(saved) : undefined;
@@ -204,6 +206,15 @@ export function parseCart(
   }
 }
 
+/** False when parseCart had to leave out something that is saved. */
+export function readWhole(raw: string | null, items: readonly CartItem[]) {
+  try {
+    return raw === null || JSON.parse(raw).length === items.length;
+  } catch {
+    return false;
+  }
+}
+
 export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
   if (cart.some((entry) => entry.pin !== item.pin)) return [...cart];
   const key = `${item.provider}:${item.productId}`;
@@ -284,6 +295,13 @@ export function setPinned(
     return pinned ? { ...rest, pinned: true as const } : rest;
   });
 }
+
+/** When each store's prices were last dropped. Lists and sheets may still hold some from before. */
+export type Drops = Partial<Record<Provider, string>>;
+export const dropped = (
+  item: { provider: Provider; observedAt: string },
+  drops: Drops,
+) => item.observedAt <= (drops[item.provider] ?? "");
 
 export function updatePrice(
   cart: readonly CartItem[],

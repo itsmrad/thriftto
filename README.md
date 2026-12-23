@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <strong>Compare one grocery list across seven Indian quick-delivery stores, on your phone.</strong>
+  <strong>Compare one grocery list across Indian quick-delivery stores, on your phone.</strong>
   <br />
   <br />
   <a href="docs/getting-started.md">Getting started</a>
@@ -46,15 +46,15 @@
 
 The same milk has a different price in every quick-delivery app, and each app shows only its own. thriftto opens the stores on your phone, reads their prices for your delivery area, and puts equal packs side by side. You order and pay at the store.
 
-**Groceries are in the app and still being tested.** Nothing here is a finished feature yet. The app isn't in the App Store or Google Play, and it hasn't been tried on an Android device.
+**Groceries are in the app and still being tested.** Nothing here is a finished feature yet. The app isn't in the App Store or Google Play, and it works as a guest, without signing in, except where a store asks. It has been run on an iPhone simulator, not on a real iPhone or on Android.
 
 ### What is in the app today
 
-- **Compares seven stores:** Blinkit, Zepto, Instamart, BigBasket, Amazon Now, Flipkart Minutes and JioMart. Prices appear as each store answers, and one store that fails doesn't take the others with it. [`search.ts`](apps/mobile/search.ts)
-- **Compares equal packs only,** with unit prices, sorting and a brand filter. Sponsored results are left out. [`shopping.ts`](apps/mobile/shopping.ts), [`grid.ts`](apps/mobile/grid.ts)
-- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in, and Instamart is still being fixed. A store whose area can't be confirmed is marked, and its prices never count as the lowest or as a saving. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
-- **Reads a pasted list,** with common Hindi words such as "doodh". [`list.ts`](apps/mobile/list.ts)
-- **Suggests how to split a basket:** the best single store against up to three orders, on items and estimated fees. Other charges are not known, and Blinkit's fees aren't either, so a basket with Blinkit gets no saving. [`basket/`](apps/mobile/basket/index.ts)
+- **Compares stores:** Blinkit, Zepto, BigBasket, Amazon Now, Flipkart Minutes and JioMart. Instamart shows no prices yet: the app says "Sign in required", and the real reason isn't known. Prices appear as each store answers, and one store that fails doesn't take the others with it. [`search.ts`](apps/mobile/search.ts)
+- **Compares equal packs only,** with unit prices, sorting and a brand filter. It says plain "Lowest" only when all seven stores answered for a confirmed area; otherwise it says how many it compared, or nothing. A closed store can still show "In stock". Sponsored results are left out. [`shopping.ts`](apps/mobile/shopping.ts), [`grid.ts`](apps/mobile/grid.ts)
+- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in, and Instamart isn't working yet. A store whose area can't be confirmed is marked, and its prices never count as the lowest or as a saving. After you open a store's own page, it is marked "Location not confirmed" until the app has read your place there again. Blinkit's area can't be confirmed yet, and Zepto's not always. If you changed the address on one of their pages, change it back there by hand, because "Sync to stores" may not do it. Until then the prices can be for the other area, and they still count in the cart total, with a warning. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
+- **Reads a pasted list,** with common Hindi words such as "doodh", and says when a store has only some of the items. [`list.ts`](apps/mobile/list.ts)
+- **Suggests how to split a basket:** the best single store against up to three orders, on items and estimated fees. Each store's fees are marked as estimated or unknown. Other charges are not known, and Blinkit's fees aren't either, so a basket with Blinkit gets no saving. [`basket/`](apps/mobile/basket/index.ts)
 - **Fills the store's cart,** one item at a time, and says "Quantity not confirmed" when the store doesn't show it. You pay on the store's page. [`cart.ts`](apps/mobile/cart.ts)
 
 **Also in this repository:** a website, an [HTTP API and an MCP tool](docs/http-api.md) that search a price file you supply. None of them contacts a store. The website also has a start page, a page about the app, and help and privacy pages. It isn't online.
@@ -150,7 +150,7 @@ flowchart TD
   check -- "no answer again" --> you
 ```
 
-BigBasket, Flipkart Minutes and Instamart have area pickers that are kept apart, and JioMart runs alone. Instamart's area isn't set reliably yet; that is being fixed.
+BigBasket, Flipkart Minutes and Instamart have area pickers that are kept apart, and JioMart runs alone. Instamart isn't working yet. You can search during the first setup, but wait until "Syncing locations" is gone before relying on every store: in two test runs with an early search, Amazon Now's setup failed.
 
 ### Asking several ride companies (planned)
 
@@ -197,7 +197,7 @@ flowchart LR
     secret["Password, code, card<br/>typed on a store's page"]
   end
   area -- "PIN and area" --> all["All seven stores,<br/>connected or not"]
-  area -- "exact point" --> three["BigBasket, JioMart,<br/>Flipkart Minutes"]
+  area -- "exact point" --> some["BigBasket, JioMart, Flipkart Minutes,<br/>Instamart (not working yet)"]
   area -- "typed place, exact point,<br/>map area" --> geo["Map and address services"]
   words --> connected["Stores you connected"]
   items -- "items you add" --> store["That store"]
@@ -246,8 +246,8 @@ Replay means the app's own code against saved or made-up store pages, in Chromiu
 
 ## Privacy and security
 
-- **Your delivery area is sent out.** Stores can't show prices without it. Setting it opens the pages of all seven stores, also those you never connected, and gives them your area and PIN. On the first run Instamart waits until you open it. BigBasket, JioMart and Flipkart Minutes also get the exact point. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
-- **On the phone,** the area is saved in secure storage and the cart, saved items, recent searches and recent items in ordinary app storage. A house or flat number, if you type one, is saved with the area and only shown to you. Forgetting the saved location doesn't sign you out of the stores.
+- **Your delivery area is sent out.** Stores can't show prices without it. Setting it opens the pages of all seven stores, also those you never connected, and gives them your area and PIN. On the first run Instamart waits until you open it. Some of them also get the map point: BigBasket, JioMart and Flipkart Minutes, and the app tries to give it to Instamart too, which isn't working yet. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
+- **On the phone,** the area is saved in secure storage and the cart, saved items, recent searches and recent items in ordinary app storage. A copy of a saved cart that couldn’t be read in full stays there too, until the cart is emptied. A house or flat number, if you type one, is saved with the area and only shown to you. Disconnecting a store in thriftto doesn't sign you out of it, and forgetting the saved location doesn't sign you out of the stores. On an iPhone the saved delivery location can stay in the keychain after you delete the app; if you install thriftto again, it deletes that location when it first starts.
 - **Permissions:** Android asks for approximate location only; iOS starts with reduced accuracy. You can type an address without giving either.
 - **You sign in on the store's page.** A build check refuses page scripts that touch cookies or page storage, or make their own network calls. On Blinkit, Zepto, BigBasket and JioMart one script also reads the store's own answer to the search, inside the page.
 - **AI helpers are off** unless a build sets an API address and that API has a key. They ask before the first use in a session. They then send the list line, the product names or the basket plan you ask about, with a random id for the app, to that API. The API passes on to Anthropic what the answer needs; for a basket plan that is stores, counts and amounts, not item names.
