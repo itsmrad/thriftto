@@ -480,7 +480,6 @@ function Compare() {
   const [queue, setQueue] = useState<Provider[]>([]);
   const syncRun = useRef(0);
   const [retried, setRetried] = useState<Provider[]>([]);
-  const activeSync = activeSyncStores(queue);
   /** Location steps a sync has passed, so that its retry only checks prices. */
   const located = useRef(new Map<string, boolean>());
   /** A refusal ends the carrying over of an unconfirmed Instamart, until it connects again. */
@@ -548,6 +547,18 @@ function Compare() {
     else if (cartPin) setArea({ pin: cartPin });
   }, [cartPin, savedArea]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [listSearching, setListSearching] = useState(false);
+  /**
+   * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
+   * The stores it was busy with start again after that.
+   */
+  const activeSync =
+    jobs.length ||
+    listSearching ||
+    cartOpen ||
+    (page && page.mode !== "address")
+      ? []
+      : activeSyncStores(queue);
   const [orders, setOrders] = useState<OrderSession>();
   const [handoff, setHandoff] = useState<Provider>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
@@ -634,10 +645,14 @@ function Compare() {
   useEffect(() => {
     if (refused) turnedAway.current = true;
   }, [refused]);
+  /** Ends the search and the sync. A search or the cart alone must not: nothing starts a sync again. */
   function cancel() {
     syncRun.current++;
     setQueue([]);
     setRetried([]);
+    cancelSearch();
+  }
+  function cancelSearch() {
     request.current?.abort();
     request.current = null;
     run.current?.cancel();
@@ -724,7 +739,7 @@ function Compare() {
 
     setDraft(next);
     setQuery(next);
-    cancel();
+    cancelSearch();
     setFound([]);
     setStoreResults({});
     setResult(undefined);
@@ -1124,7 +1139,7 @@ function Compare() {
           value={draft}
           browse={() => setBrowsing(true)}
           change={(text) => {
-            cancel();
+            cancelSearch();
             setDraft(text);
           }}
           submit={() => submit(draft)}
@@ -1188,6 +1203,7 @@ function Compare() {
             )}
             {showing && searched && (
               <Results
+                pending={queue}
                 unshown={unshown}
                 states={states}
                 reduced={reduced}
@@ -1302,6 +1318,7 @@ function Compare() {
               unconfirmed={unshown}
               reduced={reduced}
               searching={jobs.length > 0}
+              working={setListSearching}
               answered={answered}
               add={(lines) => {
                 const next = selection(lines, cart, area?.pin, new Date());
@@ -1360,7 +1377,7 @@ function Compare() {
             accessibilityLabel={`View cart, ${cartCount} items`}
             onPress={() => {
               Keyboard.dismiss();
-              cancel();
+              cancelSearch();
               setCartOpen(true);
             }}
             style={s.cart}
@@ -1379,6 +1396,7 @@ function Compare() {
         listingAdd={listingAdd}
         retainListing={
           !page &&
+          !activeSync.includes("instamart") &&
           found.some((item) => item.provider === "instamart" && item.searchOnly)
         }
       />
@@ -1464,7 +1482,7 @@ function Compare() {
                 located.current.set(`${runId}:${provider}`, missing)
               }
               located={
-                retry && provider === "instamart"
+                provider === "instamart"
                   ? located.current.get(`${runId}:${provider}`)
                   : undefined
               }
