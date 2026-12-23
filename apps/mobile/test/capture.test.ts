@@ -510,17 +510,14 @@ test("a listing that never settles is still read at the settle cap", async () =>
 });
 
 test("slow storefronts get a longer search cap and settle", () => {
-  for (const provider of [
-    "zepto",
-    "instamart",
-    "amazon-now",
-    "jiomart",
-  ] as const) {
+  for (const provider of ["zepto", "instamart"] as const) {
     assert.equal(storeTimeout(provider), 20_000);
     assert.equal(settleMs(provider), 13_000);
   }
-  assert.equal(storeTimeout("bigbasket"), 30_000);
-  assert.equal(settleMs("bigbasket"), 23_000);
+  for (const provider of ["amazon-now", "jiomart", "bigbasket"] as const) {
+    assert.equal(storeTimeout(provider), 30_000);
+    assert.equal(settleMs(provider), 23_000);
+  }
   for (const provider of ["blinkit", "flipkart-minutes"] as const) {
     assert.equal(storeTimeout(provider), 15_000);
     assert.equal(settleMs(provider), 8_000);
