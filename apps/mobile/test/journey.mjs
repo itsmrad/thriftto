@@ -285,6 +285,11 @@ export async function launch(
                 page,
                 candidates,
                 session,
+                // No products stands for the store's own "nothing found".
+                ...(page === "ok" &&
+                  !candidates.length && {
+                    diagnostic: { cards: 0, reason: "notProduct", empty: true },
+                  }),
               }),
       }),
     );

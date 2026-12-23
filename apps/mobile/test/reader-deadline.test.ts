@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
-import { bridge } from "../bridge.ts";
+import { bridge, NOW_SEARCH } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
-import type { Provider } from "../capture.ts";
+import { PROVIDERS, type Provider } from "../capture.ts";
 import {
+  connectionState,
   type Job,
   jobEnds,
+  missingStores,
   type StoreResult,
   settleMs,
   startSearch,
@@ -68,10 +70,11 @@ function play(t: TestContext, options: Play) {
   assert.ok(job);
   const { url, id } = job;
   const at = options.at ?? url;
-  const channel = bridge("job", url, undefined, job.storefrontQuery);
+  const typed = "storefrontQuery" in job ? job.storefrontQuery : undefined;
+  const channel = bridge("job", url, undefined, typed);
   assert.ok(channel.commit(at));
   const script = channel.script(
-    `${job.storefrontQuery ? `window.__thrifttoQuery=${JSON.stringify(job.storefrontQuery)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
+    `${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
   );
   let live: { document: Document; html: string } | undefined;
   const loads = [...options.ends];
@@ -163,11 +166,7 @@ test("a store's reader answers before the limit, however late its page is ready"
         }
         assert.ok(ms < limit - 1_000, `${name} at ${ms}`);
         // A wait cut short proves nothing about the store's range, so it is never "no matches".
-        assert.equal(
-          outcome,
-          count ? "found" : end === 1_000 ? "no_results" : "error",
-          name,
-        );
+        assert.equal(outcome, count ? "found" : "unreadable", name);
         if (!count && end !== 1_000)
           assert.match(
             result.diagnostic ?? "",
@@ -179,7 +178,7 @@ test("a store's reader answers before the limit, however late its page is ready"
 test("loading the page again doesn't start the wait anew", (t) => {
   for (const provider of ["instamart", "zepto"] as const)
     for (const [count, outcome] of [
-      [0, "error"],
+      [0, "unreadable"],
       [2, "found"],
     ] as const) {
       const run = play(t, {
@@ -199,7 +198,7 @@ test("an error inside the reader is an answer, not silence", (t) => {
     page: () => "",
     breaks: true,
   });
-  assert.equal(outcome, "error");
+  assert.equal(outcome, "unreadable");
   assert.ok(ms < 2_000);
   assert.match(result.diagnostic ?? "", / · 0 cards · parserError$/);
 });
@@ -262,7 +261,7 @@ test("prompts that may pass are not blamed when the wait was cut short", (t) => 
     ["blinkit", 13_000, "<p>Select your delivery location</p>"],
   ] as const) {
     const run = play(t, { provider, ends: [ends], page: () => html });
-    assert.equal(run.outcome, "error", provider);
+    assert.equal(run.outcome, "unreadable", provider);
     assert.match(run.result.diagnostic ?? "", /searchIncomplete$/);
   }
 });
@@ -293,16 +292,19 @@ const everyStore: Provider[] = [
 test("two offers to sign in and no products are no proof of a sign-in, and never no matches", (t) => {
   const offers = "<header><button>Log in</button></header> <p>Log in</p>";
   for (const provider of everyStore)
-    for (const [html, outcome] of [
-      [offers, "error"],
-      [offers.replaceAll("Log in", "Login"), "error"],
-      // One button in the header is on every page of a guest.
-      ["<header><button>Log in</button></header>", "no_results"],
+    for (const [html, reason] of [
+      [offers, " · searchIncomplete"],
+      [offers.replaceAll("Log in", "Login"), " · searchIncomplete"],
+      // One button in the header is on every page of a guest. It proves nothing, nor does a wall in words we don't know.
+      ["<header><button>Log in</button></header>", " · notProduct"],
+      [
+        "<h1>Members only</h1><p>Continue with your number</p>",
+        " · notProduct",
+      ],
     ] as const) {
       const run = play(t, { provider, ends: [1_000], page: () => html });
-      assert.equal(run.outcome, outcome, `${provider}: ${html}`);
-      if (outcome === "error")
-        assert.match(run.result.diagnostic ?? "", / · searchIncomplete$/);
+      assert.equal(run.outcome, "unreadable", `${provider}: ${html}`);
+      assert.ok(run.result.diagnostic?.endsWith(reason), run.result.diagnostic);
     }
   for (const prompt of [
     "Re-check your address to see if we deliver to your location",
@@ -375,6 +377,56 @@ test("a sheet beside prices that asks for nothing doesn't hide them", (t) => {
     );
 });
 
+const nowResults = `${NOW_SEARCH}&searchKeyword=milk`;
+/** Constructed pages without a readable product. None is a store's own empty page, except BigBasket's words. */
+const nothing = {
+  blank: "",
+  "half loaded": "<header>Search</header><h1>Results for milk</h1>",
+  "an error page": "<p>Something went wrong</p>",
+  "a 503 text": "<h1>503 Service Temporarily Unavailable</h1>",
+  "a banner with a price": "<p>Free delivery above ₹199</p>",
+  "words we haven't seen at that store": "<p>No results found for milk</p>",
+};
+
+test("a page without a readable product is never no matches, at any store", (t) => {
+  for (const provider of PROVIDERS)
+    for (const [name, html] of Object.entries(nothing)) {
+      const run = play(t, {
+        provider,
+        ends: [1_000],
+        ...(provider === "amazon-now" && { at: nowResults }),
+        page: () => `${html}<p hidden>0 Items</p>`,
+      });
+      const { result } = run;
+      assert.equal(run.outcome, "unreadable", `${provider}, ${name}`);
+      assert.deepEqual(missingStores({ [provider]: result }, [provider]), [
+        ...PROVIDERS,
+      ]);
+      assert.equal(connectionState(result), "retry");
+    }
+  // As it was seen at Zepto on 23 December.
+  const seen = play(t, { provider: "zepto", ends: [1_000], page: () => "" });
+  assert.match(
+    seen.result.diagnostic ?? "",
+    / · ok · \d+ ms · 0 cards · notProduct$/,
+  );
+  assert.equal(seen.outcome, "unreadable");
+});
+
+test("only the store's own words are no matches, and only without products", (t) => {
+  const at = (provider: Provider, html: string) =>
+    play(t, { provider, ends: [1_000], page: () => html });
+  const empty = at("bigbasket", "<div>\n0 Items\n</div>");
+  assert.equal(empty.outcome, "no_results");
+  assert.match(empty.result.diagnostic ?? "", / · store says none$/);
+  assert.ok(empty.ms < 2_000, "no longer wait than before");
+  assert.equal(at("zepto", "<div>\n0 Items\n</div>").outcome, "unreadable");
+  assert.equal(
+    at("bigbasket", "<div>\n10 Items\n</div>").outcome,
+    "unreadable",
+  );
+});
+
 const bubble = "Re-check your address to see if we deliver to your location";
 
 test("Instamart's address check is named once no cards came", (t) => {
@@ -409,7 +461,7 @@ test("Instamart's address check is named once no cards came", (t) => {
   ] as const)
     assert.equal(
       play(t, { provider, ends: [1_000], page: () => html }).outcome,
-      "no_results",
+      "unreadable",
     );
 });
 
@@ -417,7 +469,7 @@ test("prices on the page that nobody could read show in the technical line", (t)
   const read = (html: string) =>
     play(t, { provider: "instamart", ends: [1_000], page: () => html }).result;
   const unread = read("<div>Milk ₹30</div>");
-  assert.equal(unread.status, "no_results");
+  assert.equal(unread.status, "attention");
   assert.match(unread.diagnostic ?? "", / · 0 cards · \w+ · prices unread$/);
   assert.doesNotMatch(read("<p>Nothing here</p>").diagnostic ?? "", /unread/);
 });
@@ -449,6 +501,7 @@ test("the development log names the sign-in rule and what stood on the page, wit
       "none sheet unread address",
     ],
     ["<p>Nothing here</p>", "none"],
+    ["<h1>Something went wrong</h1>", "none broken"],
   ] as const) {
     assert.deepEqual(facts(html), [expected], html);
     assert.doesNotMatch(lines.join(), /private|your address|nothing here/i);

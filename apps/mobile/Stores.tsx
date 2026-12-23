@@ -2022,6 +2022,7 @@ export function Results({
               </View>
             );
           const retrySetup = !on && !issue && access === "retry";
+          const unreadable = issue?.hint === ATTENTION_TEXT.unreadable;
           const state =
             result === "loading"
               ? STATUS_TEXT.loading
@@ -2029,7 +2030,9 @@ export function Results({
                 ? (issue.address ??
                   (result?.status === "timed_out"
                     ? `${name} didn’t load. Open to check`
-                    : `${name}: ${issue.hint}`))
+                    : unreadable
+                      ? `${name}: Couldn’t read results`
+                      : `${name}: ${issue.hint}`))
                 : on && result?.status === "found"
                   ? `${result.items.length} found`
                   : on && result?.status === "no_results"
@@ -2071,7 +2074,7 @@ export function Results({
           return issue || !on ? (
             <Button
               key={provider}
-              accessibilityLabel={`${issue?.address ?? (access === "retry" && !retrySetup ? `Retry ${name}` : state)}${uncertain ? `. ${UNCONFIRMED}` : ""}`}
+              accessibilityLabel={`${issue?.address ?? (unreadable ? `${name}: couldn’t read this store’s results. Opens ${name}` : access === "retry" && !retrySetup ? `Retry ${name}` : state)}${uncertain ? `. ${UNCONFIRMED}` : ""}`}
               style={[s.chip, s.issue, uncertain && s.wrap]}
               onPress={() => openStore(provider)}
             >

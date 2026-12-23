@@ -43,6 +43,7 @@ import {
 import { PinConfirmation } from "./SwitchPin";
 import {
   ATTENTION_TEXT,
+  fitting,
   INSTAMART_BUSY,
   type Job,
   PRODUCTION_PARALLEL,
@@ -63,6 +64,7 @@ import {
   type RecheckJob,
   recheckQueue,
   refreshPrices,
+  relevance,
   totalNote,
 } from "./shopping";
 import { numerals, radius, space, type } from "./tokens";
@@ -411,7 +413,13 @@ export function CartSheet({
         const keys = batch.find(({ id }) => id === job.id)?.keys;
         for (const item of cart)
           if (keys?.includes(item.key))
-            hear(item, replied(result) ? [job.provider] : [], [job.provider]);
+            hear(
+              item,
+              replied(fitting(result, relevance(item.label)))
+                ? [job.provider]
+                : [],
+              [job.provider],
+            );
         if (result.status === "found") partial.push(...result.items);
         setProgress({ done: completed.size, total: batch.length });
       },

@@ -13,7 +13,13 @@ import {
 } from "./list";
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
-import { type Job, PRODUCTION_PARALLEL, replied, startSearch } from "./search";
+import {
+  fitting,
+  type Job,
+  PRODUCTION_PARALLEL,
+  replied,
+  startSearch,
+} from "./search";
 import {
   leftOut,
   NONE_CONFIRMED,
@@ -156,6 +162,7 @@ export function Assistant({
     setBusy(`Searching for ${query}…`);
     setMessage("");
     const heard: Provider[] = [];
+    const score = relevance(query);
     run.current = startSearch({
       parallel: PRODUCTION_PARALLEL,
       pin: searchPin,
@@ -165,12 +172,11 @@ export function Assistant({
         : connected,
       mount: setJobs,
       update: (provider, result) => {
-        if (replied(result)) heard.push(provider);
+        if (replied(fitting(result, score))) heard.push(provider);
         answered(provider, result);
       },
       done: (items) => {
         run.current = undefined;
-        const score = relevance(query);
         replace(index, {
           id: line.id,
           source: line.source,

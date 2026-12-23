@@ -85,6 +85,7 @@ import {
   ADDRESS_PAGES,
   activeSyncStores,
   connectionState,
+  fitting,
   initialConnection,
   instamartRefused,
   type Job,
@@ -678,24 +679,15 @@ function Compare() {
           outcome.status === "timed_out" ||
           (outcome.status === "attention" &&
             (outcome.reason === "error" ||
+              outcome.reason === "unreadable" ||
               outcome.reason === "quickService" ||
               instamartRefused(provider, outcome)));
         if (verify || !inconclusive) record(provider, state);
-        let result = outcome;
-        if (outcome.status === "found") {
-          const items = verify ? outcome.items : outcome.items.filter(score);
+        const result = verify ? outcome : fitting(outcome, score);
+        if (result.status === "found") {
+          const { items } = result;
           if (!verify && provider === "zepto")
             items.sort((a, b) => score(b) - score(a));
-          result = items.length
-            ? { ...outcome, items }
-            : {
-                ...(outcome.unconfirmed
-                  ? { status: "attention", ...outcome.unconfirmed }
-                  : { status: "no_results" }),
-                ...(outcome.diagnostic
-                  ? { diagnostic: outcome.diagnostic }
-                  : {}),
-              };
           setFound((previous) => [...previous, ...items]);
         }
         setStoreResults((all) => ({ ...all, [provider]: result }));
@@ -1475,7 +1467,8 @@ function Compare() {
                   (outcome?.status === "timed_out" ||
                     outcome?.status === "no_results" ||
                     (outcome?.status === "attention" &&
-                      outcome.reason === "error"))
+                      (outcome.reason === "error" ||
+                        outcome.reason === "unreadable")))
                 )
                   return complete(true);
                 // A renamed area cannot prove itself twice: its header no longer changes.

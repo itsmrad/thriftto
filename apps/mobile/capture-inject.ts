@@ -7,7 +7,7 @@ import {
   nowDestinations,
   searchDestinations,
 } from "./bridge";
-import { storeHost } from "./capture";
+import { type Provider, storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { minutesBanner } from "./minutes-hours";
 import { addressPrompt, pageState, signInWall } from "./page-state";
@@ -21,6 +21,17 @@ type CaptureWindow = Window & {
   __thrifttoEnds?: unknown;
   __thrifttoQuery?: unknown;
 };
+
+/**
+ * How a store itself says that it has nothing for a search. Only these words prove "No matches":
+ * a blank, broken or half loaded page has no products either. A store without a line never says it.
+ */
+const emptyWords: Partial<Record<Provider, RegExp>> = {
+  // Read by the app since 16 Dec 2026.
+  bigbasket: /(?:^|\n)0 items?(?:\n|$)/i,
+};
+const errorWords =
+  /something went wrong|service (?:is )?(?:temporarily )?unavailable/i;
 
 const view = window as CaptureWindow;
 const settle = view.__thrifttoSettle;
@@ -174,9 +185,8 @@ function poll() {
   }
   const blinkit =
     url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
-  const bigbasketEmpty =
-    url.hostname === "www.bigbasket.com" &&
-    /(?:^|\n)0 items?(?:\n|$)/i.test(rendered());
+  const provider = blinkit ? "blinkit" : storeHost(url.hostname);
+  const empty = !!provider && !!emptyWords[provider]?.test(rendered());
   if (
     page === "ok" &&
     listing?.size &&
@@ -196,7 +206,7 @@ function poll() {
     }
   }
   const pending =
-    (page === "ok" && !bigbasketEmpty) ||
+    (page === "ok" && !empty) ||
     (!gate && blinkit && page === "location" && elapsed < 1500);
   const waitingForCards =
     !rows.length ||
@@ -208,13 +218,13 @@ function poll() {
     return;
   }
   const seen = report?.cardsSeen ?? rows.length;
-  // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
+  // Cut short by the limit: a prompt that may pass isn't proven.
   const unfinished = !!report && !seen && pending && elapsed < full;
-  // No products beside two offers to sign in can be a wall in words we don't know: never "no matches".
+  // No products beside two offers to sign in can be a wall in words we don't know.
   const unproven =
     page === "ok" &&
     !seen &&
-    !bigbasketEmpty &&
+    !empty &&
     (signInWall.test(rendered()) ||
       /\b(?:log|sign)[- ]?in\b[\s\S]*\b(?:log|sign)[- ]?in\b/i.test(
         rendered(),
@@ -238,11 +248,12 @@ function poll() {
       gate ? "unread" : rendered().includes("₹") && "rupee",
       (page === "location" || (!gate && addressPrompt.test(rendered()))) &&
         "address",
+      !gate && !rendered().trim() && "blank",
+      !gate && errorWords.test(rendered()) && "broken",
     ]
       .filter(Boolean)
       .join(" ");
   };
-  const provider = blinkit ? "blinkit" : storeHost(url.hostname);
   const message = JSON.stringify({
     type: "thriftto-capture",
     session: provider && observeSession(initialDocument, provider),
@@ -262,6 +273,7 @@ function poll() {
             ...(page === "ok" &&
               !seen &&
               rendered().includes("₹") && { unread: true }),
+            ...(page === "ok" && !seen && empty && { empty: true }),
             ...((page !== "ok" || !seen) && { facts: facts() }),
           },
         }

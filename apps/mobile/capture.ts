@@ -111,6 +111,8 @@ type ParserDiagnostic = {
   reason: (typeof REASONS)[number];
   /** No card was read, though the page shows prices. */
   unread?: true;
+  /** The store itself says that it has nothing. */
+  empty?: true;
   /** The sign-in rule that spoke and what stood on the page, in fixed words. */
   facts?: string;
 };
@@ -122,7 +124,7 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
   const cards = record.cards;
   const facts =
     typeof record.facts === "string" &&
-    /^(?:none|path|field|sheet|words|offers)(?: sheet)?(?: field)?(?: unread| rupee)?(?: address)?$/.test(
+    /^(?:none|path|field|sheet|words|offers)(?: sheet)?(?: field)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?$/.test(
       record.facts,
     )
       ? record.facts
@@ -134,12 +136,16 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
     cards >= 0 &&
     cards <= 400 &&
     Object.keys(record).length ===
-      2 + Number(record.unread === true) + Number(!!facts)
+      2 +
+        Number(record.unread === true) +
+        Number(record.empty === true) +
+        Number(!!facts)
   )
     return {
       cards,
       reason,
       ...(record.unread === true && { unread: true }),
+      ...(record.empty === true && { empty: true }),
       ...(facts && { facts }),
     };
 }

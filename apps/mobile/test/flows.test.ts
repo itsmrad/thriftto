@@ -2456,7 +2456,7 @@ test("JioMart explains unconfirmed quick delivery, and says no matches only when
           type: "thriftto-capture",
           page: "ok",
           candidates: [],
-          diagnostic: { cards, reason },
+          diagnostic: { cards, reason, ...(!cards && { empty: true }) },
         }),
       },
       new Date(),
