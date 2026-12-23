@@ -934,6 +934,8 @@ function Compare() {
     location = area,
     providers = connected,
     asked = true,
+    /** The one store the user just asked for, where the app repeats the search for it. */
+    forStore?: Provider,
   ) {
     if (!ready) return;
     Keyboard.dismiss();
@@ -963,7 +965,9 @@ function Compare() {
       return;
     }
     // What the app repeats by itself leaves out a store that refused or showed a check.
-    const searching = asked ? providers : providers.filter((p) => !stops[p]);
+    const searching = asked
+      ? providers
+      : providers.filter((p) => p === forStore || !stops[p]);
     beginSearch(next, location.pin, searching, asked);
   }
   function beginSearch(
@@ -1451,6 +1455,7 @@ function Compare() {
         ),
         // The app repeats it by itself, so it clears no refusal.
         false,
+        store,
       );
   }
 
