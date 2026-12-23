@@ -50,6 +50,7 @@ function picture(value: unknown): string | null {
       !url.username &&
       !url.password &&
       !url.port &&
+      (url.origin + url.pathname).length <= 2048 &&
       !/\.svgz?$/i.test(url.pathname)
       ? url.origin + url.pathname
       : null;
@@ -134,7 +135,7 @@ function rupeeLines(card: Element): Element[] {
     );
     if (!marked) continue;
     let line = node;
-    // "<span>₹</span>330": the sign alone names no amount.
+    // "<span>₹</span>123": the sign alone names no amount.
     while (
       line !== card &&
       line.parentElement &&
@@ -144,6 +145,17 @@ function rupeeLines(card: Element): Element[] {
     lines.add(line);
   }
   return [...lines];
+}
+
+/** A line's text, or nothing when its number goes on in the next element. */
+function amountText(line: Element) {
+  const next = line.nextElementSibling;
+  // A block starts a line of its own, such as the rating under the price.
+  return next &&
+    !next.matches("div,p") &&
+    /^[\d,.]/.test(next.textContent ?? "")
+    ? ""
+    : (clean(line.textContent) ?? "");
 }
 
 /** Words that make the amount something other than the plain price. */
@@ -210,7 +222,7 @@ function parts(card: Element) {
       picture(image?.getAttribute("src")) ??
       picture(image?.getAttribute("data-src")),
     money: rupeeLines(card).map((line) => ({
-      text: clean(line.textContent) ?? "",
+      text: amountText(line),
       qualified: qualified(line, card),
     })),
     rating: ownRating(card),
@@ -226,6 +238,31 @@ function only<T>(values: T[]): T | undefined {
 // "₹300 with 1 Special Offer", "Best price ₹300": never the price.
 const OFFER_LINE =
   /^(?:best price:? ?₹ ?([\d,.]+)|₹ ?([\d,.]+) with\b.*\b(?:offers?|coupons?)\b.*)$/i;
+// Anywhere near a price, these mean it is not proven plain. Free delivery is none.
+const OFFER_WORDS =
+  /\bwith\b.*\boffers?\b|\bspecial offers?\b|\boff\b|\bcoupons?\b/i;
+
+/** All text under a node, elements kept apart, `skip` (the card's name) left out. */
+const allText = (node: Node, skip?: string): string =>
+  skip && clean(node.textContent) === skip
+    ? ""
+    : node.firstChild
+      ? [...node.childNodes].map((child) => allText(child, skip)).join(" ")
+      : (node.textContent ?? "");
+
+/** The amount the words call the price with an offer. */
+function withOffer(lines: string[], all: string): Offer["withOffers"] {
+  const claim = /\bwith (?:\d+ )?(?:special )?(?:offers?|coupons?)\b/i.exec(
+    all,
+  )?.[0];
+  const named = lines.filter((line) => OFFER_LINE.test(line));
+  const text = named.length
+    ? only(named)
+    : claim && lines.length === 1 && `${lines[0]} ${claim}`;
+  const found = OFFER_LINE.exec(text || "");
+  const less = paise(found?.[1] ?? found?.[2]);
+  return text && less ? { paise: less, text: cut(text) ?? "" } : null;
+}
 
 function card(code: string, node: Element, at: IsoTime) {
   const { name, imageUrl, money, rating, leaves: words } = parts(node);
@@ -235,21 +272,22 @@ function card(code: string, node: Element, at: IsoTime) {
   );
   const gone = words.some((word) => /^(?:out of stock|sold out)$/i.test(word));
   // One amount on the card, and nothing that says it is another kind.
-  const price = !gone && amounts.length === 1 ? (amounts[0] ?? null) : null;
-  const offered = only(
-    money.map((line) => line.text).filter((text) => OFFER_LINE.test(text)),
-  );
-  const found = offered ? OFFER_LINE.exec(offered) : null;
-  const less = paise(found?.[1] ?? found?.[2]);
+  const all = clean(allText(node, name)) ?? "";
+  const price =
+    !gone && !OFFER_WORDS.test(all) && amounts.length === 1
+      ? (amounts[0] ?? null)
+      : null;
   const row = offer(code, "search", at, name, {
     imageUrl,
     pricePaise: price,
     inStock: gone ? false : null,
     rating,
-    withOffers:
-      offered && less && !gone
-        ? { paise: less, text: cut(offered) ?? "" }
-        : null,
+    withOffers: gone
+      ? null
+      : withOffer(
+          money.map((line) => line.text),
+          all,
+        ),
   });
   // "Two prices" leaves out the lines that only name an offer.
   const plain = money.filter((line) => !OFFER_LINE.test(line.text));
@@ -346,7 +384,11 @@ function products(doc: Document): unknown[] {
     const json = script.textContent ?? "";
     if (json.length > MAX_JSON) continue;
     try {
-      for (const item of list(JSON.parse(json))) {
+      // An own "toString" or "valueOf" would make reading a value throw.
+      const data = JSON.parse(json, (key, value) =>
+        key === "toString" || key === "valueOf" ? undefined : value,
+      );
+      for (const item of list(data)) {
         for (const node of [item, ...list(own(item, "@graph"))]) {
           if (list(own(node, "@type")).includes("Product")) found.push(node);
         }
@@ -366,15 +408,22 @@ function dataPaise(offer: unknown): number | null {
 }
 
 /** The one amount drawn right after the product's heading. */
-function drawnPrice(doc: Document): number | null {
+function drawnPrice(doc: Document) {
   let node = doc.querySelector("h1")?.nextElementSibling;
   while (node && !node.textContent?.includes("₹"))
     node = node.nextElementSibling;
-  if (!node) return null;
-  const [line, ...more] = rupeeLines(node);
-  return line && !more.length && !qualified(line, node)
-    ? paise(/^₹ ?(.+)$/.exec(clean(line.textContent) ?? "")?.[1])
-    : null;
+  const lines = node ? rupeeLines(node) : [];
+  const all = node ? (clean(allText(node)) ?? "") : "";
+  const offering = OFFER_WORDS.test(all);
+  const [line, ...more] = lines;
+  return {
+    paise:
+      node && line && !offering && !more.length && !qualified(line, node)
+        ? paise(/^₹ ?(.+)$/.exec(amountText(line))?.[1])
+        : null,
+    offering,
+    withOffers: withOffer(lines.map(amountText), all),
+  };
 }
 
 /** The size chips under "Select Size". Which are sold out has not been seen. */
@@ -400,7 +449,7 @@ function productRow(
   code: string,
   item: unknown,
   at: IsoTime,
-  drawn: number | null,
+  drawn: ReturnType<typeof drawnPrice>,
   variants: Offer["variants"],
 ): Offer | undefined {
   const title = cut(own(item, "name"));
@@ -411,7 +460,7 @@ function productRow(
   );
   // The data and the screen must name the same amount.
   const sent = only(offers.map(dataPaise)) ?? null;
-  const price = stock !== false && sent === drawn ? sent : null;
+  const price = stock !== false && sent === drawn.paise ? sent : null;
   const rated = own(item, "aggregateRating");
   const outOf5 = Number(own(rated, "ratingValue"));
   const count = Number(own(rated, "ratingCount") ?? Number.NaN);
@@ -420,6 +469,7 @@ function productRow(
   return offer(code, "product", at, title, {
     imageUrl: picture(list(own(item, "image"))[0]),
     pricePaise: price,
+    withOffers: stock === false ? null : drawn.withOffers,
     inStock: stock ?? null,
     variants,
     seller: seller && seller.length <= 128 ? seller : null,
@@ -457,7 +507,10 @@ export function readMeeshoProduct(
   const agreed = rows.every(
     (r) => r?.pricePaise === row.pricePaise && r.inStock === row.inStock,
   );
-  if (!agreed || (row.pricePaise === null && row.inStock !== false))
+  if (
+    !agreed ||
+    (row.pricePaise === null && row.inStock !== false && !drawn.offering)
+  )
     return { state: "changed", code: "noPrice" };
   const data: PageRead = { offers: [row], flags: [], cardsSeen: null };
   return { state: "ok", at, data };

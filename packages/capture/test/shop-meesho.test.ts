@@ -296,7 +296,6 @@ test("product page: only the product in the address, only a certain price", () =
     ["<h4>₹123</h4>", "<h4>₹124</h4>"],
     ["<h4>₹123</h4>", "<h4>123</h4>"],
     ["<h4>₹123</h4>", "<h4>₹123</h4><h4>₹150</h4>"],
-    ["<h4>₹123</h4>", "<h4>₹123</h4><span>with offer</span>"],
     ["<h1>Demo Lace Kurti</h1>", "<h2>Demo Lace Kurti</h2>"],
   ] as const) {
     assert.deepEqual(swap(from, to), changed("noPrice"), to);
@@ -372,4 +371,104 @@ test("product: sign-in, refusal and other addresses", () => {
     changed("wrongHost"),
   );
   assert.deepEqual(product(file("product"), searchUrl), changed("notProduct"));
+});
+
+test("offer words anywhere on a card or in the price block leave no price", () => {
+  const read = (inside: string) =>
+    offersOf(search(good + card("test01", inside)))[1];
+  for (const words of ["20% off", "Special Offer", "Use coupon"]) {
+    const row = read(
+      `<div><div><h5>₹123</h5></div></div><p></p><div><span>${words}</span></div>`,
+    );
+    assert.deepEqual([row?.pricePaise, row?.withOffers], [null, null], words);
+  }
+  const offered = read(
+    "<div><div><h5>₹123</h5></div></div><p></p><div><span>with <b>1</b> Special Offer</span></div>",
+  );
+  assert.deepEqual(
+    [offered?.pricePaise, offered?.withOffers],
+    [null, { paise: 12300, text: "₹123 with 1 Special Offer" }],
+  );
+  // Free delivery is no offer, and neither is a word of the card's name.
+  const plain = offersOf(
+    search(
+      card(
+        "test01",
+        "<p>Off Shoulder Top</p><div><h5>₹123</h5></div><p>Free Delivery</p>",
+        "Off Shoulder Top",
+      ),
+    ),
+  )[0];
+  assert.equal(plain?.pricePaise, 12300);
+
+  const page = (after: string) =>
+    offersOf(
+      product(
+        file("product").replace(
+          '<span title="Price Details">i</span>',
+          `<span title="Price Details">i</span><div><span>${after}</span></div>`,
+        ),
+      ),
+    )[0];
+  assert.deepEqual(
+    [page("20% off")?.pricePaise, page("20% off")?.withOffers],
+    [null, null],
+  );
+  assert.deepEqual(page("with 1 Special Offer")?.withOffers, {
+    paise: 12300,
+    text: "₹123 with 1 Special Offer",
+  });
+  assert.equal(page("Free Delivery")?.pricePaise, 12300);
+});
+
+test("an amount cut off by the next element's digits is no price", () => {
+  for (const inside of [
+    "<h5><span>₹1</span><span>23</span></h5>",
+    "<h5><span>₹1</span><!-- --><span>,234</span></h5>",
+    "<h5>₹1</h5><span>.50</span>",
+  ]) {
+    assert.deepEqual(
+      pricesOf(good + card("test01", inside))[1],
+      ["test01", null],
+      inside,
+    );
+  }
+  // A rating in the next row is no part of the price.
+  assert.deepEqual(
+    pricesOf(card("test01", "<div><h5>₹123</h5></div><div>3.9</div>")),
+    [["test01", 12300]],
+  );
+});
+
+test("odd page data drops its field or row, never the page", () => {
+  const full = file("product");
+  const odd = '{"toString":1}';
+  const swap = (from: string, to: string) =>
+    offersOf(product(full.replace(from, to)))[0];
+  // A second product block with such a code is left aside.
+  const extra = `<script type="application/ld+json">{"@type":"Product","sku":${odd}}</script></head>`;
+  assert.equal(swap("</head>", extra)?.pricePaise, 12300);
+  assert.equal(swap('"ratingValue":4.2', `"ratingValue":${odd}`)?.rating, null);
+  assert.equal(
+    swap('"ratingValue":4.2', `"ratingValue":4.2,"bestRating":${odd}`)?.rating,
+    null,
+  );
+  assert.equal(
+    swap('"ratingCount":51', `"ratingCount":${odd}`)?.rating?.count,
+    null,
+  );
+  assert.equal(swap('"InStock"', odd)?.inStock, null);
+  // Encoded, such an address is longer than one may be.
+  const long = `https://images.meesho.com/${"é".repeat(400)}.jpg`;
+  assert.equal(
+    swap("https://images.meesho.com/images/products/1/demo_512.jpg", long)
+      ?.imageUrl,
+    null,
+  );
+  const [row] = offersOf(
+    search(
+      `<a href="/demo/p/test01"><img alt="Demo" src="${long}"><h5>₹5</h5></a>`,
+    ),
+  );
+  assert.equal(row?.imageUrl, null);
 });
