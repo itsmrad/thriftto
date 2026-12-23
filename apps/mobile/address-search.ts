@@ -94,7 +94,9 @@ function wording(dialog: HTMLElement) {
     dialog,
     ...within(dialog, "input,button,[role=button],label"),
   ];
-  return noMail(`${said(dialog)} ${labels.map(names).join(" ")}`);
+  // In the sheet's own text the words of two buttons beside each other run together.
+  const controls = within(dialog, "button,[role=button],a").map(said);
+  return noMail([said(dialog), ...controls, ...labels.map(names)].join(" "));
 }
 const signsIn = (dialog: HTMLElement, text: string) =>
   signInWords.test(text) ||

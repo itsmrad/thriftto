@@ -567,6 +567,15 @@ test("no price counts behind a sheet that wants something typed, and it's never 
         "unverified",
       ],
       // A field for a number or an email, or another way to sign in, is the proof.
+      // Beside each other the words of two buttons run together.
+      [
+        '<div role="dialog">Get our app<button>Not now</button><button>Log in</button></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog">Get our app<button>Not now</button><a href="#">Log in</a></div>',
+        "login",
+      ],
       [
         '<div role="dialog"><p>Your address book</p><input type="tel"></div>',
         "login",
