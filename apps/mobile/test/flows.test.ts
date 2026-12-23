@@ -811,13 +811,18 @@ test("saved data: a list that was read but is cut off stays on the phone until a
 });
 
 test("saved data: only the place rule with a list of unconfirmed stores confirms Zepto or Minutes", async () => {
-  const doubted = ["zepto", "flipkart-minutes"];
-  for (const damage of [
-    { placeRule: "invalid" },
-    { placeRule: 2 },
-    { unshown: "zepto" },
-    { unshown: undefined },
-  ]) {
+  const two = ["zepto", "flipkart-minutes"];
+  // With the list broken or gone, no store's warning is known: all of them are unconfirmed.
+  const all = ["blinkit", ...two];
+  for (const [damage, doubted] of [
+    [{ placeRule: "invalid" }, two],
+    [{ placeRule: 2 }, two],
+    // The old form, which never had to have a list.
+    [{ placeRule: undefined, unshown: undefined }, two],
+    [{ unshown: "zepto" }, all],
+    [{ unshown: undefined }, all],
+    [{ placeRule: undefined, unshown: "zepto" }, all],
+  ] as const) {
     const list = JSON.stringify({ ...allThree, ...damage });
     const app = await startApp({}, { area: JSON.stringify(home), list });
     assert.deepEqual([...app.access().unshown], doubted, list);

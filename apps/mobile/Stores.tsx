@@ -298,14 +298,17 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           if (restored?.scope !== scope)
             return setStates((previous) => previous ?? {});
           // Saved before rule 1, the area's name alone confirmed these two: once more.
-          // So does a record whose list of unconfirmed stores is missing or broken.
+          // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
           const listed = Array.isArray(restored.unshown);
-          const doubted = [
-            ...(listed ? restored.unshown : []),
-            ...(listed && restored.placeRule === 1
-              ? []
-              : ["zepto", "flipkart-minutes"]),
-          ];
+          const doubted: readonly string[] =
+            !listed && ("unshown" in restored || "placeRule" in restored)
+              ? PROVIDERS
+              : [
+                  ...(listed ? restored.unshown : []),
+                  ...(restored.placeRule === 1
+                    ? []
+                    : ["zepto", "flipkart-minutes"]),
+                ];
           setUnshown((previous) => [
             ...previous,
             ...PROVIDERS.filter(
