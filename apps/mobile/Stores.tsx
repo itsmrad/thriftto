@@ -533,6 +533,7 @@ export function StorePage({
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
     sync &&
+    !checkOnly &&
     (page.provider === "bigbasket" ||
       page.provider === "jiomart" ||
       page.provider === "instamart") &&
