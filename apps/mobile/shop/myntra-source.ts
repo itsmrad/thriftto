@@ -9,13 +9,19 @@ const id = (href: string) => {
 };
 
 /**
- * NOT PROVEN: only a category page was seen, never a search by typed words.
- * The one place that knows this address.
+ * The address of a search typed into the shop's own box, seen once for two plain
+ * words. NOT PROVEN: opening it directly, one word, punctuation.
  */
 function search(words: string) {
   const asked = words.trim();
-  const slug = asked.toLowerCase().replace(/\s+/g, "-");
-  return `https://www.myntra.com/${encodeURIComponent(slug)}?rawQuery=${encodeURIComponent(asked)}`;
+  // Only letters (with their vowel signs) and digits go into the path.
+  const path = asked
+    .toLowerCase()
+    .split(/\s+/)
+    .map((word) => word.replace(/[^\p{L}\p{M}\p{N}]/gu, ""))
+    .filter(Boolean)
+    .join("-");
+  return `https://www.myntra.com/${encodeURIComponent(path)}?rawQuery=${encodeURIComponent(asked)}`;
 }
 
 const myntra: ShopSource = {
@@ -30,11 +36,11 @@ const myntra: ShopSource = {
   product: (productId) => `https://www.myntra.com/${productId}`,
   shows(asked, href) {
     const [from, to] = [new URL(asked), new URL(href)];
-    // Myntra moves a product to its long address. A list stays where it was.
+    // Myntra moves a product to its long address. A search may get another path,
+    // which the reader checks against the data, but no other query.
     return id(asked)
       ? id(asked) === id(href)
-      : from.pathname === to.pathname &&
-          from.searchParams.toString() === to.searchParams.toString();
+      : from.searchParams.toString() === to.searchParams.toString();
   },
 };
 

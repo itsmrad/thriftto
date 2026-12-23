@@ -121,11 +121,17 @@ test("list: the data must be the address's own", () => {
     search("search", (s) => delete s.searchData.seo),
     other,
   );
-  // NOT PROVEN: a search by typed words was never seen.
-  assert.equal(
-    search("search", undefined, `${LIST}?rawQuery=men%20tshirts`).state,
-    "ok",
-  );
+});
+
+test("list: a typed search is the path its data names", () => {
+  const typed = "https://www.myntra.com/teal-mugs?rawQuery=teal%20mugs";
+  const named = (s: Json) => {
+    s.searchData.seo.uri = "teal-mugs";
+  };
+  assert.equal(search("search", named, typed).state, "ok");
+  const other = { state: "changed", code: "otherList" };
+  assert.deepEqual(search("search", undefined, typed), other);
+  assert.deepEqual(search("search", named, `${typed}&f=Colour%3ATeal`), other);
 });
 
 test("list: other pages give no prices", () => {

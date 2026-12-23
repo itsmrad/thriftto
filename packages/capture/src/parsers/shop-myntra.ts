@@ -1,6 +1,6 @@
 // Myntra.com list and product pages, read from `window.__myx`. Runs inside the
-// store page, so core is imported for types only. Seen: one category page and one
-// product page. A search by words, a phone layout and an empty result are not.
+// store page, so core is imported for types only. Seen: one category page, one
+// typed search and one product page. A phone layout and an empty result are not.
 import type {
   IsoTime,
   Offer,

@@ -54,8 +54,8 @@ test("the page script's answer passes the app's checks", () => {
   for (const [page, asked, href, price] of [
     [
       "search",
-      "https://www.myntra.com/men-tshirts",
-      "https://www.myntra.com/men-tshirts",
+      myntra.search("men tshirts"),
+      "https://www.myntra.com/men-tshirts?rawQuery=men%20tshirts",
       41200,
     ],
     [
@@ -65,42 +65,71 @@ test("the page script's answer passes the app's checks", () => {
       62300,
     ],
   ] as const) {
-    const html = saved(page);
-    const load = { id: "code", source: myntra, page, url: asked, end() {} };
-    const said: string[] = [];
-    const window = {
-      __myx: JSON.parse(
-        /window\.__myx = (\{[\s\S]*?\});<\/script>/.exec(html)?.[1] ?? "",
-      ),
-      ReactNativeWebView: { postMessage: (data: string) => said.push(data) },
-    };
-    runInNewContext(run.pageCode(load), {
-      window,
-      top: window,
-      document: parseHTML(html).document,
-      location: new URL(href),
-      URL,
-    });
-    const answer = run.pageAnswer(load, href, said[0] ?? "");
-    assert.ok(answer?.state === "ok", said[0]);
-    assert.equal(answer.data.offers[0]?.pricePaise, price);
+    assert.equal(read(run, page, asked, href).offer?.pricePaise, price);
     // Its picture host is one the source names.
-    assert.ok(answer.data.offers[0]?.imageUrl);
+    assert.ok(read(run, page, asked, href).offer?.imageUrl);
   }
 });
 
+/** The saved page at `href`, read by the script and checked by the app. */
+function read(
+  run: ReturnType<typeof runner>,
+  page: "search" | "product",
+  asked: string,
+  href: string,
+) {
+  const html = saved(page);
+  const load = { id: "code", source: myntra, page, url: asked, end() {} };
+  const said: string[] = [];
+  const window = {
+    __myx: JSON.parse(
+      /window\.__myx = (\{[\s\S]*?\});<\/script>/.exec(html)?.[1] ?? "",
+    ),
+    ReactNativeWebView: { postMessage: (data: string) => said.push(data) },
+  };
+  runInNewContext(run.pageCode(load), {
+    window,
+    top: window,
+    document: parseHTML(html).document,
+    location: new URL(href),
+    URL,
+  });
+  const answer = run.pageAnswer(load, href, said[0] ?? "");
+  return {
+    state: answer?.state,
+    offer: answer?.state === "ok" ? answer.data.offers[0] : undefined,
+  };
+}
+
+test("a search answer for other words, path or filter is not believed", () => {
+  const run = runner();
+  const asked = myntra.search("men tshirts");
+  for (const href of [
+    "https://www.myntra.com/men-tshirts?rawQuery=women%20tshirts",
+    "https://www.myntra.com/men-shirts?rawQuery=men%20tshirts",
+    `${asked}&f=Brand%3AQuillmark`,
+    "https://www.myntra.com/men-tshirts",
+  ])
+    assert.equal(read(run, "search", asked, href).state, "changed", href);
+});
+
 test("addresses: what is asked and what counts as that page", () => {
-  // NOT PROVEN: a search by typed words was never seen.
   assert.equal(
     myntra.search(" Blue  Kurta "),
     "https://www.myntra.com/blue-kurta?rawQuery=Blue%20%20Kurta",
   );
+  // Punctuation stays out of the path; a vowel sign is part of its word.
+  assert.equal(
+    myntra.search("kurta & 2-set, \u0928\u0940\u0932\u093e"),
+    `https://www.myntra.com/kurta-2set-${encodeURIComponent("\u0928\u0940\u0932\u093e")}?rawQuery=kurta%20%26%202-set%2C%20%E0%A4%A8%E0%A5%80%E0%A4%B2%E0%A4%BE`,
+  );
   const list = myntra.search("kurta");
   assert.ok(myntra.shows(list, list));
+  // The shop may choose another path; the reader holds it against the data.
+  assert.ok(myntra.shows(list, "https://www.myntra.com/kurtas?rawQuery=kurta"));
   for (const href of [
     "https://www.myntra.com/kurta?rawQuery=saree",
     "https://www.myntra.com/kurta?rawQuery=kurta&f=x",
-    "https://www.myntra.com/saree?rawQuery=kurta",
     "https://www.myntra.com/kurta",
   ])
     assert.ok(!myntra.shows(list, href), href);
