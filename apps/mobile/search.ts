@@ -20,9 +20,9 @@ export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
     "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
 };
 
-// Sign-in, check and account pages: Done reads none of them.
+// Done reads no sign-in or check page, at any depth, and no account page at the start of the path.
 const UNREAD =
-  /^\/(?:login|sign-?in|sign-?up|register|auth|account|my-account|profile|ap|ax|captcha|challenge|errors)(?:\/|$)/i;
+  /^\/(?:account|my-account|profile|ap|ax|errors)(?:\/|$)|\/(?:log-?in|sign-?in|sign-?up|register|auth|captcha|challenge)(?:\/|$)/i;
 
 /** Whether Done may read this page, which the store moved on to by itself. */
 export function doneReads(
@@ -39,6 +39,13 @@ export function doneReads(
     (provider === "flipkart-minutes" &&
       url.searchParams.getAll("marketplace").join() !== "HYPERLOCAL") ||
     (provider === "instamart" && !/^\/instamart(?:\/|$)/.test(url.pathname))
+  )
+    return false;
+  // A route after "#" is a page of its own, on the address page too.
+  const route = /^#!?(\/.*)/.exec(url.hash)?.[1];
+  if (
+    route &&
+    (UNREAD.test(route) || sensitivePath(new URL(route, url.origin).href))
   )
     return false;
   if (

@@ -1,6 +1,13 @@
 import { interruption } from "./address-search";
 import type { Provider } from "./capture";
-import { pressable } from "./cover";
+import {
+  covers,
+  ownPage,
+  pageLayers,
+  pressable,
+  dialogs as sheets,
+  shown as standing,
+} from "./cover";
 import { indianPin } from "./location";
 import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
@@ -278,6 +285,25 @@ function mentionsArea(el: HTMLElement) {
   );
 }
 
+/** A header that names a place and not our area: the same PIN beside it proves nothing. */
+function namesElsewhere(el: HTMLElement) {
+  const { area, city } = chosenPlace();
+  return (
+    !!area &&
+    !` ${words(label(el))} `.includes(` ${area} `) &&
+    shownPlace(el)
+      .map((part) => part.replace(/ ?\b\d{6}\b/g, ""))
+      .some(
+        (part) =>
+          !!part &&
+          !notPlace.test(part) &&
+          !region.test(part) &&
+          !stateName(part) &&
+          cityName(part) !== cityName(city),
+      )
+  );
+}
+
 /** For the development log: what the header shows, without a word of it. */
 function headerFacts(el: HTMLElement) {
   const pins: string[] = label(el).match(/\b\d{6}\b/g) ?? [];
@@ -469,6 +495,8 @@ function deliveryChips(selector: string) {
         )
       )
         return false;
+      // On a page the store moved on to, only its header speaks of where it delivers.
+      if (target.moved && !el.closest("header,[role=banner]")) return false;
       const box = el.getBoundingClientRect();
       if (
         !box.width ||
@@ -486,7 +514,10 @@ function deliveryChips(selector: string) {
             text,
           ) ||
           (target.provider === "flipkart-minutes" &&
-            (/^(?:pin\s*code\s*:?\s*)?\d{6}$/i.test(text) ||
+            // A number alone is a place only in the page's own header: a product code looks the same.
+            ((!target.moved &&
+              /^(?:pin\s*code\s*:?\s*)?\d{6}$/i.test(text) &&
+              el.closest("header,[role=banner]")) ||
               (el.matches("a:not([href])") &&
                 el.querySelector("svg") &&
                 (el.onclick || /\b\d{1,3}\s*min(?:s|utes)?\b/i.test(text)) &&
@@ -526,14 +557,41 @@ function deliveryChips(selector: string) {
   ];
 }
 
+const signInRoute = /\/(?:log-?in|sign-?in|sign-?up|register|auth)(?:\/|$)/i;
+const guestCue = /log ?in to (?:see|view) (?:your )?saved address/i;
+/** Words of a control that agrees to something or leads elsewhere. */
+const agrees =
+  /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app|accept|agree|allow|join|continue|offers?|pass|subscribe|buy|pay)\b/i;
+
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
   if (
     document.querySelector(
       'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i]',
+    ) ||
+    // A check drawn on the page wins over anything else there, even under a sheet; the badge of an unseen
+    // one is none.
+    standing('[class*="captcha" i]:not(html):not(body)').some(
+      (el) =>
+        !el.closest(".grecaptcha-badge") &&
+        el.getBoundingClientRect().width > 0 &&
+        el.getBoundingClientRect().height > 0,
     )
   )
     return "captcha";
+  // A refusal on a sheet over the page is one, with prices behind it, too.
+  if (
+    [...standing(sheets).filter(covers), ...pageLayers()].some((el) =>
+      /access denied|request blocked|403 forbidden|you have been blocked/i.test(
+        // biome-ignore lint/performance/useDomNodeTextContent: only what the sheet shows.
+        (el.innerText ?? el.textContent ?? "").replace(
+          /\blocation access denied\b/gi,
+          "",
+        ),
+      ),
+    )
+  )
+    return "blocked";
   // A store's home page shows prices beside its place, where "denied" may be a product.
   // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
   return stopWords(!!document.body?.innerText?.includes("₹"));
@@ -651,24 +709,28 @@ function sync() {
     if (place) post(`place:${place}`);
     post(state);
   }
+  /** A sheet over the page, a harmless one too: what lies under it proves no place. */
+  const covered = () =>
+    pageLayers().some((layer) => !ownPage(layer)) ||
+    standing(sheets).some(covers);
   // What lies over the page hides whether the place is taken: never "synced" or "unknown" under it.
   function verdict(state: string) {
     const over = interruption();
-    // Instamart is read with its own picker open; the stop sign above judged checks and refusals.
-    if (
-      !over ||
-      over === "captcha" ||
-      over === "blocked" ||
-      (over === "location" && target.provider === "instamart")
-    )
+    if (over === "login") return finish("login");
+    // Instamart is read with its own picker open.
+    if (over === "location" && target.provider === "instamart")
       return finish(state);
-    return finish(over === "login" ? "login" : "manual");
+    // The stop sign judged what a check or a refusal shows: a "captcha" left here is one nobody sees.
+    if (over && over !== "captcha") return finish("manual");
+    return finish(covered() ? "manual" : state);
   }
   function step() {
     if (window !== top || location.href !== target.url) return;
     shown = undefined;
     const stop = stopSign();
     if (stop) return finish(stop);
+    // A page of signing in proves no place, whatever its header says.
+    if (signInRoute.test(location.pathname)) return finish("login");
     if (interrupted) return finish("manual");
     ticks++;
     // Nobody but a sign-in asks for these, whatever address stands beside them.
@@ -676,6 +738,19 @@ function sync() {
       visible("input[type=password],input[autocomplete=one-time-code]").length
     )
       return finish("login");
+    // To a guest the store only offers a sign-in: nothing is chosen for them, the user picks.
+    // (Instamart says the same beside its own "Share location", which is not a choice of an address.)
+    if (
+      saved &&
+      !guestPin &&
+      !target.check &&
+      guestCue.test(document.body?.textContent ?? "") &&
+      visible("div,span,p,a,button").some((el) => {
+        const text = label(el);
+        return text.length < 100 && guestCue.test(text);
+      })
+    )
+      return finish("manual");
     if (
       guestPin &&
       !selected &&
@@ -722,7 +797,7 @@ function sync() {
     const chip = chips.length === 1 ? chips[0] : undefined;
     // Without the header nothing there says where the store delivers.
     if (target.moved && !chips.length)
-      return ++headerWaits < 4 ? setTimeout(step, 300) : finish("away");
+      return ++headerWaits < 4 ? setTimeout(step, 300) : verdict("away");
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
@@ -868,7 +943,10 @@ function sync() {
       saved ||
       target.provider === "jiomart" ||
       (target.provider === "bigbasket" && target.hasPoint);
-    const matched = !!chip && matches(chip, pinRequired, true);
+    const matched =
+      !!chip &&
+      matches(chip, pinRequired, true) &&
+      !(target.moved && namesElsewhere(chip));
     const rows = saved
       ? savedRows
       : visible(
@@ -1187,7 +1265,18 @@ function sync() {
             });
         }
       }
-      if (choices.length > 1) return finish("manual");
+      // Only an address row is pressed: nothing that agrees to something, and no saved address of another area.
+      const found = choices.length;
+      const area = words(target.locality.split(",")[0] ?? "");
+      choices = choices.filter(
+        (row) =>
+          !agrees.test(label(row)) &&
+          (!saved ||
+            guestPin ||
+            (!!area && ` ${words(label(row))} `.includes(` ${area} `))),
+      );
+      if (choices.length > 1 || (found && !choices.length))
+        return finish("manual");
       const choice = choices[0];
       if (!rows.length && field && query === target.pin && !applied) {
         const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;

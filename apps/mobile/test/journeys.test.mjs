@@ -6,7 +6,7 @@ import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
 import { act } from "react-test-renderer";
 import { PROVIDERS, STORES } from "../capture.ts";
-import { setupPage } from "../search.ts";
+import { doneReads, setupPage } from "../search.ts";
 import { observeSession } from "../session.ts";
 import { notInTotal } from "../shopping.ts";
 import { launch } from "./journey.mjs";
@@ -5226,4 +5226,56 @@ test("a saved area with a place name keeps confirmed stores confirmed after a re
   await ui.press("Close store list");
   await searchBoth(ui);
   ui.label(/^Amul Toned Milk, 500 ml, ₹20, lowest of the 2 stores/);
+});
+
+test("Minutes' row for a sign-in asked in a search opens the page that asked", async (t) => {
+  const ui = await launch(t, false, ["flipkart-minutes"]);
+  await ui.search();
+  await ui.capture("flipkart", [], "login");
+  await openStores(ui);
+  await ui.press(/^Flipkart Minutes, Sign in on the store/);
+  assert.deepEqual(
+    uris(ui).map((url) => new URL(url).pathname),
+    ["/search"],
+  );
+});
+
+test("Minutes asking for a sign-in at the set-up's price has a way to sign in, and the set-up goes on", async (t) => {
+  const ui = await launch(t, false, []);
+  await openStores(ui);
+  await ui.press("Flipkart Minutes, Set location");
+  const web = () =>
+    ui.webs().find((w) => w.source.uri.includes("flipkart-minutes-store"));
+  await answerSync(ui, web, "synced");
+  await ui.capture("flipkart", [], "login");
+  await ui.press("Sign in to Flipkart for Minutes prices");
+  assert.deepEqual(
+    uris(ui).map((url) => new URL(url).pathname),
+    ["/search"],
+  );
+  // Signed in there, Done leads back: the place is read again and the price asked again.
+  await ui.load(ui.webs()[0]);
+  await ui.press("Done with Flipkart Minutes");
+  await answerSync(ui, web, "synced");
+  await ui.capture("flipkart", [minutesMilk]);
+  await openStores(ui);
+  ui.label(/^Flipkart Minutes, connected/i);
+});
+
+test("Done may not read a sign-in, a check or a checkout, at any depth of the address", () => {
+  const home = "https://blinkit.com/";
+  for (const path of [
+    "/user/login",
+    "/shop/sign-in",
+    "/x/auth/otp",
+    "/x/captcha",
+    "/#/checkout",
+    "/#!/user/login",
+  ])
+    assert.equal(
+      doneReads("blinkit", new URL(path, home).href, home),
+      false,
+      path,
+    );
+  assert.equal(doneReads("blinkit", `${home}prn/milk/prid/1`, home), true);
 });
