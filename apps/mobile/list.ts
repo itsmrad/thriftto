@@ -7,7 +7,14 @@ import {
   quoteKey,
 } from "./basket/index.ts";
 import { PROVIDERS, type Provider, type ReviewItem } from "./capture.ts";
-import { type CartItem, MAX_QUANTITY, paise, setPinned } from "./cart.ts";
+import {
+  type CartItem,
+  type Drops,
+  dropped,
+  MAX_QUANTITY,
+  paise,
+  setPinned,
+} from "./cart.ts";
 import {
   addError,
   addSelection,
@@ -188,6 +195,25 @@ function identical(item: ReviewItem, chosen: ReviewItem) {
     normalized(item.variant) === normalized(chosen.variant) &&
     pack(item.pack) === pack(chosen.pack)
   );
+}
+
+/** A store's dropped prices leave the lines, and it counts as not asked there. */
+export function withoutDropped(lines: Line[], drops: Drops): Line[] {
+  return lines.map((line) => {
+    const gone = new Set(
+      line.items?.filter((i) => dropped(i, drops)).map((i) => i.provider),
+    );
+    if (!gone.size) return line;
+    const { items, chosen, answered, ...rest } = line;
+    const left = items?.filter((item) => !dropped(item, drops));
+    if (!left?.length) return rest;
+    return {
+      ...rest,
+      items: left,
+      ...(chosen && !dropped(chosen, drops) && { chosen }),
+      ...(answered && { answered: answered.filter((p) => !gone.has(p)) }),
+    };
+  });
 }
 
 export function latestLines(lines: Line[]) {
