@@ -18,6 +18,9 @@ function signedIn({
   account = "",
   /** The user's own list loads so many looks after the window has opened. */
   loads = 0,
+  /** A second part of it, and the look in which that loads. */
+  more = "",
+  moreAt = 0,
   shown = KAROL,
   /** What the window shows after a row was pressed, in place of closing. */
   left = "",
@@ -41,6 +44,12 @@ function signedIn({
         document
           .querySelector("[data-list]")
           ?.insertAdjacentHTML("beforebegin", own),
+      );
+    if (more)
+      page.later(moreAt, () =>
+        document
+          .querySelector("[data-list]")
+          ?.insertAdjacentHTML("beforebegin", more),
       );
     document.querySelector("input").addEventListener("input", () => {
       const show = () => {
@@ -106,6 +115,10 @@ for (const [what, ownLate] of [
     "stands under a heading in a box of its own",
     `<div><div ${box(10, 160, 370, 30)}><span>Recent locations (3)</span></div><div>${row("saved", "DLF Phase 5", DETAIL, 200)}</div></div>`,
   ],
+  ...["Previously used", "Address book"].map((heading) => [
+    `stands under "${heading}"`,
+    `<div><div ${box(10, 160, 370, 30)}>${heading}</div>${row("saved", "DLF Phase 5", DETAIL, 200)}</div>`,
+  ]),
   [
     "is called Home",
     row("saved", "DLF Phase 5", DETAIL, 200).replace(
@@ -121,18 +134,29 @@ for (const [what, ownLate] of [
   });
 
 // A saved place that loads only after the typing, with no heading and no label, looks like a result.
-for (const [account, own, state, expected] of [
-  ["My Account", "", "manual", []],
+// While places from before the typing still stand there, more of them may come.
+const other = `<div data-own ${box(10, 160, 370, 60)}>${row("saved", "Karol Bagh", "New Delhi, Delhi, India", 160)}</div>`;
+for (const [account, before, own, stays, state, expected] of [
+  ["My Account", "no list", "", true, "manual", []],
+  ["My Account", "a list that stays", other, true, "manual", []],
   [
     "My Account",
-    row("saved", "Karol Bagh", "New Delhi, Delhi, India", 200),
+    "a list that the results replace",
+    other,
+    false,
     "synced",
     ["result"],
   ],
-  ["Login", "", "synced", ["result"]],
+  ["Login", "no list", "", true, "synced", ["result"]],
+  ["Login", "a list that stays", other, true, "synced", ["result"]],
 ])
-  test(`Blinkit with "${account}" and ${own ? "a list of their own" : "no list"} before the typing: a new row ${expected.length ? "is pressed" : "is left to the user"}`, () => {
-    const { page, pressed } = signedIn({ results: result, own, account });
+  test(`Blinkit with "${account}" and ${before} before the typing: a new row ${expected.length ? "is pressed" : "is left to the user"}`, () => {
+    const { page, pressed } = signedIn({
+      results: result,
+      own,
+      stays,
+      account,
+    });
     assert.equal(look(page, "blinkit"), state);
     assert.deepEqual(pressed, expected);
   });
@@ -149,15 +173,43 @@ for (const [what, options, state, expected] of [
     [],
   ],
   [
-    "with that list known, the result is pressed",
-    {
-      results: result,
-      own: row("saved", "Karol Bagh", "New Delhi, Delhi, India", 200),
-      loads: 5,
-    },
+    "while that list stays, a new row is left to the user",
+    { results: result, own: other, loads: 5 },
+    "manual",
+    [],
+  ],
+  [
+    "a result that replaces that list is pressed",
+    { results: result, own: other, loads: 5, stays: false },
     "synced",
     ["result"],
   ],
+  ...[
+    ["finds nothing", { results: "" }],
+    ["is slow", { results: result, late: 12 }],
+  ].map(([search, options]) => [
+    `one of their places is there from the start, a second one that loads after the typing is not pressed when the search ${search}`,
+    {
+      ...options,
+      own: other,
+      more: row("saved", "DLF Phase 5", DETAIL, 230),
+      moreAt: 5,
+    },
+    "manual",
+    [],
+  ]),
+  ...[3, 6, 10].map((moreAt) => [
+    `a second part of their list that loads at look ${moreAt} is not pressed`,
+    {
+      results: market,
+      own: other,
+      loads: 2,
+      more: row("saved", "DLF Phase 5", DETAIL, 230),
+      moreAt,
+    },
+    "manual",
+    [],
+  ]),
 ])
   test(`Blinkit with only an account icon: ${what}`, () => {
     const { page, pressed } = signedIn({ ...options, account: "icon" });

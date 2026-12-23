@@ -847,7 +847,7 @@ function blinkitOwnHeading(row: HTMLElement) {
     if (
       el.childElementCount ||
       !(el.compareDocumentPosition(row) & 4) ||
-      !/^(?:saved|recent|(?:(?:your|my) )?(?:saved|recent|recently used) (?:address(?:es)?|locations?|places?|searches)|(?:your|my) (?:address(?:es)?|places?))(?: \d+)?$/.test(
+      !/^(?:saved|recent|previously used|address book|(?:(?:your|my) )?(?:saved|recent|recently used) (?:address(?:es)?|locations?|places?|searches)|(?:your|my) (?:address(?:es)?|places?))(?: \d+)?$/.test(
         text,
       )
     )
@@ -2971,8 +2971,17 @@ export function sync() {
             !blinkitOwnHeading(row) &&
             !ownRow(row, rows, ""),
         );
-      // No list of their own seen: what comes now may still be that list. Only a proven guest has none.
-      if (choices.length && !ownListed && maybeSignedIn())
+      // No list of their own seen, or it still stands there: what comes now may be (more of) that list.
+      // Only a proven guest has none.
+      if (
+        choices.length &&
+        maybeSignedIn() &&
+        (!ownListed ||
+          rows.some(
+            (row) =>
+              namesPlace(row) && stoodBefore(row, wholeRow(row, rows), stood),
+          ))
+      )
         return finish("manual");
       if (target.provider === "instamart")
         choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
