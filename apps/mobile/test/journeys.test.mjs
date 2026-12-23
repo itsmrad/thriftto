@@ -2049,7 +2049,8 @@ test("a user's yes to the shown place lets the store count, and says whose word 
 test("a user's yes stands after a restart, without the place it was given for", async (t) => {
   const ui = await unsureZepto(t);
   await sayYes(ui);
-  const again = await restart(t, ui);
+  // Twice, as the first start saves the list again.
+  const again = await restart(t, await restart(t, ui));
   await openStores(again);
   again.label(byYou);
   assert.doesNotMatch(again.text(), /Heights/);
@@ -2061,7 +2062,8 @@ test("a user's yes stands after a restart, without the place it was given for", 
 
 const spoiled = {
   "no place rule": ({ placeRule, ...list }) => list,
-  "another place rule": (list) => ({ ...list, placeRule: 2 }),
+  "the older place rule": (list) => ({ ...list, placeRule: 1 }),
+  "another place rule": (list) => ({ ...list, placeRule: 3 }),
   "no list of unconfirmed stores": ({ unshown, ...list }) => list,
   "a broken list of unconfirmed stores": (list) => ({ ...list, unshown: 1 }),
   "a store that isn't in that list": (list) => ({
@@ -3266,13 +3268,21 @@ test("stores saved in the old form start as not confirmed where the area's name 
       unshown: undefined,
     });
   });
-  const ui = await launch(t, false, ["blinkit", "zepto", "flipkart-minutes"]);
+  const doubted = ["blinkit", "zepto", "bigbasket", "flipkart-minutes"];
+  const ui = await launch(t, false, [...doubted, "jiomart"]);
   old.mock.restore();
   await openStores(ui);
-  ui.label(/^Zepto, Connected.*Location not confirmed/);
-  ui.label(/^Flipkart Minutes, Connected.*Location not confirmed/);
-  const blinkit = ui.label(/^Blinkit, Connected/).accessibilityLabel;
-  assert.doesNotMatch(blinkit, /Location not confirmed/);
+  for (const store of doubted) {
+    const { name } = STORES[store];
+    ui.label(new RegExp(`^${name}, Connected.*Location not confirmed`));
+    ui.label(`Check ${name}’s place`);
+  }
+  const jiomart = ui.label(/^JioMart, Connected/).accessibilityLabel;
+  assert.doesNotMatch(jiomart, /Location not confirmed/);
+  assert.equal(count(ui), "Connect your stores. 5 of 7 connected");
+  // The doubt alone opens no page.
+  await ui.tick(600_000);
+  assert.deepEqual(ui.loads, []);
 });
 
 const domains = {
@@ -4197,7 +4207,7 @@ async function inGurugram(t, stores = ["blinkit", "zepto"], area = dlf) {
       access,
       JSON.stringify({
         scope,
-        placeRule: 1,
+        placeRule: 2,
         unshown: [],
         ...Object.fromEntries(stores.map((store) => [store, "connected"])),
       }),
@@ -4294,6 +4304,52 @@ test("a price from before the store showed another place stops counting at once,
       (item) => item.provider === "blinkit",
     ).observedAt,
   );
+});
+
+test("a doubtful reading alone never marks a store as elsewhere", async (t) => {
+  const ui = await mixedCart(t);
+  await visitBlinkit(ui, ["Old Delhi Road, Sample Colony"]);
+  assert.equal(markedIn(ui), undefined);
+  await ui.press(/^View cart/);
+  assert.equal(total(ui), "₹183");
+  assert.match(ui.text(), /Location not confirmed on Blinkit/);
+});
+
+test("a list saved under the older place rule doubts Blinkit and BigBasket once, until their place is read again", async (t) => {
+  const stores = ["blinkit", "bigbasket", "zepto"];
+  const older = (list) => ({ ...list, placeRule: 1 });
+  let ui = await restart(t, await inGurugram(t, stores), older, dlf);
+  const lowest = /lowest of .* on Blinkit/;
+  const search = async () => {
+    await ui.search();
+    await ui.capture("blinkit", [milk("blinkit", 0, 10)]);
+    await ui.capture("zepto", [milk("zepto", 0, 30)]);
+    await ui.capture("bigbasket", [milk("bigbasket", 0, 12)]);
+  };
+  // Also after the list was saved under the new rule.
+  for (const again of [false, true]) {
+    if (again) ui = await restart(t, ui, undefined, dlf);
+    await openStores(ui);
+    for (const name of ["Blinkit", "BigBasket"])
+      ui.label(new RegExp(`^${name}, Connected.*Location not confirmed$`));
+    assert.doesNotMatch(
+      ui.label(/^Zepto, Connected/).accessibilityLabel,
+      /not confirmed/,
+    );
+    assert.doesNotMatch(ui.text(), /You confirmed this area/);
+    await ui.press("Close store list");
+    await search();
+    ui.label("Blinkit: 1 found. Location not confirmed. Check in Blinkit");
+    ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
+    assert.ok(!ui.labels().some((label) => /lowest of/i.test(label)));
+  }
+  await openStores(ui);
+  await ui.press("Check Blinkit’s place");
+  await shows(ui, "blinkit", undefined, "synced");
+  ui = await restart(t, ui, undefined, dlf);
+  await search();
+  ui.label(lowest);
+  assert.deepEqual(JSON.parse(ui.saved.get(access)).unshown, ["bigbasket"]);
 });
 
 test("a store that shows another place is in no result, no claim and no plan, and is named once", async (t) => {
@@ -4931,7 +4987,7 @@ test("the saved list of stores names those in doubt and those elsewhere, and not
   assert.deepEqual(list, {
     blinkit: "connected",
     zepto: "connected",
-    placeRule: 1,
+    placeRule: 2,
     unshown: ["blinkit"],
     elsewhere: ["blinkit"],
   });
@@ -5217,7 +5273,7 @@ test("an area with a place name is never asked for one", async (t) => {
   const ui = await restart(
     t,
     await mixedCart(t),
-    ({ scope }) => ({ scope, placeRule: 1, unshown: [] }),
+    ({ scope }) => ({ scope, placeRule: 2, unshown: [] }),
     dlf,
   );
   for (const [way, connect] of Object.entries(connects)) {
