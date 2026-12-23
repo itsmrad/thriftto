@@ -329,7 +329,10 @@ main.landing h1 {
   transform: translate(-50%, calc(-100% - 2px));
 }
 .plot .below {
-  color: var(--ink);
+  padding: 2px 8px;
+  border-radius: var(--pill);
+  background: var(--brand);
+  color: var(--onbrand);
   font-weight: 700;
   transform: translate(-50%, 12px);
 }
@@ -393,8 +396,7 @@ main.landing h1 {
 main.landing section.sources {
   margin-top: var(--gap);
   padding-block: clamp(40px, 5vw, 72px);
-  background: var(--ink);
-  color: var(--bg);
+  background: var(--soft);
 }
 .sources h2 {
   margin-bottom: var(--s4);
