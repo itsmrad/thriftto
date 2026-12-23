@@ -1,7 +1,7 @@
 import {
-  blinkitSearchCard,
+  blinkitSearchCards,
   hostProvider,
-  instamartSearchCard,
+  instamartSearchCards,
   nowAddLabel,
   nowSellingPrice,
   packText,
@@ -115,20 +115,50 @@ function visible(el: Element) {
   );
 }
 
-function searchCard(id: string) {
+/** The cards of a product that is known by its name and size only. Different products can share both. */
+function searchCards(id: string) {
   if (
     url.origin === "https://www.swiggy.com" &&
     url.pathname === "/instamart/search" &&
     location.href === url.href
   )
-    return instamartSearchCard(document, id);
+    return instamartSearchCards(document, id);
   if (
     url.origin !== "https://blinkit.com" ||
     !/^\/s\/?$/.test(url.pathname) ||
     location.href !== url.href
   )
-    return;
-  return blinkitSearchCard(document, url, id);
+    return [];
+  return blinkitSearchCards(document, url, id);
+}
+
+const agreed = (card: { priceInr?: string | undefined }) =>
+  card.priceInr !== undefined &&
+  paise(card.priceInr) === paise(params?.priceInr ?? "");
+
+/** Among several, only the price the user agreed to tells which one is meant. */
+function searchCard(id: string) {
+  const cards = searchCards(id);
+  const [card, other] = cards.length > 1 ? cards.filter(agreed) : cards;
+  return card?.priceInr && !other
+    ? { element: card.element, priceInr: card.priceInr }
+    : undefined;
+}
+
+/** Why none of several cards with the same name and size was the one. */
+function unclear(id: string) {
+  const cards = searchCards(id);
+  if (cards.length < 2) return;
+  const same = cards.filter(agreed).length;
+  if (same)
+    return same > 1
+      ? { status: "failed", reason: "two_alike", added: 0 }
+      : undefined;
+  const [lowest] = cards
+    .filter(({ element }) => !UNAVAILABLE.test(element.textContent ?? ""))
+    .flatMap(({ priceInr }) => priceInr ?? [])
+    .sort((a, b) => paise(a) - paise(b));
+  return lowest && { status: "price_changed", added: 0, priceInr: lowest };
 }
 
 const IDS = ["data-product-id", "data-variant-id", "data-pvid"];
@@ -970,7 +1000,16 @@ async function run(id: string, quantity: number, expected: string) {
   if (ready === "away") return postAway();
   if (!ready || typeof ready === "string" || page === "covered") {
     if (__DEV__) traceTarget(id, "before");
-    return post({ status: "failed", reason: "price_unreadable", added: 0 });
+    return post(
+      (params?.searchOnly &&
+        page === "ok" &&
+        lookAway() === undefined &&
+        unclear(id)) || {
+        status: "failed",
+        reason: "price_unreadable",
+        added: 0,
+      },
+    );
   }
   if (__DEV__) traceTarget(id, "before", ready.element);
   const seen = ready.priceInr;
