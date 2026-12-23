@@ -52,9 +52,19 @@ const words = (text: string): string[] =>
       .match(/[\p{L}\p{M}\d]+/gu) ?? []
   ).map((word) => word.replace(/^([a-z]{2,}[^s])s$/, "$1"));
 
+/** Whether a pack is the size named in the search; undefined if the search names none. */
+export function searchedSize(query: string) {
+  const wanted = packSize(QUERY_SIZE.exec(query)?.[0] ?? "");
+  if (!wanted) return undefined;
+  return (pack: string) => {
+    const size = packSize(pack);
+    return size?.basis === wanted.basis && size.quantity === wanted.quantity;
+  };
+}
+
 export function relevance(query: string) {
   const size = QUERY_SIZE.exec(query)?.[0];
-  const wanted = size && packSize(size);
+  const wanted = searchedSize(query);
   const terms = words(size ? query.replace(size, " ") : query);
   const core = terms.filter(
     (term) =>
@@ -76,11 +86,7 @@ export function relevance(query: string) {
     )
       tokens.add("milk");
     if (required.some((term) => !tokens.has(term))) return 0;
-    const exact =
-      pack &&
-      wanted &&
-      pack.basis === wanted.basis &&
-      pack.quantity === wanted.quantity;
+    const exact = wanted?.(item.pack);
     if (!terms.length && wanted && !exact) return 0;
     return (
       1 +
