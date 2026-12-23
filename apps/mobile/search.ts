@@ -641,6 +641,20 @@ export function settleSearch(
     : { status: "no_results", diagnostic, ...session };
 }
 
+/** Says each of the stores once, when the first page for it starts to load. */
+export function onFirstPage(
+  stores: readonly Provider[],
+  tell: (started: Provider[]) => void,
+) {
+  const waiting = new Set(stores);
+  return (active: readonly Job[]) => {
+    const started = active
+      .map((job) => job.provider)
+      .filter((provider) => waiting.delete(provider));
+    if (started.length) tell(started);
+  };
+}
+
 export function startSearch(options: {
   parallel?: number;
   timeoutMs?: number;

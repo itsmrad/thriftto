@@ -47,6 +47,7 @@ import {
   ATTENTION_TEXT,
   INSTAMART_BUSY,
   type Job,
+  onFirstPage,
   PRODUCTION_PARALLEL,
   replied,
   type StoreResult,
@@ -469,7 +470,10 @@ export function CartSheet({
     const partial: ReviewItem[] = [];
     setProgress({ done: 0, total: batch.length });
     working?.(true);
-    asked?.(batch.map((job) => job.provider));
+    const starting = onFirstPage(
+      batch.map((job) => job.provider),
+      (stores) => asked?.(stores),
+    );
     const refused = new Set<Provider>();
     function finish(items: ReviewItem[], pending: RecheckJob[]) {
       run.current = undefined;
@@ -518,7 +522,10 @@ export function CartSheet({
       cart,
       connected,
       jobs: batch,
-      mount: setJobs,
+      mount: (active) => {
+        starting(active);
+        setJobs(active);
+      },
       moved: (job) => moved?.(job.provider),
       update: (job, result) => {
         completed.add(job.id);
@@ -587,7 +594,6 @@ export function CartSheet({
     }
     setRunning({ provider, done: 0, total: 1 });
     working?.(true);
-    asked?.([provider]);
     let mounting: Job | undefined;
     let release: (() => void) | undefined;
     let reservation: CartItem | undefined;
@@ -616,7 +622,10 @@ export function CartSheet({
           if (reserved && saved) {
             const report = run.current?.event;
             if (report) release = listingAdd?.current?.(job, report);
-            if (!release) setJobs(active);
+            if (!release) {
+              asked?.([provider]);
+              setJobs(active);
+            }
           } else {
             run.current?.cancel();
             run.current = undefined;

@@ -96,7 +96,8 @@ function run(provider: Provider, mode = "match") {
     denied: '<p>Access denied</p><div role="dialog">Log in</div>',
     "denied-priced": "<p>Access denied</p><span>₹32</span>",
     "gps-denied": "<p>Location access denied. Enter your address below</p>",
-    "permission-denied": "<p>Location permission: access denied</p>",
+    "permission-denied": "<h1>Permission: Access denied</h1>",
+    "dash-denied": "<h1>Location - Access Denied</h1>",
     traffic: "<p>Unusual traffic near you: delivery may take longer</p>",
   };
   document.body.insertAdjacentHTML("beforeend", stopped[mode] ?? "");
@@ -1943,17 +1944,21 @@ test("the place step reads a check or a refusal before sign-in and place", () =>
 
 test("words about the phone or the roads don't stop the place step", () => {
   for (const provider of ["zepto", "jiomart"] as const)
-    for (const mode of [
-      "denied-priced",
-      "gps-denied",
-      "permission-denied",
-      "traffic",
-    ])
+    for (const mode of ["denied-priced", "gps-denied", "traffic"])
       assert.deepEqual(
         run(provider, mode),
         run(provider),
         `${provider} ${mode}`,
       );
+});
+
+test("only the plain phrase about the phone is let pass; a heading stays a refusal", () => {
+  for (const mode of ["permission-denied", "dash-denied"])
+    assert.deepEqual(
+      run("zepto", mode),
+      ["thriftto-location:test:blocked"],
+      mode,
+    );
 });
 
 test("an account page reads a check before it reads who is signed in", () => {

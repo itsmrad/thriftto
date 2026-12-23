@@ -154,6 +154,14 @@ function storefront(
   return { clicks, result, replies, reads };
 }
 
+test("a check on Now's home page is read before anything is typed or submitted", () => {
+  // The search control works, and submitting would replace the check with products.
+  const { clicks, result } = storefront({ check: true });
+  assert.deepEqual(clicks, []);
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "captcha");
+});
+
 test("a check beside Now's products wins: no price is taken", () => {
   const { result } = storefront({ guest: true, check: true });
   assert.ok(result && result.status === "attention");

@@ -295,6 +295,12 @@ test("Minutes fallback is limited to an explicit primary-route 404", () => {
     const checked = fixture(href, robot + card).result();
     assert.equal(checked?.page, "captcha");
     assert.deepEqual(checked?.candidates, []);
+    // Seen once, it stays the answer: a check that goes away doesn't turn into a price.
+    const passing = fixture(href, robot + card, (document) => {
+      for (const p of document.querySelectorAll("p")) p.remove();
+    }).result();
+    assert.equal(passing?.page, "captcha");
+    assert.deepEqual(passing?.candidates, []);
     // A card the reader saw but couldn't read: "denied" may be one of the page's own words.
     const unread = card.replace("₹42", "");
     assert.notEqual(
@@ -317,7 +323,12 @@ test("Minutes recognizes visible Add labels and styled MRP on rendered cards", (
   assert.equal(item?.available, true);
 });
 
-function fixture(href: string, html: string) {
+function fixture(
+  href: string,
+  html: string,
+  /** What the page does before each of the reader's later looks. */
+  change?: (document: Document) => void,
+) {
   const { document } = parseHTML(`<html><body>${html}</body></html>`);
   const replies: string[] = [];
   const window = {
@@ -346,6 +357,7 @@ function fixture(href: string, html: string) {
       Date: { now: () => now },
       setTimeout: (f: () => void, delay: number) => {
         now += delay;
+        change?.(document);
         f();
       },
       getComputedStyle: (el: Element) => ({

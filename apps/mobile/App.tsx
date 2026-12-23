@@ -93,6 +93,7 @@ import {
   instamartRefused,
   type Job,
   missingStores,
+  onFirstPage,
   openStoreCount,
   PRODUCTION_PARALLEL,
   replied,
@@ -751,7 +752,6 @@ function Compare() {
       readInDoubt.current.add(provider);
   }
   const visit = useEffectEvent((provider: Provider) => {
-    clearStops([provider]);
     located.current.delete(`${syncRun.current}:${provider}`);
     doubt(provider);
   });
@@ -767,8 +767,11 @@ function Compare() {
     providers: readonly Provider[] = connected,
     report?: (result: StoreResult) => void,
     verify = false,
+    /** The user asked for this search, not the app by itself. */
+    asked = false,
   ) {
     if (!providers.length) return;
+    const starting = onFirstPage(asked ? providers : [], clearStops);
     const score = relevance(next);
     if (providers.includes("instamart")) setRefusal(undefined);
     setStoreResults(
@@ -781,7 +784,10 @@ function Compare() {
       ...(pin ? { pin } : {}),
       query: next,
       connected: providers,
-      mount: setJobs,
+      mount: (active) => {
+        starting(active);
+        setJobs(active);
+      },
       moved: doubt,
       update: (provider, outcome) => {
         noteRead(provider);
@@ -860,15 +866,15 @@ function Compare() {
       setPicker(true);
       return;
     }
-    if (asked) clearStops(providers);
-    beginSearch(next, location.pin, providers);
+    beginSearch(next, location.pin, providers, asked);
   }
   function beginSearch(
     next: string,
     pin: string,
     providers: readonly Provider[],
+    asked: boolean,
   ) {
-    searchStores(next, pin, providers);
+    searchStores(next, pin, providers, undefined, false, asked);
     scroll.current?.scrollToOffset({ offset: 0, animated: !reduced });
     if (!live) return;
     const controller = new AbortController();
@@ -906,7 +912,10 @@ function Compare() {
     setStops((all) => ({ ...all, [provider]: outcome }));
     setQueue((stores) => stores.filter((store) => store !== provider));
   }
-  /** Only something the user does clears a stop, never a later answer: another page may answer late. */
+  /**
+   * Only the user clears a stop, never a later answer: another page may answer late. A page
+   * they asked for clears it when it starts to load, not before: it may never start.
+   */
   function clearStops(providers: readonly Provider[]) {
     setStops((all) => {
       const rest = { ...all };

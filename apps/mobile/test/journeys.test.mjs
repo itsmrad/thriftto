@@ -2560,12 +2560,14 @@ test("a check in the words of an account page is not read as a sign-in", async (
 });
 
 /** Three Blinkit lines in the cart, then "Refresh prices". Blinkit's first page gets `answer`. */
-async function refreshedCart(t, answer) {
-  const ui = await results(t);
+async function refreshedCart(t, answer, ui) {
+  ui ??= await results(t);
   await ui.press(/^Add Amul/);
   await ui.press(/^Add 1 Amul/);
   await ui.press(/^Add Nandini/);
-  await ui.press(/^Blinkit, ₹45/);
+  // Where Zepto is connected too, its milk is the cheaper one.
+  if (ui.labels().some((l) => l.startsWith("Blinkit, ₹45")))
+    await ui.press(/^Blinkit, ₹45/);
   await ui.press(/^Add 1 Nandini/);
   await ui.press(/^Add Mother/);
   await ui.press(/^Add 1 Mother/);
@@ -2781,3 +2783,110 @@ test("a 503 in a search is no lasting stop: the next search asks the store again
   await ui.press("Compare prices");
   assert.equal(loadsByStore(ui).blinkit, loads + 1);
 });
+
+test("with only one store connected, a refused refresh loads it once", async (t) => {
+  const one = await launch(t, false, ["blinkit"]);
+  await one.search();
+  await one.capture(
+    "blinkit",
+    [milk("blinkit", 0, 29), milk("blinkit", 1, 45), milk("blinkit", 2, 55)],
+    "ok",
+    "signed-in",
+  );
+  const { blinkit } = await refreshedCart(
+    t,
+    (_, web) => act(async () => stops["a 429"][0](web)),
+    one,
+  );
+  assert.equal(blinkit, 1);
+});
+
+/** BigBasket refused on its account page. It is the third store a request gets to. */
+async function stoppedThird(t, before = async () => {}) {
+  const ui = await launch(t, false, ["blinkit", "zepto", "bigbasket"]);
+  await before(ui);
+  await openStores(ui);
+  await ui.press("Check sign-in on BigBasket");
+  await act(async () => stops["a 429"][0](ui.webs()[0]));
+  await ui.press("Close BigBasket");
+  await ui.press("Close store list");
+  return ui;
+}
+/** Nothing loads BigBasket again, and it still says why. */
+async function staysStopped(ui, loads) {
+  await ui.tick(600_000);
+  assert.equal(loadsByStore(ui).bigbasket, loads);
+  await storeList(ui);
+  ui.label(new RegExp(`^BigBasket, ${refusal}`));
+}
+test("a search cancelled before it reaches a stopped store clears nothing", async (t) => {
+  const ui = await stoppedThird(t);
+  const loads = loadsByStore(ui).bigbasket;
+  await ui.search();
+  await ui.change("Search groceries", "curd");
+  await staysStopped(ui, loads);
+});
+test("a list closed before its search reaches a stopped store clears nothing", async (t) => {
+  const ui = await stoppedThird(t);
+  const loads = loadsByStore(ui).bigbasket;
+  await ui.press("Ask thriftto or paste a list");
+  await ui.change("Shopping list", "milk");
+  await ui.press("Preview list");
+  await ui.press(/^Search stores for/);
+  await ui.press("Close shopping list");
+  await staysStopped(ui, loads);
+});
+test("a refresh stopped before it reaches a stopped store clears nothing", async (t) => {
+  const ui = await stoppedThird(t, async (ui) => {
+    await ui.search();
+    await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+    await ui.capture("zepto", [milk("zepto", 0, 30)]);
+    await ui.capture("bigbasket", []);
+    await ui.press(/^Add Amul/);
+    await ui.press(/^Add 1 Amul/);
+  });
+  const loads = loadsByStore(ui).bigbasket;
+  await ui.press(/^View cart/);
+  await ui.press("Refresh cart prices");
+  await ui.press(/^Refresh prices/);
+  await ui.press("Stop refreshing prices");
+  await ui.press("Close cart");
+  await staysStopped(ui, loads);
+});
+test("an add to the cart that fails before it starts clears nothing", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ownPages["its account page"](ui);
+  await act(async () => stops["a 429"][0](ui.webs()[0]));
+  await ui.press("Close Blinkit");
+  await ui.press("Close store list");
+  const loads = loadsByStore(ui).blinkit;
+  await ui.press(/^View cart/);
+  ui.storage.setItem = async () => {
+    throw Error("full");
+  };
+  await ui.press("Checkout on Blinkit");
+  await ui.press(/^Review on/);
+  assert.match(ui.text(), /couldn’t save cart progress/);
+  await ui.press("Close cart");
+  await ui.tick(600_000);
+  assert.equal(loadsByStore(ui).blinkit, loads);
+});
+for (const early of [false, true])
+  test(`Instamart opened during its pause${early ? ", with an early Retry," : ""} clears nothing`, async (t) => {
+    const ui = await launch(t, false, ["instamart"]);
+    await openStores(ui);
+    await ui.press(/^Instamart, Connected/);
+    // Its position is looked up before the page starts to load.
+    await ui.tick(1000);
+    await act(async () => stops["a 429"][0](ui.webs()[0]));
+    await ui.press("Close Instamart");
+    const loads = loadsByStore(ui).instamart;
+    await ui.press(/^Instamart, (Connected|Didn’t load)/);
+    if (early) await ui.press("Retry Instamart");
+    await ui.tick(61_000);
+    await ui.press("Close Instamart");
+    await ui.tick(600_000);
+    assert.equal(loadsByStore(ui).instamart, loads);
+  });
