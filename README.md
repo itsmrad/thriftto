@@ -46,13 +46,13 @@
 
 The same milk has a different price in every quick-delivery app, and each app shows only its own. thriftto opens the stores on your phone, reads their prices for your delivery area, and puts equal packs side by side. You order and pay at the store.
 
-**Groceries are in the app and still being tested.** Nothing here is a finished feature yet. The app isn't in the App Store or Google Play, and it works as a guest, without signing in, except where a store asks. Prices are proven on an iPhone simulator, not on a real iPhone or on Android.
+**Groceries are in the app and still being tested.** Nothing here is a finished feature yet. The app isn't in the App Store or Google Play, and it works as a guest, without signing in, except where a store asks. It has been run on an iPhone simulator, not on a real iPhone or on Android.
 
 ### What is in the app today
 
 - **Compares stores:** Blinkit, Zepto, BigBasket, Amazon Now, Flipkart Minutes and JioMart. Instamart shows no prices yet: the app says "Sign in required", and the real reason isn't known. Prices appear as each store answers, and one store that fails doesn't take the others with it. [`search.ts`](apps/mobile/search.ts)
 - **Compares equal packs only,** with unit prices, sorting and a brand filter. It says plain "Lowest" only when all seven stores answered for a confirmed area; otherwise it says how many it compared, or nothing. A closed store can still show "In stock". Sponsored results are left out. [`shopping.ts`](apps/mobile/shopping.ts), [`grid.ts`](apps/mobile/grid.ts)
-- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in, and Instamart isn't working yet. A store whose area can't be confirmed is marked, and its prices never count as the lowest or as a saving; but after you change the address or sign in on a store's own page, its prices can still count for the old area. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
+- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in, and Instamart isn't working yet. A store whose area can't be confirmed is marked, and its prices never count as the lowest or as a saving. After you open a store's own page, it is marked "Location not confirmed" until the app has read your place there again; where the page shows no PIN, city or area, as can happen on Blinkit and Zepto, it stays marked until you set it up again. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
 - **Reads a pasted list,** with common Hindi words such as "doodh", and says when a store has only some of the items. [`list.ts`](apps/mobile/list.ts)
 - **Suggests how to split a basket:** the best single store against up to three orders, on items and estimated fees. Each store's fees are marked as estimated or unknown. Other charges are not known, and Blinkit's fees aren't either, so a basket with Blinkit gets no saving. [`basket/`](apps/mobile/basket/index.ts)
 - **Fills the store's cart,** one item at a time, and says "Quantity not confirmed" when the store doesn't show it. You pay on the store's page. [`cart.ts`](apps/mobile/cart.ts)
@@ -150,7 +150,7 @@ flowchart TD
   check -- "no answer again" --> you
 ```
 
-BigBasket, Flipkart Minutes and Instamart have area pickers that are kept apart, and JioMart runs alone. Instamart isn't working yet. You can search during the first setup, but wait until "Syncing locations" is gone before relying on every store, as an early search has broken Amazon Now's setup.
+BigBasket, Flipkart Minutes and Instamart have area pickers that are kept apart, and JioMart runs alone. Instamart isn't working yet. You can search during the first setup, but wait until "Syncing locations" is gone before relying on every store: in two test runs with an early search, Amazon Now's setup failed.
 
 ### Asking several ride companies (planned)
 
