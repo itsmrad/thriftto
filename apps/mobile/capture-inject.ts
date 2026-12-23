@@ -205,8 +205,9 @@ function poll() {
       rows = report.candidates;
     }
   }
+  // The store's words don't end the wait: "0 Items" may be the basket's counter.
   const pending =
-    (page === "ok" && !empty) ||
+    page === "ok" ||
     (!gate && blinkit && page === "location" && elapsed < 1500);
   const waitingForCards =
     !rows.length ||
@@ -224,7 +225,6 @@ function poll() {
   const unproven =
     page === "ok" &&
     !seen &&
-    !empty &&
     (signInWall.test(rendered()) ||
       /\b(?:log|sign)[- ]?in\b[\s\S]*\b(?:log|sign)[- ]?in\b/i.test(
         rendered(),
@@ -235,6 +235,14 @@ function poll() {
       ? "searchIncomplete"
       : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
         "none");
+  // They count after the whole wait, with nothing on the page against them.
+  const saysNone =
+    empty &&
+    !!report &&
+    !unfinished &&
+    !unproven &&
+    !rendered().includes("₹") &&
+    !errorWords.test(rendered());
   // Which rule spoke, and what stood on the page. The app writes it to the development log only.
   const facts = () => {
     const { secret, sheet, field } = signInFacts();
@@ -273,7 +281,7 @@ function poll() {
             ...(page === "ok" &&
               !seen &&
               rendered().includes("₹") && { unread: true }),
-            ...(page === "ok" && !seen && empty && { empty: true }),
+            ...(page === "ok" && !seen && saysNone && { empty: true }),
             ...((page !== "ok" || !seen) && { facts: facts() }),
           },
         }

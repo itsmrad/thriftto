@@ -419,7 +419,31 @@ test("only the store's own words are no matches, and only without products", (t)
   const empty = at("bigbasket", "<div>\n0 Items\n</div>");
   assert.equal(empty.outcome, "no_results");
   assert.match(empty.result.diagnostic ?? "", / · store says none$/);
-  assert.ok(empty.ms < 2_000, "no longer wait than before");
+  assert.ok(empty.ms >= settleMs("bigbasket"), "after the whole wait");
+  // A basket's counter reads the same, so cards that follow it still count.
+  const counter = "<div>\n0 Items\n</div>";
+  const card =
+    '<li><h3><a href="/pd/12345/amul-gold/"><div><div>Amul</div><div>10 mins</div></div><div>Amul Gold Milk</div></a><div><p>1 L</p></div></h3><div><span>₹83</span></div><button>Add</button></li>';
+  const late = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: (ms) => counter + (ms < 4_000 ? "" : card),
+  });
+  assert.equal(late.outcome, "found");
+  assert.equal(late.count, 1);
+  for (const against of [
+    "<p>Free delivery above ₹199</p>",
+    "<p>Something went wrong</p>",
+    "<p>Login to shop </p><p>Sign in for offers</p>",
+  ])
+    assert.equal(at("bigbasket", counter + against).outcome, "unreadable");
+  // A page that came so late that the wait was cut short hasn't had its say.
+  const cut = play(t, {
+    provider: "bigbasket",
+    ends: [storeTimeout("bigbasket") - 2_000],
+    page: () => counter,
+  });
+  assert.equal(cut.outcome, "unreadable");
   assert.equal(at("zepto", "<div>\n0 Items\n</div>").outcome, "unreadable");
   assert.equal(
     at("bigbasket", "<div>\n10 Items\n</div>").outcome,
