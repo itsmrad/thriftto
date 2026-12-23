@@ -138,7 +138,8 @@ function SearchBar({
   value: string;
   change: (text: string) => void;
   submit: () => void;
-  browse: () => void;
+  /** The box got the focus, or lost it. */
+  browse: (focused: boolean) => void;
   input: RefObject<TextInputInstance | null>;
   reduced: boolean;
 }) {
@@ -163,9 +164,12 @@ function SearchBar({
         onChangeText={change}
         onFocus={() => {
           setFocused(true);
-          browse();
+          browse(true);
         }}
-        onBlur={() => setFocused(false)}
+        onBlur={() => {
+          setFocused(false);
+          browse(false);
+        }}
         onSubmitEditing={submit}
         returnKeyType="search"
         autoCapitalize="none"
@@ -505,6 +509,9 @@ function Compare() {
   const [picker, setPicker] = useState(false);
   const [manual, setManual] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  /** The search box has the focus. The suggestions stay after that, until a search. */
+  const [typing, setTyping] = useState(false);
+  const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [shop, setShop] = useState(false);
   const [sort, setSort] = useState<Sort>("Relevance");
   const [addFor, setAddFor] = useState<ProductPacks>();
@@ -820,6 +827,7 @@ function Compare() {
     if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
+    setTyping(false);
     if (next !== query) {
       setSku(undefined);
       setBrand(undefined);
@@ -873,13 +881,15 @@ function Compare() {
   }
 
   const searchAgain = useEffectEvent((text: string) => {
-    if (showing && text === query && !searched) submit(text);
+    if (text === query && draft === query && !searched) submit(text);
   });
+  // It waits while the box is in use, as a search would take the keyboard away, and while a
+  // store's page or the cart is open, so that no store gets two pages.
   useEffect(() => {
-    if (!unanswered || !connected.length) return;
+    if (!unanswered || !connected.length || typing || page || cartOpen) return;
     setUnanswered(undefined);
     searchAgain(unanswered);
-  }, [unanswered, connected.length]);
+  }, [unanswered, connected.length, typing, page, cartOpen]);
 
   /** The list or the cart read this store, maybe a new price. */
   function readElsewhere(provider: Provider, outcome?: StoreResult) {
@@ -1296,9 +1306,19 @@ function Compare() {
           input={input}
           reduced={reduced}
           value={draft}
-          browse={() => setBrowsing(true)}
+          browse={(focused) => {
+            clearTimeout(leaving.current);
+            // A tap on a suggestion may take the focus first. It must still find the suggestion there.
+            if (!focused)
+              leaving.current = setTimeout(() => setTyping(false), 500);
+            else {
+              setTyping(true);
+              setBrowsing(true);
+            }
+          }}
           change={(text) => {
             cancelSearch();
+            if (text !== draft) setUnanswered(undefined);
             setDraft(text);
           }}
           submit={() => submit(draft)}
