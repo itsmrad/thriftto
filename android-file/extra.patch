@@ -19,6 +19,186 @@ index 1fa8d0c8..92c358ea 100644
              style: s.web,
              originWhitelist: ["*"],
              setSupportMultipleWindows: false,
+diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
+index 38676e76..82699a3a 100644
+--- a/apps/mobile/Stores.tsx
++++ b/apps/mobile/Stores.tsx
+@@ -64,6 +64,7 @@ import {
+   locationScript,
+ } from "./capture.bundle";
+ import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
++import { logPlaceLine, PLACE_LINES } from "./place-lines";
+ import {
+   comparedText,
+   type Header,
+@@ -1228,7 +1229,7 @@ export function StorePage({
+       // Android gives a page a new code when it reports its start once more.
+       target.token = channel.current;
+       storefront.current?.injectJavaScript(
+-        `(()=>{if(window!==top||${amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;${once}const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
++        `(()=>{if(window!==top||${amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;${once}const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${(PLACE_LINES || (typeof __DEV__ !== "undefined" && __DEV__)) && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
+       );
+     };
+     early.current = moved ? inject : undefined;
+@@ -1670,6 +1671,10 @@ export function StorePage({
+                 leg.current = "over";
+                 return;
+               }
++              if (state.startsWith("line:")) {
++                logPlaceLine(page.provider, state.slice(5));
++                return;
++              }
+               if (state.startsWith("trace:")) {
+                 if (typeof __DEV__ !== "undefined" && __DEV__)
+                   logLocationTrace(page.provider, state.slice(6));
+diff --git a/apps/mobile/location-inject.ts b/apps/mobile/location-inject.ts
+index ae1e7ac4..626b663a 100644
+--- a/apps/mobile/location-inject.ts
++++ b/apps/mobile/location-inject.ts
+@@ -27,6 +27,7 @@ import {
+   windowWords,
+ } from "./minutes-press";
+ import { addressPrompt } from "./page-state";
++import { type PressKind, placeLineText, savedCount } from "./place-lines";
+ import {
+   alsoCity,
+   cityName,
+@@ -2032,6 +2033,53 @@ export function sync() {
+   );
+   let ticks = 0;
+   let previous = "";
++  // Local only, never merged: for place-lines.ts. `exit` is numbered when the script is bundled.
++  const thrifttoExit = { n: 0 };
++  let pressed: PressKind = "none";
++  let confirmPressed = !!target.confirmed;
++  /** A row, "Apply" or "Confirm" has been pressed: what is counted from then on is "after". */
++  let taken = !!target.confirmed;
++  let rowsSeen = 0;
++  let savedBefore: number | undefined;
++  let savedAfter: number | undefined;
++  function noteSaved() {
++    try {
++      const saved = savedCount();
++      if (saved === undefined) return;
++      if (taken) savedAfter = saved;
++      else savedBefore ??= saved;
++    } catch {
++      // A line must never change what the run does.
++    }
++  }
++  function note() {
++    if (__DEV__) {
++      try {
++        noteSaved();
++        const chip = onlyChip(deliveryChips(header));
++        post(
++          `line:${placeLineText({
++            typed,
++            rows: rowsSeen,
++            pressed,
++            confirm: confirmPressed,
++            // As `matched` below.
++            headerMatch:
++              !!chip &&
++              matches(chip, needsPin(), true) &&
++              (!target.confirmed || namesBoth(chip)) &&
++              !(target.moved && namesElsewhere(chip)),
++            savedBefore,
++            savedAfter,
++            check: target.check,
++            exit: thrifttoExit.n,
++          })}`,
++        );
++      } catch {
++        // A line must never change what the run does.
++      }
++    }
++  }
+   function post(state: string) {
+     if (target.say) return target.say(state);
+     (
+@@ -2135,6 +2183,7 @@ export function sync() {
+       if (rule) trace(`no share, ${rule}`);
+     }
+     if (__DEV__) trace(state);
++    if (__DEV__) note();
+     reportSession();
+     const place = shown && state !== "synced" ? wholeHeader(shown) : "";
+     if (place) post(`place:${place}`);
+@@ -2183,7 +2232,7 @@ export function sync() {
+    */
+   function press(
+     control: HTMLElement,
+-    kind: "opener" | "step" | "close" | "permission" | "confirm",
++    kind: Exclude<PressKind, "none">,
+     before?: () => void,
+   ) {
+     if (stopSign() || !known(control)) return false;
+@@ -2243,6 +2292,12 @@ export function sync() {
+       choosing();
+     }
+     before?.();
++    if (__DEV__) {
++      pressed = kind === "step" && confirmed ? "confirm" : kind;
++      confirmPressed ||= pressed === "confirm";
++      note(); // Before the click, which may leave the page.
++      taken ||= /^(?:row|apply|confirm)$/.test(pressed);
++    }
+     control.click();
+     return true;
+   }
+@@ -2650,6 +2705,8 @@ export function sync() {
+       );
+     }
+     if (__DEV__) {
++      noteSaved();
++      if (typed) rowsSeen = Math.max(rowsSeen, rows.length);
+       trace = (step, chosen) => {
+         const key = [
+           step,
+@@ -2957,6 +3014,7 @@ export function sync() {
+           ? target.pin
+           : target.locality;
+       if (__DEV__) trace("type");
++      if (__DEV__) noteSaved();
+       field.focus();
+       Object.getOwnPropertyDescriptor(
+         HTMLInputElement.prototype,
+@@ -2964,6 +3022,7 @@ export function sync() {
+       )?.set?.call(field, query);
+       field.dispatchEvent(new Event("input", { bubbles: true }));
+       field.dispatchEvent(new Event("change", { bubbles: true }));
++      if (__DEV__) note();
+     } else if (guestPin) {
+       if (!applied && typed && field?.value === target.pin) {
+         const apply = visible(amazonApply);
+@@ -2975,7 +3034,7 @@ export function sync() {
+         ) {
+           applied = true;
+           if (__DEV__) trace("apply");
+-          if (!press(apply[0], "step", choosing)) return verdict("manual");
++          if (!press(apply[0], "apply", choosing)) return verdict("manual");
+         }
+       }
+     } else if (!selected && typed && field?.value === query) {
+@@ -3130,7 +3189,7 @@ export function sync() {
+               return verdict("manual");
+             applied = true;
+             if (__DEV__) trace("apply");
+-            if (!press(buttons[0], "step", choosing)) return verdict("manual");
++            if (!press(buttons[0], "apply", choosing)) return verdict("manual");
+           }
+         }
+       }
+@@ -3152,7 +3211,7 @@ export function sync() {
+         )[0];
+         // Nothing says which part of Minutes' row listens, so the press goes where a finger would.
+         const part = minutes ? underMiddle(choice) : name;
+-        if (!press(part ?? choice, "step", choosing)) return verdict("manual");
++        if (!press(part ?? choice, "row", choosing)) return verdict("manual");
+       }
+       stable = choice;
+     } else if (
 diff --git a/apps/mobile/map-geo.ts b/apps/mobile/map-geo.ts
 index 68232024..fe1f045c 100644
 --- a/apps/mobile/map-geo.ts
@@ -61,3 +241,363 @@ index 8fb4e909..56e67849 100644
  }
  
  export const mock = mockOrigin();
+diff --git a/apps/mobile/place-lines.ts b/apps/mobile/place-lines.ts
+new file mode 100644
+index 00000000..ca835d8c
+--- /dev/null
++++ b/apps/mobile/place-lines.ts
+@@ -0,0 +1,113 @@
++/**
++ * LOCAL ONLY, never merged: one line for each step of the place script, to prove a place that was set out
++ * of sight. Only our own words, yes or no and numbers of at most two digits: nothing of the page.
++ */
++/**
++ * In this patch the lines are on in every build, a release one too: the night's Pixel files are release builds.
++ * The app then sends the place page the script that writes them, and prints them.
++ */
++export const PLACE_LINES = true;
++
++export type PressKind =
++  | "none"
++  | "opener"
++  | "step"
++  | "row"
++  | "apply"
++  | "permission"
++  | "confirm"
++  | "close";
++
++export type PlaceLine = {
++  typed: boolean;
++  rows: number;
++  pressed: PressKind;
++  confirm: boolean;
++  headerMatch: boolean;
++  savedBefore: number | undefined;
++  savedAfter: number | undefined;
++  check: boolean;
++  exit: number;
++};
++
++const two = (n: number) => Math.min(99, Math.max(0, Math.trunc(n) || 0));
++const maybe = (n: number | undefined) => (n === undefined ? n : two(n));
++
++/** In the page. The keys stand in this order, or the app holds the line back. */
++export const placeLineText = (line: PlaceLine) =>
++  JSON.stringify({
++    typed: !!line.typed,
++    rows: two(line.rows),
++    pressed: line.pressed,
++    confirm: !!line.confirm,
++    header: !!line.headerMatch,
++    savedBefore: maybe(line.savedBefore),
++    savedAfter: maybe(line.savedAfter),
++    check: !!line.check,
++    exit: two(line.exit),
++  });
++
++const yes = "(?:true|false)";
++const count = "\\d{1,2}";
++const whole = new RegExp(
++  `^\\{"typed":${yes},"rows":${count},"pressed":"(?:none|opener|step|row|apply|permission|confirm|close)","confirm":${yes},"header":${yes}(?:,"savedBefore":${count})?(?:,"savedAfter":${count})?,"check":${yes},"exit":${count}\\}$`,
++);
++
++/** In the app. The page could have sent anything: only a line that is wholly of this shape is printed. */
++export function logPlaceLine(provider: string, raw: string) {
++  if (!PLACE_LINES) return;
++  console.log(
++    `[thriftto-location] ${provider} line ${whole.test(raw) ? raw : "held back"}`,
++  );
++}
++
++/** Marks of a saved address that thriftto already knows. */
++const marks =
++  '[data-testid="saved-address"],[data-testid="saved-address-option"],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"]';
++const heading =
++  /^(?:saved|(?:your|my|saved|recent|recently used) (?:saved )?(?:address(?:es)?|places?))$/;
++const drawn = (el: Element) =>
++  !el.closest("[hidden],[aria-hidden=true]") &&
++  el.getBoundingClientRect().height > 0;
++const outermost = (found: Element[]) =>
++  found.filter((el) => !found.some((o) => o !== el && o.contains(el))).length;
++
++/**
++ * In the page: how many saved addresses stand on it, or nothing where that can't be told. A count, never a
++ * word, and nothing is pressed or opened for it. After a heading over such a list an entry is taken to be
++ * an innermost part with two commas or more.
++ */
++export function savedCount(): number | undefined {
++  const marked = [...document.querySelectorAll(marks)].filter(drawn);
++  if (marked.length) return outermost(marked);
++  const all = [...document.querySelectorAll("body *")];
++  const at = all.findIndex(
++    (el) =>
++      !el.childElementCount &&
++      heading.test(
++        (el.textContent ?? "")
++          .toLowerCase()
++          .replace(/[^a-z]+/g, " ")
++          .trim(),
++      ) &&
++      drawn(el),
++  );
++  const head = all[at];
++  for (
++    let box = head?.parentElement;
++    head && box && !box.matches("body,html,main");
++    box = box.parentElement
++  ) {
++    const found = [...box.querySelectorAll("*")].filter(
++      (el) =>
++        (el.textContent ?? "").length < 250 &&
++        (el.textContent ?? "").split(",").length > 2 &&
++        all.indexOf(el) > at &&
++        drawn(el),
++    );
++    const inner = found.filter(
++      (el) => !found.some((o) => o !== el && el.contains(o)),
++    );
++    if (inner.length) return inner.length;
++  }
++}
+diff --git a/apps/mobile/scripts/bundle-capture.mjs b/apps/mobile/scripts/bundle-capture.mjs
+index ee9e5f47..58dd2095 100644
+--- a/apps/mobile/scripts/bundle-capture.mjs
++++ b/apps/mobile/scripts/bundle-capture.mjs
+@@ -30,12 +30,22 @@ for (const [name, entry, marker] of scripts) {
+     write: false,
+     legalComments: "none",
+   });
+-  const code = result.outputFiles[0]?.text.trim();
++  let code = result.outputFiles[0]?.text.trim();
++  // Local only: which finish()/verdict()/give() ended the place run, numbered as they stand. The first counts.
++  if (name === "locationDebugScript") {
++    let exits = 0;
++    code = code?.replace(
++      /(?<!function |[.\w$])(finish|verdict|give)\(/g,
++      (_, call) => `(thrifttoExit.n=thrifttoExit.n||${++exits},${call})(`,
++    );
++  }
+   if (!code) throw new Error(`${entry} bundle was empty`);
+   checkScript(entry, code, marker, name === "listingScript");
+-  const guard = name.endsWith("DebugScript")
+-    ? 'typeof __DEV__ !== "undefined" && !__DEV__ ? "" : '
+-    : "";
++  // Local only: a release build gets the place script with its lines, too.
++  const guard =
++    name === "cartDebugScript"
++      ? 'typeof __DEV__ !== "undefined" && !__DEV__ ? "" : '
++      : "";
+   output += `export const ${name} = ${guard}${JSON.stringify(`${code}\ntrue;`)};\n`;
+ }
+ // Not a script of its own: the small presses in bridge.ts and cart.ts carry it.
+diff --git a/apps/mobile/test/place-lines.test.ts b/apps/mobile/test/place-lines.test.ts
+new file mode 100644
+index 00000000..9d1cb60c
+--- /dev/null
++++ b/apps/mobile/test/place-lines.test.ts
+@@ -0,0 +1,204 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { runInNewContext } from "node:vm";
++import { parseHTML } from "linkedom";
++import { logLocationTrace } from "../location-trace.ts";
++import { logPlaceLine, placeLineText, savedCount } from "../place-lines.ts";
++import { logSessionTrace } from "../session-trace.ts";
++
++// As in a release build, so that all of this holds there, too.
++Object.assign(globalThis, { __DEV__: false });
++const { locationDebugScript, locationScript } = await import(
++  "../capture.bundle.ts"
++);
++
++/** Everything made up: a name, an address, a phone number, a PIN. */
++const name = "Zorblax Quibblefeather";
++const flat = "Flat 4821, Quibble Towers";
++const phone = "9876543210";
++const locality = "Sample Area, Sample City";
++const pin = "400001";
++const made = /zorblax|quibble|sample|4821|9876543210|400001/i;
++const entry = `<li><b>Home</b><p>${name}, ${flat}, Sample City ${pin}, ${phone}</p></li>`;
++
++function printed(raw: string[]) {
++  const lines: string[] = [];
++  const log = console.log;
++  console.log = (text: string) => lines.push(text);
++  for (const line of raw) logPlaceLine("blinkit", line);
++  console.log = log;
++  return lines;
++}
++
++/** A set-up of our made-up place on a made-up page, from opening its window to "Use this location". */
++function setUp(script: string) {
++  const { document, window: dom } = parseHTML(
++    `<html><body><div class="LocationBar__Container-x" aria-label="${name}">${flat}</div></body></html>`,
++  );
++  const chip = document.querySelector("div") as HTMLElement;
++  const pressed: string[] = [];
++  chip.addEventListener("click", () => {
++    pressed.push("open");
++    document.body.insertAdjacentHTML(
++      "beforeend",
++      `<section role="dialog" aria-label="${name}"><input placeholder="Search for area" aria-label="${name} ${flat}">
++      <div role="listbox"></div><div id="own"><p>Saved addresses</p><ul>${entry}${entry}</ul></div></section>`,
++    );
++    const section = document.querySelector("section") as HTMLElement;
++    section.querySelector("input")?.addEventListener("input", () => {
++      const list = section.querySelector("[role=listbox]") as HTMLElement;
++      list.innerHTML = `<div class="LocationSearchList__LocationListItem-a">${locality}, Maharashtra, India</div>`;
++      list.firstElementChild?.addEventListener("click", () => {
++        pressed.push("row");
++        section.innerHTML = `<p>${locality} ${pin}</p><button type="button">Use this location</button>`;
++        section.querySelector("button")?.addEventListener("click", () => {
++          pressed.push("confirm");
++          section.remove();
++          chip.removeAttribute("aria-label");
++          chip.textContent = `${locality} ${pin}`;
++        });
++      });
++    });
++  });
++  let front: Element;
++  Object.assign(dom.HTMLElement.prototype, {
++    getBoundingClientRect(this: Element) {
++      front = this;
++      return { width: 30, height: 30, left: 0, top: 0 };
++    },
++  });
++  Object.assign(document, { elementFromPoint: () => front });
++  const said: string[] = [];
++  const window = {
++    ReactNativeWebView: { postMessage: (text: string) => said.push(text) },
++  };
++  const later: (() => void)[] = [];
++  const href = "https://blinkit.com/";
++  runInNewContext(script, {
++    window,
++    top: window,
++    document,
++    location: { href, pathname: "/" },
++    navigator: {},
++    target: {
++      provider: "blinkit",
++      pin,
++      locality,
++      url: href,
++      token: "test",
++      check: false,
++    },
++    Event: dom.Event,
++    HTMLInputElement: dom.HTMLInputElement,
++    setTimeout: (step: () => void) => later.push(step),
++  });
++  for (let i = 0; later.length && i < 300; i++) later.shift()?.();
++  const lines = said
++    .filter((text) => text.startsWith("thriftto-location:test:line:"))
++    .map((text) => text.slice("thriftto-location:test:line:".length));
++  return { pressed, said, lines };
++}
++
++test("a set-up leaves one line for each step, of our own words and counts only", () => {
++  const { pressed, lines } = setUp(locationDebugScript);
++  assert.deepEqual(pressed, ["open", "row", "confirm"]);
++  const out = printed(lines);
++  assert.doesNotMatch(out.join("\n"), made);
++  assert.doesNotMatch(out.join("\n"), /\d{3}|held back/);
++  const data = lines.map((line) => JSON.parse(line));
++  assert.deepEqual(
++    data.map((line) => line.pressed),
++    ["opener", "opener", "row", "confirm", "confirm"],
++    out.join("\n"),
++  );
++  assert.deepEqual(
++    data.map((line) => line.typed),
++    [false, true, true, true, true],
++  );
++  const end = data.at(-1);
++  assert.equal(end.confirm, true);
++  assert.equal(end.header, true);
++  assert.equal(end.rows, 1);
++  assert.equal(end.savedBefore, 2);
++  assert.ok(end.exit > 0);
++  assert.ok(data.slice(0, -1).every((line) => line.exit === 0));
++});
++
++test("in a release build the app prints nothing else of what that script sends", (t) => {
++  const log = t.mock.method(console, "log", () => {});
++  const { said } = setUp(locationDebugScript);
++  const sent = (kind: string) =>
++    said
++      .filter((text) => text.startsWith(`thriftto-location:test:${kind}:`))
++      .map((text) => text.slice(`thriftto-location:test:${kind}:`.length));
++  assert.ok(sent("trace").length && sent("account").length);
++  for (const raw of sent("trace")) logLocationTrace("blinkit", raw);
++  for (const raw of sent("account")) logSessionTrace("blinkit", raw);
++  assert.equal(log.mock.callCount(), 0);
++});
++
++test("the lines change nothing that is pressed, and the plain script sends none", () => {
++  const plain = setUp(locationScript);
++  assert.deepEqual(plain.pressed, ["open", "row", "confirm"]);
++  assert.deepEqual(plain.lines, []);
++  assert.doesNotMatch(plain.said.join("\n"), /trace:|line:/);
++});
++
++test("the app prints nothing of a line that is not wholly of our shape", () => {
++  const good = placeLineText({
++    typed: true,
++    rows: 4821,
++    pressed: "row",
++    confirm: false,
++    headerMatch: false,
++    savedBefore: 9876543210,
++    savedAfter: undefined,
++    check: false,
++    exit: 400001,
++  });
++  assert.doesNotMatch(good, /\d{3}/);
++  const bad = [
++    good.replace('"row"', `"${name}"`),
++    good.replace('"row"', '"saved"'),
++    good.replace('"rows":99', '"rows":4821'),
++    good.replace("}", `,"note":"${flat}"}`),
++    `${good}\n${name} ${phone}`,
++  ];
++  const out = printed([good, ...bad]);
++  assert.equal(out[0], `[thriftto-location] blinkit line ${good}`);
++  assert.deepEqual(
++    out.slice(1),
++    bad.map(() => "[thriftto-location] blinkit line held back"),
++  );
++});
++
++test("saved addresses are counted, by their marks or under their heading", () => {
++  const count = (html: string) => {
++    const { document, window } = parseHTML(`<html><body>${html}</body></html>`);
++    Object.assign(window.HTMLElement.prototype, {
++      getBoundingClientRect: () => ({ height: 30 }),
++    });
++    Object.assign(globalThis, { document });
++    const found = savedCount();
++    Reflect.deleteProperty(globalThis, "document");
++    return found;
++  };
++  const own = `<p>${name}, ${flat}, Sample City</p>`;
++  assert.equal(
++    count(`<div data-testid="saved-address">${own}</div>`.repeat(3)),
++    3,
++  );
++  assert.equal(
++    count(
++      `<section><div><h3>Your Saved Addresses</h3></div><div>${own}${own}</div></section>`,
++    ),
++    2,
++  );
++  // A suggestion above the heading is none of them.
++  assert.equal(
++    count(`<div>${own}<section><p>Saved addresses</p>${own}</section></div>`),
++    1,
++  );
++  assert.equal(count(own), undefined);
++  assert.equal(count("<p>Saved addresses</p><p>Loading</p>"), undefined);
++});
