@@ -34,18 +34,21 @@ export const NOW_SEARCH = AMAZON_NOW_ENTRY.replace(
   "/browse?",
   "/browse/search?",
 );
+/** A query as a page's own address writes it: with %27 where encodeURIComponent leaves an apostrophe. */
+export const asAddress = (encoded: string) => encoded.replaceAll("'", "%27");
 export function nowListing(query: string) {
-  return `${NOW_SEARCH}&searchKeyword=${encodeURIComponent(query)}`;
+  return `${NOW_SEARCH}&searchKeyword=${asAddress(encodeURIComponent(query))}`;
 }
 export function nowDestinations(query: string) {
   const prefix = `${NOW_SEARCH}&searchKeyword=`;
   const encoded = encodeURIComponent(query);
+  const written = asAddress(encoded);
   return [
     NOW_HOME,
     NOW_SEARCH,
     nowListing(query),
-    prefix + encoded.replaceAll("%20", "+"),
-    prefix + encodeURIComponent(encoded),
+    prefix + written.replaceAll("%20", "+"),
+    prefix + asAddress(encodeURIComponent(encoded)),
   ];
 }
 export function openStoreControl(
@@ -208,7 +211,7 @@ export function searchDestinations(href: string) {
     const query = source.searchParams.get("query");
     if (query)
       for (const value of new Set([
-        encodeURIComponent(query),
+        asAddress(encodeURIComponent(query)),
         source.searchParams.toString().slice("query=".length),
       ])) {
         const base = source.origin + source.pathname;

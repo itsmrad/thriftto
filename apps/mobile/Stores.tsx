@@ -113,6 +113,7 @@ import { logSessionTrace } from "./session-trace";
 import {
   anotherPlace,
   BY_YOU,
+  byMapText,
   NONE_CONFIRMED,
   noneConfirmed,
   notCompared,
@@ -540,8 +541,10 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     off,
     /** The stores whose prices don't count. */
     unshown: notCounted,
-    /** The stores that count on the user's word only. */
+    /** The stores that count on a yes to their header only. */
     byYou,
+    /** Those of `byYou` whose yes the store's map gave. */
+    byMap: byYou.filter((p) => yes[p]?.mapped),
     /** Those of `unshown` that are only not read yet since the app was opened. Nothing is wrong with them. */
     waking,
     /** Those of `waking` that didn't count before either. */
@@ -819,6 +822,8 @@ export function StorePage({
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [notice, setNotice] = useState(QUIET);
   const [knownSignedIn, setKnownSignedIn] = useState(false);
+  /** The page shows an account and nothing to sign in with, so nothing says the user has to. */
+  const [accountShown, setAccountShown] = useState(false);
   const verification = useRef<ReturnType<typeof startSearch> | undefined>(
     undefined,
   );
@@ -850,6 +855,12 @@ export function StorePage({
     signIn && page.mode !== "address" && (ADDRESS_PAGES[signIn] || locality);
   /** The short line for a place the user picks on the store's page. */
   const pick = `Tap Done after picking ${locality?.split(",")[0]}`;
+  /** Zepto after Done: without new words the bar reads as before, and the tap seems to have done nothing. */
+  const unread: Notice = {
+    text: `Couldn’t confirm ${locality?.split(",")[0]} on Zepto. Choose it, close any window, tap Done.`,
+    // Not `failed`: the strip it would take holds the sign-in offer.
+    short: "Area not confirmed. Choose it, tap Done",
+  };
   const guest =
     initialConnection(page.provider) === "address" && page.mode === "address";
   const accountOnly =
@@ -899,15 +910,18 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
-  /** Amazon Now's way to amazon.in: whether to ask who is there, and what it said. */
+  /** Amazon Now's way to amazon.in: it is always asked who is there first, as only a guest's PIN is set. And what it said. */
   const askAccount = useRef(false);
   const signedIn = useRef(false);
+  /** The sign-in page not loaded on that way. Android reports its load as ended all the same. */
+  const notLoaded = useRef<string>(undefined);
   /** False after a check or a refusal: only the user's own retry goes there again. */
   function goToAmazon() {
     if (halted.current) return false;
     clearTimeout(silence.current);
     opened.current = false;
     observe?.(page.provider, "recheck");
+    askAccount.current = true;
     setUri("https://www.amazon.in/");
     return true;
   }
@@ -1181,7 +1195,10 @@ export function StorePage({
           ...(point && { hasPoint: true }),
           ...(page.placed && { placed: true }),
           ...(pressed.current && { shared: pressed.current }),
-          ...(askAccount.current && { askAccount: true }),
+          // A look after a restart presses nothing, so it needn't know who is there.
+          ...(askAccount.current && !checkOnly && { askAccount: true }),
+          ...(page.provider === "amazon-now" &&
+            !background && { userOpened: true }),
           check: check || checkOnly || (confirmed.current && !map),
           ...((checkOnly || confirmed.current) && { waits: true }),
           ...(confirmed.current && { confirmed: true }),
@@ -1238,7 +1255,11 @@ export function StorePage({
         channel.current = "";
         setSyncing(false);
         if (blank) return onBlank();
-        setNotice({ text: `Finish location on ${name}` });
+        setNotice(
+          saidDone.current && page.provider === "zepto"
+            ? unread
+            : { text: `Finish location on ${name}` },
+        );
         onTimeout("address", true);
       },
       blank
@@ -1481,6 +1502,8 @@ export function StorePage({
             freshLoad.current = true;
             if (nativeEvent.url) {
               const { url } = nativeEvent;
+              // Opened after all, by the user: its end counts.
+              if (url === notLoaded.current) notLoaded.current = undefined;
               const step =
                 url !== shown.current &&
                 url.includes("#") &&
@@ -1594,10 +1617,15 @@ export function StorePage({
                 logSessionTrace(page.provider, state.slice(8));
                 return;
               }
-              if (state === "session:unclear")
+              if (state === "session:unclear") {
+                // Elsewhere a guest may have only an account icon, which proves nothing.
+                if (["zepto", "jiomart"].includes(page.provider))
+                  setAccountShown(true);
                 return observe?.(page.provider, "recheck");
+              }
               if (state === "session:guest" || state === "session:signed-in") {
                 setKnownSignedIn(state === "session:signed-in");
+                setAccountShown(false);
                 if (accountOnly)
                   setNotice({
                     text: state === "session:guest" ? "Guest" : "Signed in",
@@ -1648,11 +1676,8 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
-              if (state === "no-control" && goToAmazon()) {
-                askAccount.current = true;
-                return;
-              }
-              // Signed in there: go on as before, with the place unconfirmed.
+              if (state === "no-control" && goToAmazon()) return;
+              // Signed in there: the place stays unconfirmed, and on an open page the user sets it.
               if (state === "signed-in") signedIn.current = true;
               if (
                 state === "login" &&
@@ -1682,7 +1707,7 @@ export function StorePage({
               if (
                 state === "synced" ||
                 mapped ||
-                state === "signed-in" ||
+                (state === "signed-in" && (background || saidDone.current)) ||
                 (state === "unknown" &&
                   addressUrl === page.uri &&
                   // On the open page the user first gets the chance to set the place.
@@ -1725,13 +1750,15 @@ export function StorePage({
                             text: `Tap “Share location” on ${name} to use ${locality}, then tap Done.`,
                             short: "Tap “Share location”, then Done",
                           }
-                        : {
-                            text:
-                              page.provider === "instamart"
-                                ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
-                                : `Finish location on ${name}. Choose ${locality} and tap Done.`,
-                            short: pick,
-                          },
+                        : saidDone.current && page.provider === "zepto"
+                          ? unread
+                          : {
+                              text:
+                                page.provider === "instamart"
+                                  ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                                  : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                              short: pick,
+                            },
                 );
             },
           }),
@@ -1769,6 +1796,10 @@ export function StorePage({
             });
           },
           onLoad: function load(event) {
+            if (event.nativeEvent.url === notLoaded.current) {
+              notLoaded.current = undefined;
+              return;
+            }
             shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
             if (endless("load", shown.current)) return setLoaded(true);
@@ -1860,8 +1891,10 @@ export function StorePage({
               addressUrl === page.uri &&
               signInRedirect(page.uri, request.url) &&
               goToAmazon()
-            )
+            ) {
+              if (!design.ios) notLoaded.current = request.url;
               return false;
+            }
             if (background) {
               if (request.isTopFrame === false) return false;
               if (isLocationPage(request.url)) return true;
@@ -1987,11 +2020,11 @@ export function StorePage({
     ) : guest &&
       // Amazon Now's script can't press anything on the addresses its place is set at.
       page.provider !== "amazon-now" &&
-      (page.provider !== "flipkart-minutes" ||
-        (!knownSignedIn &&
-          session !== "signed-in" &&
-          !settled.current &&
-          !jobs.length)) ? (
+      !knownSignedIn &&
+      session !== "signed-in" &&
+      (page.provider === "flipkart-minutes"
+        ? !settled.current && !jobs.length
+        : !accountShown) ? (
       <Button
         disabled={!loaded || !!jobs.length || syncing}
         accessibilityLabel={
@@ -2778,6 +2811,7 @@ export function ConnectStores({
   unshown: uncounted = [],
   waking = [],
   byYou = [],
+  byMap = [],
   differs = [],
   elsewhere = [],
   looking = [],
@@ -2807,6 +2841,7 @@ export function ConnectStores({
   /** Those of `unshown` that are only not read yet since the app was opened. */
   waking?: readonly Provider[];
   byYou?: readonly Provider[];
+  byMap?: readonly Provider[];
   differs?: readonly Provider[];
   elsewhere?: readonly Provider[];
   /** Their place is being read again. */
@@ -3031,7 +3066,7 @@ export function ConnectStores({
           <View key={provider} style={s.row}>
             <Button
               disabled={pending.includes(provider)}
-              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : on && byYou.includes(provider) ? `. ${BY_YOU}` : ""}`}
+              accessibilityLabel={`${name}, ${state}${session ? `. ${account}` : ""}${on && unshown.includes(provider) ? `. ${UNCONFIRMED}` : on && byYou.includes(provider) ? `. ${byMap.includes(provider) ? byMapText(provider) : BY_YOU}` : ""}`}
               accessibilityValue={session ? undefined : { text: account }}
               onPress={() => setup(provider)}
               style={[s.rowMain, large && s.stacked]}
@@ -3086,6 +3121,7 @@ export function ConnectStores({
                 area={area}
                 header={places[provider]}
                 byYou={byYou.includes(provider)}
+                byMap={byMap.includes(provider)}
                 differs={differs.includes(provider)}
                 elsewhere={elsewhere.includes(provider)}
                 looking={looking.includes(provider)}

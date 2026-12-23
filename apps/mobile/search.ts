@@ -1,4 +1,5 @@
 import {
+  asAddress,
   NOW_HOME,
   nowListing,
   STILL_LOADING,
@@ -69,7 +70,7 @@ export function minutesFallback(href: string, status: number) {
   if (status !== 404) return;
   const query = URL.parse(href)?.searchParams.get("q");
   if (!query || href !== searchUrl("flipkart-minutes", query)) return;
-  return `https://www.flipkart.com/hyperlocal/pr?q=${encodeURIComponent(query)}&marketplace=HYPERLOCAL&sid=search.flipkart.com`;
+  return `https://www.flipkart.com/hyperlocal/pr?q=${asAddress(encodeURIComponent(query))}&marketplace=HYPERLOCAL&sid=search.flipkart.com`;
 }
 
 /**
@@ -182,7 +183,7 @@ export function searchUrl(provider: Provider, query: string) {
   const terms =
     provider === "zepto" ? query.replace(QUERY_SIZE, " ").trim() : query.trim();
   return SEARCH_PAGES[provider].url(
-    encodeURIComponent(/\p{L}/u.test(terms) ? terms : query.trim()),
+    asAddress(encodeURIComponent(/\p{L}/u.test(terms) ? terms : query.trim())),
   );
 }
 
