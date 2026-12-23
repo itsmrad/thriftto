@@ -650,7 +650,7 @@ test("login and location controls override real cards, unlike promotions", async
   );
   for (const [controls, expected] of [
     ['<input type="password">', "login"],
-    ['<input type="tel">', "login"],
+    ['<p>Log in</p><input type="tel">', "login"],
     ["<button>Send OTP</button>", "login"],
     ['<input placeholder="Enter pincode">', "location"],
     ["<button>Select delivery address</button>", "location"],

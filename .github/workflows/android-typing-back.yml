@@ -41,10 +41,8 @@ jobs:
       - name: Prove the app code is the repair
         timeout-minutes: 2
         run: |
-          repair=ac549621f46a740320e5c16f132e03cc3a5217f0
-          echo "apps/ and packages/ against b40837f, the app before the repair:"
-          git diff --stat b40837f91a9e212edcc75b2ee36902002b7d1711 HEAD -- apps packages
-          git diff --exit-code --stat "$repair" HEAD -- apps packages
+          echo "apps/ and packages/: the trees of setup-restart dca281c8, Back 68d9659c, city b2679d4e and pay bar joined:"
+          test "$(git rev-parse HEAD:apps HEAD:packages | xargs)" = "b2fbfb499da9bac87aa68564303845c0ffefef31 216a59a36001be959a037d3dd6ad34f5140edbd5"
 
       - name: Prepare the app
         timeout-minutes: 15
@@ -93,10 +91,11 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - clear base light
-          - clear typing light
-          - clear now light
-          - clear later light
+          - setup fix light
+          - home fix light
+          - closed fix light
+          - screens fix light
+          - paybar fix light
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
@@ -118,10 +117,8 @@ jobs:
       - name: Prove the app code is the repair
         timeout-minutes: 2
         run: |
-          repair=ac549621f46a740320e5c16f132e03cc3a5217f0
-          echo "apps/ and packages/ against b40837f, the app before the repair:"
-          git diff --stat b40837f91a9e212edcc75b2ee36902002b7d1711 HEAD -- apps packages
-          git diff --exit-code --stat "$repair" HEAD -- apps packages
+          echo "apps/ and packages/: the trees of setup-restart dca281c8, Back 68d9659c, city b2679d4e and pay bar joined:"
+          test "$(git rev-parse HEAD:apps HEAD:packages | xargs)" = "b2fbfb499da9bac87aa68564303845c0ffefef31 216a59a36001be959a037d3dd6ad34f5140edbd5"
 
       - name: Prepare the app
         timeout-minutes: 15

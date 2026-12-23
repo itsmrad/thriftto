@@ -10,14 +10,19 @@ export function stopWords(priced = false): "captcha" | "blocked" | undefined {
       "",
     );
   if (
-    /verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|unusual traffic/i.test(
+    /verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|unusual traffic|press (?:&|and) hold to confirm/i.test(
       text,
+    ) ||
+    // Cloudflare's check. In the page's own text a store can say it while it loads.
+    /^\s*just a moment\b/i.test(
+      document.querySelector("title")?.textContent ?? "",
     )
   )
     return "captcha";
+  if (!priced && /press (?:&|and) hold/i.test(text)) return "captcha";
   if (
     !priced &&
-    /access denied|request blocked|403 forbidden|you have been blocked/i.test(
+    /access denied|access to this page has been denied|request blocked|403 forbidden|too many requests|you have been blocked/i.test(
       text,
     )
   )

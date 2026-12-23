@@ -34,7 +34,7 @@ const watching = new Set();
 const announced = [];
 const native = {
   Platform: { OS: "ios" },
-  Easing: { out: noop },
+  Easing: { out: noop, bezier: noop },
   Appearance: { getColorScheme: () => "light" },
   AccessibilityInfo: {
     announceForAccessibility: (text) => announced.push(text),
@@ -42,6 +42,7 @@ const native = {
     isReduceMotionEnabled: async () => true,
     addEventListener: subscribe,
   },
+  BackHandler: { addEventListener: () => ({ remove() {} }) },
   AppState: {
     addEventListener: (_, listener) => {
       watching.add(listener);
@@ -99,6 +100,9 @@ for (const name of [
   "Switch",
 ])
   native[name] = name;
+
+/** A test may set `OS` before it launches the app. */
+export const platform = native.Platform;
 
 /** Every address a store page was mounted with or sent to, in order, since the app was launched. */
 const loads = [];
@@ -307,7 +311,11 @@ export async function launch(
         .map((w) => w.source.uri)
         .join(","),
     );
-    const script = await load(web);
+    const loaded = await load(web);
+    // Amazon Now's own page has the same address, so its script may be the one kept for it.
+    const script = web.injectedJavaScript?.includes("const context=")
+      ? web.injectedJavaScript
+      : loaded;
     const context = JSON.parse(
       /const context=(.*?);/.exec(script)?.[1] ?? "null",
     );
@@ -338,6 +346,8 @@ export async function launch(
     await press("Compare prices");
   }
   return {
+    /** The phone ends the app. What is saved stays. */
+    quit: () => act(async () => root.unmount()),
     alerts,
     loads,
     script: (url) => scripts.get(url),

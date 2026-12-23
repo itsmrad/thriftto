@@ -1,7 +1,7 @@
 #!/bin/bash
 # GitHub runner only, on a booted emulator with outside addresses blocked: one part of the
 # check of typing in the search box and of the Back button, against made-up stores.
-# Usage: android-check/check.sh <results-dir> type|clear|screens|setup|paybar fix|base|typing|now|later|alone light|dark
+# Usage: android-check/check.sh <results-dir> type|clear|screens|setup|home|closed|paybar fix|base|typing|now|later|alone light|dark
 set -uo pipefail
 export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
 out=${1:?results directory}

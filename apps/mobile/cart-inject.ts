@@ -9,7 +9,9 @@ import {
   parseUrl,
   productIdFromUrl,
 } from "@thriftto/capture";
+import { askingSheets, overlaid } from "./address-search";
 import { safeNodes } from "./cart-diagnostic";
+import { pressable } from "./cover";
 import type { ListingMap } from "./listing";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
@@ -833,6 +835,7 @@ async function tap(
       : undefined;
   };
   const old = new Map(notices(card).map((el) => [el, el.textContent]));
+  const asking = askingSheets().length;
   control.click();
   const start = Date.now();
   let seen: string | undefined;
@@ -852,6 +855,9 @@ async function tap(
             ? reason
             : (refusal(fresh, card) ?? ("not_confirmed" as const)),
       };
+    // A sheet that our tap opened wants something first, however little of the page it covers.
+    if (askingSheets().length > asking)
+      return { reason: "not_confirmed" as const };
     // A message in words we don't know may still be a rejection, so the quantity must outlast the full wait.
     messaged ||= fresh.some((el) => !card.contains(el));
     const next = target(id, readback);
@@ -871,7 +877,7 @@ async function tap(
       ) &&
       gained() === 1;
     const evidence =
-      page !== "ok"
+      page !== "ok" || (next && overlaid(next.button))
         ? undefined
         : changed && paise(next.priceInr) === price
           ? `${next.count}`
@@ -892,13 +898,18 @@ async function tap(
 
 async function run(id: string, quantity: number, expected: string) {
   const ready = await until(() => {
-    if (pageState(0) !== "ok") return "blocked";
-    return target(id);
+    const page = pageState(0);
+    // A sheet over the page may still close.
+    if (page === "covered") return;
+    if (page !== "ok") return "blocked";
+    const found = target(id);
+    return found && pressable(found.button) ? found : undefined;
   }, SETTLE_MS);
   if (!active()) return;
   const page = pageState(0);
-  if (page !== "ok") return post({ status: "attention", page, added: 0 });
-  if (!ready || ready === "blocked") {
+  if (page !== "ok" && page !== "covered")
+    return post({ status: "attention", page, added: 0 });
+  if (!ready || ready === "blocked" || page === "covered") {
     if (__DEV__) traceTarget(id, "before");
     return post({ status: "failed", reason: "price_unreadable", added: 0 });
   }
@@ -917,7 +928,9 @@ async function run(id: string, quantity: number, expected: string) {
   while (added < quantity) {
     const current = target(id);
     if (
+      pageState(0) !== "ok" ||
       !current ||
+      !pressable(current.button) ||
       current.count !== before ||
       paise(current.priceInr) !== paise(expected)
     )
@@ -945,7 +958,9 @@ async function run(id: string, quantity: number, expected: string) {
       result.button !== result.minus &&
       result.count === quantity + 1 &&
       before + 1 === quantity &&
-      result.gained === 2
+      result.gained === 2 &&
+      pressable(result.minus) &&
+      pageState(0) === "ok"
     )
       result = await tap(
         id,

@@ -72,7 +72,11 @@ export function indiaPoint(value: unknown): Coordinates | undefined {
   )
     return { latitude, longitude };
 }
-type Address = { isoCountryCode: string | null; postalCode: string | null };
+type Address = {
+  isoCountryCode: string | null;
+  postalCode: string | null;
+  city?: string | null;
+};
 type Device = {
   foreground: () => boolean;
   enabled: () => Promise<boolean>;
@@ -81,7 +85,23 @@ type Device = {
   geocode: (point: Coordinates) => Promise<Address[]>;
 };
 
-type Result = { error: string } | { pin: string };
+type Result = { error: string } | { pin: string; city: string };
+
+/** The one Indian PIN of a looked-up point, and its city if all its addresses agree on that too. */
+export function onePin(addresses: Address[]) {
+  const [first] = addresses;
+  const pin = first?.postalCode;
+  if (
+    !pin ||
+    !indianPin.test(pin) ||
+    !addresses.every((a) => a.isoCountryCode === "IN" && a.postalCode === pin)
+  )
+    return;
+  const city = first.city?.trim() ?? "";
+  const clear =
+    /^[^\d,\n]+$/.test(city) && addresses.every((a) => a.city?.trim() === city);
+  return { pin, city: clear ? city : "" };
+}
 
 export function detectPin(device: Device, done: (result: Result) => void) {
   let active = true;
@@ -121,19 +141,11 @@ export function detectPin(device: Device, done: (result: Result) => void) {
     if (!canContinue()) return;
     const addresses = await device.geocode({ latitude, longitude });
     if (!canContinue()) return;
-    const pin = addresses[0]?.postalCode;
-    if (
-      typeof pin !== "string" ||
-      !indianPin.test(pin) ||
-      !addresses.every(
-        (address) =>
-          address.isoCountryCode === "IN" && address.postalCode === pin,
-      )
-    )
-      return finish({
+    finish(
+      onePin(addresses) ?? {
         error: "Couldn’t identify a single Indian PIN. Enter it manually.",
-      });
-    finish({ pin });
+      },
+    );
   }
   void lookup().catch(() =>
     finish({ error: "Location unavailable. Try again or enter a PIN." }),

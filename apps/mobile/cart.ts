@@ -56,7 +56,12 @@ export const CHECKOUT_PAGES: Record<
   jiomart: { url: "https://www.jiomart.com/cart", verified: false },
 };
 
-export function openCartDrawer(provider: Provider, href: string) {
+export function openCartDrawer(
+  provider: Provider,
+  href: string,
+  /** `coverScript`: what lies over the page. */
+  cover: string,
+) {
   if (href !== CHECKOUT_PAGES[provider].url) return;
   const selector =
     provider === "blinkit"
@@ -65,7 +70,7 @@ export function openCartDrawer(provider: Provider, href: string) {
         ? 'button[aria-label="Go to cart" i],[role="button"][aria-label="Go to cart" i],button[aria-label^="Click to open bottomsheet" i],[role="button"][aria-label^="Click to open bottomsheet" i]'
         : undefined;
   if (!selector) return;
-  return `(()=>{const page=document;let remaining=20;
+  return `(()=>{${cover}const page=document;let remaining=20;
     function open(){
       if(window!==top||document!==page||location.href!==${JSON.stringify(href)})return;
       if(document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]')){
@@ -84,8 +89,8 @@ export function openCartDrawer(provider: Provider, href: string) {
         return box.width>0&&box.height>0&&getComputedStyle(el).visibility==="visible"&&
           el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
       });
-      if(buttons.length===1)buttons[0].click();
-      else if(!buttons.length&&--remaining>0)setTimeout(open,250);
+      if(buttons.length===1&&thrifttoCover.pressable(buttons[0]))buttons[0].click();
+      else if(buttons.length<2&&--remaining>0)setTimeout(open,250);
     }
     open();
   })();true;`;

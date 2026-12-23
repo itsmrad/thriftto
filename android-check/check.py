@@ -1,4 +1,4 @@
-"""Typing and Back on the emulator. Usage: check.py <out-dir> type|clear|screens|setup|paybar <build> light|dark
+"""Typing and Back on the emulator. Usage: check.py <out-dir> type|clear|screens|setup|home|closed|paybar <build> light|dark
 
 Every case is one line, OK or WRONG. Wrong lines of the repaired build fail the run; the other
 builds are there to show the fault, so theirs do not.
@@ -6,6 +6,7 @@ builds are there to show the fault, so theirs do not.
 import re
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 out, job, build, theme = sys.argv[1:5]
@@ -289,98 +290,6 @@ def cart_and_recent(name):
     check(name, at_home() and before in now, f"cart before {before!r}; {seen()}; all: {' | '.join(now)}")
 
 
-def progress():
-    """How far the set-up is, read in the store list, which is left open."""
-    if not has("^Close store list$", labels()):
-        stores()
-    return next((x for x in labels() if re.search("^(Syncing locations|Location synced on)", x)), "nothing")
-
-
-def start_setup():
-    """A new set-up of every store, then home."""
-    fresh()
-    stores()
-    tap("^Sync location to all stores$")
-    wait("^Syncing locations")
-    tap("^Close store list$")
-    time.sleep(1.5)
-
-
-def finish(name, began):
-    states = []
-    while time.time() - began < 420:
-        now = progress()
-        if not states or states[-1].split(" s: ")[1] != now:
-            states.append(f"{time.time() - began:.0f} s: {now}")
-        if now.startswith("Location synced on"):
-            break
-        time.sleep(3)
-    note(f"SETUP {build}: {name}: {'; '.join(states)}")
-    return states[-1]
-
-
-def setup_control(name):
-    start_setup()
-    began = time.time()
-    finish(name, began)
-
-
-def question(name):
-    start_setup()
-    shell(BACK)
-    time.sleep(2)
-    now = labels()
-    screencap(f"question-{theme}.png")
-    check(name, all(has(f"(?i)^{x}$", now) for x in (QUESTION, "Stay", "Leave")), " | ".join(now))
-    shell(BACK)
-    time.sleep(2)
-    check("Back on the open question stays", at_home(), seen())
-
-
-def stay(name):
-    start_setup()
-    shell(BACK)
-    wait("(?i)^Stay$", 10)
-    tap("(?i)^Stay$")
-    time.sleep(2)
-    check(name, at_home(), seen())
-    finish("after Stay", time.time())
-
-
-def two_presses(name):
-    start_setup()
-    shell("input keyevent 4 4")
-    time.sleep(2)
-    asked = has(QUESTION, labels())
-    if asked:
-        shell(BACK)
-        time.sleep(2)
-    check(name, at_home(), f"question open after both presses: {asked}; {seen()}")
-
-
-def leave(name, kill):
-    start_setup()
-    began = time.time()
-    shell(BACK)
-    if build != "base":
-        wait("(?i)^Leave$", 10)
-        tap("(?i)^Leave$")
-    time.sleep(3)
-    check(f"{name}: the app is left", left(), seen())
-    pid = shell(f"pidof {APP}", check=False).strip()
-    time.sleep(30)
-    if kill:
-        shell(f"am kill {APP}")
-        time.sleep(2)
-    away = shell(f"pidof {APP}", check=False).strip()
-    shell(OPEN)
-    wait("^Search groceries$|^Close store list$", 180)
-    note(f"{name}: process {pid or 'none'} on leaving, {away or 'none'} before reopening; first {progress()}")
-    last = finish(name, began)
-    if not kill:
-        check(f"{name}: the set-up finishes after reopening", "Location synced on" in last, last)
-
-
 def screens():
     LIST = "^Close store list$"
     if build == "base":
@@ -404,18 +313,250 @@ def screens():
         case(f"Back {pause} s into a search: results stay away", back_while_loading, pause)
 
 
+# Set-up. Each case is a first set-up from nothing, so what is ready is ready from this case.
+
+STORES = {"blinkit.com": "Blinkit", "www.zepto.com": "Zepto", "www.swiggy.com": "Instamart",
+          "www.bigbasket.com": "BigBasket", "www.amazon.in": "Amazon Now",
+          "www.flipkart.com": "Flipkart Minutes", "www.jiomart.com": "JioMart"}
+PENDING = "^Syncing locations"
+normal = {}
+
+
+def pages(since=0, until=float("inf")):
+    """The store pages the app asked for: each store's paths, in order."""
+    asked = {}
+    for line in Path(out, "stores.log").read_text().splitlines():
+        found = re.match(r"([\d.]+) (\S+) (\S+)$", line)
+        if found and since <= float(found[1]) < until:
+            asked.setdefault(STORES.get(found[2], found[2]), []).append(found[3])
+    return asked
+
+
+def told(asked):
+    return ", ".join(f"{store} {len(paths)}" for store, paths in asked.items()) or "none"
+
+
+def rows(whole=False):
+    """The store list's words for each store. Only a scroll shows the last ones."""
+    states = {}
+    for step in range(3 if whole else 1):
+        if step:
+            swipe()
+        for label in labels():
+            found = re.match(rf"({'|'.join(STORES.values())}), ([^.]+)", label, re.I)
+            if found:
+                states[found[1]] = found[2]
+    if whole:
+        for _ in range(3):
+            swipe(up=False)
+    return states
+
+
+def hold(what, host):
+    urllib.request.urlopen(f"http://127.0.0.1:9089/{what}/{host}", timeout=5).read()
+
+
+def new_setup():
+    """From nothing to a running set-up, with the store list open."""
+    shell(f"am force-stop {APP}; pm clear {APP}; setprop metro.host localhost; {OPEN}")
+    tap("^Search for an area or city$", 300)
+    type_text("Example")
+    tap("Example Park · 500001")
+    wait("Deliver to: Example Park 500001")
+    began = time.time()
+    tap("^Confirm location$")
+    wait(PENDING, 60)
+    return began
+
+
+def some_ready():
+    """Until one or two stores are ready and others still wait."""
+    for _ in range(60):
+        states = rows()
+        ready = {store for store, state in states.items() if state == "Connected"}
+        if ready:
+            return ready
+        time.sleep(0.5)
+    fail("a ready store during the set-up")
+
+
+def end(opened):
+    """The set-up's end: seconds from `opened`, connected stores, words of each store."""
+    if not has("^Close store list$", labels()):
+        stores()
+    limit = time.time() + 300
+    while has(PENDING, labels()) and time.time() < limit:
+        time.sleep(2)
+    took = time.time() - opened
+    if has(PENDING, labels()):
+        fail("the set-up's end")
+    states = rows(True)
+    return took, sum(state == "Connected" for state in states.values()), states
+
+
+def control(name):
+    began = new_setup()
+    took, count, states = end(began)
+    normal.update(count=count, pages=pages(began))
+    note(f"SETUP {name}: {count} of {len(states)} connected after {took:.0f} s; pages: {told(normal['pages'])}; {states}")
+    note(f"      {normal['pages']}")
+
+
+def swipe_away():
+    shell("input keyevent 3")
+    time.sleep(1.5)
+    shell("input keyevent 187")
+    time.sleep(2)
+    shell("input swipe 540 1200 540 100 150")
+    time.sleep(1.5)
+    pid = shell(f"pidof {APP}", check=False).strip()
+    if pid:
+        note(f"      process {pid} is still there after the swipe; ended by force")
+        shell(f"am force-stop {APP}")
+    shell("input keyevent 3")
+
+
+def go(how):
+    """Leaves the app, and returns once it is left."""
+    if how in ("Leave", "Leave, then ended"):
+        tap("^Close store list$")
+        wait("^Search groceries$")
+        shell(BACK)
+        wait("(?i)^Leave$", 10)
+        tap("(?i)^Leave$")
+    elif how == "closed":
+        swipe_away()
+    else:
+        shell("input keyevent 3")
+    time.sleep(2)
+    check(f"{how}: the app is left", left(), seen())
+    if how == "Leave, then ended":
+        shell(f"am kill {APP}")
+
+
+def reopen(name):
+    """Opens the app and touches nothing until it asks for a store page."""
+    opened = time.time()
+    shell(OPEN)
+    while time.time() - opened < 90 and not pages(opened):
+        time.sleep(1)
+    first = f"first store page after {time.time() - opened:.0f} s" if pages(opened) else "no store page in 90 s"
+    return opened, first
+
+
+def interrupted(name, how, away):
+    began = new_setup()
+    ready = some_ready()
+    leaving = time.time()
+    go(how)
+    time.sleep(away)
+    before = pages(began, leaving)
+    meanwhile = pages(leaving)
+    opened, first = reopen(name)
+    took, count, states = end(opened)
+    after = pages(opened)
+    note(f"SETUP {name}: ready before {sorted(ready)}; {first}; ended {took:.0f} s after opening; "
+         f"{count} of {len(states)} connected (undisturbed {normal.get('count')})")
+    note(f"      pages before: {told(before)}; while leaving and away: {told(meanwhile)}; after: {told(after)}")
+    note(f"      {states}")
+    note(f"      paths after: {after}")
+    again = ready & set(after)
+    check(f"{name}: no ready store is loaded again", not again, f"loaded again: {sorted(again)}")
+    if away < 10:
+        whole = {store: len(paths) for store, paths in pages(began).items()}
+        usual = {store: len(paths) for store, paths in normal.get("pages", {}).items()}
+        check(f"{name}: nothing starts anew", whole == usual, f"pages {whole}, undisturbed {usual}")
+    else:
+        # A store that ended while the app was being left waits no more.
+        waiting = set(STORES.values()) - ready - set(meanwhile) - set(before)
+        check(f"{name}: every waiting store goes on by itself", waiting <= set(after) and bool(after), f"never asked: {sorted(waiting - set(after))}")
+    check(f"{name}: as many stores as undisturbed", count >= normal.get("count", 0), f"{count} against {normal.get('count')}")
+
+
+def closed_twice(name):
+    hold("hold", "www.zepto.com")
+    try:
+        began = new_setup()
+        ready = some_ready()
+        go("closed")
+        time.sleep(5)
+        opened, first = reopen(name)
+        while "Zepto" not in pages(opened) and time.time() - opened < 90:
+            time.sleep(0.5)
+        check(f"{name}: the cut-off store gets a new try", "Zepto" in pages(opened), f"{first}; pages: {told(pages(opened))}")
+        go("closed")
+        between = pages(opened)
+    finally:
+        hold("free", "www.zepto.com")
+    time.sleep(5)
+    opened, first = reopen(name)
+    took, count, states = end(opened)
+    after = pages(opened)
+    note(f"SETUP {name}: ready before {sorted(ready)}; {first}; ended {took:.0f} s after the second opening; {count} of {len(states)} connected; {states}")
+    note(f"      pages between: {told(between)}; after the second opening: {told(after)}; paths {after}")
+    check(f"{name}: that store is left alone", "Zepto" not in after and states.get("Zepto") == "Set location", f"pages {told(after)}; its words: {states.get('Zepto')}")
+    rest = {"BigBasket", "Amazon Now", "Flipkart Minutes", "JioMart"} - set(between) - ready
+    check(f"{name}: the others go on", rest <= set(after), f"never asked: {sorted(rest - set(after))}")
+
+
+def start_setup():
+    """A new set-up of every store, then home."""
+    new_setup()
+    tap("^Close store list$")
+    time.sleep(1.5)
+
+
+def question(name):
+    start_setup()
+    shell(BACK)
+    time.sleep(2)
+    now = labels()
+    screencap(f"question-{theme}.png")
+    check(name, all(has(f"(?i)^{x}$", now) for x in (QUESTION, "Stay", "Leave")), " | ".join(now))
+    shell(BACK)
+    time.sleep(2)
+    check("Back on the open question stays", at_home(), seen())
+
+
+def stay(name):
+    start_setup()
+    shell(BACK)
+    wait("(?i)^Stay$", 10)
+    tap("(?i)^Stay$")
+    time.sleep(2)
+    check(name, at_home(), seen())
+
+
+def two_presses(name):
+    start_setup()
+    shell("input keyevent 4 4")
+    time.sleep(2)
+    asked = has(QUESTION, labels())
+    if asked:
+        shell(BACK)
+        time.sleep(2)
+    check(name, at_home(), f"question open after both presses: {asked}; {seen()}")
+
+
 def setups():
-    if build == "base":
-        case("set-up, nobody leaves", setup_control)
-        case("set-up, left for 30 s", leave, False)
-        return
+    case("nobody leaves", control)
+    case("Leave for 30 s", interrupted, "Leave", 30)
+    case("Leave, then Android ends the app", interrupted, "Leave, then ended", 30)
     case("Back on home during a set-up asks", question)
     case("Stay stays", stay)
     case("two quick presses during a set-up", two_presses)
-    for run in (1, 2):
-        case(f"set-up, nobody leaves, {run}", setup_control)
-        case(f"set-up, Leave for 30 s, {run}", leave, False)
-    case("set-up, Leave, then Android ends the app", leave, True)
+
+
+def home_button():
+    case("nobody leaves", control)
+    case("Home for 30 s", interrupted, "Home", 30)
+    case("Home for 3 s", interrupted, "Home", 3)
+
+
+def closing():
+    case("nobody leaves", control)
+    case("closed", interrupted, "closed", 5 + 5)
+    case("closed twice", closed_twice)
 
 
 def bar_text():
@@ -477,8 +618,8 @@ def onboard():
 
 
 shell(f"cmd uimode night {'yes' if theme == 'dark' else 'no'}")
-if job != "paybar":
+if job in ("type", "clear", "screens"):
     onboard()
-{"type": typing, "clear": clearing, "screens": screens, "setup": setups, "paybar": paybar}[job]()
+{"type": typing, "clear": clearing, "screens": screens, "setup": setups, "home": home_button, "closed": closing, "paybar": paybar}[job]()
 note(f"{job} {build} {theme}: {wrong} wrong")
 sys.exit(1 if wrong and build == "fix" else 0)
