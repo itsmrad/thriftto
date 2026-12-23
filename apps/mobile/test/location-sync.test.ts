@@ -4359,6 +4359,8 @@ function setUp(
     navigator?: object;
     /** What the page does after a press. */
     after?: (id: string, document: Document) => void;
+    /** What the page does by itself before its next look. */
+    before?: (look: number, document: Document) => void;
   } = {},
 ) {
   const page = layout(body);
@@ -4405,6 +4407,7 @@ function setUp(
     setTimeout: (fn: () => void) => {
       // Instamart waits up to 200 looks for a page that shows nothing yet.
       assert.ok(++looks <= 200);
+      more.before?.(looks, page.document);
       fn();
     },
   });
@@ -4686,6 +4689,89 @@ test("a moved page with a phone field is a sign-in page, and a product's own hea
       "synced",
       provider,
     );
+  }
+});
+
+test("BigBasket's list gives the one entry with our PIN, area and city, and leaves every doubt to the user", () => {
+  // Word for word as BigBasket listed them for 400053 on 23 Dec 2026.
+  const seen = [
+    ["400053", "Mumbai, Maharashtra, India"],
+    [
+      "400053, Maharashtra Nagar Rd",
+      "Bhandup, Maharashtra Nagar, Kanjurmarg West, Bhandup West, Mumbai, Maharashtra, India",
+    ],
+    [
+      "400053",
+      "near Hanuman Mandir, Asmita Mogra CHS, Sher E Punjab Colony, Andheri East, Mumbai, Maharashtra, India",
+    ],
+    ["400053, Shiv Colony", "Karnal, Haryana, India"],
+    [
+      "400053, Link Road",
+      "opp. Fun Republic Road, Veera Desai Industrial Estate, Andheri West, Mumbai, Maharashtra, India",
+    ],
+  ];
+  const offer =
+    '<div role="dialog" class="chakra-modal__content" box="0 400 400 400" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><p box="20 420 300 30">Get the bigbasket app for</p><button id="app" box="20 500 300 40">Download App now</button><button id="web" box="20 560 300 40">Continue with web</button></div>';
+  const choose = (entries: string[][], over = "", comes = 0) =>
+    setUp(
+      `<div data-testid="addressDropdown" box="0 0 400 50"><p id="head" box="10 10 300 30">Indiranagar, Bengaluru, 560038</p></div><div role="dialog" id="places" class="chakra-modal__content" box="0 100 400 700" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input id="field" placeholder="Search for area or street name" box="20 120 340 40"><div class="chakra-modal__body" box="0 170 400 600">${entries
+        .map(
+          ([title, detail], at) =>
+            `<div id="row${at + 1}" box="0 ${180 + at * 60} 400 50"><p class="chakra-text" box="20 ${180 + at * 60} 300 20">${title}</p><p class="chakra-text" box="20 ${205 + at * 60} 300 20">${detail}</p></div>`,
+        )
+        .join("")}</div></div>${comes ? "" : over}`,
+      "bigbasket",
+      "Andheri West, Mumbai",
+      "/",
+      {
+        target: { pin: "400053" },
+        before: (look, document) => {
+          if (look === comes)
+            document.body.insertAdjacentHTML("beforeend", over);
+        },
+        after: (id, document) => {
+          if (id === "web")
+            document.querySelector("#web")?.parentElement?.remove();
+          if (!id.startsWith("row")) return;
+          document.querySelector("#places")?.remove();
+          const head = document.querySelector("#head");
+          if (head)
+            head.textContent =
+              "Veera Desai Industrial Estate, Andheri West, Mumbai, 400053";
+        },
+      },
+    );
+  const chosen = choose(seen);
+  assert.deepEqual(chosen.pressed, ["row5"]);
+  assert.equal(chosen.state, "synced");
+  // The store's own app advert over the window is closed once, whether it was there first or comes over the open list.
+  for (const comes of [0, 1]) {
+    const under = choose(seen, offer, comes);
+    assert.deepEqual(under.pressed, ["web", "row5"], `${comes}`);
+    assert.equal(under.state, "synced", `${comes}`);
+  }
+  const closed = offer.replace(/<button id="web".*?<\/button>/, "");
+  assert.deepEqual(choose(seen, closed).pressed, []);
+  const [road = [], ...others] = [...seen].reverse();
+  for (const [name, entries] of Object.entries({
+    "two with our area": [
+      ...seen,
+      ["400053, Lokhandwala Road", "Andheri West, Mumbai, Maharashtra, India"],
+    ],
+    "our area in another city": [
+      ...others,
+      ["400053, Link Road", "Andheri West, Pune, Maharashtra, India"],
+    ],
+    "our area as a part of a name": [
+      ...others,
+      ["400053, Link Road", "Andheri West Extension, Mumbai, India"],
+    ],
+    "another PIN": [...others, ["400058, Link Road", road[1] ?? ""]],
+    "our area nowhere": others,
+  })) {
+    const left = choose(entries);
+    assert.deepEqual(left.pressed, [], name);
+    assert.equal(left.state, "manual", name);
   }
 });
 
