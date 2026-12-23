@@ -308,7 +308,9 @@ function poll() {
     (!gate && blinkit && page === "location" && elapsed < 1500);
   const waitingForCards =
     !rows.length ||
+    // Its long wait is for a page without products: goods that only come later are told as soon as before.
     (url.hostname === "www.bigbasket.com" &&
+      elapsed < 8_000 &&
       !rows.some((row) => row.quickService === true));
   if (waitingForCards) steady = undefined;
   // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.

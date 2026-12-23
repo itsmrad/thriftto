@@ -518,7 +518,9 @@ test("all seven can run in parallel with per-store deadlines", () => {
       .map((job) =>
         ["zepto", "instamart", "amazon-now", "jiomart"].includes(job.provider)
           ? 20_000
-          : 15_000,
+          : job.provider === "bigbasket"
+            ? 30_000
+            : 15_000,
       ),
   );
   for (const timer of web.timers) timer.fn();
