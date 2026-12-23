@@ -4254,3 +4254,30 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
         `Minutes' own list ${name}`,
       );
 });
+
+test("Amazon Now's three confirm buttons are pressed on a plain card only", () => {
+  const ours = "Sample Area, Sample City 400001";
+  for (const button of [
+    "Confirm location",
+    "Use this location",
+    "Deliver here",
+  ]) {
+    const pressed = (words: string) =>
+      setUp(
+        listed("amazon-now", ours).replace(
+          /<\/div>$/,
+          `<div box="20 400 300 100"><p box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">${button}</button></div></div>`,
+        ),
+        "amazon-now",
+      ).pressed;
+    assert.deepEqual(pressed(ours), ["row", "confirm"], button);
+    for (const words of [
+      `${ours}. By going on you accept the terms`,
+      `${ours}. I agree to the policy`,
+      `${ours}. Pay ₹200`,
+      `${ours}. Place your order`,
+      "Other Area, Other City 400002",
+    ])
+      assert.deepEqual(pressed(words), ["row"], `${button} ${words}`);
+  }
+});
