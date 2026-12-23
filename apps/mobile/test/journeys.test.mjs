@@ -4422,6 +4422,24 @@ test("“needs attention” with several stores opens the first one's page, as f
   assert.match(ui.text(), /Set your delivery location on Blinkit to PIN/);
 });
 
+test("the saved list of stores names those in doubt and those elsewhere, and nothing of what they showed", async (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  const ui = await inGurugram(t);
+  await visitBlinkit(ui, bagh);
+  await visitBlinkit(ui, colony);
+  const { scope, ...list } = JSON.parse(ui.saved.get(access));
+  assert.match(scope, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(list, {
+    blinkit: "connected",
+    zepto: "connected",
+    placeRule: 1,
+    unshown: ["blinkit"],
+    elsewhere: ["blinkit"],
+  });
+  const all = JSON.stringify([[...ui.saved], log.mock.calls, ui.requests]);
+  assert.doesNotMatch(all, /Karol|Bagh|New Delhi|Colony/);
+});
+
 test("a list and a checkout say why a store that is elsewhere isn't asked, never that it isn't connected", async (t) => {
   for (const stores of [["blinkit", "zepto"], ["blinkit"]]) {
     const ui = await inGurugram(t, stores);
