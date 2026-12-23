@@ -1863,10 +1863,11 @@ function onAmazon(
     later = "",
     check = false,
     provider = "amazon-now" as Provider,
+    link = '<a id="GLUXMobilePostalCodeLink">Choose</a>',
   } = {},
 ) {
   const { document, window: dom } = parseHTML(
-    `<html><body>${html}<a id="GLUXMobilePostalCodeLink">Choose</a></body></html>`,
+    `<html><body>${html}${link}</body></html>`,
   );
   const posted: string[] = [];
   const tapped: string[] = [];
@@ -1995,6 +1996,22 @@ test("Now's home with a place control that leads nowhere goes on to amazon.in to
   assert.equal(onAmazon(saved, { url: nowHome }).last, "manual");
   // amazon.in's PIN link leading nowhere asks for the address, never for a sign-in.
   assert.equal(onAmazon(signIn).last, "unknown");
+});
+
+test("only Now's home sends the app on: amazon.in without a PIN link never answers no-control", () => {
+  const { last, tapped } = onAmazon(signIn, { link: "" });
+  assert.equal(last, "unknown");
+  assert.deepEqual(tapped, []);
+});
+
+test("a check run on Now's home waits for a PIN that its place control shows late", () => {
+  const run = onAmazon("<button>Select location</button>", {
+    url: nowHome,
+    check: true,
+    later: `<div id="glow-ingress-block">Delivering to ${area.pin}</div>`,
+  });
+  assert.equal(run.last, "synced");
+  assert.deepEqual(run.tapped, []);
 });
 
 test("a Continue shopping check is left alone: no tap, and Amazon Now goes no further", () => {

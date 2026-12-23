@@ -5424,6 +5424,18 @@ test("an unclear account on amazon.in asks for the address and searches nothing"
   act(() => now.renderer.unmount());
 });
 
+test("amazon.in sending the guest to its sign-in asks for a sign-in, and stops there", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.bounce();
+  assert.equal(now.unverified.mock.calls[0]?.arguments[0], "login");
+  assert.equal(now.web().source.uri, amazonIn);
+  assert.equal(now.searches.length, 0);
+  act(() => now.renderer.unmount());
+});
+
 test("after a check page or a refusal Amazon Now is not tried on amazon.in", () => {
   const checked = nowSetup();
   checked.load(nowHomePage);

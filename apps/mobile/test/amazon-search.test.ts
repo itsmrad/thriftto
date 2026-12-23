@@ -285,3 +285,12 @@ test("a sign-in sheet on Now's results page is not marked: the listing is alread
     assert.equal(run.result.reason, "login");
   }
 });
+
+test("Continue shopping at an Amazon Now search is answered as a check, and left alone", () => {
+  const { clicks, result } = storefront({
+    over: '<form action="/errors/validateCaptcha"><button>Continue shopping</button></form>',
+  });
+  assert.deepEqual(clicks, []);
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "captcha");
+});
