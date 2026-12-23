@@ -1709,6 +1709,33 @@ function windowAround(control: HTMLElement) {
 /** What stands on JioMart's advert for its app beside its cross (seen 23 Dec 2026). */
 const advertSays =
   /^(?:continue on web|get the app|download (?:the )?app(?: now)?)$/i;
+/** Its last line. Whether it is a link isn't known; it is never pressed. */
+const advertLine = /^sign in for saved addresses and faster checkout$/i;
+/** What a control shows and what it is called, each on its own. */
+const saysEach = (el: HTMLElement) =>
+  [
+    // biome-ignore lint/performance/useDomNodeTextContent: only what it shows.
+    el.innerText?.trim() ?? "",
+    el.getAttribute("aria-label")?.trim() ?? "",
+  ].filter(Boolean);
+/** The cross itself, not something around it that holds more, nor a part of another control. */
+const onlyCross = (cross: HTMLElement) =>
+  !cross.parentElement?.closest(
+    "form,a,label,button,[role=button],[role=link]",
+  ) &&
+  !cross.querySelector("a,button,input,[role=button],[role=link]") &&
+  saysEach(cross).every((words) => /^(?:close|[x×✕✖])$/i.test(words));
+/** For the development log: whether that line is a link, a button or only text. */
+function lineKind(advert: Element) {
+  const line = standing("*").filter(
+    (el) =>
+      advert.contains(el) &&
+      saysEach(el).some((words) => advertLine.test(words)),
+  );
+  if (!line.length) return "";
+  const is = (selector: string) => line.some((el) => el.closest(selector));
+  return ` line-${is("a,[role=link]") ? "link" : is("button,[role=button]") ? "button" : "text"}`;
+}
 const placeQuestion =
   /^(?:select manually|(?:use|share|confirm|enable|select|choose|change) (?:my |your )?(?:current |delivery )?location)$/i;
 /** What else stands on it, by kind and number, or "" for the advert as we know it. */
@@ -1720,15 +1747,15 @@ function besideAdvert(cross: HTMLElement, advert: Element) {
     "input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]";
   const others = (selector: string) =>
     inside(selector).filter((el) => {
-      // Its text and its name, each on its own.
-      const says = [
-        // biome-ignore lint/performance/useDomNodeTextContent: only what it shows.
-        el.innerText?.trim() ?? "",
-        el.getAttribute("aria-label")?.trim() ?? "",
-      ].filter(Boolean);
+      const says = saysEach(el);
       return (
         el !== cross &&
-        !(says.length && says.every((words) => advertSays.test(words)))
+        !(
+          says.length &&
+          says.every(
+            (words) => advertSays.test(words) || advertLine.test(words),
+          )
+        )
       );
     }).length;
   return Object.entries({
@@ -1764,19 +1791,20 @@ export function closeAdvert(press: (cross: HTMLElement) => unknown): {
     if ((cross || covered()) && advertLooks++ < 5) return { again: true };
     return cross ? { became: "advert-left" } : {};
   }
-  if (!cross || cross.closest("form,a,label")) return {};
+  if (!cross) return {};
   // The cross stands above the sheet, so it may lie outside its box.
   const advert = [windowAround(cross), ...standing(sheets)].find((box) =>
     /\bget the jiomart app\b/.test(saying(box)),
   );
   if (!advert) return {};
   const beside = besideAdvert(cross, advert);
-  if (beside) return { became: `advert-left${beside}` };
+  if (beside || !onlyCross(cross)) return { became: `advert-left${beside}` };
   if (!pressable(cross, advert)) return { again: advertLooks++ < 5 };
   page.__thrifttoAdvert = true;
   advertLooks = 0;
+  const became = `advert-closed${lineKind(advert)}`;
   press(cross);
-  return { became: "advert-closed", again: true };
+  return { became, again: true };
 }
 
 /**

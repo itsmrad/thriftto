@@ -167,6 +167,9 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
     gate === "location" && "address",
     over && `window-${over.what}`,
     advert,
+    // One that leads off the search ends it as "navigation".
+    advert?.startsWith("advert-closed") &&
+      `page-${location.href === href ? "same" : "changed"}`,
   ]
     .filter(Boolean)
     .join(" ");
