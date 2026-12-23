@@ -779,14 +779,21 @@ export function StorePage({
   const [untold, setUntold] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const waiting = accountOnly && !answered && !untold;
+  // The time counts from the loaded page: a slow one has given no answer yet.
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting || !loaded) return;
     const timer = setTimeout(
       () => setUntold(true),
       storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [waiting, page.provider]);
+  }, [waiting, loaded, page.provider]);
+  // A page that never loads, or loads itself over and over, ends too.
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setUntold(true), BLANK_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
   const unsure = untold && !answered;
   // The user can sign out on the store's own page, so an answer read before it changed no longer counts.
   function dropSignIn() {
@@ -1492,6 +1499,7 @@ export function StorePage({
             setJobs([]);
             setLoaded(false);
             setNotice("Couldn’t load the store. Close and retry.");
+            if (accountOnly) setUntold(true);
             fallback("retry");
           },
           onHttpError: ({ nativeEvent }) => {
