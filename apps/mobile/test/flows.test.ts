@@ -1932,6 +1932,13 @@ test("Minutes location setup has no sign-in offer in the store list", () => {
   act(() => renderer.unmount());
 });
 
+const minutesLogin = {
+  provider: "flipkart-minutes",
+  uri: "https://www.flipkart.com/account/login",
+  mode: "connect",
+  optional: true,
+};
+
 test("Minutes offers saved-address sign-in only on its open location page", () => {
   const page = require("../search.ts").setupPage("flipkart-minutes", "address");
   const label = "Sign in to Flipkart for your saved addresses, optional";
@@ -1939,9 +1946,10 @@ test("Minutes offers saved-address sign-in only on its open location page", () =
     ["guest", 1],
     ["signed-in", 0],
   ] as const) {
-    const { renderer } = renderScreen(
+    const openPage = test.mock.fn();
+    const { renderer, press } = renderScreen(
       "Stores",
-      { page, session },
+      { page, session, openPage },
       {},
       "StorePage",
     );
@@ -1949,8 +1957,53 @@ test("Minutes offers saved-address sign-in only on its open location page", () =
       renderer.root.findAllByProps({ accessibilityLabel: label }).length,
       count,
     );
+    if (count) {
+      press(label);
+      assert.deepEqual(
+        { ...openPage.mock.calls[0]?.arguments[0] },
+        minutesLogin,
+      );
+    }
     act(() => renderer.unmount());
   }
+});
+
+test("the optional Minutes sign-in claims no need, and leads back to the address page", () => {
+  const login = renderScreen(
+    "Stores",
+    { page: minutesLogin, locality: "Sample Area" },
+    {},
+    "StorePage",
+  );
+  const shown = JSON.stringify(login.renderer.toJSON());
+  assert.match(
+    shown,
+    /Signing in is optional. Tap Done to choose your delivery location./,
+  );
+  assert.doesNotMatch(shown, /to see prices/);
+  act(() => login.renderer.unmount());
+
+  const { app } = liveApp(lines);
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() =>
+    app
+      .find("chooser")
+      .props.open(
+        require("../search.ts").setupPage("flipkart-minutes", "address"),
+      ),
+  );
+  act(() => app.find("page").props.openPage(minutesLogin));
+  assert.equal(app.find("page").props.page.uri, minutesLogin.uri);
+  act(() => app.find("page").props.done());
+  assert.deepEqual(
+    { ...app.find("page").props.page },
+    {
+      provider: "flipkart-minutes",
+      uri: "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
+      mode: "address",
+    },
+  );
+  act(() => app.renderer.unmount());
 });
 
 test("first-run sync leaves Instamart for a visible visit", () => {

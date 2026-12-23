@@ -1857,6 +1857,7 @@ function Compare() {
         <StorePage
           observe={observe}
           session={sessions?.[page.provider]}
+          openPage={setPage}
           displayArea={area}
           synced={() => markSynced(page.provider)}
           pin={area?.pin}

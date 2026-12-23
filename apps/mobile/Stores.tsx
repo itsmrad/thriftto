@@ -394,6 +394,8 @@ export type Visible = {
   provider: Provider;
   uri: string;
   mode: "connect" | "address" | "fix" | "buy" | "checkout" | "session";
+  /** A sign-in the user chose: no page asked for it. */
+  optional?: true;
 };
 
 export function connectionLabel(provider: Provider, state: Connection) {
@@ -415,6 +417,7 @@ export function connectionLabel(provider: Provider, state: Connection) {
 export function StorePage({
   observe,
   session,
+  openPage,
   displayArea,
   background = false,
   synced,
@@ -436,6 +439,7 @@ export function StorePage({
   displayArea?: Area | undefined;
   observe?: ReturnType<typeof useConnected>["observe"];
   session?: Session | "price-gate" | undefined;
+  openPage?: (next: Visible) => void;
   background?: boolean;
   synced?: () => void;
   /** The store took the location; only its prices are left to check. */
@@ -1145,7 +1149,7 @@ export function StorePage({
                       : `You'll sign in on ${name} to check out.`
                     : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
                   : chooseAddress
-                    ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
+                    ? `${page.optional ? "Signing in is optional" : page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
                     : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
             </Text>
           )}
@@ -1188,6 +1192,14 @@ export function StorePage({
                     : `Sign in on ${name} for saved addresses and faster checkout`
                 }
                 onPress={() => {
+                  // Minutes' page has no sign-in button of its own; "Done" there leads back.
+                  if (page.provider === "flipkart-minutes")
+                    return openPage?.({
+                      provider: page.provider,
+                      uri: "https://www.flipkart.com/account/login",
+                      mode: "connect",
+                      optional: true,
+                    });
                   setNotice(
                     `Use ${name}’s sign-in option, then set your delivery location.`,
                   );
