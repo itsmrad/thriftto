@@ -70,7 +70,10 @@ test("instamart: sharing the location is left to the user, and the old place sta
 
 for (const provider of PROVIDERS.filter((name) => name !== "instamart"))
   test(`${provider}: "Sync to stores" replaces another place in the store's header and confirms the new one`, async (t) => {
-    const { ui, page, host, said } = await putBack(t, provider);
+    const { ui, page, host, said } = await putBack(t, provider, {
+      // At Amazon only the control with its known mark is pressed, never a part of it.
+      ...(provider === "amazon-now" && { handler: "#bar" }),
+    });
     assert.match(page.header(), new RegExp(`${ours.area}|${ours.pin}`));
     assert.doesNotMatch(page.header(), /Karol Bagh|110005|New Delhi/);
     assert.ok(!page.presses.includes("elsewhere"), page.presses.join());
@@ -91,6 +94,12 @@ for (const provider of PROVIDERS)
   test(`${provider}: "Sync to stores" that can't open the picker names the next step`, async (t) => {
     const { ui, page } = await putBack(t, provider, { events: ["touchstart"] });
     assert.match(page.header(), /Karol Bagh|110005/);
+    // Now's home goes on to amazon.in, where a guest can type the PIN.
+    if (provider === "amazon-now")
+      return assert.equal(
+        webOf(ui, provider).source.uri,
+        "https://www.amazon.in/",
+      );
     const { name } = STORES[provider];
     ui.label(new RegExp(`^${name}, Set location`));
     assert.doesNotMatch(ui.text(), /Location synced/);
