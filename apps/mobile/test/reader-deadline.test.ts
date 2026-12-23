@@ -435,6 +435,33 @@ test("a page without a readable product is never no matches, at any store", (t) 
   assert.equal(seen.outcome, "unreadable");
 });
 
+test("a page of placeholders is never no matches and never counted, at any store", (t) => {
+  // Constructed: grey boxes without a word, from the time the page is ready until the end.
+  const boxes = '<div class="shimmer"><div></div><div></div></div>'.repeat(8);
+  for (const provider of PROVIDERS)
+    for (const end of [1_000, 6_900, 7_000, 9_000]) {
+      const run = play(t, {
+        provider,
+        ends: [end],
+        ...(provider === "amazon-now" && { at: nowResults }),
+        page: () => boxes,
+      });
+      const name = `${provider}, ready at ${end}`;
+      // At 7 s the whole wait ends with the app's limit, and the limit wins: "Didn't load".
+      assert.equal(
+        run.outcome,
+        end === 7_000 ? "timed_out" : "unreadable",
+        name,
+      );
+      assert.equal(replied(run.result), false, name);
+      assert.deepEqual(
+        missingStores({ [provider]: run.result }, [provider]),
+        [...PROVIDERS],
+        name,
+      );
+    }
+});
+
 test('BigBasket\'s "0 Items" is never no matches, and cards beside it still count', (t) => {
   const at = (provider: Provider, html: string) =>
     play(t, { provider, ends: [1_000], page: () => html });
