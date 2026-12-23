@@ -66,6 +66,8 @@ type Target = {
   /** The user says the place is set. */
   done?: boolean;
   askAccount?: boolean;
+  /** How often this set-up has pressed amazon.in's PIN link before the page loaded itself again. */
+  pinPresses?: number;
   /** The set-up that follows the user's own choice of a place. */
   placed?: boolean;
   /** A test's way past the permission switch. */
@@ -1301,10 +1303,11 @@ export function sync() {
   let applied = false;
   let pinShown = false;
   let selected = false;
-  /** amazon.in's PIN link: the one that was pressed, in which look, and how often. */
+  /** amazon.in's PIN link: the one that was pressed, its words and target, in which look, and how often. */
   let pinLink: HTMLElement | undefined;
+  let pinSays = "";
   let pinTick = 0;
-  let pinPresses = 0;
+  let pinPresses = target.pinPresses ?? 0;
   let confirmed = false;
   // One press per sync: after a reload the sheet is not opened or answered again.
   let detected =
@@ -1645,20 +1648,24 @@ export function sync() {
         pinPresses = 3;
       } else if (link) {
         if (__DEV__ && !pinPresses) note("pin-window");
+        const says = `${label(link)} ${link.getAttribute("href")}`;
         // Amazon may not listen yet when its window opens: the same link again after 1.5 s, three times at most.
         if (
           links.length === 1 &&
-          (!pinLink || (link === pinLink && ticks - pinTick >= 4)) &&
+          (!pinLink ||
+            (link === pinLink && says === pinSays && ticks - pinTick >= 4)) &&
           pinPresses < 3 &&
           known(link) &&
           pressable(link)
         ) {
           selected = true;
           pinLink = link;
+          pinSays = says;
           pinTick = ticks;
           pinPresses++;
           if (__DEV__) note(`pin-link-${pinPresses}`);
-          if (!press(link, "step")) return verdict("manual");
+          if (!press(link, "step", () => post("pin-press")))
+            return verdict("manual");
           return setTimeout(step, 600);
         }
       }

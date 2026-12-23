@@ -469,8 +469,6 @@ test("an offer to sign in for the cart, a checkout or items added before is no w
       "Login to proceed to checkout",
       "Sign in to continue shopping",
       "Log in to continue with your order",
-      // The strip above Amazon Now's products, which a guest can buy.
-      "Sign in to see products and offers available near you",
     ]) {
       // There it is the wall itself.
       if (provider === "instamart" && /shopping$/.test(words)) continue;
@@ -484,9 +482,34 @@ test("an offer to sign in for the cart, a checkout or items added before is no w
       "Sign in to view our products",
       "Login to see all results",
       "Sign in to continue to the store",
+      "Log in to view prices and offers available near you",
+      "Sign in to see products and offers",
     ])
       assert.equal(read(`<p>${words}</p>`), "login", provider + words);
+    const strip = "Sign in to see products and offers available near you";
+    assert.equal(read(`<p>${strip}</p>`), "login", provider);
   }
+});
+
+test("Amazon's strip above products that a guest can buy is no wall, and only those exact words are exempt", (t) => {
+  const read = (words: string) =>
+    play(t, {
+      provider: "amazon-now",
+      ends: [1_000],
+      page: () => `<p>${words}</p>`,
+      at: nowResults,
+    }).result.diagnostic ?? "";
+  const unproven = / · searchIncomplete$/;
+  assert.doesNotMatch(
+    read("Sign in to see products and offers available near you"),
+    unproven,
+  );
+  for (const words of [
+    "Sign in to see products and offers",
+    "Sign in to see prices and offers available near you",
+    "Sign in to see products",
+  ])
+    assert.match(read(words), unproven, words);
 });
 
 test("Instamart's own wall for a guest is a sign-in: its words, and no product by the last look", (t) => {

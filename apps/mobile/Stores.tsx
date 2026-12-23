@@ -812,11 +812,21 @@ export function StorePage({
   /** Amazon Now's way to amazon.in: whether to ask who is there, and what it said. */
   const askAccount = useRef(false);
   const signedIn = useRef(false);
+  /** Until amazon.in's own load starts, what comes is still the page it leaves. */
+  const leaving = useRef(false);
+  /** Now's home has answered, so on the open page a sign-in that follows is the user's own tap. */
+  const homeSaid = useRef(false);
+  /** How often amazon.in's PIN link was pressed in this set-up, also before the page loaded itself again. */
+  const pinPresses = useRef(0);
   /** False after a check or a refusal: only the user's own retry goes there again. */
   function goToAmazon() {
     if (halted.current) return false;
     clearTimeout(silence.current);
     opened.current = false;
+    leaving.current = askAccount.current = true;
+    // The page it leaves may still be read: its answer counts no more.
+    channel.current = "";
+    setSyncing(false);
     observe?.(page.provider, "recheck");
     setUri("https://www.amazon.in/");
     return true;
@@ -829,10 +839,12 @@ export function StorePage({
       !signInRedirect(page.uri, url)
     )
       return false;
-    // Already on its way there: this is still the page it leaves.
-    return addressUrl === page.uri
-      ? goToAmazon()
-      : !opened.current && !halted.current;
+    if (addressUrl !== page.uri) return leaving.current && !halted.current;
+    return (background || !homeSaid.current) && goToAmazon();
+  }
+  function arrived(url: string) {
+    if (addressUrl !== page.uri && samePlacePage(url, addressUrl))
+      leaving.current = false;
   }
   /** The address the page shows now: a store moves on by itself. */
   const shown = useRef(page.uri);
@@ -962,6 +974,8 @@ export function StorePage({
   function reload() {
     halted.current = false;
     askAccount.current = signedIn.current = false;
+    leaving.current = homeSaid.current = false;
+    pinPresses.current = 0;
     begun.current = {};
     settled.current = false;
     opened.current = false;
@@ -1075,6 +1089,7 @@ export function StorePage({
           ...(page.placed && { placed: true }),
           ...(pressed.current && { shared: pressed.current }),
           ...(askAccount.current && { askAccount: true }),
+          ...(pinPresses.current && { pinPresses: pinPresses.current }),
           check: check || checkOnly,
           ...(checkOnly && { waits: true }),
           ...(done && { done: true }),
@@ -1111,6 +1126,7 @@ export function StorePage({
       () => {
         channel.current = "";
         setSyncing(false);
+        homeSaid.current = true;
         if (blank) return onBlank();
         setNotice({ text: `Finish location on ${name}` });
         onTimeout("address", true);
@@ -1318,14 +1334,19 @@ export function StorePage({
             onNavigationStateChange: ({ url }: { url: string }) => {
               // Another address, such as about:blank or an app link, doesn't tell whose page it is.
               const web = URL.parse(url);
-              if (web && /^https?:$/.test(web.protocol))
-                setShownHost(web.hostname);
+              if (!web || !/^https?:$/.test(web.protocol)) return;
+              setShownHost(web.hostname);
+              // The order page can follow a sign-in without a load.
+              setCheckoutLogin(signInRedirect(page.uri, url));
             },
           }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return sameStart(nativeEvent.url);
             freshLoad.current = true;
-            if (nativeEvent.url) shown.current = nativeEvent.url;
+            if (nativeEvent.url) {
+              shown.current = nativeEvent.url;
+              arrived(nativeEvent.url);
+            }
             // Counted before the page says whether it is a new one: a page that loads itself again may never say.
             if (same === undefined && endless("start", nativeEvent.url)) return;
             if (sync && !design.ios && same === undefined) {
@@ -1453,6 +1474,10 @@ export function StorePage({
                 return;
               }
               if (state === "waiting") return setBlank(true);
+              if (state === "pin-press") {
+                pinPresses.current++;
+                return;
+              }
               if (state.startsWith("place:")) {
                 header.current = parseHeader(state.slice(6));
                 return;
@@ -1468,10 +1493,8 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
-              if (state === "no-control" && goToAmazon()) {
-                askAccount.current = true;
-                return;
-              }
+              homeSaid.current = true;
+              if (state === "no-control" && goToAmazon()) return;
               // Signed in there: go on as before, with the place unconfirmed.
               if (state === "signed-in") signedIn.current = true;
               if (
@@ -1583,6 +1606,7 @@ export function StorePage({
           },
           onLoad: function load(event) {
             shown.current = event.nativeEvent.url;
+            arrived(shown.current);
             if (identity.wait(() => load(event))) return;
             if (endless("load", shown.current)) return setLoaded(true);
             noteSignIn(event.nativeEvent.url);

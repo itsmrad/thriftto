@@ -31,7 +31,7 @@ const answers = (posted: string[], places?: string[]) => (text: string) => {
   const place = /^thriftto-location:\w+:place:(.*)$/s.exec(text)?.[1];
   if (place) places?.push(place);
   // A note on the way, not a result.
-  else if (!text.endsWith(":choosing")) posted.push(text);
+  else if (!/:(?:choosing|pin-press)$/.test(text)) posted.push(text);
 };
 
 test("Minutes and Now start at the address page, including a saved old login", () => {
@@ -3479,7 +3479,11 @@ function onAmazon(
     readAgain = false,
     provider = "amazon-now",
     link = '<a id="GLUXMobilePostalCodeLink">Enter a pincode</a>',
+    pinPresses = 0,
+    onTap = () => {},
   }: Partial<{
+    pinPresses: number;
+    onTap: (tapped: Element) => void;
     url: string;
     at: string;
     script: string;
@@ -3509,9 +3513,10 @@ function onAmazon(
     },
   });
   Object.assign(document, { elementFromPoint: () => front });
-  document.addEventListener("click", (event) =>
-    tapped.push((event.target as Element).id),
-  );
+  document.addEventListener("click", (event) => {
+    tapped.push((event.target as Element).id);
+    onTap(event.target as Element);
+  });
   // Pages share one prototype, and an earlier test may have replaced its click.
   dom.HTMLElement.prototype.click = function (this: Element) {
     this.dispatchEvent(new dom.Event("click", { bubbles: true }));
@@ -3533,6 +3538,7 @@ function onAmazon(
       token: "test",
       check,
       waits: readAgain,
+      pinPresses,
       ...(new URL(url).pathname === "/" && { askAccount: true }),
     },
     Event: dom.Event,
@@ -3577,6 +3583,30 @@ test("amazon.in is touched only for a guest, and only after its account control 
     assert.equal(run.last, word, page);
     assert.deepEqual(run.tapped, [], page);
   }
+});
+
+test("amazon.in's PIN link is pressed again only while it is the same one, three times in a whole set-up", () => {
+  const id = "GLUXMobilePostalCodeLink";
+  const link = `<a id="${id}" href="javascript:void(0)">Enter a pincode</a>`;
+  const presses = (more: Parameters<typeof onAmazon>[1] = {}) => {
+    const run = onAmazon(signIn, { link, ...more });
+    assert.notEqual(run.last, "synced");
+    return run.tapped.filter((tapped) => tapped === id).length;
+  };
+  assert.equal(presses(), 3);
+  assert.equal(presses({ pinPresses: 2 }), 1);
+  assert.equal(presses({ pinPresses: 3 }), 0);
+  const changes: Record<string, (tapped: Element) => void> = {
+    "other words": (el) => {
+      el.textContent = "Change location";
+    },
+    "another target": (el) => el.setAttribute("href", "/gp/cart/view.html"),
+    "another link": (el) => el.replaceWith(el.cloneNode(true)),
+    "a second one": (el) => el.after(el.cloneNode(true)),
+  };
+  for (const [name, onTap] of Object.entries(changes))
+    assert.equal(presses({ onTap }), 1, name);
+  assert.equal(presses({ link: link + link }), 0, "two from the start");
 });
 
 test("the name on Amazon's account control is in no message", () => {

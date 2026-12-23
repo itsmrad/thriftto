@@ -32,6 +32,8 @@ function asks(
   );
   if (field.matches('[type="password"]') || /one-time-code/.test(hint))
     return "secret";
+  // Amazon's PIN field, whatever keypad it asks for.
+  if (field.id === "GLUXZipUpdateInput") return "location";
   if (
     /location|pin[\s_-]*code|postal|address|locality|landmark|\b(?:area|city|society)\b/i.test(
       hint,
@@ -66,7 +68,16 @@ const signInWords =
 /** The page's own words that it shows no prices, products or results without a sign-in.
  * An offer, as for saved addresses, the cart or a checkout, is none. */
 export const signInWall =
-  /\b(?:log|sign)[- ]?in (?:or (?:sign|log)[- ]?(?:up|in) )?to (?:(?:continue|proceed)\b(?! (?:shopping|(?:to|with) (?:your |the )?(?:checkout|cart|basket|bag|order|payment)))|(?:see|view|check) (?:the |our |all )?(?:prices?|products?|results)\b(?! (?:(?:in|from) your|you|and offers available near you)\b))/i;
+  /\b(?:log|sign)[- ]?in (?:or (?:sign|log)[- ]?(?:up|in) )?to (?:(?:continue|proceed)\b(?! (?:shopping|(?:to|with) (?:your |the )?(?:checkout|cart|basket|bag|order|payment)))|(?:see|view|check) (?:the |our |all )?(?:prices?|products?|results)\b(?! (?:(?:in|from) your|you)\b))/i;
+/** amazon.in says this to every guest, above the products it does show. */
+const amazonStrip =
+  /\bsign in to see products and offers available near you\b/gi;
+export const walled = (text: string) =>
+  signInWall.test(
+    location.href.startsWith("https://www.amazon.in/")
+      ? text.replace(amazonStrip, "")
+      : text,
+  );
 const typingWords =
   /\b(?:enter|verify|confirm|type)\b[^.!?]{0,30}\b(?:phone|mobile|number|code|digits)\b/i;
 /** On a button: another way to sign in than those words. */
@@ -173,7 +184,7 @@ function signInSheet(layer: HTMLElement) {
       (fields.includes("phone") ||
         (fields.includes("mail") && !mailOffer(layer)) ||
         offersSignIn(layer) ||
-        signInWall.test(wording(layer))))
+        walled(wording(layer))))
   );
 }
 

@@ -1050,7 +1050,12 @@ async function overlayReplay(page, mine) {
  * amazon.in's window for a guest's place, built from what a tester read there on a phone; the words of the other
  * rows, too. `misses`: how many presses of the PIN link the page lets pass before it listens.
  */
-async function amazonWindow(page, misses, script, { refuses, old = "" } = {}) {
+async function amazonWindow(
+  page,
+  misses,
+  script,
+  { refuses, old = "", type = "text", late } = {},
+) {
   const url = "https://www.amazon.in/";
   await page.setViewportSize({ width: 390, height: 800 });
   await load(
@@ -1067,11 +1072,11 @@ async function amazonWindow(page, misses, script, { refuses, old = "" } = {}) {
       <div id="GLUXSignIn"><a class="a-link-normal" href="javascript:void(0)">Sign in to see your addresses</a></div>
       <div id="GLUXMobilePostalCodeLink" class="a-spacing-medium a-declarative" role="link"><a class="a-link-normal" href="javascript:void(0)">Enter an Indian pincode</a></div>
       <div id="GLUXLocate"><a class="a-link-normal" href="javascript:void(0)">Use my current location</a></div>
-      <div id="GLUXZipUpdate" hidden><input id="GLUXZipUpdateInput" class="GLUX_Full_Width_Mobile_Zip" value="${old}"><input type="submit" value="Apply"></div>
+      <div id="GLUXZipUpdate" hidden><input id="GLUXZipUpdateInput" type="${type}" class="GLUX_Full_Width_Mobile_Zip" value="${old}"><input type="submit" value="Apply"></div>
     </div>`,
   );
   await page.evaluate(
-    ([misses, refuses]) => {
+    ([misses, refuses, late]) => {
       const at = (id) => document.getElementById(id);
       const [core, link, zip] = [
         at("GLUXMobileCore"),
@@ -1089,6 +1094,12 @@ async function amazonWindow(page, misses, script, { refuses, old = "" } = {}) {
       };
       at("glow-ingress-block").addEventListener("click", () => {
         show(true);
+        if (!late) return;
+        // Something of the page still lies on the window.
+        const veil = document.createElement("div");
+        veil.style = "position:fixed;inset:0;z-index:11";
+        document.body.append(veil);
+        setTimeout(() => veil.remove(), 1500);
       });
       window.times = [];
       link.addEventListener("click", () => {
@@ -1107,7 +1118,7 @@ async function amazonWindow(page, misses, script, { refuses, old = "" } = {}) {
           `Deliver to Sample City ${at("GLUXZipUpdateInput").value}`;
       });
     },
-    [misses, refuses],
+    [misses, refuses, late],
   );
   const target = {
     provider: "amazon-now",
@@ -1173,14 +1184,17 @@ for (const engine of [chromium, webkit]) {
       page.setDefaultTimeout(25_000);
       return amazonWindow(page, misses, script, more);
     };
-    const [once, late, never, traced, refused, refilled] = await Promise.all([
-      run(0),
-      run(2),
-      run(9),
-      run(2, locationDebugScript),
-      run(0, locationScript, { refuses: true }),
-      run(0, locationScript, { old: "110001" }),
-    ]);
+    const [once, late, never, traced, refused, refilled, tel, under] =
+      await Promise.all([
+        run(0),
+        run(2),
+        run(9),
+        run(2, locationDebugScript),
+        run(0, locationScript, { refuses: true }),
+        run(0, locationScript, { old: "110001" }),
+        run(0, locationScript, { type: "tel" }),
+        run(0, locationScript, { late: true }),
+      ]);
     const [header, link, apply] = [
       "glow-ingress-block",
       "GLUXMobilePostalCodeLink",
@@ -1213,6 +1227,12 @@ for (const engine of [chromium, webkit]) {
       [[header, link, apply], "synced", "Deliver to Sample City 560038"],
       "the field still holds the old PIN: only the new one is applied",
     );
+    for (const [name, page] of Object.entries({ tel, under }))
+      assert.deepEqual(
+        [page.pressed, page.last],
+        [[header, link, apply], "synced"],
+        name,
+      );
     assert.deepEqual(
       traced.traced.filter((step) => step.startsWith("pin-")),
       ["pin-window", "pin-link-1", "pin-link-2", "pin-link-3", "pin-field"],

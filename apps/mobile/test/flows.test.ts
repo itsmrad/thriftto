@@ -8989,6 +8989,131 @@ test("a guest whom Now's home sends to sign in gets the PIN on amazon.in, howeve
   act(() => now.renderer.unmount());
 });
 
+test("a sign-in that amazon.in itself sends to is never swallowed once its load has started", () => {
+  const claim = `${amazonIn}ax/claim?arb=1`;
+  for (const background of [true, false])
+    for (const sent of [true, false])
+      for (const late of [true, false]) {
+        const name = `${background} ${sent} ${late}`;
+        const now = nowSetup({ background });
+        const ask = () => {
+          let allowed: unknown;
+          act(() => {
+            allowed = now.web().onShouldStartLoadWithRequest({
+              url: claim,
+              isTopFrame: true,
+            });
+          });
+          return allowed;
+        };
+        if (sent) now.bounce();
+        else {
+          now.load(nowHomePage);
+          now.say("no-control");
+        }
+        assert.equal(now.web().source.uri, amazonIn, name);
+        // Still the page it leaves.
+        assert.equal(ask(), false, name);
+        assert.equal(now.unverified.mock.callCount(), 0, name);
+        now.event("onLoadStart", amazonIn);
+        if (late) now.load(claim);
+        else assert.equal(ask(), !background, name);
+        assert.equal(now.web().source.uri, amazonIn, name);
+        if (background)
+          assert.equal(
+            now.unverified.mock.calls[0]?.arguments[0],
+            "login",
+            name,
+          );
+        act(() => now.renderer.unmount());
+      }
+});
+
+test("on the open page the user's own Sign in on Now's home opens, once the set-up has answered there", () => {
+  const claim = `${amazonIn}ax/claim?arb=1`;
+  const now = nowSetup({ background: false });
+  now.load(nowHomePage);
+  now.say("manual");
+  const request = { url: claim, isTopFrame: true };
+  assert.equal(now.web().onShouldStartLoadWithRequest(request), true);
+  now.load(claim);
+  assert.equal(now.web().source.uri, nowHomePage);
+  act(() => now.renderer.unmount());
+  // After a refusal on the way it is the user's tap too.
+  const refused = nowSetup({ background: false });
+  refused.load(nowHomePage);
+  refused.say("no-control");
+  refused.refuse(403);
+  assert.equal(refused.web().onShouldStartLoadWithRequest(request), true);
+  act(() => refused.renderer.unmount());
+});
+
+test("a sign-in page the user opens at Amazon Now themselves is never sent to amazon.in", () => {
+  const now = nowSetup({
+    page: require("../search.ts").setupPage("amazon-now", "login"),
+    background: false,
+  });
+  const start = now.web().source.uri;
+  const request = { url: `${amazonIn}ap/signin`, isTopFrame: true };
+  assert.equal(now.web().onShouldStartLoadWithRequest(request), true);
+  now.load(request.url);
+  assert.equal(now.web().source.uri, start);
+  act(() => now.renderer.unmount());
+});
+
+test("presses of amazon.in's PIN link count for the whole set-up, also after the page loads itself again", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  assert.doesNotMatch(now.scripts.at(-1) ?? "", /"pinPresses":\d/);
+  now.say("pin-press");
+  now.say("pin-press");
+  now.event("onLoadStart", amazonIn);
+  act(() =>
+    now.web().onMessage({
+      nativeEvent: { url: amazonIn, data: "thriftto-document:job:new" },
+    }),
+  );
+  now.load(amazonIn);
+  assert.match(now.scripts.at(-1) ?? "", /"pinPresses":2/);
+  assert.equal(now.unverified.mock.callCount(), 0);
+  act(() => now.renderer.unmount());
+});
+
+test("a checkout says whether it ends at a sign-in, also where the page moves on without a load", () => {
+  const uri = cart.CHECKOUT_PAGES.blinkit.url;
+  for (const by of ["button", "back"]) {
+    const close = test.mock.fn();
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page: { provider: "blinkit", mode: "checkout", uri }, close },
+      {},
+      "StorePage",
+    );
+    const leave = () => {
+      const [node] = renderer.root.findAll(({ props }) =>
+        by === "back"
+          ? props.onRequestClose
+          : props.accessibilityLabel === "Close Blinkit" && props.onPress,
+      );
+      assert.ok(node);
+      act(() => (node.props.onRequestClose ?? node.props.onPress)());
+      return close.mock.calls.at(-1)?.arguments[0];
+    };
+    const url = "https://blinkit.com/login";
+    act(() => find("web").props.onLoad({ nativeEvent: { url } }));
+    assert.equal(leave(), true, by);
+    act(() =>
+      find("web").props.onNavigationStateChange({
+        url: "https://blinkit.com/order/1",
+      }),
+    );
+    assert.equal(leave(), false, by);
+    act(() => renderer.unmount());
+  }
+});
+
 test("Amazon Now's place is set though Amazon adds a query, also after the PIN reloads the page", () => {
   for (const background of [true, false]) {
     const now = nowSetup({ background });
@@ -9146,13 +9271,13 @@ test("after a check page or a refusal Amazon Now is not tried on amazon.in", () 
       assert.equal(now.searches.length, 0);
       act(() => now.renderer.unmount());
     }
-  // Amazon sending the home page to sign-in means a guest: unchanged.
+  // Amazon sending the home page to sign-in: who is there is still asked first.
   const sent = nowSetup();
   sent.load(nowHomePage);
   sent.bounce();
   assert.equal(sent.web().source.uri, amazonIn);
   sent.load(amazonIn);
-  assert.doesNotMatch(sent.scripts.at(-1) ?? "", /"askAccount"/);
+  assert.match(sent.scripts.at(-1) ?? "", /"askAccount":true/);
   act(() => sent.renderer.unmount());
 });
 

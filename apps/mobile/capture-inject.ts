@@ -3,7 +3,7 @@ import {
   interruption,
   minutesListing,
   signInFacts,
-  signInWall,
+  walled,
 } from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
 import {
@@ -272,7 +272,7 @@ function poll() {
       : !nowStore &&
         !found &&
         (page === "ok" || page === "location") &&
-        ((elapsed >= full && signInWall.test(rendered())) ||
+        ((elapsed >= full && walled(rendered())) ||
           (elapsed >= wait && instamartWall()))
   ) {
     page = "login";
@@ -330,7 +330,7 @@ function poll() {
   const unproven =
     page === "ok" &&
     !seen &&
-    (signInWall.test(rendered()) ||
+    (walled(rendered()) ||
       /\b(?:log|sign)[- ]?in\b[\s\S]*\b(?:log|sign)[- ]?in\b/i.test(
         rendered(),
       ));
