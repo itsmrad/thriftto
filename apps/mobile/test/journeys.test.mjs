@@ -3075,3 +3075,273 @@ test("an early search clears a stop only when it starts that store's page", asyn
   await openStores(ui);
   ui.label(/^Blinkit, Connected/);
 });
+
+/**
+ * A set-up of all seven stores on the simulated clock. `plan` says when a store's place page first says it is there
+ * (`ready`), has loaded (`load`) and answers (`answers`), in ms from its start; `null` is never. `at` runs once at its time.
+ */
+async function timed(t, plan = () => ({}), until = 600_000) {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const ui = await launch(t, false, []);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  const pages = [];
+  const open = new Map();
+  const tries = {};
+  let now = 0;
+  const run = async (end) => {
+    for (; now <= end; now += 500, await ui.tick(500)) {
+      const seen = new Set();
+      for (const { source } of ui.webs()) {
+        const url = source.uri;
+        const web = () => ui.webs().find((w) => w.source.uri === url);
+        if (!web()) continue;
+        // An address that changes within a page is still that page.
+        const provider = PROVIDERS.find((p) =>
+          new URL(url).hostname.endsWith(domains[p]),
+        );
+        const key = `${provider}#${ui.loads.filter((u) => new URL(u).hostname.endsWith(domains[provider])).length}`;
+        seen.add(key);
+        let page = open.get(key);
+        if (!page) {
+          const place =
+            !!web().injectedJavaScript?.includes("location-ready") ||
+            !web().injectedJavaScript;
+          if (place) tries[provider] = (tries[provider] ?? 0) + 1;
+          page = {
+            provider,
+            place,
+            from: now,
+            done: {},
+            first: web(),
+            ...(place && {
+              ready: 1000,
+              answers: 1500,
+              load: 2000,
+              ...plan(provider, tries[provider]),
+            }),
+          };
+          open.set(key, page);
+          pages.push(page);
+          await act(async () => web().onLoadStart?.({ nativeEvent: { url } }));
+        }
+        page.to = now + 500;
+        const age = now - page.from;
+        const due = (what) =>
+          web() &&
+          page[what] != null &&
+          age >= page[what] &&
+          !page.done[what] &&
+          (page.done[what] = true);
+        if (!page.place) {
+          if (age < 2000) continue;
+          if (provider === "blinkit")
+            await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+          else await priced("login")(ui, web());
+          continue;
+        }
+        if (due("at")) await page.run(ui, web());
+        if (due("ready"))
+          await ui.send(web(), "thriftto-location-ready");
+        if (due("load"))
+          await act(async () =>
+            web().onLoad({ nativeEvent: { url: web().source.uri } }),
+          );
+        const script = web() && ui.script(web().source.uri);
+        if (script && due("answers")) {
+          const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+          await ui.send(web(), `thriftto-location:${token}:synced`);
+        }
+      }
+      for (const key of open.keys()) if (!seen.has(key)) open.delete(key);
+    }
+  };
+  await run(until);
+  const of = (provider) => pages.filter((p) => p.provider === provider);
+  return {
+    ui,
+    run,
+    pages,
+    of,
+    /** How long each place page of a store was held. */
+    held: (provider) =>
+      of(provider)
+        .filter((p) => p.place)
+        .map((p) => p.to - p.from),
+    ended: (but = []) =>
+      Math.max(...pages.filter((p) => !but.includes(p.provider)).map((p) => p.to)),
+  };
+}
+const silent = { ready: null, load: null, answers: null };
+const connectedRow = (ui) => ui.label(/^Blinkit, Connected/);
+
+test("a silent set-up page gives up its place after 1x when a store waits, and its second try keeps 3x", async (t) => {
+  const { pages, held, of } = await timed(t, (p) =>
+    p === "blinkit" ? silent : {},
+  );
+  assert.deepEqual(held("blinkit"), [15_000, 45_000]);
+  assert.equal(of("blinkit").length, 2);
+  // The next store starts then.
+  assert.ok(pages.some((p) => p.from === 15_000));
+});
+test("with nobody waiting, a silent page keeps 3x on both tries", async (t) => {
+  const { held } = await timed(t, (p) => (p === "jiomart" ? silent : {}));
+  assert.deepEqual(held("jiomart"), [60_000, 60_000]);
+});
+for (const [sign, plan] of [
+  ["says it is there", { ready: 14_500, answers: 25_000, load: null }],
+  ["has loaded", { ready: null, load: 14_500, answers: 25_000 }],
+])
+  test(`a page that ${sign} just before the limit and answers later isn't cut off`, async (t) => {
+    const { ui, held } = await timed(t, (p) => (p === "blinkit" ? plan : {}));
+    assert.equal(held("blinkit").length, 1);
+    connectedRow(ui);
+  });
+for (const [name, plan] of [
+  ["that would have answered after 17 s", () => ({ ready: 17_000, answers: 17_500 })],
+  [
+    "whose second try answers between 2x and 3x",
+    (attempt) => (attempt === 1 ? silent : { ready: 40_000, answers: 40_500 }),
+  ],
+])
+  test(`a page ${name} is connected on its second try`, async (t) => {
+    const { ui, held } = await timed(t, (p, attempt) =>
+      p === "blinkit" ? plan(attempt) : {},
+    );
+    assert.equal(held("blinkit").length, 2);
+    connectedRow(ui);
+  });
+test("a page given up on is gone, and what it says afterwards counts for nothing", async (t) => {
+  const { ui, run, of } = await timed(
+    t,
+    (p) => (p === "blinkit" ? silent : {}),
+    15_500,
+  );
+  assert.ok(!uris(ui).some((url) => url.includes("blinkit")));
+  const { first } = of("blinkit")[0];
+  const loads = ui.loads.length;
+  await act(async () => {
+    first.onLoad({ nativeEvent: { url: first.source.uri } });
+  });
+  await ui.send(first, "thriftto-location-ready");
+  assert.equal(ui.loads.length, loads);
+  await run(600_000);
+  assert.equal(of("blinkit").length, 2);
+  assert.ok(!ui.labels().some((l) => l.startsWith("Blinkit, Connected")));
+});
+for (const [what, run] of [
+  [
+    "a refusal",
+    (_, web) =>
+      act(async () =>
+        web.onHttpError({
+          nativeEvent: { url: web.source.uri, statusCode: 429 },
+        }),
+      ),
+  ],
+  [
+    "a check page",
+    (_, web) =>
+      act(async () => {
+        web.onShouldStartLoadWithRequest(top(at(web, "/challenge")));
+      }),
+  ],
+  [
+    "a sign-in page",
+    (_, web) =>
+      act(async () => {
+        web.onShouldStartLoadWithRequest(top(at(web, "/login")));
+      }),
+  ],
+])
+  test(`${what} just before the limit is not followed by a second load`, async (t) => {
+    const { ui, of } = await timed(t, (p) =>
+      p === "blinkit" ? { ...silent, at: 14_000, run } : {},
+    );
+    assert.equal(of("blinkit").length, 1);
+    assert.equal(ui.loads.filter((url) => url.includes("blinkit")).length, 1);
+  });
+test("an error status is not silence: that page isn't cut off at 1x", async (t) => {
+  const { held } = await timed(t, (p) =>
+    p === "blinkit"
+      ? {
+          ...silent,
+          at: 14_000,
+          run: (_, web) =>
+            act(async () =>
+              web.onHttpError({
+                nativeEvent: { url: web.source.uri, statusCode: 500 },
+              }),
+            ),
+          answers: null,
+        }
+      : {},
+  );
+  assert.equal(held("blinkit")[0], 45_000);
+});
+test("Amazon Now sent on to Amazon's home page isn't cut off there", async (t) => {
+  const { held } = await timed(t, (p) =>
+    p === "amazon-now"
+      ? {
+          ...silent,
+          at: 5_000,
+          run: (_, web) =>
+            act(async () => {
+              web.onShouldStartLoadWithRequest(
+                top("https://www.amazon.in/ap/signin"),
+              );
+            }),
+          load: 40_000,
+          answers: 41_000,
+        }
+      : {},
+  );
+  assert.equal(held("amazon-now").length, 1);
+  assert.ok(held("amazon-now")[0] > 40_000);
+});
+test("Minutes sent on to its second page keeps the longer limit", async (t) => {
+  const gate =
+    "https://www.flipkart.com/hyperlocal-preview-page?marketplace=HYPERLOCAL&originalUrl=%2Fflipkart-minutes-store";
+  const { held } = await timed(t, (p) =>
+    p === "flipkart-minutes"
+      ? {
+          ...silent,
+          at: 10_000,
+          run: (_, web) =>
+            act(async () => web.onNavigationStateChange({ url: gate })),
+          answers: 20_000,
+        }
+      : {},
+  );
+  assert.equal(held("flipkart-minutes").length, 1);
+});
+test("a silent look at a place keeps 3x, also while another look waits", async (t) => {
+  const ui = await launch(t, false, ["blinkit", "zepto", "bigbasket"]);
+  await openStores(ui);
+  for (const name of ["Blinkit", "Zepto", "BigBasket"]) {
+    await ui.press(`Check sign-in on ${name}`);
+    await ui.press(`Close ${name}`);
+  }
+  const looks = uris(ui);
+  await ui.tick(44_000);
+  assert.deepEqual(uris(ui), looks);
+});
+test("one or two silent stores hold the others up for 1x each at most", async (t) => {
+  const times = {};
+  for (const [name, hanging] of [
+    ["all answer", []],
+    ["Blinkit silent", ["blinkit"]],
+    ["Blinkit and BigBasket silent", ["blinkit", "bigbasket"]],
+  ]) {
+    await t.test(name, async (t) => {
+      const run = await timed(t, (p) => (hanging.includes(p) ? silent : {}));
+      times[name] = { others: run.ended(hanging), all: run.ended() };
+    });
+  }
+  if (process.env.SLOW_TIMES) console.log(times);
+  const normal = times["all answer"].others;
+  assert.ok(times["Blinkit silent"].others <= normal + 15_000);
+  assert.ok(times["Blinkit and BigBasket silent"].others <= normal + 30_000);
+});
