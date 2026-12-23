@@ -18,6 +18,8 @@
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-navigation/bottom-tabs": "7.23.0",
+    "@react-navigation/native": "7.5.4",
     "@thriftto/capture": "workspace:*",
     "@thriftto/comparison": "workspace:*",
     "@thriftto/core": "workspace:*",
@@ -32,6 +34,7 @@
     "react": "19.3.0",
     "react-native": "0.88.2",
     "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
     "react-native-svg": "15.16.0",
     "react-native-webview": "14.0.1"
   },

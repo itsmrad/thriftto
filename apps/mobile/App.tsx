@@ -117,6 +117,7 @@ import {
   startSearch,
   stopped,
 } from "./search";
+import { type GroceryTab, Tabs, tabbed } from "./shell/Tabs";
 import {
   addError,
   addSelection,
@@ -499,7 +500,13 @@ const STORE_REST_MS = 60_000;
 /** `stores`: only these are missing from the search on screen. */
 type Unanswered = { text: string; asked: boolean; stores?: Provider[] };
 
-function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+function Compare({
+  watch,
+  tab,
+}: {
+  watch: RefObject<PlaceWatch | undefined>;
+  tab?: GroceryTab;
+}) {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
@@ -711,6 +718,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       !queue.includes(provider) &&
       !stops[provider],
   );
+  const shopVisit = tab?.visit;
+  // Read now, it could be the place from before the user changes it on the shop's page.
+  const held = tab?.active ? undefined : shopVisit?.provider;
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
@@ -721,7 +731,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     ...queue.filter((store) => !cartOpen || placing.includes(store)),
   ].filter(
     // They wait for the late page, not for a place: JioMart's setup stays alone, also beside it.
-    (store) => !lateStore || (store !== lateStore && store !== "jiomart"),
+    (store) =>
+      store !== held &&
+      (!lateStore || (store !== lateStore && store !== "jiomart")),
   );
   const activeSync =
     working || listSearching || (cartOpen && cartWorking) || page
@@ -885,14 +897,19 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       ])
     : [];
   const atHome = !searched && !(browsing && hints.length);
-  useBack(atHome, queue.length > 0, () => {
-    Keyboard.dismiss();
-    changeDraft("");
-    setQuery("");
-    setResult(undefined);
-    setBrowsing(false);
-    scroll.current?.scrollToOffset({ offset: 0, animated: false });
-  });
+  useBack(
+    atHome,
+    queue.length > 0,
+    () => {
+      Keyboard.dismiss();
+      changeDraft("");
+      setQuery("");
+      setResult(undefined);
+      setBrowsing(false);
+      scroll.current?.scrollToOffset({ offset: 0, animated: false });
+    },
+    tab?.active === false,
+  );
   const loading = Object.values(answers).includes("loading");
   const refused =
     !!refusal || instamartRefused("instamart", storeResults.instamart);
@@ -1058,6 +1075,12 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   useEffect(() => {
     if (visiting) visit(visiting);
   }, [visiting]);
+  useEffect(() => {
+    if (shopVisit) visit(shopVisit.provider);
+  }, [shopVisit]);
+  const busy = tab?.busy;
+  const searchingStores = working || listSearching;
+  useEffect(() => busy?.(searchingStores), [busy, searchingStores]);
 
   function searchStores(
     next: string,
@@ -2710,7 +2733,11 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <PlaceWatchContext value={watch}>
-        <Compare watch={watch} />
+        {tabbed ? (
+          <Tabs grocery={(tab) => <Compare watch={watch} tab={tab} />} />
+        ) : (
+          <Compare watch={watch} />
+        )}
       </PlaceWatchContext>
     </SafeAreaProvider>
   );

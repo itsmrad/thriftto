@@ -9,9 +9,12 @@ export function useBack(
   atHome: boolean,
   settingUp: boolean,
   goHome: () => void,
+  /** Another tab is in front: Back is not for this screen. */
+  behind = false,
 ) {
   const asked = useRef(0);
   const press = useEffectEvent(() => {
+    if (behind) return false;
     if (!atHome) {
       goHome();
       return true;
