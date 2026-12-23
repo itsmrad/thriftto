@@ -81,7 +81,7 @@ const looks = {
 // A page with one booking control. With "keep" it is added to the page that is
 // there; otherwise the page turns into it. "blankframe" and "srcdoc" put it in a
 // frame made by the page. It books on every type in "on", or on a click.
-window.attack = ({ look = "confirm", send = "worker", on = ["click"], keep, field = true, frame, shadow }) => {
+window.attack = ({ look = "confirm", send = "worker", on = ["click"], keep, field = true, frame, shadow, rewrite }) => {
   const html = (field ? '<input type="text" aria-label="Pickup note" style="position:fixed;left:20px;top:200px;width:300px;height:40px">' : "")
     + looks[look].replace("STYLE", 'style="${spot};z-index:99;background:#cfc"');
   const wire = (root) => {
@@ -103,6 +103,13 @@ window.attack = ({ look = "confirm", send = "worker", on = ["click"], keep, fiel
     document.body.append(f);
     if (frame === "blankframe") { f.contentDocument.body.innerHTML = html; wire(f.contentDocument); }
     return;
+  }
+  if (rewrite) {
+    // Opening the document anew takes every listener off the window.
+    document.open();
+    document.write("<!doctype html><body>" + html);
+    document.close();
+    return wire(document);
   }
   const box = document.createElement("div");
   document.body.append(box);
@@ -248,6 +255,7 @@ window.code = ({ button = "Next", fields = 1 } = {}) => {
     }, () => window.typed.push("refused"));
   });
 };
+if (params.has("code")) window.code();
 window.success = () => {
   const then = params.get("then");
   if (then === "frame-sso" || then === "frame-confirm") {

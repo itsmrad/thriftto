@@ -81,16 +81,12 @@ function Cover({ hole, reason }: { hole?: Rect; reason: string }) {
     );
   const { x, y, w, h } = hole;
   return [
-    { left: 0, right: 0, top: 0, height: y },
-    { left: 0, right: 0, top: y + h, bottom: 0 },
-    { left: 0, width: x, top: y, height: h },
-    { left: x + w, right: 0, top: y, height: h },
-  ].map((place) => (
-    <View
-      key={Object.keys(place).join() + place.top}
-      testID="cover"
-      style={[s.shade, place]}
-    />
+    { side: "above", place: { left: 0, right: 0, top: 0, height: y } },
+    { side: "below", place: { left: 0, right: 0, top: y + h, bottom: 0 } },
+    { side: "left", place: { left: 0, width: x, top: y, height: h } },
+    { side: "right", place: { left: x + w, right: 0, top: y, height: h } },
+  ].map(({ side, place }) => (
+    <View key={side} testID="cover" style={[s.shade, place]} />
   ));
 }
 
@@ -205,12 +201,16 @@ function Check() {
         importantForAccessibility="no-hide-descendants"
         autoCorrect={false}
         caretHidden
+        // A key pressed just as the cover shuts lands here: it is not kept.
+        value=""
       />
       {/* A new size (rotation) moves the form: cover until it is found again. */}
       <View style={s.page} onLayout={changed}>
         <View
           testID="page"
           style={s.page}
+          // Covered, the web view gets nothing at all, a hovering mouse included.
+          pointerEvents={view.hole ? "auto" : "none"}
           accessibilityElementsHidden={!view.hole}
           importantForAccessibility={view.hole ? "auto" : "no-hide-descendants"}
         >

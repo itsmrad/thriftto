@@ -15,7 +15,8 @@ const SIGN_IN = "https://accounts.olacabs.com/?cid=x";
 const form = { x: 0, y: 100, w: 390, h: 500, id: 1 };
 const top = (over: object = {}) =>
   JSON.stringify({ t: "top", form, signedIn: "no", page: 1, ...over });
-const frame = (shows = true) => JSON.stringify({ t: "frame", form: shows });
+const frame = (shows = true, unknown = "") =>
+  JSON.stringify({ t: "frame", form: shows, unknown });
 
 function open(at = 1000) {
   let state = check.freshCover();
@@ -50,6 +51,10 @@ test("covered again for every doubt", () => {
     ),
     check.coverView(
       check.coverMessage(state, frame(false), SIGN_IN, 1200),
+      1200,
+    ),
+    check.coverView(
+      check.coverMessage(state, frame(true, "Continue (a)"), SIGN_IN, 1200),
       1200,
     ),
     check.coverView(
@@ -106,7 +111,8 @@ test("an answer counts only from the address it claims to be", () => {
     top({ form: { ...form, w: -1 } }),
     top({ form: { ...form, x: "0" } }),
     top({ extra: "typed text" }),
-    JSON.stringify({ t: "frame", form: true, extra: 1 }),
+    JSON.stringify({ t: "frame", form: true, unknown: "", extra: 1 }),
+    JSON.stringify({ t: "frame", form: true }),
   ]) {
     const state = check.coverMessage(open(), data, BOOK, 1000);
     assert.equal(check.coverView(state, 1000).hole, undefined, data);
@@ -176,6 +182,8 @@ test("nothing names Uber or Rapido, and nothing reads or keeps input", () => {
     "login-check.ts",
     "login-address.ts",
     "login-dom.ts",
+    "login-form.ts",
+    "login-windows.ts",
     "login-look-inject.ts",
     "login-rule-inject.ts",
     "login-taps-inject.ts",
@@ -308,7 +316,10 @@ test("the screen is covered at once and opens a hole only over the form", () => 
   s.press("Open Ola");
   assert.equal(s.by("cover").length, 1);
   assert.equal(s.by("page")[0]?.props.accessibilityElementsHidden, true);
+  // Covered, no touch and no hovering mouse can get to the web view.
+  assert.equal(s.by("page")[0]?.props.pointerEvents, "none");
   uncover(s);
+  assert.equal(s.by("page")[0]?.props.pointerEvents, "auto");
   const covers = s.by("cover").map((node) => node.props.style.at(-1));
   assert.equal(covers.length, 4);
   // No cover reaches into the form; together they are everything around it.
@@ -319,6 +330,32 @@ test("the screen is covered at once and opens a hole only over the form", () => 
     { left: 390, right: 0, top: 100, height: 500 },
   ]);
   assert.equal(s.by("page")[0]?.props.accessibilityElementsHidden, false);
+});
+
+test("a form at the very top still gets four cover pieces, each its own", () => {
+  const s = screen();
+  s.press("Open Ola");
+  const atTop = top({ form: { ...form, y: 0 } });
+  for (const data of [atTop, frame(), atTop])
+    s.send(data, data === atTop ? BOOK : SIGN_IN);
+  const errors: unknown[] = [];
+  const keys = s.by("cover").map((node) => {
+    const { _fiber } = node as unknown as { _fiber: { key: string | null } };
+    if (!_fiber.key) errors.push(node);
+    return _fiber.key;
+  });
+  assert.deepEqual(errors, []);
+  assert.equal(new Set(keys).size, 4);
+});
+
+test("the line says which control on the sign-in page is not known", () => {
+  const s = screen();
+  s.press("Open Ola");
+  s.send(top(), BOOK);
+  s.send(frame(false, "Continue (button)"), SIGN_IN);
+  s.send(top(), BOOK);
+  assert.equal(s.by("cover").length, 1);
+  assert.match(s.text(), /Not known on the sign-in page: Continue \(button\)/);
 });
 
 test("cover returns, and takes the keyboard with it, on each change", () => {

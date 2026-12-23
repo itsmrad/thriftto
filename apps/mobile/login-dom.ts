@@ -47,7 +47,7 @@ export function shown(el: Element) {
   );
 }
 
-function ownText(el: Element) {
+export function ownText(el: Element) {
   let text = "";
   for (const node of el.childNodes)
     if (node.nodeType === 3) text += node.textContent;
@@ -64,28 +64,4 @@ export function riskWords(el: Element) {
 export function isLogIn(el: unknown) {
   const control = el as Element | undefined;
   return control?.id === "login" && /^log in$/i.test(ownText(control));
-}
-
-// In the sign-in frame: a field to type in, and nothing that offers a ride.
-export function formShown() {
-  const all = deep();
-  const field = all.some(
-    (el) =>
-      el.tagName === "INPUT" &&
-      /^(tel|text|number|password|email)$/.test(
-        (el as HTMLInputElement).type,
-      ) &&
-      shown(el),
-  );
-  return (
-    field &&
-    !all.some(
-      (el) =>
-        /^(BUTTON|A|INPUT)$|BUTTON/.test(el.tagName) &&
-        shown(el) &&
-        /\bbook\b|\bride now\b|\brequest (ride|cab|auto|bike)\b/i.test(
-          el.textContent ?? "",
-        ),
-    )
-  );
 }

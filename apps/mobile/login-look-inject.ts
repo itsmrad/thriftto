@@ -5,13 +5,13 @@ import {
   BOOK_ORIGIN,
   deep,
   deepAt,
-  formShown,
   isLogIn,
   RULE,
   riskWords,
   SIGN_IN_ORIGIN,
   shown,
 } from "./login-dom.ts";
+import { noteListeners, signInStep } from "./login-form.ts";
 
 declare const window: Window & {
   webkit?: {
@@ -76,14 +76,21 @@ function formIn(all: Element[]) {
   for (const x of [x1 + 4, (x1 + x2) / 2, x2 - 4])
     for (const y of [y1 + 4, (y1 + y2) / 2, y2 - 4])
       if (deepAt(x, y) !== frame) return null;
-  // No ride row or booking control may be reachable, beside the form or on it.
+  // Nothing at all may lie on the form, however small, and no ride row or booking
+  // control may be reachable beside it.
   for (const el of all) {
-    if (!riskWords(el) || !shown(el)) continue;
-    const rect = el.getBoundingClientRect();
-    const x = rect.left + rect.width / 2;
-    const y = rect.top + rect.height / 2;
-    const hit = deepAt(x, y);
-    if (hit && (hit === el || el.contains(hit))) return null;
+    if (el === frame || !shown(el)) continue;
+    const rect: DOMRect = el.getBoundingClientRect();
+    const left = Math.max(rect.left, x1);
+    const right = Math.min(rect.right, x2);
+    const top = Math.max(rect.top, y1);
+    const bottom = Math.min(rect.bottom, y2);
+    const onForm = left < right && top < bottom;
+    if (!onForm && !riskWords(el)) continue;
+    const hit: Element | null = onForm
+      ? deepAt((left + right) / 2, (top + bottom) / 2)
+      : deepAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    if (hit && hit !== frame && (onForm || el.contains(hit))) return null;
   }
   let id = ids.get(frame);
   if (!id) {
@@ -111,7 +118,12 @@ function report() {
       // Only the frame directly inside the page speaks for the form.
       if (window === window.top || window.parent !== window.top) return;
       if (!ruled) proveRule();
-      send({ t: "frame", form: ruled && formShown() });
+      const { form, unknown } = signInStep();
+      send({
+        t: "frame",
+        form: ruled && form,
+        unknown: ruled ? unknown : "the content rule is not in force",
+      });
       return;
     }
     if (window !== window.top || location.origin !== BOOK_ORIGIN) return;
@@ -145,6 +157,7 @@ function report() {
 
 if (!window.__thrifttoLoginLook) {
   window.__thrifttoLoginLook = true;
+  if (location.origin === SIGN_IN_ORIGIN) noteListeners();
   if (window === window.top && location.origin === BOOK_ORIGIN) {
     window.__thrifttoPressLogin = () => {
       const found = deep().filter(isLogIn);

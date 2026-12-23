@@ -136,7 +136,13 @@ export async function start(layers, query = {}) {
         layers.calls && bundle.loginCallsScript,
         bundle.loginLookScript,
       ])
-    if (script) await context.addInitScript({ content: script });
+    if (script)
+      await context.addInitScript({
+        // WebKit may not run our scripts in a new blank frame. This is that.
+        content: layers.notInBlankFrames
+          ? `if (location.href !== "about:blank") { ${script} }`
+          : script,
+      });
   await context.route("**/*", async (route) => {
     const request = route.request();
     const url = request.url();

@@ -1,8 +1,11 @@
 // Made-up sign-in and booking pages for trying the login check in the iPhone
 // simulator, with a counter of booking calls. Listens on this machine only.
 //   node apps/mobile/test/login-mock-server.mjs [after] [send] [delay ms]
-// after: ride | list | frame-same | frame-other | frame-sso (default ride)
-// send:  xhr | fetch | beacon | form | link | formblank | linkblank (default xhr)
+// after: ride | list | frame-same | frame-other | frame-sso | frame-confirm
+//        (default ride; the last two turn the sign-in frame itself into the ride
+//        screen, frame-confirm with a "Confirm ride" button)
+// send:  xhr | fetch | beacon | form | link | formblank | linkblank | worker |
+//        sharedworker | blank | image | script | other (default xhr)
 // delay: wait this long after a tap before the booking call (default 0)
 // The app must be started with THRIFTTO_LOGIN_MOCK=1. Counter: /count
 import { createServer } from "node:http";

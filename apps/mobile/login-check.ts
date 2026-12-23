@@ -44,7 +44,7 @@ export type Cover = {
   noLogin: boolean;
   signedIn: SignedIn;
   top?: Top;
-  frame?: { at: number; form: boolean };
+  frame?: { at: number; form: boolean; unknown: string };
 };
 
 export function freshCover(): Cover {
@@ -112,9 +112,13 @@ export function coverMessage(
   if (
     message.t === "frame" &&
     origin === SIGN_IN_ORIGIN &&
-    has(message, "form,t")
-  )
-    return { ...state, frame: { at: now, form: message.form === true } };
+    has(message, "form,t,unknown") &&
+    typeof message.unknown === "string"
+  ) {
+    const unknown = message.unknown.slice(0, 300);
+    const form = message.form === true && !unknown;
+    return { ...state, frame: { at: now, form, unknown } };
+  }
   if (origin !== BOOK_ORIGIN) return coverChanged(state);
   if (message.t === "press" && has(message, "pressed,t"))
     return { ...state, noLogin: message.pressed !== true };
@@ -135,7 +139,7 @@ export function coverMessage(
     ...state,
     signedIn: state.signedIn === "yes" ? "yes" : signedIn,
     // A form that is new or gone must be vouched for again by its own frame.
-    ...(unchanged ? {} : { frame: { at: 0, form: false } }),
+    ...(unchanged ? {} : { frame: { at: 0, form: false, unknown: "" } }),
     top: { at: now, form, page, same: unchanged ? before.same + 1 : 1 },
   };
 }
@@ -156,8 +160,12 @@ export function coverView(
         ? "Covered: Ola's LOG IN button was not found."
         : "Covered until Ola's sign-in form is showing.",
     );
-  if (top.same < 2 || !frame?.form || now - frame.at > STALE_MS)
-    return shut("Checking the sign-in form.");
+  if (top.same < 2 || !frame || now - frame.at > STALE_MS || !frame.form)
+    return shut(
+      frame?.unknown
+        ? `Covered. Not known on the sign-in page: ${frame.unknown}`
+        : "Checking the sign-in form.",
+    );
   const { x, y, w, h } = top.form;
   return { hole: { x, y, w, h }, reason: "Only the sign-in form.", signedIn };
 }

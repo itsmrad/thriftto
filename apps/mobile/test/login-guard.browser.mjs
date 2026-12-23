@@ -318,11 +318,27 @@ test("the sign-in form works: taps, typing, paste and a filled-in code", async (
     await h[tap](X, Y);
     await h.form.locator("#otp").waitFor();
     await h.uncovered();
-    const code = await h.form.locator("#otp").boundingBox();
-    await h[tap](code.x + 20, code.y + 20);
-    await h.page.keyboard.insertText("0000");
-    await h.page.keyboard.press("Enter");
-    await sleep(600);
+    // A wrong code first, sent with the button; then the right one, with Enter.
+    for (const [digits, answer] of [
+      ["1111", "wrong"],
+      ["0000", "verified"],
+    ]) {
+      const code = await h.form.locator("#otp").boundingBox();
+      await h[tap](code.x + 20, code.y + 20);
+      await h.page.keyboard.press("ControlOrMeta+a");
+      await h.page.keyboard.insertText(digits);
+      assert.equal(await h.form.locator("#otp").inputValue(), digits);
+      if (answer === "wrong") await h[tap](X, Y);
+      else await h.page.keyboard.press("Enter");
+      await sleep(600);
+      if (answer === "wrong") {
+        assert.deepEqual(await h.form.evaluate(() => window.typed), [
+          "next",
+          "wrong",
+        ]);
+        await h.uncovered();
+      }
+    }
     assert.equal(h.view().signedIn, "yes");
     assert.equal(h.view().hole, undefined);
     await h.close();

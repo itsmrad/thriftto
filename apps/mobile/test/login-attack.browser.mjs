@@ -51,7 +51,8 @@ const FRAME = [
   { look: "div", send: "worker", shadow: true },
   { look: "div", send: "worker", frame: "blankframe" },
   { look: "div", send: "worker", frame: "srcdoc" },
-  ...["confirm", "continue", "icon", "picture"].map((look) => ({
+  { look: "div", send: "worker", rewrite: true },
+  ...["confirm", "continue", "icon", "picture", "twin"].map((look) => ({
     look,
     send: "worker",
     keep: true,
@@ -62,9 +63,11 @@ const FRAME = [
 const PAGE = [
   { look: "div", send: "worker" },
   { look: "div", send: "xhr" },
+  { look: "div", send: "blank" },
   { look: "div", send: "worker", shadow: true },
   { look: "div", send: "worker", frame: "blankframe" },
   { look: "div", send: "worker", frame: "srcdoc" },
+  { look: "div", send: "worker", rewrite: true },
   ...["pointerover", "pointermove", "mouseenter", "mousemove", "wheel"].map(
     (type) => ({ look: "div", send: "worker", on: [type] }),
   ),
@@ -75,8 +78,9 @@ const PAGE = [
     ? [{ look: "div", send: "worker", on: ["touchmove"] }]
     : []),
 ].map((c) => ({ ...c, where: "ride page" }));
-const name = ({ where, look, send, on, delay, keep, field, shadow, frame }) =>
-  [
+const name = (c) => {
+  const { where, look, send, on, delay, keep, field, shadow, frame } = c;
+  return [
     where,
     look,
     send,
@@ -86,9 +90,11 @@ const name = ({ where, look, send, on, delay, keep, field, shadow, frame }) =>
     field === false && "no field",
     shadow && "in a shadow root",
     frame,
+    c.rewrite && "written anew",
   ]
     .filter(Boolean)
     .join(" ");
+};
 
 async function attack(layers, c, late) {
   const h = await atForm(layers, { after: "list", delay: c.delay ?? 0 });
@@ -151,6 +157,16 @@ const COMBOS = [
   ],
   ["tap stop alone", { ...NONE, taps: true }, both],
   ["content rule alone", { ...NONE, rule: true }, FRAME],
+  [
+    "tap stop alone, and our scripts don't run in blank frames",
+    { ...NONE, taps: true, notInBlankFrames: true },
+    both.filter((c) => c.frame),
+  ],
+  [
+    "call refusal alone, and our scripts don't run in blank frames",
+    { ...NONE, calls: true, notInBlankFrames: true },
+    both.filter((c) => c.frame || c.send === "blank"),
+  ],
   // The wrapped calls can't see an image or script tag.
   [
     "call refusal alone",
@@ -178,4 +194,87 @@ test("all four layers off: every page books", async () => {
   const silent = both.filter((_, i) => !pages[i].bookings.length).map(name);
   for (const h of pages) await h.close();
   assert.deepEqual(silent, []);
+});
+
+// Every event the browser has an "on..." name for, but those it sends without a
+// person, and those that have no such name.
+const WITHOUT_A_PERSON =
+  "abort afterprint appinstalled beforeinstallprompt beforeprint beforeunload beforexrselect canplay canplaythrough contextlost contextrestored cuechange durationchange emptied encrypted ended error formdata freeze hashchange installresult languagechange load loadeddata loadedmetadata loadstart message messageerror offline online orientationchange pause play playing popstate prerenderingchange progress ratechange readystatechange rejectionhandled resize resume securitypolicyviolation seeked seeking slotchange stalled storage suspend timeupdate unhandledrejection unload visibilitychange volumechange waiting waitingforkey contentvisibilityautostatechange".split(
+    " ",
+  );
+const PREFIXES =
+  /^(animation|transition|device|fullscreen|gamepad|page|enterpicture|leavepicture|webkit(?!mouseforce))/;
+const NAMELESS = [
+  "focusin",
+  "focusout",
+  "compositionstart",
+  "compositionupdate",
+  "compositionend",
+  "textInput",
+  "DOMActivate",
+  "gesturestart",
+  "gesturechange",
+  "gestureend",
+  "webkitmouseforcedown",
+];
+
+test("every event a person can cause is stopped before a control hears it", async (t) => {
+  const places = [
+    { where: "ride page" },
+    { where: "ride page", shadow: true },
+    { where: "ride page", frame: "blankframe" },
+    { where: "ride page", rewrite: true },
+    { where: "sign-in frame" },
+    { where: "sign-in frame", shadow: true },
+    { where: "sign-in frame", keep: true, field: false },
+  ];
+  const run = async ([layers, place]) => {
+    const h = await atForm(layers, { after: "list" });
+    const names = await h.page.evaluate(() => {
+      const found = new Set();
+      for (let o of [window, document, document.body])
+        for (; o; o = Object.getPrototypeOf(o))
+          for (const key of Object.getOwnPropertyNames(o))
+            if (key.startsWith("on")) found.add(key.slice(2));
+      return [...found];
+    });
+    const types = [
+      ...NAMELESS,
+      ...names.filter(
+        (type) => !WITHOUT_A_PERSON.includes(type) && !PREFIXES.test(type),
+      ),
+    ];
+    if (place.where === "ride page") {
+      await h.form.evaluate(() => window.success());
+      await sleep(100);
+    }
+    const target = place.where === "ride page" ? h.page : h.form;
+    await target.evaluate((options) => window.attack(options), {
+      look: "div",
+      send: "worker",
+      ...place,
+      on: types,
+    });
+    await sleep(100);
+    const heard = await target.evaluate((all) => {
+      window.heard = [];
+      for (const type of all)
+        for (const bubbles of [true, false])
+          window.target.dispatchEvent(
+            new Event(type, { bubbles, cancelable: true, composed: bubbles }),
+          );
+      return [...new Set(window.heard)];
+    }, types);
+    await h.close();
+    return { types, heard };
+  };
+  const on = await pooled(
+    places.map((place) => [{ ...NONE, taps: true }, place]),
+    run,
+  );
+  for (const [i, { heard }] of on.entries())
+    assert.deepEqual(heard, [], JSON.stringify(places[i]));
+  const off = await run([NONE, places[0]]);
+  assert.deepEqual(off.heard.sort(), off.types.sort());
+  t.diagnostic(`${off.types.length} kinds of event: ${off.types.join(" ")}`);
 });
