@@ -47,7 +47,7 @@ type Play = {
   /** As the reader ran before it knew the limit. */
   blind?: boolean;
   breaks?: boolean;
-  /** On an 800 px high screen: what lies on top at this height. Only an <i> is fixed and as large as the screen. */
+  /** On an 800 px high screen: what lies on top at this height. An <i> dims the page if it is that. */
   on?: (y: number) => string | undefined;
 };
 
@@ -107,10 +107,22 @@ function play(t: TestContext, options: Play) {
         },
       });
       const { on } = options;
-      const dim = on && document.querySelector("i");
-      if (dim)
-        dim.getBoundingClientRect = () =>
-          ({ width: 400, height: 800 }) as DOMRect;
+      for (const [selector, top] of [
+        ["i", 0],
+        ["[role=dialog]", 710],
+      ] as const) {
+        const el = on && document.querySelector(selector);
+        if (el)
+          el.getBoundingClientRect = () =>
+            ({
+              left: 0,
+              top,
+              right: 400,
+              bottom: 800,
+              width: 400,
+              height: 800 - top,
+            }) as DOMRect;
+      }
       if (on)
         Object.assign(document, {
           elementFromPoint: (_: number, y: number) =>
@@ -143,7 +155,11 @@ function play(t: TestContext, options: Play) {
           innerHeight: 800,
           getComputedStyle: (el: Element) => ({
             visibility: "visible",
-            position: el.matches("i") ? "fixed" : "static",
+            position: el.matches("i,[role=dialog]") ? "fixed" : "static",
+            zIndex: el.matches("[role=dialog]") ? "1" : "auto",
+            backgroundColor: `rgba(0, 0, 0, ${el.matches("i") && on(400) === "i" ? 0.5 : 0})`,
+            opacity: "1",
+            transform: "none",
             textDecorationLine: "none",
           }),
         }),
@@ -484,22 +500,103 @@ test("a sheet beside prices that asks for nothing doesn't hide them", (t) => {
     );
 });
 
+test("a sign-up for offers by email that can be closed leaves a guest the prices", (t) => {
+  const read = (words: string, button: string, more = "") =>
+    play(t, {
+      provider: "zepto",
+      ends: [1_000],
+      page: () =>
+        `<div role="dialog"><p>${words}</p><input type="email" placeholder="Email address">${more}${button}</div>${listing("zepto", 2)}`,
+    }).outcome;
+  const close = '<button aria-label="Close">✕</button>';
+  assert.equal(read("Sign up for offers", close), "found");
+  assert.equal(
+    read("Sign up for offers", "<button>No thanks</button>"),
+    "found",
+  );
+  for (const [words, button, more] of [
+    ["Sign up for offers", "<button>Sign up</button>"],
+    ["Sign up for offers", '<button hidden aria-label="Close"></button>'],
+    ["Sign in to continue", close],
+    ["Sign in to see offers", close],
+    ["Welcome", close],
+    ["Sign up for offers", close, '<input type="tel">'],
+    ["Sign up for offers", close, '<input type="password">'],
+    ["Sign up for offers", close, '<input placeholder="Enter OTP">'],
+    ["Sign up for offers", close, "<button>Continue with Google</button>"],
+  ] as const)
+    assert.equal(read(words, button, more), "login", words + button + more);
+});
+
 const phoneSheet =
   '<div role="dialog">Enter phone<input inputmode="numeric" maxlength="10"></div>';
 
 test("no price counts behind a sheet that wants something typed, and it's never no matches", (t) => {
   for (const provider of everyStore)
-    for (const sheet of [
-      phoneSheet,
-      '<div data-testid="phone-bottom-sheet"><p>Welcome</p><input maxlength="10"></div>',
-      '<div aria-modal="true"><p>Enter PIN</p><input inputmode="numeric" maxlength="6"></div>',
-      '<div role="dialog"><p>Enter the 4 digit code</p><div role="textbox"></div></div>',
-      '<div role="dialog"><p>Verify your phone</p><button>1</button></div>',
-      '<div role="dialog"><p>Welcome</p><iframe></iframe></div>',
-      '<div role="dialog"><p>Your address book</p><input type="tel"></div>',
-      '<div role="dialog"><p>Download our app. Send me the link</p><input type="tel"></div>',
-      '<div role="dialog"><p>Subscribe to alerts</p><input type="tel"></div>',
-    ])
+    for (const [sheet, outcome] of [
+      [phoneSheet, "unverified"],
+      [
+        '<div data-testid="phone-bottom-sheet"><p>Welcome</p><input maxlength="10"></div>',
+        "unverified",
+      ],
+      [
+        '<div aria-modal="true"><p>Enter PIN</p><input inputmode="numeric" maxlength="6"></div>',
+        "unverified",
+      ],
+      [
+        '<div role="dialog"><p>Enter the 4 digit code</p><div role="textbox"></div></div>',
+        "unverified",
+      ],
+      [
+        '<div role="dialog"><p>Verify your phone</p><button>1</button></div>',
+        "unverified",
+      ],
+      [
+        '<div role="dialog"><p>Welcome</p><iframe></iframe></div>',
+        "unverified",
+      ],
+      // Words we can't judge, or none.
+      ['<div role="dialog"><button>Continue</button></div>', "unverified"],
+      ['<div role="dialog"><img alt=""></div>', "unverified"],
+      [
+        '<div role="dialog">App जारी रखें <button>जारी रखें</button></div>',
+        "unverified",
+      ],
+      [
+        '<div role="dialog">Offers for members <button>OK</button></div>',
+        "unverified",
+      ],
+      // A field for a number or an email, or another way to sign in, is the proof.
+      [
+        '<div role="dialog"><p>Your address book</p><input type="tel"></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>Download our app. Send me the link</p><input type="tel"></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>Subscribe to alerts</p><input type="tel"></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>Enter your mobile number to continue</p><input type="tel"></div>',
+        "login",
+      ],
+      ['<div role="dialog"><p>Welcome</p><input type="email"></div>', "login"],
+      [
+        '<div role="dialog"><button>Continue with Google</button></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>We need your mobile number to show prices.</p><button>Use mobile number</button></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>Get the app</p><button>Log in</button></div>',
+        "login",
+      ],
+    ] as const)
       for (const count of cards[provider] ? [0, 2] : [0]) {
         const run = play(t, {
           provider,
@@ -507,8 +604,12 @@ test("no price counts behind a sheet that wants something typed, and it's never 
           page: () => sheet + listing(provider, count),
         });
         const at = `${provider}, ${count} cards: ${sheet}`;
-        assert.equal(run.outcome, "error", at);
-        assert.match(run.result.diagnostic ?? "", / · searchIncomplete$/, at);
+        assert.equal(run.outcome, outcome, at);
+        assert.match(
+          run.result.diagnostic ?? "",
+          outcome === "login" ? / · not captured$/ : / · searchIncomplete$/,
+          at,
+        );
       }
 });
 
@@ -520,7 +621,7 @@ test("a sheet over the page counts for as long as it's open", (t) => {
   // It opens over cards that were seen, but not yet held steady.
   assert.equal(
     zepto((ms) => (ms > 1_500 ? phoneSheet : "") + cards).outcome,
-    "error",
+    "unverified",
   );
   assert.equal(
     zepto(
@@ -543,19 +644,22 @@ test("a sheet that covers nothing leaves the prices, one over the middle or with
       on,
     });
   assert.equal(read(() => "a").count, 2);
-  assert.equal(read((y) => (y > 700 ? "[role=dialog]" : "a")).count, 2);
-  for (const [name, on, html] of [
+  for (const html of [bar, bar.replace("role", 'aria-modal="true" role')])
+    assert.equal(
+      read((y) => (y > 700 ? "[role=dialog]" : "a"), html).count,
+      2,
+      html,
+    );
+  for (const [name, on] of [
     ["over the middle", (y: number) => (y > 300 ? "[role=dialog] p" : "a")],
     ["the page is dimmed", () => "i"],
-    [
-      "marked as modal",
-      () => "a",
-      bar.replace("role", 'aria-modal="true" role'),
-    ],
   ] as const) {
-    const run = read(on, html);
-    assert.equal(run.outcome, "error", name);
-    assert.match(run.result.diagnostic ?? "", / · searchIncomplete$/, name);
+    assert.equal(read(on).outcome, "login", name);
+    const other = read(on, '<div role="dialog"><p>Welcome</p></div>');
+    assert.equal(other.outcome, "unverified", name);
+    // Nothing but an offer: a guest keeps the prices.
+    const offer = read(on, '<div role="dialog"><p>Get our app</p></div>');
+    assert.equal(offer.count, 2, name);
   }
 });
 
@@ -592,11 +696,12 @@ test("a sign-in offer that covers nothing leaves a guest the prices, at every st
       const bar = (y: number) => (y > 700 ? "[role=dialog]" : "body");
       assert.equal(read(sheet, bar).count, free, at);
       assert.equal(read(sheet, bar, "").outcome, "no_results", at);
-      // Over the middle, dimming the page, marked as modal or not measurable, it is a wall.
+      const modal = sheet.replace("role", 'aria-modal="true" role');
+      assert.equal(read(modal, bar).count, free, at);
+      // Over the middle, dimming the page or not measurable, it is a wall.
       for (const [html, on] of [
         [sheet, (y: number) => (y > 300 ? "[role=dialog] p" : "body")],
         [sheet, () => "i"],
-        [sheet.replace("role", 'aria-modal="true" role'), () => "body"],
         [sheet, undefined],
       ] as const)
         assert.equal(read(html, on).outcome, "login", at);
@@ -612,7 +717,7 @@ test("a sign-in offer that covers nothing leaves a guest the prices, at every st
         provider + secret,
       );
     // The phone sheet over the page still stops every price.
-    assert.equal(read(phoneSheet, () => "[role=dialog]").outcome, "error");
+    assert.equal(read(phoneSheet, () => "[role=dialog]").outcome, "unverified");
   }
 });
 
@@ -777,10 +882,7 @@ test("the development log names the sign-in rule and what stood on the page, wit
       '<div role="dialog">Log in<input type="tel"></div>',
       "sheet sheet field unread",
     ],
-    [
-      '<div role="dialog"><input type="tel"></div>',
-      "covered sheet field unread",
-    ],
+    ['<div role="dialog"><input type="tel"></div>', "sheet sheet field unread"],
     ['<div role="dialog">Sign in</div>', "sheet sheet unread"],
     ["<p>Log in</p> <p>Log in</p> <p>₹30</p>", "offers rupee"],
     [

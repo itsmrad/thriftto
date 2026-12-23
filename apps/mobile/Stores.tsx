@@ -43,6 +43,7 @@ import {
   captureScript,
   cartDebugScript,
   cartScript,
+  coverScript,
   listingScript,
   locationDebugScript,
   locationScript,
@@ -1045,13 +1046,17 @@ export function StorePage({
             ) {
               opened.current = true;
               storefront.current?.injectJavaScript(
-                openStoreControl(page.provider, "location"),
+                openStoreControl(page.provider, "location", coverScript),
               );
             }
             if (page.mode === "checkout")
               setCheckoutLogin(signInRedirect(page.uri, event.nativeEvent.url));
             if (page.mode !== "checkout" || opened.current) return;
-            const script = openCartDrawer(page.provider, event.nativeEvent.url);
+            const script = openCartDrawer(
+              page.provider,
+              event.nativeEvent.url,
+              coverScript,
+            );
             if (!script) return;
             opened.current = true;
             storefront.current?.injectJavaScript(script);
@@ -1217,7 +1222,7 @@ export function StorePage({
                   `Use ${name}’s sign-in option, then set your delivery location.`,
                 );
                 storefront.current?.injectJavaScript(
-                  openStoreControl(page.provider, "login"),
+                  openStoreControl(page.provider, "login", coverScript),
                 );
               }}
             >

@@ -1,4 +1,5 @@
 import type { Provider } from "./capture";
+import { pressable } from "./cover";
 import { indianPin } from "./location";
 import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
@@ -704,9 +705,10 @@ function sync() {
       !visible("#GLUXZipUpdateInput").length
     ) {
       const links = visible("#GLUXMobilePostalCodeLink");
-      if (links.length === 1 && links[0]) {
+      const link = links[0]?.querySelector("a") ?? links[0];
+      if (links.length === 1 && link && pressable(link)) {
         selected = true;
-        (links[0].querySelector("a") ?? links[0]).click();
+        link.click();
         return setTimeout(step, 600);
       }
     }
@@ -736,7 +738,7 @@ function sync() {
               /^select manually$/i.test(label(el)) && !el.closest("form,a"),
           )
           .at(-1);
-      if (!opened && manual) {
+      if (!opened && manual && pressable(manual)) {
         opened = true;
         manual.click();
         return setTimeout(step, 300);
@@ -764,7 +766,7 @@ function sync() {
           /^continue with web$/i.test(el.textContent?.trim() ?? "") &&
           !el.closest("a,form"),
       );
-      if (buttons.length === 1 && buttons[0]) {
+      if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         dismissed = true;
         buttons[0].click();
         setTimeout(step, 300);
@@ -785,7 +787,8 @@ function sync() {
           !allowed &&
           prompts.length === 1 &&
           buttons.length === 1 &&
-          buttons[0]
+          buttons[0] &&
+          pressable(buttons[0])
         ) {
           allowed = detected = true;
           buttons[0].click();
@@ -800,7 +803,7 @@ function sync() {
       !detected
     ) {
       const leaf = shareButtons();
-      if (leaf.length === 1 && leaf[0]) {
+      if (leaf.length === 1 && leaf[0] && pressable(leaf[0])) {
         // The header can render after the sheet: wait about 2 s to know the old address.
         if (!headerParts().length && headerWaits++ < 6)
           return setTimeout(step, 300);
@@ -1013,7 +1016,7 @@ function sync() {
         (node) =>
           !detect.some((child) => child !== node && node.contains(child)),
       );
-      if (leaf.length === 1 && leaf[0]) {
+      if (leaf.length === 1 && leaf[0] && pressable(leaf[0])) {
         detected = true;
         if (__DEV__) trace("detect");
         leaf[0].click();
@@ -1062,7 +1065,8 @@ function sync() {
         panel &&
         !panel.matches("body,main,html") &&
         label(panel).length < 450 &&
-        matches(panel, true)
+        matches(panel, true) &&
+        pressable(button)
       ) {
         confirmed = true;
         if (__DEV__) trace("confirm");
@@ -1129,14 +1133,14 @@ function sync() {
                   ).trim(),
                 ) && !el.closest("a,form"),
             );
-      if (controls.length === 1 && controls[0]) {
+      const control = controls[0];
+      const trigger =
+        control?.closest<HTMLElement>(
+          "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
+        ) ?? control;
+      if (controls.length === 1 && trigger && pressable(trigger)) {
         if (__DEV__) trace("open");
         opened = true;
-        const control = controls[0];
-        const trigger =
-          control.closest<HTMLElement>(
-            "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
-          ) ?? control;
         if (!trigger.closest("form,[disabled],[aria-disabled=true]"))
           trigger.click();
       }
@@ -1145,7 +1149,8 @@ function sync() {
       !typed &&
       fields.length === 1 &&
       field &&
-      !field.readOnly
+      !field.readOnly &&
+      pressable(field)
     ) {
       typed = true;
       query =
@@ -1168,7 +1173,7 @@ function sync() {
         const apply = visible(
           "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
         );
-        if (apply.length === 1 && apply[0]) {
+        if (apply.length === 1 && apply[0] && pressable(apply[0])) {
           applied = true;
           if (__DEV__) trace("apply");
           apply[0].click();
@@ -1218,14 +1223,14 @@ function sync() {
                 (el.getAttribute("aria-label") || el.textContent || "").trim(),
               ) && !el.closest("a"),
           );
-          if (buttons.length === 1 && buttons[0]) {
+          if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
             applied = true;
             if (__DEV__) trace("apply");
             buttons[0].click();
           }
         }
       }
-      if (choice && choice === stable) {
+      if (choice && choice === stable && pressable(choice)) {
         if (
           choice.closest("a,form") ||
           choice.matches('[type="submit"],[type="reset"]') ||
@@ -1248,7 +1253,7 @@ function sync() {
             el.textContent?.trim() ?? "",
           ) && !el.closest("form,a"),
       );
-      if (buttons.length === 1 && buttons[0]) {
+      if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         confirmed = true;
         if (__DEV__) trace("confirm");
         buttons[0].click();

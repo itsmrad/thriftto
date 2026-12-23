@@ -1,19 +1,19 @@
 import { readStore } from "@thriftto/capture";
+import {
+  covers,
+  dialogs,
+  measurable,
+  pageLayers,
+  pressable,
+  sheetsOn,
+  shown,
+  visible,
+} from "./cover";
 import type { Page } from "./page-state";
 import { stopWords } from "./stop-words";
 
-const dialogs =
-  '[role="dialog"],[aria-modal="true"],dialog[open],[data-testid*="bottom-sheet" i]';
 const gate =
   '[data-testid*="address" i],[data-testid*="location" i],[data-testid*="pincode" i],[aria-label*="address" i],[aria-label*="location" i]';
-function visible(element: Element) {
-  return (
-    !element.closest('[hidden],[aria-hidden="true"],[inert]') &&
-    (!element.getClientRects || element.getClientRects().length > 0) &&
-    (typeof getComputedStyle !== "function" ||
-      getComputedStyle(element).visibility === "visible")
-  );
-}
 
 const names = (el: Element) =>
   ["aria-label", "placeholder", "autocomplete", "name", "data-testid"]
@@ -23,7 +23,9 @@ const names = (el: Element) =>
 const noMail = (text: string) => text.replace(/mail[\s_-]*address/gi, "mail");
 
 /** What a field asks for. A PIN or an address can be typed in a phone keypad's field, too. */
-function asks(field: Element): "location" | "secret" | "phone" | undefined {
+function asks(
+  field: Element,
+): "location" | "secret" | "phone" | "mail" | undefined {
   const hint = noMail(
     `${names(field)} ${field.closest("label")?.textContent ?? ""}`,
   );
@@ -37,6 +39,7 @@ function asks(field: Element): "location" | "secret" | "phone" | undefined {
     return "location";
   if (/\botp\b|password/i.test(hint)) return "secret";
   if (/phone|mobile/i.test(hint)) return "phone";
+  if (field.matches('[type="email"]') || /mail/i.test(hint)) return "mail";
   // A PIN is typed on a phone keypad, too, and only the words beside the field may say so.
   if (field.matches('[type="tel"]'))
     return /\b(?:pin|postal)[\s_-]*code\b/i.test(beside(field)) &&
@@ -55,77 +58,84 @@ function beside(field: Element) {
   return words.length > 200 ? "" : words;
 }
 
-/** What lies on top at this point: the sheet itself, or what dims the whole page behind one. */
-function covered(x: number, y: number, dialogs: readonly Element[]) {
-  const top = document.elementFromPoint(x, y);
-  if (dialogs.some((dialog) => dialog.contains(top))) return true;
-  for (let el = top; el; el = el.parentElement) {
-    if (getComputedStyle(el).position !== "fixed") continue;
-    const box = el.getBoundingClientRect();
-    if (box.width >= innerWidth * 0.8 && box.height >= innerHeight * 0.8)
-      return true;
-  }
-  return false;
-}
-const measurable = () =>
-  typeof innerWidth === "number" &&
-  innerWidth > 0 &&
-  innerHeight > 0 &&
-  typeof document.elementFromPoint === "function";
-
-const spots = [0.2, 0.5, 0.8];
-/**
- * Whether an open sheet lies over the page. A bar, a small card or a sheet that has slid away covers nothing:
- * nine points spread over the screen are free. One that can't be measured counts as lying over the page.
- */
-const covers = (dialog: Element) =>
-  dialog.matches('[aria-modal="true"]') ||
-  !measurable() ||
-  spots.some((x) =>
-    spots.some((y) => covered(innerWidth * x, innerHeight * y, [dialog])),
-  );
-
 const entry =
   'iframe,textarea,[contenteditable="true"],[role="textbox"],input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]):not([type="range"])';
 const signInWords =
   /\b(?:log[- ]?in|sign[- ]?(?:in|up)|otp|one.time.code|password)\b/i;
 const typingWords =
   /\b(?:enter|verify|confirm|type)\b[^.!?]{0,30}\b(?:phone|mobile|number|code|digits)\b/i;
+/** On a button: another way to sign in than those words. */
+const signInButton =
+  /\b(?:continue|proceed|start|join) (?:with|using|via) (?:your |a )?(?:google|facebook|apple|whatsapp|truecaller|phone|mobile|e?-?mail|number)\b|\buse (?:my |your |a |another )?(?:phone|mobile|e?-?mail|whatsapp|number)\b/i;
+/** What only advertises or informs says so itself ... */
+const harmlessWords =
+  /\b(?:app|download|install|offers?|coupons?|discounts?|deals?|sale|cashback|cookies?|notifications?)\b/i;
+/** ... and has none of these, nor a word in letters we can't read. */
+const doubts =
+  /phone|mobile|number|mail|\bcode|\bpin\b|verif|account|regist|member|join|google|facebook|apple|whatsapp|truecaller|human|robot|captcha|security|(?!\p{Script=Latin})\p{L}/iu;
+const closing =
+  /^(?:close\b.*|dismiss|no,? thanks|not now|maybe later|skip|[x×✕✖])$/i;
+const harmless = (text: string) =>
+  harmlessWords.test(text) &&
+  !doubts.test(
+    text.replace(
+      /\bmobile app\b|\b(?:on|for|to) your (?:phone|mobile)\b(?! number)|\bgoogle play\b|\bapp(?:le)? store\b|\b(?:coupon|promo|offer) codes?\b/gi,
+      "app",
+    ),
+  );
 
 const within = (root: Element, selector: string) =>
-  [...root.querySelectorAll(selector)].filter(visible);
+  [...root.querySelectorAll<HTMLElement>(selector)].filter(visible);
+const said = (el: HTMLElement) =>
+  // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden controls in rendered dialogs.
+  el.innerText ?? el.textContent ?? "";
 function wording(dialog: HTMLElement) {
   const labels = [
     dialog,
     ...within(dialog, "input,button,[role=button],label"),
   ];
-  // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden controls in rendered dialogs.
-  const said = dialog.innerText ?? dialog.textContent ?? "";
-  return noMail(`${said} ${labels.map(names).join(" ")}`);
+  return noMail(`${said(dialog)} ${labels.map(names).join(" ")}`);
 }
+const signsIn = (dialog: HTMLElement, text: string) =>
+  signInWords.test(text) ||
+  within(dialog, "button,[role=button],a").some((el) =>
+    signInButton.test(`${el.getAttribute("aria-label")} ${el.textContent}`),
+  );
 /** Whether a sheet wants something from the user that may be a sign-in. Loose: it may be harmless, too. */
 function wants(dialog: HTMLElement) {
   const text = wording(dialog);
   return (
     within(dialog, entry).length > 0 ||
-    signInWords.test(text) ||
+    signsIn(dialog, text) ||
     typingWords.test(text)
   );
 }
 
+/** An offer by email that can be closed: a guest needs neither the field nor the "sign up" on it. */
+const mailOffer = (dialog: HTMLElement) =>
+  within(dialog, entry).every((field) => asks(field) === "mail") &&
+  !/\b(?:log|sign)[- ]?in\b/i.test(wording(dialog)) &&
+  harmless(said(dialog).replace(/\be-?mail\b/gi, "")) &&
+  within(dialog, "button,[role=button],a").some((el) =>
+    closing.test((el.getAttribute("aria-label") || said(el)).trim()),
+  );
+
 /**
- * What an open sheet is. "login" needs proof, as it picks the word the user sees: a password or code field,
- * or, on a sheet that lies over the page, words of a sign-in beside a phone field or without an address.
- * "covered" needs none: a sheet over the page that wants something typed may be a wall, so nothing behind it counts.
- * An offer to sign in that covers nothing is neither: a guest can use the page.
+ * What an open sheet is. "login" needs proof, as it picks the word the user sees: a password or code field or,
+ * on a sheet that lies over the page, a phone or email field, words of a sign-in or a button for one.
+ * Behind any other sheet over the page nothing counts ("covered"), unless its own words say that it is harmless.
+ * A sheet that covers nothing is neither: a guest can use the page.
  */
-function sheet(dialog: HTMLElement): Page | undefined {
+function sheet(dialog: HTMLElement, over = covers(dialog)): Page | undefined {
   const fields = within(dialog, "input").map(asks);
   const text = wording(dialog);
-  const phone = fields.includes("phone") && !fields.includes("location");
+  const contact =
+    (fields.includes("phone") || fields.includes("mail")) &&
+    !fields.includes("location");
   if (fields.includes("secret")) return "login";
+  if (!over) return;
   if (
-    !phone &&
+    !contact &&
     (fields.includes("location") ||
       dialog.matches(gate) ||
       within(dialog, gate).some(
@@ -134,18 +144,37 @@ function sheet(dialog: HTMLElement): Page | undefined {
       /\b(?:location|pin\s*code|address(?:es)?|postal.code)\b/i.test(text))
   )
     return "location";
-  if (wants(dialog) && covers(dialog))
-    return signInWords.test(text) ? "login" : "covered";
+  if (fields.includes("mail") && mailOffer(dialog)) return;
+  if (contact || signsIn(dialog, text)) return "login";
+  return !within(dialog, entry).length && harmless(said(dialog))
+    ? undefined
+    : "covered";
 }
 
-const shown = (selector: string) =>
-  [...document.querySelectorAll<HTMLElement>(selector)].filter(visible);
+/** What lies over the page without being marked as a dialog. */
+function unmarked(marked: readonly Element[]) {
+  return pageLayers()
+    .filter((layer) => !marked.some((dialog) => dialog.contains(layer)))
+    .flatMap((layer) => {
+      // Something that only dims the page says nothing itself: the sheet beside it does.
+      const sheets =
+        /\p{L}/u.test(said(layer)) || within(layer, entry).length
+          ? [layer]
+          : sheetsOn(layer);
+      return sheets.length
+        ? sheets.map((el) => sheet(el, true))
+        : ["covered" as const];
+    });
+}
+
 const secret = 'input[type="password"],input[autocomplete="one-time-code"]';
 /** For the development log: what on the page speaks of a sign-in, without a word of it. */
 export const signInFacts = () => ({
   secret: shown(secret).length > 0,
   sheet: shown(dialogs).length > 0,
-  field: shown("input").some((field) => /secret|phone/.test(asks(field) ?? "")),
+  field: shown("input").some((field) =>
+    /secret|phone|mail/.test(asks(field) ?? ""),
+  ),
 });
 
 export function interruption(): Page | undefined {
@@ -162,7 +191,8 @@ function prompted(): Page | undefined {
   )
     return "captcha";
   if (shown(secret).length) return "login";
-  const sheets = shown(dialogs).map(sheet);
+  const marked = shown(dialogs);
+  const sheets = [...marked.map((el) => sheet(el)), ...unmarked(marked)];
   if (sheets.includes("login")) return "login";
   if (
     sheets.includes("location") ||
@@ -192,21 +222,8 @@ export const askingSheets = () =>
   });
 
 /** Whether such a sheet, or what it dims, lies on this control. */
-export function overlaid(control: Element) {
-  const open = askingSheets();
-  if (!open.length) return false;
-  if (!measurable()) return true;
-  const middle = () => {
-    const box = control.getBoundingClientRect();
-    return [box.left + box.width / 2, box.top + box.height / 2] as const;
-  };
-  const seen = ([x, y]: readonly [number, number]) =>
-    x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
-  if (!seen(middle()))
-    control.scrollIntoView({ block: "center", behavior: "instant" });
-  const at = middle();
-  return !seen(at) || covered(...at, open);
-}
+export const overlaid = (control: Element) =>
+  askingSheets().length > 0 && (!measurable() || !pressable(control));
 
 export function minutesListing(root: Element, url: URL) {
   const doc = new DOMParser().parseFromString(

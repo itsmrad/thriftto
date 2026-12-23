@@ -609,7 +609,12 @@ export function settleSearch(
   )
     return {
       status: "attention",
-      reason: quickMissing ? "quickService" : "error",
+      reason: quickMissing
+        ? "quickService"
+        : // It did load, but a sheet lay over it: loading it again only shows that again.
+          result.diagnostic?.facts?.startsWith("covered")
+          ? "unverified"
+          : "error",
       url: job.url,
       diagnostic,
       ...session,

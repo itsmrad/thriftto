@@ -334,6 +334,17 @@ test("a page that may be a sign-in wall didn't load: never no matches, and its s
   ui.label("Check sign-in on Zepto");
 });
 
+test("a page behind a sheet did load: its prices are unverified and the store stays", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", unproven.replace("offers", "covered sheet"));
+  assert.doesNotMatch(ui.text(), /No match|didn’t load/);
+  assert.match(count(ui), /2 of 7 connected/);
+  await ui.press(/^Zepto: Prices unverified/);
+  assert.ok(uris(ui).some((uri) => uri.startsWith("https://www.zepto.com/")));
+});
+
 test("search reports a store refusal and login gate", async (t) => {
   const ui = await launch(t);
   await ui.search();
@@ -2523,7 +2534,7 @@ const placed = async (ui, web, state = "synced") => {
 };
 /** A price page's own answer. Its script is the page's, not the one the place step sent to the same address. */
 const priced =
-  (page = "ok") =>
+  (page = "ok", facts) =>
   async (ui, web) => {
     await ui.load(web);
     const context = JSON.parse(
@@ -2537,6 +2548,9 @@ const priced =
           type: "thriftto-capture",
           page,
           candidates: [],
+          ...(facts && {
+            diagnostic: { cards: 0, reason: "searchIncomplete", facts },
+          }),
         }),
       }),
     );
@@ -2621,6 +2635,17 @@ for (const page of ["captcha", "blocked"])
     assert.deepEqual(loadsByStore(ui), each(2));
     if (page === "captcha") rows(ui, check);
     else refused(ui);
+  });
+for (const [name, price] of [
+  ["wants a sign-in", priced("login")],
+  ["lies behind a sheet nobody could judge", priced("ok", "covered sheet")],
+])
+  test(`a price page that ${name} is not tried again`, async (t) => {
+    const ui = await syncEvery(t, placed, price);
+    assert.deepEqual(loadsByStore(ui), each(2));
+    await ui.tick(600_000);
+    assert.deepEqual(loadsByStore(ui), each(2));
+    assert.doesNotMatch(ui.labels().join("\n"), /didn’t load/i);
   });
 test("an ordinary load error still gets its one retry", async (t) => {
   const ui = await syncEvery(t, placed, failed);

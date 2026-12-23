@@ -815,6 +815,7 @@ function Compare() {
           outcome.status === "timed_out" ||
           (outcome.status === "attention" &&
             (outcome.reason === "error" ||
+              outcome.reason === "unverified" ||
               outcome.reason === "quickService" ||
               instamartRefused(provider, outcome)));
         // It may be asked for at one product only, so the store stays connected and the next search asks again.
