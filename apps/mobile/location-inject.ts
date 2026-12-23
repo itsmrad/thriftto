@@ -4,6 +4,7 @@ import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
 import { accountPages, observeSession } from "./session";
 import { sessionRegion } from "./session-trace";
+import { stopWords } from "./stop-words";
 
 type Target = {
   provider: Provider;
@@ -564,6 +565,19 @@ function deliveryChips(selector: string) {
   ];
 }
 
+/** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
+function stopSign() {
+  if (
+    document.querySelector(
+      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i]',
+    )
+  )
+    return "captcha";
+  // A store's home page shows prices beside its place, where "denied" may be a product.
+  // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
+  return stopWords(!!document.body?.innerText?.includes("₹"));
+}
+
 function sync() {
   const guestPin =
     target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
@@ -622,9 +636,11 @@ function sync() {
   }
   if (target.accountOnly) {
     function checkAccount() {
+      if (window !== top || location.href !== accountPages[target.provider])
+        return;
+      const stop = stopSign();
+      if (stop) return post(stop);
       if (
-        window !== top ||
-        location.href !== accountPages[target.provider] ||
         document.querySelector(
           'input[type="password"],input[type="tel"],input[autocomplete="one-time-code"]',
         )
@@ -672,13 +688,9 @@ function sync() {
   }
   function step() {
     if (window !== top || location.href !== target.url) return;
-    if (
-      interrupted ||
-      document.querySelector(
-        'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i]',
-      )
-    )
-      return finish("manual");
+    const stop = stopSign();
+    if (stop) return finish(stop);
+    if (interrupted) return finish("manual");
     ticks++;
     if (
       guestPin &&

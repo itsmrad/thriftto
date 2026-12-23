@@ -1791,6 +1791,22 @@ test("a store that leaves the setup says why in one development line, without it
         },
         "prices: login",
       ],
+      [
+        (z) => {
+          z.load();
+          z.answer("captcha");
+        },
+        "wanted a check",
+      ],
+      [
+        (z) =>
+          act(() => {
+            z.web().onHttpError({
+              nativeEvent: { url: z.uri, statusCode: 429 },
+            });
+          }),
+        "refused",
+      ],
     ] as [(zepto: ReturnType<typeof zeptoPage>) => void, string][]) {
       const zepto = zeptoPage({ background: true });
       leave(zepto);
@@ -2276,6 +2292,135 @@ test("Now redirects a guest to the exact public search only once", () => {
   assert.equal(guest.onShouldStartLoadWithRequest(request), false);
   assert.equal(report.mock.calls[1]?.arguments[1].reason, "login");
   act(() => renderer.unmount());
+});
+
+test("Now's check redirects and refusals never reach the guest listing or amazon.in", () => {
+  const { NOW_HOME } = require("../bridge.ts");
+  const job = {
+    kind: "search",
+    id: "a",
+    provider: "amazon-now",
+    url: NOW_HOME,
+    storefrontQuery: "milk",
+  };
+  const top = (url: string) => ({ url, isTopFrame: true });
+  for (const [path, reason] of [
+    ["/challenge", "captcha"],
+    ["/errors/validateCaptcha", "captcha"],
+    [undefined, "blocked"],
+  ] as const) {
+    const report = test.mock.fn();
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { jobs: [job], report },
+      {
+        "./ui": { design: { ios: true }, palette: {} },
+        "./capture.bundle": require("../capture.bundle.ts"),
+      },
+      "HiddenPages",
+    );
+    act(() => {
+      if (path)
+        find("web").props.onShouldStartLoadWithRequest(
+          top(`https://www.amazon.in${path}`),
+        );
+      else
+        find("web").props.onHttpError({
+          nativeEvent: { url: NOW_HOME, statusCode: 429 },
+        });
+    });
+    assert.equal(report.mock.calls.at(-1)?.arguments[1].reason, reason);
+    assert.equal(find("web").props.source.uri, NOW_HOME);
+    act(() => renderer.unmount());
+
+    const unverified = test.mock.fn();
+    const page = require("../search.ts").setupPage("amazon-now", "address");
+    const sync = renderScreen(
+      "Stores",
+      {
+        page,
+        background: true,
+        locality: "Sample Area",
+        pin: "400001",
+        unverified,
+      },
+      {},
+      "StorePage",
+    );
+    act(() => {
+      if (path)
+        sync
+          .find("web")
+          .props.onShouldStartLoadWithRequest(
+            top(`https://www.amazon.in${path}`),
+          );
+      else
+        sync.find("web").props.onHttpError({
+          nativeEvent: { url: page.uri, statusCode: 429 },
+        });
+    });
+    assert.equal(unverified.mock.calls[0]?.arguments[1].reason, reason);
+    assert.equal(sync.find("web").props.source.uri, page.uri);
+    act(() => sync.renderer.unmount());
+  }
+});
+
+test("a refusal while Minutes switches the address ends the search", () => {
+  const { url } = require("../search.ts").searchTarget(
+    "flipkart-minutes",
+    "milk",
+  );
+  const job = { kind: "search", id: "a", provider: "flipkart-minutes", url };
+  const to = `https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL&autoSwitchAddress=true&originalUrl=${encodeURIComponent("/search?q=milk")}`;
+  for (const [refuse, reason] of [
+    [
+      (web) => web.onHttpError({ nativeEvent: { url: to, statusCode: 429 } }),
+      "blocked",
+    ],
+    [
+      (web) =>
+        web.onShouldStartLoadWithRequest({
+          url: "https://www.flipkart.com/challenge",
+          isTopFrame: true,
+        }),
+      "captcha",
+    ],
+  ] as [
+    (
+      web: Record<
+        "onHttpError" | "onShouldStartLoadWithRequest",
+        (event: object) => void
+      >,
+    ) => void,
+    string,
+  ][]) {
+    const report = test.mock.fn();
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { jobs: [job], report },
+      {
+        "./ui": { design: { ios: true }, palette: {} },
+        "./capture.bundle": require("../capture.bundle.ts"),
+      },
+      "HiddenPages",
+    );
+    act(() => {
+      find("web").props.onShouldStartLoadWithRequest({
+        url: to,
+        isTopFrame: true,
+      });
+    });
+    const switching = find("web").props;
+    assert.equal(switching.source.uri, to);
+    act(() => {
+      refuse(switching as Parameters<typeof refuse>[0]);
+      // The refusal page loads all the same.
+      switching.onLoad({ nativeEvent: { url: to } });
+    });
+    const events = report.mock.calls.map((call) => call.arguments[1]);
+    assert.equal(events.at(-1).reason, reason);
+    act(() => renderer.unmount());
+  }
 });
 
 test("Instamart refuses sync without starting a second listing request", () => {
@@ -5535,6 +5680,7 @@ test("an add to the Instamart cart clears an old refusal only with a real answer
       connected: ["instamart"],
       offers: [],
       answered: app.find("Cart").props.answered,
+      asked: app.find("Cart").props.asked,
       update: async (change: (items: typeof current) => typeof current) => {
         current = change(current);
         return true;

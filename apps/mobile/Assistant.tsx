@@ -17,6 +17,7 @@ import { HiddenPages } from "./Stores";
 import {
   fitting,
   type Job,
+  onFirstPage,
   PRODUCTION_PARALLEL,
   replied,
   startSearch,
@@ -64,6 +65,7 @@ export function Assistant({
   rechecking = [],
   add,
   answered,
+  asked,
   drops = {},
   moved,
   reduced,
@@ -74,6 +76,7 @@ export function Assistant({
   pin: string | undefined;
   add: (lines: Line[]) => boolean;
   answered: Parameters<typeof startSearch>[0]["update"];
+  asked?: (providers: readonly Provider[]) => void;
   drops?: Drops;
   moved?: (provider: Provider) => void;
   reduced: boolean;
@@ -181,14 +184,17 @@ export function Assistant({
     setMessage("");
     const heard: Provider[] = [];
     const score = relevance(query);
+    const stores = line.store
+      ? connected.filter((p) => p === line.store)
+      : connected;
+    const starting = onFirstPage(stores, (started) => asked?.(started));
     run.current = startSearch({
       parallel: PRODUCTION_PARALLEL,
       pin: searchPin,
       query,
-      connected: line.store
-        ? connected.filter((p) => p === line.store)
-        : connected,
+      connected: stores,
       mount: (active) => {
+        starting(active);
         setJobs(active);
         working(active.length > 0);
       },

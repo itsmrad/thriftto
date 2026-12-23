@@ -48,10 +48,12 @@ import {
   fitting,
   INSTAMART_BUSY,
   type Job,
+  onFirstPage,
   PRODUCTION_PARALLEL,
   replied,
   type StoreResult,
   setupPage,
+  stopped,
 } from "./search";
 import {
   answeredAll,
@@ -342,6 +344,7 @@ export function CartSheet({
   setOrders,
   cart,
   answered,
+  asked,
   moved,
   heard,
   hear,
@@ -366,6 +369,8 @@ export function CartSheet({
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
   answered?: (provider: Provider, outcome?: StoreResult) => void;
+  /** The user's tap is about to load these stores again. */
+  asked?: (providers: readonly Provider[]) => void;
   moved?: (provider: Provider) => void;
   /** Which store answered the last search for which item. */
   heard: readonly string[];
@@ -467,6 +472,11 @@ export function CartSheet({
     const partial: ReviewItem[] = [];
     setProgress({ done: 0, total: batch.length });
     working?.(true);
+    const starting = onFirstPage(
+      batch.map((job) => job.provider),
+      (stores) => asked?.(stores),
+    );
+    const refused = new Set<Provider>();
     function finish(items: ReviewItem[], pending: RecheckJob[]) {
       run.current = undefined;
       stopRefresh.current = undefined;
@@ -503,7 +513,9 @@ export function CartSheet({
       run.current?.cancel();
       finish(
         partial,
-        queue.filter((job) => !completed.has(job.id)),
+        queue.filter(
+          (job) => !completed.has(job.id) && !refused.has(job.provider),
+        ),
       );
     };
     run.current = startRecheck({
@@ -512,10 +524,14 @@ export function CartSheet({
       cart,
       connected,
       jobs: batch,
-      mount: setJobs,
+      mount: (active) => {
+        starting(active);
+        setJobs(active);
+      },
       moved: (job) => moved?.(job.provider),
       update: (job, result) => {
         completed.add(job.id);
+        if (stopped(result)) refused.add(job.provider);
         answered?.(job.provider, result);
         const keys = batch.find(({ id }) => id === job.id)?.keys;
         for (const item of cart)
@@ -530,7 +546,11 @@ export function CartSheet({
         if (result.status === "found") partial.push(...result.items);
         setProgress({ done: completed.size, total: batch.length });
       },
-      done: (items) => finish(items, queue.slice(batch.length)),
+      done: (items) =>
+        finish(
+          items,
+          queue.slice(batch.length).filter((job) => !refused.has(job.provider)),
+        ),
     });
   }
 
@@ -610,7 +630,10 @@ export function CartSheet({
           if (reserved && saved) {
             const report = run.current?.event;
             if (report) release = listingAdd?.current?.(job, report);
-            if (!release) setJobs(active);
+            if (!release) {
+              asked?.([provider]);
+              setJobs(active);
+            }
           } else {
             run.current?.cancel();
             run.current = undefined;

@@ -27,6 +27,10 @@ function storefront(
     noSubmit?: boolean;
     sheet?: "before" | "after";
     sheetText?: string;
+    /** A check or refusal page in place of the store. */
+    stopped?: string;
+    /** "Verify you are human" beside whatever the page shows. */
+    check?: boolean;
   } = {},
 ) {
   const { document, window: dom } = parseHTML(`<html><body>
@@ -61,9 +65,18 @@ function storefront(
   const sheet = `<div role="dialog" ${options.sheetText ? "" : 'data-testid="address-bottom-sheet"'}>${options.sheetText ?? ""}<button>REDACTED</button></div>`;
   if (options.sheet === "before")
     document.body.insertAdjacentHTML("beforeend", sheet);
+  if (options.stopped) document.body.innerHTML = options.stopped;
+  if (options.check)
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      "<p>Verify you are human</p>",
+    );
+  // Read only to tell a check page from a page that stays without results.
+  let reads = 0;
   Object.defineProperty(document.body, "innerText", {
     get() {
-      throw new Error("must not read the whole page");
+      reads++;
+      return document.body.textContent;
     },
   });
   button.addEventListener("click", () => {
@@ -139,11 +152,26 @@ function storefront(
       { type: "message", data: raw, url: target.url },
       new Date(),
     );
-  return { clicks, result, replies };
+  return { clicks, result, replies, reads };
 }
 
+test("a check on Now's home page is read before anything is typed or submitted", () => {
+  // The search control works, and submitting would replace the check with products.
+  const { clicks, result } = storefront({ check: true });
+  assert.deepEqual(clicks, []);
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "captcha");
+});
+
+test("a check beside Now's products wins: no price is taken", () => {
+  const { result } = storefront({ guest: true, check: true });
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "captcha");
+});
+
 test("the public Now listing reads guest prices without touching the login invitation", () => {
-  const { clicks, result } = storefront({ guest: true });
+  const { clicks, result, reads } = storefront({ guest: true });
+  assert.ok(reads > 0, "a check's words are looked for beside products too");
   assert.deepEqual(clicks, []);
   assert.ok(result && result.status === "found");
   assert.equal(result.items[0]?.priceInr, "32");
@@ -176,7 +204,8 @@ test("Now navigation stays bound to the exact query and service", () => {
 });
 
 test("Now opens and submits a visible product search once; no adjacent controls or MRP-only rows", () => {
-  const { clicks, result } = storefront();
+  const { clicks, result, reads } = storefront();
+  assert.ok(reads > 0, "a check's words are looked for beside products too");
   assert.deepEqual(clicks, ["open", "input", "submit"]);
   assert.ok(result && result.status === "found");
   assert.deepEqual(
@@ -239,5 +268,22 @@ test("Now types nothing behind a sign-in sheet, and names an address sheet that 
       result && result.status === "attention" && result.reason === reason,
       sheetText,
     );
+  }
+});
+
+test("Now names a check or a refusal page, never a page that didn't load", () => {
+  for (const [stopped, reason] of [
+    ["<p>Verify you are human</p>", "captcha"],
+    ['<p>Verify you are human</p><input type="password">', "captcha"],
+    ['<p>Access denied</p><div role="dialog">Log in</div>', "blocked"],
+    ["<p>Access denied</p>", "blocked"],
+  ] as const) {
+    const run = storefront({ stopped });
+    assert.equal(
+      run.result && "reason" in run.result && run.result.reason,
+      reason,
+      stopped,
+    );
+    assert.deepEqual(run.clicks, []);
   }
 });

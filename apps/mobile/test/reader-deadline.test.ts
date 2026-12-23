@@ -494,6 +494,98 @@ test('BigBasket\'s "0 Items" is never no matches, and cards beside it still coun
   );
 });
 
+test("a check or a refusal is read before a sign-in or a place prompt", (t) => {
+  const secret = '<input type="password">';
+  const sheet = '<div role="dialog">Log in to continue</div>';
+  const robot = "<p>Verify you are human</p>";
+  const denied = "<p>Access denied</p>";
+  for (const provider of ["instamart", "blinkit", "flipkart-minutes"] as const)
+    for (const [html, outcome] of [
+      [robot + secret, "captcha"],
+      [denied + sheet, "blocked"],
+      [robot + sheet, "captcha"],
+      [denied, "blocked"],
+      [robot, "captcha"],
+    ] as const)
+      assert.equal(
+        play(t, { provider, ends: [9_000], page: () => html }).outcome,
+        outcome,
+        `${provider}: ${html}`,
+      );
+});
+
+test("a sign-in address that shows a check is a check", () => {
+  const { document } = parseHTML(
+    "<html><body><p>Verify you are human</p></body></html>",
+  );
+  Object.defineProperty(document.body, "innerText", {
+    get: () => document.body.textContent,
+  });
+  // The reader's own page check, as it is bundled into a page.
+  const { buildSync } = require("esbuild") as typeof import("esbuild");
+  const [script] = buildSync({
+    entryPoints: [require.resolve("../page-state.ts")],
+    bundle: true,
+    write: false,
+    format: "iife",
+    globalName: "reader",
+  }).outputFiles;
+  assert.equal(
+    runInNewContext(`${script?.text}reader.pageState(0)`, {
+      document,
+      location: new URL("https://www.zepto.com/login"),
+    }),
+    "captcha",
+  );
+});
+
+test("a lost location permission is a place prompt, not a refusal", (t) => {
+  for (const provider of ["blinkit", "instamart", "flipkart-minutes"] as const)
+    assert.equal(
+      play(t, {
+        provider,
+        ends: [9_000],
+        page: () =>
+          '<div role="dialog">Location access denied. Select your delivery location</div>',
+      }).outcome,
+      "location",
+      provider,
+    );
+  assert.equal(
+    play(t, {
+      provider: "blinkit",
+      ends: [9_000],
+      page: () =>
+        "<p>Our systems have detected unusual traffic from your computer network.</p>",
+    }).outcome,
+    "captcha",
+  );
+});
+
+test("a check beside products wins over them at every store", (t) => {
+  for (const provider of ["blinkit", "zepto"] as const)
+    assert.equal(
+      play(t, {
+        provider,
+        ends: [9_000],
+        page: () => `<p>Verify you are human</p>${listing(provider, 2)}`,
+      }).outcome,
+      "captcha",
+      provider,
+    );
+});
+
+test("a listing that only mentions a refusal keeps its prices", (t) => {
+  for (const provider of ["blinkit", "zepto"] as const) {
+    const run = play(t, {
+      provider,
+      ends: [9_000],
+      page: () => `<p>Access denied</p>${listing(provider, 2)}`,
+    });
+    assert.equal(run.outcome, "found", provider);
+  }
+});
+
 const bubble = "Re-check your address to see if we deliver to your location";
 
 test("Instamart's address check is named once no cards came", (t) => {

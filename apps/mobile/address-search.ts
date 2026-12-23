@@ -1,5 +1,6 @@
 import { readStore } from "@thriftto/capture";
 import type { Page } from "./page-state";
+import { stopWords } from "./stop-words";
 
 const dialogs =
   '[role="dialog"],[aria-modal="true"],dialog[open],[data-testid*="bottom-sheet" i]';
@@ -75,6 +76,12 @@ export const signInFacts = () => ({
 });
 
 export function interruption(): Page | undefined {
+  const asked = prompted();
+  // A sign-in or a place prompt on top of a check or a refusal must not hide it.
+  return asked && (stopWords() ?? asked);
+}
+
+function prompted(): Page | undefined {
   if (
     document.querySelector(
       'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],[class*="captcha" i]',
