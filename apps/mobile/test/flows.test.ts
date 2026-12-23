@@ -245,6 +245,8 @@ function loadScreen(
       instamartBusy: () => false,
     },
     "./SwitchPin": { PinConfirmation: "approval" },
+    // No lookup, so no screen test can reach a map service.
+    "./store-point": { pointStores: [], storePoint: async () => {} },
     "./location-trace": require("../location-trace.ts"),
     "./search": require("../search.ts"),
     "./pin-state": require("../pin-state.ts"),
@@ -1245,6 +1247,165 @@ test("map opens on first run, accepts a corrected PIN, and saves the settled poi
     map.renderer.unmount();
     app.renderer.unmount();
   });
+});
+
+/** The store list of a saved area, with the real map point lookup behind fake map services. */
+function setupWithLookup(
+  saved: object,
+  found: () => object[],
+  connected: string[] = [],
+) {
+  const asked: string[] = [];
+  const storePoint = require("../store-point.ts");
+  const device = {
+    geocodeAsync: async (key: string) => {
+      asked.push(key);
+      return found();
+    },
+    reverseGeocodeAsync: async () => [
+      { postalCode: "400001", isoCountryCode: "IN" },
+    ],
+  };
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "expo-location": device,
+      "./store-point": storePoint,
+      "./Cart.tsx": {
+        useCart: () => ({
+          cart: [],
+          ready: true,
+          savedArea: saved,
+          update() {},
+        }),
+      },
+      "./Stores": {
+        useConnected: () => ({
+          connected,
+          states: {},
+          firstRun: true,
+          record() {},
+          connect() {},
+          reset() {},
+        }),
+        HiddenPages: "jobs",
+        ConnectStores: "chooser",
+        StorePage: "page",
+      },
+    },
+  );
+  const settle = () => act(async () => {});
+  const pages = () =>
+    app.renderer.root.findAll((node) => String(node.type) === "page");
+  return { ...app, asked, device, storePoint, settle, pages };
+}
+
+test("a setup starts one lookup of a typed area's point, before a store that needs it", async () => {
+  const saved = { pin: "400001", locality: "Setup Area" };
+  const app = setupWithLookup(saved, () => [{ latitude: 19, longitude: 73 }]);
+  await app.settle();
+  assert.equal(app.asked.length, 0);
+  act(() => app.find("chooser").props.syncAll());
+  const first = app.pages().map((node) => node.props.page.provider);
+  assert.ok(first.length);
+  assert.ok(!first.some((store) => app.storePoint.pointStores.includes(store)));
+  await app.settle();
+  assert.deepEqual(app.asked, ["Setup Area, 400001, India"]);
+  for (const _store of app.storePoint.pointStores)
+    await app.storePoint.storePoint(saved, app.device);
+  assert.equal(app.asked.length, 1);
+  act(() => app.renderer.unmount());
+});
+
+test("a setup of an area set on the map or by GPS looks nothing up", async () => {
+  const app = setupWithLookup(
+    {
+      pin: "400001",
+      locality: "Mapped Area",
+      point: { latitude: 19, longitude: 73 },
+    },
+    () => assert.fail("the point is known"),
+  );
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  assert.ok(app.pages().length);
+  assert.equal(app.asked.length, 0);
+  act(() => app.renderer.unmount());
+});
+
+test("after an empty lookup only a second try asks once more", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ features: [] }),
+  );
+  const app = setupWithLookup(
+    { pin: "400001", locality: "Unfound Area" },
+    () => [],
+    // A first run would leave Instamart to a visit.
+    ["instamart"],
+  );
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  const failed: string[] = [];
+  const counts: [string, number][] = [];
+  while (app.pages().length) {
+    const [page] = app.pages();
+    assert.ok(page);
+    const store: string = page.props.page.provider;
+    const again = failed.includes(store);
+    // Instamart is past its location page here, so its second try never asks for the point.
+    if (store === "instamart" && !again) act(() => page.props.accepted(false));
+    await act(async () => {
+      if (again || !app.storePoint.pointStores.includes(store))
+        page.props.done();
+      else {
+        failed.push(store);
+        page.props.unverified("retry", {
+          status: "timed_out",
+          url: page.props.page.uri,
+        });
+      }
+    });
+    if (!again && app.storePoint.pointStores.includes(store))
+      counts.push([store, app.asked.length]);
+  }
+  assert.deepEqual(counts, [
+    ["instamart", 1],
+    ["bigbasket", 2],
+    ["jiomart", 2],
+  ]);
+  act(() => app.renderer.unmount());
+});
+
+test("a store's own setup page asks once more after an empty lookup, never twice", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ features: [] }),
+  );
+  const app = setupWithLookup(
+    { pin: "400001", locality: "Visited Area" },
+    () => [],
+  );
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  const open = async (provider: string, mode: string) => {
+    await act(async () => {
+      app.find("chooser").props.open({
+        provider,
+        uri: "https://example.org/",
+        mode,
+      });
+    });
+    await act(async () => app.find("page").props.close());
+    return app.asked.length;
+  };
+  assert.equal(await open("blinkit", "address"), 1);
+  assert.equal(await open("jiomart", "session"), 1);
+  assert.equal(await open("jiomart", "address"), 2);
+  assert.equal(await open("bigbasket", "address"), 2);
+  act(() => app.renderer.unmount());
 });
 
 test("default location saves area, display fields and PIN before store sync", () => {
