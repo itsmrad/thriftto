@@ -2167,6 +2167,18 @@ export function sync() {
           return title && words(label(title)) === target.pin;
         });
         if (exact.length) choices = exact;
+        // BigBasket lists landmarks of other areas under the bare PIN, too: an entry with our area and city goes first.
+        const { area, city } = chosenPlace();
+        const named = basketPicker
+          ? matchingPin.filter((row) => {
+              const parts = shownPlace(row).map(cityName);
+              const at = parts.indexOf(cityName(area));
+              return (
+                !!city && at >= 0 && parts.indexOf(cityName(city), at) > at
+              );
+            })
+          : [];
+        if (named.length) choices = named;
         if (
           target.provider === "jiomart" &&
           exact.length > 1 &&
