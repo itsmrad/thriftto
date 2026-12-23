@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { createServer as createSecureServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { before } from "node:test";
+import { after, before } from "node:test";
 import * as playwright from "playwright";
 import * as bundle from "../capture.bundle.ts";
 import * as check from "../login-check.ts";
@@ -72,6 +72,13 @@ execFileSync(
 );
 const tls = { key: readFileSync(key), cert: readFileSync(cert) };
 
+// Anything still open would keep the finished run waiting for ever.
+const open = new Set();
+after(async () => {
+  await browser.close();
+  for (const one of open) one.destroy();
+});
+
 export async function deadEnd(count) {
   const inside = createSecureServer(tls, ({ headers, url, method }, answer) => {
     if (isBookingCall(`https://${headers.host}${url}`))
@@ -82,6 +89,7 @@ export async function deadEnd(count) {
   const sockets = new Set();
   server.on("connect", (_, socket) => {
     sockets.add(socket);
+    open.add(socket);
     socket.on("error", () => {});
     socket.write("HTTP/1.1 200 OK\r\n\r\n");
     inside.emit("connection", socket);

@@ -155,6 +155,10 @@ test("the tap stop by itself: a code step's button works only if its text is kno
 
 test("an event aimed at the button while something lies on it is stopped", async () => {
   const h = await atForm({ ...NONE, taps: true });
+  // Counted, but the page stays as it is.
+  await h.form.evaluate(() => {
+    window.next = () => window.typed.push("next");
+  });
   const aim = ({ x, y }) => {
     document.querySelector(".sso__cta").dispatchEvent(
       new MouseEvent("click", {
