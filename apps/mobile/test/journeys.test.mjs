@@ -3833,6 +3833,21 @@ for (const store of ["blinkit", "zepto"])
     assert.equal(markedIn(again), undefined);
   });
 
+test("what a store at another place showed is in no count and no suggestion", async (t) => {
+  const ui = await inGurugram(t, ["blinkit"]);
+  const west = { ...milk("blinkit", 0, 20), label: "SampleWest Milk" };
+  for (let i = 0; i < 2; i++) {
+    await ui.search();
+    await ui.capture("blinkit", answerOf([west]));
+    await ui.tick(0);
+    assert.equal(ui.announced.at(-1), "0 prices from your stores");
+  }
+  await ui.change("Search groceries", "SampleWe");
+  await ui.tick(1_000);
+  assert.doesNotMatch(ui.labels().join() + ui.text(), /SampleWest/);
+  assert.doesNotMatch(JSON.stringify([...ui.saved]), /SampleWest/);
+});
+
 test("a price check that shows another place undoes the place its set-up has just confirmed", async (t) => {
   const ui = await inGurugram(t);
   await openStores(ui);
@@ -3875,12 +3890,16 @@ test("a refresh of the cart that shows another place takes the store out of the 
   assert.equal(total(ui), "₹183");
   await ui.press("Refresh cart prices");
   await ui.press(/^Refresh prices/);
+  let asked = 0;
   for (let i = 0; i < 20 && ui.webs().length; i++)
-    if (pageOf(ui, "blinkit"))
+    if (pageOf(ui, "blinkit")) {
+      asked++;
       await ui.capture("blinkit", answerOf([milk("blinkit", 0, 20)]));
-    else
-      await ui.capture("zepto", [milk("zepto", 0, 30), milk("zepto", 1, 32)]);
-  assert.equal(total(ui), "₹94");
+    } else
+      await ui.capture("zepto", [milk("zepto", 0, 30), milk("zepto", 1, 40)]);
+  assert.equal(asked, 1, "its other searches are dropped at once");
+  assert.equal(total(ui), "₹110", "Zepto's new prices are taken over");
+  assert.doesNotMatch(ui.text(), /A store was just set up/);
   assert.deepEqual(markedIn(ui), ["blinkit"]);
   assert.ok(!has(ui, "Checkout on Blinkit"));
 });

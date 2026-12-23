@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
-import { ELSEWHERE, nowListing } from "../bridge.ts";
+import { ELSEWHERE, nowListing, unpriced } from "../bridge.ts";
 import { captureScript, cartScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { searchUrl } from "../search.ts";
@@ -45,6 +45,8 @@ type Play = {
   /** The basket script instead of the reader. */
   add?: object;
   settle?: number;
+  /** From this moment a check stands on the page. */
+  captcha?: number;
 };
 /** One page on a fake clock. Gives what it told the app, when, and how often something was pressed. */
 function play(t: TestContext, options: Play) {
@@ -85,11 +87,19 @@ function play(t: TestContext, options: Play) {
   const posted: { text: string; ms: number }[] = [];
   const start = Date.now();
   let shown: string | undefined;
+  let checked = false;
   const draw = () => {
     const html = options.header(Date.now() - start);
     if (html !== shown) chip.innerHTML = html ?? "";
     chip.toggleAttribute("hidden", html === undefined);
     shown = html;
+    if (Date.now() - start >= (options.captcha ?? Infinity) && !checked) {
+      checked = true;
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<div id="captcha-box">Are you a robot?</div>',
+      );
+    }
   };
   draw();
   const window = {
@@ -239,6 +249,26 @@ test("at the deadline no price goes out under another place, and a short look st
   }
 });
 
+test("a wrong place that vanishes stays wrong until the header shows the user's own", async (t) => {
+  for (const provider of readable)
+    for (const after of [undefined, "Set location", "Sample Heights"]) {
+      const { away, report } = await read(t, {
+        provider,
+        header: (ms) => (ms < 600 ? other : after),
+      });
+      assert.deepEqual(report.candidates, [], `${provider}: ${after}`);
+      assert.equal(away, false, "seen too shortly to be sure");
+    }
+  for (const after of [ours, "Sample Nagar", "Sector 5, Bangalore, Karna…"]) {
+    const { away, report } = await read(t, {
+      provider: "zepto",
+      header: (ms) => (ms < 600 ? other : after),
+    });
+    assert.equal(report.candidates.length, 1, after);
+    assert.equal(away, false);
+  }
+});
+
 test("a header that can't be seen is no other place", async (t) => {
   for (const header of [
     `<span class="clear">${other}</span>`,
@@ -298,4 +328,61 @@ test("nothing is pressed for a basket whose page shows another place", async (t)
     assert.equal(answer.report.status, "added", header(9_999));
     assert.deepEqual([answer.taps, answer.away], [1, false]);
   }
+});
+
+test("a check that comes while the header is wrong is seen before the press", async (t) => {
+  const answer = await read(t, {
+    provider: "zepto",
+    header: (ms) => (ms < 500 ? other : ours),
+    captcha: 500,
+    add,
+  });
+  assert.equal(answer.taps, 0);
+  assert.equal(answer.report.status, "attention");
+  assert.equal(answer.report.page, "captcha");
+});
+
+test("an add isn't confirmed once the page shows another place, and the line isn't free either", async (t) => {
+  for (const from of [300, 500, 1_500]) {
+    const answer = await read(t, {
+      provider: "zepto",
+      header: (ms) => (ms < from ? ours : other),
+      add,
+    });
+    assert.equal(answer.taps, 1);
+    assert.equal(answer.away, true, `another place from ${from} ms`);
+    assert.equal(answer.report.status, "failed");
+    assert.equal(answer.report.reason, "not_confirmed");
+  }
+  // Nor when no header stands there any more: nothing is pressed then.
+  const gone = await read(t, {
+    provider: "zepto",
+    header: (ms) => (ms < 600 ? other : undefined),
+    add,
+  });
+  assert.deepEqual([gone.taps, gone.report.status], [0, "failed"]);
+});
+
+test("a PIN with a dash or a button behind it is read at every store", async (t) => {
+  for (const provider of PROVIDERS)
+    for (const header of ["Deliver to 500-001", "Deliver to 500001 Change"])
+      assert.equal(
+        (await read(t, { provider, header: () => header })).away,
+        true,
+        `${provider}: ${header}`,
+      );
+});
+
+test("an answer without its prices keeps a check, a refusal and the sign-in", () => {
+  const answer = { type: "thriftto-capture", page: "blocked", session: "in" };
+  assert.equal(unpriced(JSON.stringify(answer)), JSON.stringify(answer));
+  assert.deepEqual(
+    JSON.parse(unpriced(JSON.stringify({ ...answer, candidates: [{}] }))),
+    {
+      ...answer,
+      candidates: [],
+      diagnostic: { cards: 0, reason: "searchIncomplete" },
+    },
+  );
+  assert.equal(unpriced("REDACTED"), "REDACTED");
 });
