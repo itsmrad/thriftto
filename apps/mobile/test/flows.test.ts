@@ -9200,6 +9200,93 @@ test("signed in on amazon.in goes on as before, and confirms no place", () => {
   act(() => now.renderer.unmount());
 });
 
+/** One run of a script the app put into amazon.in, on a page of ours: what it says, and what it taps. */
+function runOnAmazon(script: string, html: string) {
+  const { parseHTML } = createRequire(import.meta.url)(
+    "linkedom",
+  ) as typeof import("linkedom");
+  const { document, window: dom } = parseHTML(
+    `<html><body>${html}</body></html>`,
+  );
+  const tapped: string[] = [];
+  const said: string[] = [];
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+    click(this: Element) {
+      this.dispatchEvent(new dom.Event("click", { bubbles: true }));
+    },
+  });
+  Object.defineProperty(dom.HTMLElement.prototype, "innerText", {
+    configurable: true,
+    get(this: Element) {
+      return this.textContent;
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  document.addEventListener("click", (event) =>
+    tapped.push((event.target as Element).id),
+  );
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => said.push(text) },
+  };
+  runInNewContext(script, {
+    window,
+    top: window,
+    document,
+    location: { href: amazonIn, pathname: "/", origin: amazonIn.slice(0, -1) },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return { tapped, said };
+}
+
+test("Now's home asking a signed-in user for the password again never leads to a PIN typed on their amazon.in", () => {
+  const page = (who: string) =>
+    `<a id="nav-link-accountList">${who}</a><div id="glow-ingress-block">Deliver to 400001</div>
+    <div id="GLUXZipUpdate"><input type="text" id="GLUXZipUpdateInput"><input type="submit" id="apply" value="Apply"></div>`;
+  const run = (who: string) => {
+    const now = nowSetup();
+    now.bounce();
+    assert.equal(now.web().source.uri, amazonIn);
+    now.load(amazonIn);
+    const { tapped, said } = runOnAmazon(now.scripts.at(-1) ?? "", page(who));
+    act(() => now.renderer.unmount());
+    return { tapped, said: said.join() };
+  };
+  // A guest's PIN is set there.
+  assert.deepEqual(run("Hello, sign in").tapped, ["apply"]);
+  // Nobody known: nothing is pressed.
+  assert.deepEqual(run("Account").tapped, []);
+  const own = run("Hello, Zorblax");
+  assert.match(own.said, /session:signed-in/);
+  assert.deepEqual(own.tapped, []);
+});
+
+test("the open page of a signed-in user stays for them to set the place, and doesn't close by itself", () => {
+  const now = nowSetup({ background: false });
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("signed-in");
+  if (now.searches.length) now.price();
+  // Nothing has set or proven a place, and the user has not said Done.
+  assert.equal(now.done.mock.callCount(), 0);
+  assert.equal(now.searches.length, 0);
+  assert.equal(now.web().source.uri, amazonIn);
+  // Their Done goes on, with the place unconfirmed.
+  now.tap(/^Done with Amazon Now/);
+  assert.match(now.scripts.at(-1) ?? "", /"check":true/);
+  now.say("signed-in");
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], true);
+  act(() => now.renderer.unmount());
+});
+
 test("an unclear account on amazon.in asks for the address and searches nothing", () => {
   const now = nowSetup();
   now.load(nowHomePage);
@@ -9254,13 +9341,14 @@ test("after a check page or a refusal Amazon Now is not tried on amazon.in", () 
       assert.equal(now.searches.length, 0);
       act(() => now.renderer.unmount());
     }
-  // Amazon sending the home page to sign-in means a guest: unchanged.
+  // Amazon may only want a signed-in user's password again, so amazon.in is asked who is there first.
   const sent = nowSetup();
   sent.load(nowHomePage);
   sent.bounce();
   assert.equal(sent.web().source.uri, amazonIn);
+  sent.event("onLoadStart", amazonIn);
   sent.load(amazonIn);
-  assert.doesNotMatch(sent.scripts.at(-1) ?? "", /"askAccount"/);
+  assert.match(sent.scripts.at(-1) ?? "", /"askAccount":true/);
   act(() => sent.renderer.unmount());
 });
 

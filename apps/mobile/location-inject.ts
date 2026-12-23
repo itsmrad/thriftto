@@ -2460,9 +2460,16 @@ export function sync() {
     // Amazon Now lists the user's own addresses. They are never pressed: such a list only says who is signed in.
     const savedShown =
       target.provider === "amazon-now" &&
-      visible(
+      (visible(
         '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
-      ).length > 0;
+      ).length > 0 ||
+        // Without a mark we know: a house number, more after a comma, then a PIN. A city and its PIN are no address.
+        (nowHome &&
+          dialogs.some((sheet) =>
+            visible("li,label,button,[role=button]", sheet).some((row) =>
+              /\d.*,.*\b[1-9]\d{5}\b/.test(label(row)),
+            ),
+          )));
     // A password or a one-time code has ended the step above. A phone field can stand beside an address: only a
     // page with nothing else to use asks for a sign-in with it.
     const phones = visible("input[type=tel]").length;

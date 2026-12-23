@@ -910,15 +910,18 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
-  /** Amazon Now's way to amazon.in: whether to ask who is there, and what it said. */
+  /** Amazon Now's way to amazon.in: it is always asked who is there first, as only a guest's PIN is set. And what it said. */
   const askAccount = useRef(false);
   const signedIn = useRef(false);
+  /** The sign-in page not loaded on that way. Android reports its load as ended all the same. */
+  const notLoaded = useRef<string>(undefined);
   /** False after a check or a refusal: only the user's own retry goes there again. */
   function goToAmazon() {
     if (halted.current) return false;
     clearTimeout(silence.current);
     opened.current = false;
     observe?.(page.provider, "recheck");
+    askAccount.current = true;
     setUri("https://www.amazon.in/");
     return true;
   }
@@ -1496,6 +1499,8 @@ export function StorePage({
             freshLoad.current = true;
             if (nativeEvent.url) {
               const { url } = nativeEvent;
+              // Opened after all, by the user: its end counts.
+              if (url === notLoaded.current) notLoaded.current = undefined;
               const step =
                 url !== shown.current &&
                 url.includes("#") &&
@@ -1668,11 +1673,8 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
-              if (state === "no-control" && goToAmazon()) {
-                askAccount.current = true;
-                return;
-              }
-              // Signed in there: go on as before, with the place unconfirmed.
+              if (state === "no-control" && goToAmazon()) return;
+              // Signed in there: the place stays unconfirmed, and on an open page the user sets it.
               if (state === "signed-in") signedIn.current = true;
               if (
                 state === "login" &&
@@ -1702,7 +1704,7 @@ export function StorePage({
               if (
                 state === "synced" ||
                 mapped ||
-                state === "signed-in" ||
+                (state === "signed-in" && (background || saidDone.current)) ||
                 (state === "unknown" &&
                   addressUrl === page.uri &&
                   // On the open page the user first gets the chance to set the place.
@@ -1791,6 +1793,10 @@ export function StorePage({
             });
           },
           onLoad: function load(event) {
+            if (event.nativeEvent.url === notLoaded.current) {
+              notLoaded.current = undefined;
+              return;
+            }
             shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
             if (endless("load", shown.current)) return setLoaded(true);
@@ -1882,8 +1888,10 @@ export function StorePage({
               addressUrl === page.uri &&
               signInRedirect(page.uri, request.url) &&
               goToAmazon()
-            )
+            ) {
+              if (!design.ios) notLoaded.current = request.url;
               return false;
+            }
             if (background) {
               if (request.isTopFrame === false) return false;
               if (isLocationPage(request.url)) return true;

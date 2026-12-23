@@ -4326,6 +4326,32 @@ test("Now's home with a place control that leads nowhere goes on to amazon.in to
   assert.equal(onAmazon(signIn).last, "unknown");
 });
 
+test("Now's home stays open while its sheet lists a signed-in user's addresses, whatever marks them", () => {
+  const header =
+    '<div data-testid="delivery-address">Deliver to Zorblax - Sample City 560001</div>';
+  const own = "Zorblax, 1 Sample Road, Sample City 560001";
+  for (const rows of [
+    `<ul><li>${own}</li><li>Add a new address</li></ul>`,
+    `<button>${own}</button><button>Add a new address</button>`,
+    `<label><input type="radio" name="address">${own}</label>`,
+  ]) {
+    const { last, tapped } = onAmazon(
+      `${header}<div role="dialog"><h2>Choose your location</h2>${rows}</div>`,
+      { url: nowHome },
+    );
+    assert.deepEqual(tapped, [], rows);
+    assert.equal(last, "manual", rows);
+  }
+  // A guest's sheet may name the city it found: that is no address, and the way to amazon.in stays theirs.
+  assert.equal(
+    onAmazon(
+      `${header}<div role="dialog"><button>Sample City, Sample State 560001</button></div>`,
+      { url: nowHome },
+    ).last,
+    "no-control",
+  );
+});
+
 test("Now's home offering a guest a sign-in for saved addresses still sends the app on", () => {
   const offer = "<div>Log in to see your saved addresses</div>";
   assert.equal(onAmazon(offer, { url: nowHome }).last, "no-control");
