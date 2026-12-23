@@ -2118,4 +2118,12 @@ test("the trace log takes only fixed words, yes or no and counts", (t) => {
   );
   assert.equal(log.mock.callCount(), 1);
   assert.doesNotMatch(String(log.mock.calls[0]?.arguments[0]), /zorblax/i);
+  // How Amazon Now's place step can end.
+  for (const step of ["no-control", "signed-in", "unclear"]) {
+    logLocationTrace("amazon-now", JSON.stringify({ step }));
+    assert.match(
+      String(log.mock.calls.at(-1)?.arguments[0]),
+      new RegExp(`"step":"${step}"`),
+    );
+  }
 });

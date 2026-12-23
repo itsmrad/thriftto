@@ -18,6 +18,9 @@ export function logLocationTrace(provider: Provider, raw: string) {
         "unknown",
         "apply",
         "detect",
+        "no-control",
+        "signed-in",
+        "unclear",
       ].includes(data.step)
     )
       return;
