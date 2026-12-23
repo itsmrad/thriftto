@@ -198,6 +198,24 @@ const shared = {
   webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
 };
 
+/** The same stores, each still to be set up. */
+const toSetUp = (states: Connections | null | undefined): Connections =>
+  Object.fromEntries(
+    PROVIDERS.filter((provider) => states?.[provider]).map((provider) => [
+      provider,
+      initialConnection(provider),
+    ]),
+  );
+
+/** The stores of a list saved for another area. */
+function knownStores(raw: string | null | undefined) {
+  try {
+    return toSetUp(JSON.parse(raw ?? "null"));
+  } catch {
+    return {};
+  }
+}
+
 export function useConnected(ready: boolean, area: Area | undefined) {
   const [sessions, setSessions] = useState<
     Partial<Record<Provider, Session | "price-gate">>
@@ -224,19 +242,27 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       });
   }
   const [states, setStates] = useState<Connections>();
+  /** Only a list that was read, or replaced on purpose, may be written. */
+  const [list, setList] = useState<"read" | "unread">();
+  /** The area changed before the list could be read. */
+  const moved = useRef(false);
   const [firstRun, setFirstRun] = useState(false);
   const scope = area?.scope;
   const [unshown, setUnshown] = useState<Provider[]>([]);
   useEffect(() => {
-    if (!ready || states) return;
+    if (!ready || list) return;
     let active = true;
-    void AsyncStorage.multiGet([
-      CONNECTED_KEY,
-      "thriftto.verifiedStores",
-      "thriftto.connectedStores",
-    ])
+    const read = () =>
+      AsyncStorage.multiGet([
+        CONNECTED_KEY,
+        "thriftto.verifiedStores",
+        "thriftto.connectedStores",
+      ]);
+    void read()
+      .catch(read)
       .then(([current, verified, legacy]) => {
         if (!active) return;
+        setList("read");
         setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
         const raw = current?.[1];
         const saved: Connections =
@@ -248,34 +274,46 @@ export function useConnected(ready: boolean, area: Area | undefined) {
                 legacy?.[1] ?? null,
                 scope,
               );
+        if (moved.current) {
+          moved.current = false;
+          return setStates((previous) => ({
+            ...knownStores(raw),
+            ...previous,
+          }));
+        }
         if (raw && Object.keys(saved).length) {
           const restored = JSON.parse(raw);
-          if (restored?.scope !== scope) return setStates({});
+          if (restored?.scope !== scope)
+            return setStates((previous) => previous ?? {});
           // Saved without `placeRule`, the area's name alone confirmed these two: once more.
           const doubted = [
             ...(Array.isArray(restored.unshown) ? restored.unshown : []),
             ...(restored.placeRule ? [] : ["zepto", "flipkart-minutes"]),
           ];
-          setUnshown(
-            PROVIDERS.filter(
-              (p) => saved[p] === "connected" && doubted.includes(p),
+          setUnshown((previous) => [
+            ...previous,
+            ...PROVIDERS.filter(
+              (p) =>
+                saved[p] === "connected" &&
+                doubted.includes(p) &&
+                !previous.includes(p),
             ),
-          );
+          ]);
         }
         setStates((previous) => ({ ...saved, ...previous }));
       })
-      .catch(() => undefined);
+      .catch(() => active && setList("unread"));
     return () => {
       active = false;
     };
-  }, [ready, scope, states]);
+  }, [ready, scope, list]);
   useEffect(() => {
-    if (states)
+    if (ready && list === "read" && states)
       void AsyncStorage.setItem(
         CONNECTED_KEY,
         JSON.stringify({ ...states, scope, unshown, placeRule: 1 }),
       ).catch(() => undefined);
-  }, [states, scope, unshown]);
+  }, [ready, list, states, scope, unshown]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
@@ -293,17 +331,15 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     observe,
     firstRun,
     unshown,
+    unread: list === "unread",
+    readAgain: () => setList((now) => (now === "unread" ? undefined : now)),
     /** `forget` drops the stores too; otherwise each stays known but has to be set up for the new area. */
     reset: (forget = false) => {
+      moved.current = !forget && list !== "read";
+      setList(moved.current ? undefined : "read");
       setSessions({});
       setUnshown([]);
-      setStates((previous) =>
-        Object.fromEntries(
-          PROVIDERS.filter((provider) => !forget && previous?.[provider]).map(
-            (provider) => [provider, initialConnection(provider)],
-          ),
-        ),
-      );
+      setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
     states: states ?? {},
     record,
@@ -323,7 +359,10 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setUnshown((previous) => previous.filter((p) => p !== provider));
       setStates((previous) => {
         const { [provider]: _, ...rest } = previous ?? {};
-        return rest;
+        // Marked, so that the saved list doesn't bring it back once it is read.
+        return list === "read"
+          ? rest
+          : ({ ...rest, [provider]: undefined } as Connections);
       });
     },
   };
