@@ -289,3 +289,257 @@ for (const [name, a, b, expected] of PAIRS) {
     assert.equal(both(a, b), expected);
   });
 }
+
+const phone = (title: string, colour: string | null = "Black", extra = {}) =>
+  flipkart(title, { brand: "Samsung", colour, ...extra });
+const buds = (title: string, extra: Extra = {}) => amazon(title, extra);
+const budsF = (title: string, extra: Extra = {}) =>
+  flipkart(title, { brand: "boAt", ...extra });
+const PHONE = "Samsung Galaxy S24 5G (Black, 8GB RAM, 256GB Storage)";
+const BUDS = "boAt Airdopes 141, 42H Playtime, Earbuds (Black)";
+const grocery = (a: string, b: string, packA?: string, packB?: string) =>
+  [milk("jiomart", a, packA), milk("flipkart-minutes", b, packB)] as const;
+
+/** Made up, each one built to get a wrong "same". */
+const TRAPS: [string, Offer, Offer][] = [
+  ["S24 / S24+", amazon(PHONE), phone(PHONE.replace("S24", "S24+"))],
+  ["S24 / S24 +", amazon(PHONE), phone(PHONE.replace("S24", "S24 +"))],
+  ["S24 / S24 FE", amazon(PHONE), phone(PHONE.replace("S24", "S24 FE"))],
+  ["S24 / S24FE", amazon(PHONE), phone(PHONE.replace("S24", "S24FE"))],
+  ["S24 / S23", amazon(PHONE), phone(PHONE.replace("S24", "S23"))],
+  ["128 / 256 GB", amazon(PHONE), phone(PHONE.replace("256", "128"))],
+  ["1 TB / 256 GB", amazon(PHONE), phone(PHONE.replace("256GB", "1TB"))],
+  ["8 / 12 GB RAM", amazon(PHONE), phone(PHONE.replace("8GB", "12GB"))],
+  [
+    "RAM not marked: 4GB + 128GB / 6GB + 128GB",
+    amazon(REDMI),
+    flipkart(REDMI.replace("4GB +", "6GB +"), { brand: "Redmi" }),
+  ],
+  [
+    "RAM not marked: 4+128GB / 6+128GB",
+    amazon(REDMI.replace("4GB +", "4+")),
+    flipkart(REDMI.replace("4GB +", "6+"), { brand: "Redmi" }),
+  ],
+  [
+    "RAM on neither side",
+    amazon("Redmi 13C 5G (Black, 128GB)"),
+    flipkart("Redmi 13C 5G (Black, 128 GB)", { brand: "Redmi" }),
+  ],
+  [
+    "storage field against the title",
+    amazon(PHONE, { storageGb: 128 }),
+    phone(PHONE),
+  ],
+  ["5G / 4G", amazon(PHONE), phone(PHONE.replace("5G", "4G"))],
+  ["5G / not said", amazon(PHONE), phone(PHONE.replace("5G ", ""))],
+  ["Pro after the bracket", amazon(`${PHONE} Ultra`), phone(PHONE)],
+  ["Enterprise Edition", amazon(`${PHONE} Enterprise Edition`), phone(PHONE)],
+  ["renewed", amazon(`(Renewed) ${PHONE}`), phone(PHONE)],
+  ["open box", amazon(`${PHONE} Open Box`), phone(PHONE)],
+  ["both renewed", amazon(`${PHONE} Renewed`), phone(`${PHONE} Renewed`)],
+  [
+    "case for a phone",
+    amazon("Back Cover for Samsung Galaxy S24 5G (Black, 8GB RAM, 256GB)"),
+    phone(PHONE),
+  ],
+  ["case after the bracket", buds(`${BUDS} Case Cover`), budsF(BUDS)],
+  ["left bud only", buds(`${BUDS} Left`), budsF(BUDS)],
+  ["two cases", buds(`${BUDS} Cover`), budsF(`${BUDS} Cover`)],
+  ["combo", buds(`${BUDS} Combo`), budsF(BUDS)],
+  ["two combos", buds(`${BUDS} Combo`), budsF(`${BUDS} Combo`)],
+  ["pack of 2", buds(`${BUDS} Pack of 2`), budsF(BUDS)],
+  ["pack of two", buds(`${BUDS} (Pack of Two)`), budsF(BUDS)],
+  ["(x2)", buds(`${BUDS} (x2)`), budsF(BUDS)],
+  ["2 pcs", buds(`${BUDS} 2 pcs`), budsF(BUDS)],
+  [
+    "Pro / Pro+",
+    buds(BUDS.replace("141", "141 Pro")),
+    budsF(BUDS.replace("141", "141 Pro+")),
+  ],
+  ["ANC on one side", buds(BUDS.replace("42H", "ANC, 42H")), budsF(BUDS)],
+  ["2nd / 3rd generation", buds(`${BUDS} 2nd Gen`), budsF(`${BUDS} 3rd Gen`)],
+  ["generation on one side", buds(`${BUDS} (Gen 2)`), budsF(BUDS)],
+  [
+    "a year is no model",
+    buds("boAt New 2025 Earbuds, 42H (Black)"),
+    budsF("boAt New 2025 Earbuds, 42H (Black)"),
+  ],
+  [
+    "battery on one side",
+    buds(BUDS),
+    budsF("boAt Airdopes 141 Earbuds (Black)"),
+  ],
+  [
+    "colour in other words",
+    buds(BUDS),
+    budsF(BUDS.replace("Black", "Jet Black")),
+  ],
+  ["other colour", buds(BUDS), budsF(BUDS.replace("Black", "Bold Blue"))],
+  [
+    "colour on neither side",
+    buds("boAt Airdopes 141 Earbuds"),
+    budsF("boAt Airdopes 141 Earbuds"),
+  ],
+  [
+    "colour field against the title",
+    buds(BUDS),
+    budsF(BUDS, { colour: "Blue" }),
+  ],
+  [
+    "multicolour",
+    buds("boAt Airdopes 141 Earbuds", { colour: "Multicolor" }),
+    budsF("boAt Airdopes 141 Earbuds", { colour: "Multicolor" }),
+  ],
+  ["Lightning / USB-C", buds(`${BUDS} USB-C`), budsF(`${BUDS} Lightning`)],
+  [
+    "neckband / earbuds",
+    buds(`${BUDS} Neckband`.replace("Earbuds", "")),
+    budsF(BUDS),
+  ],
+  ["words in Hindi", buds(`${BUDS} \u092a\u094d\u0930\u094b`), budsF(BUDS)],
+  [
+    "a look-alike letter",
+    buds(BUDS.replace("141", "141 \u0420ro")),
+    budsF(BUDS),
+  ],
+  [
+    "cut title",
+    buds(`${BUDS} ${"x".repeat(300 - BUDS.length - 1)}`),
+    budsF(BUDS),
+  ],
+  [
+    "model name in the number field",
+    amazon(PHONE, { modelNumber: "SM-S921B" }),
+    phone(PHONE.replace("S24", "S24+"), "Black", { modelNumber: "SM-S921B" }),
+  ],
+  [
+    "equal number, other storage",
+    amazon(PHONE, { modelNumber: "SM-S921B" }),
+    phone(PHONE.replace("256", "128"), "Black", { modelNumber: "SM-S921B" }),
+  ],
+  [
+    "other model number, equal title",
+    buds(BUDS, { modelNumber: "AD-141-A1" }),
+    budsF(BUDS, { modelNumber: "AD-141-B2" }),
+  ],
+  [
+    "a capacity as model number",
+    amazon("Sony Speaker (Black)", { modelNumber: "10000mAh" }),
+    flipkart("Sony Speaker (Black)", {
+      brand: "Sony",
+      modelNumber: "10000 mAh",
+    }),
+  ],
+  [
+    "a shop's own barcode",
+    buds("boAt Earbuds (Black)", { gtin: "2000000000008" }),
+    budsF("boAt Earbuds (Black)", { gtin: "2000000000008" }),
+  ],
+  [
+    "Mi / Xiaomi",
+    amazon("Mi 11X 5G (Black, 8GB RAM, 128GB)", { brand: "Mi" }),
+    flipkart("Xiaomi 11X 5G (Black, 8GB RAM, 128GB)", { brand: "Xiaomi" }),
+  ],
+  [
+    "supplier as brand",
+    offer("meesho", "Airdopes 141, 42H Earbuds (Black)", { brand: "boAt" }),
+    budsF(BUDS),
+  ],
+  [
+    "2 x 500 ml / 1 L",
+    ...grocery("Amul Taaza Toned Milk 2 x 500 ml", "Amul Taaza Toned Milk 1 L"),
+  ],
+  [
+    "500 ml x 2 / 500 ml",
+    ...grocery(
+      "Amul Taaza Toned Milk 500 ml x 2",
+      "Amul Taaza Toned Milk 500 ml",
+    ),
+  ],
+  [
+    "500 g / 500 ml",
+    ...grocery("Amul Masti Dahi 500 g", "Amul Masti Dahi 500 ml"),
+  ],
+  [
+    "protein is not the pack",
+    ...grocery(
+      "Amul 25g Protein Buffalo Milk 450 ml",
+      "Amul 20g Protein Buffalo Milk 450 ml",
+    ),
+  ],
+  [
+    "Calci+ / Calci",
+    ...grocery("Amul Calci+ Toned Milk 500 ml", "Amul Calci Toned Milk 500 ml"),
+  ],
+  [
+    "Gold / Taaza",
+    ...grocery("Amul Gold Full Milk 500 ml", "Amul Taaza Full Milk 500 ml"),
+  ],
+  ["short name", ...grocery("Amul Milk 500 ml", "Amul Milk 500 ml")],
+  [
+    "words swapped",
+    ...grocery(
+      "Cadbury Milk Chocolate Powder 100 g",
+      "Cadbury Chocolate Milk Powder 100 g",
+    ),
+  ],
+  [
+    "pack line against title",
+    ...grocery(
+      "Amul Taaza Toned Milk 1 L",
+      "Amul Taaza Toned Milk 1 L",
+      "500 ml",
+      "1 L",
+    ),
+  ],
+  [
+    "extra free",
+    ...grocery(
+      "Amul Taaza Toned Milk 500 ml + 100 ml Free",
+      "Amul Taaza Toned Milk 100 ml",
+    ),
+  ],
+  [
+    "half a kilo",
+    ...grocery("Tata Sampann Toor Dal 1/2 kg", "Tata Sampann Toor Dal 2 kg"),
+  ],
+  [
+    "shoe size",
+    court("Nike Court Vision Sneakers", "amazon", { size: "9" }),
+    court("Nike Court Vision", "myntra"),
+  ],
+  [
+    "shoe size missing",
+    court("Nike Court Vision Sneakers", "amazon", { size: null }),
+    court("Nike Court Vision", "myntra"),
+  ],
+  [
+    "men / women",
+    court("Nike Men Court Vision Sneakers", "amazon"),
+    court("Nike Women Court Vision", "myntra"),
+  ],
+  [
+    "laptop without a number",
+    amazon("HP Pavilion 15 Laptop (Silver, 16GB RAM, 512GB SSD)"),
+    flipkart("HP Pavilion 15 Laptop (Silver, 16GB RAM, 512GB SSD)", {
+      brand: "HP",
+    }),
+  ],
+  [
+    "laptop RAM on one side",
+    amazon("HP Pavilion 15 Laptop (Silver, 16GB RAM, 512GB SSD)", {
+      modelNumber: "EG3081TU",
+    }),
+    flipkart("HP Pavilion 15 Laptop (Silver, 512GB SSD)", {
+      brand: "HP",
+      modelNumber: "EG3081TU",
+    }),
+  ],
+];
+
+for (const [name, a, b] of TRAPS)
+  test(`never the same: ${name}`, () => {
+    offerSchema.parse(a);
+    offerSchema.parse(b);
+    assert.doesNotMatch(both(a, b), /^same/);
+  });
