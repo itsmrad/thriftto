@@ -2517,11 +2517,11 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                   };
                   Alert.alert(
                     `Checked ${STORES[page.provider].name}?`,
-                    "Only clear the lock if you verified that the store cart is empty or you finished the order. This does not change the store cart.",
+                    "Only clear the lock if what you added here is no longer in the store's cart, or if you finished the order. This does not change the store cart.",
                     [
                       { text: "Keep locked", style: "cancel" },
                       {
-                        text: "Store cart is empty",
+                        text: "My items aren't in it",
                         onPress: () => resolve("empty"),
                       },
                       {
