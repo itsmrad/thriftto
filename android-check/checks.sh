@@ -1,6 +1,6 @@
 #!/bin/bash
 # The chosen checks on the booted emulator. Verdicts go to <results>/summary.txt.
-# Usage: android-check/checks.sh <results-dir> <groups: 1b,events,2a,2b,after,1c,3,4>
+# Usage: android-check/checks.sh <results-dir> <groups: 1b,events,2a,2b,late,after,1c,3,4>
 #        (after prepare.sh made .builds/fix, and .builds/old for 1b)
 set -uo pipefail
 out=${1:?results directory}
@@ -76,6 +76,14 @@ fi
 if wanted 2b; then
   fixture 2b reload-location "reload: old reply refused, new one counts" "" 1 2
   fixture 2b reload-search "reload: old reply refused, new one counts" "" 1 2
+fi
+if wanted late; then
+  # accept: the control. late: ids as they come. copied: the new page's id matches the old one's.
+  for mode in accept late copied; do
+    log="$out/late-$mode.log"
+    CHECK_STORES=$three CHECK_PUSH=$mode-search CHECK_LINGER=4000 bash android-check/run.sh "$log"
+    report "late search reply, $mode" "${mode/#copied/late}" "$three" "$log"
+  done
 fi
 if wanted after; then
   fixture after after-location "new address right after the reply" "" 1 2 4000

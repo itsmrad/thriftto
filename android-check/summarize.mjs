@@ -119,6 +119,47 @@ export function crash(text) {
   ];
 }
 
+/** A search's late reply from the page before; it says "sign in", so taking it shows. */
+export function late({ rows, later }, text, stores) {
+  const asked = [...text.matchAll(/^PUSHED \S+ \S+ asked differs=(\S+)/gm)];
+  const early = text.match(/^PUSHED \S+ \S+ early$/gm)?.length ?? 0;
+  const got = rows.filter((row) => stores.includes(row.store));
+  const total = stores.length * RUNS;
+  const taken =
+    got.some((row) => row.search === "attention_login") ||
+    later.some((line) => line.endsWith("attention_login"));
+  const found = got.filter((row) => row.search === "found").length;
+  const complete =
+    got.length === total && got.every((row) => row.location === "confirmed");
+  const verdict = taken
+    ? "FAIL: the old reply was taken"
+    : !complete
+      ? "NOT RUN"
+      : found === total && asked.length === total
+        ? "PASS: old reply refused, the new page's reply counted"
+        : !found && !asked.length
+          ? "REFUSED, search had ended (the reload ended it before the new page was asked)"
+          : "NOT RUN: mixed results";
+  return {
+    verdict,
+    lines: [
+      ...stores.map(
+        (store) =>
+          `${store} ${got
+            .filter((row) => row.store === store)
+            .map((row) => `search=${row.search}`)
+            .join(" | ")}`,
+      ),
+      `old reply sent before the new page was asked: ${early} of ${total}; after: ${asked.length} of ${total}`,
+      ...(asked.length
+        ? [
+            `fields that differ between the old and the new reply: ${[...new Set(asked.map((match) => match[1]))].join(", ")}`,
+          ]
+        : []),
+    ],
+  };
+}
+
 export function hidden(text) {
   const rows = [
     ...text.matchAll(/^APP hidden run=\d+ before=(\d+) covered=(\d+)/gm),
@@ -143,7 +184,22 @@ if (import.meta.main) {
   } catch {}
   const report = { events, crash, hidden }[kind];
   if (report) console.log([name, ...report(text)].join("\n"));
-  else {
+  else if (kind === "late" || kind === "accept") {
+    const parsed = parse(text);
+    const list = stores.split(",");
+    const { verdict, lines } =
+      kind === "late"
+        ? late(parsed, text, list)
+        : {
+            verdict:
+              parsed.rows.length === list.length * RUNS &&
+              parsed.rows.every((row) => row.search === "attention_login")
+                ? "PASS: a taken reply shows as sign-in"
+                : "FAIL: a taken reply would not show",
+            lines: parsed.rows.map((row) => `${row.store} search=${row.search}`),
+          };
+    console.log([`${name} ${verdict}`, ...lines.map((line) => `  ${line}`)].join("\n"));
+  } else {
     const { verdict, lines } = judge(
       parse(text),
       kind,

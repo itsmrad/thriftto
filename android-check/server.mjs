@@ -49,24 +49,58 @@ const fixture = (mode) => `<script>(() => {
   const send = bridge.postMessage.bind(bridge);
   const mode = ${JSON.stringify(mode)};
   const kind = mode.split("-")[0];
-  const mark = () => navigator.sendBeacon("/pushed?" + encodeURIComponent(mode + " " + decodeURIComponent(location.pathname.slice(7))));
+  const mark = (extra = "") => navigator.sendBeacon("/pushed?" + encodeURIComponent(mode + " " + decodeURIComponent(location.pathname.slice(7)) + extra));
   // A different answer, "sign in", so that taking it would show in the outcome.
   const forged = (data, otherJob) => {
     const place = /^thriftto-location:([^:]+):/.exec(data);
     if (place) return "thriftto-location:" + (otherJob ? "00000000-0000-0000-0000-000000000000" : place[1]) + ":login";
     const envelope = JSON.parse(data);
     if (otherJob) envelope.operation += "x";
-    envelope.data = JSON.stringify({ type: "thriftto-capture", page: "login", candidates: [] });
+    envelope.data = JSON.stringify({ type: "thriftto-capture", page: "login", candidates: [], diagnostic: { cards: 0, reason: "none" } });
     return JSON.stringify(envelope);
   };
   const move = () => history.pushState(null, "", kind === "same" ? location.href : kind === "hash" ? location.href + "#moved" : location.pathname + "?moved=1");
   let acted = false;
+  // "copied": every document draws the same "random" values, so an id the page makes up
+  // comes out the same in the new document and only the app's one-time code differs.
+  if (kind === "copied") {
+    Math.random = () => 0.5;
+    crypto.randomUUID = () => "11111111-1111-4111-8111-111111111111";
+    crypto.getRandomValues = (array) => array.fill(7);
+  }
+  const lateReply = kind === "late" || kind === "copied";
+  // The new document: the old one's answer arrives before anyone has asked.
+  const old = lateReply ? sessionStorage.getItem("stale") : null;
+  if (old !== null) {
+    sessionStorage.removeItem("stale");
+    send(old);
+    mark(" early");
+  }
+  // Names of the fields in which two replies differ.
+  const differs = (a, b) => {
+    const [x, y] = [JSON.parse(a), JSON.parse(b)];
+    return Object.keys({ ...x, ...y }).filter((key) => key !== "data" && x[key] !== y[key]).join("+") || "none";
+  };
   window.ReactNativeWebView = {
     postMessage(data) {
-      const reply = /^thriftto-location:[^:]+:(?!trace:|session:|account:)/.test(data) || data.startsWith('{"operation"');
+      const reply = /^thriftto-location:[^:]+:(?!trace:|session:|account:)/.test(data) || (data.startsWith("{") && data.includes("thriftto-capture"));
       if (acted || !reply) return send(data);
       acted = true;
       const later = () => setTimeout(() => send(data), 500);
+      // Control: the forged answer under the current question must be taken.
+      if (kind === "accept") {
+        mark();
+        return send(forged(data, false));
+      }
+      if (lateReply) {
+        if (old === null) {
+          sessionStorage.setItem("stale", forged(data, false));
+          return location.reload();
+        }
+        mark(" asked differs=" + differs(old, forged(data, false)));
+        send(old);
+        return later();
+      }
       if (kind === "after") {
         send(data);
         move();

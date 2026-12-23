@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { crash, hidden, judge, parse } from "./summarize.mjs";
+import { crash, hidden, judge, late, parse } from "./summarize.mjs";
 
 const runs = (location, search, ms = 1200) =>
   [1, 2, 3]
@@ -51,4 +51,13 @@ test("a crash with no line afterwards means the app closed", () => {
     hidden("APP hidden run=1 before=8 covered=10 ms=10000")[0],
     "4 FAIL",
   );
+});
+
+test("a late search reply is a pass only if the search lived to refuse it", () => {
+  const of = (text) => late(parse(text), text, ["blinkit"]).verdict;
+  const asked = "PUSHED late-search https://blinkit.com/s asked differs=code\n";
+  assert.match(of(`${runs("confirmed", "found")}\n${asked.repeat(3)}`), /^PASS/);
+  assert.match(of(runs("confirmed", "attention_error")), /^REFUSED, search had ended/);
+  assert.match(of(runs("confirmed", "attention_login")), /^FAIL/);
+  assert.match(of(runs("confirmed", "found")), /^NOT RUN/);
 });
