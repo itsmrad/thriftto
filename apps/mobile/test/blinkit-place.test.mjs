@@ -306,9 +306,13 @@ test("Blinkit: the header has to hold our place for two looks", () => {
 });
 
 /** "Done" on Blinkit's page: only its header is read. */
-const header = (shown) => {
+const header = (shown, locality = area.locality) => {
   const { page, pressed } = blinkit({ shown });
-  const state = look(page, "blinkit", { check: true, done: true });
+  const state = look(page, "blinkit", {
+    check: true,
+    done: true,
+    locality,
+  });
   assert.deepEqual(pressed, []);
   return state;
 };
@@ -340,3 +344,77 @@ for (const shown of [
   test(`Blinkit's header "${shown}" proves nothing`, () => {
     assert.notEqual(header(shown), "synced");
   });
+
+const SAVED = "DLF Phase 5, Sector 43, Gurugram";
+for (const [locality, shown] of [
+  [SAVED, "DLF Phase 5, Sector 43, Gurugram, Hary…"],
+  [
+    "Block B, Sector 43, Gurugram",
+    "Block B, Sector 43, Gurugram, Haryana, India",
+  ],
+  [SAVED, "DLF Phase 5, Gurugram, Haryana, India"],
+  [SAVED, "DLF Phase 5, Golf Course Road, Gurugram, Haryana, India"],
+  [`${SAVED}, Haryana, India`, taken],
+  ["DLF Phase 5, Gurugram, Haryana", taken],
+  ["DLF Phase 5, Gurugram, Haryana, India", taken],
+])
+  test(`"${locality}" is proven by Blinkit's header "${shown}"`, () => {
+    assert.equal(header(shown, locality), "synced");
+  });
+for (const [locality, shown] of [
+  [SAVED, "DLF Phase 5, Sector 43, Noida, Uttar Pradesh, India"],
+  [SAVED, "DLF Phase 5, Sector 54, Gurugram, Haryana, India"],
+  [SAVED, "Sushant Lok, Sector 43, Gurugram, Haryana, India"],
+  [
+    "DLF Phase 5, A Block, Gurugram",
+    "DLF Phase 5, B Block, Gurugram, Haryana, India",
+  ],
+  [SAVED, "DLF Phase 5, Sector 43"],
+  // Which part is the city isn't clear, or there is none.
+  ["DLF Phase 5, Sushant Lok, Gurugram", taken],
+  ["DLF Phase 5, Golf Course Road, Sector 43, Gurugram", taken],
+  ["DLF Phase 5, Sector 43, Sushant Lok, Gurugram", taken],
+  ["DLF Phase 5, Sector 43", taken],
+  ["DLF Phase 5, Sector 43, Haryana", taken],
+  // Two sectors of one city can each have a "Block B".
+  ["Block B, Sector 43, Gurugram", "Block B, Gurugram, Haryana, India"],
+])
+  test(`"${locality}" isn't proven by Blinkit's header "${shown}"`, () => {
+    assert.notEqual(header(shown, locality), "synced");
+  });
+test("a place saved with its sector is chosen from Blinkit's list", () => {
+  const { page, pressed } = blinkit({
+    shown: KAROL,
+    rows: [["DLF Phase 5 Market", SECTOR], DLF],
+  });
+  assert.equal(look(page, "blinkit", { locality: SAVED }), "synced");
+  assert.deepEqual(pressed, ["bar", taken]);
+});
+for (const [unclear, rest] of [
+  ["NCR", "NCR, India"],
+  ["Haryana", "Haryana, India"],
+  ["Sushant Lok, Gurugram", "Sushant Lok, Haryana, India"],
+])
+  test(`a place saved as "DLF Phase 5, Sector 43, ${unclear}" gets no press on "${rest}"`, () => {
+    const { page, pressed } = blinkit({
+      shown: KAROL,
+      rows: [["DLF Phase 5", rest]],
+    });
+    const locality = `DLF Phase 5, Sector 43, ${unclear}`;
+    assert.equal(look(page, "blinkit", { locality }), "manual");
+    assert.deepEqual(pressed, ["bar"]);
+  });
+test("Karol Bagh, New Delhi is proven as before, and another area of Delhi isn't", () => {
+  const place = "Karol Bagh, New Delhi";
+  const there = (shown) => {
+    const { page } = blinkit({ shown });
+    return look(page, "blinkit", {
+      check: true,
+      done: true,
+      locality: place,
+      pin: "110005",
+    });
+  };
+  assert.equal(there(KAROL), "synced");
+  assert.notEqual(there("Rohini, New Delhi, Delhi, India"), "synced");
+});

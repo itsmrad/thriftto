@@ -104,6 +104,10 @@ function plausibleCity(part: string) {
   );
 }
 
+/** An area that is only a number: one city can have two of "Sector 5" or "Block B". */
+const numbered =
+  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|stage)$/;
+
 function chosenPlace() {
   const [area = "", ...rest] = target.locality.split(",").map(words);
   // "DLF Phase 5, Sector 43, Gurugram": a sector or block is never the city.
@@ -200,8 +204,10 @@ function provesChosen(el: HTMLElement, header = placeParts(el)) {
     : place;
   if (!area || parts.shift() !== area || sameCity(area) === sameCity(city))
     return false;
-  // The header may leave out the user's own sector, but not show another.
-  for (const part of within) if (parts[0] === part) parts.shift();
+  // The header may leave out the user's own sector, but not show another. A "Block B" needs it: each sector has one.
+  for (const part of within)
+    if (parts[0] === part) parts.shift();
+    else if (numbered.test(area)) return false;
   const hasCity = !!city && cityName(parts[0] ?? "") === cityName(city);
   if (hasCity) parts.shift();
 
@@ -438,30 +444,40 @@ const blinkitList = '[class*="LocationSearchList__LocationListContainer"]';
  * Gives the parts without them, or nothing where anything else stands there: that may be another place.
  */
 function blinkitParts([name = "", ...rest]: string[]) {
-  const { city } = chosenPlace();
+  const { city, within } = chosenPlace();
   const at = rest.findIndex(
     (part) => !!city && cityName(part) === cityName(city),
   );
-  const between = rest.slice(0, Math.max(at, 0));
-  const numbered =
-    /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|stage)$/;
+  if (at < 0) return;
+  const own = rest.slice(0, at).filter((part) => within.includes(part));
+  const added = rest.slice(0, at).filter((part) => !within.includes(part));
+  const kind = (part: string) =>
+    /\b(?:sector|block|phase|pocket|ward|stage)\b/.exec(part)?.[0];
   const street =
     /\b(?:sector|block|phase|pocket|ward|stage|road|rd|marg|street|lane|main|cross)\b/;
   if (
-    at < 0 ||
-    (between.length &&
-      (numbered.test(name) ||
-        !between.every((part) => street.test(part)) ||
-        !onlyStreets(between, city)))
+    added.length &&
+    (numbered.test(name) ||
+      !onlyStreets(added, city) ||
+      // Beside our own sector another one is another place.
+      !added.every(
+        (part) =>
+          street.test(part) &&
+          !within.some((mine) => !!kind(part) && kind(mine) === kind(part)),
+      ))
   )
     return;
-  return [name, ...rest.slice(at)];
+  return [name, ...own, ...rest.slice(at)];
 }
 const blinkitRow = (row: HTMLElement) =>
-  namesOurs(row, blinkitList) && !!blinkitParts(shownPlace(row));
+  namesOurs(row, blinkitList) &&
+  // More than a state and a country behind the city: it isn't clear which part is the city.
+  stateSuffix([...chosenPlace().states]) !== undefined &&
+  !!blinkitParts(shownPlace(row));
 /** Blinkit cuts a long header off: what stands before the dots counts as nothing. */
 function blinkitHeader(line: HTMLElement) {
   const parts = shownPlace(line);
+  if (parts[0] === "home") parts.shift();
   if (/(?:…|\.{3})\s*$/.test(line.textContent ?? "")) parts.pop();
   const place = blinkitParts(parts);
   return !!place && provesChosen(line, place);

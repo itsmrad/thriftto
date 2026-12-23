@@ -955,6 +955,118 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
     );
 });
 
+test("a block needs the user's own sector in the header: each sector can have one", () => {
+  for (const provider of ["blinkit", "zepto", "flipkart-minutes"] as const)
+    for (const [header, state] of [
+      ["Block B, Sector 43, Gurugram", "synced"],
+      ["Block B, Gurugram", "unknown"],
+      ["Block B, Sector 54, Gurugram", "unknown"],
+    ] as const)
+      assert.equal(
+        look(provider, "Block B, Sector 43, Gurugram", header).at(-1),
+        `thriftto-location:test:${state}`,
+        `${provider}: ${header}`,
+      );
+});
+
+test("Blinkit's header may have a sector or a street between the area and its city", () => {
+  const chosen = "DLF Phase 5, Gurugram";
+  const line = "DLF Phase 5, Sector 43, Gurugram, Haryana, India";
+  for (const [locality, header, state] of [
+    [chosen, line, "synced"],
+    [chosen, `Home, ${line}`, "synced"],
+    [chosen, "DLF Phase 5, Sector 43, Gurugram, Hary…", "synced"],
+    ["DLF Phase 5, Sector 43, Gurugram", line, "synced"],
+    [chosen, "DLF Phase 5, Sector 43, Gurug…", "unknown"],
+    [chosen, "DLF Phase 5, Sector 43, Noida, Uttar Pradesh, India", "unknown"],
+    [chosen, "DLF Phase 5, Sushant Lok, Gurugram, Haryana, India", "unknown"],
+    ["Sector 5, Gurugram", "Sector 5, Gurugram Road, Noida", "unknown"],
+    ["Sector 5, Gurugram", "Sector 5, Phase 2, Gurugram", "unknown"],
+  ] as const)
+    assert.equal(
+      look("blinkit", locality, header).at(-1),
+      `thriftto-location:test:${state}`,
+      `${locality} | ${header}`,
+    );
+});
+
+test("Blinkit's offer and question are answered, and only our own row is chosen", () => {
+  const { document, window: dom } = parseHTML(
+    `<html><body><div class="LocationBar__Container-a"><div class="LocationBar__Subtitle-b">Select Location</div></div><div class="GetLocationModal__LocationContainer-c"><button>Use my location</button><button id="manual">Select manually</button></div><aside><button>Download the app now</button><button id="web">Continue on web</button></aside></body></html>`,
+  );
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  const pressed: string[] = [];
+  const rows = [
+    ["Sample Area Market", "Sector 7, Sample City, Maharashtra, India"],
+    ["Sample Area", "Sector 7, Sample City, Maharashtra, India"],
+    ["Sample Area", "Other City, Maharashtra, India"],
+  ];
+  document.addEventListener("click", (event) => {
+    const el = event.target as Element;
+    const row = el.closest(".LocationSearchList__LocationListContainer-e");
+    pressed.push(row ? (row.textContent ?? "") : (el.textContent ?? ""));
+    if (el.id === "web") document.querySelector("aside")?.remove();
+    if (el.id === "manual") {
+      document
+        .querySelector(".GetLocationModal__LocationContainer-c")
+        ?.remove();
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        `<section role="dialog"><input name="select-locality" placeholder="search delivery location"><div id="list"></div></section>`,
+      );
+      document.querySelector("input")?.addEventListener("input", () => {
+        const list = document.querySelector("#list");
+        assert.ok(list);
+        list.innerHTML = rows
+          .map(
+            ([name, rest]) =>
+              `<div class="LocationSearchList__LocationListContainer-e"><div class="LocationSearchList__LocationDetailContainer-f"><div class="LocationSearchList__LocationLabel-g">${name}</div><div>${rest}</div></div></div>`,
+          )
+          .join("");
+      });
+    }
+    if (row) {
+      const line = document.querySelector(".LocationBar__Subtitle-b");
+      assert.ok(line);
+      line.textContent = "Sample Area, Sector 7, Sample City, Mah…";
+      document.querySelector("section")?.remove();
+    }
+  });
+  const posted: string[] = [];
+  const window = { ReactNativeWebView: { postMessage: answers(posted) } };
+  const href = "https://example.com/";
+  runInNewContext(locationScript, {
+    window,
+    top: window,
+    document,
+    location: { href, pathname: "/" },
+    target: {
+      provider: "blinkit",
+      pin: area.pin,
+      locality: named,
+      url: href,
+      token: "test",
+      check: false,
+    },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  assert.deepEqual(pressed, [
+    "Continue on web",
+    "Select manually",
+    "Sample AreaSector 7, Sample City, Maharashtra, India",
+  ]);
+  assert.deepEqual(posted, ["thriftto-location:test:synced"]);
+});
+
 test("every store's header may come late after another page load", () => {
   const chosen = "Sector 5, Gurugram";
   for (const provider of PROVIDERS)
