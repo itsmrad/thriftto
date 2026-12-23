@@ -6691,3 +6691,133 @@ for (const provider of PROVIDERS)
       [],
     );
   });
+
+test("a window that agrees to terms is not answered, at BigBasket and JioMart either", () => {
+  const over =
+    'box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"';
+  const pressed = {
+    // Its advert for the app, with the one way past it.
+    bigbasket: (words: string) =>
+      setUp(
+        `<div class="chakra-modal__content" ${over}><p box="20 250 300 40">${words}</p><button type="button" id="on" box="20 400 200 40">Continue with web</button></div>`,
+        "bigbasket",
+      ).pressed,
+    jiomart: (words: string) =>
+      setUp(
+        `<div role="dialog" ${over}><p box="20 250 300 40">${words}</p><button type="button" id="on" box="20 400 200 40">Select manually</button></div>`,
+        "jiomart",
+      ).pressed,
+  };
+  const wrong: string[] = [];
+  for (const [store, press] of Object.entries(pressed)) {
+    assert.deepEqual(press("Get the app"), ["on"], store);
+    for (const words of [
+      "By continuing you agree to our Terms and Conditions",
+      "By continuing you consent to our Privacy Policy",
+    ])
+      if (press(words).length) wrong.push(`${store}: ${words}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+/** A window with a search field, and what stands in it once something is typed. */
+const searchWindow = (inside: string, field = 'type="text"') =>
+  `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input ${field} placeholder="Search delivery location" box="20 210 300 30">${inside}</div>`;
+const flatOf = "12 Fifth Main, Sample Area, Sample City, Maharashtra 400001";
+
+test("JioMart: when the PIN is typed, an address of the user's own is no search result", () => {
+  // Typed without a city, the PIN is what is searched for.
+  const pressed = (inside: string) =>
+    setUp(searchWindow(inside), "jiomart", "Sample Area").pressed;
+  assert.deepEqual(
+    pressed(
+      '<div class="AddressListModal__search-results" box="0 250 400 300"><div id="result" data-later class="AddressListModal__search-result-item" box="20 300 300 60"><p class="AddressListModal__search-result-title" box="20 300 300 20">400001</p><p class="AddressListModal__search-result-description" box="20 325 300 20">Sample City, Maharashtra</p></div></div>',
+    ),
+    ["result"],
+  );
+  for (const [why, inside] of [
+    [
+      "under its heading",
+      `<h3 box="20 250 300 20">Saved addresses</h3><div role="option" id="own" box="20 300 300 60">${flatOf}</div>`,
+    ],
+    [
+      "with a label",
+      `<div role="option" id="own" box="20 300 300 60"><b>Home</b><p>${flatOf}</p></div>`,
+    ],
+  ] as const)
+    assert.deepEqual(pressed(inside), [], why);
+});
+
+test("after a PIN is typed, no button that takes an address of the user's own is pressed, at Blinkit and Zepto too", () => {
+  const wrong: string[] = [];
+  for (const provider of ["blinkit", "zepto"] as const) {
+    const pressed = (inside: string, button: string) =>
+      setUp(
+        `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input type="tel" placeholder="Enter pincode" box="20 210 300 30">${inside}<button type="button" id="take" box="20 400 200 40">${button}</button></div>`,
+        provider,
+      ).pressed;
+    // Without an address of the user's own it applies the PIN.
+    assert.deepEqual(pressed("", "Confirm"), ["take"], provider);
+    for (const button of [
+      "Confirm",
+      "Confirm location",
+      "Confirm address",
+      "Submit address",
+    ])
+      if (
+        pressed(
+          '<h3 box="20 250 300 20">Saved addresses</h3><div box="20 300 300 60"><b>Home</b> 12 Fifth Main, Sample Area, Sample City 400001</div>',
+          button,
+        ).length
+      )
+        wrong.push(`${provider}, ${button}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test("after our own row, no button on an address of the user's own is pressed at Zepto", () => {
+  const own = "12 Fifth Main, Sample Area, Sample City, Maharashtra 400001";
+  const wrong: string[] = [];
+  const provider = "zepto";
+  for (const button of [
+    "Confirm location",
+    "Use this location",
+    "Deliver here",
+  ]) {
+    // The sheet the store puts in the list's place once our row is pressed.
+    const then = (card: string) =>
+      setUp(
+        listed(provider, "Sample Area, Sample City 400001"),
+        provider,
+        undefined,
+        undefined,
+        {
+          after: (id, document) => {
+            if (id !== "row") return;
+            document.querySelector("[role=dialog]")?.remove();
+            document.body.insertAdjacentHTML(
+              "beforeend",
+              `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${card}<button type="button" id="take" box="20 400 200 40">${button}</button></div>`,
+            );
+          },
+        },
+      ).pressed;
+    assert.deepEqual(
+      then('<p box="20 300 300 40">Sample Area, Sample City 400001</p>'),
+      ["row", "take"],
+      button,
+    );
+    for (const [why, card] of [
+      [
+        "under its heading",
+        `<h3 box="20 250 300 20">Saved addresses</h3><p box="20 300 300 40">${own}</p>`,
+      ],
+      [
+        "with a label",
+        `<div box="20 300 300 60"><b box="20 300 300 20">Home</b><p box="20 325 300 20">${own}</p></div>`,
+      ],
+    ] as const)
+      if (then(card).includes("take")) wrong.push(`${button}, ${why}`);
+  }
+  assert.deepEqual(wrong, []);
+});

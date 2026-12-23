@@ -1364,6 +1364,9 @@ export function lookAway() {
 /** Nor does a suggestion or saved row say these: they lead elsewhere. */
 const leadsOff =
   /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|allow|join|continue|offers?|pass)\b/i;
+/** Words that agree to something. */
+const agrees =
+  /\b(?:agree|agreeing|accept|accepting|consent|terms|conditions|policy)\b/i;
 /** A box that signs in, orders or agrees to something: nothing in it is pressed, however plain it looks. */
 const binds = (box: Element) =>
   !!box.querySelector("input,form,select,textarea") ||
@@ -2282,7 +2285,13 @@ export function sync() {
               /^select manually$/i.test(label(el)) && !el.closest("form,a"),
           )
           .at(-1);
-      if (!opened && manual && pressable(manual)) {
+      const question = manual && sheetAround(manual);
+      if (
+        !opened &&
+        manual &&
+        !(question && agrees.test(saying(question, target.locality))) &&
+        pressable(manual)
+      ) {
         opened = true;
         if (!press(manual, "step")) return verdict("manual");
         return setTimeout(step, 300);
@@ -2378,7 +2387,8 @@ export function sync() {
       const buttons = visible(".chakra-modal__content button").filter(
         (el) =>
           /^continue with web$/i.test(el.textContent?.trim() ?? "") &&
-          !el.closest("a,form"),
+          !el.closest("a,form") &&
+          !binds(el.closest(".chakra-modal__content") ?? el),
       );
       if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         dismissed = true;
@@ -2934,7 +2944,8 @@ export function sync() {
                 row,
             ),
         );
-      if (target.provider === "instamart")
+      // At JioMart this is the search for a PIN: by name it was asked above.
+      if (target.provider === "instamart" || target.provider === "jiomart")
         choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
       // A mark on Zepto's row makes it no search result.
       if (target.provider === "zepto" && !unmarked)
@@ -2973,9 +2984,12 @@ export function sync() {
               ) && !el.closest("a"),
           );
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
-            // Such a button may stand on a saved address: at Instamart it is the user's.
+            // Such a button may stand on a saved address: at Instamart it is the user's, at these two beside one.
             if (
-              target.provider === "instamart" &&
+              (target.provider === "instamart" ||
+                (["blinkit", "zepto"].includes(target.provider) &&
+                  (label(root).includes(target.pin) ||
+                    words(label(root)).includes(chosenPlace().area)))) &&
               /\bconfirm\b|\b(?:submit|apply|go) (?:location|address)\b/.test(
                 words(label(buttons[0])),
               )
@@ -3034,6 +3048,9 @@ export function sync() {
         if (
           costs.test(saying(dialogs[0], target.locality)) ||
           showsOtherPin(dialogs[0]) ||
+          (target.provider === "zepto" &&
+            (ownRow(buttons[0], [buttons[0]], "") ||
+              ownRow(dialogs[0], [dialogs[0]], ""))) ||
           ((target.provider === "bigbasket" || target.provider === "jiomart") &&
             !onOurCard(buttons[0]))
         )
