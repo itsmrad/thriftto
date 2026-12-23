@@ -3820,18 +3820,28 @@ test("a store that shows another place is in no result, no claim and no plan, an
   assert.doesNotMatch(ui.text(), /Left out|₹10/);
 });
 
-test("an open sheet lets go of a price once its store shows another place", async (t) => {
-  const ui = await inGurugram(t);
-  await visitBlinkit(ui);
-  await ui.search();
-  await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
-  await ui.capture("zepto", []);
-  await ui.press(/^Add Amul/);
-  assert.match(ui.text(), /₹20/);
-  await shows(ui, "blinkit", bagh);
-  assert.doesNotMatch(ui.text(), /₹20/);
-  assert.ok(ui.label(/^Add 0 /).disabled);
-});
+for (const [opener, close] of [
+  [/^Add Amul/, "Close"],
+  [/^Amul Toned Milk, 500 ml/, "Close product"],
+])
+  for (const both of [false, true])
+    test(`an open sheet (${close}) ${both ? "keeps only the other store's price" : "closes"} once its store shows another place, also after the mark ends`, async (t) => {
+      const ui = await inGurugram(t);
+      await visitBlinkit(ui);
+      await ui.search();
+      await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
+      await ui.capture("zepto", both ? [milk("zepto", 0, 30)] : []);
+      await ui.press(opener);
+      assert.match(ui.text(), /₹20/);
+      await shows(ui, "blinkit", bagh);
+      assert.doesNotMatch(ui.text(), /₹20/);
+      assert.equal(has(ui, close), both);
+      if (!both) return;
+      const { connect } = ui.list?.() ?? {};
+      assert.equal(connect, undefined);
+      ui.endMark?.();
+      assert.match(ui.text(), /₹30/);
+    });
 
 test("another place outlasts a restart, a search, a refresh, time and a header that can't be read", async (t) => {
   const first = await mixedCart(t);

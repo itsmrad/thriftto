@@ -96,7 +96,8 @@ function wholeCities(parts: string[]) {
 /** The PIN that ends a part, unless it may be a house number. */
 function endPin(part: string) {
   const [, before = "", pin = ""] =
-    /^(.*?)(?<!\d)([1-9]\d{2}[^\S\n]*\d{3})\s*(?:india\s*)?$/is.exec(part) ?? [];
+    /^(.*?)(?<!\d)([1-9]\d{2}[^\S\n]*\d{3})\s*(?:india\s*)?$/is.exec(part) ??
+    [];
   return /\b(?:plot|flat|house|tower|sco)\b\W*(?:\w+\W+)?$/i.test(before)
     ? ""
     : pin.replace(/\D/g, "");
@@ -157,11 +158,16 @@ export function placeOf(
   const parts = visible.flatMap(wholeParts);
   const alone = wholeCities(parts);
   // Typed without a comma, the area ends in its city: "Delhi Road" has none.
-  const mine = rest
+  const typed = rest
     ? wholeCities(wholeParts(locality))
     : ownCities.filter(({ name }) =>
         ` ${words(locality)}`.endsWith(` ${words(name)}`),
       );
+  // shortcut: a PIN tells only Delhi, the one city with PINs of its own. The others need a list of cities by PIN.
+  const mine =
+    !typed.length && pinFits("delhi", area.pin)
+      ? cities.filter(({ city }) => city === "delhi")
+      : typed;
   // Without the user's own city, or beside it, a city's name proves nothing. Delhi is a state too: the PIN tells.
   const beside = alone.some(({ city }) => mine.some((m) => m.city === city));
   const provesOther = (city: string) =>

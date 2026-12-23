@@ -379,6 +379,29 @@ test("a road, a landmark or a second name is never surely another place", () => 
     assert.ok(!sure(locality, pin, text).some(Boolean), text);
 });
 
+test("for an area without a city the PIN tells only Delhi", () => {
+  for (const [pin, city, other] of [
+    ["110005", "Noida", true],
+    ["110005", "Gurugram", true],
+    ["110005", "New Delhi", false],
+    ["122009", "New Delhi", true],
+    ["201301", "New Delhi", true],
+    // Known limit: the app doesn't know which city these PINs are in.
+    ["122009", "Noida", false],
+    ["122009", "Gurugram", false],
+    ["201301", "Noida", false],
+    ["201301", "Gurugram", false],
+    ["201301", "Greater Noida", false],
+  ] as const)
+    for (const locality of ["Sector 5", "Sector 5, Sample Road"])
+      assert.ok(
+        sure(locality, pin, `8 mins\nSector 5, ${city}`).every(
+          (is) => is === other,
+        ),
+        `${pin} ${city}`,
+      );
+});
+
 test("only a whole answer of the page is a header", () => {
   const good = { text: " Sector 5 ", label: "", parts: ["Sector 5"] };
   assert.deepEqual(parseHeader(JSON.stringify(good)), {
