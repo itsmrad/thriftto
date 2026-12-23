@@ -3429,7 +3429,7 @@ test("BigBasket and JioMart confirm only a card that shows our place", () => {
   }
 });
 
-test("a moved page's header with our PIN beside a name or a label is still our place", () => {
+test("a moved page's header with our PIN beside a label is our place, beside other words it is not", () => {
   const moved = (provider: Provider, place: string) =>
     looked(
       provider,
@@ -3440,15 +3440,15 @@ test("a moved page's header with our PIN beside a name or a label is still our p
     );
   for (const provider of PROVIDERS_HERE.filter((p) => p !== "instamart")) {
     for (const place of [
-      "Deliver to Rahul - Gurugram 122009",
       "Pincode: 122009",
       "Deliver to 122009 Change",
     ])
       assert.equal(moved(provider, place), "synced", `${provider} ${place}`);
     for (const place of [
       "Sector 9, Gurugram 122009",
-      "Deliver to Sector 9 - Gurugram 122009",
-      "Deliver to Rahul - Sample City 122009",
+      // A name and another area under our PIN look alike: the user says whether this is the place.
+      "Deliver to Rahul - Gurugram 122009",
+      "Deliver to Sohna Road - Gurugram 122009",
     ])
       assert.equal(moved(provider, place), "manual", `${provider} ${place}`);
   }

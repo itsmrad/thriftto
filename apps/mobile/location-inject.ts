@@ -327,16 +327,6 @@ function mentionsArea(el: HTMLElement) {
 /** A header that names a place and not our area: the same PIN beside it proves nothing. */
 function namesElsewhere(el: HTMLElement) {
   const { area, city } = chosenPlace();
-  // "Deliver to <name> - <our city> <our PIN>": a name before a dash, without digits, is who receives.
-  const toName =
-    /^\s*deliver(?:ing)? to [^\d,]{1,40}? [-\u2013\u2014|] ([^\d,]+?),? (\d{6})(?: (?:change|edit))?\s*$/i.exec(
-      label(el).replace(/\s+/g, " "),
-    );
-  if (
-    toName?.[2] === target.pin &&
-    cityName(words(toName[1] ?? "")) === cityName(city)
-  )
-    return false;
   return (
     !!area &&
     !` ${words(label(el))} `.includes(` ${area} `) &&
