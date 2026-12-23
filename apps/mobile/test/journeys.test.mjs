@@ -1447,6 +1447,91 @@ const minutesMilk = {
   productUrl:
     "https://www.flipkart.com/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890",
 };
+/** What a store's own page can end with, other than a new price. */
+const failedChecks = {
+  "closing it halfway": async () => {},
+  "a price check that fails": (ui, store) => ui.capture(store, unreadable),
+  "a page that isn't ready in time": (ui) => ui.tick(60_000),
+  "a sign-in": (ui, store) => ui.capture(store, [], "login"),
+  "a refusal": (ui, store) => ui.capture(store, [], "blocked"),
+  "a check page": (ui, store) => ui.capture(store, [], "captcha"),
+};
+const hosts = {
+  instamart: "swiggy",
+  "amazon-now": "amazon",
+  "flipkart-minutes": "flipkart",
+};
+/** `store` and one other store have answered "milk", and the page of `store` has read its place. */
+async function atOwnPage(t, store) {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const other = store === "zepto" ? "blinkit" : "zepto";
+  const ui = await launch(t, false, [store, other]);
+  const host = hosts[store] ?? store;
+  const item = sampleMilk(store, "29");
+  await ui.search();
+  for (const name of PROVIDERS.filter((p) => p === store || p === other))
+    if (name === store) await ui.capture(host, [item]);
+    else await ui.capture(other, [milk(other, 0, 30)]);
+  await openStores(ui);
+  await ui.press(new RegExp(`^${STORES[store].name}, Connected`));
+  await ui.tick(0);
+  await answerSync(ui, () => pageOf(ui, host), "synced");
+  return { ui, host, name: STORES[store].name, other };
+}
+const productPages = {
+  bigbasket: ["https://www.bigbasket.com/pd/123456/sample-milk", "123456"],
+  "amazon-now": ["https://www.amazon.in/dp/SAMPLE1234", "SAMPLE1234"],
+  jiomart: ["https://www.jiomart.com/product/sample-milk-abc123-999", "999"],
+};
+function sampleMilk(store, priceInr) {
+  if (store === "blinkit" || store === "zepto") return milk(store, 0, priceInr);
+  if (store === "instamart") return { ...instamartMilk, priceInr };
+  if (store === "flipkart-minutes") return { ...minutesMilk, priceInr };
+  const [productUrl, productId] = productPages[store];
+  return {
+    ...milk("zepto", 0, priceInr),
+    productId,
+    productUrl,
+    quickService: true,
+  };
+}
+for (const store of PROVIDERS) {
+  for (const [what, fail] of Object.entries(failedChecks))
+    test(`${store}: ${what} on its own page keeps the prices already read`, async (t) => {
+      const { ui, host, name } = await atOwnPage(t, store);
+      await fail(ui, host);
+      await ui.press(`Close ${name}`);
+      ui.label(new RegExp(`^${name}, `));
+      ui.label(`Disconnect ${name}`);
+      await ui.press("Close store list");
+      ui.label(new RegExp(`^${name}: 1 found`));
+      await ui.press("Add Amul Toned Milk, 500 ml");
+      ui.label(new RegExp(`^${name}, ₹29`));
+    });
+  test(`${store}: new prices after a visit to its own page replace the old ones`, async (t) => {
+    const { ui, host, name, other } = await atOwnPage(t, store);
+    await ui.capture(host, [sampleMilk(store, "27")]);
+    for (const next of PROVIDERS.filter((p) => p === store || p === other))
+      if (next === store) await ui.capture(host, [sampleMilk(store, "27")]);
+      else await ui.capture(other, [milk(other, 0, 30)]);
+    if (has(ui, "Close store list")) await ui.press("Close store list");
+    ui.label(new RegExp(`^${name}: 1 found`));
+    await ui.press("Add Amul Toned Milk, 500 ml");
+    ui.label(new RegExp(`^${name}, ₹27`));
+    assert.doesNotMatch(ui.text(), /₹29/);
+  });
+}
+test("a store that asks for its place in the price check loses the prices from before", async (t) => {
+  const { ui, host } = await atOwnPage(t, "blinkit");
+  await ui.capture(host, [], "location");
+  await ui.press("Close Blinkit");
+  await ui.press("Close store list");
+  assert.doesNotMatch(ui.text(), /₹29/);
+  assert.ok(!has(ui, "Blinkit: 1 found"));
+});
+
 /** Minutes picks another saved address by itself while it answers a search. */
 async function moveMinutes(ui, address = "flipkart") {
   const web = ui.webs().find((web) => web.source.uri?.includes(address));
