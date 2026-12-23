@@ -2950,6 +2950,67 @@ for (const [name, between, row] of [
     await resync(t, ui, "tap-share");
     ui.label(row);
   });
+/** The first set-up on Instamart's page: its script runs, and the page says each of these. */
+async function firstSetup(t, ...said) {
+  const ui = await launch(t, false, []);
+  const page = await startSync(t, ui);
+  const script = await ui.load(page());
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  const say = (state) => ui.send(page(), `thriftto-location:${token}:${state}`);
+  for (const state of said) await say(state);
+  const count = () => ui.loads.filter((uri) => uri === instamart).length;
+  return { ui, page, say, count, loads: count() };
+}
+test("Instamart's set-up waits along for a slow header, and a header that comes counts", async (t) => {
+  const { ui, page, say } = await firstSetup(t);
+  await ui.tick(3_000);
+  await say("waiting");
+  await ui.tick(65_000);
+  assert.ok(page(), "still open");
+  ui.label(/^Instamart, Syncing…/);
+  await say("synced");
+  assert.ok(ui.webs().some((w) => /instamart\/search/.test(w.source.uri)));
+});
+test("a set-up whose Instamart page never says it waits still ends in time", async (t) => {
+  const { ui, page } = await firstSetup(t);
+  await ui.tick(60_000);
+  assert.equal(page(), undefined);
+});
+for (const [name, end] of [
+  ["says so", ({ say }) => say("no-header")],
+  ["falls silent", ({ ui }) => ui.tick(120_000)],
+])
+  test(`an Instamart page that shows no header and ${name} is one clear row, not loaded again`, async (t) => {
+    const run = await firstSetup(t, "waiting");
+    const { ui } = run;
+    await end(run);
+    ui.label(/^Instamart, Retry/);
+    assert.match(ui.text(), /Its page didn’t load. Tap to try again/);
+    assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
+    await ui.tick(600_000);
+    assert.equal(run.count(), run.loads);
+    // The tap sets the place, it doesn't only look for prices.
+    await ui.press(/^Instamart, Retry/);
+    assert.equal(ui.webs()[0].source.uri, instamart);
+    assert.match(await ui.load(ui.webs()[0]), /const target=/);
+  });
+test("an open Instamart page without a header says it didn't load", async (t) => {
+  const ui = await launch(t, false, ["instamart"]);
+  await ui.press(/^Connect your stores/);
+  await ui.press(/^Instamart, Connected/);
+  await answerSync(ui, () => ui.webs()[0], "no-header");
+  assert.match(ui.text(), /Couldn’t load the store. Close and retry/);
+  assert.doesNotMatch(ui.text(), /Finish location/);
+});
+test("a set-up that needs the user's Share location says so in the row, and loads nothing again", async (t) => {
+  const run = await firstSetup(t, "tap-share");
+  const { ui } = run;
+  ui.label(/^Instamart, Set location/);
+  assert.match(ui.text(), /Tap “Share location” on Instamart, then Done/);
+  assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
+  await ui.tick(600_000);
+  assert.equal(run.count(), run.loads);
+});
 test("an unconfirmed Instamart does not outlive its delivery area", async (t) => {
   const ui = await launch(t, false, ["instamart"]);
   await answerSync(ui, await startSync(t, ui), "unknown");

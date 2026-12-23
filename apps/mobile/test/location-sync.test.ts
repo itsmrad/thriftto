@@ -2279,6 +2279,45 @@ test("status texts after Share are not a new area, and the city's own line is no
   );
 });
 
+test("Instamart's place waits up to a minute for a page that shows nothing of it yet", () => {
+  const chosen = `${area.locality} ⌄ Sample City`;
+  const slow = { sheet: false, before: chosen } as const;
+  // 300 ms a step: after 3 s the app is told to wait along.
+  assert.deepEqual(instamart({ ...slow, late: 5 }), ["point off", "synced"]);
+  assert.deepEqual(instamart({ ...slow, late: 190 }), [
+    "waiting",
+    "point off",
+    "synced",
+  ]);
+  // The header that came late is judged as any other.
+  assert.deepEqual(
+    instamart({ ...slow, before: "Tower Road ⌄ Sample City", late: 100 }),
+    ["waiting", "open", "share", "manual"],
+  );
+  // It never came: that is the page's fault, not something for the user to finish.
+  assert.deepEqual(instamart({ ...slow, late: 1_000 }), [
+    "waiting",
+    "point off",
+    "no-header",
+  ]);
+  // What is there is judged as before, without the long wait.
+  for (const extra of [
+    "<p>Milk ₹30</p>",
+    "<p>Select your location</p>",
+    "<p>Log in</p>",
+  ])
+    assert.deepEqual(instamart({ ...slow, late: 1_000, extra }), ["manual"]);
+  for (const [extra, answer] of [
+    ["<p>Log in to continue</p>", "login"],
+    ["<p>Access denied</p>", "blocked"],
+    ["<p>Verify you are human</p>", "captcha"],
+  ])
+    assert.deepEqual(instamart({ ...slow, late: 1_000, extra: extra ?? "" }), [
+      "point off",
+      answer,
+    ]);
+});
+
 test("a header that renders late is never taken for a new area", () => {
   const old = "Other Area ⌄ Sample City";
   const chosen = `${area.locality} ⌄ Sample City`;
@@ -2353,13 +2392,15 @@ test("an unrecognised header never ends confirmed with a wrong area", () => {
 
 test("a button beside Instamart's account icon is never taken for the address", () => {
   const role = '<div role="button" id="extra">Cart Sample City</div>';
-  assert.deepEqual(instamart({ sheet: false, before: "", extra: role }), [
-    "manual",
-  ]);
+  assert.deepEqual(
+    instamart({ sheet: false, before: "", extra: `${role}₹30` }),
+    ["manual"],
+  );
   const cart = '<button type="button" id="extra">Cart Sample City</button>';
-  assert.deepEqual(instamart({ sheet: false, before: "", extra: cart }), [
-    "manual",
-  ]);
+  assert.deepEqual(
+    instamart({ sheet: false, before: "", extra: `${cart}₹30` }),
+    ["manual"],
+  );
   assert.deepEqual(
     instamart({
       sheet: false,

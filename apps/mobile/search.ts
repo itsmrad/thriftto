@@ -579,8 +579,17 @@ export type StoreResult = {
       unconfirmed?: { reason: Attention; url: string };
     }
   | { status: "no_results" }
-  /** `busy`: HTTP 503, so the set-up doesn't ask the store again by itself. */
-  | { status: "attention"; reason: Attention; url: string; busy?: true }
+  /**
+   * `busy`: HTTP 503 or a page that stayed empty, so the set-up doesn't ask the store again by itself.
+   * `share`: the place waits for the user's tap on the store's own "Share location".
+   */
+  | {
+      status: "attention";
+      reason: Attention;
+      url: string;
+      busy?: true;
+      share?: true;
+    }
   | { status: "timed_out"; url: string }
 );
 
