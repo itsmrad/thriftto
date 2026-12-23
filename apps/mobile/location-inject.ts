@@ -472,6 +472,16 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   );
 }
 
+const zeptoPicker = '[data-testid="address-modal"]';
+/** Zepto's rows carry no mark, only a name and "area, city, state, India". This is the address, which a press reaches the row by. */
+function zeptoRows() {
+  const ends = Array.from(
+    document.querySelectorAll<HTMLElement>(`${zeptoPicker} *`),
+  ).filter((el) => /, ?india$/i.test(label(el)));
+  return ends.filter(
+    (el) => !ends.some((child) => child !== el && el.contains(child)),
+  );
+}
 /** The row's own name is our area, and its city is ours: a market or a sector in another city isn't. */
 function namesOurs(address: HTMLElement, list: string) {
   const { area, within, city } = chosenPlace();
@@ -1322,6 +1332,8 @@ export function sync() {
         return blankWaits > 200 ? finish("no-header") : setTimeout(step, 300);
       }
     }
+    if (target.provider === "zepto" && !dialogs.length)
+      dialogs.push(...visible(zeptoPicker));
     const hint = (el: HTMLElement) =>
       ["placeholder", "aria-label", "data-testid", "autocomplete", "name"]
         .map((attr) => el.getAttribute(attr))
@@ -1459,7 +1471,8 @@ export function sync() {
           !elsewhere &&
           !changed &&
           location.pathname !== "/hyperlocal-preview-page" &&
-          (target.provider === "zepto" ||
+          // With Zepto's list still open the user can pick there.
+          ((target.provider === "zepto" && closed) ||
             target.provider === "flipkart-minutes")
           ? "unknown"
           : "manual",
@@ -1483,6 +1496,8 @@ export function sync() {
         ? visible('[class*="LocationSearchList__LocationDetailContainer"]')
         : [];
     if (blinkitRows.length) rows.splice(0, rows.length, ...blinkitRows);
+    const unmarked = target.provider === "zepto" && !rows.length;
+    if (unmarked) rows.push(...zeptoRows());
     const basketPicker =
       target.provider === "bigbasket" &&
       field?.closest(".chakra-modal__content");
@@ -1750,6 +1765,7 @@ export function sync() {
       let choices = matchingPin.length
         ? matchingPin
         : rows.filter((row) => matches(row, saved || query === target.pin));
+      if (unmarked) choices = rows.filter((row) => namesOurs(row, zeptoPicker));
       if (basketPicker || target.provider === "jiomart") {
         const exact = choices.filter((row) => {
           const title = row.querySelector<HTMLElement>(
@@ -1800,7 +1816,9 @@ export function sync() {
       );
       if (choices.length > 1 || (found && !choices.length))
         return finish("manual");
-      const choice = choices[0];
+      const choice = unmarked
+        ? visible(`${zeptoPicker} *`).find((el) => el === choices[0])
+        : choices[0];
       if (!rows.length && field && query === target.pin && !applied) {
         const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
         if (root && !root.matches("body,html,main")) {

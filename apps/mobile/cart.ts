@@ -1,5 +1,5 @@
 import { searchIdentity } from "@thriftto/capture";
-import { NOW_HOME } from "./bridge.ts";
+import { NOW_HOME, nowListing } from "./bridge.ts";
 import {
   confirmPin,
   mediaUrl,
@@ -17,6 +17,7 @@ import {
   type JobEvent,
   listingFor,
   runJobs,
+  searchUrl,
 } from "./search.ts";
 
 export const CART_KEY = "thriftto.cart";
@@ -513,8 +514,17 @@ export function startCheckout(options: {
         row.pack === item.pack &&
         row.pin === item.pin,
     );
+    // After a restart the offer is gone. Amazon's own product page is not Amazon Now's, and Zepto's has no card to press, so their search is asked again.
     const listing =
-      item.quantity === 1 && offer ? listingFor(offer) : undefined;
+      item.quantity !== 1
+        ? undefined
+        : ((offer && listingFor(offer)) ??
+          (item.provider === "amazon-now"
+            ? // A page's address has %27 where encodeURIComponent leaves an apostrophe.
+              nowListing(`${item.label} ${item.pack}`).replaceAll("'", "%27")
+            : item.provider === "zepto"
+              ? searchUrl("zepto", item.label).replaceAll("'", "%27")
+              : undefined));
     return {
       id: item.key,
       kind: "cart" as const,
