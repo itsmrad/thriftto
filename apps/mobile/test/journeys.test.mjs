@@ -487,6 +487,8 @@ test("auto-adjust and pinned choice reach cart", async (t) => {
   await ui.press(/^Checkout on/);
   await ui.press(/^Review on/);
   const [job] = ui.webs();
+  // The script is in, so the item may be in the store's cart.
+  await ui.load(job);
   await act(async () => job.onError({ nativeEvent: { url: job.source.uri } }));
   await ui.press(/^Continue to/);
   ui.label("I checked my cart on Blinkit");
