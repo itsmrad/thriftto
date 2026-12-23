@@ -550,6 +550,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   const [pendingStore, setPendingStore] = useState<Visible>();
   const [queue, setQueue] = useState<Provider[]>([]);
   const syncRun = useRef(0);
+  /** The setup run that follows the user's own choice of a place. */
+  const placedRun = useRef(-1);
   const [retried, setRetried] = useState<Provider[]>([]);
   /** Location steps a sync has passed, so that its retry only checks prices. */
   const located = useRef(new Map<string, boolean>());
@@ -1186,8 +1188,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   function lookUp(ask: "setup" | "retry", next = area) {
     if (next) void storePoint(next, Location, ask);
   }
-  function syncStores(first?: Visible, next = area) {
+  /** `placed`: the user has just set this place, so a store's location question may be answered. */
+  function syncStores(first?: Visible, next = area, placed = false) {
     cancel();
+    placedRun.current = placed ? syncRun.current : -1;
     setSynced([]);
     setRefusal(undefined);
     setStops({});
@@ -1203,7 +1207,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       "instamart" as const,
     ].filter((provider) => provider !== first?.provider);
     if (first?.provider === "instamart" && visibleInstamart)
-      setPage(setupPage(first.provider, "address"));
+      setPage({ ...setupPage(first.provider, "address"), placed });
     else if (first) providers.unshift(first.provider);
     setQueue(providers);
     lookUp("setup", next);
@@ -1222,7 +1226,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   function applyArea(next: Area) {
     if (next.locality || next.pin !== area?.pin) changeArea(next);
     if (next.locality && !sameDeliveryArea(area, next)) {
-      syncStores(pendingStore, next);
+      syncStores(pendingStore, next, true);
       setPendingStore(undefined);
       return;
     }
@@ -1981,7 +1985,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                 wanted.length > activeSync.length
               }
               displayArea={area}
-              page={setupPage(provider, "address")}
+              page={{
+                ...setupPage(provider, "address"),
+                placed: placedRun.current === runId && !recheck && !retry,
+              }}
               pin={area.pin}
               locality={area.locality}
               reduced
@@ -2255,7 +2262,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           confirm={() => {
             whenSaved(switchTo, () => {
               changeArea(switchTo);
-              if (switchTo.locality) syncStores(pendingStore, switchTo);
+              if (switchTo.locality) syncStores(pendingStore, switchTo, true);
             });
             setPendingStore(undefined);
             setSwitchTo(undefined);

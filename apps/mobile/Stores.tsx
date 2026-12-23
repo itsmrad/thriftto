@@ -592,6 +592,8 @@ export type Visible = {
   mode: "connect" | "address" | "fix" | "buy" | "checkout" | "session";
   /** A sign-in the user chose: no page asked for it. */
   optional?: true;
+  /** The set-up that follows the user's own choice of a place. */
+  placed?: boolean;
 };
 
 const emptyPage = (result: StoreResult | "loading" | undefined) =>
@@ -954,6 +956,7 @@ export function StorePage({
           token: channel.current,
           ...(!isLocationPage(activeUrl.current) && { moved: true }),
           ...(point && { hasPoint: true }),
+          ...(page.placed && { placed: true }),
           ...(pressed.current && { shared: pressed.current }),
           check: check || checkOnly,
           ...(checkOnly && { waits: true }),

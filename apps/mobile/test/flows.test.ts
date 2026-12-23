@@ -1327,6 +1327,7 @@ function setupWithLookup(
           ready: true,
           savedArea: saved,
           update() {},
+          savePin() {},
         }),
       },
       "./Stores": {
@@ -1364,6 +1365,31 @@ test("a setup starts one lookup of a typed area's point, before a store that nee
   for (const _store of app.storePoint.pointStores)
     await app.storePoint.storePoint(saved, app.device);
   assert.equal(app.asked.length, 1);
+  act(() => app.renderer.unmount());
+});
+
+test("only the set-up that follows the user's own choice of a place may answer a location question", async () => {
+  const point = { latitude: 19, longitude: 73 };
+  const app = setupWithLookup(
+    { pin: "400001", locality: "Mapped Area", point },
+    () => assert.fail("the point is known"),
+  );
+  const placed = () => app.pages().map((node) => !!node.props.page.placed);
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  assert.ok(placed().length && !placed().includes(true));
+  app.press("Delivery PIN 400001. Change PIN");
+  act(() =>
+    app
+      .find("map-picker")
+      .props.select({ pin: "400002", locality: "New Area", point }),
+  );
+  await app.settle();
+  assert.ok(placed().length && !placed().includes(false));
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  assert.ok(placed().length && !placed().includes(true));
   act(() => app.renderer.unmount());
 });
 

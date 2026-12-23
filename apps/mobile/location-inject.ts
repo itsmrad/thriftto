@@ -54,6 +54,8 @@ type Target = {
   hasPoint?: boolean;
   shared?: string;
   accountOnly?: boolean;
+  /** The set-up that follows the user's own choice of a place. */
+  placed?: boolean;
   /** A test's way past the permission switch. */
   permit?: boolean;
 };
@@ -692,13 +694,68 @@ const leadsOff =
   /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|allow|join|continue|offers?|pass)\b/i;
 
 /**
- * A permission is the user's to give: the script leaves both questions to them. One switch for each store.
+ * The user's yes: thriftto may answer these two location questions itself. One switch for each store.
  */
 const permissionPress: Partial<Record<Provider, boolean>> = {
-  bigbasket: false,
-  instamart: false,
+  bigbasket: true,
+  instamart: true,
 };
-const permitted = () => target.permit ?? !!permissionPress[target.provider];
+/** Whether the chosen point stands in for the phone's position on this page. */
+const ownPoint = () =>
+  typeof navigator !== "undefined" &&
+  (
+    navigator.geolocation?.getCurrentPosition as
+      | { thrifttoPoint?: boolean }
+      | undefined
+  )?.thrifttoPoint === true;
+/** Only right after the user set a place, once, and never on "Done" or a look. */
+const permitted = () =>
+  (target.permit ?? !!permissionPress[target.provider]) &&
+  !!target.placed &&
+  !target.check &&
+  !!target.hasPoint &&
+  sharedHeader() === undefined &&
+  // Without our stand-in a store would get the phone's own position.
+  ownPoint();
+
+/** All that each store's location window says, its buttons included. Anything more, and the user taps. */
+const placeQuestions: Partial<Record<Provider, string[]>> = {
+  bigbasket: [
+    "allow bigbasket to detect the current location of this device",
+    "for quick browsing and checkout experience",
+    "block",
+    "allow",
+    "close",
+  ],
+  instamart: [
+    "share location to find the closest instamart store",
+    "search for an area or address",
+    "login to see your saved addresses",
+    "share location",
+    "or",
+    "close",
+  ],
+};
+function onlyAsksForPlace(control: Element, known: string[]) {
+  const box = control.closest(
+    "[role=alertdialog],[role=dialog],[aria-modal=true]",
+  );
+  if (!box) return false;
+  const texts = (node: Node): string[] => {
+    if (node.nodeType === 3) return [node.textContent ?? ""];
+    const el = node as Element;
+    if (el.matches?.("[hidden],[aria-hidden=true],svg,style,script")) return [];
+    return [
+      el.getAttribute?.("aria-label") ?? "",
+      el.getAttribute?.("alt") ?? "",
+      ...Array.from(el.childNodes).flatMap(texts),
+    ];
+  };
+  let rest = ` ${texts(box).map(words).filter(Boolean).join(" ")} `;
+  for (const part of known)
+    while (rest.includes(` ${part} `)) rest = rest.replace(` ${part} `, " ");
+  return !rest.trim();
+}
 
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
@@ -928,11 +985,14 @@ export function sync() {
     }
     if (kind === "opener" && covered()) return false;
     if (kind === "permission") {
-      // Two buttons at two stores, by their exact words.
-      const its = { bigbasket: "allow", instamart: "share location" };
+      // Two buttons at two stores, by their exact words, in a window that asks nothing else.
+      const question = placeQuestions[target.provider];
+      const its = target.provider === "bigbasket" ? "allow" : "share location";
       if (
+        !question ||
         !permitted() ||
-        words(label(control)) !== its[target.provider as keyof typeof its]
+        words(label(control)) !== its ||
+        !onlyAsksForPlace(control, question)
       )
         return false;
     } else if (
@@ -1094,20 +1154,22 @@ export function sync() {
         ),
       );
       if (prompts.length) {
-        if (!permitted()) return finish("manual");
+        if (allowed)
+          return ticks > 32 ? finish("manual") : setTimeout(step, 300);
         const buttons = visible("button,[role=button]", prompts[0]).filter(
-          (el) => /^(allow|yes)$/i.test(label(el)) && !el.closest("a,form"),
+          (el) => /^allow$/i.test(label(el)) && !el.closest("a,form"),
         );
+        // A window that is still sliding in gets a moment; anything unclear is the user's to tap.
+        if (buttons[0] && !pressable(buttons[0]) && headerWaits++ < 6)
+          return setTimeout(step, 300);
         if (
-          !allowed &&
-          prompts.length === 1 &&
-          buttons.length === 1 &&
-          buttons[0] &&
-          pressable(buttons[0])
-        ) {
-          allowed = detected = true;
-          if (!press(buttons[0], "permission")) return finish("manual");
-        }
+          prompts.length !== 1 ||
+          buttons.length !== 1 ||
+          !buttons[0] ||
+          !press(buttons[0], "permission", noteShare)
+        )
+          return finish("manual");
+        allowed = detected = true;
         return setTimeout(step, 300);
       }
     }
