@@ -4334,9 +4334,15 @@ test("what a store at another place showed is in no count and no suggestion", as
     await ui.tick(0);
     assert.equal(ui.announced.at(-1), "0 prices from your stores");
   }
-  await ui.change("Search groceries", "SampleWe");
+  // Its next page shows no place at all, so its products do reach the app.
+  const east = { ...milk("blinkit", 1, 20), label: "SampleEast Milk" };
+  await ui.search();
+  await ui.capture("blinkit", [east]);
+  await ui.tick(0);
+  await ui.change("Search groceries", "Sample");
+  await focusBox(ui);
   await ui.tick(1_000);
-  assert.doesNotMatch(ui.labels().join() + ui.text(), /SampleWest/);
+  assert.doesNotMatch(ui.labels().join() + ui.text(), /SampleWest|SampleEast/);
   assert.doesNotMatch(JSON.stringify([...ui.saved]), /SampleWest/);
 });
 

@@ -755,7 +755,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   const hints = browsing
     ? suggest(draft, recent, groceries, [
         ...new Map(
-          [...cart, ...found].map((item) => [item.label.toLowerCase(), item]),
+          [...cart, ...counted].map((item) => [item.label.toLowerCase(), item]),
         ).values(),
       ])
     : [];
