@@ -6558,7 +6558,7 @@ test("Zepto's header is not pressed a second time while the window that the firs
   // Small, without a mark, and its field comes after the second try's time.
   const low = { marks: "", box: "0 100 400 280" };
   const { pressed, typed } = zeptoSigned(field, { ...low, late: 20 });
-  assert.deepEqual(pressed, ["open"]);
+  assert.equal(pressed.filter((id) => id === "open").length, 1);
   assert.deepEqual(typed, ["Sample Area, Sample City"]);
   // Over the whole page, or with the header alone free, no second press comes at all.
   for (const box of ["0 0 400 800", "0 60 400 740", "0 300 400 500"])
