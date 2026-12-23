@@ -1323,6 +1323,7 @@ function Compare() {
     for (const provider of PROVIDERS)
       if (before.includes(provider) !== elsewhere.includes(provider))
         dropPrices(provider);
+    if (elsewhere.every((provider) => before.includes(provider))) return;
     // For good, as the price would come back with the store. A sheet with nothing left closes.
     const without = (opened: ProductPacks | undefined) => {
       const packs = opened?.packs
