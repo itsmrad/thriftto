@@ -71,7 +71,12 @@ import {
   placeOf,
 } from "./confirm-area";
 import type { Area, Coordinates } from "./location";
-import { logByYou, logLeftSync, logLocationTrace } from "./location-trace";
+import {
+  logByYou,
+  logInstamartBusy,
+  logLeftSync,
+  logLocationTrace,
+} from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
 import { mock } from "./mock-origin";
 import { type PlaceWatch, PlaceWatchContext } from "./place-watch";
@@ -908,6 +913,10 @@ export function StorePage({
     setBusy(true);
   }
   const refuse = useEffectEvent(refused);
+  const remembered = useEffectEvent(() => {
+    if (busy) logInstamartBusy(page.provider);
+  });
+  useEffect(() => remembered(), []);
   useEffect(() => {
     if (background && busy) refuse();
   }, [background, busy]);
@@ -1505,7 +1514,10 @@ export function StorePage({
             clearTimeout(silence.current);
             // Only the main page reports here, wherever on the store it is.
             if (settled.current) return;
-            if (refusedStatus(nativeEvent.statusCode)) return stop("blocked");
+            if (refusedStatus(nativeEvent.statusCode)) {
+              logInstamartBusy(page.provider, nativeEvent.statusCode);
+              return stop("blocked");
+            }
             // A store too busy to answer isn't asked again by the set-up itself.
             if (nativeEvent.statusCode !== 503) return;
             if (page.provider === "amazon-now") halted.current = true;
@@ -1899,9 +1911,10 @@ function HiddenPage({
   const [busy] = useState(
     () => job.provider === "instamart" && instamartBusy(),
   );
-  const refuse = useEffectEvent(() =>
-    report(job.id, { type: "error", reason: "blocked", url: job.url }),
-  );
+  const refuse = useEffectEvent(() => {
+    logInstamartBusy(job.provider);
+    report(job.id, { type: "error", reason: "blocked", url: job.url });
+  });
   useEffect(() => {
     if (busy) refuse();
   }, [busy]);
@@ -2316,6 +2329,7 @@ function JobPage({
         return;
       const refused = refusedStatus(nativeEvent.statusCode);
       noteRefusal(job.provider, refused);
+      if (refused) logInstamartBusy(job.provider, nativeEvent.statusCode);
       diagnostic?.finish("uncertain", "http_error");
       channel.invalidate();
       report(job.id, {

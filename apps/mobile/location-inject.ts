@@ -18,7 +18,7 @@ import {
   shown as standing,
 } from "./cover";
 import { indianPin } from "./location";
-import { placeShape, traceLine } from "./location-trace";
+import { placeShape, type ShareRule, traceLine } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
 import { addressPrompt } from "./page-state";
 import {
@@ -1027,18 +1027,20 @@ const placeQuestions: Partial<Record<Provider, string[]>> = {
     "close",
   ],
 };
-function onlyAsksForPlace(control: Element, known: string[]) {
+/** The window around a store's question: the outermost one, as words around the question belong to it. */
+function placeWindow(control: Element) {
   const dialogs = "[role=alertdialog],[role=dialog],[aria-modal=true]";
   let box = control.closest(dialogs);
-  // The outermost one: words around the question belong to it.
   for (
     let outer = box;
     outer;
     outer = outer.parentElement?.closest(dialogs) ?? null
   )
     box = outer;
-  // What a frame says can't be read.
-  if (!box || box.querySelector(`${boxes},iframe`)) return false;
+  return box;
+}
+/** What a window says besides the `known` words. */
+function otherWords(box: Element, known: string[]) {
   const texts = (node: Node): string[] => {
     if (node.nodeType === 3) return [node.textContent ?? ""];
     const el = node as Element;
@@ -1054,7 +1056,41 @@ function onlyAsksForPlace(control: Element, known: string[]) {
   let rest = ` ${texts(box).map(words).filter(Boolean).join(" ")} `;
   for (const part of known)
     while (rest.includes(` ${part} `)) rest = rest.replace(` ${part} `, " ");
-  return !rest.trim();
+  return rest.trim();
+}
+function onlyAsksForPlace(control: Element, known: string[]) {
+  const box = placeWindow(control);
+  // What a frame says can't be read.
+  return (
+    !!box && !box.querySelector(`${boxes},iframe`) && !otherWords(box, known)
+  );
+}
+
+/** For the development log only: the rule that left "Share location" to the user, never the window's words. */
+function whyNoShare(): ShareRule | undefined {
+  const [share, second] = shareButtons();
+  if (!share) return;
+  if (stopSign()) return "check or refusal";
+  if (sharedHeader() !== undefined) return "pressed before";
+  if (target.check) return "done or look";
+  if (!target.hasPoint) return "no point";
+  if (!target.placed) return "not just set";
+  if (!ownPoint()) return "phone position";
+  if (second) return "several buttons";
+  if (words(label(share)) !== "share location") return "other button";
+  const box = placeWindow(share);
+  if (!box) return "no window";
+  if (box.querySelector(boxes)) return "tick box";
+  if (box.querySelector("iframe")) return "frame";
+  const rest = otherWords(box, placeQuestions.instamart ?? []);
+  if (/\b(?:terms|policy|agree|accept|consent)/.test(rest)) return "terms";
+  if (/\bnotif/.test(rest)) return "notifications";
+  if (/\b(?:order|pay|payment|buy|purchase|check ?out|cart)\b/.test(rest))
+    return "order or pay";
+  if (/\b(?:saved|home|work|office|(?:add|new) address)\b/.test(rest))
+    return "saved addresses";
+  if (rest) return "other text";
+  return interruption() ? "covered" : "other rule";
 }
 
 /** A part of the place control that belongs to the place, not one with another purpose. */
@@ -1381,6 +1417,10 @@ export function sync() {
       shareButtons().length
     )
       state = "tap-share";
+    if (__DEV__ && target.provider === "instamart" && state !== "synced") {
+      const rule = whyNoShare();
+      if (rule) trace(`no share, ${rule}`);
+    }
     if (__DEV__) trace(state);
     reportSession();
     const place = shown && state !== "synced" ? wholeHeader(shown) : "";

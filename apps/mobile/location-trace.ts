@@ -1,5 +1,28 @@
 import type { Provider } from "./capture";
 
+/** The rules that leave Instamart's "Share location" to the user. The first one that holds is named. */
+const shareRules = [
+  "check or refusal",
+  "pressed before",
+  "done or look",
+  "no point",
+  "not just set",
+  "phone position",
+  "several buttons",
+  "other button",
+  "no window",
+  "tick box",
+  "frame",
+  "terms",
+  "notifications",
+  "order or pay",
+  "saved addresses",
+  "other text",
+  "covered",
+  "other rule",
+] as const;
+export type ShareRule = (typeof shareRules)[number];
+
 /** Every step a trace may name. Another one, such as a store's hours, is "other" or its first word. */
 const steps = [
   "inspect",
@@ -23,6 +46,10 @@ const steps = [
   "signed-in",
   "unclear",
   "other",
+];
+const allSteps = () => [
+  ...steps,
+  ...shareRules.map((rule) => `no share, ${rule}`),
 ];
 type Kind = "step" | "yes" | "count";
 type Shape = Readonly<Record<string, Kind>>;
@@ -51,7 +78,7 @@ export function traceLine(shape: Shape, values: Record<string, unknown>) {
     const value = values[key];
     if (kind === "step") {
       const step = String(value).split(":")[0] ?? "";
-      line[key] = steps.includes(step) ? step : "other";
+      line[key] = allSteps().includes(step) ? step : "other";
     } else if (kind === "yes") {
       if (typeof value === "boolean") line[key] = value;
     } else if (Number.isInteger(value))
@@ -72,7 +99,7 @@ export function logTrace(
 ) {
   if (typeof __DEV__ === "undefined" || !__DEV__) return;
   const value = {
-    step: `"(?:${steps.join("|")})"`,
+    step: `"(?:${allSteps().join("|")})"`,
     yes: "(?:true|false)",
     count: "\\d{1,2}",
   };
@@ -93,6 +120,15 @@ export function logTrace(
 export function logLeftSync(provider: Provider, reason: string) {
   if (typeof __DEV__ !== "undefined" && __DEV__)
     console.log(`[thriftto-location] ${provider} left the sync: ${reason}`);
+}
+
+/** Why Instamart is "busy": its answer to the main page, or our own pause after an earlier one. */
+export function logInstamartBusy(provider: Provider, status?: number) {
+  if (provider !== "instamart") return;
+  if (typeof __DEV__ !== "undefined" && __DEV__)
+    console.log(
+      `[thriftto-location] instamart ${status === undefined ? "pause remembered" : `main page refused status=${status}`}`,
+    );
 }
 
 /** The user's own word for a store's place. It is no proof, so it has its own words here. */

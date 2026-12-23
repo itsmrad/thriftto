@@ -4318,6 +4318,66 @@ test("Instamart refuses sync without starting a second listing request", () => {
   act(() => renderer.unmount());
 });
 
+test("the development log tells Instamart's refusal from our own remembered pause", (t) => {
+  const globals = globalThis as { __DEV__?: boolean };
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  t.after(() => {
+    delete globals.__DEV__;
+  });
+  const search = require("../search.ts");
+  const next = (
+    view: ReturnType<typeof renderScreen>["renderer"],
+    key: string,
+  ) =>
+    act(() =>
+      view.update(
+        createElement(
+          view.root.type as ComponentType<Record<string, unknown>>,
+          { ...view.root.props, key },
+        ),
+      ),
+    );
+  const look = (provider: string, hidden: boolean, statusCode: number) => {
+    lines.length = 0;
+    const page = search.setupPage(provider, "address");
+    const { url } = search.searchTarget(provider, "milk");
+    const { renderer, find } = renderScreen(
+      "Stores",
+      hidden
+        ? { jobs: [{ kind: "search", id: "a", provider, url }], report() {} }
+        : { page, locality: "Sample Area", pin: "400001", unverified() {} },
+      hidden
+        ? {
+            "./ui": { design: { ios: true }, palette: {} },
+            "./capture.bundle": require("../capture.bundle.ts"),
+          }
+        : {},
+      hidden ? "HiddenPages" : "StorePage",
+    );
+    act(() =>
+      find("web").props.onHttpError({
+        nativeEvent: { url: hidden ? url : page.uri, statusCode },
+      }),
+    );
+    next(renderer, "opened again");
+    act(() => renderer.unmount());
+    return [...lines];
+  };
+  for (const hidden of [false, true]) {
+    globals.__DEV__ = true;
+    for (const status of [403, 429])
+      assert.deepEqual(look("instamart", hidden, status), [
+        `[thriftto-location] instamart main page refused status=${status}`,
+        "[thriftto-location] instamart pause remembered",
+      ]);
+    assert.deepEqual(look("instamart", hidden, 500), []);
+    assert.deepEqual(look("blinkit", hidden, 403), []);
+    globals.__DEV__ = false;
+    assert.deepEqual(look("instamart", hidden, 403), []);
+  }
+});
+
 test("Instamart's own location button receives the delivery point chosen in thriftto", async () => {
   const injectJavaScript = test.mock.fn((_: string) => {});
   const page = require("../search.ts").setupPage("instamart", "address");
