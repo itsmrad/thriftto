@@ -99,6 +99,16 @@ export function sortProducts(
     .map(({ product }) => product);
 }
 
+/** Cards already shown keep their place, so a store that answers late can't move another product under a finger. New ones follow. */
+export function keepPlaces(
+  products: readonly ProductPacks[],
+  shown: readonly string[],
+) {
+  const place = new Map(shown.map((key, index) => [key, index]));
+  const at = ({ key }: ProductPacks) => place.get(key) ?? shown.length;
+  return [...products].sort((a, b) => at(a) - at(b));
+}
+
 /** Cart lines for this exact product and pack, oldest first. */
 export function cartLines(
   cart: readonly CartItem[],
