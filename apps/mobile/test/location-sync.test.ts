@@ -255,7 +255,7 @@ function run(provider: Provider, mode = "match", places?: string[]) {
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Sample City, Sample State</span></button>
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
         </div>`
-        : `<div${mode === "unmarked-rows" ? "" : ' role="option"'}>${area.locality}, ${area.pin}</div>`;
+        : `<div role="option">${area.locality}, ${area.pin}</div>`;
   const accountOnly = mode.startsWith("account-");
   const url = accountOnly
     ? accountPages[provider]
@@ -743,13 +743,175 @@ test("a user interaction stops the picker before it selects a location", () => {
   ]);
 });
 
-test("Zepto's rows without a known mark are never guessed at", () => {
-  assert.deepEqual(run("zepto", "unmarked-rows"), [
+/**
+ * Zepto's list of places as the tester saw it: a name and "area, city, state, India", no mark of ours, no PIN.
+ * GUESS: the tags, and that a press on the address reaches the row.
+ */
+function zeptoList(
+  rows: string[],
+  {
+    locality = "Sector 5, Gurugram",
+    pin = "122001",
+    /** The header once a row was pressed. */
+    after = "Sector 5, Gurugram",
+    covered = false,
+    /** The place in the header before that. */
+    before = "Select Location",
+    /** What the list holds until something is typed. */
+    first = [] as string[],
+  } = {},
+) {
+  const { document, window: dom } = parseHTML(
+    `<html><body><div class="x_location-eta"><button><h3 data-testid="user-address">${before}</h3></button></div></body></html>`,
+  );
+  const did: string[] = [];
+  const chip = document.querySelector("h3");
+  assert.ok(chip);
+  chip.closest("button")?.addEventListener("click", () => {
+    did.push("open");
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div data-testid="address-modal"><div data-testid="address-search-input"><input placeholder="Search a new address"></div><ul></ul></div>',
+    );
+    const modal = document.querySelector('[data-testid="address-modal"]');
+    const list = modal?.querySelector("ul");
+    assert.ok(modal && list);
+    const show = (rows: string[], from = "") => {
+      list.innerHTML = rows.map((row) => `<div>${row}</div>`).join("");
+      Array.from(list.children).forEach((row, i) => {
+        row.addEventListener("click", () => {
+          did.push(`${from}row ${i}`);
+          modal.remove();
+          chip.textContent = after;
+        });
+      });
+    };
+    show(first, "first ");
+    modal.querySelector("input")?.addEventListener("input", () => show(rows));
+  });
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, {
+    elementFromPoint: () =>
+      covered && front.closest("ul") ? document.body : front,
+  });
+  const window = { ReactNativeWebView: { postMessage: answers(did) } };
+  const href = "https://www.zepto.com/";
+  runInNewContext(locationScript, {
+    window,
+    top: window,
+    document,
+    location: { href, pathname: "/" },
+    target: {
+      provider: "zepto",
+      pin,
+      locality,
+      url: href,
+      token: "test",
+      check: false,
+    },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return did.map((step) => step.replace("thriftto-location:test:", ""));
+}
+const zeptoRow = (name: string, address: string) =>
+  `<svg></svg><div><p>${name}</p><p>${address}, India</p></div>`;
+
+test("Zepto's one row that is our area in our city is chosen by its text, and its header still has to prove it", () => {
+  const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
+  const others = [
+    zeptoRow("Sector 5 Market", "Sector 5, Gurugram, Haryana"),
+    zeptoRow("Sector 50", "Gurugram, Haryana"),
+    zeptoRow("Sector 5", "Noida, Uttar Pradesh"),
+    zeptoRow("Sector 5 Extension", "Gurugram, Haryana"),
+  ];
+  assert.deepEqual(zeptoList([ours]), ["open", "row 0", "synced"]);
+  assert.deepEqual(zeptoList(["<p>Sector 5, Gurugram, Haryana, India</p>"]), [
     "open",
-    area.locality,
-    // Its picker is still open over the page: that never counts as done.
-    "thriftto-location:test:manual",
+    "row 0",
+    "synced",
   ]);
+  assert.deepEqual(zeptoList([...others, ours]), ["open", "row 4", "synced"]);
+  for (const [row, locality, pin, after] of [
+    // The locality around it may stand between, and the city's other name counts.
+    [
+      zeptoRow("Sector 5", "Old Town, Gurgaon, Haryana"),
+      "Sector 5, Gurugram",
+      "122001",
+      "Sector 5, Gurgaon",
+    ],
+    [
+      zeptoRow("Karol Bagh", "New Delhi, Delhi"),
+      "Karol Bagh, New Delhi",
+      "110005",
+      "Karol Bagh, New Delhi",
+    ],
+    [
+      zeptoRow("Karol Bagh", "Delhi"),
+      "Karol Bagh, New Delhi",
+      "110005",
+      "Karol Bagh, Delhi",
+    ],
+  ] as const)
+    assert.deepEqual(
+      zeptoList([row], { locality, pin, after }),
+      ["open", "row 0", "synced"],
+      row,
+    );
+  // A change of place, with the user's own addresses in the list until we type.
+  assert.deepEqual(
+    zeptoList([...others, ours], {
+      before: "Karol Bagh, New Delhi",
+      first: [zeptoRow("Home", "Sector 5, Gurugram, Haryana"), others[0] ?? ""],
+    }),
+    ["open", "row 4", "synced"],
+  );
+  // Pressing the right row proves nothing yet.
+  for (const after of ["Sector 5", "Sector 5, Noida", "Sector 50, Gurugram"])
+    assert.deepEqual(zeptoList([ours], { after }), [
+      "open",
+      "row 0",
+      "unknown",
+    ]);
+});
+
+test("Zepto's list is left to the user, with its page open, unless exactly one row is ours", () => {
+  const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
+  for (const rows of [
+    [],
+    [ours, ours],
+    [ours, zeptoRow("Sector 5", "Old Town, Gurugram, Haryana")],
+    [zeptoRow("Sector 5 Market", "Sector 5, Gurugram, Haryana")],
+    [zeptoRow("Sector 5", "Noida, Uttar Pradesh")],
+    // Our city's name must stand where the city does.
+    [zeptoRow("Sector 5", "Gurugram, Noida, Uttar Pradesh")],
+    [zeptoRow("Sector 5", "Gurugram, Uttar Pradesh")],
+    [zeptoRow("Sector 5", "Gurugram Road, Haryana")],
+    [zeptoRow("Sector 5", "Haryana")],
+    // A saved address is the user's own.
+    [zeptoRow("Home", "Sector 5, Gurugram, Haryana")],
+    [zeptoRow("Sector 5", "Gurugram, Haryana").replace("India", "Nepal")],
+    [`<a href="/x">${ours}</a>`],
+    // An address with no name above it.
+    [
+      "<p>Sector 5, Gurugram, Haryana, India</p>",
+      zeptoRow("Sector 50", "Gurugram, Haryana"),
+    ],
+  ])
+    assert.deepEqual(zeptoList(rows), ["open", "manual"], rows.join());
+  assert.deepEqual(zeptoList([ours], { covered: true }), ["open", "manual"]);
+  for (const row of [ours, zeptoRow("Sector 5", "Haryana")])
+    assert.deepEqual(zeptoList([row], { locality: "Sector 5" }), [
+      "open",
+      "manual",
+    ]);
 });
 
 test("account checks wait for visible session evidence but ignore phone login pages", () => {
