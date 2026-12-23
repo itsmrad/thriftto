@@ -6281,20 +6281,20 @@ test("JioMart confirms only on its map step, never on an address of the user's o
   // What is only left over in the map's window, faded out, empty or under the map, holds nothing back.
   const typed = (at: string, style = "") =>
     `<input type="text" value="Sample Area, Sample City" box="${at}" style="${style}">`;
-  const result = (at: string) =>
-    `<div class="AddressListModal__search-result-item" box="${at}">Mum, ${address}</div>`;
+  const result = (at: string, style = "") =>
+    `<div class="AddressListModal__search-result-item" box="${at}" style="${style}">Mum, ${address}</div>`;
+  const faded = "opacity:0;pointer-events:none";
   const under = "20 200 340 40";
   const beside = "20 535 340 20";
-  for (const left of [
-    `<div style="opacity:0" box="0 530 400 30">${typed(beside)}${result(beside)}</div>`,
-    `<div role="listbox" box="${beside}"></div>`,
+  for (const next of [
+    step(google, undefined, typed(beside, faded) + result(beside, faded)),
+    step(`<div role="listbox" box="${under}"></div>${google}`),
+    step(typed(under) + google),
   ]) {
-    const { pressed, state } = go({ next: step(google, undefined, left) });
-    assert.deepEqual(pressed, ["row", "confirm"], left);
-    assert.equal(state, "synced", left);
+    const { pressed, state } = go({ next });
+    assert.deepEqual(pressed, ["row", "confirm"], next);
+    assert.equal(state, "synced", next);
   }
-  const covered = go({ next: step(typed(under) + google) });
-  assert.deepEqual(covered.pressed, ["row", "confirm"]);
   // No map, other words, a list with rows, our search or a heading over saved addresses: not its map step. Nor is its
   // question again.
   for (const next of [
