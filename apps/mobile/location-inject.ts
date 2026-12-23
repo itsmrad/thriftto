@@ -1516,20 +1516,22 @@ function savedList(box: Element): Element[] {
   );
   let head: Element | null = heads[0] ?? null;
   if (heads.length !== 1 || !head) return [];
-  while (head && head !== box && !head.nextElementSibling)
-    head = head.parentElement;
+  // A line or a gap without words is no entry, and nothing to stop for.
+  const after = (el: Element) => {
+    const said: Element[] = [];
+    for (let next = el.nextElementSibling; next; next = next.nextElementSibling)
+      if (texts(next).some(clean)) said.push(next);
+    return said;
+  };
+  while (head && head !== box && !after(head).length) head = head.parentElement;
   if (
     !head ||
     head === box ||
     words(texts(head).join(" ")) !== "saved addresses"
   )
     return [];
-  const list: Element[] = [head];
-  for (let el = head.nextElementSibling; el; el = el.nextElementSibling)
-    list.push(el);
-  // A line or a gap without words is no entry, and nothing to stop for.
-  const entries = list.slice(1).filter((el) => texts(el).some(clean));
-  return entries.length && entries.every(savedEntry) ? list : [];
+  const entries = after(head);
+  return entries.every(savedEntry) ? [head, ...entries] : [];
 }
 /** What a window says besides the `known` words and the user's own address list. */
 function otherWords(box: Element, known: string[]) {

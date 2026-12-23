@@ -2628,6 +2628,8 @@ test("signed in, Share location is pressed beside the user's own address list, w
     `<div>Saved Addresses</div>${savedHome}${work}`,
     // A line or a gap between them says nothing.
     `<div>Saved Addresses</div><hr>${savedHome}<div></div>${work}`,
+    `<div><div>Saved Addresses</div><hr></div>${savedHome}`,
+    `<div><div>Saved Addresses</div><hr></div><hr><div>${savedHome}${work}</div>`,
   ]) {
     assert.deepEqual(instamart({ list, after }), ["share", "synced"]);
     const limits: [string, Parameters<typeof instamart>[0]][] = [
@@ -2664,6 +2666,18 @@ test("only what is clearly an address counts as the user's list: anything else l
     ["entries without the heading", savedHome],
     ["the heading alone", "<div>Saved addresses</div>"],
     ["a heading and a line", "<div>Saved addresses</div><hr>"],
+    [
+      "a heading and a line in a box",
+      "<div><div>Saved addresses</div><hr></div><hr>",
+    ],
+    [
+      "a word beside the heading in its box",
+      `<div><div>Saved addresses</div><div>Welcome</div></div>${savedHome}`,
+    ],
+    [
+      "a word before the heading in its box",
+      `<div><div>Welcome</div><div>Saved addresses</div><hr></div>${savedHome}`,
+    ],
     [
       "a line that is read out",
       `<div>Saved addresses</div><hr aria-label="Agree">${savedHome}`,
