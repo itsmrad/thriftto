@@ -613,13 +613,18 @@ function headerPlace() {
   if (place.says === "other" && place.sure)
     return has(place.shown) ? place.shown : undefined;
   if (has(target.pin)) return "";
-  const { area, within } = chosenPlace();
+  const { area, within, city } = chosenPlace();
   // Cut off with dots, a name may be any longer one.
   if (/(?:…|\.{3})\s*$/.test(chip.textContent ?? "")) shown.pop();
-  return place.says !== "other" &&
+  // A sector beside "DLF Phase 5" is only where it lies, unless the user named their own.
+  const oneOnly = !within.length && !numbered.test(area);
+  // Typed without a city, any city of the PIN's state raises a doubt, and only that.
+  const doubt = place.says === "other" && (!!city || /\d/.test(place.shown));
+  return !doubt &&
     shown.includes(area) &&
     shown.every(
       (part) =>
+        oneOnly ||
         part === area ||
         within.includes(part) ||
         !/\b(?:sector|block|phase|pocket|ward|stage)\b/.test(part),
