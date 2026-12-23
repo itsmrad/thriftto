@@ -13,8 +13,8 @@ import zipfile
 
 apk, variant, app_json = sys.argv[1:4]
 source = json.load(open(app_json))["expo"]
-package = source["android"]["package"] + (".testbuild" if variant == "test" else "")
-name = "thriftto test" if variant == "test" else source["name"]
+package = source["android"]["package"] + (".testbuild.rehearsal" if variant == "test" else "")
+name = "thriftto rehearsal" if variant == "test" else source["name"]
 problems = []
 
 
@@ -65,9 +65,12 @@ if bundle[:8] != bytes.fromhex("c61fbc03c103191f"):
 # Only React's development build has this warning.
 if b'unique "key" prop' in bundle:
     problems.append("the JavaScript is a development bundle")
+# Rehearsal: the made-up stores must be in it, or it would load real ones.
+if b"http://127.0.0.1:9199" not in bundle:
+    problems.append("REHEARSAL file without the made-up stores")
 # A mock or pilot store is reached by its address. The one such address the app itself
 # has is the default for sending prices, which a release refuses.
-text = bundle.decode("latin-1").replace("http://127.0.0.1:3000/v2/observations", "")
+text = bundle.decode("latin-1").replace("http://127.0.0.1:3000/v2/observations", "").replace("http://127.0.0.1:9199", "")
 for url in sorted(
     set(
         re.findall(
@@ -120,8 +123,8 @@ manifest = tool("aapt2", "dump", "xmltree", "--file", "AndroidManifest.xml", apk
 for attribute in ("usesCleartextTraffic", "allowBackup"):
     if not re.search(rf"{attribute}\([^)]*\)=false", manifest):
         problems.append(f"{attribute} is not false")
-if "networkSecurityConfig" in manifest:
-    problems.append("the file has a network exception")
+if "networkSecurityConfig" not in manifest:
+    problems.append("the rehearsal file lacks its loopback exception")
 
 certificate = tool("apksigner", "verify", "--print-certs", apk)
 if "Android Debug" in certificate:
