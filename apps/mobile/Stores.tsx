@@ -702,9 +702,11 @@ export type Visible = {
   mode: "connect" | "address" | "fix" | "buy" | "checkout" | "session";
   /** A sign-in the user chose: no page asked for it. */
   optional?: true;
-  /** The set-up that follows the user's own choice of a place. */
-  placed?: boolean;
+  /** The set-up that follows the user's own choice of a place: when that was. */
+  placed?: number;
 };
+/** This long after the choice a store's location question may be answered. Then the tap is the user's. */
+const PLACED_MS = 5 * 60_000;
 
 const emptyPage = (result: StoreResult | "loading" | undefined) =>
   typeof result === "object" && result.status === "attention" && !!result.busy;
@@ -749,6 +751,7 @@ export function StorePage({
   background = false,
   hurry = false,
   synced,
+  answering,
   accepted,
   located,
   checkOnly = false,
@@ -774,6 +777,8 @@ export function StorePage({
   /** Another store waits: a set-up page that stays silent gives up its place early. */
   hurry?: boolean;
   synced?: () => void;
+  /** The page's own location question is about to be answered. */
+  answering?: () => void;
   /** The store took the location; only its prices are left to check. */
   accepted?: (pinNotShown: boolean) => void;
   /** Set on a retry after that, to skip the location page. */
@@ -1193,7 +1198,8 @@ export function StorePage({
           token: channel.current,
           ...(!isLocationPage(activeUrl.current) && { moved: true }),
           ...(point && { hasPoint: true }),
-          ...(page.placed && { placed: true }),
+          ...(page.placed &&
+            Date.now() - page.placed < PLACED_MS && { placed: true }),
           ...(pressed.current && { shared: pressed.current }),
           // A look after a restart presses nothing, so it needn't know who is there.
           ...(askAccount.current && !checkOnly && { askAccount: true }),
@@ -1649,6 +1655,7 @@ export function StorePage({
               }
               if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
                 pressed.current = state.slice(7);
+                answering?.();
                 return;
               }
               if (state === "waiting") return setBlank(true);
