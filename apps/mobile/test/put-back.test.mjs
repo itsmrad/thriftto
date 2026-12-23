@@ -61,19 +61,22 @@ for (const [name, top] of [
     assert.ok(page.presses.every((press) => press === "control"));
   });
 
-for (const provider of PROVIDERS)
+test("instamart: sharing the location is left to the user, and the old place stays till then", async (t) => {
+  const { page, said } = await putBack(t, "instamart");
+  assert.match(page.header(), /Karol Bagh/);
+  assert.ok(!page.presses.includes("picker"), page.presses.join());
+  assert.match(said.at(-1), /:tap-share$/);
+});
+
+for (const provider of PROVIDERS.filter((name) => name !== "instamart"))
   test(`${provider}: "Sync to stores" replaces another place in the store's header and confirms the new one`, async (t) => {
     const { ui, page, host, said } = await putBack(t, provider);
     assert.match(page.header(), new RegExp(`${ours.area}|${ours.pin}`));
     assert.doesNotMatch(page.header(), /Karol Bagh|110005|New Delhi/);
     assert.ok(!page.presses.includes("elsewhere"), page.presses.join());
     assert.match(said.at(-1), /:synced$/);
-    // The app hears of a choice before the page can load again. Instamart says so in its own way.
-    assert.ok(
-      said.some((text) =>
-        text.includes(provider === "instamart" ? ":shared:" : ":choosing"),
-      ),
-    );
+    // The app hears of a choice before the page can load again.
+    assert.ok(said.some((text) => text.includes(":choosing")));
     // Its price search has the same address as its place page, which this harness can't tell apart.
     if (provider === "amazon-now") return;
     // Only its prices are left, and they say nothing about the place.
@@ -352,11 +355,12 @@ for (const [name, words] of [
       .addEventListener("click", () => pressed++);
     look(page, "blinkit");
     assert.equal(pressed, 0);
-    assert.ok(page.presses.length, "the control itself is still tried");
+    // A control that speaks of agreeing or allowing isn't pressed at all.
+    if (!/accept|allow/i.test(words))
+      assert.ok(page.presses.length, "the control itself is still tried");
   });
 
 for (const [name, part] of [
-  ["a text that agrees to something", "<span data-other AT>I agree</span>"],
   ["a picture of a basket", '<img data-other AT alt="Cart">'],
   ["a picture of an account", '<img data-other AT alt="Profile">'],
 ])
@@ -371,6 +375,14 @@ for (const [name, part] of [
     assert.equal(look(page, "blinkit"), "synced");
     assert.equal(pressed, 0);
   });
+
+test("a place control that holds a text agreeing to something is not pressed at all", () => {
+  const page = storePage("blinkit", {
+    head: barWith(`<span ${box(180, 0, 30, 56)}>I agree</span>`),
+  });
+  assert.equal(look(page, "blinkit"), "manual");
+  assert.deepEqual(page.presses, []);
+});
 
 for (const place of [
   OLD,
