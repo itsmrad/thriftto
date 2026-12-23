@@ -673,6 +673,10 @@ function look(
     check = true,
     script = locationScript,
     hasPoint = false,
+    /** The header comes only after so many waits. */
+    late = 0,
+    /** Or this comes instead of it. */
+    instead = "",
   } = {},
 ) {
   const { document, window: dom } = parseHTML(
@@ -698,6 +702,10 @@ function look(
   document.addEventListener("click", () => posted.push("open"));
   const link = document.querySelector("a");
   if (link) link.onclick = () => {};
+  const place = document.body.firstElementChild;
+  assert.ok(place);
+  let waits = late;
+  if (waits) place.remove();
   const window = {
     ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
   };
@@ -718,7 +726,13 @@ function look(
     },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
-    setTimeout: (fn: () => void) => fn(),
+    setTimeout: (fn: () => void) => {
+      if (waits && !--waits) {
+        if (instead) document.body.insertAdjacentHTML("beforeend", instead);
+        else document.body.append(place);
+      }
+      fn();
+    },
   });
   return posted;
 }
@@ -834,6 +848,45 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
       `thriftto-location:test:${state}`,
       header,
     );
+});
+
+test("every store's header may come late after another page load", () => {
+  const chosen = "Sector 5, Gurugram";
+  for (const provider of PROVIDERS)
+    for (const [header, late, state] of [
+      ["Sector 5, Gurugram 122001", 5, "synced"],
+      ["Sector 5, Gurugram 201301", 5, "manual"],
+      // Without a header it ends too, and proves nothing.
+      [
+        "Sector 5, Gurugram 122001",
+        50,
+        provider === "instamart" ? "manual" : "unknown",
+      ],
+    ] as const) {
+      // Minutes' header is only found by our own PIN or name.
+      if (provider === "flipkart-minutes" && state === "manual") continue;
+      const posted = look(provider, chosen, header, { late });
+      assert.deepEqual(
+        posted,
+        [`thriftto-location:test:${state}`],
+        `${provider}: ${header} after ${late}`,
+      );
+    }
+});
+
+test("a check, a refusal or a sign-in ends the wait for a header at once", () => {
+  for (const provider of PROVIDERS)
+    for (const [instead, state] of [
+      ['<iframe src="https://example.com/challenge"></iframe>', "captcha"],
+      ["<p>Access denied</p>", "blocked"],
+      ['<input type="password">', "login"],
+    ] as const)
+      for (const late of [1, 5, 10])
+        assert.deepEqual(
+          look(provider, "Sector 5, Gurugram", "", { late, instead }),
+          [`thriftto-location:test:${state}`],
+          `${provider}: ${state} after ${late}`,
+        );
 });
 
 test("a header that only asks for a place never confirms a store", () => {

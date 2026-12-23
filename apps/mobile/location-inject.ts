@@ -1067,7 +1067,8 @@ function sync() {
     if (
       (target.provider === "bigbasket" ||
         guestPin ||
-        (target.provider === "zepto" && !chip && ticks < 12)) &&
+        // After another page load any store's header may come late.
+        (!chip && ticks < 12)) &&
       target.check &&
       closed &&
       !pinShown &&
