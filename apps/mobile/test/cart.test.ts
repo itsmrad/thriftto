@@ -278,6 +278,21 @@ test("Amazon Now's basket opens beside a small dialog, and nothing is pressed un
   for (const box of ["0 0 400 800", "0 320 400 480", "280 0 120 80"])
     assert.deepEqual(presses(dialog(box)), [], box);
   assert.deepEqual(presses(dialog("0 0 400 800"), 5), ["Go to cart"]);
+  // A check, a refusal or a form in it holds the button back, however small it is.
+  for (const inside of [
+    "Verify you are human",
+    "Access Denied",
+    "<form><button>Continue shopping</button></form>",
+    'Sign in <input type="tel">',
+    "<button>Sign in</button>",
+    "<button>Log in to continue</button>",
+    "<button>Continue shopping</button>",
+  ])
+    assert.deepEqual(
+      presses(dialog("20 700 360 80").replace("Welcome", inside)),
+      [],
+      inside,
+    );
 });
 
 test("hidden cart pages load their product page once and never checkout pages", () => {

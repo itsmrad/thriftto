@@ -73,15 +73,15 @@ export function openCartDrawer(
   return `(()=>{${cover}const page=document;let remaining=20;
     function open(){
       if(window!==top||document!==page||location.href!==${JSON.stringify(href)})return;
-      // Amazon Now's button is pressed beside an open dialog, as long as nothing lies over it.
-      if(${provider !== "amazon-now"}&&document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]')){
+      // Amazon Now's button is pressed beside an open dialog, as long as nothing lies over it and it asks for nothing.
+      if([...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]')].some(el=>${provider !== "amazon-now"}||el.querySelector("form,input,iframe")||/human|robot|denied|blocked|forbidden|too many requests|sign ?in|log ?in|continue shopping/i.test(el.textContent))){
         if(--remaining>0)setTimeout(open,250);
         return;
       }
       const buttons=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(el=>{
         if(el.closest('a,form,[hidden],[disabled],[inert],[aria-hidden="true"],[aria-disabled="true"]'))return false;
         const label=(el.getAttribute("aria-label")||el.textContent||"").trim().replace(/\\s+/g," ");
-        if(/\\b(?:pay|payment|checkout|order|buy|add|remove)\\b/i.test(label+" "+el.textContent))return false;
+        if(/\\b(?:pay|payment|checkout|order|buy|add|remove|accept|agree|terms|app)\\b/i.test(label+" "+el.textContent))return false;
         if(el.matches('[class*="CartButton"]') && el.children.length && !el.matches('[class*="CartButton__Button-"]'))return false;
         if(${provider === "amazon-now"}){
           if(!/^(?:go to cart|click to open bottomsheet to view shopping cart with [1-9]\\d? items? and total payable ₹\\d[\\d,]*(?:\\.\\d{1,2})?)$/i.test(label))return false;
