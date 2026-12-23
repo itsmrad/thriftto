@@ -1,4 +1,5 @@
 import type { Provider } from "./capture.ts";
+import { ADVERT } from "./location-trace.ts";
 
 const tags =
   /^(?:button|div|span|a|input|output|label|section|article|aside|header|nav|svg|p|li|strong|small|i|other)$/;
@@ -34,6 +35,10 @@ function snapshot(data: object) {
   return {
     card: safeNodes("card" in data ? data.card : null),
     bar: safeNodes("bar" in data ? data.bar : null),
+    ...("advert" in data &&
+      new RegExp(`^${ADVERT}$`).test(`${data.advert}`) && {
+        advert: data.advert,
+      }),
   };
 }
 

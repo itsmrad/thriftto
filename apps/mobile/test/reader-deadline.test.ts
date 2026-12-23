@@ -1467,6 +1467,22 @@ test("a window over JioMart's results that speaks of a place gets five seconds t
   const later = read((ms) => (ms < 3_000 ? windows.other : question) + cards);
   assert.equal(later.outcome, "location");
   assert.ok(later.ms < 4_000, `${later.ms}`);
+  // Sliding away it covers nothing any more, but its words are still there and no product is.
+  const slides = (stays: boolean) => {
+    let now = 0;
+    const { outcome, count } = play(t, {
+      provider: "jiomart",
+      ends: [1_000],
+      page: (ms) => {
+        now = ms;
+        return ms < 3_500 || stays ? windows.place : cards;
+      },
+      on: () => (now < 2_000 ? "[role=dialog]" : "body"),
+    });
+    return [outcome, count];
+  };
+  assert.deepEqual(slides(false), [usual.outcome, usual.count]);
+  assert.deepEqual(slides(true), ["location", 0]);
   // A check on such a window is a check, at once.
   const check = read(
     () => '<div role="dialog">Your location. Are you a robot?</div>',

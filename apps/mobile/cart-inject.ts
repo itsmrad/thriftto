@@ -15,7 +15,7 @@ import { ELSEWHERE } from "./bridge";
 import { safeNodes } from "./cart-diagnostic";
 import { pressable } from "./cover";
 import type { ListingMap } from "./listing";
-import { lookAway, SURE_MS } from "./location-inject";
+import { closeAdvert, lookAway, SURE_MS } from "./location-inject";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
 import { refuses, saying } from "./press";
@@ -310,6 +310,8 @@ function cartBar() {
     };
 }
 
+/** What became of JioMart's advert over the page. */
+let advert: string | undefined;
 function trace(phase: "before" | "after", card: Element | undefined) {
   if (!active()) return;
   try {
@@ -346,6 +348,7 @@ function trace(phase: "before" | "after", card: Element | undefined) {
         phase,
         card: nodes(card),
         bar: nodes(cartControl()),
+        advert,
       }),
     );
   } catch {}
@@ -1181,6 +1184,12 @@ async function run(id: string, quantity: number, expected: string) {
   const ready = await until(
     () => {
       const page = pageState(0);
+      // An advert with our "Add" under it. A check is read before anything is pressed.
+      if (page !== "captcha" && page !== "blocked") {
+        const { became, again } = closeAdvert();
+        advert = became ?? advert;
+        if (again) return;
+      }
       if (page !== "ok" && page !== "covered") return "blocked";
       // No price is read, and so none is told, while the header shows another place.
       const away = page === "ok" ? lookAway() : undefined;

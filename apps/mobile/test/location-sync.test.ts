@@ -8,7 +8,12 @@ import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { lowest } from "../grid.ts";
 import { restoreArea } from "../location.ts";
-import { logByYou, logLocationTrace } from "../location-trace.ts";
+import {
+  logByYou,
+  logLocationTrace,
+  placeShape,
+  traceLine,
+} from "../location-trace.ts";
 import {
   initialConnection,
   restoreConnections,
@@ -8038,4 +8043,86 @@ test("JioMart's question that opens as a dialog from the header is answered with
     );
     assert.deepEqual(pressed.slice(0, 2), ["open", "manual"], mark);
   }
+});
+
+test("JioMart: its advert over the page it loaded again is closed once, and only the header proves the place", () => {
+  const over = "position:fixed;z-index:10;background-color:rgb(255, 255, 255)";
+  const header = (place: string) =>
+    `<header box="0 0 400 60">${place && `<div ${headers.jiomart} box="20 10 300 40">Delivery to: ${place}</div>`}</header><main box="0 60 400 740"><p box="20 100 300 30">Milk ₹30</p></main>`;
+  // The words are ours; it has an offer, a line about signing in and one about addresses, as the real one.
+  const advert = (more = "") =>
+    `<div role="dialog" id="over" box="0 260 400 540" style="${over}"><button class="AppDownloadSheet__closeBtn" id="cross" aria-label="Close" box="180 265 40 40"></button><h2 box="20 310 300 30">Get the JioMart app</h2><p box="20 350 300 30">5% back on each order</p><button id="get" box="20 400 300 40">Download the app now</button><button id="web" box="20 450 300 40">Continue on web</button><p box="20 500 300 30">Sign in to use your saved addresses</p>${more}</div>`;
+  const ours = "Sample City 400001";
+  // The app's own strip in the page has a cross, too.
+  const strip =
+    '<div box="0 60 400 40"><button id="strip" aria-label="Close" box="350 65 30 30"></button></div>';
+  const look = (
+    place: string,
+    sheet: string,
+    more: { target?: object; back?: number; stays?: boolean } = {},
+  ) => {
+    let since = -1;
+    const { pressed, state } = setUp(
+      header(place) + strip + sheet,
+      "jiomart",
+      undefined,
+      undefined,
+      {
+        target: { check: true, ...more.target },
+        after: (_, document) => {
+          since = 0;
+          if (!more.stays) document.querySelector("#over")?.remove();
+        },
+        look: (document) => {
+          if (since >= 0 && ++since === more.back)
+            document.body.insertAdjacentHTML("beforeend", sheet);
+        },
+      },
+    );
+    return { pressed, state };
+  };
+  assert.deepEqual(look(ours, ""), { pressed: [], state: "synced" });
+  // The look after the reload, and "Done".
+  for (const target of [{}, { done: true }]) {
+    assert.deepEqual(look(ours, advert(), { target }), {
+      pressed: ["cross"],
+      state: "synced",
+    });
+    // Closed, but the header names another place, or none.
+    for (const place of ["Other City 400099", ""]) {
+      const { pressed, state } = look(place, advert(), { target });
+      assert.deepEqual(pressed, ["cross"], place);
+      assert.notEqual(state, "synced", place);
+    }
+    // It doesn't go, or it comes back at once: no second press.
+    for (const more of [{ stays: true }, { back: 1 }])
+      assert.deepEqual(look(ours, advert(), { target, ...more }), {
+        pressed: ["cross"],
+        state: "manual",
+      });
+    for (const more of [
+      '<input type="text" box="20 540 300 30">',
+      '<input type="checkbox" box="20 540 30 30">',
+      '<button box="20 540 300 30">Select manually</button>',
+      '<div box="20 540 300 30">Use my location</div>',
+      '<button box="20 540 300 30">Sign in</button>',
+      '<a href="/x" box="20 540 300 30">More</a>',
+    ])
+      assert.deepEqual(
+        look(ours, advert(more), { target }),
+        { pressed: [], state: "manual" },
+        more,
+      );
+  }
+});
+
+test("the development log says what became of JioMart's advert, and no more", () => {
+  for (const [step, line] of [
+    ["advert-closed", "advert-closed"],
+    ["advert-left", "advert-left"],
+    ["advert-left button1 link2", "advert-left button1 link2"],
+    ["advert-left Private", "other"],
+    ["advert-left button12", "other"],
+  ] as const)
+    assert.equal(JSON.parse(traceLine(placeShape, { step })).step, line);
 });

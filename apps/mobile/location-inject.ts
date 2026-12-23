@@ -38,7 +38,7 @@ import {
   unsettled,
   words,
 } from "./place-words";
-import { refuses, saying } from "./press";
+import { press as pressOnce, refuses, saying } from "./press";
 import { accountPages, observeSession } from "./session";
 import { sessionTrace } from "./session-trace";
 import {
@@ -1781,10 +1781,7 @@ let advertLooks = 0;
  * Closes that advert by its own cross, once on each page. Tells what became of it, and whether to look again soon: it
  * needs a moment to come and to go, five looks for each. An advert that is left is the user's.
  */
-export function closeAdvert(press: (cross: HTMLElement) => unknown): {
-  became?: string;
-  again?: boolean;
-} {
+export function closeAdvert(): { became?: string; again?: boolean } {
   if (typeof target === "undefined" || target.provider !== "jiomart") return {};
   const cross = visible("button.AppDownloadSheet__closeBtn")[0];
   if (page.__thrifttoAdvert) {
@@ -1803,7 +1800,7 @@ export function closeAdvert(press: (cross: HTMLElement) => unknown): {
   page.__thrifttoAdvert = true;
   advertLooks = 0;
   const became = `advert-closed${lineKind(advert)}`;
-  press(cross);
+  pressOnce(cross);
   return { became, again: true };
 }
 
@@ -2463,6 +2460,7 @@ export function sync() {
     sharedHeader() !== undefined;
   let allowed = false;
   let headerWaits = 0;
+  let advert: string | undefined;
   let signIns = 0;
   /** The header, as last seen, names another place. */
   let elsewhere = false;
@@ -2854,10 +2852,17 @@ export function sync() {
       const hours = minutesBanner();
       if (hours) return finish(hours);
     }
+    // The set-up closes it below, as it stands.
+    if (target.check && !target.waits) {
+      const { became, again } = closeAdvert();
+      if (__DEV__ && became && became !== advert) trace(became);
+      advert = became ?? advert;
+      if (again) return setTimeout(step, 300);
+    }
     if (target.provider === "jiomart" && (!target.check || target.waits)) {
       const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];
       if (dismiss && !dismissed) {
-        dismissed = true;
+        dismissed = page.__thrifttoAdvert = true;
         if (!press(dismiss, "close")) return verdict("manual");
         return setTimeout(step, 300);
       }

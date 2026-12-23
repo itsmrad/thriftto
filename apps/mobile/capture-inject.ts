@@ -27,7 +27,6 @@ import {
   pageState,
 } from "./page-state";
 import { capturePath } from "./paths";
-import { press } from "./press";
 import { observeSession } from "./session";
 import { stopWords } from "./stop-words";
 import { readerFor } from "./store-parser";
@@ -243,7 +242,7 @@ function poll() {
   const gate = interruption(elapsed >= full);
   // An advert that hides nothing stays, and a check is read before anything is pressed.
   if (gate && gate !== "captcha" && gate !== "blocked") {
-    const { became, again } = closeAdvert(press);
+    const { became, again } = closeAdvert();
     advert = became ?? advert;
     if (again) {
       steady = undefined;
@@ -323,7 +322,8 @@ function poll() {
     }
   }
   const covered = page === "covered";
-  if (provider === "jiomart" && gate === "location")
+  // Its words may stay in the page while it slides away and no longer covers.
+  if (provider === "jiomart" && (gate ?? (over && page)) === "location")
     over = { since: over?.since ?? Date.now(), what: jiomartWindow() };
   // The store's words don't end the wait: "0 Items" may be the basket's counter.
   const pending =
@@ -331,7 +331,7 @@ function poll() {
     page === "ok" ||
     (!gate && blinkit && page === "location" && elapsed < 1500) ||
     (!!over &&
-      gate === "location" &&
+      page === "location" &&
       over.what !== "question" &&
       Date.now() - over.since < WINDOW_MS);
   const waitingForCards =

@@ -52,6 +52,10 @@ const allSteps = () => [
   ...steps,
   ...shareRules.map((rule) => `no share, ${rule}`),
 ];
+/** What became of JioMart's advert for its app: closed, or left with so many things on it that we don't know. */
+export const ADVERT =
+  "advert-(?:closed(?: line-(?:text|link|button))?|left(?: button\\d)?(?: link\\d)?(?: box\\d)?(?: field\\d)?)";
+const advertStep = new RegExp(`^${ADVERT}$`);
 type Kind = "step" | "yes" | "count";
 type Shape = Readonly<Record<string, Kind>>;
 /** All a place trace may hold, in this order. */
@@ -79,7 +83,8 @@ export function traceLine(shape: Shape, values: Record<string, unknown>) {
     const value = values[key];
     if (kind === "step") {
       const step = String(value).split(":")[0] ?? "";
-      line[key] = allSteps().includes(step) ? step : "other";
+      line[key] =
+        allSteps().includes(step) || advertStep.test(step) ? step : "other";
     } else if (kind === "yes") {
       if (typeof value === "boolean") line[key] = value;
     } else if (Number.isInteger(value))
@@ -100,7 +105,7 @@ export function logTrace(
 ) {
   if (typeof __DEV__ === "undefined" || !__DEV__) return;
   const value = {
-    step: `"(?:${allSteps().join("|")})"`,
+    step: `"(?:${allSteps().join("|")}|${ADVERT})"`,
     yes: "(?:true|false)",
     count: "\\d{1,2}",
   };
