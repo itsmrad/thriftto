@@ -1858,8 +1858,11 @@ function aroundQuestion(prompt: Element) {
 function provenBehind(prompt: Element) {
   const around = aroundQuestion(prompt);
   if (!around) return false;
+  const holders: Element[] = [];
+  for (let up = placeWindow(prompt)?.parentElement; up; up = up.parentElement)
+    holders.push(up);
   // Nothing is seen through a layer that isn't half transparent, nor through the question's own window.
-  sheer = around.filter(
+  sheer = [...around, ...holders].filter(
     (el) =>
       typeof getComputedStyle === "function" &&
       /^(?:transparent|rgba\(.*, ?0?(?:\.\d+)?\))$/.test(

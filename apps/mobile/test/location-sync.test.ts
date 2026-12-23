@@ -7279,7 +7279,7 @@ function askedAgain({
   /** The colour of what lies over the page for it, or "" without such a layer. */
   dim?: string;
   top?: number;
-  /** The window stands in a box over the whole page, as the store's other windows do. */
+  /** Its box is over the whole page, as at the store's other windows, and the window too small to count as a layer. */
   held?: boolean;
   words?: string;
   beside?: string;
@@ -7288,11 +7288,15 @@ function askedAgain({
 } = {}) {
   const fixed = "position:fixed;z-index:10;background-color:";
   const { pressed, state } = setUp(
-    `<header box="0 0 400 60"><div ${headers.bigbasket} id="open" box="20 10 300 40">${header}</div></header><p box="20 100 150 40">Milk ₹27</p>${dim && `<div id="dim" box="0 0 400 800" style="${fixed}${dim}"></div>`}${held ? '<div class="chakra-modal__content-container" box="0 0 400 800" style="position:fixed;z-index:10">' : ""}<div role="alertdialog" id="ask" box="0 ${top} 400 ${550 - top}" style="${fixed}rgb(255, 255, 255)"><button id="close" aria-label="Close" box="340 260 40 40"></button>Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.${words}<button id="block" box="20 450 100 40">Block</button><button id="allow" box="200 450 100 40">Allow</button></div>${held ? "</div>" : ""}${beside}`,
+    `<header box="0 0 400 60"><div ${headers.bigbasket} id="open" box="20 10 300 40">${header}</div></header><p box="20 100 150 40">Milk ₹27</p>${dim && `<div id="dim" box="0 0 400 800" style="${fixed}${dim}"></div>`}${held ? '<div class="chakra-modal__content-container" box="0 0 400 800" style="position:fixed;z-index:10">' : ""}<div role="alertdialog" id="ask" box="0 ${top} 400 ${held ? 200 : 550 - top}" style="${fixed}rgb(255, 255, 255)"><button id="close" aria-label="Close" box="340 260 40 40"></button>Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.${words}<button id="block" box="20 450 100 40">Block</button><button id="allow" box="200 450 100 40">Allow</button></div>${held ? "</div>" : ""}${beside}`,
     "bigbasket",
     undefined,
     "/",
-    { navigator: standIn(), target: { hasPoint: true, ...target }, look },
+    {
+      navigator: standIn(),
+      target: { hasPoint: true, ...target },
+      ...(look && { look }),
+    },
   );
   return [pressed, state];
 }
@@ -7305,10 +7309,10 @@ const restarts = [
 test("BigBasket asks for the phone's position again over a header with our place: synced, and nothing is pressed", () => {
   for (const [when, target] of restarts)
     for (const header of [
-      undefined,
+      "Sample Area, Sample City 400001",
       "<p>Sample Area</p><p>Sample City 400001</p>",
     ])
-      for (const dim of [undefined, ""])
+      for (const dim of ["rgba(0, 0, 0, 0.48)", ""])
         for (const held of [false, true])
           assert.deepEqual(
             askedAgain({ header, dim, held, target }),
