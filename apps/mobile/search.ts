@@ -20,6 +20,44 @@ export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
     "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
 };
 
+// Done reads no sign-in or check page, at any depth, and no account page at the start of the path.
+const UNREAD =
+  /^\/(?:account|my-account|profile|ap|ax|errors)(?:\/|$)|\/(?:log-?in|sign-?in|sign-?up|register|auth|captcha|challenge)(?:\/|$)/i;
+
+/** Whether Done may read this page, which the store moved on to by itself. */
+export function doneReads(
+  provider: Provider,
+  href: string,
+  addressUrl: string,
+) {
+  const url = URL.parse(href);
+  const home = URL.parse(addressUrl);
+  if (!url || url.origin !== home?.origin || url.username || url.password)
+    return false;
+  // The rest of these two sites is another shop, with a place of its own.
+  if (
+    (provider === "flipkart-minutes" &&
+      url.searchParams.getAll("marketplace").join() !== "HYPERLOCAL") ||
+    (provider === "instamart" && !/^\/instamart(?:\/|$)/.test(url.pathname))
+  )
+    return false;
+  // A route after "#" is a page of its own, on the address page too.
+  const route = /^#!?(\/.*)/.exec(url.hash)?.[1];
+  if (
+    route &&
+    (UNREAD.test(route) || sensitivePath(new URL(route, url.origin).href))
+  )
+    return false;
+  if (
+    url.pathname === home.pathname ||
+    (provider === "flipkart-minutes" &&
+      url.pathname === "/hyperlocal-preview-page")
+  )
+    return true;
+  // Payment, cart and order pages are the sensitive ones.
+  return !UNREAD.test(url.pathname) && !sensitivePath(href);
+}
+
 export function minutesFallback(href: string, status: number) {
   if (status !== 404) return;
   const query = URL.parse(href)?.searchParams.get("q");
@@ -154,10 +192,8 @@ export function openStoreCount(states: Connections) {
   );
 }
 
-export function initialConnection(provider: Provider): Connection {
-  return provider === "amazon-now" || provider === "flipkart-minutes"
-    ? "login"
-    : "address";
+export function initialConnection(_provider: Provider): Connection {
+  return "address";
 }
 
 export function setupPage(
@@ -219,7 +255,11 @@ export function restoreConnections(
         state === "login" ||
         state === "retry"
       )
-        states[provider] = state;
+        states[provider] =
+          state === "login" &&
+          (provider === "flipkart-minutes" || provider === "amazon-now")
+            ? "address"
+            : state;
       else if (
         provider === "flipkart-minutes" &&
         state &&
@@ -511,6 +551,12 @@ export function stopped(result: StoreResult | "loading" | undefined) {
   );
 }
 
+/** The store's next page would say the same: a refusal, a check, a sign-in or a sheet over the page. */
+export const walled = (result: StoreResult) =>
+  stopped(result) ||
+  (result.status === "attention" &&
+    (result.reason === "login" || result.reason === "unverified"));
+
 export function instamartRefused(
   provider: Provider,
   result: StoreResult | "loading" | undefined,
@@ -626,7 +672,12 @@ export function settleSearch(
   )
     return {
       status: "attention",
-      reason: quickMissing ? "quickService" : "unreadable",
+      reason: quickMissing
+        ? "quickService"
+        : // It did load, but a sheet lay over it: loading it again only shows that again.
+          result.diagnostic?.facts?.startsWith("covered")
+          ? "unverified"
+          : "unreadable",
       url: job.url,
       diagnostic,
       ...session,
