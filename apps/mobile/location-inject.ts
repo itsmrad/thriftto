@@ -123,7 +123,7 @@ function plausibleCity(part: string) {
 
 /** An area that is only a number: one city can have two of "Sector 5" or "Block B". */
 const numbered =
-  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|pocket|ward|stage)$|^(?:lane|gali|street|cross|main) \S+$|^\d+\S* (?:lane|gali|street|cross|main)$|^(?:\d+\w?|\w)$/;
+  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|pocket|ward|stage)$|^(?:lane|gali|street|cross|main) \S+$|^\d+\S* (?:lane|gali|street|cross|main)(?: road)?$|^(?:\d+\w?|\w)$/;
 /**
  * Such an area without its sector names no one place, so nothing without a PIN proves it. Only a sector stands for
  * itself, and not in Delhi, where Rohini and Dwarka both have a Sector 5.
@@ -133,7 +133,7 @@ function unsureArea() {
   return (
     numbered.test(area) &&
     !within.length &&
-    !(/^sector \S+$/.test(area) && cityName(city) !== "delhi")
+    !(/^sector\b/.test(area) && cityName(city) !== "delhi")
   );
 }
 /** Another sector, block or phase than the user's: beside their own one, or one like it in the area's name. */
@@ -549,7 +549,7 @@ function blinkitParts([name = "", ...rest]: string[]) {
   const added = rest.slice(0, at).filter((part) => !within.includes(part));
   // A whole part: "Noida Sector 62" and "DLF Phase 1" are other areas.
   const street =
-    /^(?:sector|block|phase|pocket|ward|stage|street|lane) \S+$|^\S+ (?:sector|block|phase|stage)$|\b(?:road|rd|marg|street|lane|main|cross)$/;
+    /^(?:sector|block|phase|pocket|ward|stage|street|lane) \S+(?: [a-z])?$|^\S+ (?:sector|block|phase|stage)$|\b(?:road|rd|marg|street|lane|main|cross)$/;
   if (
     added.length &&
     (numbered.test(name) ||
@@ -568,6 +568,14 @@ const blinkitRow = (row: HTMLElement) =>
 /** Blinkit cuts a long header off. Its last part must still begin like our own state or "India". */
 function blinkitHeader(line: HTMLElement) {
   const parts = shownPlace(line);
+  // "Golf Course" and "Extension Road" without a comma between them are one name.
+  const texts = (line.textContent ?? "").split(/[\n,⌄|•·]/).map(words);
+  if (
+    !parts
+      .slice(0, -1)
+      .every((part) => texts.some((text) => text.endsWith(part)))
+  )
+    return false;
   if (parts[0] === "home") parts.shift();
   if (parts.at(-1)?.endsWith("…")) {
     const cut = (parts.pop() ?? "").slice(0, -1);
