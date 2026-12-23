@@ -7300,6 +7300,7 @@ for (const provider of ["instamart", "zepto"] as const)
       // Words no list of ours knows: they weren't there before, the address was.
       "Currently selected",
       "Default address",
+      "Selected address",
       "Nearest",
       "Recently used",
       "Delivering here",

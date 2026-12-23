@@ -1761,18 +1761,14 @@ function stoodThere(row: HTMLElement, before: string) {
       ).exec(line)?.[0]) ||
     line.slice(0, -1);
   const all = place.slice(1).split(/[|,]/);
-  const old = new Set(before.split(/[|,]/));
-  const oldWords = new Set([...old].flatMap((part) => part.split(" ")));
-  const kept = all
-    .map((part) =>
-      old.has(part)
-        ? part
-        : part
-            .split(" ")
-            .filter((word) => oldWords.has(word))
-            .join(" "),
-    )
-    .filter((part) => part && old.has(part));
+  const known = before
+    .split(/[|,]/)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  // Of each part only what stood there: "nearest 12 fifth main" is "12 fifth main", and "nearest" alone is nothing.
+  const kept = all.flatMap(
+    (part) => known.find((old) => ` ${part} `.includes(` ${old} `)) ?? [],
+  );
   const address = kept[0] === area ? kept.slice(1) : kept;
   return [
     all,
