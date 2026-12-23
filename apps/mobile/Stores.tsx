@@ -76,12 +76,14 @@ import {
   type Connections,
   connectionState,
   doneReads,
+  emptyText,
   INSTAMART_BUSY,
   initialConnection,
   instamartRefused,
   type Job,
   type JobEvent,
   jobEnds,
+  lateText,
   openStoreCount,
   restoreConnections,
   STATUS_TEXT,
@@ -673,8 +675,8 @@ export function StorePage({
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
-  /** `moved`: the place was confirmed, but the store changed its address after that. */
-  done: (pinNotShown?: boolean, moved?: boolean) => void;
+  /** `moved`: the place was confirmed, but the store changed its address after that. `late`: its answer without quick delivery. */
+  done: (pinNotShown?: boolean, moved?: boolean, late?: StoreResult) => void;
   unverified: (
     state: Connection,
     outcome: StoreResult,
@@ -989,6 +991,7 @@ export function StorePage({
     setAskedAt(undefined);
     setNotice("Checking for prices…");
     let moved = false;
+    let late: StoreResult | undefined;
     verification.current = startSearch({
       query: "milk",
       ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
@@ -1006,6 +1009,7 @@ export function StorePage({
       update: (provider, outcome) => {
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
+        if (state === "connected" && outcome.status !== "found") late = outcome;
         if (state !== "connected") {
           if (background)
             logLeftSync(
@@ -1034,6 +1038,7 @@ export function StorePage({
         verification.current = undefined;
         if (settled.current) return;
         if (
+          late ||
           items.some(
             (item) =>
               item.provider === page.provider &&
@@ -1044,7 +1049,7 @@ export function StorePage({
           settled.current = true;
           // On an open page the user may change the place until now.
           if (!background && pinNotShown) read?.(moved ? null : header.current);
-          done(pinNotShown || moved, moved && !pinNotShown);
+          done(pinNotShown || moved, moved && !pinNotShown, late);
         } else if (background) fallback("retry");
       },
     });
@@ -1513,7 +1518,7 @@ export function StorePage({
                     ? page.provider === "bigbasket"
                       ? "Sign in on BigBasket to view your basket."
                       : `You'll sign in on ${name} to check out.`
-                    : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
+                    : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first." : ""}`
                   : chooseAddress
                     ? `${page.optional ? "Signing in is optional" : page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
                     : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
@@ -2338,8 +2343,9 @@ export function ConnectStores({
                       provider === "amazon-now")
                   ? "Status unknown"
                   : "Sign-in status unknown";
+        const late = on ? lateText(provider, result) : undefined;
         // A failed search never reads "Connected", and a check or a refusal shows either way.
-        const failed = on || stopped(result) ? attention : undefined;
+        const failed = !late && (on || stopped(result)) ? attention : undefined;
         const state = pending.includes(provider)
           ? "Syncing…"
           : failed
@@ -2350,12 +2356,13 @@ export function ConnectStores({
                 : ATTENTION_TEXT[failed.reason]
             : typeof access === "object"
               ? connectionLabel(provider, access)
-              : {
+              : (late ??
+                {
                   address: "Set location",
                   login: "Sign in",
                   retry: "Retry",
                   connected: "Connected",
-                }[access];
+                }[access]);
         const confirmable =
           on &&
           !pending.includes(provider) &&
@@ -2376,7 +2383,7 @@ export function ConnectStores({
                 <Text
                   style={[
                     s.badge,
-                    on && !failed && s.bestText,
+                    on && !failed && !late && s.bestText,
                     (access === "retry" || failed) && s.warn,
                   ]}
                 >
@@ -2514,7 +2521,8 @@ export function Results({
     return (
       !unshown.includes(provider) &&
       typeof result === "object" &&
-      result.status === "no_results"
+      result.status === "no_results" &&
+      !result.says
     );
   });
   const skipped = providers.filter(
@@ -2672,7 +2680,7 @@ export function Results({
                   : on && result?.status === "found"
                     ? `${result.items.length} found`
                     : on && result?.status === "no_results"
-                      ? "No matches"
+                      ? emptyText(result)
                       : retrySetup
                         ? `${name}: Couldn’t verify prices. Retry`
                         : connectionLabel(provider, access);
@@ -2715,7 +2723,9 @@ export function Results({
                       ? `${name} · Set location`
                       : on && !issue && result && result !== "loading"
                         ? // Only the mark tells the store otherwise.
-                          `${name} · ${state}`
+                          state.startsWith(name)
+                          ? state
+                          : `${name} · ${state}`
                         : state}
               </Text>
               {uncertain && !none && !moved && (

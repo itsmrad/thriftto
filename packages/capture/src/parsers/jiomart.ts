@@ -43,6 +43,35 @@ const BOOL_KEYS = [
 const SERVICE_VALUES = new Set(["quick", "quick delivery", "jiomart quick"]);
 const TEXT = /\bjiomart quick\b|\bquick delivery\b/i;
 
+/**
+ * JioMart's own words, each tested against one element's whole text.
+ * Empty until read on the real page: without them a card stays "not confirmed".
+ */
+const JIOMART_WORDS: Words = { later: [], notHere: [] };
+type Words = {
+  /** A card's delivery line that means later than quick delivery. */
+  later: readonly RegExp[];
+  /** JioMart's sentence that it doesn't deliver at this place. */
+  notHere: readonly RegExp[];
+};
+
+function says(el: Element | null, words: readonly RegExp[]): boolean {
+  const text = (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+  return words.some((word) => word.test(text));
+}
+
+function saysNotHere(doc: Document, words: Words): boolean {
+  if (!words.notHere.length) return false;
+  return [...doc.querySelectorAll("body *")].some(
+    (el) =>
+      !el.closest(
+        "script, style, noscript, template, [hidden], [aria-hidden=true], [data-product-slug]",
+      ) &&
+      el.checkVisibility?.() !== false &&
+      says(el, words.notHere),
+  );
+}
+
 function digitId(value: unknown): string | undefined {
   const raw =
     typeof value === "number" && Number.isSafeInteger(value) && value > 0
@@ -241,7 +270,7 @@ function embeddedJiomart(doc: Document, url: URL): ParsedOffer[] {
   return [...found.values()];
 }
 
-function listing(doc: Document, url: URL): PageRead | undefined {
+function listing(doc: Document, url: URL, words: Words): PageRead | undefined {
   const cards = doc.querySelectorAll(
     ".product-listing__searchResultGrid [data-product-slug]",
   );
@@ -252,6 +281,14 @@ function listing(doc: Document, url: URL): PageRead | undefined {
     cardsSeen: cards.length,
   };
   const seen = new Set<string>();
+  const later = [...cards].filter(
+    (card) =>
+      !card.querySelector(".quickDelivery") &&
+      says(
+        card.querySelector(".productCard__deliveryPromiseMessage"),
+        words.later,
+      ),
+  ).length;
   for (const card of cards) {
     if (result.candidates.length >= 40) break;
     const wrapper = card.querySelector(".productCard__cardWrapper");
@@ -307,18 +344,40 @@ function listing(doc: Document, url: URL): PageRead | undefined {
       result.candidates.push(row.candidate);
     }
   }
+  // Every card counts, adverts and unreadable ones too: one that says neither leaves it open.
+  if (later && later + result.candidates.length === cards.length)
+    result.flags = [
+      { code: "laterOnly", detail: "Every other card says it comes later" },
+    ];
   result.flags = noteSkuMapping(result.flags, result.candidates.length);
   return result;
 }
 
-export function readJiomart(doc: Document, url: URL): PageRead {
+export function readJiomart(
+  doc: Document,
+  url: URL,
+  words = JIOMART_WORDS,
+): PageRead {
+  const report = readPage(doc, url, words);
+  if (
+    !report.candidates.length &&
+    report.flags[0]?.code !== "hostMismatch" &&
+    saysNotHere(doc, words)
+  )
+    report.flags = [
+      { code: "notHere", detail: "JioMart says it doesn't deliver here" },
+    ];
+  return report;
+}
+
+function readPage(doc: Document, url: URL, words: Words): PageRead {
   if (
     url.origin === "https://www.jiomart.com" &&
     !url.username &&
     !url.password &&
     /^\/products\/?$/.test(url.pathname)
   ) {
-    const result = listing(doc, url);
+    const result = listing(doc, url, words);
     if (result) return result;
   }
   const report = readStore(
