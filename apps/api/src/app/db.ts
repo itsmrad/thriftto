@@ -2,7 +2,7 @@ import pg from "pg";
 
 /** Pooled connection for the API. Every wait is short, so a database that is
  *  asleep, down or out of its monthly allowance gives an error, not a hang. */
-export function createPool(connectionString: string) {
+export function createPool(connectionString: string, queryTimeout = 5_000) {
   const url = new URL(connectionString);
   const local = ["localhost", "127.0.0.1"].includes(url.hostname);
   const query = url.searchParams;
@@ -19,7 +19,7 @@ export function createPool(connectionString: string) {
     ...(options && { options }),
     max: 5,
     connectionTimeoutMillis: 3_000,
-    query_timeout: 5_000,
+    query_timeout: queryTimeout,
     idleTimeoutMillis: 10_000,
   });
   // An idle connection dropped by the server must not end the process.
