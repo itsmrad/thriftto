@@ -1104,6 +1104,10 @@ test("Minutes: a header that can't be read, or isn't there yet, is never proof",
       `<div box="0 0 400 56" style="visibility:hidden">${top(TOWER)}</div>${hint()}`,
     ],
     [
+      "hidden, though it names our place",
+      `<div box="0 0 400 56" hidden>${top("Indiranagar, Bengaluru")}</div>${goods}`,
+    ],
+    [
       "late, the time first",
       oneBox(top("") + hint()),
       oneBox(top(TOWER) + hint()),
@@ -1459,4 +1463,29 @@ test('Minutes: after our own "Confirm" a right header without a time ends "Done"
   // The window still open is no place yet, and the header with its time is proof as before.
   assert.equal(read(searchWindow(saved()), true).state, "manual");
   assert.equal(read(store("Indiranagar, Bengaluru"), true).state, "synced");
+});
+
+test('Minutes: "Deliver to" our PIN without a time ends "Done" unconfirmed, too', () => {
+  const closed = (place) =>
+    `<button id="bar" box="0 0 400 30">Deliver to ${place}</button>${goods}`;
+  const ours = "Indiranagar, Bengaluru 560038";
+  for (const confirmed of [true, false]) {
+    const read = (body, done = true) =>
+      look(body, STORE, {
+        target: {
+          check: true,
+          waits: true,
+          byHand: true,
+          ...(confirmed && { confirmed }),
+          ...(done && { done }),
+        },
+      });
+    assert.equal(read(closed(ours)).state, "unknown");
+    assert.deepEqual(read(closed(ours)).pressed, []);
+    assert.equal(read(closed(ours), false).state, "manual");
+    // Another PIN, or the window still open, is no place of ours.
+    const other = closed("Koramangala, Bengaluru 560034");
+    assert.equal(read(other).state, "manual");
+    assert.equal(read(searchWindow(saved()) + closed(ours)).state, "manual");
+  }
 });
