@@ -34,29 +34,31 @@ type Verdict =
       missing?: AttributeName[];
     };
 
-const UNITS: [string, string][] = [
-  ["h", "hours?|hrs?|h"],
-  ["min", "minutes?|mins?"],
-  ["db", "db"],
-  ["mm", "mm"],
-  ["cm", "cms?"],
-  ["inch", "inch(?:es)?"],
-  ["mah", "mah"],
-  ["hz", "hz"],
-  ["w", "watts?|w"],
-  ["mp", "mp"],
-  ["gb", "gb"],
-  ["tb", "tb"],
-  ["mg", "mg"],
-  ["gm", "grams?|gms?|g"],
-  ["kg", "kgs?|kilograms?"],
-  ["ml", "ml"],
-  ["l", "lit(?:er|re)s?|ltrs?|l"],
-  ["pc", "pcs?|pieces?|units?|nos|n"],
-];
-const UNIT = new Map(UNITS.map(([name, re]) => [name, RegExp(`^(?:${re})$`)]));
+/** Each unit and the ways it is written. */
+const UNITS = new Map(
+  Object.entries({
+    h: "h hr hrs hour hours",
+    min: "min mins minute minutes",
+    db: "db",
+    mm: "mm",
+    cm: "cm cms",
+    inch: "inch inches",
+    mah: "mah",
+    hz: "hz",
+    w: "w watt watts",
+    mp: "mp",
+    gb: "gb",
+    tb: "tb",
+    mg: "mg",
+    gm: "g gm gms gram grams",
+    kg: "kg kgs kilogram kilograms",
+    ml: "ml",
+    l: "l ltr ltrs liter liters litre litres",
+    pc: "pc pcs piece pieces unit units nos n",
+  }).flatMap(([unit, words]) => words.split(" ").map((word) => [word, unit])),
+);
 const NUMBER_UNIT = RegExp(
-  `(\\d)([ -]{0,2})(${UNITS.map(([, re]) => re).join("|")})\\b`,
+  `(\\d)([ -]{0,2})(${[...UNITS.keys()].join("|")})\\b`,
   "g",
 );
 const NUMBERS = ["two", "three", "four", "five", "six"];
@@ -78,8 +80,7 @@ function clean(raw: string) {
     .replace(NUMBER_UNIT, (all, digit, gap, word) => {
       // "5G" is the network; "5 g" is a weight.
       if (word === "g" && gap === "" && /[2-6]/.test(digit)) return all;
-      for (const [name, re] of UNIT) if (re.test(word)) return digit + name;
-      return all;
+      return digit + UNITS.get(word);
     })
     .replace(/\b(pack|set) of (two|three|four|five|six)\b/g, (_, word, n) => {
       return `${word} of ${NUMBERS.indexOf(n) + 2}`;
@@ -130,12 +131,12 @@ const MODEL_WORDS = new Set(
  *  apart. Every other word that one side lacks makes the pair "unsure", so this
  *  list only grows on hand-checked real pairs. */
 const HARMLESS = new Set(
-  "with mic in on over the ear wireless bluetooth neckband earphones headphones headset gaming battery life playback playtime fast charge dual pair low latency magnetic buds app support ipx7 noise cancelling smartphone ram storage men sneakers homogenised homogenized pouch".split(
+  "with mic in on over the ear wireless bluetooth neckband earphones headphones headset gaming battery life playback playtime fast charge dual pair low latency magnetic buds app support ipx7 noise cancelling smartphone ram storage men sneakers".split(
     " ",
   ),
 );
 const ACCESSORY =
-  /\b(?:(?<!charging )cases?|covers?|cables?|straps?|chargers?|adapters?|protectors?|screen guard|tempered|ear ?pads?|ear ?tips|replacement)\b/;
+  /\b(?:(?<!charging )cases?|covers?|cables?|straps?|chargers?|adapters?|protectors?|screen guard|tempered|ear ?pads?|ear ?tips|replacement|(?<!\d(?:h|mah) )batter(?:y|ies)(?! life))\b/;
 const IN_THE_BOX =
   /\b(?:chargers?|cables?|adapters?)(?: is)? (?:in(?: the)? box|included)\b/g;
 const BUNDLE =
@@ -262,7 +263,9 @@ function packOf({ attributes: { pack }, packText }: Offer, title: string) {
     nameText: (inTitle && inTitle.unit === first?.unit
       ? title.replace(inTitle.raw, " ")
       : title
-    ).replace(COUNT, " "),
+    )
+      .replace(COUNT, " ")
+      .replace(/\b(?:homogeni[sz]ed|pouch)\b/g, " "),
   };
 }
 
@@ -316,7 +319,7 @@ function read(offer: Offer) {
   for (const [, n, unit] of text.matchAll(
     /(?<![\w.])(\d+(?:\.\d+)?)([a-z]+)\b/g,
   ))
-    if (n && unit && UNIT.has(unit) && !/^(?:[gt]b|pc)$/.test(unit))
+    if (n && unit && UNITS.get(unit) === unit && !/^(?:[gt]b|pc)$/.test(unit))
       note(unit, String(Number(n)));
   const size = clean(attributes.size ?? "").replace(/^size /, "");
   const told =
@@ -357,6 +360,27 @@ function read(offer: Offer) {
   };
 }
 type Side = ReturnType<typeof read>;
+
+/** By content, never by object, so a changed offer is read again. */
+const readBefore = new Map<string, Side>();
+function readOnce(offer: Offer) {
+  const { key, title, variantText, packText, attributes, pricePaise } = offer;
+  const id = JSON.stringify([
+    key.store,
+    title,
+    variantText,
+    packText,
+    attributes,
+    pricePaise,
+  ]);
+  let side = readBefore.get(id);
+  if (!side) {
+    if (readBefore.size >= 500) readBefore.clear();
+    side = read(offer);
+    readBefore.set(id, side);
+  }
+  return side;
+}
 
 /** How many words from `start` on spell the brand; 0 when they don't. */
 function spells(words: string[], brand: string, start = 0) {
@@ -406,7 +430,7 @@ const equalGtin = (a: Side, b: Side) => !!a.gtin && a.gtin === b.gtin;
 function modelWords(side: Side, brand: string, packed: boolean) {
   const end = packed ? -1 : side.title.search(MODEL_END);
   const text = packed
-    ? side.pack.nameText.replace(/\b(?:homogeni[sz]ed|pouch)\b/g, " ")
+    ? side.pack.nameText
     : side.title.slice(0, end < 0 ? undefined : end);
   const words = wordsOf(text);
   return words.slice(spells(words, brand));
@@ -645,7 +669,7 @@ export function matchOffers(
   decision?: Decision,
 ): Match | null {
   if (a.key.store === b.key.store) return null;
-  let found = judge(read(a), read(b));
+  let found = judge(readOnce(a), readOnce(b));
   if (decision === "confirmed-by-review")
     found = { ...found, verdict: "same", reason: decision };
   // A report can only take away.

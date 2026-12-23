@@ -344,6 +344,10 @@ const TRAPS: [string, Offer, Offer][] = [
   ],
   ["case after the bracket", buds(`${BUDS} Case Cover`), budsF(BUDS)],
   ["left bud only", buds(`${BUDS} Left`), budsF(BUDS)],
+  ["a battery for it", amazon(`${PHONE} Battery`), phone(PHONE)],
+  ["a pouch for it", amazon(`${PHONE} Pouch`), phone(PHONE)],
+  ["a word nobody planned for", buds(`${BUDS} Damaged`), budsF(BUDS)],
+  ["a bare number", buds(`${BUDS} II`), budsF(BUDS)],
   ["two cases", buds(`${BUDS} Cover`), budsF(`${BUDS} Cover`)],
   ["combo", buds(`${BUDS} Combo`), budsF(BUDS)],
   ["two combos", buds(`${BUDS} Combo`), budsF(`${BUDS} Combo`)],
@@ -593,6 +597,36 @@ const SAME: [string, Offer, Offer][] = [
 for (const [name, a, b] of SAME)
   test(`the same: ${name}`, () => assert.match(both(a, b), /^same/));
 
+const Z7 = "Portronics Harmonics Z7 (Black), 40H Playback";
+const EXACT: [string, Offer, Offer, string][] = [
+  [
+    "other kinds of one brand are not related",
+    buds(BUDS),
+    budsF("boAt Airdopes 141 T-shirt (Black)"),
+    "no match",
+  ],
+  [
+    "kind on one side only",
+    amazon(Z7),
+    flipkart(`${Z7} Earphones`, { brand: "Portronics" }),
+    "unsure missing-details kind",
+  ],
+  [
+    "brand on neither side",
+    amazon("Airdopes 141, 42H Earbuds (Black)"),
+    flipkart("Airdopes 141, 42H Earbuds (Black)"),
+    "unsure missing-details brand",
+  ],
+  [
+    "brand later in the title",
+    amazon("New boAt Airdopes 141, 42H Earbuds (Black)"),
+    budsF(BUDS),
+    "unsure missing-details brand",
+  ],
+];
+for (const [name, a, b, expected] of EXACT)
+  test(name, () => assert.equal(both(a, b), expected));
+
 test("only a same match gives prices to compare", () => {
   const priced = { audience: "everyone", pricePaise: 100000 } as const;
   const [a, b] = [
@@ -699,5 +733,6 @@ test("50 x 50 listings take well under 100 ms", () => {
   };
   const best = Math.min(...Array.from({ length: 5 }, run));
   console.log(`50 x 50 pairs: ${best.toFixed(1)} ms`);
-  assert.ok(best < 1_000);
+  // Wide, so that a busy machine does not fail it.
+  assert.ok(best < 500);
 });
