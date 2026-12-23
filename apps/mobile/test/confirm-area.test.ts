@@ -211,8 +211,10 @@ test("another PIN, city or state never gets a yes, also when only a part of it s
     ],
     ["Sector 5, Daman and Diu", "Daman Diu", "122009"],
   ] as const)
-    for (const place of says(text))
-      assert.deepEqual(place, { says: "other", shown, ours }, text);
+    for (const place of says(text)) {
+      assert.ok(place.says === "other", text);
+      assert.deepEqual([place.shown, place.ours], [shown, ours], text);
+    }
   const hidden = { ...header("Sector 5"), label: "Sector 5, Noida" };
   for (const place of says(hidden)) assert.equal(place.says, "other");
 });
@@ -254,6 +256,65 @@ test("cities with two names and areas named after a city are no contradiction", 
   ] as const)
     for (const place of says(text, { locality, pin }))
       assert.equal(place.says, "other", text);
+});
+
+/** Whether the store's prices count nowhere, as its page surely shows another place. */
+const sure = (locality: string | undefined, pin: string, text: string) =>
+  PROVIDERS.map((provider) => {
+    const place = placeOf(
+      provider,
+      header(...text.split("\n")),
+      locality ? { locality, pin } : { pin },
+    );
+    return place.says === "other" && place.sure;
+  });
+const bagh = "Delivery in 8 minutes\nKarol Bagh, New Delhi, Delhi, India";
+test("another PIN, a whole city between commas or a state that doesn't fit is surely another place", () => {
+  for (const [locality, pin, text] of [
+    ["DLF Phase 5", "122009", bagh],
+    ["DLF Phase 5, Gurugram", "122009", bagh],
+    // An area saved with only its PIN: the state doesn't fit.
+    [undefined, "122009", bagh],
+    [undefined, "122009", "Sample Colony 560001"],
+    ["DLF Phase 5, Gurugram", "122009", "Sector 5, Gurugram 560 001"],
+    ["DLF Phase 5, Gurugram", "122009", "Sector 5, Jaipur"],
+    ["DLF Phase 5, Gurugram", "122009", "Sector 5, Kerala, India"],
+    // The own city beside it doesn't help a PIN or a state.
+    ["DLF Phase 5, Gurugram", "122009", "Gurugram, Kerala"],
+    // The doubtful city comes first, the sure one counts.
+    ["DLF Phase 5, Gurugram", "122009", "Old Delhi Road, Jaipur"],
+    ["Karol Bagh, New Delhi", "110005", "DLF Phase 5, Gurgaon"],
+  ] as const)
+    assert.ok(sure(locality, pin, text).every(Boolean), text);
+});
+
+test("a road, a landmark or a second name is never surely another place", () => {
+  for (const [locality, pin, text] of [
+    ["Sector 14, Gurugram", "122001", "Old Delhi Road"],
+    ["Sector 14, Gurugram", "122001", "Old Delhi Road, Gurugram, Haryana"],
+    ["Sector 14, Gurugram", "122001", "Delhi Road, Gurgaon"],
+    ["Sector 14, Gurugram", "122001", "8 mins\nHome\nDelhi\nRoad, Gurugram"],
+    ["Sector 14", "122001", "Near Jaipur House, Sector 14"],
+    ["Sample Nagar, Meerut", "250001", "Delhi Road, Meerut"],
+    ["Delhi Road", "250001", "Delhi Road, Meerut"],
+    ["Sample Chowk, Nashik", "422001", "Mumbai Naka, Nashik"],
+    ["Sample Nagar, Pune", "411001", "Goa Street, Pune"],
+    ["Rajbagh, Srinagar", "190008", "Rajbagh, Srinagar, Jammu and Kashmir"],
+    ["Rajbagh, Srinagar", "190008", "Srinagar, Jammu & Kashmir, India"],
+    ["Rajbagh", "190008", "Rajbagh, Jammu and Kashmir"],
+    ["Lalbagh, Mysuru", "570001", "Lalbagh, Mysore, Karnataka"],
+    ["Lalbagh, Mysore", "570001", "Lalbagh, Mysuru"],
+    ["DLF Phase 5, Gurgaon", "122009", "DLF Phase 5, Gurugram"],
+    ["Karol Bagh", "110005", "Karol Bagh, New Delhi, Delhi, India"],
+    ["Sample Beach, Goa", "403001", "Sample Beach, Goa, India"],
+    ["Sample Beach", "403001", "Sample Beach, Goa, India"],
+    ["Sector 17, Chandigarh", "160017", "Sector 17, Chandigarh, Punjab"],
+    // Without the user's own city, or beside it, another one proves nothing.
+    ["HSR Layout", "560102", "HSR Layout, Bengaluru"],
+    ["Ghansoli, Navi Mumbai", "400701", "Ghansoli, Navi Mumbai, Thane"],
+    [undefined, "560102", "HSR Layout, Bengaluru"],
+  ] as const)
+    assert.ok(!sure(locality, pin, text).some(Boolean), text);
 });
 
 test("only a whole answer of the page is a header", () => {

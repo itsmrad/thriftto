@@ -301,14 +301,34 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   const [yes, setYes] = useState<Partial<Record<Provider, Yes>>>({});
   /** The user's yes ended because the store shows something else now. */
   const [differs, setDiffers] = useState<Provider[]>([]);
+  /** Their page showed another place: until it is read again without one, no price of theirs counts anywhere. */
+  const [elsewhere, setElsewhere] = useState<Provider[]>([]);
   const byYou = useMemo(
-    () => unshown.filter((p) => yes[p] && !yes[p].held),
-    [unshown, yes],
+    () =>
+      unshown.filter((p) => yes[p] && !yes[p].held && !elsewhere.includes(p)),
+    [unshown, yes, elsewhere],
   );
   const notCounted = useMemo(
-    () => unshown.filter((p) => !byYou.includes(p)),
-    [unshown, byYou],
+    () => [
+      ...unshown.filter((p) => !byYou.includes(p) && !elsewhere.includes(p)),
+      ...elsewhere,
+    ],
+    [unshown, byYou, elsewhere],
   );
+  function markElsewhere(provider: Provider, on: boolean) {
+    // Its proof is gone too, so without the mark it is still only unconfirmed.
+    if (on)
+      setUnshown((stores) =>
+        stores.includes(provider) ? stores : [...stores, provider],
+      );
+    setElsewhere((stores) =>
+      stores.includes(provider) === on
+        ? stores
+        : on
+          ? [...stores, provider]
+          : stores.filter((store) => store !== provider),
+    );
+  }
   function dropYes(provider: Provider) {
     setYes(({ [provider]: _, ...rest }) => rest);
     setDiffers((stores) => stores.filter((store) => store !== provider));
@@ -372,6 +392,15 @@ export function useConnected(ready: boolean, area: Area | undefined) {
                 !previous.includes(p),
             ),
           ]);
+          // Missing before there was such a mark. Broken, it may have named any store.
+          const away: readonly string[] = Array.isArray(restored.elsewhere)
+            ? restored.elsewhere
+            : "elsewhere" in restored
+              ? PROVIDERS
+              : [];
+          setElsewhere((previous) =>
+            PROVIDERS.filter((p) => previous.includes(p) || away.includes(p)),
+          );
           if (listed && restored.placeRule === 1)
             setYes((previous) => ({
               ...savedYes(restored.byYou, restored.unshown, area?.pin),
@@ -395,9 +424,11 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           unshown,
           placeRule: 1,
           ...(Object.keys(yes).length && { byYou: yes }),
+          // Only which stores, never what they showed.
+          ...(elsewhere.length && { elsewhere }),
         }),
       ).catch(() => undefined);
-  }, [ready, list, states, scope, unshown, yes]);
+  }, [ready, list, states, scope, unshown, yes, elsewhere]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
@@ -424,6 +455,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     unshown: notCounted,
     /** The stores that count on the user's word only. */
     byYou,
+    /** Those of `unshown` whose prices count nowhere at all, as their page showed another place. */
+    elsewhere,
     differs,
     /** The user says yes to this header. `still` is asked last, as the digest takes a moment. */
     sayYes: async (
@@ -450,9 +483,13 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       header: Header | null,
       still: () => boolean,
     ) => {
+      const place = placeOf(provider, header, area ?? { pin: "" });
+      const { says } = place;
+      // Without a place in it, the header says nothing new.
+      if (area && says !== "nothing")
+        markElsewhere(provider, place.says === "other" && place.sure);
       const old = yes[provider];
       if (!old) return false;
-      const { says } = placeOf(provider, header, area ?? { pin: "" });
       const same =
         !!header &&
         says === "place" &&
@@ -481,14 +518,17 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setUnshown([]);
       setYes({});
       setDiffers([]);
+      setElsewhere([]);
       setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
     states: states ?? {},
     record,
     /** `missing`: its page doesn't prove the place. `held`: a yes waits, too, until the header is read again. */
     connect: (provider: Provider, missing = false, held = false) => {
-      if (!missing) dropYes(provider);
-      else if (held)
+      if (!missing) {
+        dropYes(provider);
+        markElsewhere(provider, false);
+      } else if (held)
         setYes((all) =>
           all[provider]
             ? { ...all, [provider]: { ...all[provider], held: true } }
@@ -508,6 +548,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setSessions(({ [provider]: _, ...rest }) => rest);
       setUnshown((previous) => previous.filter((p) => p !== provider));
       dropYes(provider);
+      markElsewhere(provider, false);
       setStates((previous) => {
         const { [provider]: _, ...rest } = previous ?? {};
         // Marked, so that the saved list doesn't bring it back once it is read.

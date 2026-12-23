@@ -7,6 +7,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -564,6 +565,7 @@ function Compare() {
     reset,
     unshown = [],
     byYou = [],
+    elsewhere = [],
     differs,
     sayYes,
     takeBack,
@@ -675,11 +677,20 @@ function Compare() {
     !!query.trim() &&
     (Object.keys(storeResults).length > 0 || !connected.length);
 
-  const missing = missingStores(storeResults, connected);
+  /** The one answer to "do this store's prices count?" for the results, the cart, its plan, checkout and the list. */
+  const counting = useMemo(
+    () => connected.filter((provider) => !elsewhere.includes(provider)),
+    [connected, elsewhere],
+  );
+  const counted = useMemo(
+    () => found.filter((item) => !elsewhere.includes(item.provider)),
+    [found, elsewhere],
+  );
+  const missing = missingStores(storeResults, counting);
 
   const now = useQuoteTime();
   const matches = useProducts(
-    found,
+    counted,
     connected,
     unshown,
     jobs.length ? undefined : ask,
@@ -688,7 +699,13 @@ function Compare() {
   const products = showing && searched ? matches.products : [];
   /** An open sheet shows the current offers, so a store that answers late counts. */
   const latest = (opened: ProductPacks) =>
-    matches.products.find((product) => product.key === opened.key) ?? opened;
+    matches.products.find((product) => product.key === opened.key) ?? {
+      ...opened,
+      packs: opened.packs.map((pack) => ({
+        ...pack,
+        items: pack.items.filter((item) => !elsewhere.includes(item.provider)),
+      })),
+    };
   /** Also the stores whose dropped price a sheet still shows. */
   const unsureOn = (product: ProductPacks) => [
     ...unshown,
@@ -764,7 +781,11 @@ function Compare() {
     // Its place changes a second time, so what was read after the first change can't be confirmed any more.
     if (doubted.includes(provider) && readInDoubt.current.has(provider))
       dropPrices(provider);
-    if (!confirmed.current.includes(provider)) return;
+    if (
+      !confirmed.current.includes(provider) &&
+      !(connected.includes(provider) && elsewhere.includes(provider))
+    )
+      return;
     connect(provider, true, true);
     setDoubted((stores) => [
       ...stores.filter((store) => store !== provider),
@@ -1156,7 +1177,7 @@ function Compare() {
   }
   function addFound(item: ReviewItem, quantity: number, pinned = false) {
     // A sheet can outlive its prices: they leave `found` once the store's area is confirmed.
-    const error = found.includes(item)
+    const error = counted.includes(item)
       ? addError(cart, item, area?.pin, new Date())
       : "That price has expired. Search again to add this item.";
     if (error) return Alert.alert("Couldn’t add item", error);
@@ -1288,6 +1309,17 @@ function Compare() {
     dropFound(provider);
     dropResult(provider);
   }
+  const wereElsewhere = useRef(elsewhere);
+  const dropElsewhere = useEffectEvent(() => {
+    const before = wereElsewhere.current;
+    wereElsewhere.current = elsewhere;
+    for (const provider of PROVIDERS)
+      if (before.includes(provider) !== elsewhere.includes(provider))
+        dropPrices(provider);
+  });
+  // What was read before belongs to another place, both when a store turns out to be elsewhere and when it is back.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: It runs when a store leaves or comes back.
+  useLayoutEffect(() => dropElsewhere(), [elsewhere]);
   function dropFound(provider: Provider) {
     setFound((items) => items.filter((item) => item.provider !== provider));
     dropOffers(provider);
@@ -1636,7 +1668,7 @@ function Compare() {
               pin={ready ? area?.pin : undefined}
               ask={ask}
               cart={cart}
-              connected={connected}
+              connected={counting}
               unconfirmed={unshown}
               rechecking={doubted}
               reduced={reduced}
@@ -1945,7 +1977,8 @@ function Compare() {
           answered={readElsewhere}
           asked={clearStops}
           moved={doubt}
-          connected={connected}
+          connected={counting}
+          elsewhere={elsewhere}
           unconfirmed={unshown}
           rechecking={doubted}
           working={setCartWorking}

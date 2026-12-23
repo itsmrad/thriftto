@@ -4,6 +4,7 @@ import {
   alsoCity,
   pinFits,
   region,
+  stateName,
   statePrefixes,
   unsettled,
   words,
@@ -19,7 +20,8 @@ export type Header = {
 };
 export type Place =
   | { says: "place"; text: string }
-  | { says: "other"; shown: string; ours: string }
+  /** `sure`: the store's prices are for another area, so they count nowhere. Otherwise it may only be a road's name. */
+  | { says: "other"; shown: string; ours: string; sure: boolean }
   | { says: "nothing" };
 
 /**
@@ -78,6 +80,12 @@ function citiesIn(text: string) {
   });
 }
 
+/** The known cities that stand alone between commas: "Old Delhi Road" isn't one. */
+function wholeCities(...texts: string[]) {
+  const parts = texts.flatMap((text) => text.split(",")).map(words);
+  return cities.filter(({ name }) => parts.includes(words(name)));
+}
+
 // Words of labels, buttons and prompts, a few of them in Hindi. Text that holds nothing else names no place.
 const plain = new Set(
   "home house work office hotel other others friend friends family default saved address addresses location locations area pin code pincode map delivery deliver delivering express fast current precise exact new my your the and to at in on for from of here now where change edit add select choose set up setup provide enter update detect allow enable share use please a me you we should locate getting outside tap pick spot flat no street name search पता घर लोकेशन डिलीवरी".split(
@@ -95,51 +103,70 @@ const signIn = /\b(?:log ?in|sign ?in|sign ?up)\b/;
 const time =
   /\d.*\b(?:min(?:s|utes?)?|h(?:ou)?rs?|am|pm)\b|\b(?:today|tomorrow|tonight|slots?)\b/;
 
-/** What a header says about the area. Only a place that nothing speaks against can be asked about. */
+/** What a header says about the area. Only a place that nothing speaks against can be asked about. A PIN alone is enough to speak against it. */
 export function placeOf(
   provider: Provider,
   header: Header | null | undefined,
   area: Pick<Area, "pin" | "locality">,
 ): Place {
-  if (!header || !area.locality) return { says: "nothing" };
+  if (!header) return { says: "nothing" };
   const all = [header.text, header.label, ...header.parts].join("\n");
-  const own = words(area.locality.split(",")[0] ?? "");
-  const rest = area.locality.split(",").slice(1).join(",");
-  const ownCities = citiesIn(rest).length
-    ? citiesIn(rest)
-    : citiesIn(area.locality);
-  const other = (shown: string, ours = area.pin): Place => ({
-    says: "other",
+  const locality = area.locality ?? "";
+  const own = words(locality.split(",")[0] ?? "");
+  const rest = locality.split(",").slice(1).join(",");
+  const ownCities = citiesIn(rest).length ? citiesIn(rest) : citiesIn(locality);
+  const other = (shown: string, sure: boolean, ours = area.pin) => ({
+    says: "other" as const,
     shown,
     ours,
+    sure,
   });
   const pin = all
     .match(/(?<!\d)\d{3}[^\S\n]*[-‐‑–]?[^\S\n]*\d{3}(?!\d)/g)
     ?.map((found) => found.replace(/\D/g, ""))
     .find((found) => found !== area.pin);
-  if (pin) return other(pin);
+  if (pin) return other(pin, true);
   // The area's own name may hold a city: "Delhi Gate" isn't Delhi.
   const isCity = citiesIn(own).some(({ name }) => words(name) === own);
   let left = ` ${words(all)} `.replace(/ (?:delhi )?ncr /g, " | ");
   if (own && !isCity) left = left.replaceAll(` ${own} `, " | ");
-  for (const { name, city } of citiesIn(left.replaceAll("|", "x")))
-    if (
+  const alone = wholeCities(header.text, header.label);
+  const mine = wholeCities(locality);
+  // Without the user's own city, or beside it, a city's name proves nothing. Delhi is a state too: the PIN tells.
+  const known =
+    !!mine.length &&
+    !alone.some(({ city }) => mine.some((m) => m.city === city));
+  const against = citiesIn(left.replaceAll("|", "x"))
+    .filter(({ city }) =>
       alsoCity.test(city)
         ? !pinFits(city, area.pin)
-        : !ownCities.some((mine) => mine.city === city)
+        : !ownCities.some((mine) => mine.city === city),
     )
-      return other(
+    .map(({ name, city }) =>
+      other(
         name,
+        alone.some((whole) => whole.name === name) &&
+          (alsoCity.test(city) || known),
         ownCities.length ? rest.split(",")[0]?.trim() || area.pin : area.pin,
-      );
+      ),
+    );
   left = left
     .replaceAll(" orissa ", " odisha ")
     .replace(/ (jammu|andaman|dadra|haveli|daman) and (?=\p{L})/gu, " $1 ");
+  const states = [header.text, header.label]
+    .flatMap((text) => text.split(","))
+    .map((part) => stateName(words(part)));
   for (const state of Object.keys(statePrefixes))
     if (left.includes(` ${state} `) && !pinFits(state, area.pin))
-      return other(
-        state.replace(/\b\p{L}/gu, (letter) => letter.toUpperCase()),
+      against.push(
+        other(
+          state.replace(/\b\p{L}/gu, (letter) => letter.toUpperCase()),
+          states.includes(state),
+        ),
       );
+  const [first] = [...against].sort((a, b) => Number(b.sure) - Number(a.sure));
+  if (first) return first;
+  if (!locality) return { says: "nothing" };
   // A digit of another script could be a PIN this can't check.
   if (
     /(?!\d)\p{Nd}/u.test(all) ||
