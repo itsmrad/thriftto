@@ -657,6 +657,9 @@ export function connectionLabel(provider: Provider, state: Connection) {
   }
 }
 
+/** The bar's title grows no further, so that "BigBasket" still fits beside a button on a 320-point phone. */
+const BAR_TITLE_SCALE = 1.15;
+
 export function StorePage({
   observe,
   session,
@@ -721,7 +724,8 @@ export function StorePage({
   close: () => void;
   reduced: boolean;
 }) {
-  const { width, height } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
+  const large = fontScale > BAR_TITLE_SCALE;
   const [uri, setUri] = useState(page.uri);
   const addressUrl =
     page.provider === "amazon-now" && uri === "https://www.amazon.in/"
@@ -1865,7 +1869,13 @@ export function StorePage({
             <Icon name="close" />
           </Button>
           <View style={s.heading}>
-            <Text accessibilityRole="header" style={s.title}>
+            <Text
+              accessibilityRole="header"
+              // Another site's address stays whole: its end says whose page it is.
+              numberOfLines={large && !foreign ? 2 : undefined}
+              maxFontSizeMultiplier={BAR_TITLE_SCALE}
+              style={s.title}
+            >
               {foreign
                 ? shownHost
                 : page.mode === "buy"
@@ -1896,14 +1906,18 @@ export function StorePage({
                 setBusy(instamartBusy());
               }}
             >
-              <Text style={s.doneLabel}>Retry</Text>
+              <Text maxFontSizeMultiplier={1.5} style={s.doneLabel}>
+                Retry
+              </Text>
             </Button>
           ) : page.mode === "checkout" && page.provider === "bigbasket" ? (
             <Button
               accessibilityLabel="Open BigBasket basket outside thriftto"
               onPress={() => confirmExternal(CHECKOUT_PAGES.bigbasket.url)}
             >
-              <Text style={s.action}>Open externally</Text>
+              <Text maxFontSizeMultiplier={1.2} style={s.action}>
+                {large ? "Open\nexternally" : "Open externally"}
+              </Text>
             </Button>
           ) : page.mode === "buy" ||
             page.mode === "checkout" ||
@@ -1933,8 +1947,8 @@ export function StorePage({
               }}
               style={s.done}
             >
-              {/* Leaves the hint beside it room for its first words. */}
-              <Text maxFontSizeMultiplier={2} style={s.doneLabel}>
+              {/* Leaves the title and hint beside it room for whole words. */}
+              <Text maxFontSizeMultiplier={1.5} style={s.doneLabel}>
                 {retry ? "Retry" : "Done"}
               </Text>
             </Button>
