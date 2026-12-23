@@ -26,6 +26,8 @@ function storefront(
     reroute?: boolean;
     noSubmit?: boolean;
     sheet?: "before" | "after";
+    /** Markup the store lays over its page. */
+    over?: string;
   } = {},
 ) {
   const { document, window: dom } = parseHTML(`<html><body>
@@ -60,8 +62,11 @@ function storefront(
   const sheet = `<div role="dialog" data-testid="address-bottom-sheet"><button>REDACTED</button></div>`;
   if (options.sheet === "before")
     document.body.insertAdjacentHTML("beforeend", sheet);
+  if (options.over) document.body.insertAdjacentHTML("beforeend", options.over);
+  // Only a sign-in sheet makes the script read the page's words, for a refusal.
   Object.defineProperty(document.body, "innerText", {
     get() {
+      if (options.over) return document.body.textContent;
       throw new Error("must not read the whole page");
     },
   });
@@ -138,7 +143,7 @@ function storefront(
       { type: "message", data: raw, url: target.url },
       new Date(),
     );
-  return { clicks, result, replies };
+  return { clicks, result, replies, raw };
 }
 
 test("the public Now listing reads guest prices without touching the login invitation", () => {
@@ -220,5 +225,44 @@ test("Now never interacts with an address sheet before or after submission", () 
       result && result.status === "attention" && result.reason === "location",
     );
     assert.ok(!replies.join("").includes("REDACTED"));
+  }
+});
+
+test("Now marks a sign-in sheet, and nothing in it is tapped or typed", () => {
+  const sheet = (inside: string) =>
+    `<div role="dialog">Sign in to continue<button>Continue</button>${inside}</div>`;
+  const marked = storefront({ over: sheet('<input type="tel">') });
+  assert.deepEqual(marked.clicks, []);
+  assert.match(marked.raw ?? "", /"sheet":true/);
+  const { result } = marked;
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "login");
+});
+
+test("Now marks no sheet on a password or code page", () => {
+  for (const over of [
+    '<input type="password">',
+    '<div role="dialog">Sign in<input type="password"></div>',
+    '<div role="dialog">Enter the OTP<input autocomplete="one-time-code"></div>',
+  ]) {
+    const { raw, result } = storefront({ over });
+    assert.doesNotMatch(raw ?? "", /"sheet"/, over);
+    assert.ok(result && result.status === "attention", over);
+    assert.equal(result.reason, "login", over);
+  }
+});
+
+test("Now marks no sheet beside a check page or a refusal", () => {
+  const sheet = '<div role="dialog">Sign in to continue</div>';
+  for (const stop of [
+    '<iframe src="/captcha"></iframe>',
+    '<form action="/errors/validateCaptcha"><button>Continue shopping</button></form>',
+    "<p>Verify you are human</p>",
+    "<p>Access Denied</p>",
+  ]) {
+    const { raw, clicks } = storefront({ over: `${stop}${sheet}` });
+    assert.ok(raw, stop);
+    assert.doesNotMatch(raw, /"sheet"/, stop);
+    assert.deepEqual(clicks, [], stop);
   }
 });

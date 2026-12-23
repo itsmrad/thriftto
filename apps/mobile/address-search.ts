@@ -14,21 +14,23 @@ function visible(element: Element) {
   );
 }
 
+/** A password or a one-time code is asked for: a real sign-in, not only an offer. */
+export function passwordAsked() {
+  return [
+    ...document.querySelectorAll(
+      'input[type="password"],input[autocomplete="one-time-code"]',
+    ),
+  ].some(visible);
+}
+
 export function interruption(): Page | undefined {
   if (
     document.querySelector(
-      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],[class*="captcha" i]',
+      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],[class*="captcha" i],form[action*="/errors/validateCaptcha" i]',
     )
   )
     return "captcha";
-  if (
-    [
-      ...document.querySelectorAll(
-        'input[type="password"],input[autocomplete="one-time-code"]',
-      ),
-    ].some(visible)
-  )
-    return "login";
+  if (passwordAsked()) return "login";
   for (const dialog of document.querySelectorAll<HTMLElement>(dialogs)) {
     if (!visible(dialog)) continue;
     const labels = [

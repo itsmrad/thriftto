@@ -1197,11 +1197,13 @@ function HiddenPage({
       report={(id, event) => {
         if (
           !guestSearch &&
-          event.type === "error" &&
-          event.reason === "login" &&
           job.kind === "search" &&
           job.provider === "amazon-now" &&
-          job.storefrontQuery
+          job.storefrontQuery &&
+          // Sent to sign-in, or asked by a sheet over the page.
+          (event.type === "error"
+            ? event.reason === "login"
+            : event.type === "message" && event.data.includes('"sheet":true'))
         ) {
           report(id, { type: "loading", url: job.url, switched: true });
           setGuest(true);

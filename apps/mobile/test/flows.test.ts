@@ -5462,3 +5462,58 @@ test("after a check page or a refusal Amazon Now is not tried on amazon.in", () 
   assert.doesNotMatch(sent.scripts.at(-1) ?? "", /"askAccount"/);
   act(() => sent.renderer.unmount());
 });
+
+test("Now's sign-in sheet at a later search opens the public listing, never a third page", () => {
+  const { NOW_HOME, NOW_SEARCH } = require("../bridge.ts");
+  const report = test.mock.fn();
+  const job = {
+    kind: "search",
+    id: "a",
+    provider: "amazon-now",
+    url: NOW_HOME,
+    storefrontQuery: "milk",
+  };
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { jobs: [job], report },
+    {
+      "./ui": { design: { ios: true }, palette: {} },
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./bridge": {
+        ...require("../bridge.ts"),
+        bridge: () => ({
+          allows: () => true,
+          commit: () => true,
+          script: (code: string) => code,
+          accept: (_: string, data: string) => data,
+          invalidate() {},
+        }),
+      },
+    },
+    "HiddenPages",
+  );
+  const load = () => {
+    const web = find("web").props;
+    act(() => web.onLoadStart({ nativeEvent: { url: web.source.uri } }));
+  };
+  const login = (sheet?: true) => {
+    const web = find("web").props;
+    const data = JSON.stringify({ page: "login", sheet });
+    act(() => web.onMessage({ nativeEvent: { url: web.source.uri, data } }));
+  };
+  const last = () => report.mock.calls.at(-1)?.arguments[1];
+  load();
+  // A password or code page is a real sign-in: the answer goes through.
+  login();
+  assert.equal(last().type, "message");
+  assert.equal(find("web").props.source.uri, NOW_HOME);
+  login(true);
+  assert.equal(last().switched, true);
+  const listing = `${NOW_SEARCH}&searchKeyword=milk`;
+  assert.equal(find("web").props.source.uri, listing);
+  load();
+  login(true);
+  assert.equal(last().type, "message");
+  assert.equal(find("web").props.source.uri, listing);
+  act(() => renderer.unmount());
+});

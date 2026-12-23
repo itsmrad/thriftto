@@ -1,5 +1,5 @@
 import type { PageRead } from "@thriftto/capture";
-import { interruption, minutesListing } from "./address-search";
+import { interruption, minutesListing, passwordAsked } from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
 import {
   NOW_HOME,
@@ -13,6 +13,7 @@ import { minutesBanner } from "./minutes-hours";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
 import { observeSession } from "./session";
+import { stopWords } from "./stop-words";
 import { readerFor } from "./store-parser";
 
 type CaptureWindow = Window & {
@@ -64,6 +65,14 @@ function post(message: string) {
   view.ReactNativeWebView?.postMessage(message);
 }
 
+/** Amazon Now has a public listing to go to instead of a sign-in sheet. A password or
+ * code page, a check and a refusal get no such second page. */
+function sheet(page: string) {
+  return nowStore && page === "login" && !passwordAsked() && !stopWords()
+    ? { sheet: true }
+    : undefined;
+}
+
 function later(ms: number) {
   const rest = started + wait - Date.now();
   setTimeout(run, cut ? Math.max(1, Math.min(ms, rest)) : ms);
@@ -108,6 +117,7 @@ function poll() {
         JSON.stringify({
           type: "thriftto-capture",
           page: gate,
+          ...sheet(gate),
           candidates: [],
           diagnostic: {
             cards: 0,
@@ -219,6 +229,7 @@ function poll() {
           )
         : [],
     page: unfinished ? "ok" : page,
+    ...sheet(page),
     ...(wait
       ? {
           diagnostic: {
