@@ -743,6 +743,8 @@ function zeptoList(
     before = "Select Location",
     /** What the list holds until something is typed. */
     first = [] as string[],
+    /** What the list, still open, shows after the press. */
+    then = "",
   } = {},
 ) {
   const { document, window: dom } = parseHTML(
@@ -765,6 +767,13 @@ function zeptoList(
       Array.from(list.children).forEach((row, i) => {
         row.addEventListener("click", () => {
           did.push(`${from}row ${i}`);
+          if (then) {
+            list.innerHTML = then;
+            list
+              .querySelector("button")
+              ?.addEventListener("click", () => did.push("confirm"));
+            return;
+          }
           modal.remove();
           chip.textContent = after;
         });
@@ -824,9 +833,9 @@ test("Zepto's one row that is our area in our city is chosen by its text, and it
   ]);
   assert.deepEqual(zeptoList([...others, ours]), ["open", "row 4", "synced"]);
   for (const [row, locality, pin, after] of [
-    // The locality around it may stand between, and the city's other name counts.
+    // The city's other name counts.
     [
-      zeptoRow("Sector 5", "Old Town, Gurgaon, Haryana"),
+      zeptoRow("Sector 5", "Gurgaon, Haryana"),
       "Sector 5, Gurugram",
       "122001",
       "Sector 5, Gurgaon",
@@ -890,6 +899,94 @@ test("a row of another sector is never pressed, even as the only one, and a bloc
       pressed ? ["open", "row 0", "synced"] : ["open", "manual"],
       `${locality} | ${name}, ${address}`,
     );
+});
+
+test("a row of Zepto's is read whole: marked words, cut names, stop words and what stands before the city", () => {
+  const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
+  const raw = (inner: string) => `<svg></svg><div>${inner}</div>`;
+  const address = "<p>Gurugram, Haryana, India</p>";
+  const at = (locality: string, pin = "122001") => ({
+    locality,
+    pin,
+    after: locality,
+  });
+  const noida = at("Sector 5, Noida", "201301");
+  const phase = at("DLF Phase 5, Gurugram");
+  const blr = "Bengaluru, Karnataka";
+  for (const [row, opts] of [
+    [ours, {}],
+    [raw(`<p><b>Sector 5</b></p>${address}`), {}],
+    [raw(`<p><b>Sector</b> <b>5</b></p>${address}`), {}],
+    [raw("<p>Sector 5</p><p><b>Noida</b>, Uttar Pradesh, India</p>"), noida],
+    [`<button type="button" aria-label="Sector 5">${ours}</button>`, {}],
+    [zeptoRow("DLF Phase 5", "Golf Course Road, Gurugram, Haryana"), phase],
+    [zeptoRow("Koramangala", blr), at("Koramangala, Bengaluru", "560034")],
+  ] as const)
+    assert.deepEqual(zeptoList([row], opts), ["open", "row 0", "synced"], row);
+  for (const [row, opts] of [
+    // A word marked inside a longer name.
+    [raw(`<p><b>Sector 5</b> Market</p>${address}`), {}],
+    [raw(`<p><b>DLF Phase 5</b> Metro Station</p>${address}`), phase],
+    [raw(`<div><p>Sector 5</p><p>Market</p></div>${address}`), {}],
+    [
+      raw("<p>Sector 5</p><p>Greater <b>Noida</b>, Uttar Pradesh, India</p>"),
+      noida,
+    ],
+    [zeptoRow("Sector 5, Extension", "Gurugram, Haryana"), {}],
+    // Cut names.
+    [
+      zeptoRow("Sector 5…", "Gurugram, Haryana"),
+      { after: "Sector 5…, Gurugram" },
+    ],
+    [zeptoRow("Sector 5...", "Gurugram, Haryana"), {}],
+    [zeptoRow("Sector 5", "Gurug…, Haryana"), {}],
+    // Only a number, and no sector of the user's own.
+    [
+      zeptoRow("Block B", "Sample Society, Noida, Uttar Pradesh"),
+      at("Block B, Noida", "201301"),
+    ],
+    [
+      zeptoRow("Block B", "Noida, Uttar Pradesh"),
+      at("Block B, Noida", "201301"),
+    ],
+    [zeptoRow("Phase 1", "Gurugram, Haryana"), at("Phase 1, Gurugram")],
+    [
+      zeptoRow("Phase 1", "DLF City, Gurugram, Haryana"),
+      at("Phase 1, Gurugram"),
+    ],
+    [zeptoRow("5th Block", blr), at("5th Block, Bengaluru", "560034")],
+    [zeptoRow("4th Cross", blr), at("4th Cross, Bengaluru", "560034")],
+    [zeptoRow("Lane 4", "Pune, Maharashtra"), at("Lane 4, Pune", "411001")],
+    [zeptoRow("Sector 5", "New Delhi, Delhi"), at("Sector 5, Delhi", "110085")],
+    // Orders, pays or agrees, anywhere in the row or its button.
+    [raw(`<p>Sector 5</p><p>Order now</p>${address}`), {}],
+    [raw(`<p>Sector 5</p>${address}<p>Order now</p>`), {}],
+    [raw(`<p>Sector 5</p><p>You agree to the Terms</p>${address}`), {}],
+    [`${ours}<p>By going on you accept the policy</p>`, {}],
+    ...["Checkout", "Accept and continue", "Purchase", "Pay \u20B920"].map(
+      (words) =>
+        [
+          `<button type="button" aria-label="${words}">${ours}</button>`,
+          {},
+        ] as const,
+    ),
+    [zeptoRow("Sector 5", "Place Order Road, Gurugram, Haryana"), {}],
+    // Another PIN, town or area before our city, and the user's own address named after the area.
+    [zeptoRow("Sector 5", "122505, Gurugram, Haryana"), {}],
+    [zeptoRow("DLF Phase 5", "122505, Gurugram, Haryana"), phase],
+    [zeptoRow("Sector 5", "Manesar, Gurugram, Haryana"), {}],
+    [zeptoRow("DLF Phase 5", "Manesar, Gurugram, Haryana"), phase],
+    [zeptoRow("DLF Phase 5", "DLF Phase 1, Gurugram, Haryana"), phase],
+    [zeptoRow("DLF Phase 5", "Gurugram, Manesar, Haryana"), phase],
+    [zeptoRow("Sector 5", "H 12, Sample Tower, Gurugram, Haryana"), {}],
+  ] as const)
+    assert.deepEqual(zeptoList([row], opts), ["open", "manual"], row);
+  // The list stays open and offers another address, or ours with a price.
+  for (const then of [
+    '<div>Home, Sample Tower, Another City <button type="button">Deliver here</button></div>',
+    '<div>Order total \u20B9199 <button type="button">Confirm location</button></div>',
+  ])
+    assert.deepEqual(zeptoList([ours], { then }), ["open", "row 0", "manual"]);
 });
 
 test("Zepto's list is left to the user, with its page open, unless exactly one row is ours", () => {
