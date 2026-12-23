@@ -2698,6 +2698,30 @@ test("a check or a refusal in words stops Amazon Now before its account and its 
       }
 });
 
+test("Amazon's check or refusal in another shape stops Now too, and never leads on to amazon.in", () => {
+  const milk = "<p>Milk ₹27</p>";
+  for (const [page, state] of [
+    ["<form>Enter the characters you see below<input></form>", "captcha"],
+    ["<p>Type the characters you see in this image</p>", "captcha"],
+    ['<div class="a-captcha-box">Continue shopping</div>', "captcha"],
+    ['<div role="dialog">Access Denied</div>', "blocked"],
+    ['<div role="alertdialog">You are blocked</div>', "blocked"],
+    ['<div aria-modal="true">Too many requests</div>', "blocked"],
+  ] as const)
+    for (const url of ["https://www.amazon.in/", nowHome])
+      for (const beside of ["", milk, signIn]) {
+        const { last, tapped } = onAmazon(`${beside}${page}`, { url });
+        assert.equal(last, state, `${url} ${beside}${page}`);
+        assert.deepEqual(tapped, [], `${url} ${beside}${page}`);
+      }
+  // A product's name and a word about the phone's place are no refusal.
+  for (const page of [
+    "<p>Blocked drain cleaner ₹99</p>",
+    '<div role="dialog">Location access is blocked on this phone</div>',
+  ])
+    assert.equal(onAmazon(page, { url: nowHome }).last, "no-control", page);
+});
+
 test("a phone field beside Amazon Now's place is no sign-in; a password or code field is one", () => {
   const phone = '<input type="tel" aria-label="Mobile number">';
   const guest = onAmazon(`${signIn}${phone}`);
