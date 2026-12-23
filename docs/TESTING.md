@@ -12,6 +12,12 @@ Use the Node version in `.node-version`, `corepack enable`, then `pnpm install -
 
 Linux CI has three jobs. `check` runs `pnpm check` and `pnpm test:coverage`. `browser` runs `test:replay` and then `test:integration` in the Playwright image that matches the lockfile. `database` runs the [price-sharing API tests](../apps/api/test/app.test.ts) against a throwaway Postgres. After `pnpm check`, `pnpm test:coverage` reports lines, branches, functions and uncovered lines and enforces independent line floors in `scripts/coverage.mjs`. Node normally misses anonymous VM scripts. The coverage preload names the exact release cart/location strings used in the VM tests, excluding debug variants. The capture report measures compiled library modules; basket uses the TypeScript sources. Empty reports fail. Review changes in coverage before raising floors; don't lower them to pass a PR.
 
+## Empty store searches
+
+For a page with zero product cards, expect **No matches** only when the store shows its own empty result message. The reader currently recognizes a visible line saying `0 Item` or `0 Items` on BigBasket. A readable product still counts if it appears beside that line. A search that returns only confirmed products unrelated to the query also counts as answered.
+
+A blank or broken page can load successfully. Expect **Couldn’t read results** and check that the store appears under **Not compared** in a list or refreshed cart. A page that never arrives still says **Didn’t load**. To simulate an unreadable page in a journey, send the raw capture with zero cards and no `empty` flag. Passing an empty array to `ui.capture` simulates a store that explicitly reported no results.
+
 ## Simulator run
 
 On macOS install Xcode with an iOS runtime, Java 21 and the [Maestro CLI](https://docs.maestro.dev/getting-started/installing-maestro) (tested with 2.14.0). Use a compatible Expo Go SDK 58 simulator app in `~/.expo/ios-simulator-app-cache`, or set `EXPO_GO_APP` to the extracted `.app`. Set `JAVA_HOME` if needed. Leave ports 9089 and 9090 free.
