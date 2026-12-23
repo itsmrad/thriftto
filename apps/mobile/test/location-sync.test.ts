@@ -5571,8 +5571,17 @@ test("BigBasket: an address of the user's own is never taken for a search result
     "late, under its heading": `<h3 box="0 175 400 20">Saved addresses</h3>${own("400053, Link Road", detail, "data-later")}`,
   }))
     assert.deepEqual(basketWindow("", [], page), [], name);
-  // Beside one of the user's own the result is still taken.
+  // Beside one of the user's own the result is still taken, also where only theirs names our area.
   assert.deepEqual(basketWindow(own("Home", flat), [result]), ["row1"]);
+  const bare = ["400053", "Mumbai, Maharashtra, India"];
+  for (const title of ["Flat 1, Link Road", "400053"])
+    assert.deepEqual(
+      basketWindow(own(title, "Andheri West, Mumbai, Maharashtra 400053"), [
+        bare,
+      ]),
+      ["row1"],
+      title,
+    );
 });
 
 test("BigBasket: no button on an address of the user's own is pressed", () => {
@@ -5582,10 +5591,30 @@ test("BigBasket: no button on an address of the user's own is pressed", () => {
   // While the search is slow no entry stands there.
   for (const button of ["Confirm", "Confirm location", "Confirm address"])
     assert.deepEqual(basketWindow(card(flat, button)), [], button);
+  // Our result was tapped, and the window is still open.
+  const results = [
+    ["400053, Link Road", "Andheri West, Mumbai, Maharashtra, India"],
+    ["400053", "Mumbai, Maharashtra, India"],
+  ];
+  for (const button of [
+    "Confirm location",
+    "Use this location",
+    "Deliver here",
+  ])
+    for (const words of [
+      `<b>Home</b> ${flat}`,
+      flat,
+      "<b>Home</b> Flat 1, Andheri West, Mumbai",
+    ])
+      assert.deepEqual(
+        basketWindow(card(words, button), results),
+        ["row1"],
+        `${words} ${button}`,
+      );
   // After "Allow" the window may list them.
-  const allowed = (words: string, button: string) =>
+  const allowed = (words: string, button: string, account = "") =>
     setUp(
-      `<header box="0 0 400 60"><div ${headers.bigbasket} box="20 10 300 40">Select Location</div></header><div id="ask" role="alertdialog" box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button type="button" id="allow" box="200 450 100 40">Allow</button></div>`,
+      `<header box="0 0 400 60">${account}<div ${headers.bigbasket} box="20 10 300 40">Select Location</div></header><div id="ask" role="alertdialog" box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button type="button" id="allow" box="200 450 100 40">Allow</button></div>`,
       "bigbasket",
       "Andheri West, Mumbai",
       "/",
@@ -5604,6 +5633,9 @@ test("BigBasket: no button on an address of the user's own is pressed", () => {
     ).pressed;
   const place = "Link Road, Andheri West, Mumbai 400053";
   assert.deepEqual(allowed(place, "Confirm location"), ["allow", "take"]);
+  // Signed in, a card without a label may be one of theirs, too.
+  const user = '<div data-testid="userMenu" box="330 10 60 40">Asha</div>';
+  assert.deepEqual(allowed(place, "Confirm location", user), ["allow"]);
   for (const [words, button] of [
     [flat, "Deliver here"],
     [`<b>Home</b> ${flat}`, "Confirm location"],

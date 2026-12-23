@@ -2009,6 +2009,25 @@ export function sync() {
     checkAccount();
     return;
   }
+  /**
+   * At BigBasket a button on an address of the user's own is theirs: one with a label, one that stood there before we
+   * typed and, where we chose no result, any beside an account control that isn't a guest's.
+   */
+  function basketStep(button: HTMLElement) {
+    if (target.provider !== "bigbasket") return true;
+    if (seenText(button) === "deliver here" || !sharedStep(button))
+      return false;
+    if (!selected) {
+      const who = observeSession(document, target.provider, false, true);
+      return !who || who === "guest";
+    }
+    const own = words(button.textContent ?? "");
+    for (let box = button.parentElement; box; box = box.parentElement) {
+      const text = words(box.textContent ?? "");
+      if (text !== own && stood.has(text)) return false;
+    }
+    return true;
+  }
   /** The app is told first: after a reload it doesn't choose again. */
   const choosing = () => post("choosing");
   function noteShare() {
@@ -2653,11 +2672,12 @@ export function sync() {
         confirm.length === 1 &&
         button &&
         // A signed-in user's card, or one after a reload, may be a saved address without a label: the user's.
-        (!["instamart", "bigbasket"].includes(target.provider) ||
-          ((guestShare || target.provider === "bigbasket") &&
+        (target.provider !== "instamart" ||
+          (guestShare &&
             seenText(button) !== "deliver here" &&
             // The outermost box of the button comes first.
             sharedStep(found.find((box) => box.contains(button)) ?? button))) &&
+        basketStep(found.find((box) => box.contains(button)) ?? button) &&
         onOurCard(button, true) &&
         pressable(button)
       ) {
@@ -2867,10 +2887,14 @@ export function sync() {
       }
     } else if (!selected && typed && field?.value === query) {
       if (__DEV__ && !stable) trace("suggestions");
-      const matchingPin = rows.filter((row) => matches(row, true));
+      const offered =
+        target.provider === "bigbasket"
+          ? rows.filter((row) => basketResult(row, rows, stood))
+          : rows;
+      const matchingPin = offered.filter((row) => matches(row, true));
       let choices = matchingPin.length
         ? matchingPin
-        : rows.filter((row) => matches(row, query === target.pin));
+        : offered.filter((row) => matches(row, query === target.pin));
       const byName = target.provider === "jiomart" && query !== target.pin;
       if (unmarked || byName) {
         choices = rows.filter(
@@ -2928,8 +2952,6 @@ export function sync() {
             });
         }
       }
-      if (target.provider === "bigbasket")
-        choices = choices.filter((row) => basketResult(row, rows, stood));
       if (target.provider === "blinkit")
         choices = rows.filter(
           (row) =>
@@ -3048,7 +3070,8 @@ export function sync() {
           costs.test(saying(dialogs[0], target.locality)) ||
           showsOtherPin(dialogs[0]) ||
           ((target.provider === "bigbasket" || target.provider === "jiomart") &&
-            !onOurCard(buttons[0]))
+            !onOurCard(buttons[0])) ||
+          !basketStep(buttons[0])
         )
           return verdict("manual");
         confirmed = true;
