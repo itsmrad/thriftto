@@ -247,11 +247,14 @@ test("every event a person can cause is stopped before a control hears it", asyn
             if (key.startsWith("on")) found.add(key.slice(2));
       return [...found];
     });
+    // Each once: WebKit has "on..." names for some of the nameless ones too.
     const types = [
-      ...NAMELESS,
-      ...names.filter(
-        (type) => !WITHOUT_A_PERSON.includes(type) && !PREFIXES.test(type),
-      ),
+      ...new Set([
+        ...NAMELESS,
+        ...names.filter(
+          (type) => !WITHOUT_A_PERSON.includes(type) && !PREFIXES.test(type),
+        ),
+      ]),
     ];
     if (place.where === "ride page") {
       await h.form.evaluate(() => window.success());
