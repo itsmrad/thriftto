@@ -684,6 +684,22 @@ const pageTexts = () =>
       words(el.textContent ?? ""),
     ),
   );
+/** Minutes' address lines can have blanks for commas. Then only their very end tells our city: with a state behind it. */
+const minutesPlace = (el: Element) =>
+  partsBare(el).flatMap((part) => {
+    const line = part.split(" ");
+    const country = line.at(-1) === "india" ? line.splice(-1) : [];
+    for (let at = 0; at < line.length; at++)
+      for (let to = at + 1; to < line.length; to++) {
+        const city = line.slice(at, to).join(" ");
+        const state = line.slice(to).join(" ");
+        if (hasOurCity([city]) && stateName(state))
+          return [line.slice(0, at).join(" "), city, state, ...country].filter(
+            Boolean,
+          );
+      }
+    return [part];
+  });
 /**
  * Minutes' suggestions carry no mark. They are the addresses that `stood` nowhere on the page before we typed, and
  * not below the heading of the saved ones. `ours`: those that begin with our area and name our city.
@@ -705,13 +721,14 @@ function minutesRows(stood: Set<string>) {
       (el) =>
         words(label(el)).startsWith(area) &&
         shownPlace(el)[0] === area &&
-        hasOurCity(partsBare(el)),
+        hasOurCity(minutesPlace(el)),
     ),
   );
   const others = innermost(
     fresh.filter((el) =>
-      partsBare(el).some(
-        (part) => part === "india" || !!stateName(part) || hasOurCity([part]),
+      minutesPlace(el).some(
+        (part) =>
+          /\bindia$/.test(part) || !!stateName(part) || hasOurCity([part]),
       ),
     ),
   ).filter((el) => !ours.some((row) => row.contains(el)));
@@ -729,7 +746,7 @@ function stoodBefore(row: HTMLElement, whole: HTMLElement, stood: Set<string>) {
 }
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
-  const place = blinkitParts(partsBare(row));
+  const place = blinkitParts(minutesPlace(row));
   const whole = wholeRow(row, rows);
   return (
     !!place &&
@@ -1711,6 +1728,8 @@ export function sync() {
   let drawn = false;
   let blankWaits = 0;
   let stable: HTMLElement | undefined;
+  /** Minutes: how many looks in a row have found the same "Confirm" again. */
+  let agreed = 0;
   let shown: HTMLElement | undefined;
   let interrupted = false;
   // amazon.in after Now's home had no place control: nothing is touched before it says guest.
@@ -1977,13 +1996,17 @@ export function sync() {
     if (over && over !== "captcha") return finish("manual");
     return finish(covered() ? "manual" : state);
   }
-  /** Minutes' map page: "Confirm", once, after two looks that agree. Everything else there is the user's. */
+  /**
+   * Minutes' map page: "Confirm", once. Where the store doesn't deliver it takes the button away after a second, so
+   * it has to stand for longer. Everything else there is the user's.
+   */
   function onMap() {
     const button =
       target.picked && !target.check && !confirmed
         ? minutesConfirm()
         : undefined;
-    if (button && button === stable && pressable(button)) {
+    agreed = button && button === stable ? agreed + 1 : 0;
+    if (button && agreed >= 5 && pressable(button)) {
       confirmed = true;
       if (__DEV__) trace("confirm");
       if (!press(button, "confirm", () => post("confirming")))

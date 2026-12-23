@@ -239,6 +239,52 @@ test("Minutes: of several rows with our area's exact name in our city the first 
   );
 });
 
+test("Minutes: an address line with blanks for commas is read from its end, and only our row is pressed", () => {
+  const end = "Haryana India";
+  const rows = (...all) =>
+    all
+      .map(([name, place], i) =>
+        row(i, name, place).replace("><div", '><img alt=""><div'),
+      )
+      .join("");
+  const ours = ["DLF Phase 1", `Sector 26 Gurgaon ${end}`];
+  const list = [
+    ["DLF phase 1", `Sector 28 DLF Phase 1 Sector 28 Gurgaon ${end}`],
+    ["Gurgaon - Sample Road", `A Block DLF Phase 1 Gurugram ${end}`],
+    ["Sample Road", `A Block DLF Phase 1 Sector 26 Gurugram ${end}`],
+    ["DLF -Phase 1", `DLF Phase 1 Sector 26 Gurgaon ${end}`],
+  ];
+  const own = saved([
+    "12 Sample Street, DLF Phase 1, Gurugram, Haryana 122002",
+    "DLF Phase 1, Sector 26, Gurugram, Haryana 122002",
+  ]);
+  for (const more of [
+    { own: "" },
+    { body: searchWindow(own), own: "" },
+    { body: searchWindow(own) },
+  ]) {
+    const pressed = (...all) =>
+      inWindow(rows(...all), { ...PHASE, ...more }).pressed;
+    assert.deepEqual(pressed(ours, ...list), ["row0"]);
+    assert.deepEqual(pressed(...list, ours), ["row4"]);
+    assert.deepEqual(pressed(...list), []);
+    for (const line of [
+      "Gurgaon Road Sector 62 Noida Uttar Pradesh India",
+      "Sector 26 Noida Uttar Pradesh India",
+      `Old Gurgaon ${end}`,
+      `Manesar Gurgaon ${end}`,
+      `Gurgaon Manesar ${end}`,
+      "Sector 26 Gurgaon Uttar Pradesh India",
+      `Sector 26 Gurgaon ${end} Nepal`,
+      `Sector 26 Gurgaon ${end} 122009`,
+    ]) {
+      const other = ["DLF Phase 1", line];
+      assert.deepEqual(pressed(other), [], line);
+      assert.deepEqual(pressed(other, ours), ["row1"], line);
+    }
+  }
+});
+
 test("Minutes: a suggestion of another place is the user's", () => {
   const one = (name, rest) => row(0, name, rest);
   for (const [name, list] of [
@@ -327,6 +373,20 @@ test('Minutes: "Confirm" is pressed once, on a card with our area, city and PIN'
     },
   );
   assert.deepEqual(late.pressed, ["confirm"]);
+});
+
+test('Minutes: a "Confirm" that the store takes away after a second is not pressed, nor what comes instead', () => {
+  const sorry = `<div id="card" box="0 560 400 240"><div box="20 570 300 40">We're not here yet</div><div box="20 610 300 40">We currently do not deliver at this location. We'll be there soon</div><div id="gps" box="20 660 300 30">Use current location</div><div id="search" box="20 700 300 30">Search another location</div></div>`;
+  const page = onMap(mapPage(), {
+    wait: (n, page) => {
+      // Looks are 300 ms apart.
+      if (n === 4) page.document.querySelector("#card").outerHTML = sorry;
+    },
+  });
+  assert.deepEqual(page.pressed, []);
+  assert.equal(page.state, "manual");
+  // Nor while both stand there.
+  assert.deepEqual(onMap(mapPage(card(), sorry)).pressed, []);
 });
 
 test('Minutes: a card that shows anything else keeps "Confirm" for the user', () => {
