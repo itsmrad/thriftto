@@ -399,6 +399,7 @@ const REASONS = [
   "price_unreadable",
   "not_quick",
   "two_alike",
+  "too_slow",
   "not_deliverable",
   "another_place",
   "quantity_limit",
