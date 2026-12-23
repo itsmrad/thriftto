@@ -681,6 +681,10 @@ function Compare() {
   }, [refused]);
   /** Ends the search and the sync. A search, the cart or a store's page must not: nothing starts a sync again. */
   function cancel() {
+    // The setup may have set another address already, so a look at it proves nothing for prices from before.
+    for (const store of doubted)
+      if (queue.includes(store) && readInDoubt.current.has(store))
+        dropPrices(store);
     syncRun.current++;
     setQueue([]);
     setRetried([]);
