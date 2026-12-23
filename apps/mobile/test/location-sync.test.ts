@@ -26,6 +26,19 @@ const headers: Record<Provider, string> = {
 const area = { locality: "Sample Area", pin: "400001" };
 const named = `${area.locality}, Sample City`;
 
+/** Instamart's search results stand there only once something is typed. The answer puts them back. */
+function resultsLater(provider: Provider, root: ParentNode, rows: string) {
+  if (provider !== "instamart") return () => {};
+  const waiting = [...root.querySelectorAll(rows)].map((el) => {
+    const nodes = [...el.childNodes];
+    el.replaceChildren();
+    return () => el.append(...nodes);
+  });
+  return () => {
+    for (const show of waiting.splice(0)) show();
+  };
+}
+
 /** Keeps what a page posts, apart from the header it hands over: that has its own tests. */
 const answers = (posted: string[], places?: string[]) => (text: string) => {
   const place = /^thriftto-location:\w+:place:(.*)$/s.exec(text)?.[1];
@@ -356,11 +369,11 @@ function run(provider: Provider, mode = "match", places?: string[]) {
         section.remove();
       });
     }
-    section
-      .querySelector("input")
-      ?.addEventListener("input", () =>
-        actions.push(section.querySelector("input")?.value ?? ""),
-      );
+    const showResults = resultsLater(provider, section, "[role=option]");
+    section.querySelector("input")?.addEventListener("input", () => {
+      actions.push(section.querySelector("input")?.value ?? "");
+      showResults();
+    });
     section
       .querySelector("section > button")
       ?.addEventListener("click", () => assert.fail("unrelated control"));
@@ -2779,6 +2792,69 @@ test("after the share, Instamart's confirm button is pressed only on a guest's o
   assert.deepEqual(presses(guest, card(ours, "Deliver here")), ["share"]);
 });
 
+test("Instamart's search results are pressed, and never a row of the user's own", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const address = `42, Quibble Street, ${ours}`;
+  const row = (id: string, words: string, top: number) =>
+    `<div role="option" id="${id}" box="20 ${top} 300 40">${words}</div>`;
+  const heading = '<p box="20 260 300 20">Saved addresses</p>';
+  const result = row("result", ours, 500);
+  /** `there` stands under the field from the start, `later` comes above or below it after the typing. */
+  const found = (there: string, later = "", above = false) =>
+    setUp(
+      `<div role="dialog" id="sheet" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input id="field" placeholder="Search for an area or address" box="20 210 300 30">${there}</div>`,
+      "instamart",
+      undefined,
+      "/",
+      {
+        target: { hasPoint: true, placed: true },
+        before: (_, document) => {
+          const field = document.querySelector<HTMLInputElement>("#field");
+          if (!field?.value || document.querySelector("#later")) return;
+          const html = `<div id="later" box="0 240 400 500">${later}</div>`;
+          if (above) field.insertAdjacentHTML("afterend", html);
+          else field.parentElement?.insertAdjacentHTML("beforeend", html);
+        },
+        after: (_, document) => document.querySelector("#sheet")?.remove(),
+      },
+    );
+  // A result alone, also under the line a guest sees.
+  for (const there of [
+    "",
+    '<p box="20 260 300 20">Login to see your saved addresses</p>',
+  ])
+    assert.deepEqual(found(there, result).pressed, ["result"], there);
+  const saved = [
+    ["under the heading", heading + row("saved", address, 300)],
+    ...["Home", "Work", "Office", "Other"].map((label) => [
+      label,
+      row("saved", `<b>${label}</b><p>${address}</p>`, 300),
+    ]),
+    ["a label in its line", row("saved", `Home ${address}`, 300)],
+    [
+      "a label beside its line",
+      `<div box="20 280 300 60"><b box="20 280 300 20">Home</b>${row("saved", address, 300)}</div>`,
+    ],
+  ] as const;
+  for (const [why = "", rows = ""] of saved) {
+    // A saved row alone, there from the start or drawn late.
+    for (const { pressed, state } of [found(rows), found("", rows)]) {
+      assert.deepEqual(pressed, [], why);
+      assert.equal(state, "manual", why);
+    }
+    // Beside a result only the result is pressed.
+    assert.deepEqual(found(rows, result, true).pressed, ["result"], why);
+  }
+  // Without a label or a heading it still stood there before the typing.
+  const plain = row("saved", address, 300);
+  assert.deepEqual(found(plain).pressed, []);
+  assert.deepEqual(found(plain, result).pressed, ["result"]);
+  // One that reads the same as a row that stood there is not told apart from it.
+  assert.deepEqual(found(row("saved", ours, 300), result).pressed, []);
+  // A result after the heading may be one of the list.
+  assert.deepEqual(found(saved[0][1], result).pressed, []);
+});
+
 test("a saved address at Instamart is never pressed, sent or logged, whatever becomes of the window", () => {
   // The list even holds the chosen area itself, in rows marked as a list to choose from.
   const list = savedList(
@@ -4805,6 +4881,11 @@ function setUp(
   } = {},
 ) {
   const page = layout(body);
+  const showResults = resultsLater(
+    provider,
+    page.document,
+    '[data-testid="location-suggestion"],[data-later]',
+  );
   // Amazon's controls are known on its own place page only.
   const href = provider === "amazon-now" ? nowHome : "https://example.com/";
   const posted: string[] = [];
@@ -4848,6 +4929,7 @@ function setUp(
     setTimeout: (fn: () => void) => {
       // Instamart waits up to 200 looks for a page that shows nothing yet.
       assert.ok(++looks <= 200);
+      if (page.document.querySelector("input")?.value) showResults();
       more.look?.(page.document);
       more.before?.(looks, page.document);
       fn();
@@ -5545,7 +5627,7 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
   const card = (provider: Provider, words: string) =>
     listed(provider, ours).replace(
       /<\/div>$/,
-      `<div box="20 400 300 100"><p box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm location</button></div></div>`,
+      `<div box="20 400 300 100"><p data-later box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm location</button></div></div>`,
     );
   for (const provider of PROVIDERS_HERE) {
     for (const words of [ours, `Your order comes here: ${ours}`])
@@ -5691,7 +5773,8 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
             ),
             provider,
           ).pressed,
-          pressed,
+          // At Instamart "Home" beside it makes it one of the user's own.
+          provider === "instamart" && name.startsWith("a name") ? [] : pressed,
           `${provider} ${name}`,
         );
   // Minutes' own list marks nothing: there the address line itself is the row.

@@ -1183,6 +1183,42 @@ function sharedStep(button: HTMLElement) {
     )
   );
 }
+/** The texts of an element, each whole: an area is not the longer address that ends with it. */
+const wholeTexts = (el: Element) =>
+  `|${texts(el).map(words).filter(Boolean).join("|")}|`;
+/**
+ * A row of the user's own, not a search result: it has an address label, comes after a "Saved addresses" heading
+ * or stood there before anything was typed (`before`). A result that looks like one is the user's to tap.
+ */
+function ownRow(
+  row: HTMLElement,
+  rows: readonly HTMLElement[],
+  before: string,
+) {
+  const all = [...document.querySelectorAll("*")];
+  const heading = all.findIndex(
+    (el) =>
+      !el.matches("script,style") &&
+      [...el.childNodes].some((node) => {
+        const text = node.nodeType === 3 ? words(node.textContent ?? "") : "";
+        return /\bsaved address/.test(text) && text !== guestLine;
+      }),
+  );
+  return (
+    (heading >= 0 && all.indexOf(row) >= heading) ||
+    before.includes(wholeTexts(row)) ||
+    texts(wholeRow(row, rows)).some((text) =>
+      text
+        .split(/[\n,⌄|•·:]/)
+        .some((part, at) =>
+          (at
+            ? /^(?:home|work|office|others?)$/
+            : /^(?:home|work|office|others?)\b/
+          ).test(apart(part)),
+        ),
+    )
+  );
+}
 /** The heading of the address list stands there, and nothing under it yet. */
 function listLoading(control: Element) {
   const box = placeWindow(control);
@@ -1459,6 +1495,8 @@ export function sync() {
   let asked = 0;
   /** In how many looks in a row the header has shown our place. */
   let held = 0;
+  /** Instamart: what stood around the search field before thriftto typed. */
+  let beforeTyping = "";
   /** Instamart: "Share location" was pressed on this page for a guest. */
   let guestShare = false;
   /** Instamart: something of the page stands there, so what it lacks is judged. */
@@ -2321,6 +2359,8 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
+      if (target.provider === "instamart")
+        beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
         guestPin ||
         target.provider === "jiomart" ||
@@ -2410,6 +2450,8 @@ export function sync() {
                 row,
             ),
         );
+      if (target.provider === "instamart")
+        choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
       // Only an address row is pressed: nothing that agrees to something, and no saved address of another area.
       const found = choices.length;
       const area = words(target.locality.split(",")[0] ?? "");
