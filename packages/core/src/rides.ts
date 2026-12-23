@@ -2,7 +2,13 @@
 // The function never loads a page or stores anything itself; the app carries out the effects in order.
 
 import { z } from "zod";
-import { type IsoTime, isoTimeSchema, type Paise, text } from "./shop.js";
+import {
+  type IsoTime,
+  isoTimeSchema,
+  type Paise,
+  positivePaiseSchema,
+  text,
+} from "./shop.js";
 import type { PageAnswer, SourceId } from "./source.js";
 
 export const RIDE_COMPANIES = [
@@ -44,6 +50,23 @@ export type Fare =
   | { kind: "exact"; paise: Paise; at: IsoTime }
   | { kind: "range"; from: Paise; to: Paise; at: IsoTime }
   | { kind: "none"; why: NoFare };
+/** What the user can agree to pay: an amount or a range, never "none". */
+export type PricedFare = Exclude<Fare, { kind: "none" }>;
+const pricedSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("exact"),
+    paise: positivePaiseSchema,
+    at: isoTimeSchema,
+  }),
+  z
+    .strictObject({
+      kind: z.literal("range"),
+      from: positivePaiseSchema,
+      to: positivePaiseSchema,
+      at: isoTimeSchema,
+    })
+    .refine(({ from, to }) => from <= to),
+]);
 
 /** One company's answer. A card's id is its words, never its amount; two cards with one id get no fare. */
 export function faresById(
@@ -69,8 +92,10 @@ export type Abilities = Record<
   /** Date of the check that found sign-in can't work here. A phone never sets it. */
   loginUnsupported: string | null;
 };
-/** What holds on this phone's platform. `signInUrl` is apart from the fare and booking pages. */
-export type Rules = Record<Company, Abilities & { signInUrl: string | null }>;
+/** What holds for a company on either platform. `signInUrl` is apart from the fare and booking pages. */
+type SignInData = { signInUrl: string | null; needsSignIn: boolean };
+/** What holds on this phone's platform. */
+export type Rules = Record<Company, Abilities & SignInData>;
 
 const off: Ability = { on: false, checkedOn: null };
 const OFF: Abilities = {
@@ -81,19 +106,20 @@ const OFF: Abilities = {
   cancel: off,
   loginUnsupported: null,
 };
+const SIGN_IN: SignInData = { signInUrl: null, needsSignIn: true };
 export const RIDE_DATA: Record<
   Company,
-  { signInUrl: string | null } & Record<Platform, Abilities>
+  SignInData & Record<Platform, Abilities>
 > = {
-  uber: { signInUrl: null, ios: OFF, android: OFF },
-  ola: { signInUrl: null, ios: OFF, android: OFF },
-  rapido: { signInUrl: null, ios: OFF, android: OFF },
+  uber: { ...SIGN_IN, ios: OFF, android: OFF },
+  ola: { ...SIGN_IN, ios: OFF, android: OFF },
+  rapido: { ...SIGN_IN, ios: OFF, android: OFF },
 };
 export function rulesFor(platform: Platform): Rules {
-  const one = (company: Company) => ({
-    ...RIDE_DATA[company][platform],
-    signInUrl: RIDE_DATA[company].signInUrl,
-  });
+  const one = (company: Company) => {
+    const { signInUrl, needsSignIn } = RIDE_DATA[company];
+    return { ...RIDE_DATA[company][platform], signInUrl, needsSignIn };
+  };
   return { uber: one("uber"), ola: one("ola"), rapido: one("rapido") };
 }
 
@@ -122,21 +148,25 @@ type RideBase = {
   trip: Trip | null;
   vehicle: string | null;
   checkedAt: IsoTime;
+  /** Seen searching or assigned, so "it ended" can be about this ride. Saved in the state's name. */
+  seen: boolean;
+  /** `steady` of the press or of the newest answer since the app started. Not saved. */
+  newest: number | null;
 };
+/** `fare` is held only until the press. */
+type Confirmation = { asked: string[]; fare: PricedFare | null };
 export type Ride = RideBase &
   (
-    | {
+    | (Confirmation & {
         /** Nothing is pressed: the confirm step. `waiting` for the engine's answer. */
         state: "not-sent";
         waiting: boolean;
-        asked: string[];
-      }
-    | {
+      })
+    | (Confirmation & {
         state: "sending";
         step: "saving" | "pressed" | "taken";
-        asked: string[];
-      }
-    | { state: "unknown"; noRideSince: IsoTime | null; noRideTwice: boolean }
+      })
+    | { state: "unknown"; noRideSince: number | null; noRideTwice: boolean }
     /** `open`: the user is on the company's page to cancel there. */
     | { state: "cancelling"; open: boolean }
     | {
@@ -163,19 +193,26 @@ export const isSettled = (state: RideState) => SETTLED.includes(state);
 /** A ride that was, or may have been, sent and has not ended. */
 const isLive = (state: RideState) => state !== "not-sent" && !isSettled(state);
 
-/** A company has one of these at a time, so it can never have two unsettled rides or sign in under one. */
+/** A company's one page. `signInId` tells this sign-in's answers from an earlier one's. */
 export type Slot =
   /** Covered until the sign-in address is what the page shows: the old page may hold a trip. */
-  | { page: "to-sign-in" }
-  | { page: "signing-in" }
+  | { page: "to-sign-in"; signInId: string }
+  | { page: "signing-in"; signInId: string }
   /** Signed in. Covered until the fare page is confirmed. */
-  | { page: "to-fares" }
+  | { page: "to-fares"; signInId: string }
   | { page: "ride"; ride: Ride };
 
 export type State = {
   rules: Rules;
   pages: Partial<Record<Company, Slot>>;
-  /** Press ids already spent while the app runs. */
+  /**
+   * Rides beside their company's page: given up by the user (`no-ride`), or back after that
+   * (`unknown`) while a newer ride holds the page. While one is `unknown`, the page holds a live ride.
+   */
+  older: Ride[];
+  /** Companies whose sign-in is known to hold. Not saved. */
+  signedIn: Company[];
+  /** Press ids already spent, here or in the saved data. */
   used: string[];
 };
 
@@ -200,12 +237,24 @@ export function coverOf(state: State, company: Company): Cover {
 export type Event =
   /** The switch file changed. */
   | { type: "rules"; rules: Rules }
-  /** User tap. */
-  | { type: "sign-in"; company: Company }
+  /** User tap. `signInId` is new each time, and every answer of that sign-in carries it. */
+  | { type: "sign-in"; company: Company; signInId: string }
   /** The sign-in address is what the page shows now. */
-  | { type: "sign-in-shown"; company: Company }
-  | { type: "sign-in-result"; company: Company; outcome: SignIn }
-  | { type: "fares-page"; company: Company; confirmed: boolean }
+  | { type: "sign-in-shown"; company: Company; signInId: string }
+  | {
+      type: "sign-in-result";
+      company: Company;
+      signInId: string;
+      outcome: SignIn;
+    }
+  | {
+      type: "fares-page";
+      company: Company;
+      signInId: string;
+      confirmed: boolean;
+    }
+  /** A page showed that the sign-in no longer holds. */
+  | { type: "signed-out"; company: Company }
   /** The user's Book and confirmation. `asked`: unknown rides elsewhere that the user was asked about. */
   | {
       type: "confirm";
@@ -213,27 +262,41 @@ export type Event =
       rideId: string;
       trip: Trip;
       vehicle: string;
+      fare: PricedFare;
       asked: string[];
       at: IsoTime;
     }
   /** The engine made the page `searching`, or refused to. */
   | { type: "ready"; company: Company; rideId: string }
   | { type: "busy"; company: Company; rideId: string }
-  /** The write asked for by `save.ack` finished. */
-  | { type: "saved"; company: Company; rideId: string; ok: boolean }
+  /**
+   * The write asked for by `save.ack` finished. `steady`: milliseconds since the app started, on a
+   * timer that only runs forward.
+   */
+  | {
+      type: "saved";
+      company: Company;
+      rideId: string;
+      ok: boolean;
+      steady: number;
+    }
   | {
       type: "press";
       company: Company;
       rideId: string;
       answer: "accepted" | "refused";
     }
-  /** Any answer of the ride page, the first or a later one. `paused`: the site is paused right now. */
+  /**
+   * Any answer of the ride page, the first or a later one. `steady`: the same timer, when this read
+   * was started. `paused`: the site is paused right now.
+   */
   | {
       type: "answer";
       company: Company;
       rideId: string;
       answer: PageAnswer<RidePage>;
       at: IsoTime;
+      steady: number;
       paused: boolean;
     }
   /** No answer, no network, or the page died. */
@@ -250,20 +313,35 @@ export type Effect =
   | { type: "become"; company: Company; kind: "searching" | "locked" | "held" }
   /** Write `raw`, one write at a time. With `ack`, send `saved` once it is stored or has failed. */
   | { type: "save"; raw: string; ack?: { company: Company; rideId: string } }
-  /** The only press there is. */
+  /** The only press there is. The press script refuses if the page shows anything else. */
   | {
       type: "press";
       company: Company;
       rideId: string;
       trip: Trip;
       vehicle: string;
+      fare: PricedFare;
+    }
+  /** Not pressed: the user must sign in to this company first. Still on the confirm step. */
+  | { type: "needs-sign-in"; company: Company; rideId: string }
+  /** This tap or confirmation was not carried out. */
+  | {
+      type: "ignored";
+      company: Company;
+      rideId: string;
+      event: "confirm" | "no-ride";
     }
   /** Read the ride page (again), covered. Opens it if it is gone. */
   | { type: "read"; company: Company; rideId: string }
   /** The engine's `show`. Whether taps get through is `coverOf`. */
   | { type: "show"; company: Company }
-  | { type: "open-sign-in"; company: Company; url: string }
-  | { type: "open-fares"; company: Company }
+  | {
+      type: "open-sign-in";
+      company: Company;
+      url: string;
+      signInId: string;
+    }
+  | { type: "open-fares"; company: Company; signInId: string }
   /** A settled ride's page. */
   | { type: "release"; company: Company }
   /** A sign-in page, where no ride exists. */
@@ -274,6 +352,8 @@ export type Step = { state: State; effects: Effect[] };
 export const initial = (rules: Rules): State => ({
   rules,
   pages: {},
+  older: [],
+  signedIn: [],
   used: [],
 });
 
@@ -282,12 +362,22 @@ const rideAt = (state: State, company: Company) => {
   return slot?.page === "ride" ? slot.ride : undefined;
 };
 
+/** Every ride of a company, the one holding its page first. */
+function ridesOf(state: State, company: Company): Ride[] {
+  const ride = rideAt(state, company);
+  const older = state.older.filter((other) => other.company === company);
+  return ride ? [ride, ...older] : older;
+}
+
 /** Rides the user must be asked about before a request goes to `company`. */
 export function unknownElsewhere(state: State, company: Company): string[] {
-  return RIDE_COMPANIES.flatMap((other) => {
-    const ride = rideAt(state, other);
-    return other !== company && ride?.state === "unknown" ? [ride.id] : [];
-  });
+  return RIDE_COMPANIES.flatMap((other) =>
+    other === company
+      ? []
+      : ridesOf(state, other)
+          .filter((ride) => ride.state === "unknown")
+          .map((ride) => ride.id),
+  );
 }
 
 /** Checked at the confirmation and again right before the press. */
@@ -301,8 +391,39 @@ function mayAsk(state: State, company: Company, asked: string[]) {
   );
 }
 
+const signedInTo = (state: State, company: Company) =>
+  !state.rules[company].needsSignIn || state.signedIn.includes(company);
+
+const forgetSignIn = (state: State, company: Company): State =>
+  state.signedIn.includes(company)
+    ? { ...state, signedIn: state.signedIn.filter((one) => one !== company) }
+    : state;
+
+/** Right before the press, and before the page is made ready for it. */
+function mayPress(
+  state: State,
+  { company, id: rideId }: Ride,
+  asked: string[],
+  effects: Effect[],
+) {
+  if (!mayAsk(state, company, asked)) return false;
+  if (signedInTo(state, company)) return true;
+  effects.push({ type: "needs-sign-in", company, rideId });
+  return false;
+}
+
 /** A read older than this no longer says what is on the page. */
 const STALE_MS = 20_000;
+
+/** The saved name of an `unknown` ride that was seen. The other names say it themselves. */
+const SEEN = "unknown-seen";
+const SEEN_NAMES: readonly string[] = [
+  SEEN,
+  "searching",
+  "assigned",
+  "cancelling",
+  "cancel-failed",
+];
 
 const savedSchema = z.object({ v: z.literal(1), rides: z.array(z.unknown()) });
 /** Strict, so nothing but these fields is ever saved: a confirmation must fit it too. */
@@ -317,65 +438,113 @@ const savedRideSchema = z.strictObject({
 
 /** The saved form. Never a fare, driver, plate, PIN or account. */
 function savedForm(state: State) {
-  const rides = RIDE_COMPANIES.flatMap((company) => {
-    const ride = rideAt(state, company);
-    if (!ride || !isLive(ride.state)) return [];
-    const { id, trip, vehicle, state: name, checkedAt } = ride;
-    return [{ id, company, trip, vehicle, state: name, checkedAt }];
-  });
+  const rides = RIDE_COMPANIES.flatMap((company) =>
+    ridesOf(state, company)
+      .filter((ride) => isLive(ride.state))
+      .map(({ id, trip, vehicle, state: name, seen, checkedAt }) => ({
+        id,
+        company,
+        trip,
+        vehicle,
+        state: name === "unknown" && seen ? SEEN : name,
+        checkedAt,
+      })),
+  );
   return JSON.stringify({ v: 1, rides });
 }
 
-const base = ({ id, company, trip, vehicle, checkedAt }: RideBase) => ({
+const base = ({
   id,
   company,
   trip,
   vehicle,
   checkedAt,
+  seen,
+  newest,
+}: RideBase) => ({ id, company, trip, vehicle, checkedAt, seen, newest });
+
+/** Back on the confirm step, with nothing pressed. */
+const notSent = (ride: Ride & Confirmation): Ride => ({
+  ...base(ride),
+  newest: null,
+  state: "not-sent",
+  waiting: false,
+  asked: ride.asked,
+  fare: null,
 });
 
-function unknown(ride: Ride, noRideAt: IsoTime | null): Ride {
+/** `noRideAt`: the `steady` of an answer that shows no ride, or null to start the count again. */
+function unknown(ride: Ride, noRideAt: number | null): Ride {
   const before = ride.state === "unknown" ? ride : undefined;
-  const since = noRideAt && (before?.noRideSince ?? noRideAt);
+  const since = noRideAt === null ? null : (before?.noRideSince ?? noRideAt);
   return {
     ...base(ride),
     state: "unknown",
     noRideSince: since,
     // Two signed-in reads with no ride, 15 s apart.
     noRideTwice:
-      !!noRideAt &&
-      !!since &&
-      (!!before?.noRideTwice ||
-        Date.parse(noRideAt) - Date.parse(since) >= 15_000),
+      noRideAt !== null &&
+      since !== null &&
+      (!!before?.noRideTwice || noRideAt - since >= 15_000),
   };
 }
 
-function answered(ride: Ride, answer: PageAnswer<RidePage>, at: IsoTime): Ride {
-  if (isSettled(ride.state)) return ride;
+/** Read after the press and after every answer heard. A time that can't be compared never is. */
+const isNewer = (ride: Ride, steady: number) =>
+  Number.isFinite(steady) &&
+  steady >= 0 &&
+  (ride.newest === null || steady > ride.newest);
+
+const beforePress = (ride: Ride) =>
+  ride.state === "not-sent" ||
+  (ride.state === "sending" && ride.step === "saving");
+
+/** `alone`: the company has no other open ride, so "it ended" can't be about another one. */
+function answered(
+  ride: Ride,
+  { answer, at, steady }: Extract<Event, { type: "answer" }>,
+  alone: boolean,
+): Ride {
   const shown = answer.state === "ok" ? answer.data.ride : undefined;
   const live = shown === "searching" || shown === "assigned";
+  const newer = isNewer(ride, steady);
+  if (isSettled(ride.state)) {
+    // A live answer after the user's "no ride" always wins, however late.
+    if (ride.state !== "no-ride" || !live) return ride;
+    // If nothing was ever pressed, what is there isn't ours to open.
+    const theirs = ride.newest === null ? { trip: null, vehicle: null } : {};
+    const newest = newer ? steady : ride.newest;
+    return unknown({ ...ride, ...theirs, seen: false, newest }, null);
+  }
+  // Before our press, a ride on the page is one we must not add to.
+  if (beforePress(ride)) {
+    if (!live) return ride;
+    const theirs = { trip: null, vehicle: null, checkedAt: at, seen: true };
+    return unknown({ ...ride, ...theirs, newest: newer ? steady : null }, null);
+  }
+  if (!newer) {
+    // Late, or read before the press: it moves nothing back and counts for nothing.
+    if (ride.state === "sending") return live ? unknown(ride, null) : ride;
+    return ride.state === "unknown" ? unknown(ride, null) : ride;
+  }
+  const heard = { ...ride, newest: steady };
   const read =
     answer.state === "ok" || answer.state === "empty"
-      ? { ...ride, checkedAt: at }
-      : ride;
-  // Before our press, a ride on the page is one we must not add to.
-  if (
-    ride.state === "not-sent" ||
-    (ride.state === "sending" && ride.step === "saving")
-  )
-    return live ? unknown({ ...read, trip: null, vehicle: null }, null) : ride;
+      ? { ...heard, checkedAt: at }
+      : heard;
   if (live) {
+    const found = { ...base(read), seen: true };
     if (ride.state === "cancelling")
       return ride.open
-        ? { ...base(read), state: "cancelling", open: true }
-        : { ...base(read), state: "cancel-failed" };
+        ? { ...found, state: "cancelling", open: true }
+        : { ...found, state: "cancel-failed" };
     if (ride.state === "cancel-failed")
-      return { ...base(read), state: "cancel-failed" };
-    return { ...base(read), state: shown };
+      return { ...found, state: "cancel-failed" };
+    return { ...found, state: shown };
   }
-  // Right after a press, an ended ride on the page is more likely an older one.
-  if (shown && ride.state !== "sending") return { ...base(read), state: shown };
-  return unknown(read, answer.state === "empty" ? at : null);
+  if (shown && ride.seen && alone) return { ...base(read), state: shown };
+  // Otherwise "ended" is no more than "no ride": it may be an older one.
+  return unknown(read, shown || answer.state === "empty" ? steady : null);
 }
 
 type RideEvent = Extract<
@@ -399,58 +568,53 @@ function move(
   ride: Ride,
   event: RideEvent,
   effects: Effect[],
+  alone: boolean,
 ): Ride {
   const { company, id: rideId } = ride;
   switch (event.type) {
     case "ready":
       if (ride.state !== "not-sent" || !ride.waiting) return ride;
-      if (!mayAsk(state, company, ride.asked))
-        return { ...ride, waiting: false };
+      if (!mayPress(state, ride, ride.asked, effects)) return notSent(ride);
       return {
         ...base(ride),
         state: "sending",
         step: "saving",
         asked: ride.asked,
+        fare: ride.fare,
       };
     case "busy":
-      return ride.state === "not-sent" && ride.waiting
-        ? { ...ride, waiting: false }
-        : ride;
+      return ride.state === "not-sent" && ride.waiting ? notSent(ride) : ride;
     case "saved":
     case "press": {
       if (ride.state !== "sending") return ride;
-      const notSent: Ride = {
-        ...base(ride),
-        state: "not-sent",
-        waiting: false,
-        asked: ride.asked,
-      };
       if (event.type === "press") {
         if (ride.step !== "pressed") return ride;
-        if (event.answer === "refused") return notSent;
+        if (event.answer === "refused") return notSent(ride);
         effects.push({ type: "read", company, rideId });
         return { ...ride, step: "taken" };
       }
       if (ride.step !== "saving") return ride;
-      const { trip, vehicle } = ride;
-      if (!event.ok || !trip || !vehicle || !mayAsk(state, company, ride.asked))
-        return notSent;
-      effects.push({ type: "press", company, rideId, trip, vehicle });
-      return { ...ride, step: "pressed" };
+      const { trip, vehicle, fare, asked } = ride;
+      // A press without a time could not be told apart from reads made before it.
+      if (
+        !event.ok ||
+        !trip ||
+        !vehicle ||
+        !fare ||
+        !isNewer(ride, event.steady) ||
+        !mayPress(state, ride, asked, effects)
+      )
+        return notSent(ride);
+      effects.push({ type: "press", company, rideId, trip, vehicle, fare });
+      return { ...ride, step: "pressed", fare: null, newest: event.steady };
     }
     case "answer":
-      return answered(ride, event.answer, event.at);
+      return answered(ride, event, alone);
     case "lost":
-      if (ride.state === "not-sent")
-        return ride.waiting ? { ...ride, waiting: false } : ride;
+      if (ride.state === "not-sent") return ride.waiting ? notSent(ride) : ride;
       // The save isn't confirmed yet, so nothing was pressed.
       if (ride.state === "sending" && ride.step === "saving")
-        return {
-          ...base(ride),
-          state: "not-sent",
-          waiting: false,
-          asked: ride.asked,
-        };
+        return notSent(ride);
       return isSettled(ride.state) ? ride : unknown(ride, null);
     case "cancel": {
       if (
@@ -486,127 +650,239 @@ function move(
   }
 }
 
+/** A ride that may be live takes the company's page if the ride there was never sent or is over. */
+function place(state: State, company: Company, effects: Effect[]): State {
+  const ride = rideAt(state, company);
+  if (ride && !isSettled(ride.state) && !beforePress(ride)) return state;
+  const back = state.older.find(
+    (other) => other.company === company && !isSettled(other.state),
+  );
+  if (!back) return state;
+  // The newer confirmation is dropped before its press.
+  if (
+    ride &&
+    (ride.state === "sending" || (ride.state === "not-sent" && ride.waiting))
+  )
+    effects.push({
+      type: "ignored",
+      company,
+      rideId: ride.id,
+      event: "confirm",
+    });
+  if (!effects.some((one) => one.type === "read" && one.rideId === back.id))
+    effects.push({ type: "read", company, rideId: back.id });
+  effects.push({ type: "become", company, kind: "searching" });
+  const older = state.older.filter((other) => other !== back);
+  return {
+    ...state,
+    pages: { ...state.pages, [company]: { page: "ride", ride: back } },
+    older: ride?.state === "no-ride" ? [...older, ride] : older,
+  };
+}
+
 function change(state: State, event: Event, effects: Effect[]): State {
   if (event.type === "rules") return { ...state, rules: event.rules };
+  if (event.type === "signed-out") return state;
   const { company } = event;
   const slot = state.pages[company];
   const ride = rideAt(state, company);
-  const set = (next?: Slot): State => {
-    const { [company]: _, ...pages } = state.pages;
+  /** Puts `next` on the company's page. A ride the user gave up is kept: it can still come back. */
+  const set = (next?: Slot, from = state): State => {
+    const { [company]: _, ...pages } = from.pages;
+    const gone =
+      ride?.state === "no-ride" &&
+      !(next?.page === "ride" && next.ride.id === ride.id);
     return {
-      ...state,
+      ...from,
       pages: next ? { ...pages, [company]: next } : pages,
+      older: gone ? [...from.older, ride] : from.older,
     };
   };
   const free =
     !slot ||
     (!!ride &&
       (isSettled(ride.state) || (ride.state === "not-sent" && !ride.waiting)));
+  const signing = slot && slot.page !== "ride" ? slot : undefined;
 
   if (event.type === "sign-in") {
     const { signIn, signInUrl, loginUnsupported } = state.rules[company];
     if (!free || !signIn.on || loginUnsupported || !signInUrl) return state;
-    effects.push({ type: "open-sign-in", company, url: signInUrl });
-    return set({ page: "to-sign-in" });
+    const { signInId } = event;
+    effects.push({ type: "open-sign-in", company, url: signInUrl, signInId });
+    return set({ page: "to-sign-in", signInId }, forgetSignIn(state, company));
   }
-  if (event.type === "sign-in-shown")
-    return slot?.page === "to-sign-in" ? set({ page: "signing-in" }) : state;
-  if (event.type === "sign-in-result") {
+  if (
+    event.type === "sign-in-shown" ||
+    event.type === "sign-in-result" ||
+    event.type === "fares-page"
+  ) {
+    const { signInId } = event;
+    // An answer of an earlier, closed sign-in page says nothing about this one.
+    if (signing?.signInId !== signInId) return state;
+    if (event.type === "sign-in-shown")
+      return signing.page === "to-sign-in"
+        ? set({ page: "signing-in", signInId })
+        : state;
+    if (event.type === "fares-page") {
+      if (signing.page !== "to-fares") return state;
+      if (!event.confirmed) effects.push({ type: "close", company });
+      return set();
+    }
     // Also before the sign-in address shows: a signed-in user may be sent past it.
-    const signing = slot?.page === "signing-in" || slot?.page === "to-sign-in";
-    if (!signing || event.outcome === "needs-sign-in") return state;
+    if (signing.page === "to-fares" || event.outcome === "needs-sign-in")
+      return state;
     if (event.outcome === "signed-in") {
-      effects.push({ type: "open-fares", company });
-      return set({ page: "to-fares" });
+      effects.push({ type: "open-fares", company, signInId });
+      return set(
+        { page: "to-fares", signInId },
+        { ...state, signedIn: [...state.signedIn, company] },
+      );
     }
     // Failed or unknown: maybe signed in, so don't leave it open.
     effects.push({ type: "close", company });
     return set();
   }
-  if (event.type === "fares-page") {
-    if (slot?.page !== "to-fares") return state;
-    if (!event.confirmed) effects.push({ type: "close", company });
-    return set();
-  }
   if (event.type === "confirm") {
-    const { rideId: id, trip, vehicle, asked, at } = event;
-    // One id is one ride: `asked` and `used` go by it.
-    const taken =
-      state.used.includes(id) ||
-      RIDE_COMPANIES.some(
-        (other) => other !== company && rideAt(state, other)?.id === id,
-      );
-    const fits = savedRideSchema.safeParse({
-      id,
-      company,
-      trip,
-      vehicle,
-      state: "sending",
-      checkedAt: at,
-    }).success;
-    if (!free || taken || !fits || !mayAsk(state, company, asked)) return state;
-    effects.push({ type: "become", company, kind: "searching" });
-    return set({
-      page: "ride",
-      ride: {
+    const { rideId: id, trip, vehicle, fare, asked, at } = event;
+    const fits =
+      savedRideSchema.safeParse({
         id,
         company,
         trip,
         vehicle,
+        state: "sending",
         checkedAt: at,
-        state: "not-sent",
-        waiting: true,
-        asked,
+      }).success && pricedSchema.safeParse(fare).success;
+    // One id is one ride: `asked`, the answers and `used` go by it.
+    if (
+      !free ||
+      state.used.includes(id) ||
+      !fits ||
+      !mayAsk(state, company, asked)
+    )
+      return state;
+    if (!signedInTo(state, company)) {
+      effects.push({ type: "needs-sign-in", company, rideId: id });
+      return state;
+    }
+    effects.push({ type: "become", company, kind: "searching" });
+    return set(
+      {
+        page: "ride",
+        ride: {
+          id,
+          company,
+          trip,
+          vehicle,
+          checkedAt: at,
+          seen: false,
+          newest: null,
+          state: "not-sent",
+          waiting: true,
+          asked,
+          fare,
+        },
       },
-    });
+      { ...state, used: [...state.used, id] },
+    );
   }
-  if (slot && slot.page !== "ride") {
-    if (event.type !== "left" && event.type !== "lost") return state;
+  if (signing && (event.type === "left" || event.type === "lost")) {
     effects.push({ type: "close", company });
     return set();
   }
-  // A late answer for an earlier ride says nothing about this one.
-  if (!ride) return state;
-  if (
-    event.type !== "left" &&
-    event.type !== "lost" &&
-    event.rideId !== ride.id
-  )
-    return state;
 
-  const next = move(state, ride, event, effects);
-  if (isSettled(next.state) && !isSettled(ride.state))
-    effects.push({ type: "release", company });
-  if (next.state === "unknown" && ride.state !== "unknown")
-    effects.push({ type: "read", company, rideId: ride.id });
-  if (
-    next.state === "not-sent" &&
-    event.type !== "busy" &&
-    (ride.state === "sending" || (ride.state === "not-sent" && ride.waiting))
-  )
-    effects.push({ type: "become", company, kind: "held" });
-  if (
-    event.type === "answer" &&
-    event.answer.state === "ok" &&
-    !isSettled(ride.state)
-  ) {
-    const shown = event.answer.data.ride;
-    // `locked` may be granted on a paused site's page, so the pause is checked first.
-    if (shown === "assigned" && !event.paused)
-      effects.push({ type: "become", company, kind: "locked" });
-    if (shown === "searching")
-      effects.push({ type: "become", company, kind: "searching" });
+  // `lost` and `left` are about the page; the rest name one ride, and late ones for others miss.
+  const rides = ridesOf(state, company);
+  const targets =
+    event.type === "lost"
+      ? rides
+      : rides.filter((one) =>
+          event.type === "left" ? one === ride : one.id === event.rideId,
+        );
+  let next = state;
+  let ended = false;
+  let givenBack = false;
+  for (const target of targets) {
+    const alone = rides.every(
+      (other) => other === target || isSettled(other.state),
+    );
+    let after = move(state, target, event, effects, alone);
+    // Beside a newer ride, we can't tell which of the two the page shows.
+    if (
+      target !== ride &&
+      (after.state === "searching" || after.state === "assigned")
+    )
+      after = unknown({ ...after, seen: false }, null);
+    const back = isSettled(target.state) && !isSettled(after.state);
+    ended ||= isSettled(after.state) && !isSettled(target.state);
+    if (after.state === "unknown" && target.state !== "unknown")
+      effects.push({ type: "read", company, rideId: target.id });
+    if (
+      target === ride &&
+      after.state === "not-sent" &&
+      event.type !== "busy" &&
+      (target.state === "sending" ||
+        (target.state === "not-sent" && target.waiting))
+    )
+      givenBack = true;
+    if (
+      event.type === "answer" &&
+      event.answer.state === "ok" &&
+      (back ||
+        (!isSettled(target.state) &&
+          (beforePress(target) || isNewer(target, event.steady))))
+    ) {
+      const shown = event.answer.data.ride;
+      // `locked` may be granted on a paused site's page, so the pause is checked first.
+      if (shown === "assigned" && !event.paused)
+        effects.push({ type: "become", company, kind: "locked" });
+      if (shown === "searching" || (back && event.paused))
+        effects.push({ type: "become", company, kind: "searching" });
+    }
+    if (after === target) continue;
+    next =
+      target === ride
+        ? {
+            ...next,
+            pages: { ...next.pages, [company]: { page: "ride", ride: after } },
+          }
+        : {
+            ...next,
+            older: next.older.map((one) => (one === target ? after : one)),
+          };
   }
-  if (next === ride) return state;
-  const moved = set({ page: "ride", ride: next });
-  return effects.some((effect) => effect.type === "press")
-    ? { ...moved, used: [...state.used, ride.id] }
-    : moved;
+  next = place(next, company, effects);
+  // Only when no ride of this company may be live. `held` is the first page to close.
+  if (
+    ridesOf(next, company).every(
+      (one) => isSettled(one.state) || one.state === "not-sent",
+    )
+  ) {
+    if (ended) effects.push({ type: "release", company });
+    else if (givenBack) effects.push({ type: "become", company, kind: "held" });
+  }
+  return next;
 }
 
 export function reduce(state: State, event: Event): Step {
   const effects: Effect[] = [];
-  const next = change(state, event, effects);
+  const known =
+    event.type === "signed-out" ||
+    (event.type === "answer" &&
+      event.answer.state === "needs-user" &&
+      event.answer.why === "sign-in")
+      ? forgetSignIn(state, event.company)
+      : state;
+  const next = change(known, event, effects);
+  // A tap that did nothing must not look like it worked.
+  if (
+    (event.type === "confirm" || event.type === "no-ride") &&
+    next === known &&
+    !effects.length
+  ) {
+    const { type, company, rideId } = event;
+    effects.push({ type: "ignored", company, rideId, event: type });
+  }
   const raw = savedForm(next);
   if (raw !== savedForm(state)) {
     const ride = event.type === "ready" && rideAt(next, event.company);
@@ -624,41 +900,47 @@ export function reduce(state: State, event: Event): Step {
 
 /**
  * The state after a start. `raw` is what the last `save` wrote, or null when nothing ever was.
- * Every ride that had not ended is `unknown`, and data we can't read makes `unknown` rides, never none.
+ * Every saved ride is `unknown`, and data we can't read makes `unknown` rides, never none.
  * A storage read that failed is not null: pass "" for it. Load before sending any event.
  */
 export function load(raw: string | null, rules: Rules, now: IsoTime): Step {
   const state = initial(rules);
   if (raw === null) return { state, effects: [] };
-  const rides: Partial<Record<Company, Ride>> = {};
-  const lost = (company: Company) => {
-    rides[company] ??= {
+  const rides: Ride[] = [];
+  const add = (
+    ride: Pick<RideBase, "id" | "company" | "trip" | "vehicle" | "checkedAt">,
+    seen = false,
+  ) => {
+    const same = (other: Ride) =>
+      other.company === ride.company && other.id === ride.id;
+    if (rides.some(same)) return;
+    rides.push({
+      ...ride,
+      seen,
+      newest: null,
+      state: "unknown",
+      noRideSince: null,
+      noRideTwice: false,
+    });
+  };
+  const lost = (company: Company) =>
+    add({
       id: `lost-${company}`,
       company,
       trip: null,
       vehicle: null,
       checkedAt: now,
-      state: "unknown",
-      noRideSince: null,
-      noRideTwice: false,
-    };
-  };
+    });
   try {
     for (const entry of savedSchema.parse(JSON.parse(raw)).rides) {
       const good = savedRideSchema.safeParse(entry);
       if (good.success) {
         const { state: name, ...ride } = good.data;
-        if (SETTLED.includes(name)) continue;
-        rides[ride.company] = {
-          ...ride,
-          state: "unknown",
-          noRideSince: null,
-          noRideTwice: false,
-        };
+        add(ride, SEEN_NAMES.includes(name));
       } else {
-        const named = savedRideSchema.shape.company.safeParse(
-          (entry as { company?: unknown } | null)?.company,
-        );
+        const broken = entry as { id?: unknown; company?: unknown } | null;
+        if (typeof broken?.id === "string") state.used.push(broken.id);
+        const named = savedRideSchema.shape.company.safeParse(broken?.company);
         for (const company of named.success ? [named.data] : RIDE_COMPANIES)
           lost(company);
       }
@@ -667,14 +949,15 @@ export function load(raw: string | null, rules: Rules, now: IsoTime): Step {
     RIDE_COMPANIES.forEach(lost);
   }
   const effects: Effect[] = [];
-  for (const company of RIDE_COMPANIES) {
-    const ride = rides[company];
-    if (!ride) continue;
-    state.pages[company] = { page: "ride", ride };
-    effects.push(
-      { type: "read", company, rideId: ride.id },
-      { type: "become", company, kind: "searching" },
-    );
+  for (const ride of rides) {
+    const { company, id: rideId } = ride;
+    state.used.push(rideId);
+    effects.push({ type: "read", company, rideId });
+    if (state.pages[company]) state.older.push(ride);
+    else {
+      state.pages[company] = { page: "ride", ride };
+      effects.push({ type: "become", company, kind: "searching" });
+    }
   }
   effects.push({ type: "save", raw: savedForm(state) });
   return { state, effects };
