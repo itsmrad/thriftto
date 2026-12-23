@@ -1,0 +1,44 @@
+appId: com.itsmrad.thriftto
+name: 1 One place, all stores
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Search for an area or city"
+    timeout: 120000
+- tapOn: "Search for an area or city"
+- inputText: "Example"
+- tapOn: "Example Park · 500001"
+- extendedWaitUntil:
+    visible: "Deliver to: Example Park 500001"
+    timeout: 15000
+- takeScreenshot: 1-place-chosen
+- tapOn: "Confirm location"
+- extendedWaitUntil:
+    visible: "Location synced on .* connected stores"
+    timeout: 120000
+- takeScreenshot: 1-stores-top
+# Each store is connected, or its row says the one step that is left.
+- assertVisible: "Blinkit, Connected.*"
+- scrollUntilVisible:
+    element: "Zepto, Connected.*"
+- scrollUntilVisible:
+    element: "Instamart, Set location.*"
+- scrollUntilVisible:
+    element: "BigBasket, Connected.*"
+- scrollUntilVisible:
+    element: "Amazon Now, Connected.*"
+- scrollUntilVisible:
+    element: "Flipkart Minutes, Connected.*"
+- scrollUntilVisible:
+    element: "JioMart, Connected.*"
+- takeScreenshot: 1-stores-bottom
+# The one step the first setup leaves: Instamart's own page, which opens and closes by itself.
+- scrollUntilVisible:
+    element: "Instamart, Set location.*"
+    direction: UP
+    centerElement: true
+- tapOn: "Instamart, Set location.*"
+- extendedWaitUntil:
+    visible: "Instamart, Connected.*"
+    timeout: 45000
+- takeScreenshot: 1-stores-after-step
