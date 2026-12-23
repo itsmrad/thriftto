@@ -6026,6 +6026,15 @@ test("a price check that never loads is tried once more", async (t) => {
   assert.deepEqual(loadsByStore(ui), { ...each(2), zepto: 4 });
 });
 
+test("Instamart's price check waits long enough once: it isn't started a second time", async (t) => {
+  const ui = await launch(t, false, ["instamart"]);
+  await answerSync(ui, await startSync(t, ui), "synced");
+  assert.equal(loadsByStore(ui).instamart, 2);
+  for (let i = 0; i < 60; i++) await ui.tick(10_000);
+  assert.ok(!pageOf(ui, "swiggy"));
+  assert.equal(loadsByStore(ui).instamart, 2);
+});
+
 test("where the user can say yes to the place shown, its price check still runs", async (t) => {
   const ui = await setUpUnproven(t, ["Sample Heights"], async (ui, store) =>
     store === domains.zepto
