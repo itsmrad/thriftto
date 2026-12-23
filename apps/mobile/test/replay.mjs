@@ -158,7 +158,8 @@ const takesItself = (provider) =>
   provider === "bigbasket" || provider === "instamart";
 
 async function locationReplay(page, provider, chip, url, card = false) {
-  const direct = takesItself(provider) && !card;
+  // Blinkit was seen to take a row without a confirm step.
+  const direct = provider === "blinkit" || (takesItself(provider) && !card);
   const saved = provider === "amazon-now" || provider === "flipkart-minutes";
   const pin = provider === "instamart" ? "400001" : "0".repeat(6);
   // Blinkit's rows and header show the area with its city, never a PIN.
@@ -193,6 +194,10 @@ async function locationReplay(page, provider, chip, url, card = false) {
           window.steps.push(event.target.value);
           choice.innerHTML = result;
         };
+      const take = () => {
+        dialog.hidden = true;
+        open.textContent = header;
+      };
       choice.onclick = () => {
         window.steps.push("choose");
         if (direct) take();
@@ -202,17 +207,13 @@ async function locationReplay(page, provider, chip, url, card = false) {
         window.steps.push("confirm");
         take();
       };
-      function take() {
-        dialog.hidden = true;
-        open.textContent = header;
-      }
     },
     // Instamart's header has to name the area as well as the PIN.
     {
       saved,
       direct,
       // What stood there before the typing is no result at these stores.
-      later: ["instamart", "zepto", "bigbasket"].includes(provider),
+      later: ["instamart", "zepto", "blinkit", "bigbasket"].includes(provider),
       header: named
         ? `${locality}, India`
         : provider === "instamart"
