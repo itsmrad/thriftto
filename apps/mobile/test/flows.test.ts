@@ -4449,6 +4449,7 @@ function milkAt(
     read: answer.items?.length ?? 0,
     shown,
     text,
+    answer: results[store],
     counted: !real.missingStores(results, [store]).includes(store),
   };
 }
@@ -4463,6 +4464,85 @@ test("JioMart with one unrelated price and 13 unconfirmed cards never says no ma
   assert.deepEqual([read, shown, counted], [1, 0, false]);
   assert.match(text, /JioMart: Prices found, but quick delivery wasn’t conf/);
   assert.doesNotMatch(text, /JioMart: No matches/);
+});
+
+test("JioMart's own words answer a search without a price, and it counts as asked", () => {
+  const { storeCoverage } = require("../prices.ts");
+  for (const [reason, expected] of [
+    ["laterOnly", "Only later delivery for this search"],
+    ["notHere", "JioMart doesn’t deliver here"],
+  ] as const)
+    for (const labels of [[], ["Butter Cookies"]]) {
+      const at = milkAt("jiomart", labels, 14, reason);
+      const { shown, counted, answer, text } = at;
+      assert.deepEqual([shown, counted], [0, true], reason);
+      assert.ok(text.includes(`"${expected}"`), text);
+      assert.doesNotMatch(text, /No matches/);
+      assert.equal(
+        storeCoverage(
+          answer,
+          { provider: "jiomart", status: "no_data" },
+          [],
+          new Date(),
+        ),
+        expected,
+      );
+    }
+  // Only JioMart says these: another store's page can't borrow them.
+  assert.equal(milkAt("blinkit", [], 14, "laterOnly").counted, false);
+  // A later card never hides a quick one that fits.
+  assert.equal(milkAt("jiomart", ["Toned Milk"], 14, "laterOnly").shown, 1);
+});
+
+test("an ordinary empty answer still says no matches at every store", () => {
+  const real = require("../search.ts");
+  const { storeCoverage } = require("../prices.ts");
+  const { PROVIDERS } = require("../capture.ts");
+  for (const provider of PROVIDERS) {
+    const job = {
+      id: provider,
+      kind: "search",
+      provider,
+      ...real.searchTarget(provider, "milk"),
+    };
+    const result = real.settleSearch(
+      job,
+      {
+        type: "message",
+        url: job.url,
+        data: JSON.stringify({
+          type: "thriftto-capture",
+          page: "ok",
+          candidates: [],
+          diagnostic: { cards: 0, reason: "none", empty: true },
+        }),
+      },
+      new Date(),
+    );
+    assert.equal(result.status, "no_results", provider);
+    assert.equal("says" in result, false, provider);
+    assert.equal(
+      storeCoverage(result, { provider, status: "no_data" }, [], new Date()),
+      "No matches",
+    );
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected: [provider],
+        states: { [provider]: "connected" },
+        results: { [provider]: result },
+        hasProducts: false,
+        reduced: true,
+      },
+      {},
+      "Results",
+    );
+    const text = JSON.stringify(renderer.toJSON());
+    act(() => renderer.unmount());
+    assert.match(text, /: No matches"/, provider);
+    assert.match(text, /No matches yet/, provider);
+    assert.doesNotMatch(text, /later delivery|deliver here/, provider);
+  }
 });
 
 test("BigBasket without one confirmed card still says quick delivery wasn’t confirmed", () => {

@@ -76,12 +76,14 @@ import {
   type Connections,
   connectionState,
   doneReads,
+  emptyText,
   INSTAMART_BUSY,
   initialConnection,
   instamartRefused,
   type Job,
   type JobEvent,
   jobEnds,
+  lateText,
   openStoreCount,
   restoreConnections,
   STATUS_TEXT,
@@ -651,8 +653,8 @@ export function StorePage({
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
-  /** `moved`: the place was confirmed, but the store changed its address after that. */
-  done: (pinNotShown?: boolean, moved?: boolean) => void;
+  /** `moved`: the place was confirmed, but the store changed its address after that. `late`: its answer without quick delivery. */
+  done: (pinNotShown?: boolean, moved?: boolean, late?: StoreResult) => void;
   unverified: (
     state: Connection,
     outcome: StoreResult,
@@ -967,6 +969,7 @@ export function StorePage({
     setAskedAt(undefined);
     setNotice("Checking for prices…");
     let moved = false;
+    let late: StoreResult | undefined;
     verification.current = startSearch({
       query: "milk",
       ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
@@ -984,6 +987,7 @@ export function StorePage({
       update: (provider, outcome) => {
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
+        if (state === "connected" && outcome.status !== "found") late = outcome;
         if (state !== "connected") {
           if (background)
             logLeftSync(
@@ -1012,6 +1016,7 @@ export function StorePage({
         verification.current = undefined;
         if (settled.current) return;
         if (
+          late ||
           items.some(
             (item) =>
               item.provider === page.provider &&
@@ -1022,7 +1027,7 @@ export function StorePage({
           settled.current = true;
           // On an open page the user may change the place until now.
           if (!background && pinNotShown) read?.(moved ? null : header.current);
-          done(pinNotShown || moved, moved && !pinNotShown);
+          done(pinNotShown || moved, moved && !pinNotShown, late);
         } else if (background) fallback("retry");
       },
     });
@@ -2316,8 +2321,9 @@ export function ConnectStores({
                       provider === "amazon-now")
                   ? "Status unknown"
                   : "Sign-in status unknown";
+        const late = on ? lateText(provider, result) : undefined;
         // A failed search never reads "Connected", and a check or a refusal shows either way.
-        const failed = on || stopped(result) ? attention : undefined;
+        const failed = !late && (on || stopped(result)) ? attention : undefined;
         const state = pending.includes(provider)
           ? "Syncing…"
           : failed
@@ -2328,12 +2334,13 @@ export function ConnectStores({
                 : ATTENTION_TEXT[failed.reason]
             : typeof access === "object"
               ? connectionLabel(provider, access)
-              : {
+              : (late ??
+                {
                   address: "Set location",
                   login: "Sign in",
                   retry: "Retry",
                   connected: "Connected",
-                }[access];
+                }[access]);
         const confirmable =
           on &&
           !pending.includes(provider) &&
@@ -2354,7 +2361,7 @@ export function ConnectStores({
                 <Text
                   style={[
                     s.badge,
-                    on && !failed && s.bestText,
+                    on && !failed && !late && s.bestText,
                     (access === "retry" || failed) && s.warn,
                   ]}
                 >
@@ -2492,7 +2499,8 @@ export function Results({
     return (
       !unshown.includes(provider) &&
       typeof result === "object" &&
-      result.status === "no_results"
+      result.status === "no_results" &&
+      !result.says
     );
   });
   const skipped = providers.filter(
@@ -2650,7 +2658,7 @@ export function Results({
                   : on && result?.status === "found"
                     ? `${result.items.length} found`
                     : on && result?.status === "no_results"
-                      ? "No matches"
+                      ? emptyText(result)
                       : retrySetup
                         ? `${name}: Couldn’t verify prices. Retry`
                         : connectionLabel(provider, access);
