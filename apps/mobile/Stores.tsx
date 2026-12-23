@@ -1876,10 +1876,9 @@ export function StorePage({
             </Text>
             {!!line.text && (
               <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
-                maxFontSizeMultiplier={1.3}
+                // Never shrunk to fit: Android goes down to 6 points, and lower still at large text.
+                numberOfLines={line.failed ? 2 : 1}
+                maxFontSizeMultiplier={1.2}
                 accessibilityLabel={line.text}
                 accessibilityLiveRegion={notice.text ? "polite" : "none"}
                 style={[s.hint, line.failed && s.warn]}
@@ -1934,7 +1933,10 @@ export function StorePage({
               }}
               style={s.done}
             >
-              <Text style={s.doneLabel}>{retry ? "Retry" : "Done"}</Text>
+              {/* Leaves the hint beside it room for its first words. */}
+              <Text maxFontSizeMultiplier={2} style={s.doneLabel}>
+                {retry ? "Retry" : "Done"}
+              </Text>
             </Button>
           )}
         </Bar>

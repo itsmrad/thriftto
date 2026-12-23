@@ -9511,8 +9511,15 @@ test("in every store and mode the page starts right under the bar, with one shor
             (n) => n.type === "Text" && n.children?.[0] === line,
           );
           if (hint) {
-            assert.equal(hint.props.numberOfLines, 1);
-            assert.ok(Number(hint.props.maxFontSizeMultiplier) <= 1.3);
+            // Only an error may take a second line, and nothing is shrunk to fit.
+            assert.equal(
+              hint.props.numberOfLines,
+              /^(Couldn’t|Instamart is busy)/.test(line ?? "") ? 2 : 1,
+              `${what}: ${line}`,
+            );
+            assert.equal(hint.props.adjustsFontSizeToFit, undefined);
+            const grows = Number(hint.props.maxFontSizeMultiplier);
+            assert.ok(grows > 1 && grows <= 1.2);
             assert.ok(hint.props.accessibilityLabel);
           }
           // What stands below is inside the one part that keeps clear of the phone's home bar.
@@ -9579,6 +9586,7 @@ test("a long place ends in dots after the words that say what to do, on one line
     "Tap Done after picking Banjara Hills Road No. 12",
   );
   assert.equal(props.numberOfLines, 1);
+  assert.equal(props.adjustsFontSizeToFit, undefined);
   // Cut at the end, which is also what a phone does by itself.
   assert.equal(props.ellipsizeMode ?? "tail", "tail");
   act(() => zepto.renderer.unmount());
