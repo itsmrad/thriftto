@@ -1276,14 +1276,18 @@ export function sync() {
   let trace = (step: string, _chosen?: number) => {
     if (__DEV__) post(`trace:${traceLine(placeShape, { step })}`);
   };
+  let reported: ReturnType<typeof observeSession> | null = null;
   function reportSession() {
-    if (__DEV__) post(`account:${sessionTrace(document)}`);
     const session = observeSession(
       document,
       target.provider,
       target.accountOnly,
       unread,
     );
+    // The account page is read many times: the app hears only what is new.
+    if (target.accountOnly && session === reported) return session;
+    reported = session;
+    if (__DEV__) post(`account:${sessionTrace(document)}`);
     if (session) post(`session:${session}`);
     return session;
   }
@@ -1299,7 +1303,8 @@ export function sync() {
         )
       )
         return;
-      if (!/^(?:signed-in|guest)$/.test(reportSession() ?? "") && ++ticks < 4)
+      // A slow store draws its account long after the load: 90 s, as long as the app waits at most.
+      if (!/^(?:signed-in|guest)$/.test(reportSession() ?? "") && ++ticks < 75)
         setTimeout(checkAccount, 1200);
     }
     checkAccount();
