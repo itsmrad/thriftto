@@ -84,6 +84,14 @@ export function ConfirmArea({
   };
   const place = placeOf(provider, header, area ?? { pin: "" });
   const change: Action = [`Change it in ${name}`, `Change it in ${name}`, open];
+  const check: Action = [
+    "Check",
+    `Check ${name}’s place`,
+    () => {
+      tapped.current = "question";
+      ask();
+    },
+  ];
   const row = ((): Row => {
     if (byYou)
       return {
@@ -109,9 +117,16 @@ export function ConfirmArea({
         ],
         actions: [],
       };
-    // The text itself isn't saved.
-    if (elsewhere && place.says !== "other")
-      return { lines: [anotherPlace(provider)], actions: [change] };
+    // The text itself isn't saved. Only a header read since then can be asked about.
+    if (
+      elsewhere &&
+      place.says !== "other" &&
+      !(asking && place.says === "place")
+    )
+      return {
+        lines: [anotherPlace(provider)],
+        actions: place.says === "place" ? [check, change] : [change],
+      };
     if (header === undefined || (place.says === "place" && !asking))
       return {
         lines: [
@@ -119,16 +134,7 @@ export function ConfirmArea({
             ? `${name} shows a different place now. Please check again.`
             : UNCONFIRMED,
         ],
-        actions: [
-          [
-            "Check",
-            `Check ${name}’s place`,
-            () => {
-              tapped.current = "question";
-              ask();
-            },
-          ],
-        ],
+        actions: [check],
       };
     if (place.says === "other")
       return {

@@ -3,11 +3,13 @@ import test from "node:test";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import {
   CUT,
+  citiesByState,
   comparedText,
   type Header,
   parseHeader,
   placeOf,
 } from "../confirm-area.ts";
+import { pinFits } from "../place-words.ts";
 
 const area = { locality: "Sector 5, Gurugram, Haryana", pin: "122009" };
 const header = (...parts: string[]): Header => ({
@@ -285,8 +287,65 @@ test("another PIN, a whole city between commas or a state that doesn't fit is su
     ["DLF Phase 5, Gurugram", "122009", "Jaipur Road, Mumbai"],
     ["DLF Phase 5, Gurugram", "122009", "Mumbai Road, Jaipur"],
     ["Karol Bagh, New Delhi", "110005", "DLF Phase 5, Gurgaon"],
+    // What stands before a place on its line, or after it, is no part of its name.
+    [
+      "Kothrud, Pune",
+      "411038",
+      "Delivery in 8 minutes\nMumbai, Maharashtra, India",
+    ],
+    ["DLF Phase 5", "122009", "Delivery in 8 minutes\nNew Delhi"],
+    ["Kothrud, Pune", "411038", "Home - Mumbai, Maharashtra"],
+    ["Kothrud, Pune", "411038", "8 mins\nHome\nMumbai"],
+    ["Kothrud, Pune", "411038", "Work\nMumbai ⌄"],
+    ["Kothrud, Pune", "411038", "Deliver to\nMumbai"],
+    ["Kothrud, Pune", "411038", "Delivering to Mumbai"],
+    ["Kothrud, Pune", "411038", "Andheri West | Mumbai"],
+    ["Kothrud, Pune", "411038", "Andheri West • Mumbai"],
+    ["Kothrud, Pune", "411038", "Andheri West · Mumbai"],
+    ["Kothrud, Pune", "411038", "Andheri West - Mumbai"],
+    ["Kothrud, Pune", "411038", "Andheri West – Mumbai"],
+    ["Vijay Nagar, Indore", "452010", "8 mins\nBhopal, Madhya Pradesh"],
+    ["Lalbagh, Mysuru", "570001", "8 mins\nBengaluru, Karnataka"],
+    [undefined, "122009", "8 mins\nKerala, India"],
+    // An area typed without a comma ends in its city.
+    ["Indiranagar Bengaluru", "560038", "Lalbagh, Mysuru"],
+    // A PIN at the end of its part.
+    ["DLF Phase 5", "122009", "Deliver to New Delhi 110005"],
+    ["DLF Phase 5", "122009", "Deliver to 110005"],
+    ["DLF Phase 5", "122009", "Sample Colony - 110005"],
+    ["DLF Phase 5", "122009", "Sample Colony 110005, India"],
+    ["DLF Phase 5", "122009", "Sample Colony 110005 India"],
+    // A doubtful number hides neither a city nor a state.
+    ["DLF Phase 5, Gurugram", "122009", "SCO 121-122, Sector 5, Jaipur"],
+    ["DLF Phase 5, Gurugram", "122009", "SCO 121-122, Kerala"],
   ] as const)
     assert.ok(sure(locality, pin, text).every(Boolean), text);
+});
+
+test("a number that may be a house's, or that the page doesn't show, is never surely another PIN", () => {
+  for (const text of [
+    "SCO 121-122, Sector 43, Gurugram, Haryana",
+    "Flat 301-302, Sample Heights, Gurugram",
+    "Tower 104 105, Sample Heights, Gurugram",
+    "Tower B 104 105, Sample Heights",
+    "Plot 123456, Sample Road",
+    "Plot No. 123456, Sample Road",
+    "House 123456",
+    "Plot - 123456",
+    "Sample Colony 012345",
+    "Sample Colony 110-005",
+    "Sample Colony 110005 Sample Road, Gurugram",
+    "Sample Colony 122009, Sample Road 110005",
+  ])
+    for (const place of says(text, { locality: "DLF Phase 5", pin: "122009" }))
+      assert.ok(place.says === "other" && !place.sure, text);
+  for (const place of says({
+    ...header("Sector 5"),
+    parts: ["Sector 5", "Sample Colony 110005"],
+  }))
+    assert.ok(place.says === "other" && !place.sure);
+  for (const place of says({ ...header("Sector 5"), label: "Agra 282001" }))
+    assert.ok(place.says === "other" && place.sure);
 });
 
 test("a road, a landmark or a second name is never surely another place", () => {
@@ -314,8 +373,251 @@ test("a road, a landmark or a second name is never surely another place", () => 
     ["HSR Layout", "560102", "HSR Layout, Bengaluru"],
     ["Ghansoli, Navi Mumbai", "400701", "Ghansoli, Navi Mumbai, Thane"],
     [undefined, "560102", "HSR Layout, Bengaluru"],
+    ["Sector 14, Gurugram", "122001", "Sector 14, Gurugram, Delhi"],
+    ["Sector 14, Gurugram", "122001", "Sector 14, Gurugram, New Delhi"],
+    // A road between two cities.
+    ["Wakad, Pune", "411057", "Mumbai - Pune Highway, Wakad"],
   ] as const)
     assert.ok(!sure(locality, pin, text).some(Boolean), text);
+});
+
+/** A real PIN of every city that has a state in the list. */
+const cityPins: Record<string, Record<string, string>> = {
+  delhi: { Delhi: "110001" },
+  haryana: {
+    Faridabad: "121001",
+    Gurugram: "122001",
+    Panchkula: "134109",
+    Panipat: "132103",
+  },
+  punjab: {
+    Amritsar: "143001",
+    Jalandhar: "144001",
+    Ludhiana: "141001",
+    Mohali: "160055",
+    Zirakpur: "140603",
+  },
+  chandigarh: { Chandigarh: "160017" },
+  "jammu kashmir": { Jammu: "180001" },
+  "uttar pradesh": {
+    Agra: "282001",
+    Aligarh: "202001",
+    Bareilly: "243001",
+    Ghaziabad: "201001",
+    "Greater Noida": "201310",
+    Jhansi: "284001",
+    Kanpur: "208001",
+    Lucknow: "226001",
+    Meerut: "250001",
+    Moradabad: "244001",
+    Noida: "201301",
+    Prayagraj: "211001",
+    Varanasi: "221001",
+  },
+  uttarakhand: { Dehradun: "248001", Haridwar: "249401" },
+  rajasthan: {
+    Ajmer: "305001",
+    Bikaner: "334001",
+    Jaipur: "302001",
+    Jodhpur: "342001",
+  },
+  gujarat: {
+    Ahmedabad: "380001",
+    Rajkot: "360001",
+    Surat: "395003",
+    Vadodara: "390001",
+  },
+  maharashtra: {
+    Kolhapur: "416001",
+    Mumbai: "400001",
+    Nagpur: "440001",
+    Nashik: "422001",
+    "Navi Mumbai": "400703",
+    Pune: "411001",
+    Thane: "400601",
+  },
+  goa: { Goa: "403001" },
+  "madhya pradesh": {
+    Bhopal: "462001",
+    Gwalior: "474001",
+    Indore: "452001",
+    Jabalpur: "482001",
+  },
+  telangana: { Hyderabad: "500001", Warangal: "506002" },
+  "andhra pradesh": {
+    Guntur: "522002",
+    Vijayawada: "520001",
+    Visakhapatnam: "530001",
+  },
+  karnataka: {
+    Belagavi: "590001",
+    Bengaluru: "560001",
+    Hubballi: "580020",
+    Mangaluru: "575001",
+    Mysuru: "570001",
+  },
+  "tamil nadu": {
+    Chennai: "600001",
+    Coimbatore: "641001",
+    Madurai: "625001",
+    Salem: "636001",
+    Tiruchirappalli: "620001",
+  },
+  puducherry: { Puducherry: "605001" },
+  kerala: {
+    Kochi: "682001",
+    Kozhikode: "673001",
+    Thiruvananthapuram: "695001",
+  },
+  "west bengal": { Asansol: "713301", Kolkata: "700001", Siliguri: "734001" },
+  odisha: { Bhubaneswar: "751001", Cuttack: "753001" },
+  assam: { Guwahati: "781001" },
+  bihar: { Patna: "800001" },
+  jharkhand: { Dhanbad: "826001", Jamshedpur: "831001", Ranchi: "834001" },
+};
+/** Cities of more than one state, or maybe so: their name tells no state. */
+const stateless = [
+  "Aurangabad",
+  "Durgapur",
+  "Kota",
+  "Raipur",
+  "Secunderabad",
+  "Srinagar",
+  "Udaipur",
+];
+/** An area without a city, in a PIN that only one state has. */
+const far = { "madhya pradesh": "302001", other: "462001" };
+
+test("every city of the list has its state and a real PIN there, or no state", () => {
+  const listed = Object.entries(citiesByState).flatMap(([state, names]) =>
+    names.split(";").map((names) => `${state}: ${names.split(",")[0]}`),
+  );
+  const expected = [
+    ...Object.entries(cityPins).flatMap(([state, names]) =>
+      Object.keys(names).map((name) => `${state}: ${name}`),
+    ),
+    ...stateless.map((name) => `: ${name}`),
+  ];
+  assert.deepEqual(listed.sort(), expected.sort());
+});
+
+for (const [state, names] of Object.entries(cityPins))
+  test(`without a city in the area, cities of ${state} are another place only where the PIN isn't theirs`, () => {
+    for (const [name, pin] of Object.entries(names)) {
+      assert.ok(pinFits(state, pin), name);
+      const text = `8 mins\nSector 5, ${name}`;
+      assert.ok(!sure("Sector 5", pin, text).some(Boolean), name);
+      const away = state === "madhya pradesh" ? far[state] : far.other;
+      assert.ok(sure("Sector 5", away, text).every(Boolean), name);
+      assert.ok(sure(undefined, away, text).every(Boolean), name);
+      // Only as a whole part, as ever.
+      assert.ok(!sure("Sector 5", away, `${name} Road`).some(Boolean), name);
+    }
+  });
+
+test("for an area without a city, a PIN tells the state only if no other state has its beginning", () => {
+  for (const [pin, city, other] of [
+    ["110005", "Noida", true],
+    ["110005", "Gurugram", true],
+    ["110005", "New Delhi", false],
+    ["122009", "Noida", true],
+    ["122009", "New Delhi", true],
+    ["122009", "Gurugram", false],
+    ["201301", "Gurugram", true],
+    ["201301", "New Delhi", true],
+    ["201301", "Noida", false],
+    // Known limit: two cities of one state.
+    ["122009", "Faridabad", false],
+    ["560001", "Mysuru", false],
+    // 24 is in Uttar Pradesh and Uttarakhand, 40 in Maharashtra and Goa, 16 in Punjab and Chandigarh.
+    ["244001", "Jaipur", false],
+    ["400001", "Jaipur", false],
+    ["160017", "Jaipur", false],
+  ] as const)
+    for (const locality of ["Sector 5", "Sector 5, Sample Road"])
+      assert.ok(
+        sure(locality, pin, `8 mins\nSector 5, ${city}`).every(
+          (is) => is === other,
+        ),
+        `${pin} ${city}`,
+      );
+  // Beside a city that may be the user's own, another one proves nothing.
+  for (const city of ["Noida", "Delhi"])
+    assert.ok(
+      !sure("Sector 5", "122009", `Gurugram, ${city}`).some(Boolean),
+      city,
+    );
+});
+
+test("a city whose name is in two states tells nothing about a PIN", () => {
+  for (const name of stateless)
+    for (const pin of [...Object.values(far), "110005", "560001"])
+      assert.ok(
+        !sure("Sector 5", pin, `Sector 5, ${name}`).some(Boolean),
+        name,
+      );
+});
+
+const neighbours = [
+  ["Hyderabad", "500001", "Secunderabad", "500003"],
+  ["Mumbai", "400001", "Navi Mumbai", "400703"],
+  ["Mumbai", "400001", "Thane", "400601"],
+  ["Navi Mumbai", "400703", "Thane", "400601"],
+  ["Noida", "201301", "Greater Noida", "201310"],
+  ["Chandigarh", "160017", "Mohali", "160055"],
+  ["Mohali", "160055", "Zirakpur", "140603"],
+  // Here the PIN tells: 140603 is none of Chandigarh's.
+  ["Chandigarh", "160017", "Zirakpur", "140603"],
+] as const;
+test("a neighbour city that addresses use too is doubtful, but its PIN or another state isn't", () => {
+  for (const [a, pinA, b, pinB] of neighbours)
+    for (const [city, pin, shown, otherPin] of [
+      [a, pinA, b, pinB],
+      [b, pinB, a, pinA],
+    ] as const) {
+      const from = `Sector 5, ${city}`;
+      const why = `${city} reads ${shown}`;
+      for (const text of [`Sector 5, ${shown}`, `8 mins\n${shown}`])
+        assert.ok(!sure(from, pin, text).some(Boolean), why);
+      for (const text of [
+        `Sector 5, ${shown} ${otherPin}`,
+        `Sector 5, ${shown}, Kerala`,
+        `${shown}, Jaipur`,
+      ])
+        assert.ok(sure(from, pin, text).every(Boolean), `${why}: ${text}`);
+    }
+});
+
+test("a neighbour city stays in doubt whatever the PIN says, also without a city in the area", () => {
+  for (const [a, pinA, b, pinB] of neighbours)
+    for (const [pin, shown] of [
+      [pinA, b],
+      [pinB, a],
+    ] as const)
+      assert.ok(
+        !sure("Sector 5", pin, `Sector 5, ${shown}`).some(Boolean),
+        `${pin} reads ${shown}`,
+      );
+});
+
+test("cities that are only near each other stay different", () => {
+  const near = [
+    ["Delhi", "110005"],
+    ["Gurugram", "122009"],
+    ["Faridabad", "121001"],
+    ["Noida", "201301"],
+    ["Ghaziabad", "201001"],
+  ] as const;
+  for (const [city, pin] of near)
+    for (const [shown] of near)
+      assert.ok(
+        sure(`Sector 5, ${city}`, pin, `Sector 5, ${shown}`).every(
+          (is) => is === (shown !== city),
+        ),
+        `${city} reads ${shown}`,
+      );
+  assert.ok(sure("Sector 5, Chandigarh", "160017", "Panchkula").every(Boolean));
+  assert.ok(sure("Sector 5, Panchkula", "134109", "Chandigarh").every(Boolean));
 });
 
 test("only a whole answer of the page is a header", () => {

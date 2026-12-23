@@ -57,16 +57,57 @@ export function parseHeader(json: string): Header | null {
   }
 }
 
-// Each city with its other names. A city that isn't here reads as a locality: then the user has to notice it.
-const cities =
-  `Agra;Ahmedabad;Ajmer;Aligarh;Amritsar;Asansol;Aurangabad,Chhatrapati Sambhajinagar;Bareilly;Belagavi,Belgaum;Bengaluru,Bangalore;Bhopal;Bhubaneswar;Bikaner;Chandigarh;Chennai;Coimbatore;Cuttack;Dehradun;Delhi,New Delhi;Dhanbad;Durgapur;Faridabad;Ghaziabad;Goa;Greater Noida;Guntur;Gurugram,Gurgaon;Guwahati;Gwalior;Haridwar;Hubballi,Hubli;Hyderabad;Indore;Jabalpur;Jaipur;Jalandhar;Jammu;Jamshedpur;Jhansi;Jodhpur;Kanpur;Kochi,Cochin;Kolhapur;Kolkata,Calcutta;Kota;Kozhikode,Calicut;Lucknow;Ludhiana;Madurai;Mangaluru,Mangalore;Meerut;Mohali;Moradabad;Mumbai,Bombay;Mysuru,Mysore;Nagpur;Nashik,Nasik;Navi Mumbai;Noida;Panchkula;Panipat;Patna;Prayagraj,Allahabad;Puducherry,Pondicherry;Pune;Raipur;Rajkot;Ranchi;Salem;Secunderabad;Siliguri;Srinagar;Surat;Thane;Thiruvananthapuram,Trivandrum;Tiruchirappalli,Trichy;Udaipur;Vadodara,Baroda;Varanasi;Vijayawada;Visakhapatnam,Vizag;Warangal;Zirakpur`
-    .split(";")
-    .flatMap((entry) => {
+/**
+ * The known cities by state, each with its other names. A city that isn't here reads as a locality: then the user has to notice it.
+ * Those under "" have their name in more than one state, or may have: they tell nothing about a PIN.
+ */
+export const citiesByState: Record<string, string> = {
+  delhi: "Delhi,New Delhi",
+  haryana: "Faridabad;Gurugram,Gurgaon;Panchkula;Panipat",
+  punjab: "Amritsar;Jalandhar;Ludhiana;Mohali;Zirakpur",
+  chandigarh: "Chandigarh",
+  "jammu kashmir": "Jammu",
+  "uttar pradesh":
+    "Agra;Aligarh;Bareilly;Ghaziabad;Greater Noida;Jhansi;Kanpur;Lucknow;Meerut;Moradabad;Noida;Prayagraj,Allahabad;Varanasi",
+  uttarakhand: "Dehradun;Haridwar",
+  rajasthan: "Ajmer;Bikaner;Jaipur;Jodhpur",
+  gujarat: "Ahmedabad;Rajkot;Surat;Vadodara,Baroda",
+  maharashtra:
+    "Kolhapur;Mumbai,Bombay;Nagpur;Nashik,Nasik;Navi Mumbai;Pune;Thane",
+  goa: "Goa",
+  "madhya pradesh": "Bhopal;Gwalior;Indore;Jabalpur",
+  telangana: "Hyderabad;Warangal",
+  "andhra pradesh": "Guntur;Vijayawada;Visakhapatnam,Vizag",
+  karnataka:
+    "Belagavi,Belgaum;Bengaluru,Bangalore;Hubballi,Hubli;Mangaluru,Mangalore;Mysuru,Mysore",
+  "tamil nadu": "Chennai;Coimbatore;Madurai;Salem;Tiruchirappalli,Trichy",
+  puducherry: "Puducherry,Pondicherry",
+  kerala: "Kochi,Cochin;Kozhikode,Calicut;Thiruvananthapuram,Trivandrum",
+  "west bengal": "Asansol;Kolkata,Calcutta;Siliguri",
+  odisha: "Bhubaneswar;Cuttack",
+  assam: "Guwahati",
+  bihar: "Patna",
+  jharkhand: "Dhanbad;Jamshedpur;Ranchi",
+  "": "Aurangabad,Chhatrapati Sambhajinagar;Durgapur;Kota;Raipur;Secunderabad;Srinagar;Udaipur",
+};
+const cities = Object.entries(citiesByState)
+  .flatMap(([state, entries]) =>
+    entries.split(";").flatMap((entry) => {
       const names = entry.split(",");
-      return names.map((name) => ({ name, city: words(names[0] ?? "") }));
-    })
-    // "Navi Mumbai" is found before "Mumbai".
-    .sort((a, b) => b.name.length - a.name.length);
+      const city = words(names[0] ?? "");
+      return names.map((name) => ({ name, city, state }));
+    }),
+  )
+  // "Navi Mumbai" is found before "Mumbai".
+  .sort((a, b) => b.name.length - a.name.length);
+
+/** Addresses there are written with either name, so one never proves that a store is set to the other. */
+const neighbours = [
+  ["hyderabad", "secunderabad"],
+  ["mumbai", "navi mumbai", "thane"],
+  ["noida", "greater noida"],
+  ["chandigarh", "mohali", "zirakpur"],
+];
 
 /** The known cities in a text, longest name first, each found only once. */
 function citiesIn(text: string) {
@@ -80,10 +121,27 @@ function citiesIn(text: string) {
   });
 }
 
-/** The known cities that stand alone between commas: "Old Delhi Road" isn't one. */
-function wholeCities(...texts: string[]) {
-  const parts = texts.flatMap((text) => text.split(",")).map(words);
+const commaParts = (text: string) => text.split(/[,⌄|•·]/);
+// What stands before the place on its line. A line break alone ends no part: "Delhi" over "Road" is one road.
+const lead =
+  /^(?:(?:deliver(?:y|ing)?(?: to| in)?|\d+ min(?:s|utes?)?|in|to|home|work|office|other)\b ?)+/;
+/** The parts of a text that may be a whole place. Before a dash there may be a road: "Mumbai - Pune Highway". */
+const wholeParts = (text: string) =>
+  commaParts(text).map((part) =>
+    words(part.replace(/^.*\s[-–]\s/s, "")).replace(lead, ""),
+  );
+/** The known cities that stand alone in their part: "Old Delhi Road" isn't one. */
+function wholeCities(parts: string[]) {
   return cities.filter(({ name }) => parts.includes(words(name)));
+}
+/** The PIN that ends a part, unless it may be a house number. */
+function endPin(part: string) {
+  const [, before = "", pin = ""] =
+    /^(.*?)(?<!\d)([1-9]\d{2}[^\S\n]*\d{3})\s*(?:india\s*)?$/is.exec(part) ??
+    [];
+  return /\b(?:plot|flat|house|tower|sco)\b\W*(?:\w+\W+)?$/i.test(before)
+    ? ""
+    : pin.replace(/\D/g, "");
 }
 
 // Words of labels, buttons and prompts, a few of them in Hindi. Text that holds nothing else names no place.
@@ -121,50 +179,74 @@ export function placeOf(
     ours,
     sure,
   });
-  const pin = all
-    .match(/(?<!\d)\d{3}[^\S\n]*[-‐‑–]?[^\S\n]*\d{3}(?!\d)/g)
-    ?.map((found) => found.replace(/\D/g, ""))
-    .find((found) => found !== area.pin);
-  if (pin) return other(pin, true);
+  const visible = [header.text, header.label];
+  const against: ReturnType<typeof other>[] = [];
+  const pins =
+    all
+      .match(/(?<!\d)\d{3}[^\S\n]*[-‐‑–]?[^\S\n]*\d{3}(?!\d)/g)
+      ?.map((found) => found.replace(/\D/g, "")) ?? [];
+  const pin = pins.find((found) => found !== area.pin);
+  if (pin) {
+    const sure = pins.includes(area.pin)
+      ? ""
+      : visible.flatMap(commaParts).map(endPin).find(Boolean);
+    against.push(other(sure || pin, !!sure));
+  }
   // The area's own name may hold a city: "Delhi Gate" isn't Delhi.
   const isCity = citiesIn(own).some(({ name }) => words(name) === own);
   let left = ` ${words(all)} `.replace(/ (?:delhi )?ncr /g, " | ");
   if (own && !isCity) left = left.replaceAll(` ${own} `, " | ");
-  const alone = wholeCities(header.text, header.label);
-  const mine = wholeCities(locality);
-  // Without the user's own city, or beside it, a city's name proves nothing. Delhi is a state too: the PIN tells.
-  const known =
-    !!mine.length &&
-    !alone.some(({ city }) => mine.some((m) => m.city === city));
-  const against = citiesIn(left.replaceAll("|", "x"))
-    .filter(({ city }) =>
+  const parts = visible.flatMap(wholeParts);
+  const alone = wholeCities(parts);
+  // Typed without a comma, the area ends in its city: "Delhi Road" has none.
+  const mine = rest
+    ? wholeCities(wholeParts(locality))
+    : ownCities.filter(({ name }) =>
+        ` ${words(locality)}`.endsWith(` ${words(name)}`),
+      );
+  // Without the user's own city the PIN tells the state, if no other state has PINs that begin like it.
+  const states = Object.keys(statePrefixes).filter((s) => pinFits(s, area.pin));
+  const home = !mine.length && states.length === 1 ? states[0] : undefined;
+  const maybeMine = (c: { city: string; state: string }) =>
+    c.state === home || mine.some((m) => m.city === c.city);
+  // Beside the user's own city another one's name proves nothing. Delhi is a state too: the PIN tells.
+  const beside = alone.some(maybeMine);
+  const provesOther = (city: string, state: string) =>
+    !beside &&
+    (alsoCity.test(city) || !!mine.length || (!!home && !!state)) &&
+    !neighbours.some(
+      (names) =>
+        names.includes(city) &&
+        cities.some((c) => names.includes(c.city) && maybeMine(c)),
+    );
+  for (const { name, city, state } of citiesIn(left.replaceAll("|", "x")))
+    if (
       alsoCity.test(city)
         ? !pinFits(city, area.pin)
-        : !ownCities.some((mine) => mine.city === city),
+        : !ownCities.some((mine) => mine.city === city)
     )
-    .map(({ name, city }) =>
-      other(
-        name,
-        alone.some((whole) => whole.name === name) &&
-          (alsoCity.test(city) || known),
-        ownCities.length ? rest.split(",")[0]?.trim() || area.pin : area.pin,
-      ),
-    );
+      against.push(
+        other(
+          name,
+          alone.some((whole) => whole.name === name) &&
+            provesOther(city, state),
+          ownCities.length ? rest.split(",")[0]?.trim() || area.pin : area.pin,
+        ),
+      );
   left = left
     .replaceAll(" orissa ", " odisha ")
     .replace(/ (jammu|andaman|dadra|haveli|daman) and (?=\p{L})/gu, " $1 ");
-  const states = [header.text, header.label]
-    .flatMap((text) => text.split(","))
-    .map((part) => stateName(words(part)));
+  const shownStates = parts.map(stateName);
   for (const state of Object.keys(statePrefixes))
     if (left.includes(` ${state} `) && !pinFits(state, area.pin))
       against.push(
         other(
           state.replace(/\b\p{L}/gu, (letter) => letter.toUpperCase()),
-          states.includes(state),
+          shownStates.includes(state) &&
+            (!alsoCity.test(state) || provesOther(state, state)),
         ),
       );
-  const [first] = [...against].sort((a, b) => Number(b.sure) - Number(a.sure));
+  const [first] = against.sort((a, b) => Number(b.sure) - Number(a.sure));
   if (first) return first;
   if (!locality) return { says: "nothing" };
   // A digit of another script could be a PIN this can't check.
@@ -176,7 +258,7 @@ export function placeOf(
     signIn.test(words(all))
   )
     return { says: "nothing" };
-  const visible = words(header.text).replaceAll(" ", "");
+  const shown = words(header.text).replaceAll(" ", "");
   const names = kept(provider, header)
     .flatMap((part) => part.split(/[\n,⌄|•·]| [-–] /))
     .map((part) => words(part).replace(/^deliver(?:y|ing)? (?:to|in)\b ?/, ""));
@@ -185,7 +267,7 @@ export function placeOf(
     names.some(
       (part) =>
         // A drawing's title or hidden text isn't what the user confirms. The pieces may touch.
-        visible.includes(part.replaceAll(" ", "")) &&
+        shown.includes(part.replaceAll(" ", "")) &&
         ![time, region].some((known) => known.test(part)) &&
         part
           .split(" ")

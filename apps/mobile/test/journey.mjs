@@ -31,12 +31,13 @@ const app = (fees) =>
 const noop = () => {};
 const subscribe = () => ({ remove: noop });
 const watching = new Set();
+const announced = [];
 const native = {
   Platform: { OS: "ios" },
   Easing: { out: noop },
   Appearance: { getColorScheme: () => "light" },
   AccessibilityInfo: {
-    announceForAccessibility: noop,
+    announceForAccessibility: (text) => announced.push(text),
     sendAccessibilityEvent: noop,
     isReduceMotionEnabled: async () => true,
     addEventListener: subscribe,
@@ -340,6 +341,8 @@ export async function launch(
     /** What the app hands to its store list. */
     list: () => root.root.find((n) => n.type?.name === "ConnectStores").props,
     requests,
+    /** What a screen reader was told, in all tests of this file. */
+    announced,
     search,
     labels,
     label,

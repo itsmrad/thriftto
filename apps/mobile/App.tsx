@@ -699,13 +699,7 @@ function Compare() {
   const products = showing && searched ? matches.products : [];
   /** An open sheet shows the current offers, so a store that answers late counts. */
   const latest = (opened: ProductPacks) =>
-    matches.products.find((product) => product.key === opened.key) ?? {
-      ...opened,
-      packs: opened.packs.map((pack) => ({
-        ...pack,
-        items: pack.items.filter((item) => !elsewhere.includes(item.provider)),
-      })),
-    };
+    matches.products.find((product) => product.key === opened.key) ?? opened;
   /** Also the stores whose dropped price a sheet still shows. */
   const unsureOn = (product: ProductPacks) => [
     ...unshown,
@@ -907,8 +901,13 @@ function Compare() {
       done: (items) => {
         if (run.current !== current) return;
         run.current = null;
+        // Which stores are elsewhere may have changed since the search began.
+        const count = items.filter(
+          (item) =>
+            score(item) && !wereElsewhere.current.includes(item.provider),
+        ).length;
         AccessibilityInfo.announceForAccessibility(
-          `${items.filter(score).length} prices from your stores`,
+          `${count} prices from your stores`,
         );
       },
     });
@@ -1324,6 +1323,18 @@ function Compare() {
     for (const provider of PROVIDERS)
       if (before.includes(provider) !== elsewhere.includes(provider))
         dropPrices(provider);
+    // For good, as the price would come back with the store. A sheet with nothing left closes.
+    const without = (opened: ProductPacks | undefined) => {
+      const packs = opened?.packs
+        .map((pack) => ({
+          ...pack,
+          items: pack.items.filter((i) => !elsewhere.includes(i.provider)),
+        }))
+        .filter((pack) => pack.items.length);
+      return opened && packs?.length ? { ...opened, packs } : undefined;
+    };
+    setAddFor(without);
+    setDetails(without);
   });
   // What was read before belongs to another place, both when a store turns out to be elsewhere and when it is back.
   // biome-ignore lint/correctness/useExhaustiveDependencies: It runs when a store leaves or comes back.
@@ -1675,6 +1686,7 @@ function Compare() {
               ask={ask}
               cart={cart}
               connected={counting}
+              elsewhere={connected.filter((p) => elsewhere.includes(p))}
               unconfirmed={unshown}
               rechecking={doubted}
               reduced={reduced}
