@@ -299,7 +299,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           const restored = JSON.parse(raw);
           if (restored?.scope !== scope)
             return setStates((previous) => previous ?? {});
-          // Saved before rule 1, the area's name alone confirmed these two: once more.
+          // The area's name alone confirmed Zepto and Minutes before rule 1, Blinkit and BigBasket before rule 2: once more.
           // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
           const listed = Array.isArray(restored.unshown);
           const doubted: readonly string[] =
@@ -307,9 +307,11 @@ export function useConnected(ready: boolean, area: Area | undefined) {
               ? PROVIDERS
               : [
                   ...(listed ? restored.unshown : []),
-                  ...(restored.placeRule === 1
+                  ...(restored.placeRule === 2
                     ? []
-                    : ["zepto", "flipkart-minutes"]),
+                    : restored.placeRule === 1
+                      ? ["blinkit", "bigbasket"]
+                      : ["blinkit", "bigbasket", "zepto", "flipkart-minutes"]),
                 ];
           setUnshown((previous) => [
             ...previous,
@@ -332,7 +334,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     if (ready && list === "read" && states)
       void AsyncStorage.setItem(
         CONNECTED_KEY,
-        JSON.stringify({ ...states, scope, unshown, placeRule: 1 }),
+        JSON.stringify({ ...states, scope, unshown, placeRule: 2 }),
       ).catch(() => undefined);
   }, [ready, list, states, scope, unshown]);
   const connected = useMemo(
