@@ -9,8 +9,8 @@ const app =
   process.env.THRIFTTO_BUNDLE_APP ??
   join(dirname(fileURLToPath(import.meta.url)), "..");
 const scripts = [
-  ["locationScript", "location-inject.ts", "thriftto-location"],
-  ["locationDebugScript", "location-inject.ts", "thriftto-location"],
+  ["locationScript", "location-start.ts", "thriftto-location"],
+  ["locationDebugScript", "location-start.ts", "thriftto-location"],
   ["captureScript", "capture-inject.ts", "thriftto-capture"],
   ["listingScript", "listing-inject.ts", "__thrifttoListing"],
   ["cartScript", "cart-inject.ts", "thriftto-cart"],
@@ -38,6 +38,20 @@ for (const [name, entry, marker] of scripts) {
     : "";
   output += `export const ${name} = ${guard}${JSON.stringify(`${code}\ntrue;`)};\n`;
 }
+// Not a script of its own: the small presses in bridge.ts and cart.ts carry it.
+const cover = esbuild.buildSync({
+  absWorkingDir: app,
+  entryPoints: ["cover.ts"],
+  bundle: true,
+  minifySyntax: true,
+  format: "iife",
+  globalName: "thrifttoCover",
+  target: "es2020",
+  write: false,
+  legalComments: "none",
+}).outputFiles[0].text;
+checkScript("cover.ts", cover, "thrifttoCover", true);
+output += `export const coverScript = ${JSON.stringify(cover)};\n`;
 output += `export const pageScripts: Partial<Record<string, string>> = ${JSON.stringify(pageScripts(app))};\n`;
 output += sourceList(app);
 const leaflet = (file) =>

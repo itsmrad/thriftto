@@ -16,7 +16,8 @@ export const accountPages: Partial<Record<Provider, string>> = {
 const minutesChip =
   '[data-testid="account-chip"],a[href="/account/"],a[href^="/account/?"]';
 
-const controls: Record<Provider, string> = {
+/** Each store's account control, for a guest and for a user. */
+export const controls: Record<Provider, string> = {
   blinkit: '[class*="ProfileButton__Text"]',
   zepto: '[data-testid="login-btn"],[data-testid="account-btn"]',
   instamart:
@@ -34,15 +35,21 @@ export function observeSession(
   doc: Document,
   provider: Provider,
   accountPage = false,
+  /** Ask only the account control, where a sign-in beside a name proves neither. */
+  controlOnly = false,
 ): Session | undefined {
   let signed = false;
   let guest = false;
   let account = false;
+  // Words on the account control beyond the plain ones, perhaps a name.
+  let named = false;
   let edit = false;
   let addresses = false;
   const candidates = new Set(
     doc.querySelectorAll<HTMLElement>(
-      `${controls[provider]},header a,nav [aria-label],button,[role="button"]`,
+      controlOnly
+        ? controls[provider]
+        : `${controls[provider]},header a,nav [aria-label],button,[role="button"]`,
     ),
   );
   if (accountPage) {
@@ -109,11 +116,17 @@ export function observeSession(
       accountChip ||
       el.matches(controls[provider]) ||
       /^(?:(?:my|your) )?(?:account|profile|orders)$/i.test(label)
-    )
+    ) {
       account = true;
+      named ||=
+        !!label &&
+        !/^(?:(?:my|your) )?(?:account|profile|orders)(?: & lists)?$/i.test(
+          label,
+        );
+    }
   }
   signed ||= edit && addresses;
-  if (guest) return "guest";
+  if (guest) return controlOnly && (signed || named) ? "unclear" : "guest";
   if (signed) return "signed-in";
   return account ? "unclear" : undefined;
 }
