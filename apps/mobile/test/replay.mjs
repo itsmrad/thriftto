@@ -1433,7 +1433,7 @@ for (const engine of [chromium, webkit]) {
         page.setDefaultTimeout(12000);
         await replay(page, store);
       });
-    for (const { store, chip, href } of stores.filter(
+    for (const { store, chip, ...rest } of stores.filter(
       (s) => takesItself(s.store) || ["jiomart", "zepto"].includes(s.store),
     ))
       await t.test(
@@ -1444,7 +1444,8 @@ for (const engine of [chromium, webkit]) {
           // The app itself waits 22 seconds.
           page.setDefaultTimeout(22000);
           const started = Date.now();
-          await locationReplay(page, store, chip, href, true);
+          const { url } = fixturePage({ store, ...rest });
+          await locationReplay(page, store, chip, url, true);
           t.diagnostic(`ended after ${Date.now() - started} ms`);
         },
       );
