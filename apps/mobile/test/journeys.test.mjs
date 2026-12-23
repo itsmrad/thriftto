@@ -6802,3 +6802,26 @@ test("a sign-in asked for on a page opened from the cart leaves the waiting set-
   await runSetup(ui, placed);
   assert.equal(loadsByStore(ui).blinkit, blinkit);
 });
+
+test("an Instamart search for a name with an apostrophe reads its page", async (t) => {
+  const ui = await launch(t, false, ["instamart"]);
+  await ui.change("Search groceries", "lay's");
+  await ui.press("Compare prices");
+  const web = pageOf(ui, "swiggy");
+  // A page's own address has %27 where encodeURIComponent leaves an apostrophe.
+  const url = new URL(web.source.uri).href;
+  assert.match(url, /lay%27s$/);
+  assert.equal(
+    web.onShouldStartLoadWithRequest({ url, isTopFrame: true }),
+    true,
+  );
+  await act(async () => web.onLoadStart({ nativeEvent: { url } }));
+  assert.ok(
+    pageOf(ui, "swiggy"),
+    "the page was closed as if it had gone elsewhere",
+  );
+  assert.doesNotMatch(
+    ui.labels().join(),
+    /Instamart: The store page didn’t load/,
+  );
+});
