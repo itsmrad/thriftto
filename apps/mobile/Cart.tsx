@@ -1468,39 +1468,39 @@ export function CartSheet({
                       {locked ? "Check cart" : "Checkout"} on {name}
                     </Text>
                   </Button>
-                  {!locked && items.some(needsReview) && (
-                    <Button
-                      accessibilityLabel={`Check cart on ${name}`}
-                      disabled={busy}
-                      onPress={() => proceed(provider)}
-                      style={s.left}
-                    >
-                      <Text style={s.action}>Check cart on {name}</Text>
-                    </Button>
-                  )}
-                  {!items.some(needsReview) && (
-                    <Button
-                      accessibilityLabel={`Mark ${name} order done and clear it`}
-                      disabled={busy}
-                      onPress={() => {
-                        update((current) => clearStore(current, provider));
-                        if (orders) {
-                          setMessage("");
-                          setOrders(following);
-                        }
-                      }}
-                      style={s.left}
-                    >
-                      <Text style={s.action}>
-                        {following
-                          ? "Mark done · Next store"
-                          : orders
-                            ? "Mark done · Finish"
-                            : "Mark done"}
-                      </Text>
-                    </Button>
-                  )}
                 </>
+              )}
+              {(out || !locked) && items.some(needsReview) && (
+                <Button
+                  accessibilityLabel={`Check cart on ${name}`}
+                  disabled={busy}
+                  onPress={() => proceed(provider)}
+                  style={s.left}
+                >
+                  <Text style={s.action}>Check cart on {name}</Text>
+                </Button>
+              )}
+              {!out && !items.some(needsReview) && (
+                <Button
+                  accessibilityLabel={`Mark ${name} order done and clear it`}
+                  disabled={busy}
+                  onPress={() => {
+                    update((current) => clearStore(current, provider));
+                    if (orders) {
+                      setMessage("");
+                      setOrders(following);
+                    }
+                  }}
+                  style={s.left}
+                >
+                  <Text style={s.action}>
+                    {following
+                      ? "Mark done · Next store"
+                      : orders
+                        ? "Mark done · Finish"
+                        : "Mark done"}
+                  </Text>
+                </Button>
               )}
             </View>
           );

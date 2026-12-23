@@ -4253,12 +4253,15 @@ test("the results name a store that is elsewhere as the one to fix, and its rows
 });
 
 test("“Blinkit needs attention” leads to the page where its place is changed", async (t) => {
-  const ui = await inGurugram(t);
+  // Blinkit is the only store in need, as the others are all connected and answer.
+  const ui = await inGurugram(t, PROVIDERS);
   await visitBlinkit(ui, bagh);
   await ui.search();
-  await ui.capture("blinkit", [milk("blinkit", 0, 10)]);
-  await ui.capture("zepto", [milk("zepto", 0, 30)]);
-  await ui.press(/ need attention$/);
+  await answerAll(ui, {
+    ...Object.fromEntries(PROVIDERS.map((store) => [store, []])),
+    zepto: [milk("zepto", 0, 30)],
+  });
+  await ui.press("Blinkit needs attention");
   assert.match(ui.text(), /Set your delivery location on Blinkit to PIN/);
 });
 
@@ -4372,6 +4375,51 @@ test("another place after the yes marks the store again at once, and the yes is 
     ui.label(/^Blinkit, Connected.*Location not confirmed$/);
     t.mock.timers.reset();
   }
+});
+
+test("what is already in the cart of a store that is elsewhere can still be checked there, and nothing more is added", async (t) => {
+  const first = await mixedCart(t);
+  await visitBlinkit(first, bagh);
+  const saved = JSON.parse(first.saved.get("thriftto.cart"));
+  for (const [change, there] of [
+    [{}, false],
+    [{ added: 1 }, true],
+    [{ uncertain: true }, true],
+  ]) {
+    first.saved.set(
+      "thriftto.cart",
+      JSON.stringify(
+        saved.map((item) =>
+          item.provider === "blinkit" ? { ...item, ...change } : item,
+        ),
+      ),
+    );
+    t.mock.timers.reset();
+    t.mock.timers.enable({
+      apis: ["setTimeout", "setInterval", "Date"],
+      now: Date.parse("2026-01-01T09:00:00Z"),
+    });
+    const ui = await restart(t, first, undefined, dlf);
+    await ui.press(/^View cart/);
+    assert.match(cartText(ui), /Not in the total/);
+    assert.equal(has(ui, "Check cart on Blinkit"), there);
+    assert.ok(!has(ui, "Checkout on Blinkit"));
+    assert.ok(!has(ui, "Mark Blinkit order done and clear it"));
+    if (!there) continue;
+    await ui.press("Check cart on Blinkit");
+    assert.ok(ui.webs().some((web) => web.source.uri.includes("blinkit")));
+  }
+});
+
+test("“needs attention” with several stores opens the first one's page, as for any other reason", async (t) => {
+  const ui = await inGurugram(t, PROVIDERS);
+  await visitBlinkit(ui, bagh);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 10)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  for (let i = 0; i < 20 && ui.webs().length; i++) await ui.tick(60_000);
+  await ui.press(/^\d stores need attention$/);
+  assert.match(ui.text(), /Set your delivery location on Blinkit to PIN/);
 });
 
 test("a list and a checkout say why a store that is elsewhere isn't asked, never that it isn't connected", async (t) => {
