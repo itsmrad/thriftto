@@ -1122,6 +1122,32 @@ export function StorePage({
     setNotice({ text: ATTENTION_TEXT[reason], failed: true });
     if (busy && pauses) pause();
   }
+  /** At checkout: a refusal, a check or an error page is on screen ("here"), or the store went on from it ("left"). */
+  const noCart = useRef<"here" | "left">(undefined);
+  /** Such a page shows no cart, so nobody can have checked it there. */
+  function hideCart(said: Notice) {
+    noCart.current = "here";
+    setLoaded(false);
+    setNotice(said);
+  }
+  /** At checkout, when a page's load ended: whether the store may show its cart there. */
+  function mayShowCart(url: string) {
+    if (checkRedirect(url)) {
+      hideCart({
+        text: `Finish the check on ${name}. If the button for your cart stays gray, close this page and open it again.`,
+        short: "Finish the check, then close and reopen",
+      });
+      if (!settled.current) stop("captcha");
+      return false;
+    }
+    // A page can also report an end for a mere change of its own address.
+    if (noCart.current === "here") return false;
+    if (noCart.current && !payHost(page.provider, URL.parse(url)?.host ?? ""))
+      return false;
+    noCart.current = undefined;
+    setNotice(QUIET);
+    return true;
+  }
   /** `done`: the user says the place is set, so prices may follow without proof of it. */
   const saidDone = useRef(false);
   /** The user picks on the store's own page: from here its header is read, slowly and without a press. */
@@ -1525,7 +1551,11 @@ export function StorePage({
               if (code) return;
             }
             dropSignIn();
-            setLoaded(false);
+            // Not every start at checkout gets an end, and the cart may still be on the screen: see `noCart`.
+            if (page.mode !== "checkout") setLoaded(false);
+            // On Android the page is there when its start is reported, and a change of address has no end.
+            else if (!design.ios)
+              setCheckoutLogin(signInRedirect(page.uri, nativeEvent.url));
             // The reload cut the first look off: once more, but never in a loop, and in the setup not after a choice.
             const again =
               !restarted.current &&
@@ -1767,10 +1797,22 @@ export function StorePage({
             setJobs([]);
             setLoaded(false);
             setNotice(UNLOADED);
+            // On iOS the page before it stays.
+            noCart.current &&= "here";
             fallback("retry");
           },
           onHttpError: ({ nativeEvent }) => {
             clearTimeout(silence.current);
+            if (page.mode === "checkout")
+              hideCart(
+                refusedStatus(nativeEvent.statusCode)
+                  ? {
+                      text: `${name} didn’t show your cart. Close this page and try again later.`,
+                      short: "Couldn’t show your cart. Try later.",
+                      failed: true,
+                    }
+                  : UNLOADED,
+              );
             // Only the main page reports here, wherever on the store it is.
             if (settled.current) return;
             if (refusedStatus(nativeEvent.statusCode)) {
@@ -1795,6 +1837,10 @@ export function StorePage({
             if (identity.wait(() => load(event))) return;
             if (endless("load", shown.current)) return setLoaded(true);
             noteSignIn(event.nativeEvent.url);
+            if (page.mode === "checkout") {
+              if (!mayShowCart(shown.current)) return;
+              setCheckoutLogin(signInRedirect(page.uri, shown.current));
+            }
             // Done must work after a refusal: the user's tap is what tries again.
             if (settled.current || halted.current) return setLoaded(true);
             if (checkRedirect(event.nativeEvent.url)) {
@@ -1858,8 +1904,6 @@ export function StorePage({
                 openStoreControl(page.provider, coverScript),
               );
             }
-            if (page.mode === "checkout")
-              setCheckoutLogin(signInRedirect(page.uri, event.nativeEvent.url));
             if (page.mode !== "checkout" || opened.current) return;
             const script = openCartDrawer(
               page.provider,
@@ -1897,6 +1941,16 @@ export function StorePage({
               page.provider,
               !signIn,
             );
+            // Only a new page asks here first. Nothing says so for a form or a way back: then it stays "here".
+            if (
+              noCart.current &&
+              request.isTopFrame !== false &&
+              !(
+                request.url.includes("#") &&
+                request.url.split("#")[0] === shown.current.split("#")[0]
+              )
+            )
+              noCart.current = decision === "load" ? "left" : "here";
             if (decision === "load") return true;
             if (decision === "external") confirmExternal(request.url);
             return false;
@@ -2201,7 +2255,7 @@ export function StorePage({
           {reconcile && (
             <Button
               accessibilityLabel={`I checked my cart on ${name}`}
-              disabled={!loaded}
+              disabled={!loaded || checkoutLogin}
               onPress={reconcile}
               style={[s.done, s.stripButton]}
             >

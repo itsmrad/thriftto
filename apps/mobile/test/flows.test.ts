@@ -10093,3 +10093,195 @@ test("a long place ends in dots after the words that say what to do, on one line
   assert.equal(props.ellipsizeMode ?? "tail", "tail");
   act(() => zepto.renderer.unmount());
 });
+
+for (const ios of [false, true])
+  test(`at checkout "I checked my cart" stays usable after ${ios ? "a move that ends outside thriftto (iPhone)" : "the page changes only its own address (Android)"}`, () => {
+    for (const [provider, { url: uri }] of Object.entries(
+      cart.CHECKOUT_PAGES,
+    )) {
+      const reconcile = test.mock.fn();
+      const { renderer, find } = renderScreen(
+        "Stores",
+        { page: { provider, mode: "checkout", uri }, reconcile },
+        {
+          "./ui": {
+            palette: {},
+            design: { ios },
+            Button: "button",
+            Icon: "icon",
+            Bar: "bar",
+            confirmExternal: () => {},
+          },
+          "./capture.bundle": require("../capture.bundle.ts"),
+        },
+        "StorePage",
+        false,
+        { injectJavaScript: () => {} },
+      );
+      const web = () => find("web").props;
+      const button = () =>
+        renderer.root.find((node) =>
+          /^I checked my cart on/.test(node.props.accessibilityLabel ?? ""),
+        ).props;
+      act(() => web().onLoadStart({ nativeEvent: { url: uri } }));
+      act(() => web().onLoad({ nativeEvent: { url: uri } }));
+      assert.equal(button().disabled, false, provider);
+      const next = `${new URL(uri).origin}/made-up-step?a=1`;
+      // iPhone: the store's address is let through and reported as started, then the server sends it on to a bank.
+      // That is refused, and the library reports no end for it. Android reports a start for a mere change of address.
+      if (ios)
+        assert.equal(
+          web().onShouldStartLoadWithRequest({ url: next, isTopFrame: true }),
+          true,
+        );
+      act(() => web().onLoadStart({ nativeEvent: { url: next } }));
+      if (ios)
+        act(() => {
+          assert.equal(
+            web().onShouldStartLoadWithRequest({
+              url: "https://bank.example/pay",
+              isTopFrame: true,
+            }),
+            false,
+          );
+        });
+      // The cart is still on the screen.
+      assert.equal(button().disabled, false, provider);
+      act(() => renderer.unmount());
+    }
+  });
+
+test("at checkout a refused or broken page can't be answered with I checked my cart, and the bar doesn't say to pay there", () => {
+  const wrong: string[] = [];
+  for (const [provider, { url: uri }] of Object.entries(cart.CHECKOUT_PAGES))
+    for (const answer of [403, 429, 500, 503, "check"] as const) {
+      const { renderer, find } = renderScreen(
+        "Stores",
+        { page: { provider, mode: "checkout", uri }, reconcile: () => {} },
+        { "./capture.bundle": require("../capture.bundle.ts") },
+        "StorePage",
+        false,
+        { injectJavaScript: () => {} },
+      );
+      const web = () => find("web").props;
+      const url = answer === "check" ? `${new URL(uri).origin}/challenge` : uri;
+      act(() => web().onLoadStart({ nativeEvent: { url } }));
+      if (answer !== "check")
+        act(() =>
+          web().onHttpError({ nativeEvent: { url, statusCode: answer } }),
+        );
+      // The store's error page is a page too, so its end is reported.
+      act(() => web().onLoad({ nativeEvent: { url } }));
+      const { disabled } = renderer.root.find((node) =>
+        /^I checked my cart on/.test(node.props.accessibilityLabel ?? ""),
+      ).props;
+      if (!disabled) wrong.push(`${provider} ${answer}: button`);
+      if (/choose payment and pay/.test(JSON.stringify(renderer.toJSON())))
+        wrong.push(`${provider} ${answer}: words`);
+      act(() => renderer.unmount());
+    }
+  assert.deepEqual(wrong, []);
+});
+
+test("at checkout only a page that really loaded after a refused one brings I checked my cart back", () => {
+  for (const [provider, { url: uri }] of Object.entries(cart.CHECKOUT_PAGES)) {
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page: { provider, mode: "checkout", uri }, reconcile: () => {} },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "StorePage",
+      false,
+      { injectJavaScript: () => {} },
+    );
+    const web = () => find("web").props;
+    const asks = (url: string): boolean =>
+      web().onShouldStartLoadWithRequest({ url });
+    const start = (url: string) =>
+      act(() => web().onLoadStart({ nativeEvent: { url } }));
+    const end = (url: string) =>
+      act(() => web().onLoad({ nativeEvent: { url } }));
+    const refuse = (url: string, statusCode: number) =>
+      act(() => web().onHttpError({ nativeEvent: { url, statusCode } }));
+    const locked = (what: string, is: boolean) =>
+      assert.equal(
+        renderer.root.find((node) =>
+          /^I checked my cart on/.test(node.props.accessibilityLabel ?? ""),
+        ).props.disabled,
+        is,
+        `${provider}: ${what}`,
+      );
+    const says = () => JSON.stringify(renderer.toJSON());
+    const { origin } = new URL(uri);
+    const next = `${origin}/made-up-step`;
+
+    // Android's order: the answer is known before the page is shown.
+    refuse(uri, 429);
+    start(uri);
+    end(uri);
+    locked("refused", true);
+    // That page changes its address, or jumps to a place on itself.
+    end(uri);
+    start(`${uri}#top`);
+    end(`${uri}#top`);
+    asks(`${uri}#top`);
+    end(`${uri}#top`);
+    locked("still the refused page", true);
+    // A step that ends outside thriftto leaves it on the screen.
+    assert.equal(asks(next), true);
+    assert.equal(asks("https://bank.example/pay"), false);
+    end(uri);
+    locked("a step that came to nothing", true);
+    // The store refuses again.
+    assert.equal(asks(uri), true);
+    refuse(uri, 500);
+    start(uri);
+    end(uri);
+    locked("refused again", true);
+    assert.doesNotMatch(says(), /choose payment and pay/);
+
+    assert.equal(asks(uri), true);
+    start(uri);
+    locked("not there yet", true);
+    end(uri);
+    locked("the cart", false);
+    assert.match(says(), /choose payment and pay/);
+
+    // Whatever comes after a cart that was shown.
+    assert.equal(asks(`${origin}/challenge`), true);
+    start(`${origin}/challenge`);
+    end(`${origin}/challenge`);
+    locked("a check", true);
+    assert.match(says(), /Finish the check/);
+    act(() => renderer.unmount());
+  }
+});
+
+test("at checkout the store's sign-in form isn't the cart", () => {
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "jiomart",
+        mode: "checkout",
+        uri: cart.CHECKOUT_PAGES.jiomart.url,
+      },
+      reconcile: () => {},
+    },
+    {},
+    "StorePage",
+  );
+  const web = () => find("web").props;
+  const disabled = () =>
+    renderer.root.findByProps({
+      accessibilityLabel: "I checked my cart on JioMart",
+    }).props.disabled;
+  const login = "https://www.jiomart.com/login";
+  act(() => web().onLoad({ nativeEvent: { url: login } }));
+  assert.equal(disabled(), true);
+  // Android reports no end when the page itself goes on to the cart.
+  const uri = cart.CHECKOUT_PAGES.jiomart.url;
+  act(() => web().onLoadStart({ nativeEvent: { url: uri } }));
+  act(() => web().onNavigationStateChange({ url: uri }));
+  assert.equal(disabled(), false);
+  act(() => renderer.unmount());
+});
