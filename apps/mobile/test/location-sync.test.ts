@@ -3845,6 +3845,24 @@ test("no kind of press lands on a bad page, at any store", () => {
         );
 });
 
+test("Zepto's row is pressed in its own list over the page, and not under a sheet that asks for more", () => {
+  const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:";
+  const row = (id: string, name: string, top: number) =>
+    `<div box="20 ${top} 360 60"><p box="20 ${top} 300 20">${name}</p><p id="${id}" box="20 ${top + 25} 300 20">Sample City, Maharashtra, India</p></div>`;
+  for (const [marks, box] of [
+    ["", "0 0 400 800"],
+    ['role="dialog"', "0 200 400 600"],
+  ]) {
+    const page = `<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">Select Location</h3></button></header><p box="20 100 150 40">Milk ₹27</p><div data-testid="address-modal" ${marks} box="${box}" style="${over}10"><div data-testid="address-search-input" box="20 260 360 40"><input placeholder="Search a new address" box="20 260 360 40"></div>${row("ours", "Sample Area", 400)}${row("other", "Other Area", 480)}</div>`;
+    assert.deepEqual(setUp(page, "zepto").pressed, ["ours"], marks);
+    const terms = `<div role="dialog" box="0 250 400 550" style="${over}20">Accept our terms to go on</div>`;
+    assert.deepEqual(setUp(page + terms, "zepto"), {
+      pressed: [],
+      state: "manual",
+    });
+  }
+});
+
 test("none of those pages ends as synced under its sheet, at any store", () => {
   for (const provider of PROVIDERS_HERE)
     for (const words of [
