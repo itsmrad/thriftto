@@ -1151,6 +1151,52 @@ for (const [name, happens] of Object.entries(meanwhile))
       assert.equal(searching(ui), 0, "only once");
     });
 
+/** Places that work with a store themselves. One tap leads there right after the box is left. */
+const elsewhere = {
+  "a store's page": [
+    async (t) => {
+      const ui = await searchTooEarly(t);
+      await openStores(ui);
+      return ui;
+    },
+    /^Blinkit, Connected/,
+    "Close Blinkit",
+  ],
+  "the cart": [
+    async (t) => {
+      const ui = await launch(t, false, ["blinkit"]);
+      await ui.search();
+      await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+      await ui.press(/^Add Amul/);
+      await ui.press(/^Add 1 Amul/);
+      await openStores(ui);
+      await ui.press("Disconnect Blinkit");
+      await answer(ui, "Disconnect");
+      await ui.press("Sync location to all stores");
+      await ui.press("Close store list");
+      await ui.search();
+      return ui;
+    },
+    /^View cart/,
+    "Close cart",
+  ],
+};
+for (const [name, [start, open, close]] of Object.entries(elsewhere))
+  test(`an early search waits behind ${name} and runs once it is closed`, async (t) => {
+    const ui = await start(t);
+    await focusBox(ui);
+    await syncOne(ui, "blinkit");
+    await act(async () => ui.label("Search groceries").onBlur());
+    await ui.press(open);
+    await ui.tick(500);
+    assert.equal(searching(ui), 0);
+    await ui.press(close);
+    assert.equal(searching(ui), 1);
+    await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+    await ui.tick(500);
+    assert.equal(searching(ui), 0, "only once");
+  });
+
 test("a suggestion tapped while an early search waits is the only search", async (t) => {
   const ui = await searchTooEarly(t);
   await focusBox(ui);

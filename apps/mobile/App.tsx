@@ -859,12 +859,13 @@ function Compare() {
   const searchAgain = useEffectEvent((text: string) => {
     if (text === query && draft === query && !searched) submit(text);
   });
-  // It waits while the box is in use: a search would take the keyboard away.
+  // It waits while the box is in use, as a search would take the keyboard away, and while a
+  // store's page or the cart is open, so that no store gets two pages.
   useEffect(() => {
-    if (!unanswered || !connected.length || typing) return;
+    if (!unanswered || !connected.length || typing || page || cartOpen) return;
     setUnanswered(undefined);
     searchAgain(unanswered);
-  }, [unanswered, connected.length, typing]);
+  }, [unanswered, connected.length, typing, page, cartOpen]);
 
   /** The list or the cart read this store, maybe a new price. */
   function readElsewhere(provider: Provider, outcome?: StoreResult) {
