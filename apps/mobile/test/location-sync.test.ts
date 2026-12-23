@@ -1382,6 +1382,21 @@ test("a block, a phase or a lane without its sector is never proven by name, at 
     ["5th Main Road, Bengaluru", "5th Main Road, Bengaluru", "560038"],
     ["Lane 4, Pune", "Lane 4, Pune, Maharashtra", "411038"],
     ["B, Noida", "B, Noida, Uttar Pradesh", "201301"],
+    // A number behind "No", and roads and houses that are only a number.
+    ["Gali No 5, New Delhi", "Gali No 5, New Delhi, Delhi", "110092"],
+    ["Street No. 4, New Delhi", "Street No. 4, New Delhi, Delhi", "110092"],
+    ["Lane No 3, Pune", "Lane No 3, Pune, Maharashtra", "411038"],
+    ["Road No 12, Hyderabad", "Road No 12, Hyderabad, Telangana", "500034"],
+    ["80 Feet Road, Bengaluru", "80 Feet Road, Bengaluru", "560038"],
+    ["2nd Cross Street, Chennai", "2nd Cross Street, Chennai", "600020"],
+    [
+      "4th Main 5th Cross, Bengaluru",
+      "4th Main 5th Cross, Bengaluru",
+      "560038",
+    ],
+    ["Tower 5, Gurugram", "Tower 5, Gurugram, Haryana", "122001"],
+    ["Plot 12, Gurugram", "Plot 12, Gurugram, Haryana", "122001"],
+    ["Zone 4, Jamshedpur", "Zone 4, Jamshedpur, Jharkhand", "831001"],
     // Rohini and Dwarka both have one.
     ["Sector 5, New Delhi", "Sector 5, New Delhi, Delhi", "110085"],
     ["Sector 5, Delhi", "Sector 5, Delhi", "110085"],
@@ -4339,7 +4354,12 @@ function setUp(
   provider: Provider = "flipkart-minutes",
   locality = "Sample Area, Sample City",
   pathname = "/",
-  more: { target?: object; navigator?: object } = {},
+  more: {
+    target?: object;
+    navigator?: object;
+    /** What the page does after a press. */
+    after?: (id: string, document: Document) => void;
+  } = {},
 ) {
   const page = layout(body);
   // Amazon's controls are known on its own place page only.
@@ -4352,7 +4372,9 @@ function setUp(
     (event) => {
       if (!pressed.length)
         heard.push(...posted.map((text) => text.split("test:")[1] ?? ""));
-      pressed.push((event.target as Element).id);
+      const { id } = event.target as Element;
+      pressed.push(id);
+      more.after?.(id, page.document);
     },
     true,
   );
@@ -5047,6 +5069,51 @@ test("Amazon Now's three confirm buttons are pressed on a plain card only", () =
       "Other Area, Other City 400002",
     ])
       assert.deepEqual(pressed(words), ["row"], `${button} ${words}`);
+  }
+});
+
+test("the sheet around a confirm or an Apply button speaks for it, too", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const costly = [
+    "Checkout. Total ₹200",
+    "By confirming you agree to our terms",
+    "Place your order",
+    "Confirm your order",
+    "Enter the code to pay",
+  ];
+  // BigBasket's window for the location, and then a sheet whose card shows our place.
+  const mapped = (words: string) =>
+    setUp(
+      `<header box="0 0 400 60"><div ${headers.bigbasket} box="20 10 300 40">Select Location</div></header><div id="ask" role="alertdialog" box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button type="button" id="allow" box="200 450 100 40">Allow</button></div>`,
+      "bigbasket",
+      undefined,
+      "/",
+      {
+        target: { hasPoint: true, placed: true },
+        navigator: standIn(),
+        after: (id, document) => {
+          if (id !== "allow") return;
+          document.querySelector("#ask")?.remove();
+          document.body.insertAdjacentHTML(
+            "beforeend",
+            `<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><p box="20 260 300 30">${words}</p><div box="20 400 300 200"><p box="20 400 300 30">${ours}</p><button type="button" id="confirm" box="20 500 300 40">Confirm</button></div></div>`,
+          );
+        },
+      },
+    ).pressed.includes("confirm");
+  assert.equal(mapped("Delivery location"), true);
+  for (const words of [...costly, "Deliver to Other City 400002"])
+    assert.equal(mapped(words), false, `confirm: ${words}`);
+  const typed = (provider: Provider, words: string) =>
+    setUp(
+      `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Select location</div></header><div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><p box="20 260 300 30">${words}</p><input placeholder="Enter pincode" box="20 300 300 40"><button type="button" id="apply" box="20 500 300 40">Confirm</button></div>`,
+      provider,
+    ).pressed.includes("apply");
+  for (const provider of ["jiomart", "bigbasket", "blinkit"] as const) {
+    // The place shown until now has another PIN: that holds nothing.
+    assert.equal(typed(provider, "Now: 400002"), true, provider);
+    for (const words of costly)
+      assert.equal(typed(provider, words), false, `${provider}: ${words}`);
   }
 });
 

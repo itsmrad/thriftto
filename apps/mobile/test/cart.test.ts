@@ -604,6 +604,73 @@ test("an add page that never got the script leaves its line free; one that did s
   assert.equal(untouched(web.outcomes()?.[0]?.result), false);
 });
 
+test("a price that changed before any tap leaves the line free at every store, and one told after a tap doesn't", () => {
+  const pages = {
+    blinkit: "https://blinkit.com/prn/milk/prid/101",
+    zepto: url(pvid),
+    instamart: "https://www.swiggy.com/instamart/search?query=milk",
+    bigbasket: "https://www.bigbasket.com/pd/101/milk/",
+    "amazon-now": "https://www.amazon.in/dp/B000000001",
+    "flipkart-minutes": "https://www.flipkart.com/milk/p/itm101",
+    jiomart: "https://www.jiomart.com/p/groceries/milk/101",
+  } satisfies Record<Provider, string>;
+  const [line] = addToCart([], review(pvid));
+  assert.ok(line);
+  for (const provider of Object.keys(pages) as Provider[]) {
+    const cart = [{ ...line, provider, productUrl: pages[provider] }];
+    const answered = (lines: CartItem[], ...messages: object[]) => {
+      const web = fakeCheckout(lines, [provider], provider);
+      for (const message of messages)
+        web.run?.event(line.key, {
+          type: "message",
+          data: JSON.stringify({ type: "thriftto-cart", ...message }),
+          url: web.loads[0]?.url ?? "",
+          untapped: true,
+        });
+      return web.outcomes()?.[0]?.result;
+    };
+    const dearer = { status: "price_changed", added: 0, priceInr: "31" };
+    const first = answered(cart, dearer);
+    assert.deepEqual(first, { ...dearer, untapped: true }, provider);
+    assert.equal(untouched(first), true, provider);
+
+    // The new price is asked for exactly, and another one is asked about again.
+    const agreed = updatePrice(cart, line.key, "31");
+    const next = fakeCheckout(agreed, [provider], provider);
+    assert.deepEqual(
+      next.loads.map(
+        (job) => job.kind === "cart" && [job.priceInr, job.quantity],
+      ),
+      [["31", 1]],
+      provider,
+    );
+    const again = answered(agreed, { ...dearer, priceInr: "33" });
+    assert.deepEqual(again, { ...dearer, priceInr: "33", untapped: true });
+    assert.equal(untouched(again), true, provider);
+
+    const two = cart.map((item) => ({ ...item, quantity: 2 }));
+    // Amazon Now is asked for one only.
+    for (const messages of [
+      [{ ...dearer, added: 1 }],
+      [{ status: "added", added: 1, priceInr: "31" }],
+      [{ status: "added", added: 0, priceInr: "31" }],
+      [{ status: "progress", added: 1, priceInr: line.priceInr }, dearer],
+    ])
+      if (provider !== "amazon-now" || messages.length === 1) {
+        const result = answered(
+          provider === "amazon-now" ? cart : two,
+          ...messages,
+        );
+        assert.ok(result, `${provider} ${JSON.stringify(messages)}`);
+        assert.equal(
+          untouched(result),
+          false,
+          `${provider} ${JSON.stringify(messages)}`,
+        );
+      }
+  }
+});
+
 test("ten increments have time to settle and a stopped partial line stays blocked", () => {
   const key = `zepto:${pvid}`;
   const cart = setQuantity(addToCart([], review(pvid)), key, 10);
@@ -689,7 +756,15 @@ function runCart(
   tick?: (elapsed: number) => void,
 ) {
   let now = 0;
-  return new Promise<Record<string, unknown>>((resolve) => {
+  let clicked = false;
+  (document as Document).addEventListener?.(
+    "click",
+    () => {
+      clicked = true;
+    },
+    true,
+  );
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
     runInNewContext(diagnostic ? cartDebugScript : cartScript, {
       URL,
       URLSearchParams,
@@ -709,9 +784,14 @@ function runCart(
       addEventListener: (_: string, fn: () => void) => setTimeout(fn, 0),
       window: {
         __thrifttoCart: params,
+        __thrifttoUntapped: "untapped:",
         ReactNativeWebView: {
           postMessage: (message: string) => {
-            const report = JSON.parse(message);
+            const coded = message.startsWith("untapped:");
+            const report = JSON.parse(message.replace(/^untapped:/, ""));
+            // In every run: the code never goes out after a tap, and always with a changed price.
+            if (coded ? clicked : report.status === "price_changed")
+              return reject(new Error(`the code and a tap: ${message}`));
             if (report.type === "thriftto-cart-trace") {
               diagnostic?.trace(report);
               return;
@@ -1423,6 +1503,149 @@ test("an Instamart add waits for products that come after a minute, and taps onl
   assert.equal(refused.result.status, "attention");
   assert.equal(refused.clicks, 0);
   assert.ok(refused.elapsed < 61_000);
+});
+
+/** The saved page has this milk twice with one name and size: at 37, and at 41 as a bestseller. */
+async function twins(
+  priceInr: string,
+  edit: (html: string) => string = (html) => html,
+  quantity = 1,
+) {
+  const milk = searchIdentity(
+    "instamart",
+    "Nandini GoodLife Toned Milk",
+    "500 ml",
+  );
+  assert.ok(milk);
+  const [, html] = storePages()[0] as ReturnType<typeof storePages>[number];
+  const { document } = parseHTML(html);
+  for (const el of document.querySelectorAll("*"))
+    Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+      width: 40,
+      height: 20,
+    });
+  document.body.innerHTML = edit(document.body.innerHTML);
+  const pressed: (string | undefined)[] = [];
+  document.addEventListener("click", (event) => {
+    const add = event.target as HTMLElement;
+    const card = add.closest('[data-testid="item-collection-card-full"]');
+    pressed.push(
+      card?.nextElementSibling?.lastElementChild?.firstElementChild
+        ?.textContent ?? undefined,
+    );
+    const count = Number(add.parentElement?.querySelector("span")?.textContent);
+    const box = add.parentElement;
+    assert.ok(box);
+    box.innerHTML = `<button aria-label="Decrease quantity"></button><span>${(count || 0) + 1}</span><button aria-label="Increase quantity"></button>`;
+  });
+  const result = await runCart(document, milk.productUrl, {
+    productId: milk.productId,
+    pack: "500 ml",
+    priceInr,
+    quantity,
+    searchOnly: true,
+  });
+  return { result, pressed };
+}
+const swapped = (html: string) =>
+  html.replace(">37<", ">x<").replace(">41<", ">37<").replace(">x<", ">41<");
+
+test("of two Instamart cards with one name and size, only the one at the agreed price is added", async () => {
+  for (const edit of [(html: string) => html, swapped])
+    for (const price of ["37", "41"]) {
+      const { result, pressed } = await twins(price, edit);
+      assert.equal(result.status, "added", price);
+      assert.deepEqual(pressed, [price]);
+    }
+  // Every further piece goes to the same card.
+  const two = await twins("37", undefined, 2);
+  assert.equal(two.result.status, "added");
+  assert.equal(two.result.added, 2);
+  assert.deepEqual(two.pressed, ["37", "37"]);
+});
+
+test("two Instamart cards that also share the price, or none at it, add nothing and say why", async () => {
+  const same = await twins("37", (html) => html.replace(">41<", ">37<"));
+  assert.deepEqual(same.pressed, []);
+  assert.equal(same.result.status, "failed");
+  assert.equal(same.result.reason, "two_alike");
+  // Both dearer: the user is told the lower one, and nothing is pressed.
+  const dearer = await twins("37", (html) => html.replace(">37<", ">45<"));
+  assert.deepEqual(dearer.pressed, []);
+  assert.equal(dearer.result.status, "price_changed");
+  assert.equal(dearer.result.priceInr, "41");
+  // Its card is gone, only the other one is left.
+  const gone = await twins("37", (html) =>
+    html
+      .split("\n")
+      .filter((line) => !line.includes(">37<"))
+      .join("\n"),
+  );
+  assert.deepEqual(gone.pressed, []);
+  assert.equal(gone.result.status, "price_changed");
+  assert.equal(gone.result.priceInr, "41");
+  // The one at the price is sold out: the other is no replacement.
+  const out = await twins("37", (html) =>
+    html.replace("<div>37</div>", "<div>37</div><div>Sold out</div>"),
+  );
+  assert.deepEqual(out.pressed, []);
+  assert.equal(out.result.status, "failed");
+});
+
+test("a Blinkit product known by its name and size only follows the same rule", async () => {
+  const milk = searchIdentity("blinkit", "Sample Milk", "500 ml");
+  assert.ok(milk);
+  const card = (price: string) =>
+    `<div role="button" data-pf=""><div>Sample Milk</div><div>500 ml</div><span>₹${price}</span><div role="button" data-pf="">ADD</div></div>`;
+  for (const [prices, expected, pressed] of [
+    [["27"], "added", ["₹27"]],
+    [["31", "27"], "added", ["₹27"]],
+    [["27", "27"], "two_alike", []],
+    [["31", "35"], "price_changed", []],
+  ] as const) {
+    const { document } = parseHTML(
+      `<html><body>${prices.map(card).join("")}</body></html>`,
+    );
+    for (const el of document.querySelectorAll("*"))
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 40,
+        height: 20,
+      });
+    const clicks: (string | null | undefined)[] = [];
+    for (const add of document.querySelectorAll<HTMLElement>(
+      '[role="button"] [role="button"]',
+    ))
+      add.onclick = () => {
+        clicks.push(add.parentElement?.querySelector("span")?.textContent);
+        add.innerHTML = "<button></button><div>1</div><button></button>";
+      };
+    const result = await runCart(document, milk.productUrl, {
+      ...target,
+      productId: milk.productId,
+      priceInr: "27",
+      searchOnly: true,
+    });
+    assert.deepEqual(clicks, pressed, `${prices}`);
+    assert.equal(result.reason ?? result.status, expected, `${prices}`);
+  }
+});
+
+test("a line that thriftto couldn't tell apart stays free, as nothing was pressed", () => {
+  const milk = searchIdentity("instamart", "Amul Taaza Toned Milk", "500 ml");
+  assert.ok(milk);
+  const cart = addToCart(
+    [],
+    review(pvid, { ...milk, provider: "instamart", searchOnly: true }),
+  );
+  const web = fakeCheckout(cart, ["instamart"], "instamart");
+  web.reply(cart[0]?.key ?? "", {
+    status: "failed",
+    reason: "two_alike",
+    added: 0,
+  });
+  const result = web.outcomes()?.[0]?.result;
+  assert.deepEqual(result, { status: "failed", reason: "two_alike", added: 0 });
+  assert.equal(untouched(result), true);
 });
 
 test("only an Instamart add outlives its usual limit, once its page can be read", () => {

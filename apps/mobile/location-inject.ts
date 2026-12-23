@@ -135,7 +135,7 @@ function plausibleCity(part: string) {
 
 /** An area that is only a number: one city can have two of "Sector 5" or "Block B". */
 const numbered =
-  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|pocket|ward|stage)$|^(?:lane|gali|street|cross|main) \S+$|^\d+\S* (?:lane|gali|street|cross|main)(?: road)?$|^(?:\d+\w?|\w)$/;
+  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|pocket|ward|stage)$|^(?:lane|gali|street|cross|main)(?: no)? \S+$|^(?:road|tower|plot|part|unit|zone|scheme|extension)(?: no)? (?:\d\S*|\w)$|^\d+(?: \d+)?\S*(?: (?:\d+\S*|feet|ft|lane|gali|street|cross|main|road))+$|^(?:\d+\w?|\w)$/;
 /**
  * Such an area without its sector names no one place, so nothing without a PIN proves it. Only a sector stands for
  * itself, and not in Delhi, where Rohini and Dwarka both have a Sector 5.
@@ -606,7 +606,7 @@ function blinkitHeader(line: HTMLElement) {
 
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
 const costs =
-  /\b(?:pay|payment|agree|agreeing|accept|accepting|consent|consenting|terms|policy|buy|purchase|checkout|check out|place (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
+  /\b(?:pay|payment|agree|agreeing|accept|accepting|consent|consenting|terms|policy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
 /**
  * Whether the card a button belongs to shows our place: the nearest box around it that says more than the
  * button does. Our area elsewhere in the sheet isn't it.
@@ -1918,6 +1918,13 @@ export function sync() {
         onOurCard(button, true) &&
         pressable(button)
       ) {
+        // The sheet around the card speaks for its button, too.
+        const sheet = button.closest<HTMLElement>(sheets);
+        if (
+          sheet &&
+          (costs.test(saying(sheet, target.locality)) || showsOtherPin(sheet))
+        )
+          return verdict("manual");
         confirmed = true;
         if (__DEV__) trace("confirm");
         if (!press(button, "step")) return verdict("manual");
@@ -2165,6 +2172,8 @@ export function sync() {
               ) && !el.closest("a"),
           );
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
+            if (costs.test(saying(root, target.locality)))
+              return verdict("manual");
             applied = true;
             if (__DEV__) trace("apply");
             if (!press(buttons[0], "step", choosing)) return verdict("manual");

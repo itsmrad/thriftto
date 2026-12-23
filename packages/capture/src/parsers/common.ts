@@ -715,7 +715,8 @@ function blinkitDomId(card: Element) {
   )?.[1];
 }
 
-export function blinkitSearchCard(doc: Document, url: URL, id: string) {
+/** Every card with this name and size that shows a price. */
+export function blinkitSearchCards(doc: Document, url: URL, id: string) {
   const matches: { element: Element; priceInr: string }[] = [];
   domListing("blinkit", doc, url, undefined, (card, offer) => {
     if (
@@ -725,7 +726,7 @@ export function blinkitSearchCard(doc: Document, url: URL, id: string) {
     )
       matches.push({ element: card, priceInr: offer.priceInr });
   });
-  return matches.length === 1 ? matches[0] : undefined;
+  return matches;
 }
 // Modal libraries aria-hide the page behind an open dialog (e.g. an app-install sheet); that content is still on the page.
 export function concealed(doc: Document) {

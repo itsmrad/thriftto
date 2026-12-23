@@ -41,6 +41,7 @@ import {
   minutesAddressSwitch,
   minutesLocationGate,
   nowListing,
+  openSignIn,
   openStoreControl,
   pageDocument,
   payHost,
@@ -1569,7 +1570,7 @@ export function StorePage({
             ) {
               opened.current = true;
               storefront.current?.injectJavaScript(
-                openStoreControl(page.provider, "location", coverScript),
+                openStoreControl(page.provider, coverScript),
               );
             }
             if (page.mode === "checkout")
@@ -1784,10 +1785,10 @@ export function StorePage({
                       optional: true,
                     });
                   setNotice(
-                    `Use ${name}’s sign-in option, then set your delivery location.`,
+                    `Sign in on ${name}’s page, then set your delivery location. If nothing opens, tap its account icon.`,
                   );
                   storefront.current?.injectJavaScript(
-                    openStoreControl(page.provider, "login", coverScript),
+                    openSignIn(page.provider, coverScript),
                   );
                 }}
               >
@@ -2003,6 +2004,11 @@ function JobPage({
     () => (job.kind === "cart" ? randomUUID() : undefined),
     [job],
   );
+  /** Not made from the receipt: a page that saw this one must not know the other. */
+  const beforeTap = useMemo(
+    () => (job.kind === "cart" ? `untapped:${randomUUID()}:` : undefined),
+    [job],
+  );
   const watch = useContext(PlaceWatchContext);
   const { channel, atDocumentEnd, area } = useMemo(() => {
     const area = watch.current?.area;
@@ -2081,7 +2087,7 @@ function JobPage({
     if (!started.current || !channel.commit(url)) return reject(url);
     const code =
       job.kind === "cart"
-        ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
+        ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});window.__thrifttoUntapped=${JSON.stringify(beforeTap)};${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
         : searchScript(job);
     injectedCart.current = job.kind === "cart";
     injected.current = channel;
@@ -2222,8 +2228,14 @@ function JobPage({
         diagnostic?.trace,
       );
       const away = answer?.startsWith(ELSEWHERE) || undefined;
+      const untapped =
+        (beforeTap && answer?.startsWith(beforeTap)) || undefined;
       const data =
-        away && answer ? unpriced(answer.slice(ELSEWHERE.length)) : answer;
+        away && answer
+          ? unpriced(answer.slice(ELSEWHERE.length))
+          : untapped && beforeTap
+            ? answer?.slice(beforeTap.length)
+            : answer;
       // Not for a page of the area before.
       const now = watch.current;
       if (
@@ -2269,6 +2281,7 @@ function JobPage({
         data,
         url: job.url,
         ...(away && { away }),
+        ...(untapped && { untapped }),
         ...(job.kind === "search" && {
           listingUrl: design.ios ? nativeEvent.url : started.current,
         }),
