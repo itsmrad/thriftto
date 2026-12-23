@@ -131,9 +131,10 @@ export function visibleDecision(
 ) {
   const decision = navigationDecision(href, true);
   const instamart = store === "instamart" && !paying;
-  if (decision === "block" || (instamart && top === false)) return "block";
+  if (decision === "block") return "block";
   // Visible store pages need third-party frames such as reCAPTCHA; hidden capture pages keep their own stricter rule.
-  if (top === false) return "load";
+  if (top === false)
+    return instamart && !/^(?:https|about):/i.test(href) ? "block" : "load";
   // Only loaded: no script of ours runs on Swiggy's pages outside Instamart.
   if (store === "instamart" && SWIGGY.test(new URL(href).origin)) return "load";
   return instamart ? "external" : decision;

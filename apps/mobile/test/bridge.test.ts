@@ -54,7 +54,7 @@ test("Swiggy's own pages stay inside Instamart's visible pages only", () => {
       const href = `https://${host}${path}`;
       assert.equal(visibleDecision(href, true, "instamart"), "load", href);
       assert.equal(visibleDecision(href, undefined, "instamart"), "load");
-      assert.equal(visibleDecision(href, false, "instamart"), "block");
+      assert.equal(visibleDecision(href, false, "instamart"), "load");
       // Buying and paying, too.
       assert.equal(visibleDecision(href, true, "instamart", true), "load");
       assert.equal(visibleDecision(href, true, "zepto", true), "external");
@@ -93,10 +93,20 @@ test("Swiggy's own pages stay inside Instamart's visible pages only", () => {
       href,
     );
   }
-  assert.equal(
-    visibleDecision("https://swiggy.com/instamart", false, "instamart"),
-    "block",
-  );
+  // In a frame only https loads there.
+  for (const href of [
+    "http://www.swiggy.com/auth",
+    "http://example.org/",
+    "tel:100",
+    "mailto:a@example.org",
+    "about:srcdoc",
+    "intent://www.swiggy.com/auth#Intent;end",
+    "swiggy://auth",
+    "javascript:alert(1)",
+    "https://user@www.google.com/recaptcha/",
+  ])
+    assert.equal(visibleDecision(href, false, "instamart"), "block", href);
+  assert.equal(visibleDecision("about:blank", false, "instamart"), "load");
 });
 
 test("only BigBasket's own basket login redirect counts as BigBasket sign-in", () => {
@@ -259,6 +269,9 @@ test("visible store sheets load third-party frames such as reCAPTCHA but not new
     assert.equal(visibleDecision(href, false), "load", href);
     assert.equal(visibleDecision(href, false, "bigbasket"), "load", href);
     assert.equal(visibleDecision(href, true, "bigbasket"), "external", href);
+    assert.equal(visibleDecision(href, false, "instamart"), "load", href);
+    // A frame that moves the whole page asks like any other move.
+    assert.equal(visibleDecision(href, true, "instamart"), "external", href);
     assert.equal(canInspect(href), false);
   }
   assert.equal(

@@ -5482,7 +5482,7 @@ test("Instamart opens first-party sign-in popups in the visible sheet only", () 
     const url = `https://${host}/auth/login`;
     assert.equal(
       web().onShouldStartLoadWithRequest({ url, isTopFrame: false }),
-      false,
+      true,
     );
     act(() => web().onOpenWindow({ nativeEvent: { targetUrl: url } }));
     assert.equal(web().source.uri, url);
