@@ -5924,7 +5924,7 @@ test("JioMart confirms only on its map step, never on an address of the user's o
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
   const address = "Flat 3, Sample Area, Sample City 400001";
   const bubble =
-    '<p box="80 250 240 40">Please place pin in exact location</p>';
+    '<p box="80 250 240 40">Please place pin in <b>exact location</b></p>';
   const google = '<div class="gm-style" box="0 50 400 480"></div>';
   const step = (map: string, says = "Confirm Location", more = "") =>
     `<div role="dialog" id="window" box="0 0 400 800" style="${over}">${map}${more}<div box="0 560 400 240"><p box="20 570 300 30">Sample Area, Sample City 400001</p><button type="button" id="confirm" box="20 720 360 50">${says}</button></div></div>`;

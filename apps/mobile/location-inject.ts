@@ -1002,10 +1002,8 @@ function jiomartMapStep(button: HTMLElement, query: string) {
   ];
   return (
     (standing('[data-testid*="map" i],.gm-style,.mapboxgl-map').length > 0 ||
-      visible("body *").some(
-        (el) =>
-          !el.childElementCount &&
-          /\bplace pin in exact location\b/.test(seenText(el)),
+      visible("body *").some((el) =>
+        /\bplace pin in exact location\b/.test(seenText(el)),
       )) &&
     !there(jiomartList).length &&
     !there("input").some((el) => (el as HTMLInputElement).value === query) &&
