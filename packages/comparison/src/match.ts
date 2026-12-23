@@ -103,24 +103,14 @@ const join = (words: string[]) =>
     .replace(/ /g, "");
 
 const KINDS: [string, RegExp][] = [
-  ["laptop", /\b(?:laptops?|notebook|macbook|chromebook)\b/],
-  ["tablet", /\b(?:tablets?|ipad|tab)\b/],
-  ["tv", /\b(?:tv|television)\b/],
-  ["watch", /\b(?:smart ?)?watch(?:es)?\b/],
-  [
-    "drive",
-    /\b(?:ssd|pen ?drive|flash drive|memory card|micro ?sd|hard disk)\b/,
-  ],
-  ["power bank", /\bpower ?bank\b/],
+  ["laptop", /\blaptops?\b/],
+  ["tablet", /\b(?:tablets?|ipad)\b/],
   [
     "earphones",
-    /\b(?:earphones?|headphones?|headsets?|earbuds?|ear ?pods|air ?pods|airdopes|buds|neckband|tws|true wireless|(?:in|on|over)[ -]the[ -]ear)\b/,
+    /\b(?:earphones?|headphones?|headsets?|earbuds?|buds|neckband|true wireless|(?:in|on)[ -]the[ -]ear)\b/,
   ],
-  ["speaker", /\b(?:speakers?|sound ?bar)\b/],
-  [
-    "fashion",
-    /\b(?:t-?shirts?|shirts?|kurt[ai]s?|kurtis|sarees?|jeans|trousers?|dress(?:es)?|shoes?|sneakers?|sandals?|slippers?|jackets?|hoodies?|shorts|skirts?|leggings?|socks|sweatshirts?|tops?)\b/,
-  ],
+  ["speaker", /\bspeakers?\b/],
+  ["fashion", /\b(?:t-?shirts?|shirts?|kurt[ai]s?|shoes?|sneakers?)\b/],
 ];
 const PHONE = /\b(?:smart ?phones?|mobiles?|phones?|iphone)\b/;
 /** A word that makes another model of the same name. */
@@ -144,7 +134,7 @@ const BUNDLE =
 const CONDITION =
   /\b(?:(renewed|refurbished|refurb)|used|pre ?-?owned|open ?-?box|unboxed|second ?-?hand|like new)\b/;
 const COLOUR =
-  /\b(?:black|white|blue|navy|red|green|gray|silver|gold|golden|pink|purple|violet|yellow|orange|brown|beige|cream|maroon|teal|cyan|magenta|lilac|lavender|mint|olive|peach|coral|bronze|copper|titanium|graphite|charcoal|midnight|starlight|ivory|khaki|mustard|turquoise|burgundy|wine|rose|sand|platinum)\b/;
+  /\b(?:black|white|blue|navy|red|green|gray|silver|gold|pink|purple|yellow|orange|brown|fury|smoke|lilac)\b/;
 const NOT_A_COLOUR =
   /\d|\b(?:multi ?-?colou?r(?:ed)?|multi|assorted|others?|na|as shown|standard|default|wireless|wired|ear|mic|size|pack)\b/;
 const NO_BRAND = new Set(
@@ -302,9 +292,7 @@ function read(offer: Offer) {
   const kind =
     (offer.packText || attributes.pack) && pack.weighed
       ? "packed"
-      : (kinds.find((name) =>
-          ["laptop", "tablet", "tv", "watch", "drive"].includes(name),
-        ) ??
+      : (kinds.find((name) => ["laptop", "tablet"].includes(name)) ??
         (/\b[45]g\b/.test(text) || mem.storageGb
           ? "phone"
           : (kinds[0] ??

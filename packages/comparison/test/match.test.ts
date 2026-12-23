@@ -555,6 +555,19 @@ const TRAPS: [string, Offer, Offer][] = [
       modelNumber: "EG3081TU",
     }),
   ],
+  [
+    "two tablets, no RAM said",
+    amazon("Lenovo Tab M10 5G Tablet (Gray, 128GB)"),
+    flipkart("Lenovo Tab M10 5G Tablet (Grey, 128GB)", { brand: "Lenovo" }),
+  ],
+  ["both used", buds(`${BUDS} Used`), budsF(`${BUDS} Used`)],
+  [
+    "a memory card is no phone",
+    amazon("SanDisk Extreme 3 Memory Card (Gold, 128GB)"),
+    flipkart("SanDisk Extreme 3 Memory Card (Gold, 128GB)", {
+      brand: "SanDisk",
+    }),
+  ],
 ];
 
 for (const [name, a, b] of TRAPS)
