@@ -506,11 +506,18 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
 }
 
 const zeptoPicker = '[data-testid="address-modal"]';
+/** Zepto's list of places by its mark or, without one, by the words of its window beside a field. */
+function zeptoLists(): HTMLElement[] {
+  const marked = document.querySelectorAll<HTMLElement>(zeptoPicker);
+  if (marked.length) return [...marked];
+  const own = zeptoWindow();
+  return own?.querySelector("input") ? [own] : [];
+}
+const zeptoParts = () =>
+  zeptoLists().flatMap((list) => [...list.querySelectorAll<HTMLElement>("*")]);
 /** Zepto's rows carry no mark, only a name and "area, city, state, India". This is the address, which a press reaches the row by. */
 function zeptoRows() {
-  const ends = Array.from(
-    document.querySelectorAll<HTMLElement>(`${zeptoPicker} *`),
-  ).filter((el) => /, ?india$/i.test(label(el)));
+  const ends = zeptoParts().filter((el) => /, ?india$/i.test(label(el)));
   return ends.filter(
     (el) => !ends.some((child) => child !== el && el.contains(child)),
   );
@@ -537,13 +544,18 @@ function rowClear(address: HTMLElement) {
   );
 }
 /** The row's own name is our area, and its city is ours: a market or a sector in another city isn't. */
-function namesOurs(address: HTMLElement, list: string) {
+function namesOurs(
+  address: HTMLElement,
+  list: string,
+  own: HTMLElement[] = [],
+) {
   const { area, within, city } = chosenPlace();
   const lines = shownPlace(address).length;
   let row = address;
   while (
     row.parentElement &&
     !row.matches(list) &&
+    !own.includes(row) &&
     shownPlace(row).length === lines
   )
     row = row.parentElement;
@@ -828,7 +840,7 @@ function zeptoStood(row: HTMLElement, line: string) {
 }
 /** The row stands in one box with a heading over addresses of the user's own, and after it. */
 function zeptoOwnHeading(row: HTMLElement) {
-  const all = [...document.querySelectorAll(`${zeptoPicker} *`)];
+  const all = zeptoParts();
   return all
     .slice(0, all.indexOf(row))
     .some(
@@ -1882,6 +1894,7 @@ export function watch() {
         chip &&
         !visible(`[role=dialog],[aria-modal=true],dialog[open],${zeptoPicker}`)
           .length &&
+        !(target.provider === "zepto" && zeptoWindow()) &&
         !interruption() &&
         !covered() &&
         matches(chip, needsPin(), true) &&
@@ -2374,6 +2387,7 @@ export function sync() {
     if (target.moved && !chips.length && !visible("input[type=tel]").length)
       return ++headerWaits < 4 ? setTimeout(step, 300) : verdict("away");
     if (chip) elsewhere = otherPlace(chip) && !target.done && !target.waits;
+    const zepto = target.provider === "zepto" ? zeptoLists() : [];
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
@@ -2399,7 +2413,7 @@ export function sync() {
       }
     }
     if (target.provider === "zepto" && !dialogs.length)
-      dialogs.push(...visible(zeptoPicker));
+      dialogs.push(...visible("body *").filter((el) => zepto.includes(el)));
     const hint = (el: HTMLElement) =>
       ["placeholder", "aria-label", "data-testid", "autocomplete", "name"]
         .map((attr) => el.getAttribute(attr))
@@ -2937,7 +2951,7 @@ export function sync() {
           (row) =>
             (byName
               ? namedRow(row)
-              : namesOurs(row, zeptoPicker) && rowClear(row)) &&
+              : namesOurs(row, zeptoPicker, zepto) && rowClear(row)) &&
             // What stood there before we typed is the user's own.
             !stoodBefore(row, wholeRow(row, rows), stood) &&
             // One that comes late has a label beside it or stands under "Saved addresses".
@@ -3025,7 +3039,7 @@ export function sync() {
       if (choices.length > 1 || (found && !choices.length))
         return finish("manual");
       const choice = unmarked
-        ? visible(`${zeptoPicker} *`).find((el) => el === choices[0])
+        ? visible("body *").find((el) => el === choices[0])
         : choices[0];
       if (!rows.length && field && query === target.pin && !applied) {
         const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
@@ -3082,7 +3096,7 @@ export function sync() {
       dialogs.length === 1 &&
       dialogs[0] &&
       // Its button there may take one of the user's own addresses.
-      !dialogs[0].matches(zeptoPicker)
+      !zepto.includes(dialogs[0])
     ) {
       const buttons = visible(
         "button[type=button],[role=button]",
