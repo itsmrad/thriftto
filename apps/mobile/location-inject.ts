@@ -2539,7 +2539,9 @@ export function sync() {
       (!fields.length || fields[0]?.matches("[readonly]"))
     ) {
       const lines = fields.length
-        ? fields
+        ? fields.filter(
+            (el) => own.contains(el) && !(el as HTMLInputElement).value,
+          )
         : innermost(
             visible("*", own).filter((el) =>
               zeptoSearch.test(words(label(el))),
