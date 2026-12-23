@@ -493,6 +493,12 @@ export function stopped(result: StoreResult | "loading" | undefined) {
   );
 }
 
+/** The store's next page would say the same: a refusal, a check, a sign-in or a sheet over the page. */
+export const walled = (result: StoreResult) =>
+  stopped(result) ||
+  (result.status === "attention" &&
+    (result.reason === "login" || result.reason === "unverified"));
+
 export function instamartRefused(
   provider: Provider,
   result: StoreResult | "loading" | undefined,

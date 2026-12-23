@@ -2806,6 +2806,63 @@ for (const browsing of [false, true])
     assert.equal(loadsByStore(ui).blinkit, blinkit + 1);
   });
 
+for (const [name, wall] of [
+  [
+    "a pasted list",
+    async (ui) => {
+      await ui.press("Ask thriftto or paste a list");
+      await ui.change("Shopping list", "500 ml milk");
+      await ui.press("Preview list");
+      await ui.press(/^Search stores for/);
+      await ui.capture("blinkit", [], "login");
+      await ui.capture("zepto", unreadable);
+      await ui.press("Close shopping list");
+    },
+  ],
+  [
+    "an add to cart",
+    async (ui) => {
+      await ui.press(/^Add Amul/);
+      await ui.press(/^Add 1 Amul/);
+      await ui.press(/^View cart/);
+      await ui.press("Checkout on Blinkit");
+      await ui.press(/^Review on/);
+      const [job] = ui.webs();
+      const script = await ui.load(job);
+      const context = JSON.parse(/const context=(.*?);/.exec(script)[1]);
+      const data = JSON.stringify({
+        type: "thriftto-cart",
+        status: "attention",
+        page: "login",
+        added: 0,
+      });
+      await ui.send(job, JSON.stringify({ ...context, data }));
+      await ui.press("Close cart");
+    },
+  ],
+])
+  test(`a store that wanted a sign-in for ${name} isn't loaded by a search the app repeats, but by the user's next one`, async (t) => {
+    const ui = await launch(t, false, ["blinkit", "zepto"]);
+    await ui.search();
+    await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+    await ui.capture("zepto", unreadable);
+    await wall(ui);
+    const { blinkit, zepto } = loadsByStore(ui);
+    await openStores(ui);
+    ui.label(/^Blinkit, Sign in/);
+    await ui.press(/^Zepto, /);
+    await placedOnOpenPage(ui);
+    await ui.capture("zepto", [milk("zepto", 0, 30)]);
+    await ui.capture("zepto", [milk("zepto", 0, 30)]);
+    await ui.tick(600_000);
+    assert.deepEqual(uris(ui), []);
+    assert.ok(loadsByStore(ui).zepto > zepto + 1, "the search ran again");
+    assert.equal(loadsByStore(ui).blinkit, blinkit);
+    if (has(ui, "Close store list")) await ui.press("Close store list");
+    await ui.search();
+    assert.equal(loadsByStore(ui).blinkit, blinkit + 1);
+  });
+
 test("a setup that reads a store's prices ends the sign-in it asked for in a search", async (t) => {
   const ui = await launch(t, false, ["blinkit"]);
   await openStores(ui);
@@ -2974,6 +3031,12 @@ for (const [name, answer, words] of [
   ],
   ["a captcha", (ui) => ui.capture("blinkit", [], "captcha"), check],
   ["a blocked page", (ui) => ui.capture("blinkit", [], "blocked"), refusal],
+  ["a sign-in", (ui) => ui.capture("blinkit", [], "login"), "Sign in"],
+  [
+    "a sheet over the page",
+    (ui) => ui.capture("blinkit", unproven.replace("offers", "covered sheet")),
+    "Connected",
+  ],
 ])
   test(`a cart refresh that meets ${name} loads that store once, and the others go on`, async (t) => {
     const { ui, blinkit, zepto } = await refreshedCart(t, answer);
@@ -2985,6 +3048,48 @@ for (const [name, answer, words] of [
     assert.equal(ui.loads.length, loads);
     await storeList(ui);
     ui.label(new RegExp(`^Blinkit, ${words}`));
+  });
+for (const [name, page] of [
+  ["a sign-in", [[], "login"]],
+  ["a sheet over the page", [unproven.replace("offers", "covered sheet")]],
+])
+  test(`a cart refresh in two parts leaves the store that met ${name} out of the second, and the next one asks it once more`, async (t) => {
+    const ui = await launch(t, false, PROVIDERS);
+    await ui.search();
+    await answerAll(ui, {
+      blinkit: [
+        milk("blinkit", 0, 29),
+        milk("blinkit", 1, 45),
+        milk("blinkit", 2, 55),
+      ],
+    });
+    for (const name of ["Amul", "Nandini", "Mother"]) {
+      await ui.press(new RegExp(`^Add ${name}`));
+      await ui.press(new RegExp(`^Add 1 ${name}`));
+    }
+    await ui.press(/^View cart/);
+    const refresh = async (label) => {
+      const before = loadsByStore(ui);
+      await ui.press(label);
+      await ui.press(/^Refresh prices/);
+      for (let i = 0; i < 30 && ui.webs().length; i++) {
+        const [web] = ui.webs();
+        const store = PROVIDERS.find((provider) =>
+          new URL(web.source.uri ?? web.source.baseUrl).hostname.endsWith(
+            domains[provider],
+          ),
+        );
+        await ui.capture(
+          domains[store].replace("amazon.in", "amazon"),
+          ...(store === "blinkit" ? page : [[]]),
+        );
+      }
+      const after = loadsByStore(ui);
+      return [after.blinkit - before.blinkit, after.zepto - before.zepto];
+    };
+    assert.deepEqual(await refresh("Refresh cart prices"), [1, 2]);
+    assert.deepEqual(await refresh("Continue refreshing cart prices"), [0, 1]);
+    assert.deepEqual(await refresh("Refresh cart prices"), [1, 2]);
   });
 test("the user's next refresh asks the store once more, and an answer clears the stop", async (t) => {
   const { ui } = await refreshedCart(t, (_, web) =>

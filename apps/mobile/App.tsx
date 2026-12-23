@@ -819,8 +819,7 @@ function Compare() {
               outcome.reason === "quickService" ||
               instamartRefused(provider, outcome)));
         // It may be asked for at one product only, so the store stays connected and the next search asks again.
-        if (state === "login" && !verify)
-          setStops((all) => ({ [provider]: outcome, ...all }));
+        if (state === "login" && !verify) noteSignIn(provider, outcome);
         else if (verify || !inconclusive) record(provider, state);
         let result = outcome;
         if (outcome.status === "found") {
@@ -937,6 +936,11 @@ function Compare() {
     setStops((all) => ({ ...all, [provider]: outcome }));
     setQueue((stores) => stores.filter((store) => store !== provider));
   }
+  /** The store stays connected, but the app doesn't ask it again by itself. */
+  function noteSignIn(provider: Provider, outcome?: StoreResult) {
+    if (outcome && connectionState(outcome) === "login")
+      setStops((all) => ({ [provider]: outcome, ...all }));
+  }
   /**
    * Only the user clears a stop, never a later answer: another page may answer late. A page
    * they asked for clears it when it starts to load, not before: it may never start.
@@ -953,6 +957,7 @@ function Compare() {
   function readElsewhere(provider: Provider, outcome?: StoreResult) {
     noteRead(provider);
     answered(provider, outcome);
+    noteSignIn(provider, outcome);
   }
   /** An Instamart answer from outside the main search replaces an old refusal. */
   function answered(provider: Provider, outcome?: StoreResult) {
