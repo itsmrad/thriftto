@@ -307,7 +307,11 @@ export async function launch(
         .map((w) => w.source.uri)
         .join(","),
     );
-    const script = await load(web);
+    const loaded = await load(web);
+    // Amazon Now's own page has the same address, so its script may be the one kept for it.
+    const script = web.injectedJavaScript?.includes("const context=")
+      ? web.injectedJavaScript
+      : loaded;
     const context = JSON.parse(
       /const context=(.*?);/.exec(script)?.[1] ?? "null",
     );

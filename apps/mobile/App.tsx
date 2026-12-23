@@ -497,7 +497,10 @@ function Compare() {
         ...answered.map((provider) => heardKey(provider, item)),
       ];
     });
+  /** Stores with prices read by a search, a list or the cart, and not dropped since. */
+  const pricesRead = useRef(new Set<Provider>());
   const dropOffers = (provider: Provider) => {
+    pricesRead.current.delete(provider);
     setBasketOffers((items) =>
       items.filter((item) => item.provider !== provider),
     );
@@ -831,7 +834,8 @@ function Compare() {
     dropPrices(provider);
     compareAgain(provider);
   }
-  function noteRead(provider: Provider) {
+  function noteRead(provider: Provider, outcome?: StoreResult) {
+    if (outcome?.status === "found") pricesRead.current.add(provider);
     if (!confirmed.current.includes(provider))
       readInDoubt.current.add(provider);
   }
@@ -874,7 +878,7 @@ function Compare() {
       },
       moved: doubt,
       update: (provider, outcome) => {
-        noteRead(provider);
+        noteRead(provider, outcome);
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         const inconclusive =
@@ -1010,7 +1014,7 @@ function Compare() {
 
   /** The list or the cart read this store, maybe a new price. */
   function readElsewhere(provider: Provider, outcome?: StoreResult) {
-    noteRead(provider);
+    noteRead(provider, outcome);
     answered(provider, outcome);
   }
   /** An Instamart answer from outside the main search replaces an old refusal. */
@@ -1039,6 +1043,7 @@ function Compare() {
     latestPlaces.current = {};
     setPlaces({});
     setSynced([]);
+    pricesRead.current.clear();
     setLastStore(undefined);
     setRefusal(undefined);
     setStops({});
@@ -2080,6 +2085,14 @@ function Compare() {
               setSynced((previous) =>
                 previous.filter((store) => store !== page.provider),
               );
+            // A failed check says nothing about prices read before it, unless the store asks for its place.
+            if (
+              connected.includes(page.provider) &&
+              pricesRead.current.has(page.provider) &&
+              outcome.status !== "closed" &&
+              !(outcome.status === "attention" && outcome.reason === "location")
+            )
+              return;
             failStore(page.provider, state, outcome);
           }}
           close={() => {
