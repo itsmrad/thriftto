@@ -6,6 +6,7 @@ const names = [
   [/nandini/gi, "Valley"],
   [/country delight/gi, "Hill Farm"],
   [/epigamia/gi, "Orchard"],
+  [/phab/gi, "Pebble"],
   [/goodlife|taaza|shubham/gi, "Daily"],
 ];
 const stores = mockServer();
