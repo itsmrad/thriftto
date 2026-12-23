@@ -1039,9 +1039,10 @@ export function StorePage({
           }),
           ...(page.mode === "checkout" && {
             onNavigationStateChange: ({ url }: { url: string }) => {
-              // An address without a host, such as about:blank, doesn't tell whose page it is.
-              const host = URL.parse(url)?.hostname;
-              if (host) setShownHost(host);
+              // Another address, such as about:blank or an app link, doesn't tell whose page it is.
+              const web = URL.parse(url);
+              if (web && /^https?:$/.test(web.protocol))
+                setShownHost(web.hostname);
             },
           }),
           ...(sync &&
@@ -1361,12 +1362,7 @@ export function StorePage({
           <Button accessibilityLabel={`Close ${name}`} onPress={close}>
             <Icon name="close" />
           </Button>
-          <Text
-            accessibilityRole="header"
-            // The end of a host says whose it is, so a long one loses its start.
-            {...(foreign && { numberOfLines: 1, ellipsizeMode: "head" })}
-            style={s.title}
-          >
+          <Text accessibilityRole="header" style={s.title}>
             {foreign
               ? shownHost
               : page.mode === "buy"

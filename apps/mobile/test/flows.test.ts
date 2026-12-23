@@ -2687,8 +2687,10 @@ test("at checkout the bar names the real host of a page that isnâ€™t the storeâ€
   );
   const bar = (url: string) => {
     act(() => find("web").props.onNavigationStateChange({ url }));
-    return renderer.root.findByProps({ accessibilityRole: "header" }).props
-      .children;
+    const title = renderer.root.findByProps({ accessibilityRole: "header" });
+    // Nothing of a long host is cut off.
+    assert.equal(title.props.numberOfLines, undefined);
+    return title.props.children;
   };
   const pay = "Pay on Zepto";
   for (const url of [
@@ -2710,8 +2712,10 @@ test("at checkout the bar names the real host of a page that isnâ€™t the storeâ€
     assert.equal(bar(url), host);
     assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /pay on Zepto/i);
   }
-  assert.equal(bar("about:blank"), "www.blinkit.com");
+  const links = ["about:blank", "upi://pay?am=1", "intent://pay#Intent;end"];
+  for (const url of links) assert.equal(bar(url), "www.blinkit.com");
   assert.equal(bar("https://www.zepto.com/"), pay);
+  for (const url of links) assert.equal(bar(url), pay);
   act(() => renderer.unmount());
 });
 
