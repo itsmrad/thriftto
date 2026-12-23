@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
 import { act } from "react-test-renderer";
-import { PROVIDERS } from "../capture.ts";
+import { PROVIDERS, STORES } from "../capture.ts";
 import { setupPage } from "../search.ts";
 import { observeSession } from "../session.ts";
 import { launch } from "./journey.mjs";
@@ -1825,8 +1825,11 @@ async function unsureZepto(t, parts = zeptoPlace, state = "unknown") {
   await shows(ui, "zepto", parts, state);
   return ui;
 }
+const yes = "Yes, 8 mins Home Sample Heights, Flat 1 is my area for Zepto";
 async function sayYes(ui, store = "zepto") {
-  await act(async () => ui.list().confirmArea(store));
+  const { name } = STORES[store];
+  await ui.press(`Check ${name}’s place`);
+  await ui.press(yes.replace("Zepto", name));
   await ui.tick(0);
 }
 const byYou = /^Zepto, Connected.*You confirmed this area$/;
@@ -1855,8 +1858,15 @@ test("a user's yes to the shown place lets the store count, and says whose word 
   const log = t.mock.method(console, "log", () => {});
   const ui = await unsureZepto(t);
   assert.ok(!ui.text().includes(lowestOf2));
-  await sayYes(ui);
+  await ui.press("Check Zepto’s place");
+  ui.label(
+    "Zepto shows this place:. 8 mins\nHome\nSample Heights, Flat 1. Your area: Test City, 560001. Is this your area?",
+  );
+  ui.label("Change it in Zepto");
+  await ui.press(yes);
+  await ui.tick(0);
   ui.label(byYou);
+  ui.label("Not my area, take back for Zepto");
   // The app never calls it synced, and the price from before may be from elsewhere.
   assert.match(ui.text(), /Location synced on 1 of 2 connected stores/);
   await ui.press("Close store list");
@@ -1937,7 +1947,7 @@ test("a yes waits while the store's page is open, also when the app ends there",
   await openStores(again);
   again.label(/^Zepto, Connected.*Location not confirmed$/);
   // The same place as before is enough; the user needn't say it again.
-  await act(async () => again.list().look("zepto"));
+  await again.press("Check Zepto’s place");
   await shows(again, "zepto", ["12 mins", ...zeptoPlace.slice(1)]);
   await again.tick(0);
   again.label(byYou);
@@ -1963,11 +1973,21 @@ test("a saved yes ends when this version of the app knows that the same place is
   assert.equal(JSON.parse(again.saved.get(access)).byYou, undefined);
 });
 
-for (const [name, parts, state] of [
+for (const [name, parts, state, now] of [
   ["one other letter", ["8 mins", "Home", "Sample Heights, Flat 2"]],
-  ["nothing clear", undefined, "manual"],
-  ["another PIN", [...zeptoPlace, "560002"], "manual"],
-  ["another city", [...zeptoPlace, "Noida"]],
+  ["nothing clear", undefined, "manual", "We can’t read Zepto’s place"],
+  [
+    "another PIN",
+    [...zeptoPlace, "560002"],
+    "manual",
+    "Zepto shows 560002, your area is 560001",
+  ],
+  [
+    "another city",
+    [...zeptoPlace, "Noida"],
+    "unknown",
+    "Zepto shows Noida, your area is 560001",
+  ],
 ])
   test(`a yes ends when the page shows ${name}`, async (t) => {
     const ui = await unsureZepto(t);
@@ -1978,6 +1998,7 @@ for (const [name, parts, state] of [
     await shows(ui, "zepto", parts, state);
     await ui.tick(0);
     ui.label(/^Zepto, Connected.*Location not confirmed$/);
+    ui.label(now ?? "Zepto shows a different place now. Please check again.");
     assert.ok(!ui.text().includes(lowestOf2));
     assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
   });
@@ -1985,9 +2006,10 @@ for (const [name, parts, state] of [
 test("a yes stands after a visit when only the delivery time changed", async (t) => {
   const ui = await unsureZepto(t);
   await visitZepto(ui);
-  await act(async () => ui.list().look("zepto"));
+  await ui.press("Check Zepto’s place");
   await shows(ui, "zepto", zeptoPlace);
-  await sayYes(ui);
+  await ui.press(yes);
+  await ui.tick(0);
   await ui.press("Close store list");
   await cheapZepto(ui);
   await visitZepto(ui);
@@ -2048,6 +2070,7 @@ test("a yes ends when the store's page doesn't answer after a visit", async (t) 
     await ui.load(pageOf(ui, "zepto"));
     await ui.tick(60_000);
   }
+  ui.label("We can’t read Zepto’s place");
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
 });
 test("a cart price from before a restart doesn't count once Check finds the place proven", async (t) => {
@@ -2061,7 +2084,7 @@ test("a cart price from before a restart doesn't count once Check finds the plac
   const [line] = JSON.parse(again.saved.get("thriftto.cart"));
   assert.ok(line.observedAt);
   await openStores(again);
-  await act(async () => again.list().look("zepto"));
+  await again.press("Check Zepto’s place");
   await reread(again, "zepto");
   again.label(/^Zepto, Connected[^,]*$/);
   assert.ok(!JSON.parse(again.saved.get("thriftto.cart"))[0].observedAt);
@@ -2118,6 +2141,7 @@ test("a setup that finds another place ends a yes", async (t) => {
   await shows(ui, "zepto", ["Other Heights"]);
   await ui.capture("zepto", [milk("zepto", 0, 20)]);
   ui.label(/^Zepto, Connected.*Location not confirmed$/);
+  ui.label("Zepto shows a different place now. Please check again.");
 });
 
 for (const [name, parts, stands] of [
@@ -2146,7 +2170,8 @@ test("Not my area takes a yes back at once", async (t) => {
   await ui.press("Close store list");
   await cheapZepto(ui);
   await openStores(ui);
-  await act(async () => ui.list().takeBack("zepto"));
+  await ui.press("Not my area, take back for Zepto");
+  ui.label("Check Zepto’s place");
   ui.label(/^Zepto, Connected.*Location not confirmed$/);
   assert.ok(!ui.text().includes(lowestOf2));
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
@@ -2186,6 +2211,36 @@ for (const [name, end] of Object.entries({
     if (name === "a new area" || name === "Forget")
       assert.deepEqual(ui.list().places, {});
   });
+
+for (const [name, parts, state, says] of [
+  ["Select Location", ["Select Location"], "unknown", "We can’t read"],
+  ["only a label", ["8 mins", "Home"], "unknown", "We can’t read"],
+  ["nothing clear", null, "manual", "We can’t read"],
+  ["another PIN", ["Sample Heights 560002"], "manual", "Zepto shows 560002"],
+  ["another city", ["Sample Heights, Pune"], "unknown", "Zepto shows Pune"],
+])
+  test(`no yes is offered for ${name}`, async (t) => {
+    const ui = await unsureZepto(t, parts, state);
+    assert.ok(ui.text().includes(says));
+    assert.ok(!has(ui, "Check Zepto’s place"));
+    assert.ok(!ui.labels().some((label) => label.startsWith("Yes, ")));
+  });
+
+test("Check looks at the store first when nothing was read, and old prices don't count by it", async (t) => {
+  const ui = await results(t);
+  await visitZepto(ui);
+  await shows(ui, "zepto", zeptoPlace);
+  await ui.press("Close store list");
+  await ui.press("Compare prices");
+  await cheapZepto(ui);
+  // A visit to a store that is in doubt anyway starts no look by itself.
+  await visitZepto(ui);
+  assert.deepEqual(syncing(ui), []);
+  await ui.press("Check Zepto’s place");
+  assert.match(ui.text(), /Checking Test City on Zepto…/);
+  await reread(ui, "zepto");
+  assert.ok(!ui.labels().some((label) => /₹20/.test(label)));
+});
 
 test("a yes also brings the store into the cart's plan", async (t) => {
   const ui = await results(t);

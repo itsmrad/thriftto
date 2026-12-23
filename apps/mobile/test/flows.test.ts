@@ -106,6 +106,7 @@ const stores = ["blinkit", "zepto"];
 type ScreenName =
   | "App"
   | "Cart"
+  | "ConfirmArea"
   | "Home"
   | "Stores"
   | "Shop"
@@ -152,7 +153,10 @@ function loadScreen(
         fontScale: overrides.fontScale ?? 1,
       }),
       Keyboard: { dismiss() {} },
-      AccessibilityInfo: { announceForAccessibility() {} },
+      AccessibilityInfo: {
+        announceForAccessibility() {},
+        sendAccessibilityEvent: overrides.sendAccessibilityEvent,
+      },
       Alert: { alert: overrides.alert ?? (() => {}) },
       FlatList: ({
         ListHeaderComponent,
@@ -219,6 +223,7 @@ function loadScreen(
     },
     "./Assistant": { Assistant: "assistant" },
     "./confirm-area": require("../confirm-area.ts"),
+    "./ConfirmArea": { ConfirmArea: "confirm-area" },
     "./Home": { Home: "home" },
     "./prices": { pricesEndpoint: () => undefined },
     "./useAssistant": {
@@ -311,7 +316,8 @@ function renderScreen(
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(createElement(Component, props), {
-      createNodeMock: (node) => (node.type === "web" ? web : null),
+      createNodeMock: (node) =>
+        node.type === "web" || name === "ConfirmArea" ? (web ?? null) : null,
     });
   });
   const find = (type: string) =>
@@ -1845,6 +1851,59 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
     }),
   );
   act(() => results.renderer.unmount());
+});
+
+test("a store's shown place can be read in large text, and a tap keeps the screen reader there", () => {
+  const sendAccessibilityEvent = test.mock.fn();
+  const line = {};
+  const base = {
+    provider: "zepto",
+    area: { locality: "Sample Area", pin: "400001" },
+    header: { text: "Sample Heights", label: "", parts: ["Sample Heights"] },
+    asking: true,
+    byYou: false,
+    confirm() {},
+    takeBack() {},
+    editLocation() {},
+  };
+  const { renderer, press } = renderScreen(
+    "ConfirmArea",
+    base,
+    { sendAccessibilityEvent, fontScale: 1.5 },
+    "ConfirmArea",
+    false,
+    line,
+  );
+  const [, actions] = renderer.root
+    .findAll((node) => String(node.type) === "View")
+    .slice(1);
+  assert.equal(
+    Object.assign({}, ...[actions?.props.style].flat(2).filter(Boolean))
+      .flexDirection,
+    "column",
+  );
+  // The place is never cut short.
+  for (const text of renderer.root.findAll((n) => String(n.type) === "Text"))
+    assert.equal(text.props.numberOfLines, undefined);
+  const change = (props: object) =>
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { ...renderer.root.props, ...props },
+        ),
+      ),
+    );
+  press("Yes, Sample Heights is my area for Zepto");
+  change({ byYou: true });
+  assert.equal(sendAccessibilityEvent.mock.callCount(), 1);
+  assert.equal(sendAccessibilityEvent.mock.calls[0]?.arguments[0], line);
+  // What changes by itself must not pull the reader away.
+  change({ byYou: false });
+  assert.equal(sendAccessibilityEvent.mock.callCount(), 1);
+  change({ area: { pin: "400001" } });
+  press("Set your delivery place");
+  act(() => renderer.unmount());
 });
 
 test("guest onboarding walks through unconnected stores and offers login only where needed", () => {

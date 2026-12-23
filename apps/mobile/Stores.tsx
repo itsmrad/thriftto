@@ -41,6 +41,7 @@ import {
   signInRedirect,
   visibleDecision,
 } from "./bridge";
+import { ConfirmArea } from "./ConfirmArea";
 import { acceptCapture, PROVIDERS, type Provider, STORES } from "./capture";
 import {
   captureScript,
@@ -1805,6 +1806,12 @@ export function ConnectStores({
   pending = [],
   unshown = [],
   byYou = [],
+  differs = [],
+  looking = [],
+  places = {},
+  look,
+  confirmArea,
+  takeBack,
   synced = [],
   area,
   editLocation,
@@ -1854,6 +1861,7 @@ export function ConnectStores({
   const verified = connected.filter(
     (provider) => !unshown.includes(provider) && !byYou.includes(provider),
   ).length;
+  const [asking, setAsking] = useState<Provider>();
   const next =
     remaining.find(
       (provider) =>
@@ -2009,6 +2017,10 @@ export function ConnectStores({
                   retry: "Retry",
                   connected: "Connected",
                 }[access];
+        const confirmable =
+          on &&
+          !pending.includes(provider) &&
+          (byYou.includes(provider) || (unshown.includes(provider) && !failed));
         return (
           <View key={provider} style={s.row}>
             <Button
@@ -2033,12 +2045,13 @@ export function ConnectStores({
                 </Text>
                 {area?.locality &&
                   typeof access !== "object" &&
-                  !pending.includes(provider) && (
+                  !pending.includes(provider) &&
+                  (!confirmable || instamartRefused(provider, result)) && (
                     <Text style={s.note}>
                       {instamartRefused(provider, result)
                         ? INSTAMART_BUSY
                         : on && unshown.includes(provider)
-                          ? `${UNCONFIRMED} · Check in ${name}`
+                          ? UNCONFIRMED
                           : on ||
                               (synced.includes(provider) &&
                                 (access === "retry" ||
@@ -2054,6 +2067,28 @@ export function ConnectStores({
               </View>
               <Icon name="arrow" color={c.muted} size={18} />
             </Button>
+            {confirmable && (
+              <ConfirmArea
+                provider={provider}
+                area={area}
+                header={places[provider]}
+                byYou={byYou.includes(provider)}
+                differs={differs.includes(provider)}
+                looking={looking.includes(provider)}
+                asking={asking === provider}
+                ask={() => {
+                  setAsking(provider);
+                  if (places[provider] === undefined) look(provider);
+                }}
+                confirm={() => {
+                  setAsking(undefined);
+                  confirmArea(provider);
+                }}
+                takeBack={() => takeBack(provider)}
+                open={() => open(setupPage(provider, "address"))}
+                editLocation={editLocation}
+              />
+            )}
             {!pending.includes(provider) && (
               <Button
                 accessibilityLabel={

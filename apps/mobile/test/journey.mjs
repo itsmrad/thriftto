@@ -37,6 +37,7 @@ const native = {
   Appearance: { getColorScheme: () => "light" },
   AccessibilityInfo: {
     announceForAccessibility: noop,
+    sendAccessibilityEvent: noop,
     isReduceMotionEnabled: async () => true,
     addEventListener: subscribe,
   },
