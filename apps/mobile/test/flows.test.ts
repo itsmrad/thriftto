@@ -1282,11 +1282,12 @@ test("map opens on first run, accepts a corrected PIN, and saves the settled poi
     web.props.onShouldStartLoadWithRequest({ url: "https://example.org/" }),
     false,
   );
-  assert.equal(
-    map.renderer.root.findByProps({ accessibilityLabel: "Confirm location" })
-      .props.disabled,
-    true,
-  );
+  const confirm = map.renderer.root.findByProps({
+    accessibilityLabel: "Confirm location",
+  }).props;
+  assert.equal(confirm.disabled, true);
+  // The shared main button: its disabled words can be read.
+  assert.equal(confirm.kind, "main");
   await act(async () => {
     map.press("Use current location");
   });
