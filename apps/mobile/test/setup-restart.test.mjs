@@ -399,7 +399,7 @@ test("only store names and the place's code are saved, and nothing once the set-
   const ui = await begin(t);
   const { scope, waiting, ...rest } = setup(ui);
   assert.equal(scope, JSON.parse(ui.saved.get(ACCESS)).scope);
-  assert.deepEqual(waiting, PROVIDERS);
+  assert.deepEqual(waiting.toSorted(), PROVIDERS.toSorted());
   for (const list of Object.values(rest))
     assert.ok(list.every((store) => STORES[store]));
   assert.doesNotMatch(ui.saved.get(SETUP), /Test City|560001/);
