@@ -4359,6 +4359,10 @@ function setUp(
     navigator?: object;
     /** What the page does after a press. */
     after?: (id: string, document: Document) => void;
+    /** What the page does by itself before each look. */
+    look?: (document: Document) => void;
+    /** What the page does by itself before its next look. */
+    before?: (look: number, document: Document) => void;
   } = {},
 ) {
   const page = layout(body);
@@ -4405,6 +4409,8 @@ function setUp(
     setTimeout: (fn: () => void) => {
       // Instamart waits up to 200 looks for a page that shows nothing yet.
       assert.ok(++looks <= 200);
+      more.look?.(page.document);
+      more.before?.(looks, page.document);
       fn();
     },
   });
@@ -4689,6 +4695,89 @@ test("a moved page with a phone field is a sign-in page, and a product's own hea
   }
 });
 
+test("BigBasket's list gives the one entry with our PIN, area and city, and leaves every doubt to the user", () => {
+  // Word for word as BigBasket listed them for 400053 on 23 Dec 2026.
+  const seen = [
+    ["400053", "Mumbai, Maharashtra, India"],
+    [
+      "400053, Maharashtra Nagar Rd",
+      "Bhandup, Maharashtra Nagar, Kanjurmarg West, Bhandup West, Mumbai, Maharashtra, India",
+    ],
+    [
+      "400053",
+      "near Hanuman Mandir, Asmita Mogra CHS, Sher E Punjab Colony, Andheri East, Mumbai, Maharashtra, India",
+    ],
+    ["400053, Shiv Colony", "Karnal, Haryana, India"],
+    [
+      "400053, Link Road",
+      "opp. Fun Republic Road, Veera Desai Industrial Estate, Andheri West, Mumbai, Maharashtra, India",
+    ],
+  ];
+  const offer =
+    '<div role="dialog" class="chakra-modal__content" box="0 400 400 400" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><p box="20 420 300 30">Get the bigbasket app for</p><button id="app" box="20 500 300 40">Download App now</button><button id="web" box="20 560 300 40">Continue with web</button></div>';
+  const choose = (entries: string[][], over = "", comes = 0) =>
+    setUp(
+      `<div data-testid="addressDropdown" box="0 0 400 50"><p id="head" box="10 10 300 30">Indiranagar, Bengaluru, 560038</p></div><div role="dialog" id="places" class="chakra-modal__content" box="0 100 400 700" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input id="field" placeholder="Search for area or street name" box="20 120 340 40"><div class="chakra-modal__body" box="0 170 400 600">${entries
+        .map(
+          ([title, detail], at) =>
+            `<div id="row${at + 1}" box="0 ${180 + at * 60} 400 50"><p class="chakra-text" box="20 ${180 + at * 60} 300 20">${title}</p><p class="chakra-text" box="20 ${205 + at * 60} 300 20">${detail}</p></div>`,
+        )
+        .join("")}</div></div>${comes ? "" : over}`,
+      "bigbasket",
+      "Andheri West, Mumbai",
+      "/",
+      {
+        target: { pin: "400053" },
+        before: (look, document) => {
+          if (look === comes)
+            document.body.insertAdjacentHTML("beforeend", over);
+        },
+        after: (id, document) => {
+          if (id === "web")
+            document.querySelector("#web")?.parentElement?.remove();
+          if (!id.startsWith("row")) return;
+          document.querySelector("#places")?.remove();
+          const head = document.querySelector("#head");
+          if (head)
+            head.textContent =
+              "Veera Desai Industrial Estate, Andheri West, Mumbai, 400053";
+        },
+      },
+    );
+  const chosen = choose(seen);
+  assert.deepEqual(chosen.pressed, ["row5"]);
+  assert.equal(chosen.state, "synced");
+  // The store's own app advert over the window is closed once, whether it was there first or comes over the open list.
+  for (const comes of [0, 1]) {
+    const under = choose(seen, offer, comes);
+    assert.deepEqual(under.pressed, ["web", "row5"], `${comes}`);
+    assert.equal(under.state, "synced", `${comes}`);
+  }
+  const closed = offer.replace(/<button id="web".*?<\/button>/, "");
+  assert.deepEqual(choose(seen, closed).pressed, []);
+  const [road = [], ...others] = [...seen].reverse();
+  for (const [name, entries] of Object.entries({
+    "two with our area": [
+      ...seen,
+      ["400053, Lokhandwala Road", "Andheri West, Mumbai, Maharashtra, India"],
+    ],
+    "our area in another city": [
+      ...others,
+      ["400053, Link Road", "Andheri West, Pune, Maharashtra, India"],
+    ],
+    "our area as a part of a name": [
+      ...others,
+      ["400053, Link Road", "Andheri West Extension, Mumbai, India"],
+    ],
+    "another PIN": [...others, ["400058, Link Road", road[1] ?? ""]],
+    "our area nowhere": others,
+  })) {
+    const left = choose(entries);
+    assert.deepEqual(left.pressed, [], name);
+    assert.equal(left.state, "manual", name);
+  }
+});
+
 test("the script presses through its one gate and in no other way", () => {
   const source = readFileSync(
     new URL("../location-inject.ts", import.meta.url),
@@ -4870,6 +4959,145 @@ test("BigBasket and JioMart confirm only a card that shows our place", () => {
       ["row"],
       provider,
     );
+  }
+});
+
+test("BigBasket and JioMart confirm our place under a map with a bubble on its middle", () => {
+  const map = (words: string) =>
+    `<div id="map" box="0 0 400 800" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><div class="gm-style" box="0 100 400 450"></div><p box="80 250 240 150" style="position:absolute;z-index:25">Your order will be delivered here</p><div box="0 560 400 230"><p box="20 600 360 80">${words}</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
+  const ours = "Sample Area, Sample City 400001";
+  for (const provider of ["bigbasket", "jiomart"] as const)
+    for (const [words, pressed] of [
+      [ours, ["row", "confirm"]],
+      ["Sample Area, Sample City", ["row"]],
+      ["Other Area, Other City 400002", ["row"]],
+      [`${ours}, not 400002`, ["row"]],
+      [`${ours}. By going on you accept the terms`, ["row"]],
+    ] as const)
+      assert.deepEqual(
+        setUp(listed(provider, ours), provider, undefined, undefined, {
+          after: (id, document) => {
+            if (id === "row")
+              document.body.insertAdjacentHTML("beforeend", map(words));
+          },
+        }).pressed,
+        pressed,
+        `${provider} ${words}`,
+      );
+});
+
+test("BigBasket's and JioMart's map: what its card asks, and what only looks like our card", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const button = (attrs = "") =>
+    `<button id="confirm" ${attrs} box="20 720 360 50">Confirm Location</button>`;
+  const card = (words: string, inside = button()) =>
+    `<div box="0 560 400 230"><p box="20 600 360 80">${words}</p>${inside}</div>`;
+  const map = (inside: string, attrs = "") =>
+    `<div ${attrs} box="0 0 400 800" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><div class="gm-style" box="0 100 400 450"><a box="360 530 30 15">Terms</a></div><p box="80 250 240 150" style="position:absolute;z-index:25">Your order will be delivered here</p>${inside}</div>`;
+  const elsewhere = '<p box="20 600 360 80">Other Area, Other City</p>';
+  for (const provider of ["bigbasket", "jiomart"] as const)
+    for (const [name, page, presses] of [
+      ["ours", map(card(ours)), true],
+      ["marked as a dialog", map(card(ours), 'role="dialog"'), true],
+      [
+        "a label that repeats the button",
+        map(card(ours, button('aria-label="Confirm Location"'))),
+        true,
+      ],
+      [
+        "a box around the button marked as one",
+        map(card(ours, `<div role="button">${button()}</div>`)),
+        true,
+      ],
+      ["a sign-in", map(card(`${ours}. Sign in to save it`)), false],
+      ["a code", map(card(`${ours}. Enter OTP`)), false],
+      ["a fee", map(card(`${ours}. Delivery fee \u20B940`)), false],
+      ["an order", map(card(`${ours}. Continue order`)), false],
+      [
+        "a label that says something else",
+        map(card(ours, button('aria-label="Pay now"'))),
+        false,
+      ],
+      [
+        "a tick box",
+        map(card(ours, `<input type="checkbox">${button()}`)),
+        false,
+      ],
+      [
+        "terms beside the card",
+        map(`${card(ours)}<p box="0 780 400 20">You accept the terms</p>`),
+        false,
+      ],
+      [
+        "our PIN only in the page's header",
+        `<div box="0 0 400 800"><header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Deliver to 400001</div></header>${elsewhere}${button()}</div>`,
+        false,
+      ],
+      [
+        "our PIN only in a row of the list",
+        map(
+          `<div data-testid="location-suggestion" box="0 62 400 30">${ours}</div>${elsewhere}${button()}`,
+        ),
+        false,
+      ],
+    ] as const)
+      assert.deepEqual(
+        setUp(listed(provider, ours), provider, undefined, undefined, {
+          after: (id, document) => {
+            if (id === "row") document.body.innerHTML = page;
+          },
+        }).pressed,
+        presses ? ["row", "confirm"] : ["row"],
+        `${provider} ${name}`,
+      );
+});
+
+test("a page held still under the map is no sheet: its footer's terms don't stop our card", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const held = "position:fixed";
+  for (const provider of ["bigbasket", "jiomart"] as const) {
+    const page = `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Deliver to 400002</div></header><footer box="0 780 400 20">Terms and policy <input type="checkbox"></footer><div box="0 0 400 800" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><div box="0 560 400 230"><p box="20 600 360 80">${ours}</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
+    for (const root of [false, true])
+      assert.deepEqual(
+        setUp(listed(provider, ours), provider, undefined, undefined, {
+          after: (id, document) => {
+            if (id !== "row") return;
+            if (!root) document.body.setAttribute("style", held);
+            document.body.innerHTML = root
+              ? `<div box="0 0 400 800" style="${held}">${page}</div>`
+              : page;
+          },
+        }).pressed,
+        ["row", "confirm"],
+        `${provider} ${root}`,
+      );
+  }
+});
+
+test("a header that shows our PIN ends nothing while the store still asks to confirm it", () => {
+  for (const provider of ["bigbasket", "jiomart"] as const) {
+    let looks = 0;
+    const { pressed, state } = setUp(
+      listed(provider, "Sample Area, Sample City 400001"),
+      provider,
+      undefined,
+      undefined,
+      {
+        after: (id, document) => {
+          if (id === "row") {
+            looks = 1;
+            document.body.innerHTML = `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Deliver to 400001</div></header><div id="map" box="0 60 400 740" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><p id="card" box="20 600 360 80">Loading</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div>`;
+          } else document.getElementById("map")?.remove();
+        },
+        look: (document) => {
+          const card = document.getElementById("card");
+          if (looks && ++looks > 5 && card)
+            card.textContent = "Sample Area, Sample City 400001";
+        },
+      },
+    );
+    assert.deepEqual(pressed, ["row", "confirm"], provider);
+    assert.equal(state, "synced", provider);
   }
 });
 

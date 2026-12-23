@@ -286,6 +286,32 @@ test("an error inside the reader is an answer, not silence", (t) => {
   );
 });
 
+test("BigBasket's slow page gets the time it needs, and goods that only come later are told as soon as before", (t) => {
+  const provider = "bigbasket";
+  const late = play(t, {
+    provider,
+    begins: 17_000,
+    ends: [20_000],
+    page: () => listing(provider, 2),
+  });
+  assert.equal(late.outcome, "found", "a page that begins after 15 s");
+  const empty = play(t, {
+    provider,
+    ends: [14_000],
+    page: (ms) =>
+      ms < 25_000
+        ? "<p>Select location to view product availability in your area</p>"
+        : listing(provider, 2),
+  });
+  assert.equal(empty.outcome, "found", "products 11 s after the page");
+  const slots = play(t, {
+    provider,
+    ends: [1_000],
+    page: () => listing(provider, 2).replaceAll("10 mins", ""),
+  });
+  assert.ok(slots.ms < 11_000, `${slots.ms}`);
+});
+
 test("cards that keep changing are read just before the limit", (t) => {
   const run = play(t, {
     provider: "zepto",
@@ -715,7 +741,7 @@ test('BigBasket\'s "0 Items" is never no matches, and cards beside it still coun
     loading: beside("<p>Loading...</p>"),
     "a title only": beside("<h1>Results for milk</h1>"),
     "blank until 6 s": (ms: number) => (ms < 6_000 ? "" : counter),
-    "cards at 9.5 s": (ms: number) => counter + (ms < 9_500 ? "" : card),
+    "cards at 24.5 s": (ms: number) => counter + (ms < 24_500 ? "" : card),
   })) {
     const run = play(t, { provider: "bigbasket", ends: [1_000], page });
     assert.equal(run.outcome, "unreadable", name);

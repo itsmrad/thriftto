@@ -6115,7 +6115,9 @@ test("every second try keeps 3x, also while other stores wait", async (t) => {
       held(provider)[1],
       ["zepto", "instamart", "amazon-now", "jiomart"].includes(provider)
         ? 60_000
-        : 45_000,
+        : provider === "bigbasket"
+          ? 90_000
+          : 45_000,
       provider,
     );
 });
