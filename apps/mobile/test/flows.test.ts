@@ -767,6 +767,16 @@ async function startApp(
   };
 }
 
+/** The stores that were in doubt before the start, too. The others that don't count were only not read yet since. */
+const doubtful = (list: {
+  unshown?: readonly string[];
+  waking?: readonly string[];
+  inDoubt?: readonly string[];
+}) =>
+  (list.unshown ?? []).filter(
+    (store) => !list.waking?.includes(store) || list.inDoubt?.includes(store),
+  );
+
 test("saved data: a list from before the place rule that can't be read is neither written nor doubted yet", async () => {
   const { placeRule: _, ...old } = JSON.parse(storeList);
   const list = JSON.stringify({
@@ -779,12 +789,12 @@ test("saved data: a list from before the place rule that can't be read is neithe
   await app.retry();
   assert.equal(app.unread(), true);
   assert.equal(app.disk.get("thriftto.storeAccess"), list);
-  assert.deepEqual([...app.access().unshown], []);
+  assert.deepEqual(doubtful(app.access()), []);
   await app.retry();
   assert.equal(app.unread(), false);
   // Read at last: what was unconfirmed stays so, and the two are doubted now.
   const doubted = ["blinkit", "zepto", "flipkart-minutes"];
-  assert.deepEqual([...app.access().unshown], doubted);
+  assert.deepEqual(doubtful(app.access()), doubted);
   assert.deepEqual([...app.access().connected], doubted);
   assert.equal(app.list().placeRule, 2);
   act(() => app.access().connect("zepto"));
@@ -792,7 +802,8 @@ test("saved data: a list from before the place rule that can't be read is neithe
   app.end();
   // Only once, also when the next start needs a second read.
   const next = await startApp({ list: 1 }, { ...saved, list: later });
-  assert.deepEqual([...next.access().unshown], ["blinkit", "flipkart-minutes"]);
+  assert.deepEqual([...next.access().waking], doubted);
+  assert.deepEqual(doubtful(next.access()), ["blinkit", "flipkart-minutes"]);
   next.end();
 });
 
@@ -832,7 +843,7 @@ test("saved data: a list that was read but is cut off stays on the phone until a
     await act(async () => app.access().connect("zepto"));
     const next = await restart(app);
     assert.deepEqual([...next.access().connected], ["zepto"], list);
-    assert.deepEqual([...next.access().unshown], [], list);
+    assert.deepEqual(doubtful(next.access()), [], list);
     next.end();
   }
   // A new area is the other way out.
@@ -872,7 +883,7 @@ test("saved data: only the place rule with a list of unconfirmed stores confirms
   ] as const) {
     const list = JSON.stringify({ ...five, ...damage });
     const app = await startApp({}, { area: JSON.stringify(home), list });
-    assert.deepEqual([...app.access().unshown], doubted, list);
+    assert.deepEqual(doubtful(app.access()), doubted, list);
     assert.deepEqual(app.list().unshown, doubted, list);
     assert.deepEqual([...app.access().connected], all, "no store is lost");
     assert.equal(app.list().placeRule, 2);
@@ -893,7 +904,7 @@ test("saved data: a store is doubted for the place rule once, until its own plac
     // A restart alone confirms nothing, and one store's place nothing of the other.
     for (const next of [undefined, ...doubted, undefined]) {
       const app = await startApp({}, { area, list });
-      assert.deepEqual([...app.access().unshown], left, list);
+      assert.deepEqual(doubtful(app.access()), left, list);
       assert.ok(app.access().connected.includes("blinkit"));
       if (next) {
         act(() => app.access().connect(next));
@@ -912,7 +923,8 @@ for (const what of ["cart", "area", "list"] as const) {
     assert.equal(app.list().blinkit, "connected");
     assert.equal(app.changed(), 0);
     assert.deepEqual([...app.access().connected], ["blinkit", "zepto"]);
-    assert.deepEqual([...app.access().unshown], ["zepto"]);
+    assert.deepEqual(doubtful(app.access()), ["zepto"]);
+    assert.deepEqual([...app.access().waking], ["blinkit", "zepto"]);
     assert.equal(app.cart().cart[0]?.uncertain, true);
     assert.equal(app.cart().savedArea?.locality, home.locality);
     assert.equal(app.unread(), false);
@@ -7348,12 +7360,13 @@ test("an Instamart refusal is named on the attention line while prices show", ()
 });
 
 test("a cart total says when it includes a price from an unconfirmed store", () => {
-  const notes = (unconfirmed: string[]) => {
+  const notes = (unconfirmed: string[], waking: string[] = []) => {
     const { renderer } = renderScreen("Cart", {
       cart: lines,
       offers: [],
       connected: stores,
       unconfirmed,
+      waking,
     });
     const found = renderer.root
       .findAll((node) => String(node.type) === "Text")
@@ -7368,6 +7381,8 @@ test("a cart total says when it includes a price from an unconfirmed store", () 
   );
   assert.equal(notes(["zepto"]).size, 0);
   assert.equal(notes([]).size, 0);
+  // Not read yet since the app was opened.
+  assert.equal(notes(["blinkit"], ["blinkit"]).size, 0);
 });
 
 test("with no confirmed store the results say so once, and each store offers a check", () => {
@@ -7715,7 +7730,7 @@ test("places saved under the name-only rule are unconfirmed once, and nothing el
   const doubted = ["blinkit", "zepto", "flipkart-minutes"];
   for (const _ of ["first start", "second start"]) {
     const app = await start();
-    assert.deepEqual([...app.state().unshown], doubted);
+    assert.deepEqual(doubtful(app.state()), doubted);
     const { scope, ...states } = connected;
     assert.deepEqual({ ...app.state().states }, states);
     app.stop();
@@ -7725,7 +7740,7 @@ test("places saved under the name-only rule are unconfirmed once, and nothing el
   act(() => app.state().connect("zepto"));
   app.stop();
   const next = await start();
-  assert.deepEqual([...next.state().unshown], ["blinkit", "flipkart-minutes"]);
+  assert.deepEqual(doubtful(next.state()), ["blinkit", "flipkart-minutes"]);
   next.stop();
 });
 
