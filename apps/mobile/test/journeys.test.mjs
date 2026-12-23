@@ -5911,6 +5911,18 @@ test("after a restart a cart refresh has each store's place read again, too", as
   assert.deepEqual(syncing(ui), []);
 });
 
+test("Amazon Now's products that come after 25 s still show their price", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const ui = await launch(t, false, ["amazon-now"]);
+  await ui.search();
+  await ui.tick(25_000);
+  await ui.capture("amazon", [sampleMilk("amazon-now", "30")]);
+  ui.label(/^Amazon Now: 1 found/);
+  ui.label(/₹30/);
+});
+
 test("Amazon Now going on to amazon.in holds no other store's setup", async (t) => {
   const ui = await launch(t, false, ["amazon-now"]);
   await openStores(ui);
@@ -5968,7 +5980,7 @@ const answerThere = (state) => async (ui, web) => {
 const amazonVisits = (ui) => ui.loads.filter((url) => url === AMAZON_IN).length;
 
 test("a setup that got no answer in time tries amazon.in once more, and never a third time", async (t) => {
-  const slow = async (ui) => ui.tick(60_000);
+  const slow = async (ui) => ui.tick(90_000);
   const ui = await syncEvery(t, overAmazon(slow));
   assert.equal(amazonVisits(ui), 2);
   await ui.tick(600_000);
@@ -6229,9 +6241,9 @@ test("every second try keeps 3x, also while other stores wait", async (t) => {
   for (const provider of PROVIDERS)
     assert.equal(
       held(provider)[1],
-      ["zepto", "instamart", "amazon-now", "jiomart"].includes(provider)
+      ["zepto", "instamart"].includes(provider)
         ? 60_000
-        : provider === "bigbasket"
+        : ["amazon-now", "jiomart", "bigbasket"].includes(provider)
           ? 90_000
           : 45_000,
       provider,
