@@ -7190,7 +7190,7 @@ for (const provider of PROVIDERS)
 const overPage =
   'style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"';
 
-test("a window that puts terms to the user is not answered, at BigBasket and JioMart either", () => {
+test("a window that puts terms to the user is not answered at BigBasket, JioMart and Blinkit", () => {
   const over = `box="0 200 400 600" ${overPage}`;
   const p = (words: string) => `<p box="20 250 300 40">${words}</p>`;
   const button = (says: string) =>
@@ -7246,6 +7246,18 @@ test("a window that puts terms to the user is not answered, at BigBasket and Jio
       (words) =>
         `<div role="dialog" ${over}><div role="dialog" box="0 300 400 300">${manually}</div>${p(words)}</div>`,
     ],
+    [
+      "blinkit, its app offer",
+      "blinkit",
+      (words) =>
+        `<div ${over}>${p("Download the app now")}${p(words)}${button("Continue on web")}</div>`,
+    ],
+    [
+      "blinkit, its question",
+      "blinkit",
+      (words) =>
+        `<div class="GetLocationModal__Wrapper" ${over}>${p(words)}${manually}</div>`,
+    ],
   ];
   const wrong: string[] = [];
   for (const [why, provider, page] of windows) {
@@ -7255,8 +7267,8 @@ test("a window that puts terms to the user is not answered, at BigBasket and Jio
     // One without a mark is asked again while it stays open.
     for (const beside of [
       "",
-      '<footer box="0 60 400 20">Terms and privacy policy</footer>',
-      `<div box="0 760 400 40" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">We use cookies. Privacy policy</div>`,
+      '<footer box="0 60 400 20">Terms, privacy and data policies. Signing up</footer>',
+      `<div box="0 760 400 40" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">We use cookies. Acceptance and cookie policies</div>`,
     ])
       assert.ok(
         pressed("Get the app for Better experience", beside).includes("on"),
@@ -7274,6 +7286,9 @@ test("a window that puts terms to the user is not answered, at BigBasket and Jio
       "Conditions of use",
       "See our privacy notice",
       "By proceeding you go on with our rules",
+      "Data policies",
+      "Your continued use means acceptance",
+      "By signing up you get offers",
     ])
       if (pressed(words).length) wrong.push(`${why}: ${words}`);
   }
@@ -7282,21 +7297,30 @@ test("a window that puts terms to the user is not answered, at BigBasket and Jio
 
 test("no card is confirmed beside words that put terms to the user", () => {
   const ours = "Sample Area, Sample City 400001";
-  const pressed = (words: string) =>
+  const pressed = (words: string, beside = "") =>
     setUp(
-      listed("bigbasket", ours).replace(
-        /<\/div>$/,
-        `<div box="20 400 300 100"><p data-later box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm location</button></div></div>`,
-      ),
+      beside +
+        listed("bigbasket", ours).replace(
+          /<\/div>$/,
+          `<div box="20 400 300 100"><p data-later box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm location</button></div></div>`,
+        ),
       "bigbasket",
     ).pressed;
-  assert.deepEqual(pressed(ours), ["row", "confirm"]);
+  // The page's own small print beside the window asks nothing.
+  for (const beside of [
+    "",
+    '<footer box="0 60 400 20">Terms, acceptance and policies</footer>',
+    '<div box="0 760 400 40" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">We use cookies. Cookie policies</div>',
+  ])
+    assert.deepEqual(pressed(ours, beside), ["row", "confirm"], beside);
   for (const words of [
     "T&amp;Cs apply",
     "T&amp;C apply",
     "You acknowledge this",
     "Conditions of use",
     "Privacy notice",
+    "Data policies",
+    "Your continued use means acceptance",
   ])
     assert.deepEqual(pressed(`${ours}. ${words}`), ["row"], words);
 });
@@ -7321,6 +7345,22 @@ test("JioMart: when the PIN is typed, an address of the user's own is no search 
       `<h3 box="20 250 300 20">Saved addresses</h3>${row("")}`,
     ],
     ["with a label, late", row("Home", "data-later")],
+    // Drawn only after typing, so its heading alone tells it.
+    ...[
+      "Saved addresses",
+      "Saved places",
+      "Your addresses",
+      "Your saved places",
+      "My addresses",
+      "Recent addresses",
+      "Recently used",
+      "Delivery addresses",
+    ].flatMap((heading) =>
+      ["", "Asha"].map((name) => [
+        `late under "${heading}", "${name}"`,
+        `<h3 data-later box="20 250 300 20">${heading}</h3>${row(name, "data-later")}`,
+      ]),
+    ),
     // It stood there before we typed.
     ...["", "Home", "Asha", "Hotel", "Friends and Family"].map((name) => [
       `there before, "${name}"`,

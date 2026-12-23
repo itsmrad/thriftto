@@ -936,7 +936,7 @@ function onlyChip(chips: HTMLElement[]) {
 
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
 const costs =
-  /\b(?:pay|payment|agree|agreeing|accept|accepting|consent|consenting|acknowledge|terms|conditions|t cs|t c apply|policy|privacy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
+  /\b(?:pay|payment|agree|agreeing|accept|accepting|acceptance|consent|consenting|acknowledge|terms|conditions|t cs|t c apply|policy|policies|privacy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
 /** On the card that is confirmed these are the user's, too. "Your order will be delivered here" is no order. */
 const cardAsks =
   /\b(?:log ?in|sign ?in|sign ?up|otp|subscri\w+|charges?|fees?|order(?! (?:comes|will be delivered)))\b/i;
@@ -1505,7 +1505,7 @@ const binds = (box: Element) =>
  */
 const asksTerms = (box: Element) =>
   binds(box) ||
-  /\b(?:agreed|agreements?|acknowledg\w*|privacy|conditions?|t ?(?:and |n ?)?c ?s?|by (?:proceeding|continuing|clicking|tapping|using))\b/.test(
+  /\b(?:agreed|agreements?|acceptance|acknowledg\w*|policies|privacy|signing up|conditions?|t ?(?:and |n ?)?c ?s?|by (?:proceeding|continuing|clicking|tapping|using))\b/.test(
     saying(box, target.locality),
   );
 /**
@@ -1745,6 +1745,9 @@ function sharedStep(button: HTMLElement) {
 /** The texts of an element, each whole: an area is not the longer address that ends with it. */
 const wholeTexts = (el: Element) =>
   `|${texts(el).map(words).filter(Boolean).join("|")}|`;
+/** Other words for the user's own list. For JioMart only: a heading of Zepto's stands over results, too. */
+const jiomartOwnHeading =
+  /^(?:your|my|saved|recent|recently used|delivery) (?:saved )?(?:address(?:es)?|places?)$|^recently used$/;
 /**
  * A row of the user's own, not a search result: it has an address label, comes after a "Saved addresses" heading
  * or stood there before anything was typed (`before`). A result that looks like one is the user's to tap.
@@ -1760,7 +1763,10 @@ function ownRow(
       !el.matches("script,style") &&
       [...el.childNodes].some((node) => {
         const text = node.nodeType === 3 ? words(node.textContent ?? "") : "";
-        return /\bsaved address/.test(text) && text !== guestLine;
+        return (
+          (/\bsaved address/.test(text) && text !== guestLine) ||
+          (target.provider === "jiomart" && jiomartOwnHeading.test(text))
+        );
       }),
   );
   // JioMart's own list of results is none of the user's, wherever the heading stands around it.
