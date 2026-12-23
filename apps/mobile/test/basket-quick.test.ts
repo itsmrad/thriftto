@@ -125,8 +125,9 @@ async function add(
       URLSearchParams,
       Date: class extends Date {
         static override now() {
-          // Three reads belong to the first look, the fourth to the check right before the press.
-          if (++reads === 4) options.found?.(document as unknown as Document);
+          // Once the card has stood still, three reads belong to the look that finds it, the fourth to the check right before the press.
+          if (elapsed >= 2000 && ++reads === 4)
+            options.found?.(document as unknown as Document);
           return elapsed;
         }
       },
@@ -243,12 +244,20 @@ test("a neighbour of the same brand is never pressed: another flavour, pack or p
 
 for (const store of names)
   test(`${store}: products that come after 10 or 25 s are waited for, and pressed at once and once`, async () => {
-    for (const comes of [10_000, 25_000]) {
-      const { result, pressed, elapsed } = await add(store, { comes });
-      assert.equal(result.status, "added", `${comes}`);
-      assert.deepEqual(pressed, [first[store]], `${comes}`);
-      assert.ok(elapsed < comes + 5_000, `${elapsed}`);
-    }
+    // A page that doesn't show how much its basket holds is watched for longer after the press.
+    for (const [basket, takes] of [
+      ['<a href="/basket/">Basket <b>2</b></a>', 5_000],
+      ["", 9_000],
+    ] as const)
+      for (const comes of [10_000, 25_000]) {
+        const { result, pressed, elapsed } = await add(store, {
+          comes,
+          html: stores[store].html + basket,
+        });
+        assert.equal(result.status, "added", `${comes}`);
+        assert.deepEqual(pressed, [first[store]], `${comes}`);
+        assert.ok(elapsed < comes + takes, `${elapsed}`);
+      }
   });
 
 test("a page without our product ends 8 s after its other products, or after 30 s without any", async () => {
