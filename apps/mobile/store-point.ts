@@ -1,3 +1,5 @@
+import { ownHosts } from "./bridge.ts";
+import type { Provider } from "./capture.ts";
 import {
   type Area,
   type Coordinates,
@@ -23,6 +25,8 @@ let cached:
     }
   | undefined;
 let nextLookup = 0;
+const lookupKey = (locality: string, pin: string) =>
+  `${locality.trim()}, ${pin}, India`;
 
 /** The stores that ask for this point before their page opens. */
 export const pointStores: readonly string[] = [
@@ -43,7 +47,7 @@ export function storePoint(
   const point = indiaPoint(area.point);
   if (point || !area.locality || !indianPin.test(area.pin))
     return Promise.resolve(point);
-  const key = `${area.locality.trim()}, ${area.pin}, India`;
+  const key = lookupKey(area.locality, area.pin);
   if (cached?.key !== key) cached = { key, tries: 0 };
   const entry = cached;
   if (ask === "setup") entry.tries = entry.waiting ? 1 : 0;
@@ -111,45 +115,57 @@ export function storePoint(
   return entry.waiting;
 }
 
-export const minutesAddressMap =
-  "https://www.flipkart.com/address-map/changeShippingAddress/add";
+/** The stores that may learn the chosen map point, as the README says. The others get only the area and its PIN. */
+const toldPoint: readonly string[] = [...pointStores, "flipkart-minutes"];
 
-export function storePositionScript(url: string, value: Coordinates) {
-  const point = indiaPoint(value);
-  if (
-    !point ||
-    ![
-      "https://www.bigbasket.com/",
-      "https://www.jiomart.com/",
-      "https://www.swiggy.com/instamart",
-      minutesAddressMap,
-    ].includes(url)
-  )
-    return "";
-  return `(()=>{const page=location.href;
-    if(window!==top||${url === minutesAddressMap ? 'page.split("?")[0]' : "page"}!==${JSON.stringify(url)})return;
-    const point=${JSON.stringify(point)};
-    ${url === minutesAddressMap ? 'window.dispatchEvent(new Event("thriftto-location-finished"));' : ""}
-    const previous=Object.getOwnPropertyDescriptor(navigator,"geolocation");
-    let active=true;
-    let id=0;const watches=new Map();
-    function stop(){
-      if(!active)return;
-      active=false;
-      for(const timer of watches.values())clearTimeout(timer);
-      watches.clear();
-      if(navigator.geolocation===geo){
-        if(previous)Object.defineProperty(navigator,"geolocation",previous);
-        else delete navigator.geolocation;
-      }
-    }
-    function read(success){return setTimeout(()=>{
-      if(!active||location.href!==page)return stop();
-      success({coords:{...point,accuracy:250,altitude:null,altitudeAccuracy:null,heading:null,speed:null},timestamp:Date.now()});
-    },0)}
-    const geo={getCurrentPosition(success){read(success)},watchPosition(success){const key=++id;watches.set(key,read(success));return key},clearWatch(key){clearTimeout(watches.get(key));watches.delete(key)}};
-    Object.defineProperty(navigator,"geolocation",{value:geo,configurable:true});
-    for(const event of ["pagehide","popstate","hashchange","thriftto-location-finished"])
-      window.addEventListener(event,stop,{once:true});
+/** The point of the chosen area, if it is known by now. This looks nothing up. */
+function knownPoint(area: Area) {
+  return (
+    indiaPoint(area.point) ??
+    (area.locality && cached?.key === lookupKey(area.locality, area.pin)
+      ? cached.point
+      : undefined)
+  );
+}
+
+/**
+ * For every page opened for a store: it never gets the phone's own position, also not when the user taps "Allow" there.
+ * With `area` it gets the point chosen in thriftto, if there is one and the store may learn it; otherwise the answer is "denied".
+ */
+export function ownPosition(provider: Provider, area?: Area | null) {
+  return {
+    injectedJavaScriptBeforeContentLoaded: positionScript(
+      provider,
+      area && toldPoint.includes(provider) ? knownPoint(area) : undefined,
+    ),
+    injectedJavaScriptBeforeContentLoadedForMainFrameOnly: false,
+    geolocationEnabled: false,
+  };
+}
+
+/** Runs in every frame, but does nothing in one of another host, such as a check or a payment. */
+function positionScript(provider: Provider, point?: Coordinates) {
+  return `(()=>{
+    // A frame without an address, such as about:blank, belongs to the page that made it.
+    const host=/^https:\\/\\/([^/:]+)/.exec(location.origin==="null"?window.origin:location.origin)?.[1];
+    if(!host||!${JSON.stringify(ownHosts(provider))}.some(own=>host===own||host.endsWith("."+own)))return;
+    if(!navigator.geolocation)return;
+    const point=${JSON.stringify(point ?? null)};
+    let asked=false,id=0;const watches=new Map();
+    const answer=(success,error)=>{asked=true;return setTimeout(()=>{
+      if(point)success({coords:{...point,accuracy:250,altitude:null,altitudeAccuracy:null,heading:null,speed:null},timestamp:Date.now()});
+      else if(typeof error==="function")error({code:1,message:"User denied Geolocation",PERMISSION_DENIED:1,POSITION_UNAVAILABLE:2,TIMEOUT:3});
+    },0)};
+    // Only the functions change, so a page can still wrap them. The browser's own are gone from it.
+    Object.assign(Object.getPrototypeOf(navigator.geolocation),{
+      getCurrentPosition(success,error){answer(success,error)},
+      watchPosition(success,error){watches.set(++id,answer(success,error));return id},
+      clearWatch(key){clearTimeout(watches.get(key));watches.delete(key)},
+    });
+    if(!navigator.permissions)return;
+    const permissions=Object.getPrototypeOf(navigator.permissions),{query}=permissions;
+    permissions.query=function(wanted){return wanted?.name==="geolocation"
+      ?Promise.resolve(Object.assign(new EventTarget(),{name:"geolocation",state:!point?"denied":asked?"granted":"prompt",onchange:null}))
+      :query.call(this,wanted)};
   })();true;`;
 }

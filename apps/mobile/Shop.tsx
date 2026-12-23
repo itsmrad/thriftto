@@ -48,6 +48,7 @@ import { captureScript } from "./capture.bundle";
 import { detectPin } from "./location";
 import { permit } from "./locationPermission";
 import { PinConfirmation } from "./SwitchPin";
+import { ownPosition } from "./store-point";
 
 import {
   Bar,
@@ -62,6 +63,9 @@ import {
 type BrowserProps = {
   ref?: Ref<WebView>;
   source: { uri: string };
+  injectedJavaScriptBeforeContentLoaded?: string;
+  injectedJavaScriptBeforeContentLoadedForMainFrameOnly?: boolean;
+  geolocationEnabled?: boolean;
   style?: object;
   originWhitelist?: string[];
   sharedCookiesEnabled?: boolean;
@@ -404,6 +408,7 @@ export default function Shop({
           {createElement(Browser, {
             key: store,
             ref: web,
+            ...ownPosition(store),
             source: { uri },
             style: s.web,
             originWhitelist: ["*"],

@@ -104,13 +104,19 @@ const PAYMENT_HOSTS = [
   "securegw.paytm.in",
   "pgi.billdesk.com",
 ];
-/** Whether a page at checkout may stand under "Pay on (store)": the store's own, or a known payment page. */
-export function payHost(provider: Provider, host: string) {
+/** A store's own hosts, and every host below them. */
+export function ownHosts(provider: Provider) {
   const own = [STORES[provider].host.replace(/^www\./, "")];
   if (provider === "instamart") own.push("swiggy.in", "instamart.in");
+  return own;
+}
+/** Whether a page at checkout may stand under "Pay on (store)": the store's own, or a known payment page. */
+export function payHost(provider: Provider, host: string) {
   return (
     PAYMENT_HOSTS.includes(host) ||
-    own.some((store) => host === store || host.endsWith(`.${store}`))
+    ownHosts(provider).some(
+      (store) => host === store || host.endsWith(`.${store}`),
+    )
   );
 }
 

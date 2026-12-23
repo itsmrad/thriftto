@@ -40,7 +40,7 @@ import {
   setQuantity,
   unconfirmPrices,
 } from "./cart";
-import type { Header } from "./confirm-area";
+import { type Header, hasCity, withCity } from "./confirm-area";
 import type { TestAdd } from "./dev-e2e";
 import { brands, byBrand, type Sort, sortProducts, suggest } from "./grid";
 import { Home } from "./Home";
@@ -49,6 +49,7 @@ import {
   type Area,
   detectPin,
   indianPin,
+  onePin,
   pinArea,
   sameDeliveryArea,
 } from "./location";
@@ -249,12 +250,16 @@ export function Locations({
   const [locality, setLocality] = useState(area?.locality ?? "");
   const [label, setLabel] = useState(area?.label ?? "");
   const [unit, setUnit] = useState(area?.unit ?? "");
+  /** The city of the last look-up. */
+  const [found, setFound] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [focused, setFocused] = useState(false);
   const input = useRef<TextInputInstance>(null);
   const cancel = useRef<(() => void) | null>(null);
   useEffect(() => () => cancel.current?.(), []);
+  /** The area as typed, while a look-up's city stands behind it. That city belongs to that PIN only. */
+  const typed = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (design.ios && message)
       AccessibilityInfo.announceForAccessibility(message);
@@ -267,16 +272,31 @@ export function Locations({
     setMessage("");
   }
 
+  /** Any change by hand ends the look-up first, so this never meets a newer text. */
+  function suggestPlace({ pin, city }: { pin: string; city: string }) {
+    stop();
+    setPin(pin);
+    setFound(city);
+    const text = typed.current ?? locality;
+    const next = withCity(text, city);
+    typed.current = next === text ? undefined : text;
+    setLocality(next);
+    setMessage(
+      city
+        ? `Suggested PIN: ${pin}, city: ${city}. Check both before syncing.`
+        : `Suggested PIN: ${pin}. Check it before syncing.`,
+    );
+  }
+
   function locate() {
     Keyboard.dismiss();
     if (cancel.current) return stop();
     setBusy(true);
     setMessage("Looking up your PIN…");
     cancel.current = detectPin(device, (result) => {
+      if (!("error" in result)) return suggestPlace(result);
       stop();
-      if ("error" in result) return setMessage(result.error);
-      setPin(result.pin);
-      setMessage(`Suggested PIN: ${result.pin}. Check it before syncing.`);
+      setMessage(result.error);
     });
   }
 
@@ -297,20 +317,9 @@ export function Locations({
       if (points.length !== 1 || !points[0]) throw Error();
       const addresses = await Location.reverseGeocodeAsync(points[0]);
       if (!active) return;
-      const first = addresses[0];
-      if (
-        !first?.postalCode ||
-        !indianPin.test(first.postalCode) ||
-        !addresses.every(
-          (a) => a.isoCountryCode === "IN" && a.postalCode === first.postalCode,
-        )
-      )
-        throw Error();
-      stop();
-      setPin(first.postalCode);
-      setMessage(
-        `Suggested PIN: ${first.postalCode}. Check it before syncing.`,
-      );
+      const place = onePin(addresses);
+      if (!place) throw Error();
+      suggestPlace(place);
     } catch {
       if (!active) return;
       stop();
@@ -380,6 +389,7 @@ export function Locations({
             value={value}
             onChangeText={(text) => {
               stop();
+              if (update === setLocality) typed.current = undefined;
               update(text);
             }}
             style={s.input}
@@ -395,6 +405,11 @@ export function Locations({
           )}
         </View>
       ))}
+      {!busy && /\p{L}/u.test(locality) && !hasCity(locality, found) && (
+        <Text style={s.secondary}>
+          Add the city, for example: DLF Phase 5, Gurugram
+        </Text>
+      )}
       <Button
         accessibilityLabel={busy ? "Cancel lookup" : "Use current location"}
         onPress={locate}
@@ -412,6 +427,8 @@ export function Locations({
           value={pin}
           onChangeText={(value) => {
             stop();
+            setLocality(typed.current ?? locality);
+            typed.current = undefined;
             setPin(value);
           }}
           onFocus={() => {

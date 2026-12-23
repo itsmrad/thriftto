@@ -847,13 +847,13 @@ export function sync() {
     );
   function finish(state: string) {
     // A tap on Instamart's own "Share location" must still get the chosen point.
-    const tappable =
+    if (
       target.provider === "instamart" &&
-      !!target.hasPoint &&
-      state === "manual";
-    if (tappable && shareButtons().length) state = "tap-share";
-    if (target.hasPoint && !tappable)
-      window.dispatchEvent?.(new Event("thriftto-location-finished"));
+      target.hasPoint &&
+      state === "manual" &&
+      shareButtons().length
+    )
+      state = "tap-share";
     if (__DEV__) trace(state);
     reportSession();
     const place = shown && state !== "synced" ? wholeHeader(shown) : "";
