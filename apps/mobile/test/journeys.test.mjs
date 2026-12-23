@@ -410,6 +410,181 @@ async function results(t, fees) {
   );
   return ui;
 }
+const inCart = (ui) =>
+  JSON.parse(ui.saved.get("thriftto.cart") ?? "[]").map(
+    ({ provider, quantity }) => [provider, quantity],
+  );
+test("the product page's first tap adds one, and its amount is the cart's", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  await ui.press("Add Amul Toned Milk from Blinkit");
+  assert.deepEqual(inCart(ui), [["blinkit", 1]]);
+  ui.label("Quantity 1");
+  assert.ok(ui.label("1 item · ₹29 · In cart from Blinkit").disabled);
+  await ui.press("Increase quantity");
+  assert.deepEqual(inCart(ui), [["blinkit", 2]]);
+  ui.label("2 items · ₹58 · In cart from Blinkit");
+  await ui.press("Decrease quantity");
+  await ui.press("Decrease quantity");
+  assert.deepEqual(inCart(ui), []);
+  await ui.press("Add Amul Toned Milk from Blinkit");
+  await ui.press("Close product");
+  assert.deepEqual(inCart(ui), [["blinkit", 1]]);
+  ui.label("View cart, 1 items");
+});
+test("a fast double tap on the product page adds one", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  const { onPress } = ui.label("Add Amul Toned Milk from Blinkit");
+  await act(async () => {
+    onPress();
+    onPress();
+  });
+  assert.deepEqual(inCart(ui), [["blinkit", 1]]);
+});
+test("the product page of something in the cart shows that amount, up to the cart limit", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press("Increase quantity");
+  await ui.press(/^Add 2 Amul/);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  ui.label("Quantity 2");
+  // Another store's is not in the cart yet.
+  await ui.press(/^Zepto, ₹30/);
+  ui.label("Add Amul Toned Milk from Zepto");
+  await ui.press(/^Blinkit, ₹29/);
+  for (let i = 2; i < 10; i++) await ui.press("Increase quantity");
+  assert.deepEqual(inCart(ui), [["blinkit", 10]]);
+  ui.label("Quantity 10");
+  assert.ok(ui.label("Increase quantity").disabled);
+});
+test("the plus on the product page leaves an auto-adjusted line on auto, as the list's does", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul.*auto-adjust/);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  await ui.press("Increase quantity");
+  const [line] = JSON.parse(ui.saved.get("thriftto.cart"));
+  assert.equal(line.quantity, 2);
+  assert.equal(line.pinned, undefined);
+});
+test("the product page stays on the chosen store when the stores are read again", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  await ui.press(/^Zepto, ₹30/);
+  await ui.press("Add Amul Toned Milk from Zepto");
+  await ui.tick(1000);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [milk("zepto", 0, 31)]);
+  assert.equal(ui.label(/^Zepto, ₹31/).accessibilityState.checked, true);
+  ui.label("Quantity 1");
+  assert.deepEqual(inCart(ui), [["zepto", 1]]);
+});
+/** What the product page says of the chosen offer while it has no price. */
+const waits = (ui, store, word) => {
+  assert.ok(ui.label(`Amul Toned Milk from ${store}, ${word}`).disabled);
+  ui.label(`Buy Amul Toned Milk on ${store}`);
+  assert.ok(!ui.labels().includes(`Add Amul Toned Milk from ${store}`));
+};
+const saved = (ui) =>
+  JSON.parse(ui.saved.get("thriftto.cart") ?? "[]").map(
+    ({ provider, pack, priceInr, quantity, pinned }) => [
+      provider,
+      pack,
+      priceInr,
+      quantity,
+      pinned,
+    ],
+  );
+for (const [chosen, other, tap] of [
+  ["zepto", "blinkit", true],
+  ["blinkit", "zepto", false],
+])
+  test(`the product page stays on the ${tap ? "chosen" : "preselected"} store while another one answers first`, async (t) => {
+    const { name } = STORES[chosen];
+    const ui = await results(t);
+    await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+    if (tap) await ui.press(/^Zepto, ₹30/);
+    await ui.tick(1000);
+    await ui.search();
+    waits(ui, name, "Checking price");
+    await ui.capture(other, [milk(other, 0, 20)]);
+    waits(ui, name, "Checking price");
+    assert.match(ui.text(), tap ? /₹30/ : /₹29/, "its last price");
+    ui.label(new RegExp(`^${STORES[other].name}, ₹20`));
+    await ui.capture(chosen, [milk(chosen, 0, 31)]);
+    await ui.press(`Add Amul Toned Milk from ${name}`);
+    assert.deepEqual(saved(ui), [[chosen, "500 ml", "31", 1, true]]);
+  });
+for (const [how, page] of [
+  ["answers without the product", "ok"],
+  ["fails", "blocked"],
+])
+  for (const others of [true, false])
+    test(`the chosen store ${how}: the product page says there is no price now${others ? "" : ", also when no store has the product"}`, async (t) => {
+      const ui = await results(t);
+      await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+      await ui.press(/^Zepto, ₹30/);
+      await ui.search();
+      await ui.capture("blinkit", others ? [milk("blinkit", 0, 29)] : []);
+      await ui.capture("zepto", [], page);
+      waits(ui, "Zepto", "No price now");
+      assert.doesNotMatch(ui.text(), /Checking price|₹30/);
+      if (!others) return;
+      await ui.press(/^Blinkit, ₹29/);
+      await ui.press("Add Amul Toned Milk from Blinkit");
+      assert.deepEqual(saved(ui), [["blinkit", "500 ml", "29", 1, true]]);
+    });
+test("the product page stays on the chosen pack when only another one is there", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  await ui.press(/^Zepto, ₹30/);
+  await ui.search();
+  // Also under the same product number.
+  await ui.capture("zepto", [{ ...milk("zepto", 0, 16), pack: "200 ml" }]);
+  waits(ui, "Zepto", "No price now");
+  const packs = () =>
+    ui
+      .labels()
+      .filter((label) => /^\d+ ml, /.test(label))
+      .sort();
+  assert.deepEqual(packs(), ["200 ml, ₹16", "500 ml, No fresh price"]);
+  assert.ok(ui.label("500 ml, No fresh price").accessibilityState.checked);
+  await ui.press("200 ml, ₹16");
+  await ui.press("Add Amul Toned Milk from Zepto");
+  assert.deepEqual(saved(ui), [["zepto", "200 ml", "16", 1, true]]);
+});
+test("a tap on the product page while its price is checked adds nothing, from any store", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  await ui.press(/^Zepto, ₹30/);
+  await ui.search();
+  const tap = () =>
+    act(async () => ui.label(/^(Add )?Amul Toned Milk from /).onPress());
+  await tap();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await tap();
+  assert.deepEqual(saved(ui), []);
+});
+test("the product page of something in the cart keeps its amount while its price is checked", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  await ui.press(/^Zepto, ₹30/);
+  await ui.press("Add Amul Toned Milk from Zepto");
+  await ui.press("Increase quantity");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  ui.label("Quantity 2");
+  assert.ok(ui.label("2 items · ₹60 · In cart from Zepto").disabled);
+  assert.match(ui.text(), /Checking price/);
+  await ui.press("Increase quantity");
+  await ui.press("Decrease quantity");
+  await ui.capture("zepto", []);
+  ui.label("Quantity 2");
+  ui.label("2 items · No price now · In cart from Zepto");
+  assert.deepEqual(saved(ui), [["zepto", "500 ml", "30", 2, true]]);
+});
 test("grid ranks fresh offers", async (t) => {
   const ui = await results(t);
   await ui.press("Sort by price");
@@ -1939,7 +2114,7 @@ for (const [sheet, open] of [
   ["product", new RegExp(`^${names[2]}, .*₹55`)],
   ["add", `Add ${names[2]}, 500 ml`],
 ])
-  test(`an open ${sheet} sheet still says that a price is from before the setup`, async (t) => {
+  test(`an open ${sheet} sheet ${sheet === "add" ? "still says that a price is" : "drops a price"} from before the setup`, async (t) => {
     const ui = await results(t);
     await visits["its sign-in page"](ui);
     await openStores(ui);
@@ -1950,9 +2125,32 @@ for (const [sheet, open] of [
     await ui.capture("zepto", []);
     await ui.press(open);
     await syncOne(ui, "blinkit");
+    if (sheet === "product") {
+      assert.doesNotMatch(ui.text(), /₹55/);
+      const button = `${names[2]} from Blinkit, No price now`;
+      assert.ok(ui.label(button).disabled);
+      return;
+    }
     assert.match(ui.text(), /₹55/);
     assert.match(ui.text(), /Location not confirmed/);
   });
+
+test("the product page stays on the chosen store when its set-up drops the price and another store has one", async (t) => {
+  const ui = await results(t);
+  await visits["its sign-in page"](ui);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹/);
+  await ui.press(/^Blinkit, ₹29/);
+  await syncOne(ui, "blinkit");
+  ui.label(/^Zepto, ₹30/);
+  waits(ui, "Blinkit", "No price now");
+  assert.doesNotMatch(ui.text(), /Checking price|₹29/);
+});
 
 test("a list leaves out only what Minutes said before it moved once more", async (t) => {
   const ui = await launch(t, false, ["blinkit", "flipkart-minutes"]);
@@ -5007,15 +5205,22 @@ for (const [opener, close] of [
       await ui.capture("zepto", both ? [milk("zepto", 0, 30)] : []);
       await ui.press(opener);
       assert.match(ui.text(), /₹20/);
+      if (close === "Close product") await ui.press(/^Blinkit, ₹20/);
       await shows(ui, "blinkit", bagh);
       assert.doesNotMatch(ui.text(), /₹20/);
       assert.equal(has(ui, close), both);
+      const stays = () =>
+        both &&
+        close === "Close product" &&
+        waits(ui, "Blinkit", "No price now");
+      stays();
       // The old price doesn't come back with the store.
       await act(async () => look("blinkit"));
       await shows(ui, "blinkit", undefined, "synced");
       assert.equal(markedIn(ui), undefined);
       assert.doesNotMatch(ui.text(), /₹20/);
       assert.equal(has(ui, close), both);
+      stays();
     });
 
 test("another place outlasts a restart, a search, a refresh, time and a header that can't be read", async (t) => {
