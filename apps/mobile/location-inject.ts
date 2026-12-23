@@ -945,7 +945,7 @@ const mapBox = ".gm-style,.mapboxgl-map";
 const boxSays = (box: Element) => saying(box, target.locality, mapBox);
 // biome-ignore lint/performance/useDomNodeTextContent: only what the button shows.
 const seenText = (el: HTMLElement) => words(el.innerText ?? "");
-/** Our PIN in the page's header or in a row of the list isn't on the card. */
+/** Our PIN in the page's header or in a row of the list isn't on the card. Nor, at JioMart, is one that is faded out. */
 function pinOnCard(panel: HTMLElement, button: HTMLElement) {
   const away = `header,nav,footer,${headers[target.provider]},[role=listbox],[role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],.pac-item,.AddressListModal__search-results`;
   return [panel, ...panel.querySelectorAll<HTMLElement>("*")].some((el) => {
@@ -953,12 +953,16 @@ function pinOnCard(panel: HTMLElement, button: HTMLElement) {
       .map((node) => (node.nodeType === 3 ? node.textContent : " "))
       .join("");
     const box = el.closest(away);
-    return own.includes(target.pin) && (!box || box.contains(button));
+    return (
+      own.includes(target.pin) &&
+      (!box || box.contains(button)) &&
+      !(target.provider === "jiomart" && faded(el))
+    );
   });
 }
 /** A label of the user's own over an address, as "Home, Flat 3". "Near Post Office" is a place's name. */
 const ownLabel = (box: Element) => {
-  // JioMart's old list, faded out and no longer to be touched, labels nothing. One that fades in can be touched.
+  // JioMart's old list, faded out and no longer to be touched, labels nothing. The PIN has to be seen.
   const shown = visible(jiomartList, box);
   const gone = [...box.querySelectorAll<HTMLElement>(jiomartList)].filter(
     (el) => faded(el) && !shown.includes(el),
