@@ -642,10 +642,15 @@ const innermost = (found: HTMLElement[]) =>
   found.filter(
     (el) => !found.some((other) => other !== el && el.contains(other)),
   );
-/** The heading over the user's own addresses in Minutes' window. A guest has none. */
+/** The heading exactly as it was seen. Only this one lets us type: "My saved addresses" may be a link in the store. */
+const seenHeading = (el: HTMLElement) =>
+  !el.childElementCount && /^saved addresses$/i.test(label(el));
+/** The heading over the user's own addresses in Minutes' window, in any such words. A guest has none. */
 const savedHeading = () =>
   visible("body *").find(
-    (el) => !el.childElementCount && /^saved addresses$/i.test(label(el)),
+    (el) =>
+      !el.childElementCount &&
+      /^(?:(?:your|my) )?saved addresses(?: \d+)?$/.test(words(label(el))),
   );
 /**
  * Minutes' bar while it names another place: the topmost "Area, City" at the header's place, whatever it names. It
@@ -740,17 +745,41 @@ function minutesRows(stood: Set<string>) {
         hasOurCity(minutesPlace(el)),
     ),
   );
-  const others = innermost(
-    fresh.filter((el) =>
-      minutesPlace(el).some(
-        (part) =>
-          part === "india" ||
-          endsInState(part) ||
-          !!stateName(part) ||
-          hasOurCity([part]),
-      ),
-    ),
-  ).filter((el) => !ours.some((row) => row.contains(el)));
+  const address = (el: Element) =>
+    minutesPlace(el).some(
+      (part) =>
+        part === "india" ||
+        endsInState(part) ||
+        !!stateName(part) ||
+        hasOurCity([part]),
+    );
+  const others = innermost(fresh.filter(address)).filter((el) => {
+    // Without a row of ours nothing is pressed, and the box around would be the whole page.
+    if (!ours.length) return true;
+    if (ours.some((row) => row.contains(el))) return false;
+    // A suggestion has a name beside its address. A line alone beside our row is a note on it, whatever it ends in.
+    let box: Element = el;
+    for (
+      let up = el.parentElement;
+      up && !ours.some((row) => up?.contains(row));
+      up = up.parentElement
+    )
+      box = up;
+    const all = words(texts(box).join(" "));
+    // The name stands in an element of its own: "Mum lives in <b>Haryana India</b>" is one line.
+    const loose = (up: Element) =>
+      [...up.childNodes].some(
+        (node) => node.nodeType === 3 && words(node.textContent ?? ""),
+      );
+    return [...box.querySelectorAll("*")].some((part) => {
+      if (!address(part) || words(texts(part).join(" ")) === all) return false;
+      for (let up = part.parentElement; up; up = up.parentElement) {
+        if (loose(up)) return false;
+        if (up === box) return true;
+      }
+      return false;
+    });
+  });
   return { ours, rows: [...ours, ...others] };
 }
 /** The row, from its name on, or any box around it up to the whole row, stood there before we typed. */
@@ -795,9 +824,9 @@ function placeStood(row: HTMLElement, stood: Set<string>) {
   return [...stood].some((text) => before.test(text.replaceAll(" ", "")));
 }
 /** All words of the page in one line with the commas inside a text, without PINs and with a city under one name. It stays in the page. */
-const pageLine = () =>
+const pageLine = (skip: Node[] = []) =>
   ` ${sameCity(
-    texts(document.body)
+    texts(document.body, skip)
       .map((text) =>
         text
           .split(",")
@@ -842,13 +871,51 @@ function zeptoOwnHeading(row: HTMLElement) {
         ),
     );
 }
+/** What only an address of the user's own has: a PIN, or its label on an icon or in a line beside the row. */
+function ownMark(whole: HTMLElement) {
+  const own = /^(?:home|work|office|others?)$/;
+  return (
+    // Any six digits: "Phase 1" and a "122002" in the next line have no blank between them here.
+    /\d{6}/.test(whole.textContent ?? "") ||
+    [whole.previousElementSibling, whole.nextElementSibling].some((el) =>
+      own.test(words(el?.textContent ?? "")),
+    ) ||
+    [whole, ...whole.querySelectorAll("*")].some((el) =>
+      [
+        ...["aria-label", "alt", "title"].map((name) => el.getAttribute(name)),
+        el.localName === "title" ? el.textContent : "",
+      ].some((text) => own.test(words(text ?? ""))),
+    )
+  );
+}
+/** Blinkit: a heading over places of the user's own stands before the row, in the nearest box that holds more than the heading. */
+function blinkitOwnHeading(row: HTMLElement) {
+  return [...document.querySelectorAll("body *")].some((el) => {
+    const text = words(el.textContent ?? "");
+    if (
+      el.childElementCount ||
+      !(el.compareDocumentPosition(row) & 4) ||
+      !/^(?:saved|recent|previously used|address book|(?:(?:your|my) )?(?:saved|recent|recently used) (?:address(?:es)?|locations?|places?|searches)|(?:your|my) (?:address(?:es)?|places?))(?: \d+)?$/.test(
+        text,
+      )
+    )
+      return false;
+    let box = el.parentElement;
+    while (box && words(box.textContent ?? "") === text)
+      box = box.parentElement;
+    return !!box?.contains(row);
+  });
+}
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const place = blinkitParts(minutesPlace(row));
   const whole = wholeRow(row, rows);
   return (
     !!place &&
+    // Every suggestion ends so. One without it is an address of the user's own.
+    place.at(-1) === "india" &&
     provesChosen(row, place) &&
+    !ownMark(whole) &&
     !binds(whole) &&
     // A name, a label or a phone number beside it, but how far away it is says nothing.
     /^(?:\d+(?: \d+)? k?m)?$/.test(
@@ -1081,9 +1148,7 @@ function wholeRow(row: HTMLElement, rows: readonly HTMLElement[]) {
           !other.contains(row),
       ) ||
       showsOtherPin(around) ||
-      [...around.querySelectorAll<HTMLElement>("*")].some(
-        (el) => !el.childElementCount && /^saved addresses$/i.test(label(el)),
-      )
+      [...around.querySelectorAll<HTMLElement>("*")].some(seenHeading)
     )
       break;
     box = around;
@@ -1982,8 +2047,19 @@ export function sync() {
   let held = 0;
   /** Zepto: the parts of our address in the window whose button was pressed. */
   let mapped: string[] | undefined;
-  /** Instamart: what stood around the search field before thriftto typed. Zepto: what stood on the page. */
+  /** Instamart: what stood around the search field before thriftto typed. Zepto and Blinkit: what stood on the page. */
   let beforeTyping = "";
+  /** Blinkit: its list held places before thriftto typed: a signed-in user's own have loaded. */
+  let ownListed = false;
+  /** A placeholder of a list that still loads has no words. */
+  const namesPlace = (row: HTMLElement) => shownPlace(row).length > 1;
+  /** Blinkit: for how many looks that list was waited for. */
+  let ownWaits = 0;
+  /** Blinkit shows an account control, and it doesn't say "Login". It may be only an icon, for a guest too. */
+  const maybeSignedIn = () =>
+    target.provider === "blinkit" &&
+    !!document.querySelector('[class*="ProfileButton__"]') &&
+    observeSession(document, "blinkit", false, true) !== "guest";
   /** Instamart: "Share location" was pressed on this page for a guest. */
   let guestShare = false;
   /** Instamart: something of the page stands there, so what it lacks is judged. */
@@ -2519,7 +2595,7 @@ export function sync() {
         location.pathname,
       ) &&
       !!chosenPlace().city &&
-      !!savedHeading();
+      visible("body *").some(seenHeading);
     const fields = visible(
       "input:not([type]),input[type=text],input[type=search],input[type=tel],input[type=number]",
     ).filter((el) => {
@@ -2894,6 +2970,16 @@ export function sync() {
           return verdict("manual");
       }
     } else if (
+      !typed &&
+      field &&
+      !rows.some(namesPlace) &&
+      ownWaits < 7 &&
+      maybeSignedIn()
+    ) {
+      // Two seconds for the user's own places to load, so that they are known. They cost the search no time.
+      ownWaits++;
+      ticks--;
+    } else if (
       (!saved || guestPin || (searches && !field?.value)) &&
       !typed &&
       fields.length === 1 &&
@@ -2904,10 +2990,14 @@ export function sync() {
       typed = true;
       if (
         minutes ||
-        ["zepto", "jiomart", "bigbasket"].includes(target.provider)
+        ["zepto", "jiomart", "blinkit", "bigbasket"].includes(target.provider)
       )
         stood = pageTexts();
       if (target.provider === "zepto") beforeTyping = pageLine();
+      // The header is no saved place: the old one may only be a neighbour with a longer name.
+      if (target.provider === "blinkit")
+        beforeTyping = pageLine([...document.querySelectorAll(header)]);
+      ownListed = rows.some(namesPlace);
       if (target.provider === "instamart")
         beforeTyping = placeTexts(
           placeWindow(field) ?? document.body,
@@ -3019,8 +3109,25 @@ export function sync() {
               row.closest("button,[role=button]") ??
                 row.closest(blinkitList) ??
                 row,
-            ),
+            ) &&
+            // The user's own places look like results, and are never pressed.
+            !stoodBefore(row, wholeRow(row, rows), stood) &&
+            !zeptoStood(row, beforeTyping) &&
+            !blinkitOwnHeading(row) &&
+            !ownRow(row, rows, ""),
         );
+      // No list of their own seen, or it still stands there: what comes now may be (more of) that list.
+      // Only a proven guest has none.
+      if (
+        choices.length &&
+        maybeSignedIn() &&
+        (!ownListed ||
+          rows.some(
+            (row) =>
+              namesPlace(row) && stoodBefore(row, wholeRow(row, rows), stood),
+          ))
+      )
+        return finish("manual");
       if (target.provider === "instamart")
         choices = choices.filter(
           (row) => resultRow(row, rows) && !ownRow(row, rows, beforeTyping),
@@ -3110,8 +3217,9 @@ export function sync() {
     } else if (
       selected &&
       !confirmed &&
-      // Minutes confirms on its map page only.
+      // Minutes confirms on its map page only. Blinkit takes a row at once: a button there is on a saved address.
       !minutes &&
+      target.provider !== "blinkit" &&
       dialogs.length === 1 &&
       dialogs[0] &&
       // Its button there may take one of the user's own addresses.

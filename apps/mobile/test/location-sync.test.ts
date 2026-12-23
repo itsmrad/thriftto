@@ -26,9 +26,13 @@ const headers: Record<Provider, string> = {
 const area = { locality: "Sample Area", pin: "400001" };
 const named = `${area.locality}, Sample City`;
 
-/** Instamart's search results stand there only once something is typed. The answer puts them back. */
+/** A store's search results stand there only once something is typed. The answer puts them back. */
 function resultsLater(provider: Provider, root: ParentNode, rows: string) {
-  if (!["instamart", "zepto", "jiomart", "bigbasket"].includes(provider))
+  if (
+    !["instamart", "zepto", "jiomart", "blinkit", "bigbasket"].includes(
+      provider,
+    )
+  )
     return () => {};
   const waiting = [...root.querySelectorAll(rows)].map((el) => {
     const nodes = [...el.childNodes];
@@ -377,7 +381,7 @@ function run(provider: Provider, mode = "match", places?: string[]) {
     const showResults = resultsLater(
       provider,
       section,
-      "[role=option],.AddressListModal__search-result-item,.chakra-modal__body > div > div",
+      '[role=option],.AddressListModal__search-result-item,[class*="LocationListItem"],.chakra-modal__body > div > div',
     );
     section.querySelector("input")?.addEventListener("input", () => {
       actions.push(section.querySelector("input")?.value ?? "");
@@ -5290,7 +5294,7 @@ function setUp(
   const showResults = resultsLater(
     provider,
     page.document,
-    '[data-testid="location-suggestion"],[data-later]',
+    '[data-testid="location-suggestion"],[class*="LocationListItem"],[data-later]',
   );
   // Amazon's controls are known on its own place page only.
   const href = provider === "amazon-now" ? nowHome : "https://example.com/";
@@ -6600,7 +6604,8 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
     for (const words of [ours, `Your order comes here: ${ours}`])
       assert.deepEqual(
         setUp(card(provider, words), provider).pressed,
-        rowAt(provider, "confirm"),
+        // Blinkit takes a row at once: a button that is left there is on a saved address.
+        provider === "blinkit" ? rowAt(provider) : rowAt(provider, "confirm"),
         `${provider} ${words}`,
       );
     for (const words of [
@@ -6741,8 +6746,9 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
             provider,
           ).pressed,
           // At these stores "Home" beside it makes it one of the user's own.
-          ["instamart", "jiomart", "zepto", "bigbasket"].includes(provider) &&
-            name.startsWith("a name")
+          ["instamart", "jiomart", "zepto", "blinkit", "bigbasket"].includes(
+            provider,
+          ) && name.startsWith("a name")
             ? []
             : pressed,
           `${provider} ${name}`,

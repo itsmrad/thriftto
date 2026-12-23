@@ -162,12 +162,15 @@ export function storePage(provider, opts = {}) {
             });
           // Its rows are the answer to what is typed.
           const row = document.querySelector("[data-row]");
-          if (row && ["jiomart", "zepto", "bigbasket"].includes(provider)) {
+          const search = document.querySelector("[role=dialog] input");
+          if (
+            row &&
+            search &&
+            ["jiomart", "zepto", "blinkit", "bigbasket"].includes(provider)
+          ) {
             const list = row.parentElement;
             row.remove();
-            document
-              .querySelector("[role=dialog] input")
-              .addEventListener("input", () => list.append(row));
+            search.addEventListener("input", () => list.append(row));
           }
         });
   };
