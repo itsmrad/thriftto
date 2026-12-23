@@ -700,6 +700,56 @@ function wholeRow(row: HTMLElement, rows: readonly HTMLElement[]) {
   return box;
 }
 
+/** An address of the user's own, by its label, a phone number, a way to change it, or the heading of such a list. */
+function ownAddress(el: Element) {
+  if (el.childElementCount && !el.hasAttribute("aria-label")) return false;
+  const own = el.childElementCount ? "" : (el.textContent ?? "");
+  return [own, el.getAttribute("aria-label") ?? ""].some(
+    (text) =>
+      // A guest is only told to sign in for them.
+      !/\b(?:log|sign) ?in\b/.test(words(text)) &&
+      (/^(?:home|work|office)\b|\b(?:home|work|office|others?)$|\b(?:saved|edit|delete|remove)\b/.test(
+        words(text),
+      ) ||
+        /(?:\d[ -]?){10}/.test(text)),
+  );
+}
+const holdsOwn = (box: Element) =>
+  [box, ...box.querySelectorAll("*")].some(ownAddress);
+/**
+ * BigBasket's window can hold the user's own addresses, too. A search result is a row of two lines that begins
+ * with the typed PIN and ends in "India", wasn't there `earlier`, and has no mark or heading of theirs.
+ */
+function basketResult(
+  row: HTMLElement,
+  rows: readonly HTMLElement[],
+  earlier: string,
+) {
+  const lines = [...row.children].filter((el) => el.matches("p"));
+  const [title = "", detail = ""] = lines.map((el) =>
+    words(el.textContent ?? ""),
+  );
+  const text = `${title} ${detail}`;
+  const list = row.closest(sheets) ?? document.body;
+  return (
+    lines.length === 2 &&
+    title.split(" ")[0] === target.pin &&
+    detail.endsWith(" india") &&
+    words(label(row)) === text &&
+    !earlier.includes(text) &&
+    !holdsOwn(wholeRow(row, rows)) &&
+    ![...list.querySelectorAll("*")].some(
+      (el) =>
+        // 4: the row stands behind it.
+        el.compareDocumentPosition(row) & 4 &&
+        !el.contains(row) &&
+        !rows.some((other) => other.contains(el)) &&
+        /\bsaved\b/.test(words(el.textContent ?? "")) &&
+        ownAddress(el),
+    )
+  );
+}
+
 /** Instamart's address has no marker of its own; it sits on the account icon's line. */
 function instamartAddress(icon: Element | null | undefined) {
   const line = icon?.getBoundingClientRect();
@@ -1298,6 +1348,8 @@ export function sync() {
   let retried = false;
   let typed = false;
   let query = "";
+  /** What the page said before the PIN was typed. */
+  let earlier = "";
   let applied = false;
   let pinShown = false;
   let selected = false;
@@ -1525,6 +1577,15 @@ export function sync() {
     )
       return false;
     if (answersOrSends(control) || leaves(control)) return false;
+    // A button at BigBasket could take one of the user's own addresses.
+    if (
+      target.provider === "bigbasket" &&
+      kind === "step" &&
+      control.matches("button,[role=button]")
+    ) {
+      const sheet = sheetAround(control);
+      if (sheet && holdsOwn(sheet)) return false;
+    }
     if (!pressable(control)) return false;
     // Before a permission press the app hears both: where the store stood, and that a place is being set.
     if (kind === "permission") {
@@ -2178,6 +2239,7 @@ export function sync() {
           ? target.pin
           : target.locality;
       if (__DEV__) trace("type");
+      earlier = words(label(document.body));
       field.focus();
       Object.getOwnPropertyDescriptor(
         HTMLInputElement.prototype,
@@ -2201,10 +2263,14 @@ export function sync() {
       }
     } else if (!selected && (saved || (typed && field?.value === query))) {
       if (__DEV__ && !stable) trace("suggestions");
-      const matchingPin = rows.filter((row) => matches(row, true));
+      const offered =
+        target.provider === "bigbasket"
+          ? rows.filter((row) => basketResult(row, rows, earlier))
+          : rows;
+      const matchingPin = offered.filter((row) => matches(row, true));
       let choices = matchingPin.length
         ? matchingPin
-        : rows.filter((row) => matches(row, saved || query === target.pin));
+        : offered.filter((row) => matches(row, saved || query === target.pin));
       if (unmarked) {
         choices = rows.filter((row) => namesOurs(row, zeptoPicker));
         // Two that could be ours are a doubt, also where one of them would not be pressed.

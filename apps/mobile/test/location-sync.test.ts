@@ -262,7 +262,7 @@ function run(provider: Provider, mode = "match", places?: string[]) {
   const row = saved
     ? `<div data-testid="saved-address">${area.locality}, ${area.pin}</div>`
     : mode === "basket-picker"
-      ? `<div class="chakra-modal__body"><div><div><p class="chakra-text">${area.pin}</p><p class="chakra-text">Sample City</p></div><div><p class="chakra-text">${area.pin}, Wrong Street</p><p class="chakra-text">Other City</p></div></div></div>`
+      ? `<div class="chakra-modal__body"><div><div><p class="chakra-text">${area.pin}</p><p class="chakra-text">Sample City, India</p></div><div><p class="chakra-text">${area.pin}, Wrong Street</p><p class="chakra-text">Other City, India</p></div></div></div>`
       : mode === "jiomart"
         ? `<div class="AddressListModal__search-results">
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Sample City, Sample State</span></button>
@@ -270,7 +270,9 @@ function run(provider: Provider, mode = "match", places?: string[]) {
         </div>`
         : provider === "blinkit"
           ? `<div class="LocationSearchList__LocationListItem-a">${named}, Maharashtra, India</div>`
-          : `<div role="option">${area.locality}, ${area.pin}</div>`;
+          : provider === "bigbasket"
+            ? `<div role="option"><p>${area.pin}</p><p>${area.locality}, India</p></div>`
+            : `<div role="option">${area.locality}, ${area.pin}</div>`;
   const accountOnly = mode.startsWith("account-");
   const url = accountOnly
     ? accountPages[provider]
@@ -364,6 +366,10 @@ function run(provider: Provider, mode = "match", places?: string[]) {
     section
       .querySelector("section > button")
       ?.addEventListener("click", () => assert.fail("unrelated control"));
+    // BigBasket's search answers only after something was typed.
+    const results = provider === "bigbasket" && [
+      ...section.querySelectorAll("[role=listbox] > div"),
+    ];
     section
       .querySelector(
         "[role=option],[role=listbox] > div,[data-testid=saved-address],.AddressListModal__search-result-item,.chakra-modal__body > div > div",
@@ -424,6 +430,13 @@ function run(provider: Provider, mode = "match", places?: string[]) {
                 ? `${area.locality}, ${area.pin}`
                 : area.pin;
       });
+    if (results) {
+      const list = section.querySelector("[role=listbox]");
+      list?.replaceChildren();
+      section
+        .querySelector("input")
+        ?.addEventListener("input", () => list?.replaceChildren(...results));
+    }
   });
   let front: Element;
   Object.assign(dom.HTMLElement.prototype, {
@@ -4403,6 +4416,19 @@ function setUp(
   } = {},
 ) {
   const page = layout(body);
+  // A store's search answers only after something was typed.
+  const late = [...page.document.querySelectorAll("[data-late]")].map((el) => {
+    const place = page.document.createComment("");
+    el.replaceWith(place);
+    return () => place.replaceWith(el);
+  });
+  page.document.addEventListener(
+    "input",
+    () => {
+      for (const show of late.splice(0)) show();
+    },
+    true,
+  );
   // Amazon's controls are known on its own place page only.
   const href = provider === "amazon-now" ? nowHome : "https://example.com/";
   const posted: string[] = [];
@@ -4589,8 +4615,13 @@ const listed = (provider: Provider, words: string, inside = "") => {
           'class="LocationSearchList__LocationListItem-a"',
           words.replace(" 400001", ", Maharashtra, India"),
         ]
-      : [`data-testid="${kind}"`, words];
-  return `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div ${mark} id="row" box="20 300 300 60">${text}${inside}</div></div>`;
+      : provider === "bigbasket"
+        ? [
+            `data-testid="${kind}"`,
+            `<p box="20 300 300 30">400001</p><p box="20 330 300 30">${words.replace(" 400001", ", Maharashtra, India")}</p>`,
+          ]
+        : [`data-testid="${kind}"`, words];
+  return `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div ${mark} id="row"${provider === "bigbasket" ? " data-late" : ""} box="20 300 300 60">${text}${inside}</div></div>`;
 };
 
 test("a row that orders, pays, agrees or installs is never pressed, though it names our area and PIN", () => {
@@ -4732,70 +4763,74 @@ test("a moved page with a phone field is a sign-in page, and a product's own hea
   }
 });
 
+/** Word for word as BigBasket listed them for 400053 on 23 Dec 2026. */
+const basketSeen = [
+  ["400053", "Mumbai, Maharashtra, India"],
+  [
+    "400053, Maharashtra Nagar Rd",
+    "Bhandup, Maharashtra Nagar, Kanjurmarg West, Bhandup West, Mumbai, Maharashtra, India",
+  ],
+  [
+    "400053",
+    "near Hanuman Mandir, Asmita Mogra CHS, Sher E Punjab Colony, Andheri East, Mumbai, Maharashtra, India",
+  ],
+  ["400053, Shiv Colony", "Karnal, Haryana, India"],
+  [
+    "400053, Link Road",
+    "opp. Fun Republic Road, Veera Desai Industrial Estate, Andheri West, Mumbai, Maharashtra, India",
+  ],
+];
+/** BigBasket's window: `own` stands there from the start, the entries come once the PIN is typed. */
+const basketList = (
+  entries: string[][],
+  { over = "", comes = 0, own = "", under = "" } = {},
+) =>
+  setUp(
+    `<div data-testid="addressDropdown" box="0 0 400 50"><p id="head" box="10 10 300 30">Indiranagar, Bengaluru, 560038</p></div><div role="dialog" id="places" class="chakra-modal__content" box="0 100 400 700" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input id="field" placeholder="Search for area or street name" box="20 120 340 40"><div class="chakra-modal__body" box="0 170 400 600">${own}${entries
+      .map(
+        ([title, detail], at) =>
+          `<div id="row${at + 1}" data-late box="0 ${180 + at * 60} 400 50"><p class="chakra-text" box="20 ${180 + at * 60} 300 20">${title}</p><p class="chakra-text" box="20 ${205 + at * 60} 300 20">${detail}</p></div>`,
+      )
+      .join("")}${under}</div></div>${comes ? "" : over}`,
+    "bigbasket",
+    "Andheri West, Mumbai",
+    "/",
+    {
+      target: { pin: "400053" },
+      before: (look, document) => {
+        if (look === comes) document.body.insertAdjacentHTML("beforeend", over);
+      },
+      after: (id, document) => {
+        if (id === "web")
+          document.querySelector("#web")?.parentElement?.remove();
+        if (!id.startsWith("row")) return;
+        document.querySelector("#places")?.remove();
+        const head = document.querySelector("#head");
+        if (head)
+          head.textContent =
+            "Veera Desai Industrial Estate, Andheri West, Mumbai, 400053";
+      },
+    },
+  );
+
 test("BigBasket's list gives the one entry with our PIN, area and city, and leaves every doubt to the user", () => {
-  // Word for word as BigBasket listed them for 400053 on 23 Dec 2026.
-  const seen = [
-    ["400053", "Mumbai, Maharashtra, India"],
-    [
-      "400053, Maharashtra Nagar Rd",
-      "Bhandup, Maharashtra Nagar, Kanjurmarg West, Bhandup West, Mumbai, Maharashtra, India",
-    ],
-    [
-      "400053",
-      "near Hanuman Mandir, Asmita Mogra CHS, Sher E Punjab Colony, Andheri East, Mumbai, Maharashtra, India",
-    ],
-    ["400053, Shiv Colony", "Karnal, Haryana, India"],
-    [
-      "400053, Link Road",
-      "opp. Fun Republic Road, Veera Desai Industrial Estate, Andheri West, Mumbai, Maharashtra, India",
-    ],
-  ];
   const offer =
     '<div role="dialog" class="chakra-modal__content" box="0 400 400 400" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><p box="20 420 300 30">Get the bigbasket app for</p><button id="app" box="20 500 300 40">Download App now</button><button id="web" box="20 560 300 40">Continue with web</button></div>';
-  const choose = (entries: string[][], over = "", comes = 0) =>
-    setUp(
-      `<div data-testid="addressDropdown" box="0 0 400 50"><p id="head" box="10 10 300 30">Indiranagar, Bengaluru, 560038</p></div><div role="dialog" id="places" class="chakra-modal__content" box="0 100 400 700" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input id="field" placeholder="Search for area or street name" box="20 120 340 40"><div class="chakra-modal__body" box="0 170 400 600">${entries
-        .map(
-          ([title, detail], at) =>
-            `<div id="row${at + 1}" box="0 ${180 + at * 60} 400 50"><p class="chakra-text" box="20 ${180 + at * 60} 300 20">${title}</p><p class="chakra-text" box="20 ${205 + at * 60} 300 20">${detail}</p></div>`,
-        )
-        .join("")}</div></div>${comes ? "" : over}`,
-      "bigbasket",
-      "Andheri West, Mumbai",
-      "/",
-      {
-        target: { pin: "400053" },
-        before: (look, document) => {
-          if (look === comes)
-            document.body.insertAdjacentHTML("beforeend", over);
-        },
-        after: (id, document) => {
-          if (id === "web")
-            document.querySelector("#web")?.parentElement?.remove();
-          if (!id.startsWith("row")) return;
-          document.querySelector("#places")?.remove();
-          const head = document.querySelector("#head");
-          if (head)
-            head.textContent =
-              "Veera Desai Industrial Estate, Andheri West, Mumbai, 400053";
-        },
-      },
-    );
-  const chosen = choose(seen);
+  const chosen = basketList(basketSeen);
   assert.deepEqual(chosen.pressed, ["row5"]);
   assert.equal(chosen.state, "synced");
   // The store's own app advert over the window is closed once, whether it was there first or comes over the open list.
   for (const comes of [0, 1]) {
-    const under = choose(seen, offer, comes);
+    const under = basketList(basketSeen, { over: offer, comes });
     assert.deepEqual(under.pressed, ["web", "row5"], `${comes}`);
     assert.equal(under.state, "synced", `${comes}`);
   }
   const closed = offer.replace(/<button id="web".*?<\/button>/, "");
-  assert.deepEqual(choose(seen, closed).pressed, []);
-  const [road = [], ...others] = [...seen].reverse();
+  assert.deepEqual(basketList(basketSeen, { over: closed }).pressed, []);
+  const [road = [], ...others] = [...basketSeen].reverse();
   for (const [name, entries] of Object.entries({
     "two with our area": [
-      ...seen,
+      ...basketSeen,
       ["400053, Lokhandwala Road", "Andheri West, Mumbai, Maharashtra, India"],
     ],
     "our area in another city": [
@@ -4809,10 +4844,65 @@ test("BigBasket's list gives the one entry with our PIN, area and city, and leav
     "another PIN": [...others, ["400058, Link Road", road[1] ?? ""]],
     "our area nowhere": others,
   })) {
-    const left = choose(entries);
+    const left = basketList(entries);
     assert.deepEqual(left.pressed, [], name);
     assert.equal(left.state, "manual", name);
   }
+});
+
+test("BigBasket: an address of the user's own is never pressed, a search result beside it is", () => {
+  const real = basketSeen[4] ?? [];
+  const detail = real[1] ?? "";
+  const own = (lines: string[], id = "own", attrs = "") =>
+    `<div id="${id}" ${attrs} box="0 600 400 60">${lines.map((line, at) => `<p class="chakra-text" box="20 ${600 + at * 20} 300 20">${line}</p>`).join("")}</div>`;
+  const home = own(["Home", `Flat 1, ${detail}, 400053`]);
+  const saved: Record<string, string> = {
+    "a label": home,
+    "a name and a phone number": own(["Asha 98765 43210", `${detail}, 400053`]),
+    "our PIN first": own(["400053, Flat 1", "Andheri West, Mumbai"]),
+    "there before the typing": own(real),
+    "a label beside it": `<div box="0 590 400 70"><span box="320 600 60 20">Work</span>${own(real, "own", "data-late")}</div>`,
+    "a phone number beside it": `<div box="0 590 400 70"><span box="320 600 60 20">+91 98765-43210</span>${own(real, "own", "data-late")}</div>`,
+    "a way to edit it": `<div box="0 590 400 70"><button aria-label="Edit" box="320 600 60 20"></button>${own(real, "own", "data-late")}</div>`,
+    "a third line": own([...real, "Asha"], "own", "data-late"),
+    "a heading above it": `<p box="20 570 300 20">Your saved addresses</p>${own(real, "own", "data-late")}`,
+  };
+  for (const [name, address] of Object.entries(saved)) {
+    const alone = basketList([], { own: address });
+    assert.deepEqual(alone.pressed, [], name);
+    assert.equal(alone.state, "manual", name);
+  }
+  // Beside a real result only that one is pressed, wherever the address stands.
+  for (const place of ["own", "under"]) {
+    const beside = basketList([real], { [place]: home });
+    assert.deepEqual(beside.pressed, ["row1"], place);
+    assert.equal(beside.state, "synced", place);
+  }
+  // The same words twice, or a result under the heading of the saved ones: the user picks.
+  assert.deepEqual(basketList([real], { own: own(real) }).pressed, []);
+  assert.deepEqual(
+    basketList([real], { own: saved["a heading above it"] }).pressed,
+    [],
+  );
+  // A guest is only told of saved addresses.
+  const guest = basketList(basketSeen, {
+    own: '<p box="20 570 300 20">Login to see your saved addresses</p>',
+  });
+  assert.deepEqual(guest.pressed, ["row5"]);
+});
+
+test("BigBasket: no button takes an address of the user's own", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const card = (words: string) =>
+    setUp(
+      listed("bigbasket", ours).replace(
+        /<\/div>$/,
+        `<div box="20 400 300 100">${words}<p box="20 400 300 30">${ours}</p><button type="button" id="confirm" box="20 450 200 40">Deliver here</button></div></div>`,
+      ),
+      "bigbasket",
+    ).pressed;
+  assert.deepEqual(card(""), ["row", "confirm"]);
+  assert.deepEqual(card('<p box="20 380 300 20">Home</p>'), ["row"]);
 });
 
 test("the script presses through its one gate and in no other way", () => {
@@ -4979,20 +5069,22 @@ test("a tick box, a switch, a form's send, an offer or a way out of the store is
 });
 
 test("BigBasket and JioMart confirm only a card that shows our place", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const row = (provider: Provider) =>
+    /<div [^>]*id="row".*?<\/div>/.exec(listed(provider, ours))?.[0] ?? "";
   const sheet = (inside: string) =>
     `<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input type="text" placeholder="Search delivery location" box="20 260 300 30">${inside}</div>`;
-  const row = `<div data-testid="location-suggestion" id="row" box="20 300 300 60">Sample Area, Sample City 400001</div>`;
   const card = (words: string) =>
     `<div box="20 400 300 100"><p box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm Location</button></div>`;
   for (const provider of ["bigbasket", "jiomart"] as const) {
     assert.deepEqual(
-      setUp(sheet(row + card("Sample Area, Sample City 400001")), provider)
-        .pressed,
+      setUp(sheet(row(provider) + card(ours)), provider).pressed,
       ["row", "confirm"],
       provider,
     );
     assert.deepEqual(
-      setUp(sheet(row + card("Other Area, Sample City")), provider).pressed,
+      setUp(sheet(row(provider) + card("Other Area, Sample City")), provider)
+        .pressed,
       ["row"],
       provider,
     );
@@ -5289,7 +5381,8 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
             ),
             provider,
           ).pressed,
-          pressed,
+          // BigBasket: a name and "Home" beside it make it an address of the user's own.
+          provider === "bigbasket" && name.startsWith("a name") ? [] : pressed,
           `${provider} ${name}`,
         );
   // Minutes' own list marks nothing: there the address line itself is the row.

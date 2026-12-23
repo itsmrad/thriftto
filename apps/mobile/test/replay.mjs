@@ -157,7 +157,9 @@ async function locationReplay(page, provider, chip, url) {
   const locality = named ? "Sample Area, Sample City" : "Sample Area";
   const row = named
     ? `<button class="LocationSearchList__LocationListContainer-a"><div class="LocationSearchList__LocationDetailContainer-b"><div class="LocationSearchList__LocationLabel-c">Sample Area</div><div>Sample City, India</div></div></button>`
-    : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}</button>`;
+    : provider === "bigbasket"
+      ? `<div data-testid="location-suggestion" hidden><p>${pin}</p><p>${locality}, India</p></div>`
+      : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}</button>`;
   await load(
     page,
     url,
@@ -170,7 +172,12 @@ async function locationReplay(page, provider, chip, url) {
   );
   await page.evaluate(
     ({ saved, header }) => {
-      const [open, choice, confirm] = document.querySelectorAll("button");
+      const buttons = document.querySelectorAll("button");
+      const [open] = buttons;
+      const confirm = [...buttons].at(-1);
+      // BigBasket's row is no button, and comes once something was typed.
+      const late = document.querySelector("div[data-testid][hidden]");
+      const choice = late ?? buttons[1];
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
       open.onclick = () => {
@@ -178,8 +185,10 @@ async function locationReplay(page, provider, chip, url) {
         dialog.hidden = false;
       };
       if (!saved)
-        document.querySelector("input").oninput = (event) =>
+        document.querySelector("input").oninput = (event) => {
           window.steps.push(event.target.value);
+          if (late) late.hidden = false;
+        };
       choice.onclick = () => {
         window.steps.push("choose");
         confirm.hidden = false;
