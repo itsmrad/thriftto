@@ -6002,6 +6002,27 @@ test("Zepto's header is first pressed once the page has loaded and its words hav
     }),
     { at: [8], ...set },
   );
+  // Loaded, but its header holds only grey boxes: no press until it is filled in and has stood still.
+  const boxes =
+    '<span box="20 10 100 15"></span><span box="20 30 200 15"></span>';
+  assert.deepEqual(
+    first(
+      (look, page) => {
+        if (look === 5) says(page, "complete");
+        if (look === 13) shows(page, "Other Area, Sample City");
+      },
+      { state: "interactive", shown: boxes, hears: 13 },
+    ),
+    { at: [18], ...set },
+  );
+  assert.deepEqual(
+    first(() => {}, { shown: boxes }),
+    { at: [], pressed: [], typed: 0, end: "manual" },
+  );
+  // A header that holds only a PIN has words, too.
+  const pin = first(() => {}, { shown: "560001" });
+  assert.deepEqual({ ...pin, at: pin.at.length }, { at: 1, ...set });
+  assert.ok((pin.at[0] ?? 0) >= 4 && (pin.at[0] ?? 0) <= 5, `${pin.at}`);
   // Its words change while we wait: the time starts again. Minutes that count down don't change it.
   assert.deepEqual(
     first((look, page) => {

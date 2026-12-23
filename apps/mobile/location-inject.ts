@@ -2978,11 +2978,14 @@ export function sync() {
         retried &&
         (shows !== shownAtPress || placeLine(control) !== lineAtPress);
       // Zepto draws its header before its code hears a press, and fills it in later. So the first press waits for the
-      // loaded page and 1.5 s of the same words there. That takes no looks from the window and the search, and 7 s at
-      // most: the app gives Zepto 20 s in all.
+      // loaded page and 1.5 s of the same words there (a PIN counts, grey boxes don't). That takes no looks from the
+      // window and the search, and 7 s at most: the app gives Zepto 20 s in all.
       if (target.provider === "zepto" && !retried) {
         const loaded = !/^(?:loading|interactive)$/.test(document.readyState);
-        still = shows && loaded && shows === shownBefore ? still + 1 : 0;
+        still =
+          control && label(control) && loaded && shows === shownBefore
+            ? still + 1
+            : 0;
         shownBefore = (loaded && shows) || "";
         if (control && still < 5) {
           if (++heldBack > 24) return verdict("manual");
