@@ -50,6 +50,7 @@ const cover = esbuild.buildSync({
   write: false,
   legalComments: "none",
 }).outputFiles[0].text;
+checkScript("cover.ts", cover, "thrifttoCover", true);
 output += `export const coverScript = ${JSON.stringify(cover)};\n`;
 output += `export const pageScripts: Partial<Record<string, string>> = ${JSON.stringify(pageScripts(app))};\n`;
 output += sourceList(app);
