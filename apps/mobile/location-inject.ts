@@ -1,4 +1,5 @@
 import type { Provider } from "./capture";
+import { parseHeader, placeOf } from "./confirm-area";
 import { indianPin } from "./location";
 import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
@@ -535,6 +536,43 @@ function deliveryChips(selector: string) {
   ];
 }
 
+const headerOf = (provider: Provider) =>
+  `${headers[provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
+
+/** The other place that the header surely shows, by the set-up's own rule. It never leaves the page. */
+function otherPlace() {
+  // Pages opened for no area have none to compare with.
+  if (typeof target === "undefined") return "";
+  const chips = deliveryChips(headerOf(target.provider));
+  const [chip] = chips;
+  if (!chip || chips.length > 1) return "";
+  const place = placeOf(
+    target.provider,
+    parseHeader(wholeHeader(chip)),
+    target,
+  );
+  const close = (text: string) => words(text).replaceAll(" ", "");
+  return place.says === "other" &&
+    place.sure &&
+    close(shownPlace(chip).join(" ")).includes(close(place.shown))
+    ? place.shown
+    : "";
+}
+/** A store may draw its default place before the user's, so one look decides nothing. */
+export const SURE_MS = 2_000;
+let look = { place: "", since: 0 };
+/** For how long the looks have found the same other place; undefined when the last one found none. */
+export function lookAway() {
+  let place = "";
+  try {
+    place = otherPlace();
+  } catch {
+    // An unreadable header proves nothing, and must not cost the page's answer.
+  }
+  if (place !== look.place) look = { place, since: Date.now() };
+  return place ? Date.now() - look.since : undefined;
+}
+
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
   if (
@@ -548,12 +586,12 @@ function stopSign() {
   return stopWords(!!document.body?.innerText?.includes("₹"));
 }
 
-function sync() {
+export function sync() {
   const guestPin =
     target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
   const saved =
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
-  const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
+  const header = headerOf(target.provider);
   let opened = false;
   let dismissed = false;
   let retried = false;
@@ -1250,4 +1288,3 @@ function sync() {
   });
   setTimeout(inspect, 3500);
 }
-sync();

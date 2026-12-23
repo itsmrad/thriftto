@@ -2,6 +2,7 @@ import type { PageRead } from "@thriftto/capture";
 import { interruption, minutesListing } from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
 import {
+  ELSEWHERE,
   NOW_HOME,
   NOW_SEARCH,
   nowDestinations,
@@ -9,6 +10,7 @@ import {
 } from "./bridge";
 import { storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
+import { lookAway, SURE_MS } from "./location-inject";
 import { minutesBanner } from "./minutes-hours";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
@@ -54,6 +56,7 @@ let submit =
 let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
+let wasAway = false;
 let previousListing: ListingMap | undefined;
 
 function current() {
@@ -62,7 +65,10 @@ function current() {
 
 function post(message: string) {
   observer?.disconnect();
-  view.ReactNativeWebView?.postMessage(message);
+  const away = lookAway() ?? 0;
+  view.ReactNativeWebView?.postMessage(
+    away >= SURE_MS ? ELSEWHERE + message : message,
+  );
 }
 
 function later(ms: number) {
@@ -72,7 +78,10 @@ function later(ms: number) {
 
 function hold(cards: typeof steady & object) {
   const now = Date.now();
-  if (now - cards.since >= STABLE_MS || now - started >= wait)
+  if (
+    now - started >= wait ||
+    (now - cards.since >= STABLE_MS && (lookAway() ?? SURE_MS) >= SURE_MS)
+  )
     return post(cards.message);
   if (!observer && typeof MutationObserver === "function") {
     observer = new MutationObserver(() => {
@@ -90,6 +99,12 @@ function hold(cards: typeof steady & object) {
 
 function poll() {
   if (!current()) return observer?.disconnect();
+  // What was read under another place is read again.
+  const away = lookAway() !== undefined;
+  if (away !== wasAway) {
+    wasAway = away;
+    steady = undefined;
+  }
   const url = new URL(location.href);
   if (nowStore) {
     if (

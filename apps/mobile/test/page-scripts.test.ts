@@ -106,7 +106,7 @@ const FORBIDDEN = [
 const message = (marker: string) =>
   `window.ReactNativeWebView.postMessage("${marker}");`;
 const GOOD: Record<string, string> = {
-  "location-inject.ts": message("thriftto-location"),
+  "location-start.ts": message("thriftto-location"),
   "capture-inject.ts": message("thriftto-capture"),
   "listing-inject.ts": 'document.title = "__thrifttoListing";',
   "cart-inject.ts": message("thriftto-cart"),

@@ -8,7 +8,7 @@ import { act } from "react-test-renderer";
 import { PROVIDERS, STORES } from "../capture.ts";
 import { setupPage } from "../search.ts";
 import { observeSession } from "../session.ts";
-import { notInTotal } from "../shopping.ts";
+import { anotherPlace, notInTotal } from "../shopping.ts";
 import { launch } from "./journey.mjs";
 
 test("onboarding picks a map location and begins store sync", async (t) => {
@@ -3788,6 +3788,101 @@ test("a store set to another city is in no total, also after a refresh of the pr
   const all = JSON.stringify([[...ui.saved], log.mock.calls, ui.requests]);
   assert.doesNotMatch(all, /Karol|Bagh|Delhi/);
   assert.deepEqual(markedIn(ui), ["blinkit"]);
+});
+
+/** What a search or basket page answers when its own header surely shows another place. */
+const fromElsewhere = (answer) => `elsewhere:${JSON.stringify(answer)}`;
+const answerOf = (candidates) =>
+  fromElsewhere({ type: "thriftto-capture", page: "ok", candidates });
+
+for (const store of ["blinkit", "zepto"])
+  test(`a search page of ${store} that shows another place counts nowhere, and its row says so`, async (t) => {
+    const { name } = STORES[store];
+    const other = store === "zepto" ? "blinkit" : "zepto";
+    const ui = await inGurugram(t);
+    await ui.search();
+    // The page is told the user's place, so that it can compare its own header.
+    const { source, injectedJavaScript } = pageOf(ui, store);
+    await ui.capture(store, answerOf([milk(store, 0, 20)]));
+    const target = /const target=(.*?);/.exec(
+      injectedJavaScript ?? ui.script(source.uri),
+    )?.[1];
+    assert.deepEqual(JSON.parse(target), { provider: store, ...dlf });
+    await ui.capture(other, [milk(other, 0, 47)]);
+    assert.deepEqual(markedIn(ui), [store]);
+    assert.doesNotMatch(ui.text(), /₹20/);
+    assert.match(ui.text(), /₹47/);
+    const loads = ui.loads.length;
+    await openStores(ui);
+    assert.match(ui.text(), new RegExp(anotherPlace(store)));
+    ui.label(`Change it in ${name}`);
+    await ui.tick(600_000);
+    assert.equal(ui.loads.length, loads, "nothing loads by itself");
+    await ui.press("Close store list");
+    // Still so after a restart, until its place is read again.
+    const again = await restart(t, ui, undefined, dlf);
+    await again.search();
+    await again.capture(store, [milk(store, 0, 20)]);
+    await again.capture(other, [milk(other, 0, 47)]);
+    assert.doesNotMatch(again.text(), /₹20/);
+    await openStores(again);
+    await again.press("Sync location to all stores");
+    await shows(again, store, undefined, "synced");
+    await again.capture(store, [milk(store, 0, 20)]);
+    await again.tick(0);
+    assert.equal(markedIn(again), undefined);
+  });
+
+test("a price check that shows another place undoes the place its set-up has just confirmed", async (t) => {
+  const ui = await inGurugram(t);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await shows(ui, "blinkit", undefined, "synced");
+  await ui.capture("blinkit", answerOf([milk("blinkit", 0, 20)]));
+  await ui.tick(0);
+  assert.deepEqual(markedIn(ui), ["blinkit"]);
+});
+
+test("a store whose basket page shows another place gets nothing, and the cart says why", async (t) => {
+  const ui = await mixedCart(t);
+  await ui.press(/^View cart/);
+  await ui.press("Checkout on Blinkit");
+  await ui.press(/^Review on/);
+  const loads = ui.loads.length;
+  const [job] = ui.webs();
+  const script = await ui.load(job);
+  const context = JSON.parse(/const context=(.*?);/.exec(script)[1]);
+  const target = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  assert.deepEqual(target, { provider: "blinkit", ...dlf });
+  const data = fromElsewhere({
+    type: "thriftto-cart",
+    status: "failed",
+    reason: "another_place",
+    added: 0,
+  });
+  await ui.send(job, JSON.stringify({ ...context, data }));
+  assert.match(ui.text(), new RegExp(`Not added: ${anotherPlace("blinkit")}`));
+  await ui.tick(600_000);
+  assert.equal(ui.loads.length, loads, "nothing loads by itself");
+  assert.deepEqual(markedIn(ui), ["blinkit"]);
+  const line = ui.saved.get("thriftto.cart");
+  assert.doesNotMatch(line, /"uncertain":true/, "the line stays free");
+});
+
+test("a refresh of the cart that shows another place takes the store out of the total", async (t) => {
+  const ui = await mixedCart(t);
+  await ui.press(/^View cart/);
+  assert.equal(total(ui), "₹183");
+  await ui.press("Refresh cart prices");
+  await ui.press(/^Refresh prices/);
+  for (let i = 0; i < 20 && ui.webs().length; i++)
+    if (pageOf(ui, "blinkit"))
+      await ui.capture("blinkit", answerOf([milk("blinkit", 0, 20)]));
+    else
+      await ui.capture("zepto", [milk("zepto", 0, 30), milk("zepto", 1, 32)]);
+  assert.equal(total(ui), "₹94");
+  assert.deepEqual(markedIn(ui), ["blinkit"]);
+  assert.ok(!has(ui, "Checkout on Blinkit"));
 });
 
 test("a price from before the store showed another place stops counting at once, in the open cart too", async (t) => {

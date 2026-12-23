@@ -9,8 +9,10 @@ import {
   parseUrl,
   productIdFromUrl,
 } from "@thriftto/capture";
+import { ELSEWHERE } from "./bridge";
 import { safeNodes } from "./cart-diagnostic";
 import type { ListingMap } from "./listing";
+import { lookAway, SURE_MS } from "./location-inject";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
 import { parserFor } from "./store-parser";
@@ -57,9 +59,9 @@ function active() {
   );
 }
 
-function post(message: Record<string, unknown>) {
+function post(message: Record<string, unknown>, before = "") {
   view.ReactNativeWebView?.postMessage(
-    JSON.stringify({ type: "thriftto-cart", ...message }),
+    before + JSON.stringify({ type: "thriftto-cart", ...message }),
   );
 }
 
@@ -915,6 +917,16 @@ async function run(id: string, quantity: number, expected: string) {
     return post({ status: "price_changed", added: 0, priceInr: seen });
   let before = ready.count;
   while (added < quantity) {
+    // Nothing goes into a basket for another place.
+    for (let away = lookAway(); away !== undefined; away = lookAway()) {
+      if (away >= SURE_MS)
+        return post(
+          { status: "failed", reason: "another_place", added },
+          ELSEWHERE,
+        );
+      await sleep(250);
+      if (!active()) return;
+    }
     const current = target(id);
     if (
       !current ||

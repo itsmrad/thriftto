@@ -312,6 +312,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
     case "failed":
       return {
         not_deliverable: `${STORES[item.provider].name}: not deliverable to this location.`,
+        another_place: `Not added: ${anotherPlace(item.provider)}.`,
         quantity_limit: `${STORES[item.provider].name}: quantity limit reached.`,
         no_button: "Not added: couldn’t find the Add button.",
         not_confirmed:

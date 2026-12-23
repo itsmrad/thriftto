@@ -7,6 +7,8 @@ import {
 } from "./capture.ts";
 import { capturePath } from "./paths.ts";
 export const canInspect = capturePath;
+/** Stands before a page's answer when its header surely shows another place. No word of the header goes with it. */
+export const ELSEWHERE = "elsewhere:";
 export const NOW_HOME = "https://www.amazon.in/tez/browse/home";
 export const NOW_SEARCH = AMAZON_NOW_ENTRY.replace(
   "/browse?",
