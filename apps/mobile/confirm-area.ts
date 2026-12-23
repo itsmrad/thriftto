@@ -57,16 +57,49 @@ export function parseHeader(json: string): Header | null {
   }
 }
 
-// Each city with its other names. A city that isn't here reads as a locality: then the user has to notice it.
-const cities =
-  `Agra;Ahmedabad;Ajmer;Aligarh;Amritsar;Asansol;Aurangabad,Chhatrapati Sambhajinagar;Bareilly;Belagavi,Belgaum;Bengaluru,Bangalore;Bhopal;Bhubaneswar;Bikaner;Chandigarh;Chennai;Coimbatore;Cuttack;Dehradun;Delhi,New Delhi;Dhanbad;Durgapur;Faridabad;Ghaziabad;Goa;Greater Noida;Guntur;Gurugram,Gurgaon;Guwahati;Gwalior;Haridwar;Hubballi,Hubli;Hyderabad;Indore;Jabalpur;Jaipur;Jalandhar;Jammu;Jamshedpur;Jhansi;Jodhpur;Kanpur;Kochi,Cochin;Kolhapur;Kolkata,Calcutta;Kota;Kozhikode,Calicut;Lucknow;Ludhiana;Madurai;Mangaluru,Mangalore;Meerut;Mohali;Moradabad;Mumbai,Bombay;Mysuru,Mysore;Nagpur;Nashik,Nasik;Navi Mumbai;Noida;Panchkula;Panipat;Patna;Prayagraj,Allahabad;Puducherry,Pondicherry;Pune;Raipur;Rajkot;Ranchi;Salem;Secunderabad;Siliguri;Srinagar;Surat;Thane;Thiruvananthapuram,Trivandrum;Tiruchirappalli,Trichy;Udaipur;Vadodara,Baroda;Varanasi;Vijayawada;Visakhapatnam,Vizag;Warangal;Zirakpur`
-    .split(";")
-    .flatMap((entry) => {
+/**
+ * The known cities by state, each with its other names. A city that isn't here reads as a locality: then the user has to notice it.
+ * Those under "" have their name in more than one state, or may have: they tell nothing about a PIN.
+ */
+export const citiesByState: Record<string, string> = {
+  delhi: "Delhi,New Delhi",
+  haryana: "Faridabad;Gurugram,Gurgaon;Panchkula;Panipat",
+  punjab: "Amritsar;Jalandhar;Ludhiana;Mohali;Zirakpur",
+  chandigarh: "Chandigarh",
+  "jammu kashmir": "Jammu",
+  "uttar pradesh":
+    "Agra;Aligarh;Bareilly;Ghaziabad;Greater Noida;Jhansi;Kanpur;Lucknow;Meerut;Moradabad;Noida;Prayagraj,Allahabad;Varanasi",
+  uttarakhand: "Dehradun;Haridwar",
+  rajasthan: "Ajmer;Bikaner;Jaipur;Jodhpur",
+  gujarat: "Ahmedabad;Rajkot;Surat;Vadodara,Baroda",
+  maharashtra:
+    "Kolhapur;Mumbai,Bombay;Nagpur;Nashik,Nasik;Navi Mumbai;Pune;Thane",
+  goa: "Goa",
+  "madhya pradesh": "Bhopal;Gwalior;Indore;Jabalpur",
+  telangana: "Hyderabad;Warangal",
+  "andhra pradesh": "Guntur;Vijayawada;Visakhapatnam,Vizag",
+  karnataka:
+    "Belagavi,Belgaum;Bengaluru,Bangalore;Hubballi,Hubli;Mangaluru,Mangalore;Mysuru,Mysore",
+  "tamil nadu": "Chennai;Coimbatore;Madurai;Salem;Tiruchirappalli,Trichy",
+  puducherry: "Puducherry,Pondicherry",
+  kerala: "Kochi,Cochin;Kozhikode,Calicut;Thiruvananthapuram,Trivandrum",
+  "west bengal": "Asansol;Kolkata,Calcutta;Siliguri",
+  odisha: "Bhubaneswar;Cuttack",
+  assam: "Guwahati",
+  bihar: "Patna",
+  jharkhand: "Dhanbad;Jamshedpur;Ranchi",
+  "": "Aurangabad,Chhatrapati Sambhajinagar;Durgapur;Kota;Raipur;Secunderabad;Srinagar;Udaipur",
+};
+const cities = Object.entries(citiesByState)
+  .flatMap(([state, entries]) =>
+    entries.split(";").flatMap((entry) => {
       const names = entry.split(",");
-      return names.map((name) => ({ name, city: words(names[0] ?? "") }));
-    })
-    // "Navi Mumbai" is found before "Mumbai".
-    .sort((a, b) => b.name.length - a.name.length);
+      const city = words(names[0] ?? "");
+      return names.map((name) => ({ name, city, state }));
+    }),
+  )
+  // "Navi Mumbai" is found before "Mumbai".
+  .sort((a, b) => b.name.length - a.name.length);
 
 /** Addresses there are written with either name, so one never proves that a store is set to the other. */
 const neighbours = [
@@ -166,26 +199,27 @@ export function placeOf(
   const parts = visible.flatMap(wholeParts);
   const alone = wholeCities(parts);
   // Typed without a comma, the area ends in its city: "Delhi Road" has none.
-  const typed = rest
+  const mine = rest
     ? wholeCities(wholeParts(locality))
     : ownCities.filter(({ name }) =>
         ` ${words(locality)}`.endsWith(` ${words(name)}`),
       );
-  // shortcut: a PIN tells only Delhi, the one city with PINs of its own. The others need a list of cities by PIN.
-  const mine =
-    !typed.length && pinFits("delhi", area.pin)
-      ? cities.filter(({ city }) => city === "delhi")
-      : typed;
-  // Without the user's own city, or beside it, a city's name proves nothing. Delhi is a state too: the PIN tells.
-  const beside = alone.some(({ city }) => mine.some((m) => m.city === city));
-  const provesOther = (city: string) =>
+  // Without the user's own city the PIN tells the state, if no other state has PINs that begin like it.
+  const states = Object.keys(statePrefixes).filter((s) => pinFits(s, area.pin));
+  const home = !mine.length && states.length === 1 ? states[0] : undefined;
+  const maybeMine = (c: { city: string; state: string }) =>
+    c.state === home || mine.some((m) => m.city === c.city);
+  // Beside the user's own city another one's name proves nothing. Delhi is a state too: the PIN tells.
+  const beside = alone.some(maybeMine);
+  const provesOther = (city: string, state: string) =>
     !beside &&
-    (alsoCity.test(city) || !!mine.length) &&
+    (alsoCity.test(city) || !!mine.length || (!!home && !!state)) &&
     !neighbours.some(
       (names) =>
-        names.includes(city) && mine.some((m) => names.includes(m.city)),
+        names.includes(city) &&
+        cities.some((c) => names.includes(c.city) && maybeMine(c)),
     );
-  for (const { name, city } of citiesIn(left.replaceAll("|", "x")))
+  for (const { name, city, state } of citiesIn(left.replaceAll("|", "x")))
     if (
       alsoCity.test(city)
         ? !pinFits(city, area.pin)
@@ -194,21 +228,22 @@ export function placeOf(
       against.push(
         other(
           name,
-          alone.some((whole) => whole.name === name) && provesOther(city),
+          alone.some((whole) => whole.name === name) &&
+            provesOther(city, state),
           ownCities.length ? rest.split(",")[0]?.trim() || area.pin : area.pin,
         ),
       );
   left = left
     .replaceAll(" orissa ", " odisha ")
     .replace(/ (jammu|andaman|dadra|haveli|daman) and (?=\p{L})/gu, " $1 ");
-  const states = parts.map(stateName);
+  const shownStates = parts.map(stateName);
   for (const state of Object.keys(statePrefixes))
     if (left.includes(` ${state} `) && !pinFits(state, area.pin))
       against.push(
         other(
           state.replace(/\b\p{L}/gu, (letter) => letter.toUpperCase()),
-          states.includes(state) &&
-            (!alsoCity.test(state) || provesOther(state)),
+          shownStates.includes(state) &&
+            (!alsoCity.test(state) || provesOther(state, state)),
         ),
       );
   const [first] = against.sort((a, b) => Number(b.sure) - Number(a.sure));
