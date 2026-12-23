@@ -14,7 +14,7 @@ Linux CI has three jobs. `check` runs `pnpm check` and `pnpm test:coverage`. `br
 
 ## Empty store searches
 
-For a page with zero product cards, expect **No matches** only when the store shows its own empty result message. The reader currently recognizes a visible line saying `0 Item` or `0 Items` on BigBasket. A readable product still counts if it appears beside that line. A search that returns only confirmed products unrelated to the query also counts as answered.
+For a page with zero product cards, expect **No matches** only when the store shows its own empty result message. No store's empty page says **No matches** for now: none has a known message, so expect **Couldn’t read results**. BigBasket’s `0 Items` line is not trusted, because it may be the basket’s counter and then also stands on a broken or slow page. It can return once a tester has seen BigBasket’s real empty page. A readable product still counts if it appears beside that line. A search that returns only confirmed products unrelated to the query also counts as answered.
 
 A blank or broken page can load successfully. Expect **Couldn’t read results** and check that the store appears under **Not compared** in a list or refreshed cart. A page that never arrives still says **Didn’t load**. To simulate an unreadable page in a journey, send the raw capture with zero cards and no `empty` flag. Passing an empty array to `ui.capture` simulates a store that explicitly reported no results.
 

@@ -27,8 +27,7 @@ type CaptureWindow = Window & {
  * a blank, broken or half loaded page has no products either. A store without a line never says it.
  */
 const emptyWords: Partial<Record<Provider, RegExp>> = {
-  // Read by the app since 16 Dec 2026.
-  bigbasket: /(?:^|\n)0 items?(?:\n|$)/i,
+  // None for now. BigBasket's "0 Items" may be its basket's counter, so it waits for a look at the real empty page.
 };
 const errorWords =
   /something went wrong|service (?:is )?(?:temporarily )?unavailable/i;

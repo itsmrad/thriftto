@@ -10,6 +10,7 @@ import {
   type Job,
   jobEnds,
   missingStores,
+  replied,
   type StoreResult,
   settleMs,
   startSearch,
@@ -399,7 +400,7 @@ test("a sheet beside prices that asks for nothing doesn't hide them", (t) => {
 });
 
 const nowResults = `${NOW_SEARCH}&searchKeyword=milk`;
-/** Constructed pages without a readable product. None is a store's own empty page, except BigBasket's words. */
+/** Constructed pages without a readable product. No store's own empty words are known. */
 const nothing = {
   blank: "",
   "half loaded": "<header>Search</header><h1>Results for milk</h1>",
@@ -434,13 +435,9 @@ test("a page without a readable product is never no matches, at any store", (t) 
   assert.equal(seen.outcome, "unreadable");
 });
 
-test("only the store's own words are no matches, and only without products", (t) => {
+test('BigBasket\'s "0 Items" is never no matches, and cards beside it still count', (t) => {
   const at = (provider: Provider, html: string) =>
     play(t, { provider, ends: [1_000], page: () => html });
-  const empty = at("bigbasket", "<div>\n0 Items\n</div>");
-  assert.equal(empty.outcome, "no_results");
-  assert.match(empty.result.diagnostic ?? "", / · store says none$/);
-  assert.ok(empty.ms >= settleMs("bigbasket"), "after the whole wait");
   // A basket's counter reads the same, so cards that follow it still count.
   const counter = "<div>\n0 Items\n</div>";
   const card =
@@ -452,6 +449,31 @@ test("only the store's own words are no matches, and only without products", (t)
   });
   assert.equal(late.outcome, "found");
   assert.equal(late.count, 1);
+  // Constructed pages that are broken or slow, each with the line on it.
+  const beside = (html: string) => () => counter + html;
+  for (const [name, page] of Object.entries({
+    alone: beside(""),
+    offline: beside("<p>You are offline. Check your network.</p>"),
+    "no connection": beside("<p>No internet connection</p>"),
+    "no products": beside("<p>Unable to load products. Try again.</p>"),
+    oops: beside("<p>Oops! Something isn't right</p>"),
+    "500": beside("<h1>500 Internal Server Error</h1>"),
+    skeleton: beside('<ul><li class="skeleton"></li></ul>'),
+    loading: beside("<p>Loading...</p>"),
+    "a title only": beside("<h1>Results for milk</h1>"),
+    "blank until 6 s": (ms: number) => (ms < 6_000 ? "" : counter),
+    "cards at 9.5 s": (ms: number) => counter + (ms < 9_500 ? "" : card),
+  })) {
+    const run = play(t, { provider: "bigbasket", ends: [1_000], page });
+    assert.equal(run.outcome, "unreadable", name);
+    // Not in "Lowest", and the list and cart don't say it lacks the item.
+    assert.equal(replied(run.result), false, name);
+    assert.deepEqual(
+      missingStores({ bigbasket: run.result }, ["bigbasket"]),
+      [...PROVIDERS],
+      name,
+    );
+  }
   for (const against of [
     "<p>Free delivery above ₹199</p>",
     "<p>Something went wrong</p>",
