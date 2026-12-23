@@ -29,6 +29,7 @@ import {
 import { cartDiagnostic, safeNodes } from "../cart-diagnostic.ts";
 import { sensitivePath } from "../paths.ts";
 import type { Job, JobEvent } from "../search.ts";
+import { layout } from "./layout.ts";
 
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 const pvid2 = "3b231315-2b07-4de0-af4a-3a4f9c48ad0d";
@@ -241,6 +242,61 @@ test("payment handoffs use cart routes or a single visible storefront control", 
   }
 });
 
+test("Amazon Now's basket opens beside a small dialog, and nothing is pressed under one that covers it", () => {
+  const href = CHECKOUT_PAGES["amazon-now"].url;
+  const code = openCartDrawer("amazon-now", href, coverScript);
+  assert.ok(code);
+  const dialog = (box: string) =>
+    `<div role="dialog" box="${box}" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Welcome<button aria-label="Close">x</button></div>`;
+  /** `gone`: the look at the page before which the dialog closes. */
+  const presses = (over: string, gone?: number, words = "Cart") => {
+    const { document, ...screen } = layout(
+      `<main box="0 0 400 800"><p box="20 100 100 30">Milk ₹27</p><button aria-label="Go to cart" box="300 10 80 40">${words}</button></main>${over}`,
+    );
+    const pressed: (string | null)[] = [];
+    document.addEventListener("click", (event) =>
+      pressed.push((event.target as Element).getAttribute("aria-label")),
+    );
+    let looks = 0;
+    const window = {};
+    runInNewContext(code, {
+      ...screen,
+      document,
+      window,
+      top: window,
+      location: { href },
+      setTimeout: (fn: () => void) => {
+        if (++looks === gone)
+          document.querySelector('[role="dialog"]')?.remove();
+        fn();
+      },
+    });
+    return pressed;
+  };
+  assert.deepEqual(presses(""), ["Go to cart"]);
+  for (const words of ["Place order", "I agree", "Subscribe", "Get the app"])
+    assert.deepEqual(presses("", undefined, words), [], words);
+  assert.deepEqual(presses(dialog("20 700 360 80")), ["Go to cart"]);
+  for (const box of ["0 0 400 800", "0 320 400 480", "280 0 120 80"])
+    assert.deepEqual(presses(dialog(box)), [], box);
+  assert.deepEqual(presses(dialog("0 0 400 800"), 5), ["Go to cart"]);
+  // A check, a refusal or a form in it holds the button back, however small it is.
+  for (const inside of [
+    "Verify you are human",
+    "Access Denied",
+    "<form><button>Continue shopping</button></form>",
+    'Sign in <input type="tel">',
+    "<button>Sign in</button>",
+    "<button>Log in to continue</button>",
+    "<button>Continue shopping</button>",
+  ])
+    assert.deepEqual(
+      presses(dialog("20 700 360 80").replace("Welcome", inside)),
+      [],
+      inside,
+    );
+});
+
 test("hidden cart pages load their product page once and never checkout pages", () => {
   assert.equal(cartNavigation(url(pvid), false), true);
   assert.equal(cartNavigation(url(pvid), true), false);
@@ -255,20 +311,74 @@ test("hidden cart pages load their product page once and never checkout pages", 
 
 type Timer = { fn: () => void; ms: number; cleared: boolean };
 
+test("after a restart Amazon Now and Zepto items are added from the store's search, not from a product page", () => {
+  const load = (provider: Provider, productId: string, productUrl: string) => {
+    let job: Job | undefined;
+    const [item] = addToCart(
+      [],
+      review(productId, {
+        provider,
+        productUrl,
+        label: "Zorblax's Milk",
+      }),
+    );
+    assert.ok(item);
+    startCheckout({
+      provider,
+      cart: [item],
+      connected: [provider],
+      mount: ([next]) => {
+        job ??= next;
+      },
+      update: () => {},
+      done: () => {},
+      timers: { set: () => 0, clear: () => {} },
+    });
+    return job;
+  };
+  const now = load(
+    "amazon-now",
+    "B0ZORBLAX1",
+    "https://www.amazon.in/dp/B0ZORBLAX1",
+  );
+  assert.equal(
+    now?.url,
+    "https://www.amazon.in/tez/browse/search?" +
+      nowListing("Zorblax's Milk 500 ml").split("?")[1]?.replace("'", "%27"),
+  );
+  assert.equal(now.url, new URL(now.url).href);
+  assert.equal(now.kind === "cart" && now.label, "Zorblax's Milk");
+  // Nothing we know on Zepto's own product page says which button adds it; its search has the card.
+  const zepto = load("zepto", pvid, url(pvid));
+  assert.equal(
+    zepto?.url,
+    "https://www.zepto.com/search?query=Zorblax%27s%20Milk",
+  );
+  assert.equal(zepto.url, new URL(zepto.url).href);
+  assert.equal(zepto.kind === "cart" && zepto.label, "Zorblax's Milk");
+  assert.equal(
+    load("blinkit", "231", "https://blinkit.com/prn/x/prid/231")?.url,
+    "https://blinkit.com/prn/x/prid/231",
+  );
+});
+
 function fakeCheckout(
   cart: CartItem[],
   connected: readonly Provider[] = ["zepto"],
+  provider: Provider = "zepto",
 ) {
   const loads: Job[] = [];
   const timers: Timer[] = [];
   let mounted: readonly Job[] = [];
+  let mounts = 0;
   const updates: [string, AddResult][] = [];
   let outcomes: Outcome[] | undefined;
   const run = startCheckout({
-    provider: "zepto",
+    provider,
     cart,
     connected,
     mount: (active) => {
+      mounts++;
       for (const job of active) if (!mounted.includes(job)) loads.push(job);
       mounted = active;
     },
@@ -290,7 +400,7 @@ function fakeCheckout(
   const reply = (
     key: string,
     message: object,
-    at = url(key.split(":")[1] ?? ""),
+    at = mounted.find((job) => job.id === key)?.url ?? url(pvid),
   ) =>
     run?.event(key, {
       type: "message",
@@ -303,6 +413,7 @@ function fakeCheckout(
     timers,
     updates,
     mounted: () => mounted,
+    mounts: () => mounts,
     outcomes: () => outcomes,
     reply,
   };
@@ -475,7 +586,9 @@ test("an add page that never got the script leaves its line free; one that did s
   assert.equal(untouched(result), true);
 
   const web = fakeCheckout(cart);
-  const start = { type: "loading", switched: true, url: url(pvid) } as const;
+  const [job] = web.loads;
+  assert.ok(job);
+  const start = { type: "loading", switched: true, url: job.url } as const;
   web.run?.event(key, start);
   // The script gets a full deadline of its own, once.
   assert.equal(web.timers[0]?.cleared, true);
@@ -1239,6 +1352,118 @@ test("a refusal page after the tap is reported as blocked, never as added", asyn
   assert.equal(result.added, 0);
 });
 
+/** Instamart's saved search page. Its products come at `comes` ms; until then `before` stands there. */
+async function slowInstamart(
+  comes: number,
+  params: object = {},
+  before = "<div><div></div></div>",
+  edit = (html: string) => html,
+) {
+  const [, html, href, item] = storePages()[0] as ReturnType<
+    typeof storePages
+  >[number];
+  const { document } = parseHTML(html);
+  for (const el of document.querySelectorAll("*"))
+    Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+      width: 40,
+      height: 20,
+    });
+  const products = edit(document.body.innerHTML);
+  document.body.innerHTML = before;
+  let clicks = 0;
+  let elapsed = 0;
+  let shown = false;
+  const result = await runCart(
+    document,
+    href,
+    { ...item, quantity: 1, ...params },
+    [],
+    undefined,
+    (now) => {
+      elapsed = now;
+      if (shown || now < comes) return;
+      shown = true;
+      document.body.innerHTML = products;
+      for (const add of document.querySelectorAll<HTMLElement>("button"))
+        add.onclick = () => {
+          clicks++;
+          add.outerHTML =
+            '<button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button>';
+        };
+    },
+  );
+  return { result, clicks, elapsed };
+}
+
+test("an Instamart add waits for products that come after a minute, and taps only ours at its price", async () => {
+  const added = await slowInstamart(60_000);
+  assert.equal(added.result.status, "added");
+  assert.equal(added.clicks, 1);
+
+  const dearer = await slowInstamart(60_000, { priceInr: "79" });
+  assert.equal(dearer.result.status, "price_changed");
+  assert.equal(dearer.clicks, 0);
+
+  // Other products stand there, so the page is ready and ours isn't on it.
+  const other = await slowInstamart(30_000, { productId: "search-other" });
+  assert.equal(other.result.reason, "price_unreadable");
+  assert.equal(other.clicks, 0);
+  assert.ok(other.elapsed < 40_000, `${other.elapsed}`);
+
+  const never = await slowInstamart(Number.POSITIVE_INFINITY);
+  assert.equal(never.result.reason, "price_unreadable");
+  assert.ok(never.elapsed >= 90_000 && never.elapsed < 91_000);
+
+  const refused = await slowInstamart(
+    60_000,
+    {},
+    undefined,
+    () => "<p>Access denied</p>",
+  );
+  assert.equal(refused.result.status, "attention");
+  assert.equal(refused.clicks, 0);
+  assert.ok(refused.elapsed < 61_000);
+});
+
+test("only an Instamart add outlives its usual limit, once its page can be read", () => {
+  for (const [provider, readable, limits] of [
+    ["instamart", true, [30_000, 30_000, 90_000]],
+    ["instamart", false, [30_000]],
+    ["zepto", true, [30_000, 30_000]],
+  ] as const) {
+    const milk = searchIdentity("instamart", "Amul Taaza Toned Milk", "500 ml");
+    assert.ok(milk);
+    const cart = addToCart(
+      [],
+      provider === "instamart"
+        ? review(pvid, { ...milk, provider, searchOnly: true })
+        : review(pvid),
+    );
+    const [item] = cart;
+    assert.ok(item);
+    const web = fakeCheckout(cart, [provider], provider);
+    if (readable)
+      web.run?.event(item.key, {
+        type: "loading",
+        switched: true,
+        alive: true,
+        url: web.loads[0]?.url ?? "",
+      });
+    for (let i = 0; i < web.timers.length; i++)
+      if (!web.timers[i]?.cleared) web.timers[i]?.fn();
+    assert.deepEqual(
+      web.timers.map((timer) => timer.ms),
+      limits,
+      `${provider}, ${readable}`,
+    );
+    const result = web.outcomes()?.[0]?.result;
+    assert.equal(result?.status, "failed");
+    assert.equal(untouched(result), !readable);
+    assert.equal(web.loads.length, 1);
+    assert.equal(web.mounts(), 2, "its start and its end");
+  }
+});
+
 test("scoped post-add steppers require an exact visible quantity, never a lone Remove", async () => {
   for (const [markup, expected] of [
     [
@@ -1841,4 +2066,29 @@ test("the bundled cart script stops on a sign-in page and stays off on checkout"
     },
   });
   assert.equal(posted, false);
+});
+
+test("Amazon Now's Add button is left alone when it also orders, agrees or subscribes", async () => {
+  const [name, html, href, params] = storePages().find(
+    ([provider]) => provider === "amazon-now",
+  ) as ReturnType<typeof storePages>[number];
+  const add = async (inside: string, label = "Milk") => {
+    const page = html
+      .replace('alt="Milk"', `alt="${label}"`)
+      .replace(
+        ">Add</button>",
+        ` aria-label="Add ${label} to cart">${inside}</button>`,
+      );
+    return drawnAdd(
+      [name, page, href, { ...params, label }] as never,
+      100,
+      Infinity,
+    );
+  };
+  assert.equal((await add("Add")).status, "added");
+  // The words of the product itself don't count.
+  assert.equal((await add("Add", "Order Of Nature Milk")).status, "added");
+  // The helper counts the presses: here there is none.
+  for (const words of ["Subscribe", "Buy now", "I agree to the terms"])
+    await assert.rejects(add(words), /0 !== 1/, words);
 });

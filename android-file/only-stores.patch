@@ -1,8 +1,8 @@
 diff --git a/apps/mobile/App.tsx b/apps/mobile/App.tsx
-index e76c119..28a8918 100644
+index d3187005..9156b42c 100644
 --- a/apps/mobile/App.tsx
 +++ b/apps/mobile/App.tsx
-@@ -55,6 +55,7 @@ import {
+@@ -56,6 +56,7 @@ import {
  import { permit } from "./locationPermission";
  import { MapPicker } from "./MapPicker";
  import Offers from "./Offers";
@@ -10,7 +10,7 @@ index e76c119..28a8918 100644
  import { ProductSheet } from "./Picker";
  import {
    AddSheet,
-@@ -506,11 +507,14 @@ function Compare() {
+@@ -546,11 +547,14 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      );
    };
  
@@ -24,10 +24,10 @@ index e76c119..28a8918 100644
 -  const [queue, setQueue] = useState<Provider[]>([]);
 +  const [queued, setQueue] = useState<Provider[]>([]);
 +  const queue = allowedStores(queued);
-   const syncRun = useRef(0);
-   const [retried, setRetried] = useState<Provider[]>([]);
-   /** Location steps a sync has passed, so that its retry only checks prices. */
-@@ -562,7 +566,7 @@ function Compare() {
+   /** Stores that just refused or showed a check, and what they said. */
+   const resting = useRef<
+     Partial<Record<Provider, { until: number; outcome: StoreResult }>>
+@@ -606,7 +610,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      startNewCart,
    } = useCart();
    const {
@@ -36,7 +36,7 @@ index e76c119..28a8918 100644
      states = {},
      sessions,
      observe,
-@@ -581,6 +585,10 @@ function Compare() {
+@@ -627,6 +631,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      unread: storesUnread,
      readAgain,
    } = useConnected(ready && !unread, savedArea);
@@ -47,7 +47,7 @@ index e76c119..28a8918 100644
    function readAll() {
      if (unread) void readSaved();
      readAgain();
-@@ -1420,6 +1428,7 @@ function Compare() {
+@@ -1557,6 +1565,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
        <StatusBar
          barStyle={scheme === "light" ? "dark-content" : "light-content"}
        />
@@ -56,7 +56,7 @@ index e76c119..28a8918 100644
          <View style={s.header}>
            <Button
 diff --git a/apps/mobile/Shop.tsx b/apps/mobile/Shop.tsx
-index 895b192..1cdb23d 100644
+index b562fe57..282ca64a 100644
 --- a/apps/mobile/Shop.tsx
 +++ b/apps/mobile/Shop.tsx
 @@ -47,6 +47,7 @@ import {
@@ -65,39 +65,39 @@ index 895b192..1cdb23d 100644
  import { permit } from "./locationPermission";
 +import { allowedStore } from "./only-stores";
  import { PinConfirmation } from "./SwitchPin";
+ import { ownPosition } from "./store-point";
  
- import {
-@@ -404,7 +405,7 @@ export default function Shop({
-           {createElement(Browser, {
+@@ -409,7 +410,7 @@ export default function Shop({
              key: store,
              ref: web,
+             ...ownPosition(store),
 -            source: { uri },
 +            source: { uri: allowedStore(store) ? uri : "about:blank" },
              style: s.web,
              originWhitelist: ["*"],
              sharedCookiesEnabled: true,
 diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
-index 5d1d443..6a6d157 100644
+index 4fcbdf20..5cb3d912 100644
 --- a/apps/mobile/Stores.tsx
 +++ b/apps/mobile/Stores.tsx
-@@ -65,6 +65,7 @@ import type { Area, Coordinates } from "./location";
+@@ -72,6 +72,7 @@ import type { Area, Coordinates } from "./location";
  import { logByYou, logLeftSync, logLocationTrace } from "./location-trace";
  import { closedMinutes } from "./minutes-hours";
  import { mock } from "./mock-origin";
 +import { allowedStore } from "./only-stores";
+ import { type PlaceWatch, PlaceWatchContext } from "./place-watch";
  import {
    ADDRESS_PAGES,
-   ATTENTION_TEXT,
-@@ -1007,7 +1008,7 @@ export function StorePage({
+@@ -1143,7 +1144,7 @@ export function StorePage({
+       />
+     </PlaceWatchContext>
    );
-   const mapPoint =
-     !background && signIn === "flipkart-minutes" && displayArea?.point;
 -  const browser = (
 +  const browser = allowedStore(page.provider) && (
      <>
        {verificationPages}
        <View style={s.grow}>
-@@ -1533,7 +1534,7 @@ function HiddenPage({
+@@ -1761,7 +1762,7 @@ function HiddenPage({
      turnedBack.current = true;
      report(job.id, { type: "error", url: job.url, reason });
    }
@@ -106,52 +106,9 @@ index 5d1d443..6a6d157 100644
    if (switching)
      return createElement(Web, {
        ...shared,
-diff --git a/apps/mobile/location-trace.ts b/apps/mobile/location-trace.ts
-index 3dc3338..b73b66c 100644
---- a/apps/mobile/location-trace.ts
-+++ b/apps/mobile/location-trace.ts
-@@ -61,8 +61,8 @@ export function logByYou(provider: Provider, stands: boolean) {
- export function logLocationTrace(
-   provider: Provider,
-   raw: string,
--  pin: string,
--  privateText: string,
-+  _pin: string,
-+  _privateText: string,
- ) {
-   if (typeof __DEV__ === "undefined" || !__DEV__ || raw.length > 16000) return;
-   try {
-@@ -84,18 +84,6 @@ export function logLocationTrace(
-       ].includes(data.step)
-     )
-       return;
--    const region = (nodes: unknown) =>
--      Array.isArray(nodes)
--        ? nodes.slice(0, 20).map((node) => ({
--            tag: redact(node.tag, pin, privateText, true),
--            role: redact(node.role, pin, privateText, true),
--            aria: redact(node.aria, pin, privateText),
--            button: redact(node.button, pin, privateText),
--            testId: redact(node.testId, pin, privateText, true),
--            className: redact(node.className, pin, privateText, true),
--            placeholder: redact(node.placeholder, pin, privateText),
--          }))
--        : [];
-     const count = (value: unknown) =>
-       typeof value === "number" &&
-       Number.isInteger(value) &&
-@@ -118,8 +106,6 @@ export function logLocationTrace(
-         cityShown: data.cityShown === true,
-         cityOurs: data.cityOurs === true,
-         areaPart: data.areaPart === true,
--        header: region(data.header),
--        pickerNodes: region(data.pickerNodes),
-       })}`,
-     );
-   } catch {
 diff --git a/apps/mobile/only-stores.ts b/apps/mobile/only-stores.ts
 new file mode 100644
-index 0000000..9757603
+index 00000000..97576039
 --- /dev/null
 +++ b/apps/mobile/only-stores.ts
 @@ -0,0 +1,32 @@
@@ -188,7 +145,7 @@ index 0000000..9757603
 +  only &&
 +  `Test build: ${only.length ? `only ${only.map((provider) => STORES[provider].name).join(", ")}` : "no store, check EXPO_PUBLIC_ONLY_STORES"}`;
 diff --git a/apps/mobile/test/journey.mjs b/apps/mobile/test/journey.mjs
-index 6e34f18..13af2bd 100644
+index 5181ab3d..f3905db9 100644
 --- a/apps/mobile/test/journey.mjs
 +++ b/apps/mobile/test/journey.mjs
 @@ -8,7 +8,7 @@ import { act, create } from "react-test-renderer";
@@ -232,10 +189,10 @@ index 6e34f18..13af2bd 100644
      flatten: (x) => Object.assign({}, ...[x].flat(Number.POSITIVE_INFINITY)),
 diff --git a/apps/mobile/test/only-stores.test.mjs b/apps/mobile/test/only-stores.test.mjs
 new file mode 100644
-index 0000000..930061b
+index 00000000..ce9de5f7
 --- /dev/null
 +++ b/apps/mobile/test/only-stores.test.mjs
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,270 @@
 +// Local only, with only-stores.ts: node --test test/only-stores.test.mjs
 +import assert from "node:assert/strict";
 +import test from "node:test";
@@ -499,7 +456,8 @@ index 0000000..930061b
 +    })}`,
 +  );
 +  assert.equal(lines.length, 1, lines.join("\n"));
-+  assert.match(lines[0], /"step":"inspect","picker":true.*"suggestions":3/);
++  // A line with anything of the page in it is held back whole.
++  assert.match(lines[0], /blinkit: a line was held back$/);
 +  assert.doesNotMatch(
 +    lines[0],
 +    /zorblax|quibble|fictional|meadows|560042|BUTTON|pickerNodes|"header"/i,

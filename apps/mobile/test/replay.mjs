@@ -9,9 +9,10 @@ import {
   listingScript,
   locationScript,
 } from "../capture.bundle.ts";
+import { PROVIDERS, STORES } from "../capture.ts";
 import { listings } from "../listing.ts";
 import { mapPage } from "../map-page.ts";
-import { storePositionScript } from "../store-point.ts";
+import { ownPosition } from "../store-point.ts";
 import { fixtures, zeptoId } from "./listing-fixtures.ts";
 
 const stores = [
@@ -132,7 +133,8 @@ async function load(page, href, body) {
 }
 
 /** What the location script says ahead of its result: a note, not a result. */
-const note = /^thriftto-location:[^:]*:(?:shared|session|place):/;
+const note =
+  /^thriftto-location:[^:]*:(?:(?:shared|session|place):|(?:choosing|waiting)$)/;
 
 async function inject(page, script) {
   await page.evaluate(script);
@@ -150,14 +152,19 @@ async function inject(page, script) {
 async function locationReplay(page, provider, chip, url) {
   const saved = provider === "amazon-now" || provider === "flipkart-minutes";
   const pin = provider === "instamart" ? "400001" : "0".repeat(6);
-  const locality = "Sample Area";
+  // Blinkit's rows and header show the area with its city, never a PIN.
+  const named = provider === "blinkit";
+  const locality = named ? "Sample Area, Sample City" : "Sample Area";
+  const row = named
+    ? `<button class="LocationSearchList__LocationListContainer-a"><div class="LocationSearchList__LocationDetailContainer-b"><div class="LocationSearchList__LocationLabel-c">Sample Area</div><div>Sample City, India</div></div></button>`
+    : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}</button>`;
   await load(
     page,
     url,
     `<button ${chip}>Set location</button>
     <div role="dialog" hidden>
       ${saved ? "" : '<input placeholder="Search locality">'}
-      <button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}</button>
+      ${row}
       <button type="button" hidden>Confirm location</button>
     </div>`,
   );
@@ -184,7 +191,14 @@ async function locationReplay(page, provider, chip, url) {
       };
     },
     // Instamart's header has to name the area as well as the PIN.
-    { saved, header: provider === "instamart" ? `${locality}, ${pin}` : pin },
+    {
+      saved,
+      header: named
+        ? `${locality}, India`
+        : provider === "instamart"
+          ? `${locality}, ${pin}`
+          : pin,
+    },
   );
   const target = {
     provider,
@@ -223,6 +237,52 @@ async function locationReplay(page, provider, chip, url) {
       );
       assert.equal(response, `thriftto-location:replay:${result}`);
     }
+  }
+}
+
+/** Only text that can be seen proves a place: a wrong one would stand for another area's prices. */
+async function hiddenReplay(page, provider, chip, url) {
+  const place = "Sample Area, Sample City";
+  const reader =
+    "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)";
+  const target = {
+    provider,
+    pin: "0".repeat(6),
+    locality: place,
+    url,
+    token: "replay",
+    check: true,
+  };
+  for (const [header, result, outer = ""] of [
+    [`<div>${place}</div>`, "synced"],
+    [`<div style="display:contents"><b>${place}</b></div>`, "synced"],
+    [`<div><div style="float:left">${place}</div></div>`, "synced"],
+    [`<i style="display:none">Other City</i><b>${place}</b>`, "synced"],
+    [`<b style="display:none">${place}</b>`, "unknown"],
+    [`<div style="visibility:hidden"><b>${place}</b></div>`, "unknown"],
+    [`<div style="opacity:0"><b>${place}</b></div>`, "unknown"],
+    [`<b style="${reader}">${place}</b>`, "unknown"],
+    [`<b>Sample Area</b><b style="${reader}">, Sample City</b>`, "unknown"],
+    [`<div>${place}</div>`, "unknown", "opacity:0"],
+  ]) {
+    await load(
+      page,
+      url,
+      `<div style="${outer}"><div ${chip}><p>8 mins</p>${header}</div></div>`,
+    );
+    // BigBasket looks for up to ten seconds.
+    await page.evaluate(() => {
+      const wait = window.setTimeout.bind(window);
+      window.setTimeout = (look) => wait(look, 0);
+    });
+    assert.equal(
+      await inject(
+        page,
+        `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
+      ),
+      `thriftto-location:replay:${result}`,
+      `${provider}: ${outer} ${header}`,
+    );
   }
 }
 
@@ -305,7 +365,15 @@ function fixturePage({ store, fixture, href }) {
 async function replay(page, { store, fixture, href, count, expected, chip }) {
   const { url, ...saved } = fixturePage({ store, fixture, href });
   let { body } = saved;
-  await locationReplay(page, store, chip, url);
+  await locationReplay(
+    page,
+    store,
+    chip,
+    // The place is never set on a results page, and there Amazon's controls are none of ours.
+    store === "amazon-now" ? "https://www.amazon.in/tez/browse/home" : url,
+  );
+  if (["blinkit", "zepto", "bigbasket", "flipkart-minutes"].includes(store))
+    await hiddenReplay(page, store, chip, url);
   if (store in fixtures) await replayListing(page, store, url);
   await load(page, url, body);
   const capture = await inject(page, captureScript);
@@ -1006,6 +1074,104 @@ for (const engine of [chromium, webkit]) {
       [],
     );
   });
+  test(`${engine.name()}: a store never gets the phone's own position`, async (t) => {
+    const context = await open(t);
+    await context.grantPermissions(["geolocation"]);
+    await context.setGeolocation({ latitude: 1, longitude: 1 });
+    const area = {
+      pin: "400001",
+      locality: "Sample Area",
+      point: { latitude: 20, longitude: 80 },
+    };
+    const ask = () =>
+      Promise.race([
+        new Promise((resolve) =>
+          navigator.geolocation.getCurrentPosition(
+            ({ coords }) => resolve(coords.latitude),
+            ({ code }) => resolve(`refused ${code}`),
+          ),
+        ),
+        new Promise((resolve) => setTimeout(resolve, 3000, "nothing")),
+      ]);
+    // Without our script this page would hand over the phone's.
+    const bare = await context.newPage();
+    await load(bare, "https://www.bigbasket.com/", "<p>Store</p>");
+    assert.equal(await bare.evaluate(ask), 1);
+    await bare.close();
+    for (const provider of PROVIDERS)
+      await t.test(provider, async () => {
+        const page = await context.newPage();
+        await page.addInitScript(
+          ownPosition(provider, area).injectedJavaScriptBeforeContentLoaded,
+        );
+        const origin = `https://${STORES[provider].host}`;
+        for (const [url, body] of [
+          [`${origin}/own-frame`, "<p>Own</p>"],
+          ["https://check.example.org/", "<p>Check</p>"],
+        ])
+          await page.route(url, (route) =>
+            route.fulfill({ body, contentType: "text/html; charset=utf-8" }),
+          );
+        const told = ["bigbasket", "jiomart", "instamart", "flipkart-minutes"];
+        const answer = told.includes(provider) ? 20 : "refused 1";
+        for (const path of ["/", "/another/page?a=1"]) {
+          await load(
+            page,
+            origin + path,
+            `<iframe src="/own-frame"></iframe><iframe srcdoc="<p>Inline</p>"></iframe>
+            <iframe src="https://check.example.org/"></iframe>`,
+          );
+          await page.evaluate(() => {
+            window.dispatchEvent(new Event("thriftto-location-finished"));
+            history.pushState({}, "", "?moved=1");
+          });
+          for (const frame of page.frames()) {
+            if (frame.url().includes("example.org"))
+              assert.match(
+                await frame.evaluate(() =>
+                  String(navigator.geolocation.getCurrentPosition),
+                ),
+                /native code/,
+              );
+            else assert.equal(await frame.evaluate(ask), answer, frame.url());
+          }
+        }
+        // A store's page or a library of it may wrap the function, in strict mode too.
+        const wrapped = await page.evaluate(async () => {
+          const geo = navigator.geolocation;
+          const before = geo.getCurrentPosition;
+          let calls = 0;
+          geo.getCurrentPosition = function (...given) {
+            calls++;
+            return before.apply(this, given);
+          };
+          const got = await new Promise((resolve) =>
+            geo.getCurrentPosition(
+              ({ coords }) => resolve(coords.latitude),
+              ({ code }) => resolve(`refused ${code}`),
+            ),
+          );
+          const { state } = await navigator.permissions.query({
+            name: "geolocation",
+          });
+          return {
+            got,
+            calls,
+            state,
+            own: Object.getOwnPropertyNames(navigator),
+            real: geo instanceof Geolocation,
+          };
+        });
+        assert.deepEqual(wrapped, {
+          got: answer,
+          calls: 1,
+          state: answer === 20 ? "granted" : "denied",
+          own: [],
+          real: true,
+        });
+        await page.close();
+      });
+  });
   test(engine.name(), async (t) => {
     const context = await open(t);
     await t.test(
@@ -1051,7 +1217,10 @@ for (const engine of [chromium, webkit]) {
       page.setDefaultTimeout(12000);
       const url = "https://www.swiggy.com/instamart";
       const point = { latitude: 20, longitude: 80 };
-      await page.addInitScript(storePositionScript(url, point));
+      await page.addInitScript(
+        ownPosition("instamart", { pin: "400001", locality: "Sample", point })
+          .injectedJavaScriptBeforeContentLoaded,
+      );
       await load(
         page,
         url,
@@ -1079,6 +1248,8 @@ for (const engine of [chromium, webkit]) {
         url,
         token: "replay",
         hasPoint: true,
+        // As in the set-up right after the user chose a place.
+        placed: true,
         check: false,
       };
       assert.equal(
@@ -1161,7 +1332,53 @@ for (const engine of [chromium, webkit]) {
             `${store.store}, page ${i + 1}`,
           );
         }
+      // Instamart's prices have no rupee sign: they are products under a sheet all the same.
+      const store = stores.find(({ store }) => store === "instamart");
+      const { body, url } = fixturePage(store);
+      const app = (content) =>
+        `<p>Fresh food at home</p><div style="position:fixed;inset:0;${white}"><header>Sample Colony</header>${content}</div>`;
+      const sheets = [
+        "<h2>Welcome</h2><button>Login</button>",
+        "<p>Accept our terms to go on</p><button>Accept</button>",
+        "<h1>Access Denied</h1>",
+        '<p>Get ₹100 off your first order</p><input type="tel">',
+      ].map((words) =>
+        sheet("inset:0", `<header>Our store</header>${words}`, plain),
+      );
+      for (const over of ["", ...sheets])
+        for (const html of [body + over, app(body) + over, app(body + over)]) {
+          await load(page, url, html);
+          const read = await inject(
+            page,
+            `window.__thrifttoSettle=1500;${captureScript}`,
+          );
+          assert.equal(read.candidates.length, over ? 0 : store.count, html);
+        }
     });
+    await t.test(
+      "products under a sheet with terms that speaks of an app, an offer or cookies",
+      {
+        todo: "known: such a word makes the sheet harmless, and they are read",
+      },
+      async (t) => {
+        const page = await context.newPage();
+        t.after(() => page.close());
+        page.setDefaultTimeout(6000);
+        await page.addInitScript(hurry);
+        const { body, url } = fixturePage(
+          stores.find(({ store }) => store === "instamart"),
+        );
+        for (const shop of ["Our app", "Our offers", "Our cookies"]) {
+          const over = `<header>${shop}</header><p>Accept our terms to go on</p><button>Accept</button>`;
+          await load(page, url, body + sheet("inset:0", over, plain));
+          const read = await inject(
+            page,
+            `window.__thrifttoSettle=1500;${captureScript}`,
+          );
+          assert.equal(read.candidates.length, 0, shop);
+        }
+      },
+    );
     for (const store of stores)
       await t.test(store.store, async (t) => {
         const page = await context.newPage();

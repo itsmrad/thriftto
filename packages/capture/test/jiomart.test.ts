@@ -193,3 +193,65 @@ test("visible DOM keeps the selling price and rejects another host", () => {
     /document\.cookie|localStorage|sessionStorage|indexedDB|XMLHttpRequest|\bfetch\s*\(|chrome\./,
   );
 });
+
+const searchPage = new URL("https://www.jiomart.com/products?q=milk");
+// Made-up words: JioMart's own are still to be read on its page.
+const words = {
+  later: [/^made-up later line$/i],
+  notHere: [/^made-up sentence: no delivery at this place$/i],
+};
+const card = (id: number, promise: string, quick = false, more = "") =>
+  `<div data-product-slug="sample-milk-abc123-${id}"><div class="productCard__cardWrapper${quick ? " quickDelivery" : ""}"><h3 class="productCard__productTitle">Sample Milk ${id}</h3><span class="productCard__sizeSpan">500 ml</span><span class="PriceContainer__currentPrice">₹30</span><button aria-label="Add to cart">Add</button><span class="productCard__deliveryPromiseMessage">${promise}</span>${more}</div></div>`;
+const read = (
+  cards: string,
+  outside = "",
+  list: typeof words | null = words,
+) => {
+  const { document } = page(
+    `${outside}<div class="product-listing__searchResultGrid">${cards}</div>`,
+    searchPage,
+  );
+  const report = list
+    ? readJiomart(document, searchPage, list)
+    : readJiomart(document, searchPage);
+  return [report.candidates.length, report.flags[0]?.code];
+};
+const late = "Made-up later line";
+const sentence = "<p>Made-up sentence: no delivery at this place</p>";
+
+test("only later delivery needs JioMart's own word on every card that isn't quick", () => {
+  assert.deepEqual(read(card(1, late) + card(2, late)), [0, "laterOnly"]);
+  assert.deepEqual(read(card(1, "", true) + card(2, late)), [1, "laterOnly"]);
+  for (const unclear of [
+    card(2, ""),
+    card(2, "Something else"),
+    card(2, late, false).replace("productCard__deliveryPromiseMessage", "x"),
+    card(2, "", true).replace("₹30", ""),
+    card(2, late, true).replace("₹30", ""),
+    card(2, "", true, " <i>Ad</i> "),
+  ])
+    assert.notEqual(read(card(1, late) + unclear)[1], "laterOnly", unclear);
+});
+
+test("a later card never becomes a price", () => {
+  assert.equal(read(card(1, late))[0], 0);
+});
+
+test("JioMart doesn't deliver here only by its own whole sentence outside the cards", () => {
+  assert.deepEqual(read("", sentence), [0, "notHere"]);
+  assert.deepEqual(read(card(1, ""), sentence), [0, "notHere"]);
+  assert.notEqual(read(card(1, "", true), sentence)[1], "notHere");
+  for (const [cards, outside] of [
+    ["", sentence.replace("<p>", "<p hidden>")],
+    ["", sentence.replace("</p>", " today</p>")],
+    [card(1, "", false, sentence), ""],
+  ] as const)
+    assert.notEqual(read(cards, outside)[1], "notHere", outside);
+});
+
+test("until JioMart's words are known, both stay unconfirmed", () => {
+  assert.deepEqual(read(card(1, late), sentence, null), [
+    0,
+    "quickServiceUnknown",
+  ]);
+});

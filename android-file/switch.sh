@@ -2,7 +2,7 @@
 # The test file only: put the store switch in and prove it on this source, first as written
 # (development mode), then as the file has it (release mode). Usage: switch.sh <store>
 set -euo pipefail
-git apply android-file/only-stores.patch
+git apply --exclude=apps/mobile/test/flows.test.ts android-file/only-stores.patch
 (cd apps/mobile && node --test test/only-stores.test.mjs)
 python3 android-file/prepare.py test "$1"
 tests=apps/mobile/test/only-stores.test.mjs

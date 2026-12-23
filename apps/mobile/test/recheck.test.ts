@@ -95,6 +95,36 @@ test("refresh prioritizes expired lines, dedupes equivalent Zepto targets and bo
   assert.equal(completed.size, 31 * PROVIDERS.length);
 });
 
+test("a store that shows another place loses its waiting searches at once; the others go on", () => {
+  const cart = [line, { ...line, key: "blinkit:456", label: "Bread" }];
+  const seen: string[] = [];
+  const away: string[] = [];
+  let mounted: readonly Job[] = [];
+  const run = startRecheck({
+    cart,
+    connected: ["blinkit", "zepto"],
+    mount: (jobs) => {
+      mounted = jobs;
+      for (const { id } of jobs) if (!seen.includes(id)) seen.push(id);
+    },
+    update: () => {},
+    away: (job) => away.push(job.provider),
+    done: () => {},
+  });
+  const first = mounted.find((job) => job.provider === "blinkit");
+  assert.ok(first);
+  run.event(first.id, {
+    type: "message",
+    url: first.url,
+    data: "",
+    away: true,
+  });
+  while (mounted[0])
+    run.event(mounted[0].id, { type: "error", url: mounted[0].url });
+  assert.deepEqual(away, ["blinkit"]);
+  assert.equal(seen.length, 3);
+});
+
 test("uncertain lines stay fixed; unresolved or inapplicable plans have no price card", () => {
   const uncertain = { ...line, uncertain: true as const };
   const offers = [

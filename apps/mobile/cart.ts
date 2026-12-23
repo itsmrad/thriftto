@@ -1,5 +1,5 @@
 import { searchIdentity } from "@thriftto/capture";
-import { NOW_HOME } from "./bridge.ts";
+import { NOW_HOME, nowListing } from "./bridge.ts";
 import {
   confirmPin,
   mediaUrl,
@@ -11,12 +11,14 @@ import {
   type ReviewItem,
 } from "./capture.ts";
 import { sensitivePath } from "./paths.ts";
+import { refuses } from "./press.ts";
 import {
   type Attention,
   type Job,
   type JobEvent,
   listingFor,
   runJobs,
+  searchUrl,
 } from "./search.ts";
 
 export const CART_KEY = "thriftto.cart";
@@ -73,14 +75,15 @@ export function openCartDrawer(
   return `(()=>{${cover}const page=document;let remaining=20;
     function open(){
       if(window!==top||document!==page||location.href!==${JSON.stringify(href)})return;
-      if(document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]')){
+      // Amazon Now's button is pressed beside an open dialog, as long as nothing lies over it and it asks for nothing.
+      if([...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]')].some(el=>${provider !== "amazon-now"}||el.querySelector("form,input,iframe")||/human|robot|denied|blocked|forbidden|too many requests|sign ?in|log ?in|continue shopping/i.test(el.textContent))){
         if(--remaining>0)setTimeout(open,250);
         return;
       }
       const buttons=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(el=>{
         if(el.closest('a,form,[hidden],[disabled],[inert],[aria-hidden="true"],[aria-disabled="true"]'))return false;
         const label=(el.getAttribute("aria-label")||el.textContent||"").trim().replace(/\\s+/g," ");
-        if(/\\b(?:pay|payment|checkout|order|buy|add|remove)\\b/i.test(label+" "+el.textContent))return false;
+        if(/\\b(?:pay|payment|checkout|order|buy|add|remove|accept|agree|terms|app)\\b/i.test(label+" "+el.textContent)||${refuses}.test(label+" "+el.textContent))return false;
         if(el.matches('[class*="CartButton"]') && el.children.length && !el.matches('[class*="CartButton__Button-"]'))return false;
         if(${provider === "amazon-now"}){
           if(!/^(?:go to cart|click to open bottomsheet to view shopping cart with [1-9]\\d? items? and total payable ₹\\d[\\d,]*(?:\\.\\d{1,2})?)$/i.test(label))return false;
@@ -375,6 +378,7 @@ export type AddResult =
         | "timed_out"
         | "too_slow"
         | "not_deliverable"
+        | "another_place"
         | "quantity_limit";
     }
   | { status: "attention"; reason: Attention; url: string };
@@ -384,6 +388,7 @@ const REASONS = [
   "not_confirmed",
   "price_unreadable",
   "not_deliverable",
+  "another_place",
   "quantity_limit",
 ] as const;
 const PAGES = new Set(["login", "location", "captcha", "blocked"]);
@@ -481,6 +486,10 @@ export function cartNavigation(url: string, loaded: boolean) {
   return !loaded || !productPage(url);
 }
 
+/** Amazon Now's search adds one of a product, and thriftto can't add more there: the user does. */
+export const byHand = (item: CartItem) =>
+  item.provider === "amazon-now" && item.quantity !== 1;
+
 export type Outcome = { item: CartItem; result: AddResult | undefined };
 
 export function startCheckout(options: {
@@ -499,7 +508,10 @@ export function startCheckout(options: {
       !entry.uncertain &&
       entry.quantity > entry.added,
   );
-  if (!options.connected.includes(options.provider)) {
+  if (
+    !options.connected.includes(options.provider) ||
+    (items.length > 0 && items.every(byHand))
+  ) {
     options.done(items.map((item) => ({ item, result: undefined })));
     return undefined;
   }
@@ -511,8 +523,17 @@ export function startCheckout(options: {
         row.pack === item.pack &&
         row.pin === item.pin,
     );
+    // After a restart the offer is gone. Amazon's own product page is not Amazon Now's, and Zepto's has no card to press, so their search is asked again.
     const listing =
-      item.quantity === 1 && offer ? listingFor(offer) : undefined;
+      item.quantity !== 1
+        ? undefined
+        : ((offer && listingFor(offer)) ??
+          (item.provider === "amazon-now"
+            ? // A page's address has %27 where encodeURIComponent leaves an apostrophe.
+              nowListing(`${item.label} ${item.pack}`).replaceAll("'", "%27")
+            : item.provider === "zepto"
+              ? searchUrl("zepto", item.label).replaceAll("'", "%27")
+              : undefined));
     return {
       id: item.key,
       kind: "cart" as const,
@@ -534,6 +555,8 @@ export function startCheckout(options: {
   const run = runJobs<AddResult>({
     jobs,
     parallel: 1,
+    // Its products may come a minute after the page: the script waits for them and says when it gives up.
+    patient: options.provider === "instamart",
     timeoutMs: jobs.reduce(
       (ms, job) => Math.max(ms, 24_000 + 6000 * job.quantity),
       ITEM_TIMEOUT_MS,
@@ -607,6 +630,6 @@ export function untouched(result: AddResult | undefined) {
   return (
     result?.status === "failed" &&
     result.added === 0 &&
-    (result.reason === "too_slow" || result.reason === "price_unreadable")
+    ["too_slow", "price_unreadable", "another_place"].includes(result.reason)
   );
 }

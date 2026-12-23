@@ -3,13 +3,15 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
-import { bridge, NOW_SEARCH } from "../bridge.ts";
+import { bridge, NOW_SEARCH, STILL_LOADING } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import {
+  closeLatePage,
   connectionState,
   type Job,
   jobEnds,
+  LATE_PAGE_MS,
   missingStores,
   replied,
   type StoreResult,
@@ -19,7 +21,7 @@ import {
 } from "../search.ts";
 
 const require = createRequire(import.meta.url);
-const { parseHTML } = require(
+const { DOMParser, parseHTML } = require(
   require.resolve("linkedom", {
     paths: [new URL("../../../packages/capture", import.meta.url).pathname],
   }),
@@ -50,6 +52,11 @@ type Play = {
   /** As the reader ran before it knew the limit. */
   blind?: boolean;
   breaks?: boolean;
+  /** A slow page may stay open, as in the app's main search. */
+  late?: boolean;
+  /** When the page itself has begun, before its document end. */
+  begins?: number;
+  each?: (ms: number) => void;
   /** Only the store's reader asks for the page's scripts, so only it throws. */
   readerBreaks?: boolean;
   /** Where the page stands when it isn't the job's own address. */
@@ -66,13 +73,17 @@ function play(t: TestContext, options: Play) {
   const { provider } = options;
   const updates: { ms: number; result: StoreResult }[] = [];
   let posted = 0;
+  const reads: number[] = [];
+  let live: { document: Document; html: string } | undefined;
   let job: Job | undefined;
   const run = startSearch({
     query: "milk",
     connected: [provider],
     ...(options.timeoutMs && { timeoutMs: options.timeoutMs }),
-    mount: ([first]) => {
-      job ??= first;
+    ...(options.late && { late: true }),
+    mount: (active) => {
+      job ??= active[0];
+      if (options.late && !active.length) live = undefined;
     },
     update: (_, result) => updates.push({ ms: Date.now() - start, result }),
     done: () => {},
@@ -86,11 +97,15 @@ function play(t: TestContext, options: Play) {
   const script = channel.script(
     `${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
   );
-  let live: { document: Document; html: string } | undefined;
   const loads = [...options.ends];
-  const limit = options.timeoutMs ?? storeTimeout(provider);
+  const limit = options.late
+    ? LATE_PAGE_MS
+    : (options.timeoutMs ?? storeTimeout(provider));
   for (let ms = 0; ms <= limit + 3_000; ms += 25) {
     const html = options.page(ms);
+    options.each?.(ms);
+    if (options.begins === ms)
+      run.event(id, { type: "loading", url, alive: true });
     if (live && live.html !== html) {
       live.document.body.innerHTML = html;
       live.html = html;
@@ -115,6 +130,7 @@ function play(t: TestContext, options: Play) {
       // Rendered text leaves out what is hidden.
       Object.defineProperty(document.body, "innerText", {
         get() {
+          reads.push(Date.now() - start);
           const copy = document.body.cloneNode(true) as Element;
           for (const hidden of copy.querySelectorAll("[hidden]"))
             hidden.remove();
@@ -150,10 +166,12 @@ function play(t: TestContext, options: Play) {
           postMessage: (text: string) => {
             // A page that was loaded again is gone, with its timers.
             if (live !== page) return;
-            posted++;
+            if (!text.includes(STILL_LOADING)) posted++;
             assert.doesNotMatch(text, /REDACTED/);
             const data = channel.accept(at, text);
             if (data) run.event(id, { type: "message", data, url: at });
+            // The app closes the page of a job that has its answer.
+            if (updates.length) live = undefined;
           },
         },
       };
@@ -194,6 +212,7 @@ function play(t: TestContext, options: Play) {
     ms,
     result,
     posted,
+    reads,
     count: result.status === "found" ? result.items.length : 0,
     outcome: result.status === "attention" ? result.reason : result.status,
   };
@@ -298,9 +317,9 @@ test("knowing the limit never costs a card, nor an earlier answer outside the la
 
 test("a reader that answers after the limit adds no second answer", (t) => {
   const run = play(t, {
-    provider: "instamart",
+    provider: "zepto",
     ends: [8_000],
-    page: () => listing("instamart", 0),
+    page: () => listing("zepto", 0),
     blind: true,
   });
   assert.equal(run.outcome, "timed_out");
@@ -391,7 +410,12 @@ test("two offers to sign in and no products are no proof of a sign-in, and never
     ] as const) {
       const run = play(t, { provider, ends: [1_000], page: () => html });
       assert.equal(run.outcome, "unreadable", `${provider}: ${html}`);
-      assert.ok(run.result.diagnostic?.endsWith(reason), run.result.diagnostic);
+      // These two may still show placeholders then, so nothing on them is an answer yet.
+      const slow = ["instamart", "flipkart-minutes"].includes(provider);
+      assert.ok(
+        run.result.diagnostic?.endsWith(slow ? " · searchIncomplete" : reason),
+        run.result.diagnostic,
+      );
     }
   for (const prompt of [
     "Re-check your address to see if we deliver to your location",
@@ -1089,6 +1113,139 @@ test("prices on the page that nobody could read show in the technical line", (t)
   assert.equal(unread.status, "attention");
   assert.match(unread.diagnostic ?? "", / · 0 cards · \w+ · prices unread$/);
   assert.doesNotMatch(read("<p>Nothing here</p>").diagnostic ?? "", /unread/);
+});
+
+const placeholders = "<div><div></div><div></div></div>";
+
+test("Instamart's prices are read when they come after a minute and more", (t) => {
+  for (const cards of [21_000, 60_000, 100_000])
+    for (const end of [1_000, 9_000, 30_000]) {
+      const run = play(t, {
+        provider: "instamart",
+        late: true,
+        begins: 3_000,
+        ends: [end],
+        page: (ms) =>
+          ms < cards
+            ? placeholders
+            : listing("instamart", ms < cards + 500 ? 1 : 3),
+      });
+      const name = `ready ${end}, cards ${cards}: ${run.outcome} at ${run.ms}`;
+      assert.equal(run.count, 3, name);
+      assert.ok(run.ms >= cards && run.ms < Math.max(cards, end) + 6_000, name);
+      assert.equal(run.posted, 1);
+    }
+});
+
+test("Minutes' prices are read after either of its waits, 8 s for the page and 15 s in all", (t) => {
+  for (const end of [1_000, 9_000]) {
+    const run = play(t, {
+      provider: "flipkart-minutes",
+      late: true,
+      ends: [end],
+      page: (ms) =>
+        ms < 40_000 ? placeholders : listing("flipkart-minutes", 2),
+    });
+    assert.equal(
+      run.outcome,
+      "found",
+      `ready ${end}: ${run.result.diagnostic}`,
+    );
+    assert.equal(run.count, 2);
+    assert.ok(run.ms >= 40_000 && run.ms < 46_000, `${run.ms}`);
+  }
+});
+
+test("a layer over a slow page is no answer: its prices are read once it is gone", (t) => {
+  for (const provider of ["instamart", "flipkart-minutes"] as const)
+    for (const end of [1_000, 9_000]) {
+      const run = play(t, {
+        provider,
+        late: true,
+        ends: [end],
+        page: (ms) =>
+          ms < 40_000
+            ? `<p>Milk</p><i></i>${placeholders}`
+            : listing(provider, 2),
+        on: () => "i",
+      });
+      const name = `${provider}, ready ${end}: ${run.outcome} at ${run.ms}`;
+      assert.equal(run.count, 2, name);
+      assert.ok(run.ms >= 40_000 && run.ms < 47_000, name);
+    }
+});
+
+test("placeholders are never an answer, and a late page is read until its last moment only", (t) => {
+  const run = play(t, {
+    provider: "instamart",
+    late: true,
+    ends: [1_000],
+    page: () => placeholders,
+  });
+  assert.equal(run.outcome, "timed_out");
+  assert.equal(run.ms, LATE_PAGE_MS);
+  assert.equal(run.posted, 0);
+  assert.ok((run.reads.at(-1) ?? 0) <= LATE_PAGE_MS);
+  const between = (from: number, to: number) =>
+    new Set(run.reads.filter((ms) => ms >= from && ms < to)).size;
+  // Twice a second for the first 13 s, then once in 3 s.
+  assert.ok(between(2_000, 12_000) >= 19, `${between(2_000, 12_000)}`);
+  assert.ok(between(20_000, 50_000) <= 11, `${between(20_000, 50_000)}`);
+  assert.ok(between(20_000, 50_000) >= 9);
+});
+
+test("a closed late page is not read again", (t) => {
+  const run = play(t, {
+    provider: "instamart",
+    late: true,
+    ends: [1_000],
+    page: () => placeholders,
+    each: (ms) => {
+      if (ms === 40_000) closeLatePage();
+    },
+  });
+  assert.equal(run.ms, 40_000);
+  assert.equal(run.outcome, "timed_out");
+  assert.ok((run.reads.at(-1) ?? 0) <= 40_000);
+});
+
+test("a page without a sign of life still ends at its limit", (t) => {
+  const run = play(t, {
+    provider: "instamart",
+    late: true,
+    ends: [30_000],
+    page: () => listing("instamart", 2),
+  });
+  assert.equal(run.outcome, "timed_out");
+  assert.equal(run.ms, 20_000);
+});
+
+test("a check, a refusal or a sign-in ends a late page at once", (t) => {
+  for (const [html, outcome] of [
+    ["<p>Verify you are human</p>", "captcha"],
+    ["<p>Access denied</p>", "blocked"],
+    ['<div role="dialog">Log in to continue</div>', "login"],
+  ] as const) {
+    const run = play(t, {
+      provider: "instamart",
+      late: true,
+      ends: [1_000],
+      page: (ms) => (ms < 50_000 ? placeholders : html),
+    });
+    assert.equal(run.outcome, outcome);
+    assert.ok(run.ms < 53_500, `${run.ms}`);
+  }
+});
+
+test("another store's late page without products is settled after its whole wait", (t) => {
+  const run = play(t, {
+    provider: "zepto",
+    late: true,
+    ends: [15_000],
+    page: () => "<p>Nothing here</p>",
+  });
+  assert.equal(run.outcome, "unreadable");
+  assert.ok(run.ms > 20_000 && run.ms <= 15_000 + settleMs("zepto") + 1_000);
 });
 
 test("the development log names the sign-in rule and what stood on the page, without a word of it", (t) => {

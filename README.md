@@ -123,7 +123,7 @@ sequenceDiagram
   participant R as Page reader
   U->>A: Type "milk"
   A->>Q: One job per connected store
-  loop Two pages at a time
+  loop Two pages at a time, plus one slow page for up to two minutes
     Q->>P: Open the store's own search page
     P->>R: Page text, at four stores also the store's search answer
     alt Prices are clear
@@ -246,7 +246,7 @@ Replay means the app's own code against saved or made-up store pages, in Chromiu
 
 ## Privacy and security
 
-- **Your delivery area is sent out.** Stores can't show prices without it. Setting it opens the pages of all seven stores, also those you never connected, and gives them your area and PIN. On the first run Instamart waits until you open it. Some of them also get the map point: BigBasket, JioMart and Flipkart Minutes, and the app tries to give it to Instamart too, which isn't working yet. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
+- **Your delivery area is sent out.** Stores can't show prices without it. Setting it opens the pages of all seven stores, also those you never connected, and gives them your area and PIN. On the first run Instamart waits until you open it. Some of them also get the map point: BigBasket, JioMart and Flipkart Minutes, and the app tries to give it to Instamart too, which isn't working yet. A store's page that asks for your position gets that map point or a refusal, never your phone's own. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
 - **On the phone,** the area is saved in secure storage and the cart, saved items, recent searches and recent items in ordinary app storage. A copy of a saved cart that couldn’t be read in full stays there too, until the cart is emptied. A house or flat number, if you type one, is saved with the area and only shown to you. Disconnecting a store in thriftto doesn't sign you out of it, and forgetting the saved location doesn't sign you out of the stores. On an iPhone the saved delivery location can stay in the keychain after you delete the app; if you install thriftto again, it deletes that location when it first starts.
 - **Permissions:** Android asks for approximate location only; iOS starts with reduced accuracy. You can type an address without giving either.
 - **You sign in on the store's page.** A build check refuses page scripts that touch cookies or page storage, or make their own network calls. On Blinkit, Zepto, BigBasket and JioMart one script also reads the store's own answer to the search, inside the page.

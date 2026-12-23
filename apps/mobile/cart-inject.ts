@@ -10,11 +10,14 @@ import {
   productIdFromUrl,
 } from "@thriftto/capture";
 import { askingSheets, overlaid } from "./address-search";
+import { ELSEWHERE } from "./bridge";
 import { safeNodes } from "./cart-diagnostic";
 import { pressable } from "./cover";
 import type { ListingMap } from "./listing";
+import { lookAway, SURE_MS } from "./location-inject";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
+import { refuses, saying } from "./press";
 import { parserFor } from "./store-parser";
 
 type CartWindow = Window & {
@@ -33,6 +36,10 @@ const MINUS =
 const CONTROLS = 'button,[role="button"]';
 const SETTLE_MS = 8000;
 const CONFIRM_MS = 6000;
+/** Instamart shows placeholders for up to a minute and more. The app gives the page 120 s, so a tap still has time. */
+const SLOW_MS = 90_000;
+const CARDS =
+  '[data-testid="item-collection-card-full"],[data-testid="buttonpair-add"]';
 
 const view = window as CartWindow;
 const params = view.__thrifttoCart as
@@ -59,11 +66,21 @@ function active() {
   );
 }
 
-function post(message: Record<string, unknown>) {
+function post(message: Record<string, unknown>, before = "") {
   view.ReactNativeWebView?.postMessage(
-    JSON.stringify({ type: "thriftto-cart", ...message }),
+    before + JSON.stringify({ type: "thriftto-cart", ...message }),
   );
 }
+/** `tapped`: something was pressed that nobody confirmed, so the line isn't free to try again. */
+const postAway = (tapped = false) =>
+  post(
+    {
+      status: "failed",
+      reason: tapped ? "not_confirmed" : "another_place",
+      added,
+    },
+    ELSEWHERE,
+  );
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -845,6 +862,10 @@ async function tap(
   return until(() => {
     const page = pageState(0);
     if (page === "blocked" || page === "captcha") return { page };
+    // What a page confirms while it shows another place may be for that place's basket.
+    const away = lookAway();
+    if (away !== undefined)
+      return away >= SURE_MS ? { away: true as const } : undefined;
     const lines = notices(card);
     const fresh = lines.filter((el) => old.get(el) !== el.textContent);
     const reason = rejection(minutes ? lines : fresh, card);
@@ -896,20 +917,58 @@ async function tap(
   }, CONFIRM_MS);
 }
 
-async function run(id: string, quantity: number, expected: string) {
-  const ready = await until(() => {
+/** Asked right before every tap: a check or another place may have come since the last look. */
+async function mayTap(tapped = false) {
+  for (const start = Date.now(); ; ) {
+    if (!active()) return false;
     const page = pageState(0);
-    // A sheet over the page may still close.
-    if (page === "covered") return;
-    if (page !== "ok") return "blocked";
-    const found = target(id);
-    return found && pressable(found.button) ? found : undefined;
-  }, SETTLE_MS);
+    // Under a sheet nothing is pressed either: the caller looks for that itself.
+    if (page !== "ok" && page !== "covered") {
+      post({ status: "attention", page, added });
+      return false;
+    }
+    const away = lookAway();
+    if (away === undefined) return true;
+    if (away >= SURE_MS) {
+      postAway(tapped);
+      return false;
+    }
+    // Another place was there for a moment, and no header since.
+    if (Date.now() - start >= SETTLE_MS) {
+      post({ status: "failed", reason: "not_confirmed", added });
+      return false;
+    }
+    await sleep(250);
+  }
+}
+
+async function run(id: string, quantity: number, expected: string) {
+  const slow = url.origin === "https://www.swiggy.com";
+  let drawn: number | undefined;
+  const ready = await until(
+    () => {
+      const page = pageState(0);
+      if (page !== "ok" && page !== "covered") return "blocked";
+      // No price is read, and so none is told, while the header shows another place.
+      const away = page === "ok" ? lookAway() : undefined;
+      if (away !== undefined && away >= SURE_MS) return "away";
+      const found = away === undefined ? target(id) : undefined;
+      // A sheet over the page may still close.
+      if (page === "ok" && found && pressable(found.button)) return found;
+      // Products stand there: ours gets the usual time from then on.
+      if (slow && document.querySelector(CARDS)) drawn ??= Date.now();
+      return drawn !== undefined && Date.now() - drawn >= SETTLE_MS
+        ? "missing"
+        : undefined;
+    },
+    slow ? SLOW_MS : SETTLE_MS,
+  );
   if (!active()) return;
   const page = pageState(0);
   if (page !== "ok" && page !== "covered")
     return post({ status: "attention", page, added: 0 });
-  if (!ready || ready === "blocked" || page === "covered") {
+  if (ready === "away") return postAway();
+  if (!ready || typeof ready === "string" || page === "covered") {
     if (__DEV__) traceTarget(id, "before");
     return post({ status: "failed", reason: "price_unreadable", added: 0 });
   }
@@ -926,11 +985,15 @@ async function run(id: string, quantity: number, expected: string) {
     return post({ status: "price_changed", added: 0, priceInr: seen });
   let before = ready.count;
   while (added < quantity) {
+    if (!(await mayTap())) return;
     const current = target(id);
     if (
       pageState(0) !== "ok" ||
       !current ||
       !pressable(current.button) ||
+      // The product's own name may say "order" or "buy".
+      (hostProvider(url) === "amazon-now" &&
+        refuses.test(saying(current.button, params?.label))) ||
       current.count !== before ||
       paise(current.priceInr) !== paise(expected)
     )
@@ -961,7 +1024,8 @@ async function run(id: string, quantity: number, expected: string) {
       result.gained === 2 &&
       pressable(result.minus) &&
       pageState(0) === "ok"
-    )
+    ) {
+      if (!(await mayTap(true))) return;
       result = await tap(
         id,
         result.minus,
@@ -969,7 +1033,9 @@ async function run(id: string, quantity: number, expected: string) {
         result.count,
         false,
       );
+    }
     if (!active()) return;
+    if (result && "away" in result) return postAway(true);
     if (result && "page" in result)
       return post({ status: "attention", page: result.page, added });
     if (result && "reason" in result)

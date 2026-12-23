@@ -219,7 +219,7 @@ export function interruption(ended = true): Page | undefined {
 function prompted(ended: boolean): Page | undefined {
   if (
     document.querySelector(
-      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],[class*="captcha" i]',
+      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],[class*="captcha" i],form[action*="/errors/validateCaptcha" i]',
     )
   )
     return "captcha";
