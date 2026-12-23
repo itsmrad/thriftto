@@ -118,6 +118,8 @@ export function logLocationTrace(
         cityShown: data.cityShown === true,
         cityOurs: data.cityOurs === true,
         areaPart: data.areaPart === true,
+        layerOpened: data.layerOpened === true,
+        pressedInner: data.pressedInner === true,
         header: region(data.header),
         pickerNodes: region(data.pickerNodes),
       })}`,

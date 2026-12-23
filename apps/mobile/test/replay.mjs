@@ -132,7 +132,7 @@ async function load(page, href, body) {
 }
 
 /** What the location script says ahead of its result: a note, not a result. */
-const note = /^thriftto-location:[^:]*:(?:shared|session|place):/;
+const note = /^thriftto-location:[^:]*:(?:(?:shared|session|place):|choosing$)/;
 
 async function inject(page, script) {
   await page.evaluate(script);
@@ -157,7 +157,7 @@ async function locationReplay(page, provider, chip, url) {
     `<button ${chip}>Set location</button>
     <div role="dialog" hidden>
       ${saved ? "" : '<input placeholder="Search locality">'}
-      <button data-testid="${saved ? "saved-address" : "location-suggestion"}">${pin}</button>
+      <button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}</button>
       <button type="button" hidden>Confirm location</button>
     </div>`,
   );

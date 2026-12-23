@@ -27,7 +27,9 @@ const named = `${area.locality}, Sample City`;
 /** Keeps what a page posts, apart from the header it hands over: that has its own tests. */
 const answers = (posted: string[], places?: string[]) => (text: string) => {
   const place = /^thriftto-location:\w+:place:(.*)$/s.exec(text)?.[1];
-  return place ? places?.push(place) : posted.push(text);
+  if (place) places?.push(place);
+  // A note on the way, not a result.
+  else if (!text.endsWith(":choosing")) posted.push(text);
 };
 
 test("Minutes and Now start at the address page, including a saved old login", () => {

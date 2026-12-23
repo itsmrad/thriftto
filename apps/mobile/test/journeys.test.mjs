@@ -2012,7 +2012,7 @@ const restart = (
     "thriftto.confirmedPin",
     JSON.stringify({ ...area, scope: list.scope }),
   );
-  return launch(t, false, undefined, undefined, undefined, ui.saved);
+  return launch(t, false, undefined, undefined, undefined, { kept: ui.saved });
 };
 
 test("a user's yes to the shown place lets the store count, and says whose word it is", async (t) => {
@@ -4203,7 +4203,7 @@ async function inGurugram(t, stores = ["blinkit", "zepto"], area = dlf) {
       }),
     ],
   ]);
-  return launch(t, false, stores, undefined, undefined, saved);
+  return launch(t, false, stores, undefined, undefined, { kept: saved });
 }
 /** One milk of Blinkit for ₹20 and two others of Zepto for ₹32 are in the cart, which is closed. */
 async function mixedCart(t, area) {
@@ -5120,7 +5120,9 @@ const starts = {
   "with no saved place": async (t) => {
     const first = await mixedCart(t);
     first.saved.delete("thriftto.confirmedPin");
-    return launch(t, false, undefined, undefined, undefined, first.saved);
+    return launch(t, false, undefined, undefined, undefined, {
+      kept: first.saved,
+    });
   },
   "with a saved place at another PIN than the cart": async (t) =>
     restart(t, await mixedCart(t)),
@@ -5194,7 +5196,14 @@ test("the store's own cart opens without a question, also when the store isn't c
     ["Fix Amul Toned Milk on Blinkit", line.productUrl],
   ]) {
     first.saved.delete("thriftto.confirmedPin");
-    const again = [t, false, undefined, undefined, undefined, first.saved];
+    const again = [
+      t,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      { kept: first.saved },
+    ];
     const ui = await launch(...again);
     assert.equal(count(ui), "Connect your stores. 0 of 7 connected");
     await ui.press(/^View cart/);

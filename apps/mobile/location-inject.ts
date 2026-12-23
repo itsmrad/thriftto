@@ -42,6 +42,8 @@ type Target = {
   hasPoint?: boolean;
   shared?: string;
   accountOnly?: boolean;
+  /** The user says the place is set. */
+  done?: boolean;
 };
 declare const target: Target;
 
@@ -304,6 +306,31 @@ function namesElsewhere(el: HTMLElement) {
   );
 }
 
+/** The header names, as a part of its own, a state that our PIN isn't in: the store is set to another place. */
+function otherPlace(el: HTMLElement) {
+  const { area, city } = chosenPlace();
+  const parts = shownPlace(el).map(cityName);
+  return (
+    indianPin.test(target.pin) &&
+    !parts.some((part) => part === area || (city && part === cityName(city))) &&
+    parts.some((part) => stateName(part) && !fitsPin(stateName(part)))
+  );
+}
+
+/** "Area, City" or "Area, City, State" and nothing of a product. */
+function addressLine(el: HTMLElement) {
+  const parts = shownPlace(el)
+    .map(cityName)
+    .filter((part) => !/\d|^(?:india|bharat)$/.test(part));
+  return (
+    !el.querySelector("img,picture,button,[role=button]") &&
+    !/₹|%|\b(?:off|add)\b/i.test(label(el)) &&
+    /\p{L},\s*\p{L}/u.test(label(el)) &&
+    parts.length > 1 &&
+    !!stateName(parts.at(-1) ?? "")
+  );
+}
+
 /** For the development log: what the header shows, without a word of it. */
 function headerFacts(el: HTMLElement) {
   const pins: string[] = label(el).match(/\b\d{6}\b/g) ?? [];
@@ -462,6 +489,9 @@ function movedAfterShare() {
   );
 }
 
+/** Controls known only by their words, each with the element that has them. Around it may be anything. */
+const guessed = new WeakMap<HTMLElement, HTMLElement>();
+
 function deliveryChips(selector: string) {
   let chips = visible(selector);
   if (target.provider === "zepto") {
@@ -482,7 +512,8 @@ function deliveryChips(selector: string) {
     )
   )
     return chips;
-  if (!chips.length) {
+  const guess = !chips.length;
+  if (guess) {
     const candidates = Array.from(
       document.querySelectorAll<HTMLElement>(
         "header,[role=banner],button,[role=button],[aria-label],span,p,div,a:not([href])",
@@ -520,8 +551,9 @@ function deliveryChips(selector: string) {
               el.closest("header,[role=banner]")) ||
               (el.matches("a:not([href])") &&
                 el.querySelector("svg") &&
-                (el.onclick || /\b\d{1,3}\s*min(?:s|utes)?\b/i.test(text)) &&
-                mentionsArea(el))))
+                (/\b\d{1,3}\s*min(?:s|utes)?\b/i.test(text)
+                  ? mentionsArea(el) || (otherPlace(el) && addressLine(el))
+                  : el.onclick && mentionsArea(el)))))
         )
       )
         return false;
@@ -549,8 +581,12 @@ function deliveryChips(selector: string) {
           /^(delivery in|deliver(?:y|ing)? to)/i.test(label(el)) &&
           label(parent).length < 150 &&
           parent.getBoundingClientRect().height < 150
-        )
+        ) {
+          if (guess) guessed.set(parent, el);
           return parent;
+        }
+        // Minutes' bar is one link with all of it inside.
+        if (guess && !el.matches("a")) guessed.set(el, el);
         return el;
       }),
     ),
@@ -562,6 +598,54 @@ const guestCue = /log ?in to (?:see|view) (?:your )?saved address/i;
 /** Words of a control that agrees to something or leads elsewhere. */
 const agrees =
   /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app|accept|agree|allow|join|continue|offers?|pass|subscribe|buy|pay)\b/i;
+
+/** A part of the place control that belongs to the place, not one with another purpose. */
+function isPlacePart(control: HTMLElement, el: HTMLElement) {
+  const part = (selector: string) => {
+    const found = el.closest<HTMLElement>(selector);
+    return found !== control && control.contains(found) ? found : null;
+  };
+  const button = part("button,[role=button]");
+  return (
+    !part("a[href],[role=link],input,select,textarea,form") &&
+    !agrees.test(`${label(button ?? el)} ${el.getAttribute("alt") ?? ""}`) &&
+    (!button ||
+      /\b\d{6}\b|^(?:deliver(?:y|ing)? (?:to|in)|(?:select|choose|set|change|enter|add|update|switch|edit) (?:your )?(?:delivery )?(?:location|address|pin ?code))\b/i.test(
+        label(button),
+      ) ||
+      mentionsArea(button) ||
+      shownPlace(button).some((part) => !!stateName(cityName(part))))
+  );
+}
+/** The last line of the place control's text. */
+function placeLine(control: HTMLElement) {
+  return visible("*", control)
+    .filter(
+      (el) => !el.children.length && label(el) && isPlacePart(control, el),
+    )
+    .at(-1);
+}
+/**
+ * What a finger touches on the store's place control: a click there reaches everything around it, but a
+ * click on the control never reaches what lies inside. First its middle, then the `line` it had before.
+ * Nothing if something covers it, and the control itself if a part with another purpose lies there.
+ */
+function underFinger(control: HTMLElement, line?: HTMLElement) {
+  const box = control.getBoundingClientRect();
+  const middle = document.elementFromPoint(
+    box.left + box.width / 2,
+    box.top + box.height / 2,
+  );
+  if (!middle || !control.contains(middle)) return;
+  // The reader takes only words that nothing covers.
+  const named = guessed.get(control);
+  if (named) return named;
+  // A drawing can't be clicked by a script, only what holds it.
+  const el = (line ??
+    middle.closest("svg")?.parentElement ??
+    middle) as HTMLElement;
+  return isPlacePart(control, el) ? el : control;
+}
 
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
@@ -597,6 +681,15 @@ function stopSign() {
   return stopWords(!!document.body?.innerText?.includes("₹"));
 }
 
+/** For the development log: dialogs, and anything else that lies fixed over the page. */
+const layers = () =>
+  visible("body *").filter(
+    (el) =>
+      el.matches("dialog,[role=dialog],[aria-modal=true]") ||
+      (typeof getComputedStyle === "function" &&
+        getComputedStyle(el).position === "fixed"),
+  );
+
 function sync() {
   const guestPin =
     target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
@@ -604,6 +697,8 @@ function sync() {
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
   const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
   let opened = false;
+  let before: HTMLElement[] | undefined;
+  let pressedInner = false;
   let dismissed = false;
   let retried = false;
   let typed = false;
@@ -620,6 +715,12 @@ function sync() {
   let allowed = false;
   let headerWaits = 0;
   let signIns = 0;
+  /** The header, as last seen, names another place. */
+  let elsewhere = false;
+  /** What the place control showed when it was first pressed, and whether that had changed at the second try. */
+  let shownAtPress = "";
+  let lineAtPress: HTMLElement | undefined;
+  let changed = false;
   let stable: HTMLElement | undefined;
   let shown: HTMLElement | undefined;
   let interrupted = false;
@@ -672,6 +773,11 @@ function sync() {
     }
     checkAccount();
     return;
+  }
+  /** The app is told first: after a reload it doesn't choose again. */
+  function choose(el: HTMLElement) {
+    post("choosing");
+    el.click();
   }
   function noteShare() {
     if (sharedHeader() !== undefined) return;
@@ -798,6 +904,7 @@ function sync() {
     // Without the header nothing there says where the store delivers.
     if (target.moved && !chips.length)
       return ++headerWaits < 4 ? setTimeout(step, 300) : verdict("away");
+    if (chip) elsewhere = otherPlace(chip) && !target.done && !target.waits;
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
@@ -842,7 +949,7 @@ function sync() {
           pressable(buttons[0])
         ) {
           allowed = detected = true;
-          buttons[0].click();
+          choose(buttons[0]);
         }
         return setTimeout(step, 300);
       }
@@ -933,6 +1040,8 @@ function sync() {
     if (ticks > 36)
       return verdict(
         !pinShown &&
+          !elsewhere &&
+          !changed &&
           location.pathname !== "/hyperlocal-preview-page" &&
           (target.provider === "zepto" ||
             target.provider === "flipkart-minutes")
@@ -1031,6 +1140,8 @@ function sync() {
           chosen,
           headerMatch: matched,
           ...(chip && headerFacts(chip)),
+          layerOpened: !!before && layers().some((el) => !before?.includes(el)),
+          pressedInner,
           header: summary(
             chip ??
               visible(
@@ -1072,7 +1183,7 @@ function sync() {
       if (leaf.length === 1 && leaf[0] && pressable(leaf[0])) {
         detected = true;
         if (__DEV__) trace("detect");
-        leaf[0].click();
+        choose(leaf[0]);
         setTimeout(step, 300);
         return;
       }
@@ -1090,7 +1201,11 @@ function sync() {
       detected = true;
     }
     if (map && !detected) {
-      if (target.hasPoint && selected && target.provider === "jiomart")
+      // Our row was tapped: "Confirm location" may come after the map, with or without a point.
+      if (
+        selected &&
+        (target.provider === "jiomart" || target.provider === "bigbasket")
+      )
         return setTimeout(step, 300);
       return finish("manual");
     }
@@ -1151,7 +1266,7 @@ function sync() {
               namesChosen(chip) &&
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
-          : closed && !pinShown;
+          : closed && !pinShown && !elsewhere && !changed;
       return verdict(usable ? "unknown" : "manual");
     }
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
@@ -1169,8 +1284,9 @@ function sync() {
     ) {
       const controls =
         chip &&
+        // Only Minutes' own bar is a link without an address.
         !chip.closest(
-          "form,article,a:not(#nav-global-location-popover-link)",
+          `form,article,${target.provider === "flipkart-minutes" ? "a[href]" : "a"}:not(#nav-global-location-popover-link)`,
         ) &&
         !chip.matches("header,nav,[role=banner]")
           ? [chip]
@@ -1186,16 +1302,36 @@ function sync() {
                   ).trim(),
                 ) && !el.closest("a,form"),
             );
-      const control = controls[0];
-      const trigger =
-        control?.closest<HTMLElement>(
-          "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
-        ) ?? control;
-      if (controls.length === 1 && trigger && pressable(trigger)) {
-        if (__DEV__) trace("open");
+      const control = controls.length === 1 ? controls[0] : undefined;
+      // Numbers aside: the delivery time changes by itself. Anything else may be a list with places to choose.
+      const shows =
+        control &&
+        [control, ...visible("*", control)]
+          .map(label)
+          .join("|")
+          .replace(/\d+/g, "");
+      if (control && shows && !retried) {
+        shownAtPress = shows;
+        lineAtPress = placeLine(control);
+      }
+      changed ||=
+        !!control &&
+        retried &&
+        (shows !== shownAtPress || placeLine(control) !== lineAtPress);
+      const spot =
+        control &&
+        !changed &&
+        pressable(control) &&
+        underFinger(control, retried ? lineAtPress : undefined);
+      if (spot && pressable(spot)) {
+        if (__DEV__) {
+          pressedInner = spot !== control;
+          trace("open");
+          before = layers();
+        }
         opened = true;
-        if (!trigger.closest("form,[disabled],[aria-disabled=true]"))
-          trigger.click();
+        if (!control.closest("form,[disabled],[aria-disabled=true]"))
+          spot.click();
       }
     } else if (
       (!saved || guestPin) &&
@@ -1229,7 +1365,7 @@ function sync() {
         if (apply.length === 1 && apply[0] && pressable(apply[0])) {
           applied = true;
           if (__DEV__) trace("apply");
-          apply[0].click();
+          choose(apply[0]);
         }
       }
     } else if (!selected && (saved || (typed && field?.value === query))) {
@@ -1290,7 +1426,7 @@ function sync() {
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
             applied = true;
             if (__DEV__) trace("apply");
-            buttons[0].click();
+            choose(buttons[0]);
           }
         }
       }
@@ -1304,7 +1440,8 @@ function sync() {
           return finish("manual");
         selected = true;
         if (__DEV__) trace("choose", rows.indexOf(choice));
-        choice.click();
+        elsewhere = false;
+        choose(choice);
       }
       stable = choice;
     } else if (selected && !confirmed && dialogs.length === 1 && dialogs[0]) {
