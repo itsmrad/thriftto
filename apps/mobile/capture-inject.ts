@@ -281,19 +281,17 @@ function poll() {
   if (waitingForCards) steady = undefined;
   // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
   // Instamart shows placeholders for a minute and more, Minutes for longer than its wait.
-  const open =
-    elapsed < full ||
-    (!!wait &&
-      !rows.length &&
-      !empty &&
-      (minutes || url.pathname === "/instamart/search"));
+  const slow = minutes || url.pathname === "/instamart/search";
+  const open = elapsed < full || (!!wait && !rows.length && !empty && slow);
   if (waitingForCards && pending && (elapsed < wait || (told && open))) {
     // Reading a big page costs the phone time, so a late page is read less often.
     later(elapsed < full ? 500 : 3_000);
     return;
   }
   const seen = report?.cardsSeen ?? rows.length;
-  const unfinished = !!report && !seen && pending && open;
+  // What lies over a slow page may be its own loading screen.
+  const unfinished =
+    (!!report || (covered && slow)) && !seen && pending && open;
   // No products beside two offers to sign in can be a wall in words we don't know.
   const unproven =
     page === "ok" &&

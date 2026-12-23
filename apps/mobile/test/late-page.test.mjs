@@ -98,7 +98,7 @@ for (const [what, end, shown] of [
   [
     "a sign-in",
     (ui) => ui.capture("swiggy", [], "login"),
-    /^Sign in to Instamart$/,
+    /^Instamart: Sign in on the store$/,
   ],
   ["a check", (ui) => ui.capture("swiggy", [], "captcha"), /^Retry Instamart$/],
   [

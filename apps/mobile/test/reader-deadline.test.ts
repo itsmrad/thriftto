@@ -32,8 +32,6 @@ const cards: Partial<Record<Provider, (n: number) => string>> = {
     `<div><a href="/pn/milk-${n}/pvid/2a231315-2b07-4de0-af4a-3a4f9c48ad0${n}"><img src="https://cdn.example/${n}.jpg" alt="Sample Milk ${n}"><span>500 ml</span><span>₹2${n}</span></a><button>ADD</button></div>`,
   blinkit: (n) =>
     `<div role="button" data-pf="" data-product-id="23${n}"><div>Sample Milk ${n}</div><div>500 ml</div><span>₹2${n}</span><div role="button" data-pf="">ADD</div></div>`,
-  "flipkart-minutes": (n) =>
-    `<article data-id="SAMPLE123456789${n}"><a href="/sample/p/itm012345678${n}abc?marketplace=HYPERLOCAL&pid=SAMPLE123456789${n}" aria-label="Sample Milk ${n}">Milk</a><span>500 ml</span><span>₹2${n}</span><button>Add</button></article>`,
   instamart: (n) =>
     `<div><div data-testid="item-collection-card-full"><img alt="Sample Milk ${n}"><button data-testid="buttonpair-add" aria-label="Add item to cart"></button></div><div><div>500 ml</div><div><div>₹2${n}</div></div></div></div>`,
   bigbasket: (n) =>
@@ -1156,6 +1154,25 @@ test("Minutes' prices are read after either of its waits, 8 s for the page and 1
     assert.equal(run.count, 2);
     assert.ok(run.ms >= 40_000 && run.ms < 46_000, `${run.ms}`);
   }
+});
+
+test("a layer over a slow page is no answer: its prices are read once it is gone", (t) => {
+  for (const provider of ["instamart", "flipkart-minutes"] as const)
+    for (const end of [1_000, 9_000]) {
+      const run = play(t, {
+        provider,
+        late: true,
+        ends: [end],
+        page: (ms) =>
+          ms < 40_000
+            ? `<p>Milk</p><i></i>${placeholders}`
+            : listing(provider, 2),
+        on: () => "i",
+      });
+      const name = `${provider}, ready ${end}: ${run.outcome} at ${run.ms}`;
+      assert.equal(run.count, 2, name);
+      assert.ok(run.ms >= 40_000 && run.ms < 47_000, name);
+    }
 });
 
 test("placeholders are never an answer, and a late page is read until its last moment only", (t) => {
