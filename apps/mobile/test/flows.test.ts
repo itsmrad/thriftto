@@ -13,7 +13,12 @@ import {
 } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import * as basket from "../basket/index.ts";
-import type { ReviewItem } from "../capture.ts";
+import {
+  PROVIDERS,
+  type Provider,
+  type ReviewItem,
+  STORES,
+} from "../capture.ts";
 import * as cart from "../cart.ts";
 import { lowest } from "../grid.ts";
 import type { Area } from "../location.ts";
@@ -2243,9 +2248,10 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
 });
 
 /** Zepto's page in the setup or opened by the user, with every look the app takes at it. */
-function zeptoPage(props: Record<string, unknown> = {}) {
+function zeptoPage(props: Record<string, unknown> = {}, dev = false) {
   const uri = "https://www.zepto.com/";
   const looks: boolean[] = [];
+  const scripts: string[] = [];
   const searches: Parameters<typeof startSearch>[0][] = [];
   const done = test.mock.fn();
   const screen = renderScreen(
@@ -2284,16 +2290,19 @@ function zeptoPage(props: Record<string, unknown> = {}) {
       "./capture.bundle": require("../capture.bundle.ts"),
     },
     "StorePage",
-    false,
+    dev,
     {
-      injectJavaScript: (script: string) =>
-        looks.push(/"check":true/.test(script)),
+      injectJavaScript: (script: string) => {
+        scripts.push(script);
+        looks.push(/"check":true/.test(script));
+      },
     },
   );
   const web = () => screen.find("web").props;
   return {
     ...screen,
     looks,
+    scripts,
     searches,
     done,
     web,
@@ -2577,10 +2586,10 @@ test("guest onboarding walks through unconnected stores and offers login only wh
   );
   press("Connect next: Instamart");
   press("BigBasket, Set location");
-  press("Amazon Now, Sign in");
+  press("Amazon Now, Set location");
   assert.deepEqual(
     open.mock.calls.map((call) => call.arguments[0].mode),
-    ["address", "address", "connect"],
+    ["address", "address", "address"],
   );
   act(() => renderer.unmount());
 });
@@ -2601,7 +2610,7 @@ test("away from iPhone, Disconnect points to the store's page without the iPhone
   act(() => renderer.unmount());
 });
 
-test("Minutes offers a login shortcut beside its location setup", () => {
+test("Minutes location setup has no sign-in offer in the store list", () => {
   const open = test.mock.fn();
   const { renderer, press } = renderScreen(
     "Stores",
@@ -2615,15 +2624,332 @@ test("Minutes offers a login shortcut beside its location setup", () => {
     {},
     "ConnectStores",
   );
-  press("Sign in to Flipkart for Minutes prices");
   assert.equal(
-    open.mock.calls[0]?.arguments[0].uri,
-    "https://www.flipkart.com/account/login",
+    renderer.root.findAllByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    }).length,
+    0,
   );
   press("Flipkart Minutes, Set location");
-  assert.equal(open.mock.calls[1]?.arguments[0].mode, "address");
+  assert.equal(open.mock.calls[0]?.arguments[0].mode, "address");
   act(() => renderer.unmount());
 });
+
+const minutesLogin = {
+  provider: "flipkart-minutes",
+  uri: "https://www.flipkart.com/account/login",
+  mode: "connect",
+  optional: true,
+};
+
+test("after Minutes asked for a sign-in, a tap opens the page that asked", () => {
+  const search =
+    "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  // Asked in the set-up, no answer is kept: the address page can't sign in, so Flipkart's sign-in opens.
+  // Asked by a search, its page is known.
+  const signInPage = "https://www.flipkart.com/account/login";
+  for (const [results, uri] of [
+    [{}, signInPage],
+    [
+      {
+        "flipkart-minutes": {
+          status: "attention",
+          reason: "login",
+          url: search,
+        },
+      },
+      search,
+    ],
+  ] as const) {
+    const open = test.mock.fn();
+    const { renderer, press } = renderScreen(
+      "Stores",
+      {
+        open,
+        states: { "flipkart-minutes": "login" },
+        results,
+        connected: [],
+        reduced: true,
+      },
+      {},
+      "ConnectStores",
+    );
+    press("Flipkart Minutes, Sign in");
+    assert.deepEqual(
+      { ...open.mock.calls[0]?.arguments[0] },
+      { provider: "flipkart-minutes", uri, mode: "connect" },
+    );
+    act(() => renderer.unmount());
+  }
+
+  const fix = test.mock.fn();
+  const chips = renderScreen(
+    "Stores",
+    {
+      connected: [],
+      states: { "flipkart-minutes": "login" },
+      results: {},
+      hasProducts: false,
+      reduced: true,
+      pending: [],
+      unshown: [],
+      fix,
+    },
+    {},
+    "Results",
+  );
+  chips.press("Sign in to Flipkart for Minutes prices");
+  assert.deepEqual(
+    [...(fix.mock.calls[0]?.arguments ?? [])],
+    ["flipkart-minutes", signInPage, "fix"],
+  );
+  act(() => chips.renderer.unmount());
+});
+
+test("Minutes offers saved-address sign-in only on its open location page", () => {
+  const page = require("../search.ts").setupPage("flipkart-minutes", "address");
+  const label = "Sign in to Flipkart for your saved addresses, optional";
+  for (const [session, count] of [
+    ["guest", 1],
+    ["signed-in", 0],
+  ] as const) {
+    const openPage = test.mock.fn();
+    const { renderer, press } = renderScreen(
+      "Stores",
+      { page, session, openPage },
+      {},
+      "StorePage",
+    );
+    assert.equal(
+      renderer.root.findAllByProps({ accessibilityLabel: label }).length,
+      count,
+    );
+    if (count) {
+      press(label);
+      assert.deepEqual(
+        { ...openPage.mock.calls[0]?.arguments[0] },
+        minutesLogin,
+      );
+    }
+    act(() => renderer.unmount());
+  }
+});
+
+test("the optional Minutes sign-in claims no need, and leads back to the address page", () => {
+  const login = renderScreen(
+    "Stores",
+    { page: minutesLogin, locality: "Sample Area" },
+    {},
+    "StorePage",
+  );
+  const shown = JSON.stringify(login.renderer.toJSON());
+  assert.match(
+    shown,
+    /Signing in is optional. Tap Done to choose your delivery location./,
+  );
+  assert.doesNotMatch(shown, /to see prices/);
+  act(() => login.renderer.unmount());
+
+  const { app } = liveApp(lines);
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() =>
+    app
+      .find("chooser")
+      .props.open(
+        require("../search.ts").setupPage("flipkart-minutes", "address"),
+      ),
+  );
+  act(() => app.find("page").props.openPage(minutesLogin));
+  assert.equal(app.find("page").props.page.uri, minutesLogin.uri);
+  act(() => app.find("page").props.done());
+  assert.deepEqual(
+    { ...app.find("page").props.page },
+    {
+      provider: "flipkart-minutes",
+      uri: "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
+      mode: "address",
+    },
+  );
+  act(() => app.renderer.unmount());
+});
+
+test("a place the user set on Minutes' open page is read once, then prices are asked once", () => {
+  const page = require("../search.ts").setupPage("flipkart-minutes", "address");
+  const injectJavaScript = test.mock.fn((_script: string) => {});
+  const searches: Parameters<typeof startSearch>[0][] = [];
+  const done = test.mock.fn();
+  const { renderer, find, press } = renderScreen(
+    "Stores",
+    { page, done, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: (typeof searches)[0]) => {
+          searches.push(options);
+          return { cancel() {} };
+        },
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./minutes-hours": require("../minutes-hours.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  const answer = (state: string) =>
+    act(() =>
+      find("web").props.onMessage({
+        nativeEvent: {
+          url: page.uri,
+          data: `thriftto-location:job:${state}`,
+        },
+      }),
+    );
+  act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+  // Nothing is typed for a guest yet, so the page stays for the user.
+  answer("manual");
+  assert.equal(searches.length, 0);
+  press("Done with Flipkart Minutes");
+  assert.equal(injectJavaScript.mock.callCount(), 2);
+  answer("synced");
+  answer("synced");
+  assert.equal(searches.length, 1);
+  act(() =>
+    searches[0]?.done([{ ...offer, provider: "flipkart-minutes" as const }]),
+  );
+  assert.equal(done.mock.callCount(), 1);
+  assert.equal(searches.length, 1);
+  act(() => renderer.unmount());
+});
+
+/** A store's open address page that moved on, then "Done". */
+function doneAfterMove(provider: Provider, moved: string, loads = false) {
+  const { setupPage } = require("../search.ts");
+  const page = setupPage(provider, "address");
+  const scripts: string[] = [];
+  const done = test.mock.fn();
+  let search: Parameters<typeof startSearch>[0] | undefined;
+  const { renderer, find, press } = renderScreen(
+    "Stores",
+    { page, done, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: Parameters<typeof startSearch>[0]) => {
+          search = options;
+          return { cancel() {} };
+        },
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./minutes-hours": require("../minutes-hours.ts"),
+      // iOS names the page that answers; Android only its site.
+      "./ui": {
+        design: { ios: true, target: 44 },
+        palette: {},
+        Button: "button",
+        Bar: "bar",
+        Icon: "icon",
+      },
+    },
+    "StorePage",
+    false,
+    { injectJavaScript: (script: string) => scripts.push(script) },
+  );
+  const web = () => find("web").props;
+  const load = (url: string) =>
+    act(() => web().onLoad({ nativeEvent: { url } }));
+  const answer = (state: string, url: string) =>
+    act(() =>
+      web().onMessage({
+        nativeEvent: { url, data: `thriftto-location:job:${state}` },
+      }),
+    );
+  const label = `Done with ${STORES[provider].name}`;
+  load(page.uri);
+  answer("manual", page.uri);
+  if (loads) act(() => web().onLoadStart({ nativeEvent: { url: moved } }));
+  // Without a load, iOS still reports the new address as loaded.
+  load(moved);
+  const notice = JSON.stringify(renderer.toJSON());
+  const before = scripts.length;
+  press(label);
+  const sent = scripts.slice(before).join("");
+  return {
+    notice,
+    done,
+    answer,
+    /** The price check that follows a proven place. */
+    priced: () =>
+      act(() => {
+        const items = [{ ...offer, provider }];
+        search?.update(provider, { status: "found", items });
+        search?.done(items);
+      }),
+    address: page.uri as string,
+    source: () => web().source.uri as string,
+    disabled: () =>
+      renderer.root.findByProps({ accessibilityLabel: label }).props.disabled,
+    read: sent.includes(`location.href!==${JSON.stringify(moved)}`),
+    moved: sent.includes('"moved":true'),
+    readsOnly: sent.includes('"check":true') && !sent.includes('"waits"'),
+    sent: scripts.length - before,
+    close: () => act(() => renderer.unmount()),
+  };
+}
+
+for (const provider of PROVIDERS)
+  test(`Done reads ${STORES[provider].name} where it moved on by itself, and never a sign-in or cart page`, () => {
+    const { setupPage } = require("../search.ts");
+    const address = new URL(setupPage(provider, "address").uri);
+    const picked = new URL(address);
+    picked.searchParams.set("picked", "1");
+    const own = (path: string) => {
+      const url = new URL(path, address.origin);
+      // Minutes' own pages carry its marketplace.
+      if (provider === "flipkart-minutes")
+        url.searchParams.set("marketplace", "HYPERLOCAL");
+      return url.href;
+    };
+    const elsewhere =
+      provider === "instamart"
+        ? own("/instamart/item/1")
+        : own("/pn/sample/pvid/1");
+    for (const moved of [picked.href, elsewhere])
+      for (const loads of [false, true]) {
+        const page = doneAfterMove(provider, moved, loads);
+        assert.equal(page.read, true, `${moved} ${loads}`);
+        assert.equal(page.moved, true, moved);
+        assert.equal(page.readsOnly, true, moved);
+        assert.doesNotMatch(page.notice, /return to the store home page/);
+        // iOS may still name the page as it was loaded.
+        page.answer("synced", page.address);
+        page.priced();
+        assert.equal(page.done.mock.callCount(), 1, moved);
+        // The place was shown to be the user's, not only priced.
+        assert.equal(String(page.done.mock.calls[0]?.arguments), "false,false");
+        page.close();
+      }
+    for (const moved of [
+      "https://example.com/?marketplace=HYPERLOCAL",
+      own("/login"),
+      own("/account/login"),
+      own("/checkout"),
+      own("/viewcart"),
+      own("/payments"),
+    ]) {
+      const page = doneAfterMove(provider, moved);
+      assert.equal(page.sent, 0, moved);
+      assert.equal(page.source(), page.address, moved);
+      assert.equal(page.disabled(), true, moved);
+      page.close();
+    }
+    // A page without the store's header: its address page comes back at once.
+    const blank = doneAfterMove(provider, elsewhere);
+    blank.answer("away", elsewhere);
+    assert.equal(blank.source(), blank.address);
+    assert.equal(blank.disabled(), true);
+    blank.close();
+  });
 
 test("first-run sync leaves Instamart for a visible visit", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
@@ -2835,6 +3161,53 @@ test("visible store failures discard the failing URL and disable reconciliation"
     JSON.stringify(warn.mock.calls.map((call) => call.arguments)),
     /private-marker/,
   );
+});
+
+test("at checkout the bar names the real host of a page that isn’t the store’s", () => {
+  const { find, renderer } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "zepto",
+        mode: "checkout",
+        uri: cart.CHECKOUT_PAGES.zepto.url,
+      },
+    },
+    {},
+    "StorePage",
+  );
+  const bar = (url: string) => {
+    act(() => find("web").props.onNavigationStateChange({ url }));
+    const title = renderer.root.findByProps({ accessibilityRole: "header" });
+    // Nothing of a long host is cut off.
+    assert.equal(title.props.numberOfLines, undefined);
+    return title.props.children;
+  };
+  const pay = "Pay on Zepto";
+  for (const url of [
+    "https://www.zepto.com/?cart=open",
+    "https://zepto.com/",
+    "https://accounts.zepto.com/login",
+    "https://api.razorpay.com/v1/checkout",
+  ])
+    assert.equal(bar(url), pay, url);
+  for (const [url, host] of [
+    ["https://www.zepto.com.example.org/pay", "www.zepto.com.example.org"],
+    ["https://notzepto.com/", "notzepto.com"],
+    ["https://example.org/www.zepto.com", "example.org"],
+    ["https://example.org/a@www.zepto.com/", "example.org"],
+    ["https://www.zepto.com@example.org/", "example.org"],
+    ["https://pages.razorpay.com/anybody", "pages.razorpay.com"],
+    ["https://www.blinkit.com/", "www.blinkit.com"],
+  ] as const) {
+    assert.equal(bar(url), host);
+    assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /pay on Zepto/i);
+  }
+  const links = ["about:blank", "upi://pay?am=1", "intent://pay#Intent;end"];
+  for (const url of links) assert.equal(bar(url), "www.blinkit.com");
+  assert.equal(bar("https://www.zepto.com/"), pay);
+  for (const url of links) assert.equal(bar(url), pay);
+  act(() => renderer.unmount());
 });
 
 test("BigBasket shows its guest login step and offers only the original basket externally", () => {
@@ -4148,9 +4521,9 @@ test("a store with a matching price counts, whatever else can’t be confirmed",
   }
 });
 
-test("a disconnected Minutes location gate offers Flipkart sign-in without replacing the address picker", () => {
+test("a disconnected Minutes location gate has no sign-in offer in results", () => {
   const fix = test.mock.fn();
-  const { renderer, press } = renderScreen(
+  const { renderer } = renderScreen(
     "Stores",
     {
       connected: [],
@@ -4169,10 +4542,11 @@ test("a disconnected Minutes location gate offers Flipkart sign-in without repla
     {},
     "Results",
   );
-  press("Sign in to Flipkart for Minutes prices");
-  assert.deepEqual(
-    [...(fix.mock.calls[0]?.arguments ?? [])],
-    ["flipkart-minutes", "https://www.flipkart.com/account/login", "fix"],
+  assert.equal(
+    renderer.root.findAllByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    }).length,
+    0,
   );
   act(() => renderer.unmount());
 });
@@ -5004,15 +5378,21 @@ test("a scoped quantity readback confirms just the reserved item without another
   act(() => renderer.unmount());
 });
 
-test("a timeout or load error reports the failure without disconnecting a verified store", () => {
+test("a timeout, a load error or a sign-in reports the failure without disconnecting a verified store", () => {
   let search!: Parameters<typeof startSearch>[0];
   const record = test.mock.fn();
+  const takeBack = test.mock.fn();
   const { renderer, find, press } = renderScreen(
     "App",
     {},
     {
       "./Stores": {
-        useConnected: () => ({ connected: ["blinkit"], states: {}, record }),
+        useConnected: () => ({
+          connected: ["blinkit"],
+          states: {},
+          record,
+          takeBack,
+        }),
         HiddenPages: "jobs",
         Results: "results",
       },
@@ -5038,12 +5418,15 @@ test("a timeout or load error reports the failure without disconnecting a verifi
   assert.equal(find("results").props.results.blinkit.reason, "error");
   assert.equal(record.mock.callCount(), 0);
   press("Compare prices");
+  assert.equal(takeBack.mock.callCount(), 0);
   act(() =>
     search.update("blinkit", { status: "attention", reason: "login", url }),
   );
-  assert.equal(record.mock.callCount(), 1);
-  assert.equal(record.mock.calls[0]?.arguments[0], "blinkit");
-  assert.equal(record.mock.calls[0]?.arguments[1], "login");
+  // It may be asked for at one product only: the next search asks the store again.
+  assert.equal(find("results").props.results.blinkit.reason, "login");
+  assert.equal(record.mock.callCount(), 0);
+  // The user's own yes to its place ends, though.
+  assert.equal(takeBack.mock.calls[0]?.arguments[0], "blinkit");
   act(() => renderer.unmount());
 });
 
@@ -5518,9 +5901,9 @@ test("two store names always share the attention line", () => {
   act(() => wide.renderer.unmount());
 });
 
-test("priced results keep store notices and the Minutes sign-in button out of the sideways strip", () => {
+test("priced results keep store notices without a Minutes sign-in offer", () => {
   const fix = test.mock.fn();
-  const { renderer, press } = renderScreen(
+  const { renderer } = renderScreen(
     "Stores",
     {
       connected: ["blinkit"],
@@ -5551,12 +5934,131 @@ test("priced results keep store notices and the Minutes sign-in button out of th
     JSON.stringify(renderer.toJSON()),
     /Flipkart Minutes: Set your delivery address on Flipkart Minutes/,
   );
-  press("Sign in to Flipkart for Minutes prices");
-  assert.deepEqual(
-    [...(fix.mock.calls[0]?.arguments ?? [])],
-    ["flipkart-minutes", "https://www.flipkart.com/account/login", "fix"],
+  assert.equal(
+    renderer.root.findAllByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    }).length,
+    0,
   );
   act(() => renderer.unmount());
+});
+
+test("after a restart, a signed-in user with no place set yet is not told to sign in to Minutes", () => {
+  const { restoreConnections } = require("../search.ts");
+  // What an older build saved: it took an unset place for a missing sign-in.
+  const states = restoreConnections(
+    JSON.stringify({ blinkit: "connected", "flipkart-minutes": "login" }),
+    null,
+    null,
+  );
+  assert.equal(states["flipkart-minutes"], "address");
+  const props = {
+    states,
+    connected: ["blinkit"],
+    results: {
+      blinkit: { status: "found", items: [offer] },
+      "flipkart-minutes": {
+        status: "attention",
+        reason: "location",
+        url: "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
+      },
+    },
+    hasProducts: true,
+    reduced: true,
+  };
+  for (const screen of ["Results", "ConnectStores"]) {
+    const view = renderScreen("Stores", props, {}, screen);
+    assert.doesNotMatch(
+      JSON.stringify(view.renderer.toJSON()),
+      /Sign in to/,
+      screen,
+    );
+    act(() => view.renderer.unmount());
+  }
+});
+
+test("once Minutes asks for a sign-in, the chip says so in few words and reads out whole", () => {
+  const url = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  const results = {
+    "flipkart-minutes": { status: "attention", reason: "login", url },
+  };
+  for (const connected of [[], ["flipkart-minutes"]]) {
+    const fix = test.mock.fn();
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected,
+        states: { "flipkart-minutes": "login" },
+        results,
+        fix,
+        hasProducts: true,
+        reduced: true,
+      },
+      {},
+      "Results",
+    );
+    const chip = renderer.root.findByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    });
+    assert.match(JSON.stringify(renderer.toJSON()), /"Sign in to Flipkart"/);
+    const style = Object.assign({}, ...chip.props.style.filter(Boolean));
+    assert.equal(style.borderRadius, 12);
+    assert.ok(style.minHeight >= 44);
+    assert.equal(style.height, undefined);
+    act(() => chip.props.onPress());
+    assert.equal(fix.mock.calls[0]?.arguments[0], "flipkart-minutes");
+    act(() => renderer.unmount());
+  }
+});
+
+test("each store chip shows its name with what it found", () => {
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      connected: ["zepto", "amazon-now"],
+      states: { zepto: "connected", "amazon-now": "connected" },
+      results: {
+        zepto: { status: "no_results" },
+        "amazon-now": { status: "found", items: [offer] },
+      },
+      pending: ["jiomart"],
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  const text = JSON.stringify(renderer.toJSON());
+  assert.match(text, /"Zepto · No matches"/);
+  assert.match(text, /"Amazon Now · 1 found"/);
+  act(() => renderer.unmount());
+});
+
+test("Amazon Now's page offers no sign-in that would press nothing", () => {
+  const { setupPage } = require("../search.ts");
+  for (const [provider, offers] of [
+    ["amazon-now", 0],
+    ["blinkit", 1],
+  ] as const) {
+    const page = setupPage(provider, "address");
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+    assert.equal(
+      renderer.root.findAllByProps({
+        accessibilityLabel: `Sign in on ${STORES[provider].name} for saved addresses and faster checkout`,
+      }).length,
+      offers,
+      provider,
+    );
+    act(() => renderer.unmount());
+  }
 });
 
 test("chips wrap until the first price arrives, then the store row scrolls sideways", () => {
@@ -6135,8 +6637,12 @@ test("a store that stays unconfirmed keeps its place in the list", async () => {
   assert.deepEqual(unshown(), ["zepto"]);
   // A new area keeps the store known; forgetting the location doesn't.
   const states = () => Object.entries(find("store-state").props.states);
+  act(() => find("store-state").props.record("amazon-now", "login"));
   act(() => find("store-state").props.reset());
-  assert.deepEqual(states(), [["zepto", "address"]]);
+  assert.deepEqual(states(), [
+    ["zepto", "address"],
+    ["amazon-now", "address"],
+  ]);
   act(() => find("store-state").props.reset(true));
   assert.deepEqual(states(), []);
   act(() => renderer.unmount());
@@ -7225,4 +7731,20 @@ test("a narrow unreadable chip keeps the full screen reader label", () => {
   assert.match(JSON.stringify(renderer.toJSON()), /"Zepto: Couldn’t read"/);
   press("Zepto: couldn’t read this store’s results. Opens Zepto.");
   act(() => renderer.unmount());
+});
+
+test("Done on a page the store moved on to runs no script that traces the page", () => {
+  const zepto = zeptoPage({}, true);
+  zepto.load();
+  assert.match(zepto.scripts.at(-1) ?? "", /trace:/);
+  zepto.answer("manual");
+  const url = `${zepto.uri}item/1`;
+  act(() => {
+    zepto.web().onShouldStartLoadWithRequest({ url, isTopFrame: true });
+  });
+  zepto.load(url);
+  zepto.press("Done with Zepto");
+  assert.ok(zepto.scripts.at(-1)?.includes(JSON.stringify(url)));
+  assert.doesNotMatch(zepto.scripts.at(-1) ?? "", /trace:/);
+  act(() => zepto.renderer.unmount());
 });
