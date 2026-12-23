@@ -1390,3 +1390,75 @@ test("JioMart's own question for a place counts with products behind it", () => 
     "ok",
   );
 });
+
+test("a window over JioMart's results that speaks of a place gets five seconds to go, its own question none", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  const cards = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const read = (
+    page: (ms: number) => string,
+    provider: Provider = "jiomart",
+  ) => {
+    lines.length = 0;
+    const { ms, outcome, count } = play(t, { provider, ends: [1_000], page });
+    const facts = lines.map((line) => / · sign-in: (.*?) · /.exec(line)?.[1]);
+    return { ms, outcome, count, facts: facts[0] };
+  };
+  const usual = read(() => cards);
+  assert.ok(usual.count > 0);
+  assert.equal(usual.facts, undefined);
+  const windows = {
+    place: '<div role="dialog">Select delivery location</div>',
+    advert:
+      '<div role="dialog">Get the JioMart app for offers at your location</div>',
+    other: '<div role="dialog">Updating your location</div>',
+  };
+  for (const [what, sheet] of Object.entries(windows)) {
+    // The products may come with the window, or only once it is gone.
+    for (const behind of ["", cards]) {
+      const { outcome, count, facts } = read((ms) =>
+        ms < 4_000 ? sheet + behind : ms < 4_500 && !behind ? "" : cards,
+      );
+      assert.deepEqual([outcome, count], [usual.outcome, usual.count], what);
+      assert.match(facts ?? "", new RegExp(`window-${what}$`));
+    }
+    // It stays: no price from behind it, and the end is today's.
+    const stays = read(() => sheet + cards);
+    assert.deepEqual([stays.outcome, stays.count], ["location", 0], what);
+    assert.ok(stays.ms >= 6_000 && stays.ms < 7_000, `${stays.ms}`);
+    assert.equal(stays.facts, `none sheet unread address window-${what}`);
+  }
+  const question =
+    '<div role="dialog"><h2>Select your location</h2><button>Select manually</button></div>';
+  const asked = read(() => question + cards);
+  assert.deepEqual([asked.outcome, asked.count], ["location", 0]);
+  assert.ok(asked.ms < 2_000, `${asked.ms}`);
+  assert.equal(asked.facts, "none sheet unread address window-question");
+  // It may also follow another window.
+  const later = read((ms) => (ms < 3_000 ? windows.other : question) + cards);
+  assert.equal(later.outcome, "location");
+  assert.ok(later.ms < 4_000, `${later.ms}`);
+  // A check on such a window is a check, at once.
+  const check = read(
+    () => '<div role="dialog">Your location. Are you a robot?</div>',
+  );
+  assert.equal(check.outcome, "captcha");
+  assert.ok(check.ms < 2_000);
+  for (const provider of everyStore) {
+    if (provider === "jiomart") continue;
+    const { ms, outcome, facts } = read(() => windows.other, provider);
+    assert.equal(outcome, "location", provider);
+    assert.ok(ms < 3_000, `${provider} ${ms}`);
+    assert.equal(facts, "none sheet unread address", provider);
+  }
+});
