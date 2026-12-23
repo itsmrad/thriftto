@@ -90,6 +90,12 @@ function run(provider: Provider, mode = "match") {
       "beforeend",
       `<main>${listing(["PRODUCTA", "PRODUCTB"])}</main>`,
     );
+  const stopped: Record<string, string> = {
+    robot: '<p>Verify you are human</p><input type="password">',
+    "robot-frame": '<iframe src="https://example.com/challenge"></iframe>',
+    denied: '<p>Access denied</p><div role="dialog">Log in</div>',
+  };
+  document.body.insertAdjacentHTML("beforeend", stopped[mode] ?? "");
   if (mode === "closed")
     document.body.insertAdjacentHTML(
       "beforeend",
@@ -1876,4 +1882,18 @@ test("Blinkit's header without an area or PIN reads as not confirmed, so its pri
   const items = [quote("blinkit", "20"), quote("zepto", "30")];
   const pack = { pack: "500 ml", items };
   assert.equal(lowest(pack, now, ["blinkit"])?.item.provider, "zepto");
+});
+
+test("the place step reads a check or a refusal before sign-in and place", () => {
+  for (const provider of ["zepto", "jiomart"] as const)
+    for (const [mode, state] of [
+      ["robot", "captcha"],
+      ["robot-frame", "captcha"],
+      ["denied", "blocked"],
+    ] as const)
+      assert.deepEqual(
+        run(provider, mode),
+        [`thriftto-location:test:${state}`],
+        `${provider} ${mode}`,
+      );
 });

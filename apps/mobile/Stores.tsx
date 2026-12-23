@@ -29,6 +29,7 @@ import { WebView } from "react-native-webview";
 import {
   bridge,
   canInspect,
+  checkRedirect,
   minutesAddressSwitch,
   minutesLocationGate,
   nowListing,
@@ -71,6 +72,7 @@ import {
   settleMs,
   setupPage,
   startSearch,
+  stopped,
   storeTimeout,
 } from "./search";
 import { accountPages, type Session } from "./session";
@@ -503,13 +505,9 @@ export function StorePage({
       answer,
     );
   }
-  function refused() {
+  function refused(reason: "blocked" | "captcha" = "blocked") {
     settled.current = true;
-    unverified("address", {
-      status: "attention",
-      reason: "blocked",
-      url: page.uri,
-    });
+    unverified("address", { status: "attention", reason, url: page.uri });
   }
   const pauses =
     page.provider === "instamart" &&
@@ -536,6 +534,19 @@ export function StorePage({
     );
     return () => clearTimeout(timer);
   }, [background, page.provider]);
+  /** A refusal or a check: this store's setup ends here, and only the user's tap tries it again. */
+  function stop(reason: "blocked" | "captcha") {
+    const busy = noteRefusal(page.provider, reason === "blocked");
+    channel.current = "";
+    refused(reason);
+    if (background) return;
+    verification.current?.cancel();
+    verification.current = undefined;
+    setSyncing(false);
+    setRetry(true);
+    setNotice(ATTENTION_TEXT[reason]);
+    if (busy && pauses) pause();
+  }
   function syncLocation(check: boolean) {
     if ((!sync && !accountOnly) || !storefront.current) return;
     channel.current = randomUUID();
@@ -601,14 +612,16 @@ export function StorePage({
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (state !== "connected") {
-          if (background) settled.current = true;
+          // Nothing the page does by itself after a check or a refusal checks it again.
+          if (background || stopped(outcome)) settled.current = true;
           unverified(state, outcome);
           if (!background && instamartRefused(provider, outcome))
             return pause();
           setRetry(state === "retry" || state === "login");
           setNotice(
-            outcome.status === "attention" && outcome.reason === "quickService"
-              ? ATTENTION_TEXT.quickService
+            outcome.status === "attention" &&
+              (outcome.reason === "quickService" || stopped(outcome))
+              ? ATTENTION_TEXT[outcome.reason]
               : state === "retry"
                 ? "Couldn’t verify prices. Check the store and retry."
                 : connectionLabel(provider, state),
@@ -765,6 +778,8 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
+              if (state === "captcha" || state === "blocked")
+                return stop(state);
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
@@ -816,22 +831,26 @@ export function StorePage({
           onHttpError: ({ nativeEvent }) => {
             if (
               settled.current ||
-              nativeEvent.url !== page.uri ||
-              !noteRefusal(page.provider, refusedStatus(nativeEvent.statusCode))
+              (nativeEvent.url !== uri && !isLocationPage(nativeEvent.url)) ||
+              !refusedStatus(nativeEvent.statusCode)
             )
               return;
-            if (!pauses) return setNotice(INSTAMART_BUSY);
-            channel.current = "";
-            refused();
-            if (background) return;
-            verification.current?.cancel();
-            verification.current = undefined;
-            setSyncing(false);
-            pause();
+            // Paying and a store's own page start nothing by themselves.
+            if (page.mode === "buy" || page.mode === "checkout") {
+              if (noteRefusal(page.provider, true)) setNotice(INSTAMART_BUSY);
+              return;
+            }
+            if (page.mode !== "session" || page.provider === "instamart")
+              stop("blocked");
           },
           onLoad: (event) => {
             noteSignIn(event.nativeEvent.url);
-            if (settled.current) return;
+            // Done must work after a refusal: the user's tap is what tries again.
+            if (settled.current) return setLoaded(true);
+            if ((background || sync) && checkRedirect(event.nativeEvent.url)) {
+              stop("captcha");
+              return setLoaded(true);
+            }
             if (
               (background || (sync && dropRefusal)) &&
               !isLocationPage(event.nativeEvent.url)
@@ -895,7 +914,8 @@ export function StorePage({
             if (background) {
               if (request.isTopFrame === false) return false;
               if (isLocationPage(request.url)) return true;
-              fallback(noteSignIn(request.url) ? "login" : "address");
+              if (checkRedirect(request.url)) stop("captcha");
+              else fallback(noteSignIn(request.url) ? "login" : "address");
               return false;
             }
             const decision = visibleDecision(
@@ -978,7 +998,11 @@ export function StorePage({
                 retry ? `Retry ${name} sign-in check` : `Done with ${name}`
               }
               disabled={!loaded || !!jobs.length || syncing}
-              onPress={() => (sync ? syncLocation(true) : finish())}
+              onPress={() => {
+                settled.current = false;
+                if (sync) syncLocation(true);
+                else finish();
+              }}
               style={s.done}
             >
               <Text style={s.doneLabel}>{retry ? "Retry" : "Done"}</Text>
@@ -1262,11 +1286,14 @@ function JobPage({
         (url !== job.url && url === ADDRESS_PAGES[job.provider]));
     report(job.id, {
       type: "error",
-      reason: location
-        ? "location"
-        : job.kind === "search" && url && signInRedirect(job.url, url)
-          ? "login"
-          : "navigation",
+      reason:
+        url && checkRedirect(url)
+          ? "captcha"
+          : location
+            ? "location"
+            : job.kind === "search" && url && signInRedirect(job.url, url)
+              ? "login"
+              : "navigation",
       url: job.url,
     });
   }
@@ -1717,8 +1744,8 @@ export function ConnectStores({
               : session === "price-gate" && !on
                 ? "Sign in required for prices"
                 : "Sign-in status unknown";
-        // A failed search never reads "Connected".
-        const failed = on ? attention : undefined;
+        // A failed search never reads "Connected", and a check or a refusal shows either way.
+        const failed = on || stopped(result) ? attention : undefined;
         const state = pending.includes(provider)
           ? "Syncing…"
           : failed

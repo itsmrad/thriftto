@@ -26,6 +26,8 @@ function storefront(
     reroute?: boolean;
     noSubmit?: boolean;
     sheet?: "before" | "after";
+    /** A check or refusal page in place of the store. */
+    stopped?: string;
   } = {},
 ) {
   const { document, window: dom } = parseHTML(`<html><body>
@@ -60,9 +62,13 @@ function storefront(
   const sheet = `<div role="dialog" data-testid="address-bottom-sheet"><button>REDACTED</button></div>`;
   if (options.sheet === "before")
     document.body.insertAdjacentHTML("beforeend", sheet);
+  if (options.stopped) document.body.innerHTML = options.stopped;
+  // Read only to tell a check page from a page that stays without results.
+  let reads = 0;
   Object.defineProperty(document.body, "innerText", {
     get() {
-      throw new Error("must not read the whole page");
+      reads++;
+      return document.body.textContent;
     },
   });
   button.addEventListener("click", () => {
@@ -138,11 +144,12 @@ function storefront(
       { type: "message", data: raw, url: target.url },
       new Date(),
     );
-  return { clicks, result, replies };
+  return { clicks, result, replies, reads };
 }
 
 test("the public Now listing reads guest prices without touching the login invitation", () => {
-  const { clicks, result } = storefront({ guest: true });
+  const { clicks, result, reads } = storefront({ guest: true });
+  assert.equal(reads, 0, "a listing is read without the whole page");
   assert.deepEqual(clicks, []);
   assert.ok(result && result.status === "found");
   assert.equal(result.items[0]?.priceInr, "32");
@@ -175,7 +182,8 @@ test("Now navigation stays bound to the exact query and service", () => {
 });
 
 test("Now opens and submits a visible product search once; no adjacent controls or MRP-only rows", () => {
-  const { clicks, result } = storefront();
+  const { clicks, result, reads } = storefront();
+  assert.equal(reads, 0, "a listing is read without the whole page");
   assert.deepEqual(clicks, ["open", "input", "submit"]);
   assert.ok(result && result.status === "found");
   assert.deepEqual(
@@ -220,5 +228,22 @@ test("Now never interacts with an address sheet before or after submission", () 
       result && result.status === "attention" && result.reason === "location",
     );
     assert.ok(!replies.join("").includes("REDACTED"));
+  }
+});
+
+test("Now names a check or a refusal page, never a page that didn't load", () => {
+  for (const [stopped, reason] of [
+    ["<p>Verify you are human</p>", "captcha"],
+    ['<p>Verify you are human</p><input type="password">', "captcha"],
+    ['<p>Access denied</p><div role="dialog">Log in</div>', "blocked"],
+    ["<p>Access denied</p>", "blocked"],
+  ] as const) {
+    const run = storefront({ stopped });
+    assert.equal(
+      run.result && "reason" in run.result && run.result.reason,
+      reason,
+      stopped,
+    );
+    assert.deepEqual(run.clicks, []);
   }
 });

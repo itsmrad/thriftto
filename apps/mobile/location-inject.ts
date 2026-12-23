@@ -4,6 +4,7 @@ import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
 import { accountPages, observeSession } from "./session";
 import { sessionRegion } from "./session-trace";
+import { stopWords } from "./stop-words";
 
 type Target = {
   provider: Provider;
@@ -642,13 +643,16 @@ function sync() {
   }
   function step() {
     if (window !== top || location.href !== target.url) return;
-    if (
-      interrupted ||
-      document.querySelector(
-        'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i]',
-      )
+    // A check or a refusal is read before anything is asked of the page or its sign-in.
+    const stop = document.querySelector(
+      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i]',
     )
-      return finish("manual");
+      ? "captcha"
+      : // A store's home page shows prices beside its place, where "denied" may be a product.
+        // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
+        stopWords(!!document.body?.innerText?.includes("₹"));
+    if (stop) return finish(stop);
+    if (interrupted) return finish("manual");
     ticks++;
     if (
       guestPin &&

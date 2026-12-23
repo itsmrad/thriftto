@@ -95,6 +95,7 @@ import {
   type StoreResult,
   setupPage,
   startSearch,
+  stopped,
 } from "./search";
 import {
   addError,
@@ -456,6 +457,10 @@ function Compare() {
   >({});
   /** An Instamart refusal, or the newer reason that replaced it, kept apart from search results. */
   const [refusal, setRefusal] = useState<StoreResult>();
+  /** Checks and refusals by store, so that the store list still shows them. */
+  const [stops, setStops] = useState<Partial<Record<Provider, StoreResult>>>(
+    {},
+  );
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
   const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
@@ -720,6 +725,7 @@ function Compare() {
               };
           setFound((previous) => [...previous, ...items]);
         }
+        noteStop(provider, result);
         setStoreResults((all) => ({ ...all, [provider]: result }));
         report?.(result);
       },
@@ -799,8 +805,22 @@ function Compare() {
     searchAgain(unanswered);
   }, [unanswered, connected.length]);
 
+  /**
+   * A check or a refusal takes the store out of the setup that is waiting: only the
+   * user's tap asks it again. Any other answer clears it.
+   */
+  function noteStop(provider: Provider, outcome?: StoreResult) {
+    const stop = stopped(outcome) ? outcome : undefined;
+    setStops(({ [provider]: _, ...rest }) =>
+      stop ? { ...rest, [provider]: stop } : rest,
+    );
+    if (stop)
+      setQueue((stores) => stores.filter((store) => store !== provider));
+  }
+
   /** An Instamart answer from outside the main search replaces an old refusal. */
   function answered(provider: Provider, outcome?: StoreResult) {
+    noteStop(provider, outcome);
     if (provider !== "instamart") return;
     const reason = outcome && "url" in outcome ? outcome : undefined;
     setRefusal((old) =>
@@ -824,6 +844,7 @@ function Compare() {
     setSynced([]);
     setLastStore(undefined);
     setRefusal(undefined);
+    setStops({});
     setStoreResults({});
     setFound([]);
     setBasketOffers([]);
@@ -860,6 +881,7 @@ function Compare() {
     cancel();
     setSynced([]);
     setRefusal(undefined);
+    setStops({});
     setStoreResults({});
     setFound([]);
     const visibleInstamart = firstRun && !connected.includes("instamart");
@@ -898,6 +920,7 @@ function Compare() {
   function removeStore(provider: Provider) {
     if (!connected.includes(provider)) return;
     disconnect(provider);
+    noteStop(provider);
     if (provider === "instamart") setRefusal(undefined);
     setSynced((previous) => previous.filter((store) => store !== provider));
     setFound([]);
@@ -1082,6 +1105,7 @@ function Compare() {
       const { [provider]: old, ...rest } = all;
       return old && (unsure || !replied(old)) ? rest : all;
     });
+    noteStop(provider);
     connect(provider, pinNotShown);
   }
 
@@ -1549,9 +1573,11 @@ function Compare() {
           after={lastStore}
           states={states}
           connected={connected}
-          results={
-            refusal ? { ...storeResults, instamart: refusal } : storeResults
-          }
+          results={{
+            ...storeResults,
+            ...stops,
+            ...(refusal && { instamart: refusal }),
+          }}
           open={(next) => {
             visitStore(next.provider);
             // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
@@ -1661,6 +1687,7 @@ function Compare() {
               : undefined
           }
           unverified={(state, outcome) => {
+            noteStop(page.provider, outcome);
             if (instamartRefused(page.provider, outcome))
               return setRefusal(outcome);
             if (page.provider === "instamart") setRefusal(undefined);
