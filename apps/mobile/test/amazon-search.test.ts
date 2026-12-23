@@ -28,6 +28,8 @@ function storefront(
     sheet?: "before" | "after";
     /** Markup the store lays over its page. */
     over?: string;
+    /** The same, only once the search is sent and the results are there. */
+    overResults?: string;
   } = {},
 ) {
   const { document, window: dom } = parseHTML(`<html><body>
@@ -66,7 +68,7 @@ function storefront(
   // Only a sign-in sheet makes the script read the page's words, for a refusal.
   Object.defineProperty(document.body, "innerText", {
     get() {
-      if (options.over) return document.body.textContent;
+      if (options.over || options.overResults) return document.body.textContent;
       throw new Error("must not read the whole page");
     },
   });
@@ -77,6 +79,10 @@ function storefront(
     document.body.innerHTML = parseHTML(results).document.body.innerHTML;
     if (options.sheet === "after")
       document.body.insertAdjacentHTML("beforeend", sheet);
+    if (options.overResults) {
+      location.href = `${NOW_SEARCH}&searchKeyword=milk`;
+      document.body.insertAdjacentHTML("beforeend", options.overResults);
+    }
   });
   if (options.noSubmit) button.remove();
   const front: Element[] = [];
@@ -264,5 +270,18 @@ test("Now marks no sheet beside a check page or a refusal", () => {
     assert.ok(raw, stop);
     assert.doesNotMatch(raw, /"sheet"/, stop);
     assert.deepEqual(clicks, [], stop);
+  }
+});
+
+test("a sign-in sheet on Now's results page is not marked: the listing is already open", () => {
+  const over = '<div role="dialog">Sign in to continue<input type="tel"></div>';
+  for (const run of [
+    // Its own load, and the home page's script gone on to the results.
+    storefront({ guest: true, over }),
+    storefront({ overResults: over }),
+  ]) {
+    assert.doesNotMatch(run.raw ?? "", /"sheet"/);
+    assert.ok(run.result && run.result.status === "attention");
+    assert.equal(run.result.reason, "login");
   }
 });

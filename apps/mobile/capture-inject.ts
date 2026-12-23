@@ -66,9 +66,13 @@ function post(message: string) {
 }
 
 /** Amazon Now has a public listing to go to instead of a sign-in sheet. A password or
- * code page, a check and a refusal get no such second page. */
+ * code page, a check and a refusal get no such second page, nor does that listing itself. */
 function sheet(page: string) {
-  return nowStore && page === "login" && !passwordAsked() && !stopWords()
+  return nowStore &&
+    page === "login" &&
+    !new URL(location.href).searchParams.has("searchKeyword") &&
+    !passwordAsked() &&
+    !stopWords()
     ? { sheet: true }
     : undefined;
 }
