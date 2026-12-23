@@ -1904,8 +1904,8 @@ export function sync() {
   let shownAtPress = "";
   let lineAtPress: HTMLElement | undefined;
   let changed = false;
-  /** Blinkit's own question was answered with "Select manually". */
-  let asked = false;
+  /** The look in which Blinkit's own question was answered with "Select manually". */
+  let asked = 0;
   /** In how many looks in a row the header has shown our place. */
   let held = 0;
   /** Zepto: the parts of our address in the window whose button was pressed. */
@@ -1934,8 +1934,9 @@ export function sync() {
     },
     { once: true, capture: true },
   );
-  /** Looks since the start, or since our last step: each step's answer gets a wait of its own. */
   let ticks = 0;
+  /** The look of our last step: each step's answer gets a wait of its own. */
+  let stepAt = 0;
   /** A place was typed, chosen or confirmed: from then on the store has the app's whole time before we say "manual". */
   let underWay = false;
   /** When this run has to have answered, just before the app stops listening. */
@@ -1944,9 +1945,9 @@ export function sync() {
   /** Looks since that time. In them nothing is pressed any more. */
   let late = 0;
   const waited = (looks: number) =>
-    late > 0 || (ticks > looks && !(underWay && target.ends));
+    late > 0 || (ticks - stepAt > looks && !(underWay && target.ends));
   function stepTaken() {
-    ticks = 0;
+    stepAt = ticks;
     underWay = true;
   }
   // A new run on the same page, for another place perhaps, ends the one before.
@@ -2160,7 +2161,7 @@ export function sync() {
     before?.();
     if (kind === "opener") {
       // Only the first time: a page that needs it again had its wait.
-      if (!retried) ticks = 0;
+      if (!retried) stepAt = ticks;
     } else if (kind !== "close") stepTaken();
     control.click();
     return true;
@@ -2348,7 +2349,7 @@ export function sync() {
       const manual = question && !binds(question) && answer;
       if (web || manual) {
         if (web) dismissed = true;
-        else asked = true;
+        else asked = ticks;
         const done = web
           ? press(web, "close")
           : !!manual && press(manual, "step");
@@ -2381,7 +2382,7 @@ export function sync() {
         addressPrompt.test(text) ||
         /\b(?:log|sign)[- ]?in\b/i.test(text);
       if (!drawn && !spoken()) {
-        ticks = 0;
+        ticks = stepAt = 0;
         // Once the app has heard of it, its time for the place starts after this.
         if (blankWaits > 10) {
           ends = Date.now() + span;
@@ -2738,7 +2739,7 @@ export function sync() {
       (target.confirmed || !(closed && pinShown))
     )
       return setTimeout(step, 300);
-    if (target.check || (closed && (late || ticks > 32))) {
+    if (target.check || (closed && (late || ticks - stepAt > 32))) {
       const usable =
         target.provider === "instamart"
           ? // Also with a picker still open, unless Share is there to tap.
@@ -2771,7 +2772,7 @@ export function sync() {
       !opened &&
       closed &&
       // "Select manually" may open the list by itself: about 3 s for that.
-      (!asked || ticks > 10) &&
+      (!asked || ticks - asked > 10) &&
       !selected &&
       !typed &&
       !(target.provider === "instamart" && detected) &&

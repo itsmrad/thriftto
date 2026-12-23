@@ -9,7 +9,12 @@ import { PROVIDERS, type Provider } from "../capture.ts";
 import { lowest } from "../grid.ts";
 import { restoreArea } from "../location.ts";
 import { logByYou, logLocationTrace } from "../location-trace.ts";
-import { initialConnection, restoreConnections, setupPage } from "../search.ts";
+import {
+  initialConnection,
+  restoreConnections,
+  setupPage,
+  storeTimeout,
+} from "../search.ts";
 import { accountPages } from "../session.ts";
 import { logSessionTrace } from "../session-trace.ts";
 import { layout } from "./layout.ts";
@@ -5091,6 +5096,10 @@ function setUp(
   more: {
     target?: object;
     navigator?: object;
+    /** After how many ms the script has to have answered, as the app says it. */
+    limit?: number;
+    /** How long one look takes on this page. */
+    pace?: number;
     /** What the page does after a press. */
     after?: (id: string, document: Document) => void;
     /** What the page does by itself before each look. */
@@ -5125,10 +5134,13 @@ function setUp(
     ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
   };
   let looks = 0;
+  let now = 0;
+  const { limit, pace = 300 } = more;
   runInNewContext(locationScript, {
     ...page,
     window,
     top: window,
+    Date: { now: () => now },
     Event: page.document.defaultView?.Event ?? Event,
     HTMLInputElement: page.document.createElement("input").constructor,
     location: {
@@ -5142,19 +5154,27 @@ function setUp(
       url: href,
       token: "test",
       check: false,
+      ...(limit && { ends: limit }),
       ...more.target,
     },
     ...(more.navigator && { navigator: more.navigator }),
     setTimeout: (fn: () => void) => {
       // Instamart waits up to 200 looks for a page that shows nothing yet.
       assert.ok(++looks <= 200);
+      now += pace;
       if (page.document.querySelector("input")?.value) showResults();
       more.look?.(page.document);
       more.before?.(looks, page.document);
       fn();
     },
   });
-  return { pressed, heard, looks, state: posted.at(-1)?.split(":").at(-1) };
+  return {
+    pressed,
+    heard,
+    looks,
+    now,
+    state: posted.at(-1)?.split(":").at(-1),
+  };
 }
 
 test("nothing is chosen for a guest, and no saved address for anyone", () => {
@@ -6594,3 +6614,289 @@ for (const provider of PROVIDERS)
       [],
     );
   });
+
+/** What the app gives the place script at each store: its own wait less a margin. */
+const appWaits = (provider: Provider) =>
+  (provider === "bigbasket" ? 22_000 : storeTimeout(provider)) - 1500;
+/** The stores where a search leads to a row of the store's own. */
+const searched = [
+  "blinkit",
+  "zepto",
+  "instamart",
+  "bigbasket",
+  "jiomart",
+] as const;
+const oldHeader = (provider: Provider) =>
+  `<header box="0 0 400 60"><div ${headers[provider]} id="open" box="20 10 300 40">Other Area, Other City 400099</div></header>`;
+/** In looks: the results come so long after the typing, and `then` so long after our row was pressed. */
+function slowly(
+  provider: Provider,
+  rows: number,
+  answer: number,
+  then: (document: Document, list: Element | null) => void,
+  more: Parameters<typeof setUp>[4] = {},
+) {
+  let row: Element | null = null;
+  let list: Element | null = null;
+  let typed = 0;
+  let since = 0;
+  return setUp(
+    oldHeader(provider) + listed(provider, "Sample Area, Sample City 400001"),
+    provider,
+    undefined,
+    undefined,
+    {
+      limit: appWaits(provider),
+      ...more,
+      after: (id) => {
+        if (id === "row" && !since) since = 1;
+      },
+      look: (document) => {
+        if (!typed && !row) {
+          row = document.querySelector("#row");
+          list = row?.parentElement ?? null;
+          row?.remove();
+        }
+        if (document.querySelector("input")?.value && ++typed === rows && row)
+          list?.append(row);
+        if (since && since++ === answer) then(document, list);
+      },
+    },
+  );
+}
+const taken = (document: Document) => {
+  document.querySelector("[role=dialog]")?.remove();
+  const place = document.querySelector("#open");
+  if (place) place.textContent = "Sample Area, Sample City 400001";
+};
+
+for (const provider of searched) {
+  test(`${provider}: slow answers inside the app's own time don't end the set-up`, () => {
+    for (const [rows, header] of [
+      [1, 1],
+      [17, 17],
+      [1, 40],
+      [40, 1],
+    ] as const) {
+      const { state, pressed } = slowly(provider, rows, header, taken);
+      assert.deepEqual(
+        [state, pressed],
+        ["synced", ["row"]],
+        `${rows}, ${header}`,
+      );
+    }
+  });
+
+  test(`${provider}: a page that stays stuck still gets an answer before the app stops listening`, () => {
+    const never = 999;
+    const app = appWaits(provider) + 1500;
+    // Also on a phone where one look takes a second.
+    for (const pace of [300, 1000])
+      for (const [rows, presses] of [
+        [never, []],
+        [1, ["row"]],
+      ] as const) {
+        const { state, pressed, now } = slowly(provider, rows, never, taken, {
+          pace,
+        });
+        assert.deepEqual([state, pressed], ["manual", presses], `${pace}`);
+        assert.ok(now < app || pace > 300, `${now}`);
+        assert.ok(now < app + pace, `${now}`);
+      }
+  });
+
+  test(`${provider}: in the longer time nothing is pressed after a refusal, nor at the very end`, () => {
+    const refused = slowly(provider, 25, 1, taken, {
+      before: (look, document) => {
+        if (look === 20) document.body.innerHTML = "<h1>Access denied</h1>";
+      },
+    });
+    assert.deepEqual([refused.state, refused.pressed], ["blocked", []]);
+    // Our row comes when the time is over.
+    const last = Math.ceil(appWaits(provider) / 300);
+    const { state, pressed } = slowly(provider, last, 1, taken);
+    assert.deepEqual([state, pressed], ["manual", []]);
+  });
+
+  test(`${provider}: a saved address or another row that comes after our row was pressed is left alone`, () => {
+    const over =
+      'style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"';
+    for (const label of ["Home", "Work", "Office"])
+      for (const says of ["Deliver here", "Confirm Location"])
+        for (const map of [
+          "",
+          '<div class="gm-style" box="0 60 400 300"></div>',
+        ])
+          for (const after of [1, 5, 29]) {
+            const { state, pressed } = slowly(
+              provider,
+              4,
+              after,
+              (document) => {
+                document.querySelector("[role=dialog]")?.remove();
+                document.body.insertAdjacentHTML(
+                  "beforeend",
+                  `<div role="dialog" box="0 0 400 800" ${over}>${map}<div box="0 500 400 300"><p box="20 520 300 30">${label}</p><p box="20 560 300 30">Flat 3, Sample Area, Sample City 400001</p><button type="button" id="saved" box="20 720 360 50">${says}</button></div></div>`,
+                );
+              },
+            );
+            assert.deepEqual(
+              [state, pressed],
+              ["manual", ["row"]],
+              `${label}, ${says}, ${after}`,
+            );
+          }
+    // The list comes back with a row that names our place, too.
+    const again = slowly(provider, 4, 20, (document, list) => {
+      const second = document.querySelector("#row")?.cloneNode(true);
+      document.querySelector("#row")?.remove();
+      if (second) (second as Element).id = "second";
+      if (second) list?.append(second);
+    });
+    assert.deepEqual([again.state, again.pressed], ["manual", ["row"]]);
+  });
+}
+
+test("a second run of the place script on one page ends the first", () => {
+  const page = layout(
+    `${oldHeader("blinkit")}<p box="20 100 150 40">Milk ₹27</p>`,
+  );
+  const posted: string[] = [];
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  const timers: (() => void)[] = [];
+  const begin = (token: string) =>
+    runInNewContext(locationScript, {
+      ...page,
+      window,
+      top: window,
+      location: { href: "https://example.com/", pathname: "/" },
+      target: {
+        provider: "blinkit",
+        pin: "400001",
+        locality: "Sample Area, Sample City",
+        url: "https://example.com/",
+        token,
+        check: false,
+      },
+      setTimeout: (fn: () => void) => timers.push(fn),
+    });
+  begin("first");
+  assert.equal(timers.length, 1);
+  begin("second");
+  for (let i = 0; i < 100 && timers.length; i++) timers.shift()?.();
+  const ended = posted.filter((text) => /:(?:manual|unknown)$/.test(text));
+  assert.equal(ended.length, 1);
+  assert.match(ended[0] ?? "", /:second:/);
+});
+
+/** Zepto's way step by step, each part so many looks (0.3 s) after the one before: its list, its rows, its last window, its header. */
+const zeptoSteps = (
+  list: number,
+  rows: number,
+  window: number,
+  header: number,
+) => {
+  const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:";
+  const later: [number, (page: Document) => void][] = [];
+  let now = 0;
+  let asked = false;
+  const after = (looks: number, step: (page: Document) => void) =>
+    later.push([now + looks, step]);
+  const add = (html: string) => (page: Document) =>
+    page.body.insertAdjacentHTML("beforeend", html);
+  return setUp(
+    `<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">Home</h3></button></header><p box="20 100 150 40">Milk ₹27</p>`,
+    "zepto",
+    undefined,
+    undefined,
+    {
+      before: (look, page) => {
+        now = look;
+        if (page.querySelector("input")?.value && !asked) {
+          asked = true;
+          after(rows, (page) =>
+            page
+              .querySelector("#list")
+              ?.insertAdjacentHTML(
+                "beforeend",
+                `<div box="20 400 360 60"><p box="20 400 300 20">Sample Area</p><p id="row" box="20 425 300 20">Sample City, Maharashtra, India</p></div>`,
+              ),
+          );
+        }
+        for (const [at, step] of later) if (at === look) step(page);
+      },
+      after: (id) => {
+        if (id === "open")
+          after(
+            list,
+            add(
+              `<div id="list" data-testid="address-modal" box="0 0 400 800" style="${over}10"><input placeholder="Search a new address" box="20 260 360 40"></div>`,
+            ),
+          );
+        if (id === "row")
+          after(window, (page) => {
+            page.querySelector("#list")?.remove();
+            add(
+              `<div id="window" box="0 0 400 800" style="${over}20"><div class="gm-style" box="0 0 400 400"></div><p box="20 510 300 20">Order will be delivered here</p><p box="20 535 360 40">Block B, Sample Area, Sector 26, Sample City, Maharashtra, India</p><button id="last" box="20 720 360 50">Confirm Action</button></div>`,
+            )(page);
+          });
+        if (id === "last")
+          after(header, (page) => {
+            page.querySelector("#window")?.remove();
+            const place = page.querySelector("#open");
+            if (place) place.textContent = "Block B";
+          });
+      },
+    },
+  );
+};
+
+test('after its own "Confirm Action" thriftto waits for Zepto\'s header, however late the steps before it came', () => {
+  const pressed = ["open", "row", "last"];
+  const quick = zeptoSteps(3, 5, 5, 4);
+  assert.deepEqual([quick.pressed, quick.state], [pressed, "mapped"]);
+  // 1.8 s for the list, 2.4 s for the rows, 3.9 s for the window, and 2.7 s after the press for the header.
+  const slow = zeptoSteps(6, 8, 13, 9);
+  assert.deepEqual([slow.pressed, slow.state], [pressed, "mapped"]);
+});
+
+test("BigBasket gets time to show the place after its row was pressed, also when its list came late", () => {
+  // The list comes about 7 s after our PIN is typed; the header follows the press by 1.5 s to 3 s.
+  for (const later of [1, 5, 10]) {
+    let pressedAt = 0;
+    let now = 0;
+    const { pressed, state } = setUp(
+      `<header box="0 0 400 60"><div ${headers.bigbasket} id="open" box="20 10 300 40">Other Area, Sample City, 400002</div></header><p box="20 100 150 40">Milk ₹27</p>`,
+      "bigbasket",
+      undefined,
+      "/",
+      {
+        after: (id, document) => {
+          if (id === "open")
+            document.body.insertAdjacentHTML(
+              "beforeend",
+              '<div role="dialog" id="places" class="chakra-modal__content" box="0 100 400 700" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input id="field" placeholder="Search for area or street name" box="20 120 340 40"><div id="list" class="chakra-modal__body" box="0 170 400 600"></div></div>',
+            );
+          if (id === "row") {
+            document.querySelector("#places")?.remove();
+            pressedAt = now;
+          }
+        },
+        before: (look, document) => {
+          now = look;
+          const list = document.querySelector("#list");
+          if (list && !list.childElementCount && look >= 25)
+            list.innerHTML =
+              '<div id="row" box="0 180 400 50"><p class="chakra-text" box="20 180 300 20">400001</p><p class="chakra-text" box="20 205 300 20">Sample Area, Sample City, Maharashtra, India</p></div>';
+          const head = document.querySelector("#open");
+          if (pressedAt && head && look >= pressedAt + later)
+            head.textContent = "Sample Area, Sample City, 400001";
+        },
+      },
+    );
+    assert.deepEqual(pressed, ["open", "row"], `${later} looks`);
+    assert.equal(state, "synced", `${later} looks`);
+  }
+});
