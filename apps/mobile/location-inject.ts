@@ -797,19 +797,10 @@ function headerPlace() {
   if (place.says === "other" && place.sure)
     return has(place.shown) ? place.shown : undefined;
   if (has(target.pin)) return "";
-  const { area, within } = chosenPlace();
-  // Cut off with dots, a name may be any longer one.
-  if (/(?:…|\.{3})\s*$/.test(chip.textContent ?? "")) shown.pop();
-  return place.says !== "other" &&
-    shown.includes(area) &&
-    shown.every(
-      (part) =>
-        part === area ||
-        within.includes(part) ||
-        !/\b(?:sector|block|phase|pocket|ward|stage)\b/.test(part),
-    )
-    ? ""
-    : undefined;
+  const { area, city } = chosenPlace();
+  // Typed without a city, any city of the PIN's state raises a doubt, and only that.
+  const doubt = place.says === "other" && (!!city || /\d/.test(place.shown));
+  return !doubt && shown.includes(area) && !anotherUnit(shown) ? "" : undefined;
 }
 /** A store may draw its default place before the user's, so one look decides nothing. */
 export const SURE_MS = 2_000;
