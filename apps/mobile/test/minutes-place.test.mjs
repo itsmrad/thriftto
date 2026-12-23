@@ -276,6 +276,9 @@ test("Minutes: an address line with blanks for commas is read from its end, and 
       `Gurgaon Manesar ${end}`,
       "Sector 26 Gurgaon Uttar Pradesh India",
       `Sector 26 Gurgaon ${end} 122009`,
+      `Flat 3 Rose Towers Sample Road Gurgaon ${end}`,
+      `Mum 12 Sample Street Gurgaon ${end}`,
+      `Manesar Station Road Gurgaon ${end}`,
     ]) {
       const other = ["DLF Phase 1", line];
       assert.deepEqual(pressed(other), [], line);
@@ -286,6 +289,17 @@ test("Minutes: an address line with blanks for commas is read from its end, and 
     const nepal = ["DLF Phase 1", `Sector 26 Gurgaon ${end} Nepal`];
     assert.deepEqual(pressed(nepal), [], "India Nepal");
     assert.deepEqual(pressed(nepal, ours), [], "India Nepal");
+  }
+});
+
+test('Minutes: words beside a row stay its own, also when they end in "India"', () => {
+  for (const said of [
+    "Mum works at Bank of India",
+    "Pay on delivery across India",
+    "Your order is saved for India",
+  ]) {
+    const list = `<div id="moved" ${at(150, 50)}><div ${at(150, 20)}>DLF Phase 1, Gurugram 122002</div><div ${at(172, 20)}>${said}</div></div>`;
+    assert.deepEqual(inWindow(list, { ...PHASE, own: "" }).pressed, [], said);
   }
 });
 
@@ -391,6 +405,23 @@ test('Minutes: a "Confirm" that the store takes away after a second is not press
   assert.equal(page.state, "manual");
   // Nor while both stand there.
   assert.deepEqual(onMap(mapPage(card(), sorry)).pressed, []);
+  for (const said of [
+    "We don't deliver here",
+    "Minutes doesn’t deliver to this location",
+    "We are not delivering here yet",
+    "This location is not serviceable",
+    "This location is unserviceable",
+    "Delivery is not available here",
+    "Coming soon to your area",
+  ])
+    assert.deepEqual(
+      onMap(mapPage(card(), `<div box="0 60 300 20">${said}</div>`)).pressed,
+      [],
+      said,
+    );
+  // Words that only sound like it.
+  const current = `<div box="0 60 300 20">Current delivery location</div>`;
+  assert.deepEqual(onMap(mapPage(card(), current)).pressed, ["confirm"]);
 });
 
 test('Minutes: a card that shows anything else keeps "Confirm" for the user', () => {

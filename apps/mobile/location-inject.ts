@@ -684,7 +684,10 @@ const pageTexts = () =>
       words(el.textContent ?? ""),
     ),
   );
-/** Minutes' address lines can have blanks for commas. Then only their very end tells our city: with a state behind it. */
+/**
+ * Minutes' address lines can have blanks for commas. Then only their very end tells our city: with a state behind it.
+ * Before it only a single sector or block is split off: a flat, a name or a town in front of a street can't be told.
+ */
 const minutesPlace = (el: Element) =>
   partsBare(el).flatMap((part) => {
     const line = part.split(" ");
@@ -693,13 +696,24 @@ const minutesPlace = (el: Element) =>
       for (let to = at + 1; to < line.length; to++) {
         const city = line.slice(at, to).join(" ");
         const state = line.slice(to).join(" ");
-        if (hasOurCity([city]) && stateName(state))
-          return [line.slice(0, at).join(" "), city, state, ...country].filter(
-            Boolean,
-          );
+        const before = line.slice(0, at).join(" ");
+        if (
+          hasOurCity([city]) &&
+          stateName(state) &&
+          /^(?:(?:sector|block|phase|pocket|ward|stage) \S+)?$/.test(before)
+        )
+          return [before, city, state, ...country].filter(Boolean);
       }
     return [part];
   });
+/** An address without commas: "... Noida Uttar Pradesh India". Other words before "India" are no address. */
+const endsInState = (part: string) => {
+  const line = part.split(" ");
+  return (
+    line.pop() === "india" &&
+    line.some((_, at) => !!stateName(line.slice(at).join(" ")))
+  );
+};
 /**
  * Minutes' suggestions carry no mark. They are the addresses that `stood` nowhere on the page before we typed, and
  * not below the heading of the saved ones. `ours`: those that begin with our area and name our city.
@@ -728,7 +742,10 @@ function minutesRows(stood: Set<string>) {
     fresh.filter((el) =>
       minutesPlace(el).some(
         (part) =>
-          /\bindia$/.test(part) || !!stateName(part) || hasOurCity([part]),
+          part === "india" ||
+          endsInState(part) ||
+          !!stateName(part) ||
+          hasOurCity([part]),
       ),
     ),
   ).filter((el) => !ours.some((row) => row.contains(el)));
