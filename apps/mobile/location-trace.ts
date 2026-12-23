@@ -45,6 +45,11 @@ const steps = [
   "no-control",
   "signed-in",
   "unclear",
+  "pin-window",
+  "pin-link-1",
+  "pin-link-2",
+  "pin-link-3",
+  "pin-field",
   "other",
 ];
 const allSteps = () => [
@@ -69,6 +74,8 @@ export const placeShape = {
   areaPart: "yes",
   layerOpened: "yes",
   pressedInner: "yes",
+  fieldTel: "yes",
+  fieldNamed: "yes",
 } as const;
 
 /** A development line made of our own words, yes or no, and counts. Nothing of the page, not masked either. */

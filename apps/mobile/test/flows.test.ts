@@ -8960,6 +8960,35 @@ test("Now's home without a place control sets the PIN on amazon.in and connects"
   act(() => now.renderer.unmount());
 });
 
+// Android's WebView opens the page by itself if the app doesn't answer within 250 ms, so the sign-in page can load.
+test("a guest whom Now's home sends to sign in gets the PIN on amazon.in, however that page was reached", () => {
+  const claim = `${amazonIn}ax/claim?arb=1`;
+  for (const background of [true, false])
+    for (const asked of [true, false]) {
+      const now = nowSetup({ background });
+      if (asked) now.bounce();
+      now.load(claim);
+      assert.equal(now.web().source.uri, amazonIn);
+      // The next page of that sign-in, before amazon.in is there.
+      now.bounce();
+      now.load(claim);
+      assert.equal(now.unverified.mock.callCount(), 0);
+      now.load(amazonIn);
+      assert.match(now.scripts.at(-1) ?? "", /"provider":"amazon-now"/);
+      now.say("synced");
+      now.price();
+      assert.equal(now.done.mock.calls[0]?.arguments[0], false);
+      act(() => now.renderer.unmount());
+    }
+  // amazon.in itself sends to a sign-in: that is one.
+  const now = nowSetup();
+  now.load(claim);
+  now.load(amazonIn);
+  now.load(claim);
+  assert.equal(now.unverified.mock.calls[0]?.arguments[0], "login");
+  act(() => now.renderer.unmount());
+});
+
 test("Amazon Now's place is set though Amazon adds a query, also after the PIN reloads the page", () => {
   for (const background of [true, false]) {
     const now = nowSetup({ background });
@@ -9196,7 +9225,10 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
   const retry = (name: RegExp) => {
     now.bounce();
     const button = now.renderer.root.findAll(
-      ({ props }) => name.test(props.accessibilityLabel ?? "") && props.onPress,
+      ({ props }) =>
+        /^(?:Retry|Done)/.test(props.accessibilityLabel ?? "") &&
+        name.test(props.accessibilityLabel) &&
+        props.onPress,
     )[0];
     act(() => button?.props.onPress());
     assert.equal(now.web().source.uri, nowHomePage);

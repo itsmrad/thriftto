@@ -3417,6 +3417,13 @@ test("a signed-in user asked for the password again at checkout is not called a 
   );
   assert.match(ui.text(), /You'll sign in on Blinkit to check out/);
   await ui.press("Close Blinkit");
+  assert.doesNotMatch(ui.text(), /When Blinkit delivers/, "nothing ordered");
+  await ui.press("Check cart on Blinkit");
+  await act(async () =>
+    ui.webs()[0].onLoad({ nativeEvent: { url: "https://blinkit.com/" } }),
+  );
+  await ui.press("Close Blinkit");
+  assert.match(ui.text(), /When Blinkit delivers/);
   await ui.press("Close cart");
   await openStores(ui);
   const row = ui.label(/^Blinkit, /);

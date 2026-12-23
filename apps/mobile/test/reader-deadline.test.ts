@@ -469,6 +469,8 @@ test("an offer to sign in for the cart, a checkout or items added before is no w
       "Login to proceed to checkout",
       "Sign in to continue shopping",
       "Log in to continue with your order",
+      // The strip above Amazon Now's products, which a guest can buy.
+      "Sign in to see products and offers available near you",
     ]) {
       // There it is the wall itself.
       if (provider === "instamart" && /shopping$/.test(words)) continue;

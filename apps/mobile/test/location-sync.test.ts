@@ -4140,7 +4140,8 @@ test("Amazon's check or refusal in another shape stops Now too, and never leads 
 test("a phone field beside Amazon Now's place is no sign-in; a password or code field is one", () => {
   const phone = '<input type="tel" aria-label="Mobile number">';
   const guest = onAmazon(`${signIn}${phone}`);
-  assert.deepEqual(guest.tapped, ["GLUXMobilePostalCodeLink"]);
+  // This page never answers the link: it is pressed three times, and nothing else is.
+  assert.deepEqual(guest.tapped, Array(3).fill("GLUXMobilePostalCodeLink"));
   assert.notEqual(guest.last, "login");
   const control = '<div id="glow-ingress-block">Delivery to somewhere</div>';
   for (const beside of [control, "", "<button>Select location</button>"]) {

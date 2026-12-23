@@ -1301,6 +1301,10 @@ export function sync() {
   let applied = false;
   let pinShown = false;
   let selected = false;
+  /** amazon.in's PIN link: the one that was pressed, in which look, and how often. */
+  let pinLink: HTMLElement | undefined;
+  let pinTick = 0;
+  let pinPresses = 0;
   let confirmed = false;
   // One press per sync: after a reload the sheet is not opened or answered again.
   let detected =
@@ -1351,6 +1355,14 @@ export function sync() {
   let trace = (step: string, _chosen?: number) => {
     if (__DEV__) post(`trace:${traceLine(placeShape, { step })}`);
   };
+  let noted = "";
+  /** For the development log: a step of amazon.in's window, once each. */
+  function note(step: string, more = {}) {
+    if (__DEV__ && noted !== step) {
+      noted = step;
+      post(`trace:${traceLine(placeShape, { step, ...more })}`);
+    }
+  }
   /** Only the store's account page has "Log out" as a plain word of its own. */
   const accountPage =
     target.accountOnly &&
@@ -1614,18 +1626,41 @@ export function sync() {
       })
     )
       return finish("manual");
-    if (
-      guestPin &&
-      !selected &&
-      !target.check &&
-      !visible("#GLUXZipUpdateInput").length
-    ) {
+    if (guestPin && !target.check) {
       const links = visible("#GLUXMobilePostalCodeLink");
       const link = links[0]?.querySelector("a") ?? links[0];
-      if (links.length === 1 && link && known(link) && pressable(link)) {
-        selected = true;
-        if (!press(link, "step")) return verdict("manual");
-        return setTimeout(step, 600);
+      const pinField = visible("#GLUXZipUpdateInput")[0];
+      if (pinField) {
+        if (__DEV__)
+          note("pin-field", {
+            fieldTel: pinField.matches("[type=tel]"),
+            // Whether its own words name a PIN: without them such a field is taken for a phone number.
+            fieldNamed: /pin[\s_-]*code|postal/i.test(
+              ["aria-label", "placeholder", "autocomplete", "name"]
+                .map((name) => pinField.getAttribute(name))
+                .join(" "),
+            ),
+          });
+        // The link did its work: it isn't pressed again, also if it comes back.
+        pinPresses = 3;
+      } else if (link) {
+        if (__DEV__ && !pinPresses) note("pin-window");
+        // Amazon may not listen yet when its window opens: the same link again after 1.5 s, three times at most.
+        if (
+          links.length === 1 &&
+          (!pinLink || (link === pinLink && ticks - pinTick >= 4)) &&
+          pinPresses < 3 &&
+          known(link) &&
+          pressable(link)
+        ) {
+          selected = true;
+          pinLink = link;
+          pinTick = ticks;
+          pinPresses++;
+          if (__DEV__) note(`pin-link-${pinPresses}`);
+          if (!press(link, "step")) return verdict("manual");
+          return setTimeout(step, 600);
+        }
       }
     }
     if (target.provider === "flipkart-minutes") {

@@ -718,7 +718,8 @@ export function StorePage({
   ) => void;
   /** Set while the store list still shows an earlier Instamart refusal. */
   dropRefusal?: (() => void) | undefined;
-  close: () => void;
+  /** `atSignIn`: a checkout ended at the store's sign-in page, so nothing was ordered there. */
+  close: (atSignIn: boolean) => void;
   reduced: boolean;
 }) {
   const { width, height } = useWindowDimensions();
@@ -819,6 +820,19 @@ export function StorePage({
     observe?.(page.provider, "recheck");
     setUri("https://www.amazon.in/");
     return true;
+  }
+  /** Now's home sends a guest to a sign-in page. The PIN needs none on amazon.in, so there the set-up goes on. */
+  function sentGuest(url: string) {
+    if (
+      !sync ||
+      page.provider !== "amazon-now" ||
+      !signInRedirect(page.uri, url)
+    )
+      return false;
+    // Already on its way there: this is still the page it leaves.
+    return addressUrl === page.uri
+      ? goToAmazon()
+      : !opened.current && !halted.current;
   }
   /** The address the page shows now: a store moves on by itself. */
   const shown = useRef(page.uri);
@@ -1578,6 +1592,8 @@ export function StorePage({
               stop("captcha");
               return setLoaded(true);
             }
+            // Android opens it by itself where the app didn't answer in time.
+            if (sentGuest(event.nativeEvent.url)) return;
             if (
               (background || (sync && dropRefusal)) &&
               !isLocationPage(event.nativeEvent.url)
@@ -1651,14 +1667,7 @@ export function StorePage({
           allowsBackForwardNavigationGestures: true,
           onShouldStartLoadWithRequest: (request) => {
             if (uri === EMPTY && request.url === EMPTY) return true;
-            if (
-              sync &&
-              page.provider === "amazon-now" &&
-              request.isTopFrame !== false &&
-              addressUrl === page.uri &&
-              signInRedirect(page.uri, request.url) &&
-              goToAmazon()
-            )
+            if (request.isTopFrame !== false && sentGuest(request.url))
               return false;
             if (background) {
               if (request.isTopFrame === false) return false;
@@ -1849,7 +1858,7 @@ export function StorePage({
       animationType={reduced ? "none" : "slide"}
       // iOS stops hidden store pages behind a "fullScreen" screen.
       presentationStyle="overFullScreen"
-      onRequestClose={close}
+      onRequestClose={() => close(checkoutLogin)}
       statusBarTranslucent
     >
       <SafeAreaView
@@ -1861,7 +1870,10 @@ export function StorePage({
           barStyle={scheme === "light" ? "dark-content" : "light-content"}
         />
         <Bar>
-          <Button accessibilityLabel={`Close ${name}`} onPress={close}>
+          <Button
+            accessibilityLabel={`Close ${name}`}
+            onPress={() => close(checkoutLogin)}
+          >
             <Icon name="close" />
           </Button>
           <View style={s.heading}>
