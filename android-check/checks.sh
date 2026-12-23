@@ -39,6 +39,7 @@ start_metro() {
 }
 say() { tee -a "$out/summary.txt"; }
 report() { node android-check/summarize.mjs "$@" | say; }
+# The store page brings its storefront back once the prices are checked, so lingering loads it twice.
 # fixture <group> <mode> <what must happen> [stores] [actions per run] [loads per run] [linger ms]
 fixture() {
   local stores=${4:-$three} log="$out/$1-$2.log"
@@ -77,8 +78,8 @@ if wanted 2b; then
   fixture 2b reload-search "reload: old reply refused, new one counts" "" 1 2
 fi
 if wanted after; then
-  fixture after after-location "new address right after the reply" "" 1 1 4000
-  fixture after after-search "new address right after the reply" "" 1 1 4000
+  fixture after after-location "new address right after the reply" "" 1 2 4000
+  fixture after after-search "new address right after the reply" "" 1 2 4000
 fi
 if wanted 1c; then
   fixture 1c code-location+search "another job's code is refused" "" 2

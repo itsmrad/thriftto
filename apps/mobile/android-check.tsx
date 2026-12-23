@@ -27,7 +27,11 @@ function log(line: string) {
 }
 
 /** How a page changes, or is replaced, and what the library reports for it. */
-const CASES: Record<string, { path?: string; action?: string }> = {
+/** `action` runs 2 s after the page is up, `then` 1.2 s after that. */
+const CASES: Record<
+  string,
+  { path?: string; action?: string; then?: string }
+> = {
   "real-load": {},
   "push-same": { action: "history.pushState(null,'',location.href)" },
   "push-query": { action: "history.pushState(null,'','/start?x=2')" },
@@ -36,6 +40,22 @@ const CASES: Record<string, { path?: string; action?: string }> = {
   "new-page": { action: "location.assign('/start?x=4')" },
   reload: { action: "location.reload()" },
   redirect: { action: "location.assign('/redirect')" },
+  "form-post": {
+    action:
+      "const f=document.createElement('form');f.method='post';f.action='/start?x=6';document.body.append(f);f.submit()",
+  },
+  "meta-refresh": {
+    action:
+      "document.head.insertAdjacentHTML('beforeend','<meta http-equiv=refresh content=\\'0;url=/start?x=9\\'>')",
+  },
+  "back-same-document": {
+    action: "history.pushState(null,'','/start?x=7')",
+    then: "history.back()",
+  },
+  "back-new-document": {
+    action: "location.assign('/start?x=8')",
+    then: "history.back()",
+  },
   "push-while-loading": { path: "/start?slow=1" },
   "frame-message": {
     action:
@@ -55,7 +75,7 @@ function Events({
 }) {
   const web = useRef<WebView>(null);
   const list = useRef<string[]>([]);
-  const { path, action } = CASES[name] ?? {};
+  const { path, action, then } = CASES[name] ?? {};
   function note(type: string, event: object) {
     const { url, ...rest } = event as Record<string, unknown>;
     const fields = [
@@ -75,21 +95,20 @@ function Events({
         .join(" "),
     );
   }
-  const act = useEffectEvent(() => {
+  const act = useEffectEvent((script: string) => {
     list.current.push("-- action");
-    if (action) web.current?.injectJavaScript(`${action};true;`);
+    web.current?.injectJavaScript(`${script};true;`);
   });
   const end = useEffectEvent(() => {
     log(`events ${JSON.stringify({ name, run, list: list.current })}`);
     next();
   });
   useEffect(() => {
-    const timers = [
-      action && setTimeout(act, 2_000),
-      setTimeout(end, 4_500),
-    ].filter(Boolean) as ReturnType<typeof setTimeout>[];
+    const timers = [setTimeout(end, 4_500)];
+    if (action) timers.push(setTimeout(act, 2_000, action));
+    if (then) timers.push(setTimeout(act, 3_200, then));
     return () => timers.forEach(clearTimeout);
-  }, [action]);
+  }, [action, then]);
   return (
     <View style={{ flex: 1 }}>
       <Text>
