@@ -2656,6 +2656,155 @@ test("a check met by a search takes that store out of the setup that is waiting"
   await openStores(ui);
   ui.label(new RegExp(`^Blinkit, ${check}`));
 });
+/** One product each store's reader could report. */
+const eggs = (provider) => {
+  const [productUrl, productId] = {
+    blinkit: ["https://blinkit.com/prn/eggs/prid/123", "123"],
+    zepto: [
+      "https://www.zepto.com/pn/eggs/pvid/12345678-abcd-4123-8abc-123456789abc",
+      "12345678-abcd-4123-8abc-123456789abc",
+    ],
+    instamart: [
+      "https://www.swiggy.com/instamart/item/SAMPLE1234",
+      "SAMPLE1234",
+    ],
+    bigbasket: ["https://www.bigbasket.com/pd/123456/sample-eggs", "123456"],
+    jiomart: ["https://www.jiomart.com/product/sample-eggs-abc123-999", "999"],
+    "amazon-now": ["https://www.amazon.in/dp/SAMPLE1234", "SAMPLE1234"],
+    "flipkart-minutes": [
+      "https://www.flipkart.com/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890",
+      "SAMPLE1234567890",
+    ],
+  }[provider];
+  return {
+    productUrl,
+    productId,
+    label: "Sample Eggs",
+    variant: "White",
+    pack: "6 pieces",
+    priceInr: "49",
+    available: true,
+    ...(["bigbasket", "jiomart"].includes(provider) && { quickService: true }),
+  };
+};
+/** The user's own search, answered by every store it opens. */
+async function searchAll(ui, words, page, session) {
+  await ui.change("Search groceries", words);
+  await ui.press("Compare prices");
+  const asked = [];
+  for (let i = 0; i < 20; i++) {
+    const [web] = ui.webs();
+    if (!web) break;
+    const provider = PROVIDERS.find((store) =>
+      new URL(web.source.uri).hostname.endsWith(domains[store]),
+    );
+    asked.push(provider);
+    await ui.capture(
+      // Amazon Now's search starts from its home page.
+      domains[provider].replace("amazon.in", "amazon"),
+      page === "ok" ? [eggs(provider)] : [],
+      page,
+      session,
+    );
+  }
+  assert.deepEqual(asked.toSorted(), [...PROVIDERS].toSorted(), words);
+}
+const everyConnected = "Connect your stores. 7 of 7 connected";
+
+test("a sign-in asked for at one product doesn't cost a guest the store: the next search has its price, without a tap", async (t) => {
+  const ui = await launch(t, false, PROVIDERS);
+  await searchAll(ui, "milk", "login");
+  assert.equal(count(ui), everyConnected);
+  await openStores(ui);
+  for (const provider of PROVIDERS)
+    ui.label(
+      new RegExp(
+        `^${STORES[provider].name}, Sign in on the store. Sign in required for prices`,
+      ),
+    );
+  await ui.press("Close store list");
+  await searchAll(ui, "eggs", "ok", "guest");
+  assert.deepEqual(loadsByStore(ui), each(2));
+  await openStores(ui);
+  for (const provider of PROVIDERS)
+    ui.label(new RegExp(`^${STORES[provider].name}, Connected. Guest`));
+  assert.doesNotMatch(ui.text(), /Sign in required/);
+});
+
+test("a store that really wants a sign-in is loaded once for each search the user makes, and never by the app itself", async (t) => {
+  const ui = await launch(t, false, PROVIDERS);
+  for (const [i, words] of ["milk", "eggs"].entries()) {
+    await searchAll(ui, words, "login");
+    await ui.tick(600_000);
+    assert.deepEqual(loadsByStore(ui), each(i + 1), words);
+  }
+  assert.equal(count(ui), everyConnected);
+});
+
+test("Amazon Now goes on to its guest listing after a sign-in redirect: one more page, in the same search", async (t) => {
+  const ui = await launch(t, false, ["amazon-now"]);
+  for (const [i, words] of ["milk", "eggs"].entries()) {
+    await ui.change("Search groceries", words);
+    await ui.press("Compare prices");
+    const [web] = ui.webs();
+    await redirect("/ap/signin")(ui, web);
+    assert.equal(ui.webs().length, 1);
+    await ui.capture("amazon", [], "login");
+    await ui.tick(600_000);
+    assert.equal(loadsByStore(ui)["amazon-now"], 2 * (i + 1), words);
+  }
+});
+
+for (const browsing of [false, true])
+  test(`a search the app repeats once another store is set up${browsing ? " and the search box is left" : ""} doesn't ask a store again that wanted a sign-in`, async (t) => {
+    const ui = await launch(t, false, ["blinkit", "zepto"]);
+    await ui.search();
+    await ui.capture("blinkit", [], "login");
+    await ui.capture("zepto", unreadable);
+    const { blinkit, zepto } = loadsByStore(ui);
+    await ui.press(/^Zepto: /);
+    if (browsing) await act(async () => ui.label("Search groceries").onFocus());
+    await ui.load(pageOf(ui, "zepto"));
+    await ui.press("Done with Zepto");
+    await answerSync(ui, () => pageOf(ui, "zepto"), "synced");
+    await ui.capture("zepto", [milk("zepto", 0, 30)]);
+    if (browsing) await act(async () => ui.label("Search groceries").onBlur());
+    await ui.tick(1_000);
+    // The page, its place and price check, then the search once more.
+    await ui.capture("zepto", [milk("zepto", 0, 30)]);
+    assert.deepEqual(uris(ui), [], "both stores have answered");
+    assert.ok(loadsByStore(ui).zepto > zepto);
+    assert.equal(loadsByStore(ui).blinkit, blinkit);
+    // Its answer stays, and the user's own search asks it again.
+    if (!browsing) ui.label(/^Blinkit: Sign in on the store/);
+    await ui.search();
+    assert.equal(loadsByStore(ui).blinkit, blinkit + 1);
+  });
+
+test("a setup that reads a store's prices ends the sign-in it asked for in a search", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [], "login");
+  await openStores(ui);
+  await placed(ui, pageOf(ui, "blinkit"));
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  ui.label(/^Blinkit, Connected/);
+});
+
+test("a store that wanted a sign-in and changed its address isn't looked at again by the app itself", async (t) => {
+  const ui = await launch(t, false, ["flipkart-minutes"]);
+  await ui.search();
+  await moveMinutes(ui, "flipkart.com/search");
+  await ui.capture("flipkart.com/search", [], "login");
+  const loads = ui.loads.length;
+  await ui.tick(600_000);
+  assert.equal(ui.loads.length, loads);
+  assert.deepEqual(uris(ui), []);
+});
+
 test("a visible store page that meets a check waits for the user's tap", async (t) => {
   const ui = await syncEvery(t, redirect("/challenge"));
   await ui.press(/^Zepto, /);

@@ -4266,7 +4266,7 @@ test("a scoped quantity readback confirms just the reserved item without another
   act(() => renderer.unmount());
 });
 
-test("a timeout or load error reports the failure without disconnecting a verified store", () => {
+test("a timeout, a load error or a sign-in reports the failure without disconnecting a verified store", () => {
   let search!: Parameters<typeof startSearch>[0];
   const record = test.mock.fn();
   const { renderer, find, press } = renderScreen(
@@ -4303,9 +4303,9 @@ test("a timeout or load error reports the failure without disconnecting a verifi
   act(() =>
     search.update("blinkit", { status: "attention", reason: "login", url }),
   );
-  assert.equal(record.mock.callCount(), 1);
-  assert.equal(record.mock.calls[0]?.arguments[0], "blinkit");
-  assert.equal(record.mock.calls[0]?.arguments[1], "login");
+  // It may be asked for at one product only: the next search asks the store again.
+  assert.equal(find("results").props.results.blinkit.reason, "login");
+  assert.equal(record.mock.callCount(), 0);
   act(() => renderer.unmount());
 });
 

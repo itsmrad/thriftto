@@ -1921,7 +1921,8 @@ export function ConnectStores({
             ? "Signed in"
             : session === "guest"
               ? "Guest"
-              : session === "price-gate" && !on
+              : session === "price-gate" &&
+                  (!on || (attention && connectionState(attention) === "login"))
                 ? "Sign in required for prices"
                 : "Sign-in status unknown";
         // A failed search never reads "Connected", and a check or a refusal shows either way.

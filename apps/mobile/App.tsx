@@ -597,7 +597,7 @@ function Compare() {
   const [cartOpen, setCartOpen] = useState(false);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
-  // Never a look on its own at a store that refused or wanted a check.
+  // Never a look on its own at a store that refused, wanted a check or asked for a sign-in.
   const rechecks = doubted.filter(
     (provider) =>
       connected.includes(provider) &&
@@ -782,10 +782,17 @@ function Compare() {
   ) {
     if (!providers.length) return;
     const starting = onFirstPage(asked ? providers : [], clearStops);
+    // A search the app repeats keeps the answer of a store that asked for a sign-in: only the user's own asks it again.
+    const before = (provider: Provider) => {
+      const stop = asked || report ? undefined : stops[provider];
+      return stop && connectionState(stop) === "login" ? stop : undefined;
+    };
     const score = relevance(next);
     if (providers.includes("instamart")) setRefusal(undefined);
     setStoreResults(
-      Object.fromEntries(providers.map((provider) => [provider, "loading"])),
+      Object.fromEntries(
+        providers.map((provider) => [provider, before(provider) ?? "loading"]),
+      ),
     );
     setFound([]);
 
@@ -793,7 +800,7 @@ function Compare() {
       parallel: PRODUCTION_PARALLEL,
       ...(pin ? { pin } : {}),
       query: next,
-      connected: providers,
+      connected: providers.filter((provider) => !before(provider)),
       mount: (active) => {
         starting(active);
         setJobs(active);
@@ -810,7 +817,10 @@ function Compare() {
             (outcome.reason === "error" ||
               outcome.reason === "quickService" ||
               instamartRefused(provider, outcome)));
-        if (verify || !inconclusive) record(provider, state);
+        // It may be asked for at one product only, so the store stays connected and the next search asks again.
+        if (state === "login" && !verify)
+          setStops((all) => ({ [provider]: outcome, ...all }));
+        else if (verify || !inconclusive) record(provider, state);
         let result = outcome;
         if (outcome.status === "found") {
           const items = verify ? outcome.items : outcome.items.filter(score);
@@ -1276,6 +1286,9 @@ function Compare() {
       dropPrices(provider);
     else if (old && !replied(old)) dropResult(provider);
     setDoubted((stores) => stores.filter((store) => store !== provider));
+    // Its prices were read since, so no sign-in was needed.
+    const stop = stops[provider];
+    if (stop && connectionState(stop) === "login") clearStops([provider]);
     connect(provider, pinNotShown);
   }
 
