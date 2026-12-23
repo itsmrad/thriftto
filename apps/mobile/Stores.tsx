@@ -32,6 +32,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
+import { amazonPlacePage, samePlacePage } from "./amazon-press";
 import {
   bridge,
   canInspect,
@@ -217,6 +218,7 @@ function noteRefusal(provider: Provider, refused: boolean) {
   instamartBlockedUntil = Date.now() + 60_000;
   return true;
 }
+const EMPTY = "about:blank";
 const refusedStatus = (status: number) => [403, 429].includes(status);
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
@@ -797,10 +799,22 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
+  /** Amazon Now's way to amazon.in: whether to ask who is there, and what it said. */
+  const askAccount = useRef(false);
+  const signedIn = useRef(false);
+  /** False after a check or a refusal: only the user's own retry goes there again. */
+  function goToAmazon() {
+    if (halted.current) return false;
+    clearTimeout(silence.current);
+    opened.current = false;
+    observe?.(page.provider, "recheck");
+    setUri("https://www.amazon.in/");
+    return true;
+  }
   /** The address the page shows now: a store moves on by itself. */
   const shown = useRef(page.uri);
   const isLocationPage = (url: string) =>
-    url === addressUrl ||
+    samePlacePage(url, addressUrl) ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
@@ -918,6 +932,8 @@ export function StorePage({
   /** Loads the store's page once more, from the start. */
   function reload() {
     halted.current = false;
+    askAccount.current = signedIn.current = false;
+    begun.current = {};
     settled.current = false;
     opened.current = false;
     restarted.current = false;
@@ -979,6 +995,7 @@ export function StorePage({
           ...(!isLocationPage(activeUrl.current) && { moved: true }),
           ...(point && { hasPoint: true }),
           ...(pressed.current && { shared: pressed.current }),
+          ...(askAccount.current && { askAccount: true }),
           check: check || checkOnly,
           ...(checkOnly && { waits: true }),
           ...(done && { done: true }),
@@ -989,7 +1006,7 @@ export function StorePage({
       setNotice(`Checking ${locality} on ${name}…`);
     }
     storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
+      `(()=>{if(window!==top||${amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
   /** The page stayed empty. That is no work for the user, and the set-up doesn't load it again by itself. */
@@ -1081,6 +1098,12 @@ export function StorePage({
               page.provider,
               `prices: ${outcome.status === "attention" ? outcome.reason : outcome.status}`,
             );
+          if (
+            page.provider === "amazon-now" &&
+            (stopped(outcome) ||
+              (outcome.status === "attention" && outcome.busy))
+          )
+            halted.current = true;
           // Nothing the page does by itself after a check or a refusal checks it again.
           if (background || stopped(outcome)) settled.current = true;
           unverified(state, outcome);
@@ -1123,8 +1146,44 @@ export function StorePage({
     if (located !== undefined && !busy) finish(located);
   });
   useEffect(() => resume(), []);
+  /** How often Amazon Now's page began or ended a load in this set-up, and when it last did. */
+  const begun = useRef<Record<string, { count: number; at: number }>>({});
+  /** Whether that page has loaded itself again more than twice. Then the set-up ends, and only the user's tap starts another. */
+  function endless(kind: "start" | "load", url: string) {
+    if (page.provider !== "amazon-now" || !sync) return false;
+    if (url === EMPTY) return true;
+    const key = `${kind} ${url.split(/[?#]/)[0]}`;
+    const last = begun.current[key];
+    const now = Date.now();
+    // On the open page the user may choose a place again, which loads it too: that takes longer.
+    const count =
+      last && (background || now - last.at < 30_000) ? last.count + 1 : 1;
+    begun.current[key] = { count, at: now };
+    if (count <= 3 || halted.current || settled.current) return false;
+    verification.current?.cancel();
+    verification.current = undefined;
+    channel.current = "";
+    // An unanswered question about the page would hold back the next load.
+    identity.ask(null, page.uri, undefined, undefined);
+    setSyncing(false);
+    if (background) fallback("address", false, false, "page kept loading");
+    else {
+      setUri(EMPTY);
+      setRetry(true);
+      setNotice(`Couldn’t finish location on ${name}. Tap Retry.`);
+    }
+    halted.current = true;
+    return true;
+  }
+  /** Android can report one page's start twice: the second is taken back. */
+  function sameStart(url: string) {
+    const last = begun.current[`start ${url.split(/[?#]/)[0]}`];
+    if (last) last.count--;
+  }
   function beginLocation(url: string) {
     clearTimeout(silence.current);
+    // After a check, a refusal or a 503 nothing is read or pressed.
+    if (halted.current) return;
     if (
       !sync ||
       !isLocationPage(url) ||
@@ -1132,9 +1191,9 @@ export function StorePage({
       settled.current
     )
       return;
-    if (channel.current && activeUrl.current === url) return;
+    if (channel.current && samePlacePage(activeUrl.current, url)) return;
     activeUrl.current = url;
-    syncLocation(opened.current && url === addressUrl);
+    syncLocation(opened.current && samePlacePage(url, addressUrl));
     opened.current = true;
   }
   const verificationPages = (
@@ -1142,7 +1201,7 @@ export function StorePage({
       <HiddenPages
         jobs={jobs}
         report={verification.current?.event}
-        guestNow={addressUrl !== page.uri}
+        guestNow={addressUrl !== page.uri && !signedIn.current}
       />
     </PlaceWatchContext>
   );
@@ -1176,15 +1235,26 @@ export function StorePage({
             },
           }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
-            if (same) return;
+            if (same) return sameStart(nativeEvent.url);
             if (nativeEvent.url) shown.current = nativeEvent.url;
+            // Counted before the page says whether it is a new one: a page that loads itself again may never say.
+            if (same === undefined && endless("start", nativeEvent.url)) return;
             if (sync && !design.ios && same === undefined) {
+              // After a check or a refusal nothing is put into Amazon's page.
+              const over = page.provider === "amazon-now" && halted.current;
               const from =
-                nativeEvent.url === activeUrl.current && channel.current;
+                !over &&
+                samePlacePage(nativeEvent.url, activeUrl.current) &&
+                channel.current;
               if (from) channel.current = randomUUID();
               const code = from ? { from, to: channel.current } : undefined;
               const decided = (is: boolean) => begin({ nativeEvent }, is);
-              identity.ask(storefront.current, page.uri, code, code && decided);
+              identity.ask(
+                over ? null : storefront.current,
+                page.uri,
+                code,
+                code && decided,
+              );
               if (code) return;
             }
             dropSignIn();
@@ -1228,7 +1298,7 @@ export function StorePage({
               // Android names only the sender's origin; the one-time code below ties the reply to this page.
               if (
                 !channel.current ||
-                (nativeEvent.url !== activeUrl.current &&
+                (!samePlacePage(nativeEvent.url, activeUrl.current) &&
                   (design.ios
                     ? // After a move without a load, iOS may still name the page as it was loaded.
                       !(
@@ -1288,6 +1358,12 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
+              if (state === "no-control" && goToAmazon()) {
+                askAccount.current = true;
+                return;
+              }
+              // Signed in there: go on as before, with the place unconfirmed.
+              if (state === "signed-in") signedIn.current = true;
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
@@ -1307,6 +1383,7 @@ export function StorePage({
               if (background && state !== "synced") read?.(header.current);
               if (
                 state === "synced" ||
+                state === "signed-in" ||
                 (state === "unknown" &&
                   addressUrl === page.uri &&
                   // On the open page the user first gets the chance to set the place.
@@ -1318,7 +1395,7 @@ export function StorePage({
                         .says !== "nothing")))
               ) {
                 dropRefusal?.();
-                finish(state === "unknown");
+                finish(state !== "synced");
                 return;
               }
               if (state === "no-header") return noHeader();
@@ -1341,11 +1418,13 @@ export function StorePage({
                 setNotice(
                   state === "login"
                     ? "Sign in to set location"
-                    : state === "tap-share"
-                      ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
-                      : page.provider === "instamart"
-                        ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
-                        : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                    : state === "unclear"
+                      ? connectionLabel(page.provider, "address")
+                      : state === "tap-share"
+                        ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
+                        : page.provider === "instamart"
+                          ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                          : `Finish location on ${name}. Choose ${locality} and tap Done.`,
                 );
             },
           }),
@@ -1367,7 +1446,9 @@ export function StorePage({
             if (settled.current) return;
             if (refusedStatus(nativeEvent.statusCode)) return stop("blocked");
             // A store too busy to answer isn't asked again by the set-up itself.
-            if (!background || nativeEvent.statusCode !== 503) return;
+            if (nativeEvent.statusCode !== 503) return;
+            if (page.provider === "amazon-now") halted.current = true;
+            if (!background) return;
             settled.current = true;
             channel.current = "";
             unverified("retry", {
@@ -1380,9 +1461,10 @@ export function StorePage({
           onLoad: function load(event) {
             shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
+            if (endless("load", shown.current)) return setLoaded(true);
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
-            if (settled.current) return setLoaded(true);
+            if (settled.current || halted.current) return setLoaded(true);
             if (checkRedirect(event.nativeEvent.url)) {
               stop("captcha");
               return setLoaded(true);
@@ -1451,19 +1533,16 @@ export function StorePage({
           style: s.web,
           allowsBackForwardNavigationGestures: true,
           onShouldStartLoadWithRequest: (request) => {
+            if (uri === EMPTY && request.url === EMPTY) return true;
             if (
               sync &&
               page.provider === "amazon-now" &&
               request.isTopFrame !== false &&
               addressUrl === page.uri &&
-              signInRedirect(page.uri, request.url)
-            ) {
-              clearTimeout(silence.current);
-              opened.current = false;
-              observe?.(page.provider, "recheck");
-              setUri("https://www.amazon.in/");
+              signInRedirect(page.uri, request.url) &&
+              goToAmazon()
+            )
               return false;
-            }
             if (background) {
               if (request.isTopFrame === false) return false;
               if (isLocationPage(request.url)) return true;
@@ -1767,6 +1846,7 @@ function HiddenPage({
       : undefined;
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
+  const loads = useRef(0);
   /** The switch met a refusal or a check, so the search page isn't loaded again. */
   const turnedBack = useRef(false);
   function turnBack(reason: "blocked" | "captcha") {
@@ -1806,14 +1886,21 @@ function HiddenPage({
       key={guestSearch}
       guestSearch={guestSearch}
       job={job}
+      starts={(by) => {
+        loads.current += by;
+      }}
       report={(id, event) => {
         if (
           !guestSearch &&
-          event.type === "error" &&
-          event.reason === "login" &&
+          // From the results page it would be a third load, and the same page again.
+          loads.current < 2 &&
           job.kind === "search" &&
           job.provider === "amazon-now" &&
-          job.storefrontQuery
+          job.storefrontQuery &&
+          // Sent to sign-in, or asked by a sheet over the page.
+          (event.type === "error"
+            ? event.reason === "login"
+            : event.type === "message" && event.data.includes('"sheet":true'))
         ) {
           report(id, { type: "loading", url: job.url, switched: true });
           setGuest(true);
@@ -1835,11 +1922,14 @@ function HiddenPage({
 function JobPage({
   job,
   guestSearch,
+  starts,
   report,
   switchAddress,
 }: {
   job: Job;
   guestSearch: string | undefined;
+  /** A page began to load, or that start was the same page once more. */
+  starts: (by: 1 | -1) => void;
   report: Report;
   switchAddress: ((url: string) => void) | undefined;
 }) {
@@ -2003,8 +2093,11 @@ function JobPage({
         : StyleSheet.absoluteFill,
     style: StyleSheet.absoluteFill,
     onLoadStart: function begin({ nativeEvent }, same?: boolean) {
-      if (same) started.current = nativeEvent.url;
-      if (same) return;
+      if (same) {
+        started.current = nativeEvent.url;
+        return starts(-1);
+      }
+      if (same === undefined) starts(1);
       if (same === false) injected.current = undefined;
       else if (!design.ios && channel.allows(nativeEvent.url)) {
         const decided = started.current

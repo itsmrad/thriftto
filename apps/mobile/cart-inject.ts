@@ -17,6 +17,7 @@ import type { ListingMap } from "./listing";
 import { lookAway, SURE_MS } from "./location-inject";
 import { pageState } from "./page-state";
 import { sensitivePath } from "./paths";
+import { refuses, saying } from "./press";
 import { parserFor } from "./store-parser";
 
 type CartWindow = Window & {
@@ -990,6 +991,9 @@ async function run(id: string, quantity: number, expected: string) {
       pageState(0) !== "ok" ||
       !current ||
       !pressable(current.button) ||
+      // The product's own name may say "order" or "buy".
+      (hostProvider(url) === "amazon-now" &&
+        refuses.test(saying(current.button, params?.label))) ||
       current.count !== before ||
       paise(current.priceInr) !== paise(expected)
     )

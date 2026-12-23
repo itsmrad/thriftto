@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
+import { amazonKnows } from "../amazon-press.ts";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { lowest } from "../grid.ts";
@@ -310,7 +311,7 @@ function run(provider: Provider, mode = "match", places?: string[]) {
         '<div id="GLUXMobilePostalCodeLink"><a>Enter PIN</a></div><button>Sign in</button>';
       const showInput = () => {
         section.innerHTML =
-          '<input id="GLUXZipUpdateInput"><div class="GLUX_Full_Width_Mobile_Zip"><input type="submit"></div>';
+          '<input id="GLUXZipUpdateInput"><div class="GLUX_Full_Width_Mobile_Zip"><input type="submit" value="Apply"></div>';
         section
           .querySelector("[type=submit]")
           ?.addEventListener("click", () => {
@@ -550,7 +551,7 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
   ]);
   assert.deepEqual(run("amazon-now", "disappear"), [
     "open",
-    "thriftto-location:test:manual",
+    "thriftto-location:test:no-control",
   ]);
   for (const provider of ["zepto", "flipkart-minutes"] as const)
     assert.deepEqual(run(provider, "mobile"), [
@@ -677,6 +678,11 @@ test("a page hands over its header as it stands, for the user to judge", () => {
   for (const provider of PROVIDERS) {
     const places: string[] = [];
     run(provider, "names", places);
+    // From Now's home the app goes on to amazon.in, and hands over what stands there.
+    if (provider === "amazon-now") {
+      assert.deepEqual(places, []);
+      continue;
+    }
     assert.equal(places.length, 1, provider);
     const { text, label, parts } = JSON.parse(places[0] ?? "");
     assert.match(text, /Sample Heights, Flat 1/);
@@ -1587,8 +1593,9 @@ test("saved-address stores recognize a visible delivery PIN without a selector",
     assert.deepEqual(run(provider, "deliver"), [
       "thriftto-location:test:synced",
     ]);
+    // Nothing there to open: on Now's home that sends the setup on to amazon.in.
     assert.deepEqual(run(provider, "unknown"), [
-      "thriftto-location:test:unknown",
+      `thriftto-location:test:${provider === "amazon-now" ? "no-control" : "unknown"}`,
     ]);
   }
 });
@@ -1598,6 +1605,7 @@ test("step traces are debug-only and name each step", () => {
   const traces = run("blinkit", "debug").filter((line) =>
     line.includes("trace:"),
   );
+  assert.doesNotMatch(traces.join(""), /confidential|42|sample area|400001/i);
   const data = traces.map((line) => JSON.parse(line.split("trace:")[1] ?? ""));
   assert.deepEqual(
     data.map((row) => row.step),
@@ -3037,6 +3045,444 @@ test("Blinkit's header without an area or PIN reads as not confirmed, so its pri
   assert.equal(lowest(pack, now, ["blinkit"])?.item.provider, "zepto");
 });
 
+const nowHome = "https://www.amazon.in/tez/browse/home";
+/** One run of the location script, on Amazon unless told: what it says, and what it taps. */
+function onAmazon(
+  html: string,
+  {
+    url = "https://www.amazon.in/",
+    /** Where the page really is, if Amazon changed its address. */
+    at = url,
+    script = locationScript,
+    later = "",
+    check = false,
+    readAgain = false,
+    provider = "amazon-now",
+    link = '<a id="GLUXMobilePostalCodeLink">Enter a pincode</a>',
+  }: Partial<{
+    url: string;
+    at: string;
+    script: string;
+    later: string;
+    check: boolean;
+    readAgain: boolean;
+    provider: Provider;
+    link: string;
+  }> = {},
+) {
+  const { document, window: dom } = parseHTML(
+    `<html><body>${html}${link}</body></html>`,
+  );
+  const posted: string[] = [];
+  const tapped: string[] = [];
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.defineProperty(dom.HTMLElement.prototype, "innerText", {
+    configurable: true,
+    get(this: Element) {
+      return this.textContent;
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  document.addEventListener("click", (event) =>
+    tapped.push((event.target as Element).id),
+  );
+  // Pages share one prototype, and an earlier test may have replaced its click.
+  dom.HTMLElement.prototype.click = function (this: Element) {
+    this.dispatchEvent(new dom.Event("click", { bubbles: true }));
+  };
+  const window = {
+    // The header it hands over is for the user's eyes, and has its own tests.
+    ReactNativeWebView: { postMessage: answers(posted) },
+  };
+  let waits = 0;
+  runInNewContext(script, {
+    window,
+    top: window,
+    document,
+    location: { href: at, pathname: new URL(at).pathname },
+    target: {
+      provider,
+      ...area,
+      url,
+      token: "test",
+      check,
+      waits: readAgain,
+      ...(new URL(url).pathname === "/" && { askAccount: true }),
+    },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => {
+      if (++waits === 5) document.body.insertAdjacentHTML("afterbegin", later);
+      fn();
+    },
+  });
+  Reflect.deleteProperty(dom.HTMLElement.prototype, "innerText");
+  const said = posted.map((text) =>
+    text.replace("thriftto-location:test:", ""),
+  );
+  return { said, last: said.at(-1), tapped };
+}
+
+const account = (text: string) => `<a id="nav-link-accountList">${text}</a>`;
+const signIn = account("Hello, sign in Account & Lists");
+
+test("amazon.in is touched only for a guest, and only after its account control says so", () => {
+  const link = "GLUXMobilePostalCodeLink";
+  for (const guest of [
+    onAmazon(signIn),
+    // A control that comes late.
+    onAmazon("", { later: signIn }),
+  ])
+    assert.ok(guest.tapped.includes(link), guest.said.join());
+  for (const [page, word] of [
+    [account("Hello, Zorblax"), "signed-in"],
+    ["", "unclear"],
+    [account("Zorblax ›"), "unclear"],
+    [
+      `${account("Hello, Zorblax")}<a id="nav-button-avatar">Sign in</a>`,
+      "unclear",
+    ],
+    // A sign-in button elsewhere on the page is not the account control.
+    ["<button>Sign in</button>", "unclear"],
+    // A check page is read before the account.
+    [`${signIn}<input id="captchacharacters">`, "captcha"],
+  ] as const) {
+    const run = onAmazon(page);
+    assert.equal(run.last, word, page);
+    assert.deepEqual(run.tapped, [], page);
+  }
+});
+
+test("the name on Amazon's account control is in no message", () => {
+  const named = `<header><nav>${account("Hello, Zorblax")}<span id="nav-greeting-location">Deliver to Zorblax - Sample City</span><a id="nav-logobar-greeting">Zorblax ›</a></nav></header>`;
+  for (const url of ["https://www.amazon.in/", nowHome])
+    for (const script of [locationScript, locationDebugScript]) {
+      const { said } = onAmazon(named, { url, script });
+      assert.doesNotMatch(said.join(" "), /zorblax/i);
+      assert.ok(said.length);
+    }
+});
+
+test("Now's home with no place control goes to amazon.in, unless it says signed in", () => {
+  assert.equal(onAmazon("", { url: nowHome }).last, "no-control");
+  assert.equal(onAmazon(signIn, { url: nowHome }).last, "no-control");
+  assert.equal(
+    onAmazon(account("Hello, Zorblax"), { url: nowHome }).last,
+    "unknown",
+  );
+});
+
+test("Now's home with a place control that leads nowhere goes on to amazon.in too", () => {
+  const block = (text: string) => `<div id="glow-ingress-block">${text}</div>`;
+  const sheet = '<div role="dialog">Sign in to see your addresses</div>';
+  const nowhere = [
+    block("Delivery to somewhere"),
+    "<button>Select location</button>",
+    // Another PIN stays on the header.
+    block("Delivering to 560001"),
+    // The control's sheet offers nothing to set a place with.
+    `${block("Delivery to somewhere")}${sheet}`,
+  ];
+  for (const page of nowhere) {
+    assert.equal(onAmazon(page, { url: nowHome }).last, "no-control", page);
+    const signed = `${account("Hello, Zorblax")}${page}`;
+    assert.notEqual(
+      onAmazon(signed, { url: nowHome }).last,
+      "no-control",
+      signed,
+    );
+  }
+  // An offered saved address is the store's own way, also when none matches.
+  const saved = `${block("Delivery to somewhere")}<div role="dialog"><div data-testid="saved-address">560001</div></div>`;
+  assert.equal(onAmazon(saved, { url: nowHome }).last, "manual");
+  // amazon.in's PIN link leading nowhere asks for the address, never for a sign-in.
+  assert.equal(onAmazon(signIn).last, "unknown");
+});
+
+test("Now's home offering a guest a sign-in for saved addresses still sends the app on", () => {
+  const offer = "<div>Log in to see your saved addresses</div>";
+  assert.equal(onAmazon(offer, { url: nowHome }).last, "no-control");
+});
+
+test("on Now's home nothing that agrees to something is pressed, for a guest neither", () => {
+  const own = "Sample Area, Sample City 400001";
+  const cue = "<p>Log in to see your saved addresses</p>";
+  const sheet = (row: string) =>
+    `<div role="dialog" data-testid="address-bottom-sheet">${row}</div>`;
+  const shapes = {
+    button: (words: string) => `<button id="row">${words}</button>`,
+    "button on a sheet": (words: string) =>
+      sheet(`<div role="button" id="row">${words}</div>`),
+    row: (words: string) => sheet(`<div role="option" id="row">${words}</div>`),
+    address: (words: string) =>
+      sheet(`<div data-testid="saved-address" id="row">${words}</div>`),
+  };
+  for (const [name, shape] of Object.entries(shapes))
+    for (const before of ["", cue]) {
+      const tapped = (words: string) =>
+        onAmazon(before + shape(words), { url: nowHome }).tapped;
+      for (const words of [
+        "Allow",
+        "Continue",
+        "I accept the terms",
+        `Use ${own} and accept terms`,
+        `Allow ${own}`,
+        `Continue with ${own}`,
+      ])
+        assert.deepEqual(tapped(words), [], `${name}: ${words}`);
+      // A known address row without such words is pressed, so the words are what stops it.
+      assert.deepEqual(
+        tapped(own),
+        name.startsWith("button") ? [] : ["row"],
+        name,
+      );
+    }
+});
+
+test("amazon.in's PIN link and Apply are pressed only while they say so themselves", () => {
+  const press = (link: string, apply: string) => {
+    const { document } = parseHTML(
+      `<html><body><p id="GLUXMobilePostalCodeLink"><a id="link">${link}</a></p><div id="GLUXZipUpdate"><input type="submit" id="apply" ${apply}><span id="says">Accept terms</span></div></body></html>`,
+    );
+    return ["#link", "#apply"].map((id) => {
+      const control = document.querySelector(id);
+      assert.ok(control);
+      return amazonKnows(control, "https://www.amazon.in/");
+    });
+  };
+  assert.deepEqual(press("Enter a pincode", 'value="Apply"'), [true, true]);
+  assert.deepEqual(press("Update location", 'aria-label="Submit"'), [
+    true,
+    true,
+  ]);
+  for (const [link, apply] of [
+    ["Accept terms", 'value="Accept terms"'],
+    ["Place order", 'value="Place order"'],
+    ["Open app", 'value="Open app"'],
+    ["Sign in to see your addresses", 'value="Sign in"'],
+    ["Enter a pincode and accept terms", 'aria-labelledby="says"'],
+    ["", ""],
+  ] as const) {
+    assert.deepEqual(press(link, apply), [false, false], link);
+    // The step itself leaves such a link alone, too.
+    assert.deepEqual(
+      onAmazon(signIn, {
+        link: `<a id="GLUXMobilePostalCodeLink">${link}</a>`,
+      }).tapped,
+      [],
+      link,
+    );
+  }
+});
+
+test("what Amazon adds behind its place pages' address changes nothing, and another page is none", () => {
+  const front = "https://www.amazon.in/";
+  const row =
+    '<div role="dialog"><div data-testid="saved-address" id="row">Sample Area, Sample City 400001</div></div>';
+  for (const [page, html, tapped, last] of [
+    [front, signIn, "GLUXMobilePostalCodeLink", undefined],
+    [nowHome, row, "row", undefined],
+    [nowHome, "", undefined, "no-control"],
+  ] as const) {
+    const plain = onAmazon(html, { url: page });
+    if (tapped) assert.ok(plain.tapped.includes(tapped), page);
+    if (last) assert.equal(plain.last, last);
+    // The app knew the new address, or the page changed it after that.
+    for (const more of ["?ref_=x", "#x", "?ref_=x#y"])
+      for (const url of [page, page + more])
+        assert.deepEqual(
+          onAmazon(html, { url, at: page + more }),
+          plain,
+          `${url} ${more}`,
+        );
+    for (const other of [
+      `${front}gp/cart/view.html?ref_=x`,
+      `${front}tez/browse/search?ref_=x`,
+      `${nowHome}/more?ref_=x`,
+      `${page}#/login`,
+      `${page}?ref_=x#!/login`,
+      "https://amazon.in/?ref_=x",
+      "https://www.amazon.in.example.com/?ref_=x",
+      page === front ? `${nowHome}?ref_=x` : `${front}?ref_=x`,
+    ]) {
+      const moved = onAmazon(html, { url: page, at: other });
+      assert.deepEqual([moved.tapped, moved.said], [[], []], other);
+    }
+    assert.deepEqual(
+      onAmazon(html, { url: `${front}gp/cart/view.html?ref_=x` }).tapped,
+      [],
+    );
+  }
+});
+
+test("at Amazon only a control with known marks is pressed", () => {
+  const { document } = parseHTML(`<html><body>
+    <a id="other" href="/x">Deliver to 400001</a>
+    <button id="wordy">Deliver to Sample City 400001</button>
+    <button id="add">Add address</button>
+    <button id="opener">Select location</button>
+    <button id="wrap"><span id="glow-ingress-block">Deliver to 400001</span></button>
+    <div id="block"><div data-testid="delivery-address" id="place">400001</div></div>
+    <p id="GLUXMobilePostalCodeLink"><a id="pin">Enter a pincode</a></p>
+    <div id="GLUXZipUpdate"><input type="submit" aria-labelledby="says" id="apply"><span id="says">Apply</span><button id="more">Apply</button></div>
+    <div role="dialog"><button id="confirm">Deliver here</button><button id="order">Place order</button></div>
+    <div data-testid="saved-address" id="saved">Sample Area 400001</div>
+  </body></html>`);
+  const known = (href: string) =>
+    [...document.querySelectorAll("[id]")]
+      .filter((el) => amazonKnows(el, href))
+      .map((el) => el.id);
+  const opens = ["opener", "wrap", "glow-ingress-block", "place"];
+  assert.deepEqual(known("https://www.amazon.in/"), [
+    ...opens,
+    "GLUXMobilePostalCodeLink",
+    "pin",
+    "apply",
+  ]);
+  assert.deepEqual(known(nowHome), [...opens, "confirm", "saved"]);
+  for (const href of [
+    "https://www.amazon.in/tez/browse/search",
+    "https://www.amazon.in/gp/cart/view.html",
+    "https://example.com/",
+  ])
+    assert.deepEqual(known(href), [], href);
+});
+
+test("only Now's home sends the app on: amazon.in without a PIN link never answers no-control", () => {
+  const { last, tapped } = onAmazon(signIn, { link: "" });
+  assert.equal(last, "unknown");
+  assert.deepEqual(tapped, []);
+});
+
+test("a check run on Now's home waits for a PIN that its place control shows late", () => {
+  const run = onAmazon("<button>Select location</button>", {
+    url: nowHome,
+    check: true,
+    later: `<div id="glow-ingress-block">Delivering to ${area.pin}</div>`,
+  });
+  assert.equal(run.last, "synced");
+  assert.deepEqual(run.tapped, []);
+});
+
+test("a Continue shopping check is left alone: no tap, and Amazon Now goes no further", () => {
+  const check =
+    '<form action="/errors/validateCaptcha"><button id="go">Continue shopping</button></form>';
+  for (const url of ["https://www.amazon.in/", nowHome])
+    for (const page of [check, `${signIn}${check}`]) {
+      const { last, tapped } = onAmazon(page, { url });
+      assert.equal(last, "captcha", `${url} ${page}`);
+      assert.deepEqual(tapped, []);
+    }
+  // The words alone are not the check.
+  const offer = "<button>Continue shopping</button>";
+  assert.equal(onAmazon(offer, { url: nowHome }).last, "no-control");
+});
+
+test("after a reload of amazon.in the account is still read first", () => {
+  const header = `<div id="glow-ingress-block">Delivering to ${area.pin}</div>`;
+  const reloaded = (who: string) =>
+    onAmazon(`${account(who)}${header}`, { check: true });
+  const signed = reloaded("Hello, Zorblax");
+  assert.equal(signed.last, "signed-in");
+  assert.deepEqual(signed.tapped, []);
+  assert.equal(reloaded("Hello, sign in").last, "synced");
+});
+
+test("a name on the account control beside another Sign in is unclear, not a guest", () => {
+  const second = '<a id="nav-button-avatar">Sign in</a>';
+  for (const text of ["Zorblax ›", "नमस्ते, ज़ोरब्लैक्स"]) {
+    const run = onAmazon(`${account(text)}${second}`);
+    assert.equal(run.last, "unclear", text);
+    assert.deepEqual(run.tapped, [], text);
+  }
+  // Plain account words, or an icon alone, say nothing about who is there.
+  for (const text of ["Your Account", "Account & Lists", "<img>"])
+    assert.ok(
+      onAmazon(`${account(text)}${second}`).tapped.includes(
+        "GLUXMobilePostalCodeLink",
+      ),
+      text,
+    );
+});
+
+test("the development trace carries nothing of the store's page", () => {
+  const secret = "Hi, Zorblax 42 Quibble Street 560001";
+  const sheet = `<div role="dialog" class="zorblax-sheet" data-testid="zorblax-picker" aria-label="${secret}">
+    <input class="quibble" placeholder="${secret}" aria-label="${secret}" name="zorblax">
+    <div data-testid="saved-address" class="zorblax-row" role="option">${secret}</div>
+    <button class="zorblax-go" aria-label="${secret}">${secret}</button>
+    <zorblax-quibble role="zorblax" data-testid="quibble">${secret}</zorblax-quibble></div>`;
+  const page = (provider: Provider, open: boolean) =>
+    `${account("Hi, Zorblax")}${signIn}<header class="zorblax"><div ${headers[provider]}>Deliver to ${secret}</div><button aria-label="${secret}">${secret}</button></header>${open ? sheet : ""}`;
+  const runs = PROVIDERS.flatMap((provider) =>
+    [false, true].map((open) => ({
+      provider,
+      url: setupPage(provider, "address").uri,
+      html: page(provider, open),
+      check: false,
+    })),
+  );
+  for (const open of [false, true])
+    for (const html of [
+      page("amazon-now", open),
+      // A guest, and an account that stays unclear.
+      page("amazon-now", open).replace(account("Hi, Zorblax"), ""),
+    ])
+      runs.push({
+        provider: "amazon-now",
+        url: "https://www.amazon.in/",
+        html,
+        check: true,
+      });
+  const traced = runs.flatMap(({ html, ...options }) => {
+    const { said } = onAmazon(html, {
+      ...options,
+      script: locationDebugScript,
+    });
+    assert.doesNotMatch(said.join("\n"), /zorblax|quibble|560001|\b42\b/i);
+    return said.filter((line) => line.startsWith("trace:"));
+  });
+  assert.ok(traced.length >= runs.length);
+  for (const line of traced)
+    for (const [key, value] of Object.entries(JSON.parse(line.slice(6))))
+      if (key === "step") assert.match(String(value), /^[a-z-]+$/);
+      else assert.ok(["boolean", "number"].includes(typeof value), key);
+});
+
+test("the trace log takes only fixed words, yes or no and counts", (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  const dev = globalThis as { __DEV__?: boolean };
+  dev.__DEV__ = true;
+  t.after(() => delete dev.__DEV__);
+  const node = [{ button: "Zorblax", className: "zorblax", aria: "Zorblax" }];
+  logLocationTrace(
+    "amazon-now",
+    JSON.stringify({
+      step: "inspect",
+      suggestions: 2,
+      header: node,
+      pickerNodes: node,
+      more: "Zorblax",
+    }),
+  );
+  assert.equal(log.mock.callCount(), 1);
+  assert.doesNotMatch(String(log.mock.calls[0]?.arguments[0]), /zorblax/i);
+  // How Amazon Now's place step can end.
+  for (const step of ["no-control", "signed-in", "unclear"]) {
+    logLocationTrace("amazon-now", JSON.stringify({ step }));
+    assert.match(
+      String(log.mock.calls.at(-1)?.arguments[0]),
+      new RegExp(`"step":"${step}"`),
+    );
+  }
+});
+
 test("the place step reads a check or a refusal before sign-in and place", () => {
   for (const provider of ["zepto", "jiomart"] as const)
     for (const [mode, state] of [
@@ -3204,6 +3650,147 @@ test("under a sheet over the page a place is never taken and never left unproven
   }
 });
 
+test("a connected Amazon Now that is only read again never goes on to amazon.in", () => {
+  for (const [page, state] of [
+    ["", "unknown"],
+    [signIn, "unknown"],
+    ["<button>Select location</button>", "unknown"],
+    ['<input type="tel" aria-label="Mobile number">', "unknown"],
+    // It names another place, so the user has to look.
+    ['<div id="glow-ingress-block">Delivering to 560001</div>', "manual"],
+  ] as const) {
+    const run = onAmazon(page, { url: nowHome, check: true, readAgain: true });
+    assert.equal(run.last, state, page);
+    assert.deepEqual(run.tapped, [], page);
+  }
+});
+
+test("a check or a refusal in words stops Amazon Now before its account and its place", () => {
+  const control = '<div id="glow-ingress-block">Delivery to somewhere</div>';
+  for (const [words, state] of [
+    ["Verify you are human", "captcha"],
+    ["Access Denied", "blocked"],
+  ])
+    for (const url of ["https://www.amazon.in/", nowHome])
+      for (const beside of [
+        "",
+        signIn,
+        control,
+        account("Hello, Zorblax"),
+        '<div role="dialog">Sign in to continue</div>',
+      ]) {
+        const { last, tapped } = onAmazon(`<p>${words}</p>${beside}`, { url });
+        assert.equal(last, state, `${url} ${beside}`);
+        assert.deepEqual(tapped, [], `${url} ${beside}`);
+      }
+});
+
+test("Amazon's check or refusal in another shape stops Now too, and never leads on to amazon.in", () => {
+  const milk = "<p>Milk ₹27</p>";
+  for (const [page, state] of [
+    ["<form>Enter the characters you see below<input></form>", "captcha"],
+    ["<p>Type the characters you see in this image</p>", "captcha"],
+    ['<div class="a-captcha-box">Continue shopping</div>', "captcha"],
+    ["<p>Confirm that you're not a robot</p>", "captcha"],
+    ["<p>Press &amp; Hold</p>", "captcha"],
+    ["<h1>Too Many Requests</h1>", "blocked"],
+    ['<div role="dialog">Access Denied</div>', "blocked"],
+    ['<div role="alertdialog">You are blocked</div>', "blocked"],
+    ['<div aria-modal="true">Too many requests</div>', "blocked"],
+  ] as const)
+    for (const url of ["https://www.amazon.in/", nowHome])
+      for (const beside of [
+        "",
+        milk,
+        signIn,
+        '<div id="glow-ingress-block">Delivery to somewhere</div>',
+      ]) {
+        const { last, tapped } = onAmazon(`${beside}${page}`, { url });
+        assert.equal(last, state, `${url} ${beside}${page}`);
+        assert.deepEqual(tapped, [], `${url} ${beside}${page}`);
+      }
+  // A product's name and a word about the phone's place are no refusal.
+  for (const page of [
+    "<p>Blocked drain cleaner ₹99</p>",
+    '<div role="dialog">Location access is blocked on this phone</div>',
+  ])
+    assert.equal(onAmazon(page, { url: nowHome }).last, "no-control", page);
+});
+
+test("a phone field beside Amazon Now's place is no sign-in; a password or code field is one", () => {
+  const phone = '<input type="tel" aria-label="Mobile number">';
+  const guest = onAmazon(`${signIn}${phone}`);
+  assert.deepEqual(guest.tapped, ["GLUXMobilePostalCodeLink"]);
+  assert.notEqual(guest.last, "login");
+  const control = '<div id="glow-ingress-block">Delivery to somewhere</div>';
+  for (const beside of [control, "", "<button>Select location</button>"]) {
+    const home = onAmazon(`${beside}${phone}`, { url: nowHome });
+    assert.equal(home.last, "no-control", beside);
+  }
+  for (const field of [
+    '<input type="password">',
+    '<input autocomplete="one-time-code">',
+  ])
+    for (const [url, beside] of [
+      ["https://www.amazon.in/", signIn],
+      [nowHome, control],
+    ] as const) {
+      const { last, tapped } = onAmazon(`${beside}${field}`, { url });
+      assert.equal(last, "login", `${url} ${field}`);
+      assert.deepEqual(tapped, [], `${url} ${field}`);
+    }
+});
+
+test("under a sheet that covers the page nothing of Amazon's place step is pressed or typed in", () => {
+  const sheet =
+    '<div role="dialog" box="0 0 400 800" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Welcome<button box="20 700 360 40">Continue</button></div>';
+  const page = {
+    [nowHome]:
+      '<div id="glow-ingress-block" box="0 60 400 40">Delivery to somewhere</div>',
+    "https://www.amazon.in/": `<a id="nav-link-accountList" box="300 0 100 40">Hello, sign in</a>
+      <a id="GLUXMobilePostalCodeLink" box="0 60 400 40">Enter a pincode</a>`,
+    // The PIN entry is open already.
+    "https://www.amazon.in/#open": `<a id="nav-link-accountList" box="300 0 100 40">Hello, sign in</a>
+      <div id="GLUXZipUpdate" box="0 200 400 100"><input id="GLUXZipUpdateInput" box="20 210 200 40"><input type="submit" value="Apply" box="240 210 100 40"></div>`,
+  };
+  for (const [at, html] of Object.entries(page))
+    for (const over of ["", sheet]) {
+      const url = at.replace("#open", "");
+      const { document, ...screen } = layout(`${html}${over}`);
+      const touched: string[] = [];
+      for (const kind of ["click", "input", "focus"])
+        document.addEventListener(kind, () => touched.push(kind), true);
+      const posted: string[] = [];
+      const window = {
+        ReactNativeWebView: {
+          postMessage: (text: string) => posted.push(text),
+        },
+      };
+      const dom = document.defaultView as unknown as typeof globalThis;
+      runInNewContext(locationScript, {
+        ...screen,
+        window,
+        top: window,
+        document,
+        location: { href: url, pathname: new URL(url).pathname },
+        target: {
+          provider: "amazon-now",
+          ...area,
+          url,
+          token: "test",
+          check: false,
+          ...(url !== nowHome && { askAccount: true }),
+        },
+        Event: dom.Event,
+        HTMLInputElement: dom.HTMLInputElement,
+        setTimeout: (fn: () => void) => fn(),
+      });
+      if (over) assert.deepEqual(touched, [], at);
+      else assert.ok(touched.length, at);
+      assert.doesNotMatch(posted.at(-1) ?? "", /synced|login/, at);
+    }
+});
+
 test("a Login link in a list placed below the header leaves a place that matches proven, at every store", () => {
   const look = (provider: Provider, header: string, check: boolean) => {
     const page = layout(
@@ -3296,6 +3883,33 @@ function looked(
   return posted.at(-1)?.replace("thriftto-location:test:", "");
 }
 
+test("two visible headers that name different places prove neither, at every store", () => {
+  const wrong: string[] = [];
+  for (const provider of PROVIDERS) {
+    const header = (words: string, top: number) =>
+      `<header box="0 ${top} 400 60"><div ${headers[provider]} box="20 ${top + 10} 300 40">${words}</div></header>`;
+    const ours = "Sector 5, Gurugram, Haryana 122009";
+    const look = (first: string, second: string) =>
+      looked(provider, header(first, 0) + header(second, 70), false);
+    // The header of before still stands there, and the new one says where the store delivers now.
+    for (const other of [
+      "Deliver to New Delhi",
+      "Deliver to New Delhi 110005",
+      "Deliver to Karol Bagh, New Delhi, Delhi",
+    ])
+      for (const [first, second] of [
+        [ours, other],
+        [other, ours],
+      ] as const)
+        if (look(first, second) === "synced")
+          wrong.push(`${provider}: ${first} | ${second}`);
+    // One that names no place, only a time, says nothing against ours. (The others refuse any second header.)
+    if (!["blinkit", "instamart", "jiomart"].includes(provider))
+      assert.equal(look(ours, "Delivery in 10 mins"), "synced", provider);
+  }
+  assert.deepEqual(wrong, []);
+});
+
 test("a visible check or refusal wins over a header that proves the place, at every store", () => {
   const sheet = (words: string, attrs: string) =>
     `<div ${attrs} box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${words}</div>`;
@@ -3358,6 +3972,8 @@ function setUp(
   pathname = "/",
 ) {
   const page = layout(body);
+  // Amazon's controls are known on its own place page only.
+  const href = provider === "amazon-now" ? nowHome : "https://example.com/";
   const posted: string[] = [];
   const pressed: string[] = [];
   page.document.addEventListener(
@@ -3375,12 +3991,15 @@ function setUp(
     top: window,
     Event: page.document.defaultView?.Event ?? Event,
     HTMLInputElement: page.document.createElement("input").constructor,
-    location: { href: "https://example.com/", pathname },
+    location: {
+      href,
+      pathname: pathname === "/" ? new URL(href).pathname : pathname,
+    },
     target: {
       provider,
       pin: "400001",
       locality,
-      url: "https://example.com/",
+      url: href,
       token: "test",
       check: false,
     },
@@ -3983,4 +4602,31 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
         pressed,
         `Minutes' own list ${name}`,
       );
+});
+
+test("Amazon Now's three confirm buttons are pressed on a plain card only", () => {
+  const ours = "Sample Area, Sample City 400001";
+  for (const button of [
+    "Confirm location",
+    "Use this location",
+    "Deliver here",
+  ]) {
+    const pressed = (words: string) =>
+      setUp(
+        listed("amazon-now", ours).replace(
+          /<\/div>$/,
+          `<div box="20 400 300 100"><p box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">${button}</button></div></div>`,
+        ),
+        "amazon-now",
+      ).pressed;
+    assert.deepEqual(pressed(ours), ["row", "confirm"], button);
+    for (const words of [
+      `${ours}. By going on you accept the terms`,
+      `${ours}. I agree to the policy`,
+      `${ours}. Pay ₹200`,
+      `${ours}. Place your order`,
+      "Other Area, Other City 400002",
+    ])
+      assert.deepEqual(pressed(words), ["row"], `${button} ${words}`);
+  }
 });
