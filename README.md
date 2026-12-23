@@ -123,7 +123,7 @@ sequenceDiagram
   participant R as Page reader
   U->>A: Type "milk"
   A->>Q: One job per connected store
-  loop Two pages at a time
+  loop Two pages at a time, plus one slow page for up to two minutes
     Q->>P: Open the store's own search page
     P->>R: Page text, at four stores also the store's search answer
     alt Prices are clear

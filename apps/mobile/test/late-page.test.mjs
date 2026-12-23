@@ -142,6 +142,27 @@ test("a new search and the store's own page replace a late page", async (t) => {
   assert.doesNotMatch(pages(ui, "swiggy")[0].source.uri, /query=curd/);
 });
 
+test("another store's late page leaves its place to Instamart's", async (t) => {
+  const ui = await launch(t, false, ["blinkit", "zepto", "instamart"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 31)]);
+  await ui.capture("zepto", nothingYet);
+  await ui.tick(1_000);
+  ui.label("Zepto: Loading prices");
+  await ui.capture("swiggy", nothingYet);
+  await ui.tick(20_000);
+  ui.label("Instamart: Loading prices");
+  ui.label(/^Zepto didn’t load/);
+  assert.equal(pages(ui, "zepto").length, 0);
+  assert.equal(pages(ui, "swiggy").length, 1);
+  await ui.tick(40_000);
+  await ui.capture("swiggy", [milk("instamart", 25)]);
+  ui.label("Instamart: 1 found");
+  await ui.tick(200_000);
+  assert.equal(loads(ui, "zepto"), 1);
+  assert.equal(loads(ui, "swiggy"), 1);
+});
+
 test("the price check on Instamart's own page waits as long", async (t) => {
   const ui = await launch(t, false, ["instamart"]);
   await ui.press(/^Connect your stores\./);

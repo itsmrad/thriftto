@@ -792,7 +792,7 @@ function lateSearch(t: TestContext, connected: Provider[]) {
 test("a slow page that lives gives its place to the next store and still counts once", (t) => {
   const { state, updates, alive, run } = lateSearch(t, [
     "blinkit",
-    "instamart",
+    "jiomart",
     "zepto",
     "bigbasket",
   ]);

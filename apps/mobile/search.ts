@@ -459,8 +459,14 @@ export function runJobs<T>(options: {
     const end = () => finish(job.id, run.last ?? options.timeout(job));
     if (!run.alive) return end();
     // Closed while it still loads: its reader's word so far is no answer.
-    if (options.late)
+    if (options.late) {
+      // Instamart is known to be slow: another store's late page leaves the place to it.
+      const other =
+        job.provider === "instamart" &&
+        [...active.values()].find((run) => run.release);
+      if (other) finish(other.job.id, options.timeout(other.job));
       run.release = takeLatePlace(() => finish(job.id, options.timeout(job)));
+    }
     if (!run.release && !options.patient) return end();
     run.extended = true;
     run.timer = timers.set(
