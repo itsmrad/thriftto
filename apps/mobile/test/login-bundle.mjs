@@ -10,18 +10,23 @@ const files = (path) =>
   statSync(path).isDirectory()
     ? readdirSync(path).flatMap((name) => files(join(path, name)))
     : [path];
-const bundle = files(folder)
-  .filter((path) => /\.(hbc|js)$/.test(path))
-  .map((path) => readFileSync(path).toString("latin1"))
-  .join("\n");
+const bundle = Buffer.concat(
+  files(folder)
+    // Metro's own address for a served bundle ends in .bundle.
+    .filter((path) => /\.(hbc|js|bundle)$/.test(path))
+    .map((path) => readFileSync(path)),
+);
+// Compiled bundles keep a string with any non-ASCII letter in UTF-16.
+const holds = (text) =>
+  bundle.includes(text) || bundle.includes(Buffer.from(text, "utf16le"));
 
 const real = ["https://book.olacabs.com", "https://accounts.olacabs.com"];
 const madeUp = ["127.0.0.1:8799", "localhost:8799", "MADE-UP PAGES"];
 const [wanted, unwanted] =
   flag === "--made-up" ? [madeUp, []] : [real, [...madeUp, "example.test"]];
 const wrong = [
-  ...wanted.filter((text) => !bundle.includes(text)).map((t) => `missing ${t}`),
-  ...unwanted.filter((text) => bundle.includes(text)).map((t) => `holds ${t}`),
+  ...wanted.filter((text) => !holds(text)).map((t) => `missing ${t}`),
+  ...unwanted.filter((text) => holds(text)).map((t) => `holds ${t}`),
 ];
 console.log(
   wrong.length ? wrong.join("\n") : `ok: ${folder} (${bundle.length} bytes)`,

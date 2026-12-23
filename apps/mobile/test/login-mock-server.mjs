@@ -1,20 +1,22 @@
 // Made-up sign-in and booking pages for trying the login check in the iPhone
 // simulator, with a counter of booking calls. Listens on this machine only.
-//   node apps/mobile/test/login-mock-server.mjs [after] [send]
+//   node apps/mobile/test/login-mock-server.mjs [after] [send] [delay ms]
 // after: ride | list | frame-same | frame-other | frame-sso (default ride)
 // send:  xhr | fetch | beacon | form | link | formblank | linkblank (default xhr)
+// delay: wait this long after a tap before the booking call (default 0)
 // The app must be started with THRIFTTO_LOGIN_MOCK=1. Counter: /count
 import { createServer } from "node:http";
 import { isBookingCall, mockPage } from "./login-pages.mjs";
 
 const PORT = 8799;
-const [after = "ride", send = "xhr"] = process.argv.slice(2);
+const [after = "ride", send = "xhr", delay = "0"] = process.argv.slice(2);
 const site = {
   book: `http://127.0.0.1:${PORT}`,
   signIn: `http://localhost:${PORT}`,
   other: `http://[::1]:${PORT}`,
   after,
   send,
+  delay,
 };
 let bookings = 0;
 
@@ -36,4 +38,6 @@ function answer(request, response) {
 // "localhost" may be either of these.
 for (const host of ["127.0.0.1", "::1"])
   createServer(answer).listen(PORT, host);
-console.log(`Made-up pages (after=${after}, send=${send}). ${site.book}/count`);
+console.log(
+  `Made-up pages (after=${after}, send=${send}, delay=${delay} ms). ${site.book}/count`,
+);

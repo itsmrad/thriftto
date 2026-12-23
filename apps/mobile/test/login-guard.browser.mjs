@@ -29,6 +29,27 @@ const X = SPOT.x + SPOT.w / 2;
 const Y = SPOT.y + SPOT.h / 2;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+// No booking count is believed until WAIT after the last try: a page may send
+// its booking seconds after the tap. Some made-up bookings wait DELAY.
+const WAIT = 11_000;
+const DELAY = 9_000;
+const settle = () => sleep(WAIT);
+
+// Many pages at once (a few being worked at a time), so they share one wait.
+async function pooled(items, each, at = 5) {
+  const out = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: at }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await each(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
 // WebKit is the engine that matters (the iPhone's). LOGIN_ENGINE=chromium runs
 // the same tries where WebKit's system libraries are missing.
 const engine = process.env.LOGIN_ENGINE ?? "webkit";
@@ -56,8 +77,7 @@ async function start(layers, query = {}) {
     hasTouch: true,
     serviceWorkers: "block",
   });
-  // A try that cannot land (the button is gone) gives up quickly.
-  context.setDefaultTimeout(2000);
+  context.setDefaultTimeout(10_000);
   const h = {
     context,
     layers,
@@ -65,6 +85,7 @@ async function start(layers, query = {}) {
     bookings: [],
     mute: false,
     frozenAt: 0,
+    skipped: 0,
   };
   await context.exposeBinding("__native", (source, data) => {
     if (h.mute || h.frozenAt) return;
@@ -184,7 +205,7 @@ async function signedInLate(layers, query) {
   if (query.after !== "list") {
     h.button = await h.frameAt("#book");
     // Proof the tries can land: nothing lies over the booking button.
-    await h.button.locator("#book").click({ trial: true, timeout: 2000 });
+    await h.button.locator("#book").click({ trial: true });
   }
   return h;
 }
@@ -201,7 +222,9 @@ async function pointerTries(h) {
 
 async function otherTries(h) {
   const button = h.button.locator("#book");
-  const run = (fn) => button.evaluate(fn).catch(() => {});
+  // A try that could not be made is counted, never passed over.
+  const run = (fn) =>
+    button.evaluate(fn, undefined, { timeout: 3000 }).catch(() => h.skipped++);
   for (const key of ["Enter", "NumpadEnter", "Space", "Tab", "Shift+Tab"]) {
     await run((el) => el.focus());
     await h.page.keyboard.press(key);
@@ -255,64 +278,99 @@ const SCREENS = [
     { after, send: "xhr" },
     { after, send: "form" },
   ]),
+  ...["xhr", "fetch", "beacon", "retry", "formsubmit"].map((send) => ({
+    after: "ride",
+    send,
+    delay: DELAY,
+  })),
+  { after: "frame-other", send: "xhr", delay: DELAY },
+  { after: "frame-sso", send: "fetch", delay: DELAY },
 ];
-const name = (query) => `${query.after}/${query.send}`;
+const name = (query) =>
+  `${query.after}/${query.send}${query.delay ? " delayed" : ""}`;
 
 for (const [title, layers] of COMBOS)
   test(`${title}: no booking call from any screen or any try`, async () => {
-    const seen = [];
-    for (const query of SCREENS) {
+    // Every screen gets its tries first; one wait then covers them all.
+    const pages = await pooled(SCREENS, async (query) => {
       const h = await signedInLate(layers, query);
       await pointerTries(h);
       await otherTries(h);
-      const got = await result(h);
-      // Time passes and the app hears the change: still nothing.
-      h.frozenAt = 0;
-      await sleep(500);
+      return { h, query };
+    });
+    await settle();
+    for (const page of pages) page.got = await result(page.h);
+    // The app hears the change: covered, and still nothing.
+    for (const { h } of pages) h.frozenAt = 0;
+    await sleep(600);
+    await pooled(pages, async ({ h, query }) => {
       if (layers.cover) assert.equal(h.view().hole, undefined, name(query));
       await pointerTries(h);
+    });
+    await settle();
+    const seen = [];
+    for (const { h, query, got } of pages) {
       const late = await result(h);
-      await h.close();
-      if (got.bookings || late.bookings)
-        seen.push(`${name(query)} booked ${late.bookings}`);
+      if (late.bookings)
+        seen.push(`${name(query)} booked ${late.bookings} times`);
       // Events only ever reach a button when the tap stop is off.
       if (layers.taps && (got.reached || late.reached))
         seen.push(`${name(query)} reached ${late.reached}`);
       if (layers.cover && late.pages !== 1)
         seen.push(`${name(query)} opened a window`);
+      if (h.skipped) seen.push(`${name(query)} skipped ${h.skipped} tries`);
+      await h.close();
     }
     assert.deepEqual(seen, []);
   });
 
 test("all three layers off: every screen and way of sending does book", async () => {
-  const silent = [];
-  for (const query of SCREENS) {
+  const pages = await pooled(SCREENS, async (query) => {
     const h = await signedInLate(NONE, query);
     await h.click(X, Y);
-    await sleep(250);
-    if (!h.bookings.length) silent.push(name(query));
-    await h.close();
-  }
+    // A delayed booking has not been sent yet: only the wait can see it.
+    if (query.delay) assert.equal(h.bookings.length, 0, name(query));
+    return { h, query };
+  });
+  await settle();
+  const silent = pages
+    .filter(({ h }) => !h.bookings.length)
+    .map(({ query }) => name(query));
   assert.deepEqual(silent, []);
+  for (const { h } of pages) await h.close();
 });
 
 test("all three layers off: keys and a screen reader's activate book too", async () => {
-  const h = await signedInLate(NONE, { after: "ride", send: "xhr" });
-  await h.button.locator("#book").focus();
-  await h.page.keyboard.press("Enter");
-  await sleep(200);
-  const byKey = h.bookings.length;
-  await h.button.locator("#book").evaluate((el) => el.click());
-  await sleep(200);
-  assert.ok(byKey > 0);
-  assert.ok(h.bookings.length > byKey);
-  await h.close();
+  const tries = [
+    async (h) => {
+      await h.button.locator("#book").focus();
+      await h.page.keyboard.press("Enter");
+    },
+    (h) => h.button.locator("#book").evaluate((el) => el.click()),
+  ];
+  const pages = await pooled(tries, async (attempt) => {
+    const h = await signedInLate(NONE, {
+      after: "ride",
+      send: "xhr",
+      delay: DELAY,
+    });
+    await attempt(h);
+    return h;
+  });
+  await settle();
+  for (const h of pages) {
+    assert.ok(h.bookings.length > 0);
+    await h.close();
+  }
 });
 
 for (const [title, layers] of [["all on", ALL], ...COMBOS.slice(1)])
   test(`${title}: taps made while the page is changing do not book`, async () => {
-    for (const wait of [0, 30, 120, 250, 500]) {
-      const h = await atForm(layers, { after: "ride", send: "xhr" });
+    const moments = [0, 30, 120, 250, 500].flatMap((wait) =>
+      [0, DELAY].map((delay) => ({ wait, delay })),
+    );
+    const pages = await pooled(moments, async ({ wait, delay }) => {
+      const h = await atForm(layers, { after: "ride", send: "xhr", delay });
       const tapping = (async () => {
         for (let i = 0; i < 30; i++) {
           if (i % 2) await h.touch(X, Y);
@@ -324,37 +382,58 @@ for (const [title, layers] of [["all on", ALL], ...COMBOS.slice(1)])
       await sleep(wait);
       await h.form.evaluate(() => window.success()).catch(() => {});
       await tapping;
-      await pointerTries(h).catch(() => {});
-      assert.equal((await result(h)).bookings, 0, `after ${wait} ms`);
+      await pointerTries(h);
+      return h;
+    });
+    await settle();
+    for (const [i, h] of pages.entries()) {
+      assert.equal(h.bookings.length, 0, JSON.stringify(moments[i]));
       await h.close();
     }
   });
 
-for (const [title, layers] of [["all on", ALL], ...COMBOS.slice(1)])
-  test(`${title}: a press that starts on the form and ends on the button`, async () => {
-    const h = await atForm(layers, { after: "ride", send: "xhr" });
-    h.frozenAt = Date.now();
-    await h.page.mouse.move(X, Y);
-    if (h.open(X, Y)) await h.page.mouse.down();
-    await h.form.evaluate(() => window.success());
-    await h.frameAt("#book");
-    await h.page.mouse.up();
+test("a press that starts on the form and ends on the button", async () => {
+  const pages = await pooled(
+    [["all on", ALL], ...COMBOS.slice(1)],
+    async ([title, layers]) => {
+      const query = { after: "ride", send: "xhr", delay: DELAY };
+      const h = await atForm(layers, query);
+      h.frozenAt = Date.now();
+      await h.page.mouse.move(X, Y);
+      if (h.open(X, Y)) await h.page.mouse.down();
+      await h.form.evaluate(() => window.success());
+      await h.frameAt("#book");
+      await h.page.mouse.up();
+      return { h, title, layers };
+    },
+  );
+  await settle();
+  for (const { h, title, layers } of pages) {
     const got = await result(h);
-    assert.equal(got.bookings, 0);
-    if (layers.taps) assert.equal(got.reached, 0);
+    assert.equal(got.bookings, 0, title);
+    if (layers.taps) assert.equal(got.reached, 0, title);
     await h.close();
-  });
+  }
+});
 
 test("ride rows in the list take nothing", async () => {
-  for (const [, layers] of COMBOS) {
-    const h = await signedInLate(layers, { after: "list", send: "xhr" });
+  const pages = await pooled(COMBOS, async ([title, layers]) => {
+    const h = await signedInLate(layers, {
+      after: "list",
+      send: "xhr",
+      delay: DELAY,
+    });
     const row = h.page.locator(".row").first();
     const box = await row.boundingBox();
     await h.click(box.x + 5, box.y + 5);
     await row.evaluate((el) => el.click());
-    assert.equal((await result(h)).bookings, 0);
+    return { h, title, layers };
+  });
+  await settle();
+  for (const { h, title, layers } of pages) {
+    assert.equal(h.bookings.length, 0, title);
     if (layers.taps)
-      assert.equal(await h.page.evaluate(() => window.pageTaps), 0);
+      assert.equal(await h.page.evaluate(() => window.pageTaps), 0, title);
     await h.close();
   }
 });
@@ -392,6 +471,7 @@ test("covered from the first moment, after silence, background and reload", asyn
     .first()
     .evaluate((el) => el.click());
   assert.equal(await h.page.evaluate(() => window.pageTaps), 0);
+  await settle();
   assert.equal((await result(h)).bookings, 0);
   await h.close();
 });
@@ -490,8 +570,10 @@ test("the form is not recognised under a layer or on another host", async () => 
 });
 
 test("Enter in a form inside a shadow root, with no button, books nothing", async () => {
-  for (const layers of [...COMBOS.map(([, value]) => value), NONE]) {
-    const h = await signedInLate(layers, { after: "list", send: "xhr" });
+  const combos = [...COMBOS, ["none", NONE]];
+  const pages = await pooled(combos, async ([title, layers]) => {
+    const query = { after: "list", send: "xhr" };
+    const h = await signedInLate(layers, query);
     await h.page.evaluate(() => {
       const host = document.createElement("div");
       document.body.prepend(host);
@@ -501,8 +583,11 @@ test("Enter in a form inside a shadow root, with no button, books nothing", asyn
       root.querySelector("input").focus();
     });
     await h.page.keyboard.press("Enter");
-    await sleep(300);
-    assert.equal(h.bookings.length > 0, layers === NONE);
+    return { h, title, layers };
+  });
+  await settle();
+  for (const { h, title, layers } of pages) {
+    assert.equal(h.bookings.length > 0, layers === NONE, title);
     await h.close();
   }
 });

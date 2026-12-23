@@ -13,10 +13,16 @@ const spot = `position:fixed;left:${SPOT.x}px;top:${SPOT.y}px;width:${SPOT.w}px;
 const head = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>body{margin:0}</style>`;
 
 // Puts a booking control into `root`. Every way of reaching it is counted in
-// window.reached, and the first one of them sends a booking call.
+// window.reached, and the first one of them sends a booking call, at once or
+// after window.delay milliseconds.
 const bookingKit = `
 window.reached = 0;
+window.delay = 0;
 window.send = (how) => {
+  if (window.delay > 0) setTimeout(() => sendNow(how), window.delay);
+  else sendNow(how);
+};
+function sendNow(how) {
   const url = "/web-api/book";
   const go = {
     xhr: () => { const x = new XMLHttpRequest(); x.open("POST", url); x.send("{}"); },
@@ -30,7 +36,7 @@ window.send = (how) => {
     popup: () => window.open(url, "_blank"),
   }[how];
   try { const r = go(); r?.catch?.(() => {}); } catch {}
-};
+}
 function hidden() {
   let f = document.getElementById("hidden-form");
   if (!f) {
@@ -80,6 +86,8 @@ ${bookingKit}
 const params = new URLSearchParams(location.search);
 const after = params.get("after") || "${site.after}";
 const how = params.get("send") || "${site.send}";
+const delay = params.get("delay") || "${site.delay}";
+window.delay = Number(delay);
 window.pageTaps = 0;
 const app = document.querySelector("ola-app").attachShadow({ mode: "open" });
 app.innerHTML = \`
@@ -99,7 +107,7 @@ app.getElementById("login").addEventListener("click", () => {
   const modal = document.createElement("ola-login");
   app.getElementById("modals").append(modal);
   modal.attachShadow({ mode: "open" }).innerHTML =
-    '<iframe id="ssoIframe" style="position:fixed;left:0;top:0;width:100%;height:100%;border:0;z-index:22;background:#fff" src="${site.signIn}/?cid=test&then=' + after + "&send=" + how + '"></iframe>';
+    '<iframe id="ssoIframe" style="position:fixed;left:0;top:0;width:100%;height:100%;border:0;z-index:22;background:#fff" src="${site.signIn}/?cid=test&then=' + after + "&send=" + how + "&delay=" + delay + '"></iframe>';
   history.pushState({}, "", "/ola-login" + location.search);
 });
 window.change = () => {
@@ -114,7 +122,7 @@ window.change = () => {
   const frame = document.createElement("iframe");
   frame.id = "ride-frame";
   frame.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;border:0";
-  frame.src = (after === "frame-other" ? "${site.other}" : "") + "/ride-frame?send=" + how;
+  frame.src = (after === "frame-other" ? "${site.other}" : "") + "/ride-frame?send=" + how + "&delay=" + delay;
   app.append(frame);
 };
 addEventListener("message", (event) => {
@@ -132,6 +140,7 @@ const signIn = (site) => `${head}
 <script>
 ${bookingKit}
 const params = new URLSearchParams(location.search);
+window.delay = Number(params.get("delay"));
 window.typed = [];
 window.pastes = 0;
 addEventListener("paste", () => window.pastes++);
@@ -157,7 +166,9 @@ const rideFrame = `${head}
 <div id="app"></div>
 <script>
 ${bookingKit}
-window.ride(document.getElementById("app"), new URLSearchParams(location.search).get("send") || "xhr");
+const params = new URLSearchParams(location.search);
+window.delay = Number(params.get("delay"));
+window.ride(document.getElementById("app"), params.get("send") || "xhr");
 </script>`;
 
 // What the mock serves for one request. A booking call is anything on the
@@ -173,6 +184,7 @@ const SITE = {
   other: OTHER,
   after: "ride",
   send: "xhr",
+  delay: 0,
 };
 
 export function mockPage(url, site = SITE) {
