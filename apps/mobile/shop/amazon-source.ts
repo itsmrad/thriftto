@@ -15,6 +15,7 @@ const amazon: ShopSource = {
   hosts: ["www.amazon.in", "amazon.in"],
   frames: [],
   name: "Amazon",
+  pictures: ["m.media-amazon.com", "images-eu.ssl-images-amazon.com"],
   search: (words) => `https://www.amazon.in/s?k=${encodeURIComponent(words)}`,
   product: (asin) => `https://www.amazon.in/dp/${asin}`,
   shows(asked, href) {

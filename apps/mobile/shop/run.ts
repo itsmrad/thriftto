@@ -10,6 +10,8 @@ import { createLimiter } from "../engine/limiter.ts";
 /** One shop. A second one is a `<name>-source.ts` and a `<name>-inject.ts` beside Amazon's. */
 export type ShopSource = Adapter & {
   name: string;
+  /** Hosts of its product pictures. One from elsewhere is not shown. */
+  pictures: readonly string[];
   search: (words: string) => string;
   product: (id: string) => string;
   /** The page at `href` is the one asked for, perhaps under a longer address. */
@@ -117,16 +119,18 @@ ${pageScripts[source.id] ?? ""}
 })();true;`;
 }
 
-export function onShop(source: ShopSource, href: string) {
+function onHost(hosts: readonly string[], href: string) {
   const url = URL.parse(href);
   return (
     url?.protocol === "https:" &&
     !url.username &&
     !url.password &&
     !url.port &&
-    source.hosts.includes(url.hostname)
+    hosts.includes(url.hostname)
   );
 }
+export const onShop = (source: ShopSource, href: string) =>
+  onHost(source.hosts, href);
 
 const answerSchema = pageAnswerSchema(pageReadSchema);
 const misread = (code: string): Answer => ({ state: "changed", code });
@@ -195,6 +199,10 @@ export function pageAnswer(
       ...answer.data,
       offers: offers.map((offer) => ({
         ...offer,
+        imageUrl:
+          offer.imageUrl && onHost(source.pictures, offer.imageUrl)
+            ? offer.imageUrl
+            : null,
         seen: { ...offer.seen, at },
       })),
     },
