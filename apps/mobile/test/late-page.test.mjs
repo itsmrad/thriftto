@@ -8,6 +8,7 @@ import { launch } from "./journey.mjs";
 const milk = (store, priceInr) => {
   const identity = {
     blinkit: ["https://blinkit.com/prn/milk/prid/101", "101"],
+    "amazon-now": ["https://www.amazon.in/dp/SAMPLE1234", "SAMPLE1234"],
     zepto: [
       "https://www.zepto.com/pn/milk/pvid/2a231315-2b07-4de0-af4a-3a4f9c48a101",
       "2a231315-2b07-4de0-af4a-3a4f9c48a101",
@@ -177,6 +178,23 @@ test("the price check on Instamart's own page waits as long", async (t) => {
   await ui.capture("swiggy", [milk("instamart", 25)]);
   assert.doesNotMatch(ui.text(), /Couldn’t verify|Checking for prices/);
   ui.label(/^Instamart, Connected/);
+});
+
+test("the price check on Amazon Now's own page waits 28 s for prices, with one load beside that page", async (t) => {
+  const ui = await launch(t, false, ["amazon-now"]);
+  await ui.press(/^Connect your stores\./);
+  await ui.press(/^Amazon Now, Connected/);
+  await ui.tick(0);
+  const script = await ui.load(pages(ui, "amazon")[0]);
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(pages(ui, "amazon")[0], `thriftto-location:${token}:synced`);
+  await ui.tick(28_000);
+  assert.match(ui.text(), /Checking for prices/);
+  await ui.capture("amazon", [milk("amazon-now", 25)]);
+  assert.doesNotMatch(ui.text(), /Couldn’t verify|Checking for prices/);
+  ui.label(/^Amazon Now, Connected/);
+  await ui.tick(200_000);
+  assert.equal(loads(ui, "amazon"), 2);
 });
 
 test("Instamart's kept page makes room for another store's late page", async (t) => {
