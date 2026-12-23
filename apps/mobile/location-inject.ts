@@ -105,15 +105,18 @@ function plausibleCity(part: string) {
 }
 
 function chosenPlace() {
-  const [area = "", second = "", ...more] = target.locality
-    .split(",")
-    .map(words);
+  const [area = "", ...rest] = target.locality.split(",").map(words);
+  // "DLF Phase 5, Sector 43, Gurugram": a sector or block is never the city.
+  const within: string[] = [];
+  while (/^(?:sector|block|phase|stage|pocket)\b/.test(rest[0] ?? ""))
+    within.push(rest.shift() ?? "");
+  const [second = "", ...more] = rest;
   const city =
     region.test(second) || (stateName(second) && !alsoCity.test(second))
       ? ""
       : second;
   const states = (city ? more : [second, ...more]).filter(Boolean);
-  return { area, city, states };
+  return { area, within, city, states };
 }
 
 /** Instamart's header as whole lines and comma parts. */
@@ -158,7 +161,7 @@ function onlyStreets(parts: string[], city: string) {
 }
 
 function provesChosen(el: HTMLElement, header = placeParts(el)) {
-  const { area, city, states } = chosenPlace();
+  const { area, within, city, states } = chosenPlace();
   while (/^(?:home|\d+ ?min(?:s|utes?)?)$/.test(header[0] ?? ""))
     header.shift();
 
@@ -197,6 +200,8 @@ function provesChosen(el: HTMLElement, header = placeParts(el)) {
     : place;
   if (!area || parts.shift() !== area || sameCity(area) === sameCity(city))
     return false;
+  // The header may leave out the user's own sector, but not show another.
+  for (const part of within) if (parts[0] === part) parts.shift();
   const hasCity = !!city && cityName(parts[0] ?? "") === cityName(city);
   if (hasCity) parts.shift();
 
