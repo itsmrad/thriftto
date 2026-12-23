@@ -6594,3 +6594,58 @@ for (const provider of PROVIDERS)
       [],
     );
   });
+
+/** BigBasket after "Allow": it takes the point first, and only some looks later its header shows a place. */
+function allowed(later: number, place: string) {
+  const opens = (document: Document) =>
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div role="dialog" id="places" class="chakra-modal__content" box="0 100 400 700" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input id="field" placeholder="Search for area or street name" box="20 120 340 40"><div class="chakra-modal__body" box="0 170 400 600"><div id="row" box="0 180 400 50"><p class="chakra-text" box="20 180 300 20">400001</p><p class="chakra-text" box="20 205 300 20">Sample Area, Sample City, Maharashtra, India</p></div></div></div>',
+    );
+  let since = 0;
+  return setUp(
+    `<header box="0 0 400 60"><div ${headers.bigbasket} id="open" box="20 10 300 40">Other Area, Sample City, 400002</div></header><p box="20 100 150 40">Milk ₹27</p><div id="ask" role="alertdialog" box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button type="button" id="block" box="20 450 100 40">Block</button><button type="button" id="allow" box="200 450 100 40">Allow</button></div>`,
+    "bigbasket",
+    undefined,
+    "/",
+    {
+      target: { hasPoint: true, placed: true },
+      navigator: standIn(),
+      after: (id, document) => {
+        const head = document.querySelector("#open");
+        if (id === "allow") {
+          document.querySelector("#ask")?.remove();
+          since = 1;
+        }
+        if (id === "open") opens(document);
+        if (id === "row") {
+          document.querySelector("#places")?.remove();
+          if (head) head.textContent = "Sample Area, Sample City, 400001";
+        }
+      },
+      before: (_look, document) => {
+        const head = document.querySelector("#open");
+        if (!since || !head || since++ <= later) return;
+        // It draws the place of the point once.
+        since = 0;
+        head.textContent = place;
+      },
+    },
+  );
+}
+
+test("after BigBasket's Allow its header may take a second or two to show our place", () => {
+  const ours = "Sample Area, Sample City, 400001";
+  for (const later of [0, 3, 6]) {
+    const { pressed, state } = allowed(later, ours);
+    assert.deepEqual([pressed, state], [["allow"], "synced"], `${later} looks`);
+  }
+});
+
+test("where BigBasket takes the point for another PIN, or not at all, ours is typed in its place window", () => {
+  for (const later of [0, 3, 99]) {
+    const { pressed, state } = allowed(later, "Next Area, Sample City, 400003");
+    assert.deepEqual(pressed, ["allow", "open", "row"], `${later} looks`);
+    assert.equal(state, "synced", `${later} looks`);
+  }
+});
