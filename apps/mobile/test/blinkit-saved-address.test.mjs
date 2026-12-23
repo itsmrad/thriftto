@@ -9,12 +9,19 @@ const row = (kind, name, rest, top) =>
   `<div data-${kind} class="LocationSearchList__LocationListContainer-sc-1" ${box(10, top, 370, 60)}><div class="LocationSearchList__LocationDetailContainer-sc-2"><div class="LocationSearchList__LocationLabel-sc-3" ${box(10, top, 370, 20)}>${name}</div><div ${box(10, top + 20, 370, 40)}>${rest}</div></div></div>`;
 const saved = `<div data-own ${box(10, 160, 370, 120)}><div ${box(10, 160, 370, 30)}>Your saved addresses</div>${row("saved", "DLF Phase 5", DETAIL, 200)}</div>`;
 
-function signedIn({ results, late = 0, stays = true, own = saved, ownLate }) {
+function signedIn({
+  results,
+  late = 0,
+  stays = true,
+  own = saved,
+  ownLate,
+  account = "",
+}) {
   const page = storePage("blinkit", {
     handler: "[data-none]",
     shown: { place: KAROL },
     head: ({ place }) =>
-      `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><div class="LocationBar__Title-sc-2" ${box(10, 4, 170, 20)}>Delivery in 8 minutes</div><div class="LocationBar__Subtitle-sc-3" data-line ${box(10, 28, 170, 20)}>${place}</div></div>`,
+      `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><div class="LocationBar__Title-sc-2" ${box(10, 4, 170, 20)}>Delivery in 8 minutes</div><div class="LocationBar__Subtitle-sc-3" data-line ${box(10, 28, 170, 20)}>${place}</div></div>${account && `<div class="ProfileButton__Text-sc-1" ${box(300, 10, 80, 30)}>${account}</div>`}`,
   });
   const { document } = page;
   const pressed = [];
@@ -91,4 +98,21 @@ for (const [what, ownLate] of [
     const { page, pressed } = signedIn({ results: "", own: "", ownLate });
     look(page, "blinkit");
     assert.deepEqual(pressed, []);
+  });
+
+// A saved place that loads only after the typing, with no heading and no label, looks like a result.
+for (const [account, own, state, expected] of [
+  ["My Account", "", "manual", []],
+  [
+    "My Account",
+    row("saved", "Karol Bagh", "New Delhi, Delhi, India", 200),
+    "synced",
+    ["result"],
+  ],
+  ["Login", "", "synced", ["result"]],
+])
+  test(`Blinkit with "${account}" and ${own ? "a list of their own" : "no list"} before the typing: a new row ${expected.length ? "is pressed" : "is left to the user"}`, () => {
+    const { page, pressed } = signedIn({ results: result, own, account });
+    assert.equal(look(page, "blinkit"), state);
+    assert.deepEqual(pressed, expected);
   });

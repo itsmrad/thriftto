@@ -375,7 +375,7 @@ function run(provider: Provider, mode = "match", places?: string[]) {
     const showResults = resultsLater(
       provider,
       section,
-      "[role=option],.AddressListModal__search-result-item",
+      '[role=option],.AddressListModal__search-result-item,[class*="LocationListItem"]',
     );
     section.querySelector("input")?.addEventListener("input", () => {
       actions.push(section.querySelector("input")?.value ?? "");

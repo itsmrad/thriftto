@@ -1908,6 +1908,8 @@ export function sync() {
   let mapped: string[] | undefined;
   /** Instamart: what stood around the search field before thriftto typed. Zepto and Blinkit: what stood on the page. */
   let beforeTyping = "";
+  /** Blinkit: its list held places before thriftto typed: a signed-in user's own have loaded. */
+  let ownListed = false;
   /** Instamart: "Share location" was pressed on this page for a guest. */
   let guestShare = false;
   /** Instamart: something of the page stands there, so what it lacks is judged. */
@@ -2814,6 +2816,7 @@ export function sync() {
         stood = pageTexts();
       if (["zepto", "blinkit"].includes(target.provider))
         beforeTyping = pageLine();
+      ownListed = rows.length > 0;
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
@@ -2924,6 +2927,11 @@ export function sync() {
             !zeptoOwnHeading(row, "body") &&
             !ownRow(row, rows, ""),
         );
+      // Not a guest, and no list of their own seen: what comes now may still be that list.
+      if (target.provider === "blinkit" && choices.length && !ownListed) {
+        const who = observeSession(document, "blinkit", false, true);
+        if (who && who !== "guest") return finish("manual");
+      }
       if (target.provider === "instamart")
         choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
       // A mark on Zepto's row makes it no search result.
