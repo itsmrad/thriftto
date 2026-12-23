@@ -8866,7 +8866,7 @@ const nowHomePage = "https://www.amazon.in/tez/browse/home";
 const amazonIn = "https://www.amazon.in/";
 
 /** Amazon Now in the setup, as a guest or not, with every script the app puts into it. */
-function nowSetup(props = {}, ios?: boolean) {
+function nowSetup(props = {}, ios?: boolean, overrides = {}) {
   const scripts: string[] = [];
   const searches: Parameters<typeof startSearch>[0][] = [];
   const done = test.mock.fn();
@@ -8892,6 +8892,7 @@ function nowSetup(props = {}, ios?: boolean) {
       },
       "./capture.bundle": require("../capture.bundle.ts"),
       ios,
+      ...overrides,
     },
     "StorePage",
     false,
@@ -9454,6 +9455,111 @@ test("a window opened empty takes no page away, and an address it gets later is 
     assert.deepEqual({ ...page().source }, { uri: later });
     act(() => renderer.unmount());
   }
+});
+
+/** Amazon Now's open page after its place script gave up: the user goes on by hand, and nothing is read. */
+function nowByHand(ios: boolean) {
+  const now = nowSetup({ background: false }, ios);
+  now.event("onLoadStart", nowHomePage);
+  now.load(nowHomePage);
+  now.say("address");
+  return {
+    ...now,
+    halted: () => now.web().source.html === "",
+    /** Which document answers the app's question. */
+    answer: (doc: string) =>
+      act(() =>
+        now.web().onMessage({
+          nativeEvent: {
+            url: nowHomePage,
+            data: `thriftto-document:job:${doc}`,
+          },
+        }),
+      ),
+  };
+}
+
+test("moving about on Amazon Now's open page is no reload", () => {
+  for (const ios of [true, false]) {
+    const now = nowByHand(ios);
+    for (let i = 0; i < 10; i++) {
+      now.event("onLoadStart", `${nowHomePage}#s${i}`);
+      if (!ios) now.answer("job");
+      // Android also ends a "load" for it.
+      now.load(`${nowHomePage}#s${i}`);
+      assert.equal(now.halted(), false, `${ios} #s${i}`);
+    }
+    // Those steps don't hide real reloads, at an address with "#" either.
+    const at = `${nowHomePage}#s9`;
+    for (let i = 0; i < 4; i++) now.event("onLoadStart", at);
+    assert.equal(now.halted(), true, `${ios}`);
+    act(() => now.renderer.unmount());
+  }
+  // Android reports each step in the page's history as a start. The page then says that it is the same one.
+  const now = nowByHand(false);
+  for (let i = 0; i < 10; i++) {
+    now.event("onLoadStart", `${nowHomePage}?sheet=${i}`);
+    now.answer("job");
+    assert.equal(now.halted(), false, `?sheet=${i}`);
+  }
+  act(() => now.renderer.unmount());
+});
+
+test("an open Amazon Now page that nobody reads still ends when it keeps loading itself", () => {
+  // The page answers for itself, or never.
+  for (const answers of [true, false]) {
+    const now = nowByHand(false);
+    let loads = 0;
+    let doc = "job";
+    while (!now.halted() && loads < 20) {
+      loads++;
+      // Android tells the start twice: the old page may still answer the first.
+      now.event("onLoadStart", nowHomePage);
+      if (answers) now.answer(doc);
+      now.event("onLoadStart", nowHomePage);
+      doc = `page${loads}`;
+      if (answers) now.answer(doc);
+      // A step on the page in between changes nothing.
+      now.event("onLoadStart", `${nowHomePage}#s${loads}`);
+      if (answers) now.answer(doc);
+    }
+    assert.ok(loads <= 3, `${answers} ${loads}`);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("after the halt the store's page can't load again until Retry", () => {
+  for (const ios of [true, false]) {
+    const now = nowByHand(ios);
+    for (let i = 0; i < 4; i++) now.event("onLoadStart", nowHomePage);
+    assert.equal(now.halted(), true);
+    const asks = (url: string, isTopFrame = true) =>
+      now.web().onShouldStartLoadWithRequest({ url, isTopFrame });
+    assert.equal(asks("about:blank"), true);
+    for (const url of [nowHomePage, `${nowHomePage}#s1`, amazonIn])
+      for (const top of [true, false]) assert.equal(asks(url, top), false, url);
+    now.tap(/^Retry/);
+    assert.equal(asks(nowHomePage), true);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("a mock page is emptied after the halt too", () => {
+  const now = nowSetup({ background: false }, true, {
+    "./mock-origin": { mock: "http://127.0.0.1:9089" },
+  });
+  const { uri } = now.web().source;
+  assert.equal(
+    uri,
+    `http://127.0.0.1:9089/store/${encodeURIComponent(nowHomePage)}`,
+  );
+  for (let i = 0; i < 4; i++) now.event("onLoadStart", uri);
+  assert.deepEqual({ ...now.web().source }, { html: "" });
+  assert.equal(
+    now.web().onShouldStartLoadWithRequest({ url: "about:blank" }),
+    true,
+  );
+  act(() => now.renderer.unmount());
 });
 
 test("one Amazon Now page that reports its start again and again is no reload", () => {
