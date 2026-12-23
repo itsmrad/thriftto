@@ -2073,6 +2073,9 @@ test("a yes ends when the store's page doesn't answer after a visit", async (t) 
     await ui.tick(60_000);
   }
   ui.label("We can’t read Zepto’s place");
+  await visitZepto(ui);
+  ui.label("Check Zepto’s place");
+  assert.doesNotMatch(ui.text(), /shows a different place/);
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
 });
 test("a cart price from before a restart doesn't count once Check finds the place proven", async (t) => {
@@ -2166,6 +2169,18 @@ for (const [name, parts, stands] of [
     assert.equal(held(), stands ? false : undefined);
   });
 
+test("a yes ends when only an earlier look on the open page read the place", async (t) => {
+  const ui = await unsureZepto(t);
+  await sayYes(ui);
+  await ui.press(/^Zepto, Connected/);
+  await shows(ui, "zepto", zeptoPlace, "manual");
+  await ui.press("Done with Zepto");
+  await shows(ui, "zepto", undefined, "unknown", sameLoad(ui));
+  await ui.capture("zepto", [milk("zepto", 0, 20)]);
+  await ui.tick(0);
+  assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+});
+
 test("Not my area takes a yes back at once", async (t) => {
   const ui = await unsureZepto(t);
   await sayYes(ui);
@@ -2258,6 +2273,22 @@ for (const [reason, says] of [
     assert.deepEqual(syncing(ui), []);
   });
 }
+
+test("no question about Instamart's place while it refuses", async (t) => {
+  const ui = await launch(t, false, ["blinkit", "instamart"]);
+  await openStores(ui);
+  await ui.press("Open Instamart’s page");
+  await ui.press("Close Instamart");
+  await shows(ui, "swiggy", zeptoPlace);
+  ui.label("Check Instamart’s place");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("swiggy", [], "blocked");
+  await openStores(ui);
+  ui.label(/^Instamart, Didn’t load/);
+  assert.ok(!has(ui, "Check Instamart’s place"));
+});
 
 test("a yes for Instamart stays when it refuses a search, and the refusal is said first", async (t) => {
   const ui = await launch(t, false, ["blinkit", "instamart"]);

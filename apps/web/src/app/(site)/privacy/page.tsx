@@ -14,7 +14,7 @@ export default function Privacy() {
       <h1>Privacy</h1>
       <p className="lead">
         What the thriftto app and this website do with your information today.
-        Last updated 22 December 2026.
+        Last updated 23 December 2026.
       </p>
 
       <section>
@@ -48,8 +48,8 @@ export default function Privacy() {
           </li>
           <li>
             If you confirm yourself that a store shows your area: that answer,
-            your PIN code and a code made from the text the store showed. The
-            text itself, which can hold your address, isn’t saved.
+            your PIN code and a check value made from the text the store showed.
+            The text itself, which can hold your address, isn’t saved.
           </li>
           <li>Each store’s sign-in cookies, in the app’s browser storage.</li>
           <li>If you use AI help, a random ID for it.</li>

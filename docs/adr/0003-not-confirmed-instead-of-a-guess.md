@@ -8,7 +8,7 @@
 
 - A reader returns a named reason (`priceAmbiguous`, `packUnknown`, `quickServiceUnknown`) and no offer ([`common.ts`](../../packages/capture/src/parsers/common.ts)).
 - Only an in-stock price seen in the last 30 minutes can be the lowest ([`grid.ts`](../../apps/mobile/grid.ts)).
-- A price from a store whose delivery area we couldn't confirm stays visible, marked "Location not confirmed". It never counts as the lowest, in savings or in a suggested basket. A cart total that includes one says so ([`shopping.ts`](../../apps/mobile/shopping.ts)).
+- A price from a store whose delivery area we couldn't confirm stays visible, marked "Location not confirmed". It never counts as the lowest, in savings or in a suggested basket, unless the user confirms that the place the store shows is their area. It is then marked "You confirmed this area", and counts until we read another place there or can't read it. A cart total that includes one says so ([`shopping.ts`](../../apps/mobile/shopping.ts)).
 - A comparison names the stores that are missing from it. Some cases where a store answers late are still being fixed.
 - If the store's cart doesn't show the new quantity, the line says "Quantity not confirmed" and is never added again by itself ([`Cart.tsx`](../../apps/mobile/Cart.tsx)).
 - Fees are marked as estimates. A basket is compared on items and estimated fees. Other charges are not known. Where a real cart contradicted the estimate, as at Blinkit, the fees are "not known" and no saving is shown.

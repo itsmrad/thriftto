@@ -77,10 +77,17 @@ function citiesIn(text: string) {
   });
 }
 
-const label =
-  /^(?:my |your )?(?:home|house|work|office|hotel|others?|friends?(?: and family)?|default|saved|address|location|area|pin ?code|delivery|deliver|delivering|change|edit|now|current location)$/;
+// Words of labels, buttons and prompts. Text that holds nothing else names no place.
+const plain = new Set(
+  "home house work office hotel other others friend friends family default saved address addresses location locations area pin code pincode map delivery deliver delivering express fast current precise exact new my your the and to at in on for from of here now where change edit add select choose set up setup provide enter update detect allow enable share use please".split(
+    " ",
+  ),
+);
 const prompt =
-  /\b(?:select|choose|set|add|change|enter|update|detect|allow|enable|share|use|selected)\b.*\b(?:location|address|pin ?code|area)\b/;
+  /\b(?:select|choose|set|setup|provide|add|change|enter|update|detect|allow|enable|share|use|selected)\b.*\b(?:location|address|pin ?code|area)\b/;
+/** The store says that it isn't there for the user now. */
+const status =
+  /\b(?:unavailable|closed|denied|offline|no internet|open(?:s|ing) soon|(?:not|don t|can t|cannot|no) (?:\p{L}+ )?(?:deliver\p{L}*|available))\b/u;
 const signIn = /\b(?:log ?in|sign ?in|sign ?up)\b/;
 const time =
   /\d.*\b(?:min(?:s|utes?)?|h(?:ou)?rs?|am|pm)\b|\b(?:today|tomorrow|tonight|slots?)\b/;
@@ -104,8 +111,8 @@ export function placeOf(
     ours,
   });
   const pin = all
-    .match(/(?<!\d)\d{3} ?\d{3}(?!\d)/g)
-    ?.map((found) => found.replace(" ", ""))
+    .match(/(?<!\d)\d{3}[^\S\n]*[-‐‑–]?[^\S\n]*\d{3}(?!\d)/g)
+    ?.map((found) => found.replace(/\D/g, ""))
     .find((found) => found !== area.pin);
   if (pin) return other(pin);
   // The area's own name may hold a city: "Delhi Gate" isn't Delhi.
@@ -122,6 +129,9 @@ export function placeOf(
         name,
         ownCities.length ? rest.split(",")[0]?.trim() || area.pin : area.pin,
       );
+  left = left
+    .replaceAll(" orissa ", " odisha ")
+    .replace(/ (jammu|andaman|dadra|haveli|daman) and (?=\p{L})/gu, " $1 ");
   for (const state of Object.keys(statePrefixes))
     if (left.includes(` ${state} `) && !pinFits(state, area.pin))
       return other(
@@ -131,9 +141,11 @@ export function placeOf(
   if (
     /(?!\d)\p{Nd}/u.test(all) ||
     unsettled.test(all) ||
+    status.test(words(all)) ||
     signIn.test(words(all))
   )
     return { says: "nothing" };
+  const visible = words(header.text).replaceAll(" ", "");
   const names = kept(provider, header)
     .flatMap((part) => part.split(/[\n,⌄|•·]| [-–] /))
     .map((part) => words(part).replace(/^deliver(?:y|ing)? (?:to|in)\b ?/, ""));
@@ -141,8 +153,12 @@ export function placeOf(
     !names.some((part) => prompt.test(part)) &&
     names.some(
       (part) =>
-        /\p{L}{2}/u.test(part) &&
-        ![label, time, region].some((known) => known.test(part)),
+        // A drawing's title or hidden text isn't what the user confirms. The pieces may touch.
+        visible.includes(part.replaceAll(" ", "")) &&
+        ![time, region].some((known) => known.test(part)) &&
+        part
+          .split(" ")
+          .some((word) => /\p{L}{2}/u.test(word) && !plain.has(word)),
     );
   return named ? { says: "place", text: header.text } : { says: "nothing" };
 }

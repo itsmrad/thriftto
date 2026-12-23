@@ -91,6 +91,15 @@ test("a header that names a place and speaks against nothing can be asked about,
     "Sector 5, Delhi NCR",
     "Sample Colony 122009",
     "Sample Colony 122 009",
+    "Sample Colony 122-009",
+    "Flat 122\n560 Sample Road",
+    // Names that hold a word of a label.
+    "Office Colony, Test City",
+    "Home Town, Test City",
+    "8 mins\nHome\nExpress Heights",
+    "Express Delivery\nSample Heights",
+    "Delivery to Map House Road",
+    "Location Nagar",
   ])
     for (const place of says(text))
       assert.deepEqual(place, { says: "place", text }, text);
@@ -99,6 +108,25 @@ test("a header that names a place and speaks against nothing can be asked about,
 test("no yes without a place in the header", () => {
   for (const text of [
     "Select Location",
+    "Delivery Location",
+    "Delivery Address",
+    "Home Address",
+    "Office Address",
+    "Home 2",
+    "Express Delivery",
+    "Setup your precise location",
+    "Set up your location\nSample Colony",
+    "Setup your location\nSample Colony",
+    "Provide your address\nSample Colony",
+    "Please provide your delivery location",
+    "Choose on map",
+    "Where to deliver?",
+    "We are not delivering here",
+    "We don’t deliver here",
+    "Currently unavailable",
+    "Store closed",
+    "Temporarily closed\nSample Colony",
+    "Location access denied",
     "Home",
     "Work",
     "Other",
@@ -115,8 +143,19 @@ test("no yes without a place in the header", () => {
     "122009",
     "Sample Colony १२२००९",
   ])
-    for (const place of says(text))
+    for (const place of [...says(text), ...says(`8 mins\n${text}`)])
       assert.deepEqual(place, { says: "nothing" }, text);
+  // Hidden text names nothing, and pieces that touch on the page are still seen.
+  const parts = ["8 mins", "Home", "Chevron down", "Change"];
+  for (const place of says({ text: "8 mins Home", label: "", parts }))
+    assert.deepEqual(place, { says: "nothing" });
+  for (const text of ["HomeSample Heights", "HOMESAMPLE HEIGHTS"])
+    for (const place of says({
+      text,
+      label: "",
+      parts: ["Home", "Sample Heights"],
+    }))
+      assert.deepEqual(place, { says: "place", text });
   for (const place of says(null)) assert.deepEqual(place, { says: "nothing" });
   assert.deepEqual(
     placeOf("zepto", header("Sample Colony"), { pin: "122009" }),
@@ -129,10 +168,21 @@ test("another PIN, city or state never gets a yes, also when only a part of it s
     ["Sector 5 560001", "560001", "122009"],
     ["Sector 5, Gurugram 560 001", "560001", "122009"],
     ["122009\n560001", "560001", "122009"],
+    ["Sector 5 560-001", "560001", "122009"],
+    ["Sector 5 560\u00a0001", "560001", "122009"],
+    ["Sector 5 560  001", "560001", "122009"],
+    ["Sector 5 560 – 001", "560001", "122009"],
     ["Sector 5, Noida", "Noida", "Gurugram"],
     ["Sector 5 Greater Noida", "Greater Noida", "Gurugram"],
     ["Sector 5, Gurugram\nNew Delhi", "New Delhi", "Gurugram"],
     ["Sector 5, Kerala", "Kerala", "122009"],
+    ["Sector 5, Orissa", "Odisha", "122009"],
+    [
+      "Sector 5, Andaman and Nicobar Islands",
+      "Andaman Nicobar Islands",
+      "122009",
+    ],
+    ["Sector 5, Daman and Diu", "Daman Diu", "122009"],
   ] as const)
     for (const place of says(text))
       assert.deepEqual(place, { says: "other", shown, ours }, text);

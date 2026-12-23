@@ -460,7 +460,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       if (!still()) return false;
       if (!same) {
         dropYes(provider);
-        setDiffers((stores) => [...stores, provider]);
+        // Nothing read is no other place.
+        if (header) setDiffers((stores) => [...stores, provider]);
         logByYou(provider, false);
       } else
         setYes((all) =>
