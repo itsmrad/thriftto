@@ -25,6 +25,9 @@ const IMAGE_HOSTS: Record<ShopStore, readonly string[]> = {
   myntra: [],
 };
 
+/** Longer texts would let one device fill the database. */
+const IMAGE_MAX = 300;
+
 /** ₹1 crore. Anything above is a misread, and must fit a Postgres integer. */
 const sharedPaise = positivePaiseSchema.max(1_000_000_000);
 
@@ -42,7 +45,7 @@ export const observationSchema = sharedObservationSchema
   .refine(({ key, image }) => {
     if (image === null) return true;
     // This also runs on an image the shared check has refused.
-    if (!URL.canParse(image)) return false;
+    if (image.length > IMAGE_MAX || !URL.canParse(image)) return false;
     const url = new URL(image);
     return (
       IMAGE_HOSTS[key.store].includes(url.hostname) && !url.search && !url.hash

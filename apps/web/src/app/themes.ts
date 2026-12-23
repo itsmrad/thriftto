@@ -1,4 +1,4 @@
 // Generated, don't edit. Run: node packages/core/scripts/themes.ts
-export const themeIds = ["aubergine","clay","current","ember","midnight","oxblood","saffron"] as const;
+export const themeIds = ["plain"] as const;
 export type ThemeId = (typeof themeIds)[number];
-export const defaultTheme: ThemeId = "current";
+export const defaultTheme: ThemeId = "plain";

@@ -4,7 +4,7 @@
  */
 import type { ThemeId } from "./themes.js";
 
-export const defaultTheme = "current" satisfies ThemeId;
+export const defaultTheme = "plain" satisfies ThemeId;
 
 export const font = "Figtree";
 
