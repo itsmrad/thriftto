@@ -205,6 +205,7 @@ export function pageDocument(newId: () => string) {
       ask = newId();
       doc ??= ask;
       decided = then;
+      if (!then) waiting = undefined;
       web?.injectJavaScript(`(()=>{if(window!==top||location.origin!==${JSON.stringify(origin)})return;
         const key="__thrifttoDocument",code=${JSON.stringify(code ?? null)};
         if(!(key in window))Object.defineProperty(window,key,{value:"${ask}"});
@@ -221,7 +222,12 @@ export function pageDocument(newId: () => string) {
     /** True if this message was the answer. */
     heard(sender: string, data: string) {
       const prefix = `thriftto-document:${ask}:`;
-      if (!ask || sender !== origin || !data.startsWith(prefix)) return false;
+      if (
+        !ask ||
+        URL.parse(sender)?.origin !== origin ||
+        !data.startsWith(prefix)
+      )
+        return false;
       const same = data.slice(prefix.length) === doc;
       const [decide, then] = [decided, waiting];
       doc = data.slice(prefix.length);

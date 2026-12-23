@@ -1322,7 +1322,7 @@ test("Android location replies carry only the origin and still need the live pag
  */
 function androidTab(
   kind: "location" | "search" | "cart",
-  { ios = false, loaded = true } = {},
+  { ios = false, loaded = true, fullSender = false } = {},
 ) {
   const url = {
     location: "https://www.swiggy.com/instamart",
@@ -1338,6 +1338,7 @@ function androidTab(
     /** Every code the page could listen to, and every message it sent. */
     heard: unknown[];
     sent: string[];
+    listeners: unknown[];
   };
   let page!: Page;
   let ids = 0;
@@ -1398,7 +1399,7 @@ function androidTab(
     );
   const send = (from: Page, data: string) =>
     tell("onMessage", {
-      url: ios ? from.location.href : from.location.origin,
+      url: ios || fullSender ? from.location.href : from.location.origin,
       data,
     });
   const at = (href: string) => ({ href, origin: new URL(href).origin });
@@ -1415,6 +1416,7 @@ function androidTab(
         location: at(href),
         heard,
         sent,
+        listeners,
         document: {},
         CustomEvent: class {
           detail: unknown;
@@ -1526,6 +1528,44 @@ test("Android: a page that changes its address before it has loaded is still rea
     assert.deepEqual(tab.errors(), [], kind);
     tab.close();
   }
+  // An old Android System WebView names the sender's full address.
+  const old = androidTab("search", { loaded: false, fullSender: true });
+  old.push(`${old.url}&custom_back=true`);
+  old.load();
+  old.flush();
+  old.page().reply?.(old.answer);
+  old.flush();
+  assert.deepEqual(old.taken(), [old.answer]);
+  old.close();
+});
+
+test("Android: a load that waited for the page's answer is dropped once the page is at another address", () => {
+  const tab = androidTab("location");
+  tab.push();
+  tab.toApp();
+  tab.toApp();
+  tab.push("https://www.swiggy.com/instamart?storeId=2");
+  tab.flush();
+  tab.push();
+  tab.load();
+  tab.flush();
+  assert.equal(tab.page().scripts, 2);
+  tab.page().reply?.(tab.answer);
+  tab.flush();
+  assert.deepEqual(tab.taken(), [tab.answer]);
+  tab.close();
+});
+
+test("Android: a new document at an allowed address is read, also when it loads before it says who it is", () => {
+  const tab = androidTab("search");
+  const next = tab.open(`${tab.url}&custom_back=true`);
+  tab.load();
+  tab.flush();
+  assert.equal(next.scripts, 1);
+  next.reply?.(tab.answer);
+  tab.flush();
+  assert.deepEqual(tab.taken(), [tab.answer]);
+  tab.close();
 });
 
 test("Android: two address changes right after each other end with one question and one answer", () => {
@@ -1615,6 +1655,8 @@ test("Android: a new document ends or restarts the job, also after a form post o
       for (const data of before.sent) tab.say(next, data);
       tab.flush();
       assert.deepEqual(tab.taken(), [], `${kind} ${id}`);
+      // The new code goes only to the document we know, or to one that copied its id.
+      if (id !== "copied") assert.deepEqual(next.heard, [], `${kind} ${id}`);
       if (kind !== "location") {
         assert.equal(next.scripts, undefined, `${kind} ${id}`);
         if (id !== "copied")
@@ -1660,8 +1702,17 @@ test("iPhone: an address change says nothing, a new load still ends or restarts 
     assert.deepEqual(kept.taken(), [kept.answer], kind);
     assert.ok(!kept.page().sent.some((data) => /document:/.test(data)), kind);
     assert.deepEqual(kept.page().heard, []);
+    // The location script gets nothing new on iPhone.
+    if (kind === "location") assert.equal(kept.page().listeners.length, 0);
     kept.close();
   }
+  // A cart page that finishes loading somewhere else still ends the job.
+  const cart = androidTab("cart", { ios: true });
+  cart.push("https://blinkit.com/prn/bread/prid/456");
+  cart.load();
+  cart.flush();
+  assert.deepEqual(cart.errors(), ["navigation"]);
+  cart.close();
   const tab = androidTab("location", { ios: true });
   const before = tab.page();
   const next = tab.open();
