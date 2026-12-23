@@ -3145,6 +3145,30 @@ test("nothing is chosen for a guest, and only a row of our own area is pressed",
   assert.deepEqual(setUp(sheet(saved(ours))).pressed, ["row"]);
 });
 
+test("a control that agrees to something is never pressed, at any store", () => {
+  for (const provider of PROVIDERS) {
+    const saved = provider === "amazon-now" || provider === "flipkart-minutes";
+    const sheet = (words: string) =>
+      `<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><div ${saved ? 'data-testid="saved-address"' : 'role="option"'} id="row" box="20 300 300 60">${words}</div>${saved ? "" : '<input placeholder="Search for area" box="20 260 300 30">'}</div>`;
+    for (const words of [
+      "Use 400001 and accept terms",
+      "Allow and continue, Sample Area 400001",
+      "I agree to the terms, Sample Area 400001",
+    ])
+      assert.deepEqual(
+        setUp(sheet(words), provider).pressed,
+        [],
+        `${provider}: ${words}`,
+      );
+    // An address row beside them is still pressed.
+    assert.deepEqual(
+      setUp(sheet("Sample Area, Sample City 400001"), provider).pressed,
+      ["row"],
+      provider,
+    );
+  }
+});
+
 test("a sign-in page never counts as placed, whatever its header says", () => {
   for (const provider of Object.keys(headers) as Provider[]) {
     for (const path of ["/user/login", "/login", "/x/sign-in/"]) {
@@ -3578,3 +3602,90 @@ test("BigBasket's Allow is pressed once, only within the user's limits", () => {
   // Not pressed means the user's to tap, at once.
   assert.equal(question({ target: { placed: false } }).state, "manual");
 });
+
+/** The slow look after the user's own pick: one header text for each look. */
+function watched(
+  provider: Provider,
+  texts: string[],
+  { path = "/", over = "" } = {},
+) {
+  const page = layout(
+    `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Select location</div></header>${over}<input box="20 100 300 40" placeholder="Search"><button box="20 200 300 40">Select location</button>`,
+  );
+  const chip = page.document.querySelector("header div");
+  assert.ok(chip);
+  const posted: string[] = [];
+  const touched = test.mock.fn();
+  for (const type of ["click", "input", "change"])
+    page.document.addEventListener(type, touched, true);
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  const timers: (() => void)[] = [];
+  runInNewContext(locationScript, {
+    ...page,
+    window,
+    top: window,
+    location: {
+      href: `https://example.com${path}`,
+      origin: "https://example.com",
+      pathname: path,
+    },
+    target: {
+      provider,
+      pin: "122009",
+      locality: "Sector 5, Gurugram",
+      url: "https://example.com/",
+      origin: "https://example.com",
+      paths: ["/"],
+      token: "test",
+      watch: true,
+    },
+    setTimeout: (fn: () => void) => timers.push(fn),
+  });
+  const after: number[] = [];
+  for (const text of texts) {
+    chip.textContent = text;
+    timers.shift()?.();
+    after.push(posted.length);
+  }
+  assert.equal(touched.mock.callCount(), 0, "the look pressed or typed");
+  return {
+    states: posted.map((text) => text.replace("thriftto-location:test:", "")),
+    after,
+  };
+}
+
+for (const provider of PROVIDERS)
+  test(`after a pick, ${provider}'s own header proves the place without Done`, () => {
+    const proven = "Sector 5, Gurugram, Haryana 122009";
+    // Two looks alike, and then it has said so once.
+    const picked = watched(provider, [
+      "Select location",
+      proven,
+      proven,
+      proven,
+    ]);
+    assert.deepEqual(picked.states, ["synced"]);
+    assert.deepEqual(picked.after, [0, 0, 1, 1]);
+    for (const texts of [
+      [proven, "Tower B", proven, "Tower B"],
+      ["Tower B", "Tower B", "Tower B"],
+      [
+        "Sector 9, Gurugram, Haryana 122018",
+        "Sector 9, Gurugram, Haryana 122018",
+      ],
+    ])
+      assert.deepEqual(watched(provider, texts).states, [], texts.join("|"));
+    // A list still open, or a page where no place is chosen, is not read.
+    assert.deepEqual(
+      watched(provider, [proven, proven, proven], {
+        over: '<div role="dialog" box="0 320 400 480"><input placeholder="Search for area"></div>',
+      }).states,
+      [],
+    );
+    assert.deepEqual(
+      watched(provider, [proven, proven, proven], { path: "/item/1" }).states,
+      [],
+    );
+  });

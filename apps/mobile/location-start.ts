@@ -1,3 +1,6 @@
-import { sync } from "./location-inject";
+import { sync, watch } from "./location-inject";
 
-sync();
+declare const target: { watch?: boolean };
+
+if (target.watch) watch();
+else sync();

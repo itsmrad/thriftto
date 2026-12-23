@@ -58,6 +58,10 @@ type Target = {
   placed?: boolean;
   /** A test's way past the permission switch. */
   permit?: boolean;
+  /** The slow look after the user's own pick, on the addresses where a place is chosen. */
+  watch?: boolean;
+  origin?: string;
+  paths?: string[];
 };
 declare const target: Target;
 
@@ -814,6 +818,66 @@ function stopSign() {
   if (TERMS_WORDS.test(asked)) return "manual";
 }
 
+/** A sheet over the page, a harmless one too: what lies under it proves no place. */
+const covered = () =>
+  pageLayers().some((layer) => !ownPage(layer)) ||
+  standing(sheets).some(covers);
+
+/** Stores whose header has to show the PIN, or the area and its city. */
+const needsPin = () =>
+  target.provider === "amazon-now" ||
+  target.provider === "flipkart-minutes" ||
+  target.provider === "jiomart" ||
+  (target.provider === "bigbasket" && !!target.hasPoint);
+
+/**
+ * After the user's own pick: a slow look at the header while the store's page is open. It reads that and nothing
+ * else: no press, no typing, no load. A header that proves the place for two looks running is told once.
+ */
+export function watch() {
+  const page = window as Window & {
+    __thrifttoWatch?: string;
+    ReactNativeWebView?: { postMessage: (value: string) => void };
+  };
+  // A newer look ends this one.
+  page.__thrifttoWatch = target.token;
+  const post = (state: string) =>
+    page.ReactNativeWebView?.postMessage(
+      `thriftto-location:${target.token}:${state}`,
+    );
+  let proven = "";
+  function look() {
+    if (page.__thrifttoWatch !== target.token) return;
+    let now = "";
+    if (
+      location.origin === target.origin &&
+      target.paths?.includes(location.pathname)
+    ) {
+      const stop = stopSign();
+      if (stop) return post(stop);
+      // A page of signing in, or anything over the page, proves nothing.
+      const chips = signInRoute.test(location.pathname)
+        ? []
+        : deliveryChips(headerOf(target.provider));
+      const chip = chips.length === 1 ? chips[0] : undefined;
+      // With a list or a sheet still open the place isn't chosen yet.
+      if (
+        chip &&
+        !visible("[role=dialog],[aria-modal=true],dialog[open]").length &&
+        !interruption() &&
+        !covered() &&
+        matches(chip, needsPin(), true) &&
+        !namesElsewhere(chip)
+      )
+        now = label(chip);
+    }
+    if (now && now === proven) return post("synced");
+    proven = now;
+    setTimeout(look, 1000);
+  }
+  setTimeout(look, 1000);
+}
+
 export function sync() {
   const guestPin =
     target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
@@ -1015,10 +1079,6 @@ export function sync() {
     control.click();
     return true;
   }
-  /** A sheet over the page, a harmless one too: what lies under it proves no place. */
-  const covered = () =>
-    pageLayers().some((layer) => !ownPage(layer)) ||
-    standing(sheets).some(covers);
   // What lies over the page hides whether the place is taken: never "synced" or "unknown" under it.
   function verdict(state: string) {
     const over = interruption();
@@ -1269,10 +1329,7 @@ export function sync() {
           ? "unknown"
           : "manual",
       );
-    const pinRequired =
-      saved ||
-      target.provider === "jiomart" ||
-      (target.provider === "bigbasket" && target.hasPoint);
+    const pinRequired = needsPin();
     const matched =
       !!chip &&
       matches(chip, pinRequired, true) &&

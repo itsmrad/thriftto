@@ -741,6 +741,8 @@ export function StorePage({
     pin &&
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
+  /** The one-time code of the slow look that follows the user's own pick. */
+  const watching = useRef("");
   const restarted = useRef(false);
   const [identity] = useState(() => pageDocument(randomUUID));
   const activeUrl = useRef(page.uri);
@@ -820,6 +822,8 @@ export function StorePage({
     // A store's own page is only for looking: nothing that fails there is a store check.
     if (settled.current || verification.current || page.mode === "session")
       return;
+    // Thriftto's own read is over: what comes now is the user's pick.
+    watchPick();
     if (background) {
       settled.current = true;
       channel.current = "";
@@ -899,8 +903,8 @@ export function StorePage({
     settled.current = false;
     opened.current = false;
     restarted.current = false;
-    // The old page's one-time code goes with it.
-    channel.current = "";
+    // The old page's one-time codes go with it.
+    channel.current = watching.current = "";
     ownAddress.current = activeUrl.current = page.uri;
     setUri(page.uri);
     setNotice("");
@@ -936,10 +940,37 @@ export function StorePage({
   }
   /** `done`: the user says the place is set, so prices may follow without proof of it. */
   const saidDone = useRef(false);
+  /** The user picks on the store's own page: from here its header is read, slowly and without a press. */
+  function watchPick() {
+    const address = URL.parse(addressUrl);
+    if (background || !sync || halted.current || !address) return;
+    watching.current = randomUUID();
+    const target = {
+      provider: page.provider,
+      locality,
+      pin,
+      url: addressUrl,
+      origin: address.origin,
+      // Only where a place is chosen.
+      paths: [
+        address.pathname,
+        ...(page.provider === "flipkart-minutes"
+          ? ["/hyperlocal-preview-page"]
+          : []),
+      ],
+      token: watching.current,
+      watch: true,
+      ...(point && { hasPoint: true }),
+    };
+    storefront.current?.injectJavaScript(
+      `(()=>{if(window!==top)return;const target=${JSON.stringify(target)};${locationScript}\n})();true;`,
+    );
+  }
   function syncLocation(check: boolean, done = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
     header.current = null;
     saidDone.current = done;
+    watching.current = "";
     channel.current = randomUUID();
     const target = accountOnly
       ? {
@@ -1201,6 +1232,25 @@ export function StorePage({
                 beginLocation(nativeEvent.url);
                 return;
               }
+              const look = `thriftto-location:${watching.current}:`;
+              if (watching.current && nativeEvent.data.startsWith(look)) {
+                const from = nativeEvent.url;
+                if (
+                  design.ios
+                    ? !isLocationPage(from) &&
+                      !doneReads(page.provider, from, addressUrl)
+                    : URL.parse(from)?.origin !== URL.parse(addressUrl)?.origin
+                )
+                  return;
+                const said = nativeEvent.data.slice(look.length);
+                watching.current = channel.current = "";
+                setSyncing(false);
+                if (said === "captcha" || said === "blocked") return stop(said);
+                if (said !== "synced") return;
+                settled.current = false;
+                dropRefusal?.();
+                return finish(false);
+              }
               // Android names only the sender's origin; the one-time code below ties the reply to this page.
               if (
                 !channel.current ||
@@ -1389,6 +1439,7 @@ export function StorePage({
               if (readable) {
                 channel.current = "";
                 setSyncing(false);
+                watchPick();
               }
               setNotice(
                 readable
