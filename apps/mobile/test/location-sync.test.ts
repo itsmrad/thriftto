@@ -7297,6 +7297,15 @@ for (const provider of ["instamart", "zepto"] as const)
       "1 kilometre away",
       "Selected",
       "Default",
+      // Words no list of ours knows: they weren't there before, the address was.
+      "Currently selected",
+      "Default address",
+      "Nearest",
+      "Recently used",
+      "Delivering here",
+      "500 mtrs",
+      "2.3 km from you",
+      "1 hr",
     ])
       for (const lines of [
         [area, `${word} · ${flat}`],
@@ -7308,6 +7317,17 @@ for (const provider of ["instamart", "zepto"] as const)
         assert.deepEqual(pressed(again, undefined, saved), [], again);
         assert.deepEqual(pressed(again + ours, undefined, saved), [], again);
       }
+    // The address stood there without the name that is drawn over it now, with our area in it and without.
+    for (const address of [flat, "12 Fifth Main, Sample City 400001"]) {
+      const bare = row("saved", [address]);
+      const again = row("saved", [area, address]);
+      assert.deepEqual(pressed(again, undefined, bare), [], address);
+      assert.deepEqual(pressed(again + ours, undefined, bare), [], address);
+    }
+    // Our result shares only its area and city with an address that stood there: it is still pressed.
+    assert.deepEqual(pressed(ours, undefined, row("saved", ["Asha", flat])), [
+      "result",
+    ]);
     // One line drawn as two.
     const one = row("saved", [`${area}, ${flat}`]);
     assert.deepEqual(pressed(saved, undefined, one), []);
@@ -7315,6 +7335,29 @@ for (const provider of ["instamart", "zepto"] as const)
     const header = `<p>${area}</p><p>${flat.replace(" 400001", "")}</p>`;
     assert.deepEqual(pressed(saved, header), []);
   });
+
+test("Instamart: our area with its sector in the header is no address of the user's, and our result is pressed", () => {
+  const lines = (rest: string, top = 500) =>
+    `<p box="20 ${top} 300 20">DLF Phase 5</p><p box="20 ${top + 20} 300 20">${rest}</p>`;
+  const pressed = (header: string, rest: string) =>
+    setUp(
+      `<header box="0 0 400 60"><div ${headers.instamart} id="open" box="20 10 300 40">${header}</div></header>${searchWindow(`<div data-testid="location-suggestion" id="result" box="20 500 300 60">${lines(rest)}</div>`)}`,
+      "instamart",
+      "DLF Phase 5, Sector 43, Gurugram",
+      "/",
+      { target: { pin: "122002" } },
+    ).pressed.filter((id) => id !== "open");
+  const result = "Sector 43, Gurugram, Haryana 122002";
+  for (const header of [
+    "Sector 43, Gurugram, Haryana 122099",
+    "Sector 43, Gurugram, Har…",
+    "Sector 43, Gurugram, Haryana",
+  ])
+    assert.deepEqual(pressed(lines(header, 10), result), ["result"], header);
+  // With a street it is the user's own address.
+  const own = "12 Fifth Main, Sector 43, Gurugram, Haryana";
+  assert.deepEqual(pressed(lines(own, 10), `${own} 122002`), []);
+});
 
 /** A window with a search field, and what stands in it once something is typed. */
 const searchWindow = (inside: string, field = 'type="text"') =>

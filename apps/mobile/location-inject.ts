@@ -1732,8 +1732,18 @@ const placeTexts = (el: Element, skip: Node[] = []) =>
     )
     .filter(Boolean)
     .join("|")}|`;
+/** More than our area, its sector and its city: a street or a flat before the city. */
+function namesStreet(parts: string[]) {
+  const { area, within, city } = chosenPlace();
+  return (
+    parts
+      .filter((part) => part && part !== area && !within.includes(part))
+      .indexOf(cityName(city)) > 0
+  );
+}
 /**
  * The row's place, from the text with our area up to our city, stood there `before`, whatever stands around it now.
+ * Words that weren't there before are no part of it, and an address with a street is known without the name over it.
  * Behind a comma our area is no row's name: "Flat 3, Sector 5, ..." is another address than the result.
  */
 function stoodThere(row: HTMLElement, before: string) {
@@ -1750,11 +1760,28 @@ function stoodThere(row: HTMLElement, before: string) {
         "u",
       ).exec(line)?.[0]) ||
     line.slice(0, -1);
-  // One line may be drawn as two, and two as one.
-  return new RegExp(
-    `\\|${place.slice(1).split(/[|,]/).join("[|,]")}[|,]`,
-    "u",
-  ).test(before);
+  const all = place.slice(1).split(/[|,]/);
+  const old = new Set(before.split(/[|,]/));
+  const oldWords = new Set([...old].flatMap((part) => part.split(" ")));
+  const kept = all
+    .map((part) =>
+      old.has(part)
+        ? part
+        : part
+            .split(" ")
+            .filter((word) => oldWords.has(word))
+            .join(" "),
+    )
+    .filter((part) => part && old.has(part));
+  const address = kept[0] === area ? kept.slice(1) : kept;
+  return [
+    all,
+    ...(kept[0] === all[0] ? [kept] : []),
+    ...(namesStreet(address) ? [address] : []),
+  ].some((list) =>
+    // One line may be drawn as two, and two as one.
+    new RegExp(`\\|${list.join("[|,]")}[|,]`, "u").test(before),
+  );
 }
 /**
  * A row of the user's own, not a search result: it has an address label, comes after a "Saved addresses" heading
@@ -3106,10 +3133,9 @@ export function sync() {
         if (target.provider === "instamart") beforeTyping = wholeTexts(box);
         // The header's area and city are no address of a list. With a street or a flat it is the user's own.
         const shown = chip ? placeTexts(chip) : "";
-        const city = cityName(chosenPlace().city);
         placesBefore =
           placeTexts(box, chip && !chip.contains(field) ? [chip] : []) +
-          (shown.split(/[|,]/).filter(Boolean).indexOf(city) > 1 ? shown : "");
+          (namesStreet(shown.split(/[|,]/)) ? shown : "");
       }
       query =
         guestPin ||
