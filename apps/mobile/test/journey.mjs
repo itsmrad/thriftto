@@ -42,6 +42,7 @@ const native = {
     isReduceMotionEnabled: async () => true,
     addEventListener: subscribe,
   },
+  BackHandler: { addEventListener: () => ({ remove() {} }) },
   AppState: {
     addEventListener: (_, listener) => {
       watching.add(listener);
