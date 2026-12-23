@@ -847,6 +847,34 @@ const showsOtherPin = (el: HTMLElement) =>
   !!label(el)
     .match(/(?:^|\D)\d{6}(?!\d)/g)
     ?.some((pin) => pin.slice(-6) !== target.pin);
+/** Zepto's "Confirm Action", or "theirs" where its window asks for more or speaks of an address, a cart or money. */
+function zeptoConfirm() {
+  const says = visible("body *").filter(
+    (el) =>
+      seenText(el) === "confirm action" ||
+      words(el.getAttribute("aria-label") ?? "") === "confirm action",
+  );
+  const buttons = says.filter(
+    (el) => !says.some((other) => other !== el && el.contains(other)),
+  );
+  const [button] = buttons;
+  if (!button) return;
+  const box = sheetAround(button) ?? document.body;
+  const said = boxSays(box);
+  return buttons.length === 1 &&
+    !refuses.test(said) &&
+    !cardAsks.test(said) &&
+    !/\b(?:sav(?:e|ed|ing)|edit|delete|remove|update|add new|cart|basket)\b/.test(
+      said,
+    ) &&
+    !label(box).includes("₹") &&
+    !showsOtherPin(box) &&
+    !box.querySelector(
+      `form,input:not([type=hidden]),textarea,select,[contenteditable],${boxes}`,
+    )
+    ? button
+    : "theirs";
+}
 /**
  * The whole row an address belongs to: a list may mark only the address line. The outermost box around it
  * that holds no other address, no field and no heading of the list.
@@ -1879,7 +1907,7 @@ export function sync() {
       if (over === "covered" && kind !== "confirm" && !control.closest(sheets))
         return false;
     }
-    // Minutes' card carries no mark and can be such a sheet itself. Any other one stops the press.
+    // Minutes' card and Zepto's window can be such a sheet without a mark. Any other one stops the press.
     if (
       kind === "confirm" &&
       (over === "login" ||
@@ -2377,6 +2405,17 @@ export function sync() {
         return;
       }
     }
+    // Zepto ends the choice of our row in a window of its own. The header alone proves that it worked.
+    if (target.provider === "zepto" && selected && !confirmed) {
+      const button = zeptoConfirm();
+      if (button === "theirs") return verdict("manual");
+      if (button && pressable(button)) {
+        confirmed = true;
+        if (__DEV__) trace("confirm");
+        if (!press(button, "confirm")) return verdict("manual");
+        return setTimeout(step, 300);
+      }
+    }
     const map =
       visible('[data-testid*="map" i],.gm-style,.mapboxgl-map').length > 0;
     // A bubble on its middle hides the map from us: then the card has to show our PIN.
@@ -2392,7 +2431,7 @@ export function sync() {
       // Our row was tapped: "Confirm location" may come after the map, with or without a point.
       if (
         selected &&
-        (target.provider === "jiomart" || target.provider === "bigbasket")
+        ["jiomart", "bigbasket", "zepto"].includes(target.provider)
       )
         return setTimeout(step, 300);
       return finish("manual");

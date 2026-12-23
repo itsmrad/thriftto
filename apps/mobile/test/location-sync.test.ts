@@ -5493,6 +5493,122 @@ test("Zepto's row is pressed in its own list over the page, and not under a shee
   }
 });
 
+/** Zepto after our row was pressed: a heading, a map and one button, seen on a phone. How the window is built isn't known. */
+const zeptoMap = ({
+  marks = "",
+  button = '<button id="last" box="20 720 360 50">Confirm Action</button>',
+  more = "",
+  provider = "zepto" as Provider,
+  chosen = true,
+  after = "Sample Area, Sample City",
+  place = "fixed",
+} = {}) => {
+  const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:";
+  const header = `<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">Other Area, Other City</h3></button></header><p box="20 100 150 40">Milk ₹27</p>`;
+  const window = `<div id="window" ${marks} box="0 0 400 800" style="${over.replace("fixed", place)}20"><button id="back" box="0 0 40 40">Back</button><p box="60 0 200 40">Location</p><div class="gm-style" box="0 0 400 700"></div>${more}${button}</div>`;
+  if (!chosen) return setUp(header + window, provider);
+  const row =
+    provider === "zepto"
+      ? `<div data-testid="address-modal" box="0 0 400 800" style="${over}10"><div data-testid="address-search-input" box="20 260 360 40"><input placeholder="Search a new address" box="20 260 360 40"></div><button id="gps" box="20 310 300 30">Use My Current Location</button><button id="add" box="20 345 300 30">Add New Address</button><div data-later box="20 400 360 60"><p box="20 400 300 20">Sample Area</p><p id="row" box="20 425 300 20">Sample City, Maharashtra, India</p></div><p box="20 480 300 20">Saved Addresses</p><div box="20 510 360 60"><p box="20 510 300 20">Home</p><p id="own" box="20 535 300 20">Sample Area, Sample City, Maharashtra, India</p></div></div>`
+      : listed(provider, "Sample Area, Sample City 400001");
+  return setUp(header + row, provider, undefined, undefined, {
+    after: (id, document) => {
+      if (id === "row") {
+        document
+          .querySelector("[data-testid=address-modal],[role=dialog]")
+          ?.remove();
+        document.body.insertAdjacentHTML("beforeend", window);
+      }
+      if (id !== "last") return;
+      document.querySelector("#window")?.remove();
+      const place = document.querySelector("#open");
+      if (place) place.textContent = after;
+    },
+  });
+};
+
+test('Zepto\'s last window: "Confirm Action" is pressed once after our own row, and the header proves the place', () => {
+  for (const marks of ["", 'role="dialog"', 'data-testid="address-modal"'])
+    for (const button of [
+      undefined,
+      '<div role="button" id="last" box="20 720 360 50">Confirm Action</div>',
+      '<div box="20 720 360 50"><div id="last" box="20 720 360 50">Confirm Action</div></div>',
+      '<button id="last" aria-label="Confirm Action" box="20 720 360 50">Confirm</button>',
+    ]) {
+      const { pressed, state } = zeptoMap({ marks, button });
+      assert.deepEqual(pressed, ["row", "last"], `${marks} ${button}`);
+      assert.equal(state, "synced", `${marks} ${button}`);
+    }
+  // The press alone proves nothing, and there is no second one.
+  const stays = zeptoMap({
+    button: '<button id="other" box="20 720 360 50">Confirm Action</button>',
+  });
+  assert.deepEqual(stays.pressed, ["row", "other"]);
+  assert.equal(stays.state, "manual");
+  // The name of a saved address is no place.
+  for (const after of ["Home", "Home, Other City", "Sample Area"]) {
+    const { pressed, state } = zeptoMap({ after });
+    assert.deepEqual(pressed, ["row", "last"], after);
+    assert.notEqual(state, "synced", after);
+  }
+});
+
+test("Zepto's last window is the user's when it says or asks anything more, or our row didn't lead there", () => {
+  const last = '<button id="last" box="20 720 360 50">Confirm Action</button>';
+  const none = (opts: Parameters<typeof zeptoMap>[0], pressed = ["row"]) => {
+    const result = zeptoMap(opts);
+    assert.deepEqual(result.pressed, pressed, JSON.stringify(opts));
+    assert.notEqual(result.state, "synced", JSON.stringify(opts));
+  };
+  none({ chosen: false }, []);
+  // Where the window has no box of its own, the whole page speaks for it, its prices too.
+  none({ place: "static" });
+  for (const button of [
+    last.replace("Confirm Action", "Confirm"),
+    last.replace("Confirm Action", "Confirm Actions"),
+    last.replace("Confirm Action", "Confirm Action and pay"),
+    last.replace("<button", '<button aria-label="Place order"'),
+    last.replace("<button", "<button disabled"),
+    last + last.replace("720", "660"),
+    `<form>${last}</form>`,
+    `<a href="https://play.example.com/app">${last}</a>`,
+  ])
+    none({ button });
+  for (const inside of [
+    '<input box="20 600 300 40">',
+    '<input type="checkbox" box="20 600 30 30">',
+    '<textarea box="20 600 300 40"></textarea>',
+    '<select box="20 600 300 40"></select>',
+    '<div contenteditable="true" box="20 600 300 40"></div>',
+    '<form box="20 600 300 40"></form>',
+    ...[
+      "By going on you accept the terms",
+      "Save this address",
+      "Saved addresses",
+      "Edit address",
+      "Delete this address",
+      "Remove address",
+      "Update address",
+      "Add new address",
+      "Place your order",
+      "Pay now",
+      "₹25",
+      "Log in",
+      "Your cart will be emptied",
+      "Other Area, Other City 400002",
+    ].map((words) => `<p box="20 600 300 30">${words}</p>`),
+  ])
+    for (const marks of ["", 'role="dialog"']) none({ marks, more: inside });
+  // Another sheet lies over it.
+  none({
+    more: `<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:30;background-color:rgb(255, 255, 255)">Accept our terms to go on</div>`,
+  });
+  // No other store has this button.
+  for (const provider of PROVIDERS_HERE)
+    if (provider !== "zepto")
+      assert.ok(!zeptoMap({ provider }).pressed.includes("last"), provider);
+});
+
 test("Instamart's long wait ends when an unmarked sheet with words covers the page, not for a loading screen", () => {
   const over = (inside: string, box = "0 250 400 550", position = "fixed") =>
     `<div box="${box}" style="position:${position};z-index:10;background-color:rgb(255, 255, 255)">${inside}</div>`;
