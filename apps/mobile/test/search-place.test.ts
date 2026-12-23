@@ -285,7 +285,17 @@ test("at the deadline no price goes out under another place, and a short look st
 
 test("a wrong place that vanishes stays wrong until the header shows the user's own", async (t) => {
   for (const provider of readable)
-    for (const after of [undefined, "Set location", "Sample Heights"]) {
+    for (const after of [
+      undefined,
+      "Set location",
+      "Sample Heights",
+      "Bengaluru",
+      "Sector 5, Bangalore, Karna…",
+      "Sample Nagar, Sector 54, Bengaluru",
+      "Sample Nagar Extension, Bengaluru",
+      "Sample Nag…",
+      "Bengaluru, Sample Nagar…",
+    ]) {
       const { away, report } = await read(t, {
         provider,
         header: (ms) => (ms < 600 ? other : after),
@@ -293,7 +303,12 @@ test("a wrong place that vanishes stays wrong until the header shows the user's 
       assert.deepEqual(report.candidates, [], `${provider}: ${after}`);
       assert.equal(away, false, "seen too shortly to be sure");
     }
-  for (const after of [ours, "Sample Nagar", "Sector 5, Bangalore, Karna…"]) {
+  for (const after of [
+    ours,
+    "Tower 2, 560001",
+    "Sample Nagar",
+    "Home, Sample Nagar, Old Town, Bangalore, Karna…",
+  ]) {
     const { away, report } = await read(t, {
       provider: "zepto",
       header: (ms) => (ms < 600 ? other : after),
@@ -301,6 +316,23 @@ test("a wrong place that vanishes stays wrong until the header shows the user's 
     assert.equal(report.candidates.length, 1, after);
     assert.equal(away, false);
   }
+  const area = { pin: "122009", locality: "Block B, Sector 43, Gurugram" };
+  for (const [sector, prices] of [
+    ["Sector 43", 1],
+    ["Sector 54", 0],
+  ] as const) {
+    const header = (ms: number) =>
+      ms < 600 ? other : `Block B, ${sector}, Gurugram`;
+    const { report } = await read(t, { provider: "zepto", area, header });
+    assert.equal(report.candidates.length, prices, sector);
+  }
+  // Nothing is pressed for the basket either.
+  const page = await read(t, {
+    provider: "zepto",
+    header: (ms) => (ms < 600 ? other : "Bengaluru"),
+    add,
+  });
+  assert.deepEqual([page.taps, page.report.status], [0, "failed"]);
 });
 
 test("a header that can't be seen is no other place", async (t) => {

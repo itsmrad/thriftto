@@ -592,7 +592,7 @@ const agrees =
 const headerOf = (provider: Provider) =>
   `${headers[provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
 
-/** The other place that the header surely shows, by the set-up's own rule, or "" where it names the user's. It never leaves the page. */
+/** The other place that the header surely shows, by the set-up's own rule, or "" where it shows the user's PIN, or the area with no other place beside it. It never leaves the page. */
 function headerPlace() {
   // Pages opened for no area have none to compare with.
   if (typeof target === "undefined") return;
@@ -612,17 +612,25 @@ function headerPlace() {
       .includes(words(text).replaceAll(" ", ""));
   if (place.says === "other" && place.sure)
     return has(place.shown) ? place.shown : undefined;
-  const { area, city } = chosenPlace();
-  return has(target.pin) ||
-    has(area) ||
-    (!!city && shown.some((part) => cityName(part) === cityName(city)))
+  if (has(target.pin)) return "";
+  const { area, within } = chosenPlace();
+  // Cut off with dots, a name may be any longer one.
+  if (/(?:…|\.{3})\s*$/.test(chip.textContent ?? "")) shown.pop();
+  return place.says !== "other" &&
+    shown.includes(area) &&
+    shown.every(
+      (part) =>
+        part === area ||
+        within.includes(part) ||
+        !/\b(?:sector|block|phase|pocket|ward|stage)\b/.test(part),
+    )
     ? ""
     : undefined;
 }
 /** A store may draw its default place before the user's, so one look decides nothing. */
 export const SURE_MS = 2_000;
 let look = { place: "", since: 0, seen: 0 };
-/** For how long the looks have found the same other place. Once found, only the user's own place in the header ends it. */
+/** For how long the looks have found the same other place. Once found, only the user's own PIN or area in the header ends it: the city alone doesn't. */
 export function lookAway() {
   let place: string | undefined;
   try {
