@@ -737,6 +737,19 @@ function namedRow(row: HTMLElement) {
     provesChosen(row, place)
   );
 }
+/** JioMart: the row's place, up to its city, stood there before we typed, whatever label, distance or PIN was beside it. */
+function placeStood(row: HTMLElement, stood: Set<string>) {
+  const parts = partsBare(row).map(cityName);
+  const place = parts
+    .slice(0, parts.indexOf(cityName(chosenPlace().city)) + 1)
+    .join("")
+    .replaceAll(" ", "");
+  const before = new RegExp(
+    `^(?:home|work|office|others?|\\d+k?m)*${place}`,
+    "u",
+  );
+  return [...stood].some((text) => before.test(text.replaceAll(" ", "")));
+}
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const place = blinkitParts(partsBare(row));
@@ -1406,8 +1419,12 @@ function ownRow(
         return /\bsaved address/.test(text) && text !== guestLine;
       }),
   );
+  // JioMart's own list of results is none of the user's, wherever the heading stands around it.
+  const results = row.closest(".AddressListModal__search-results");
   return (
-    (heading >= 0 && all.indexOf(row) >= heading) ||
+    (heading >= 0 &&
+      all.indexOf(row) >= heading &&
+      (!results || results.contains(all[heading] ?? null))) ||
     before.includes(wholeTexts(row)) ||
     texts(wholeRow(row, rows)).some((text) =>
       text
@@ -2653,7 +2670,9 @@ export function sync() {
               ? namedRow(row)
               : namesOurs(row, zeptoPicker) && rowClear(row)) &&
             // What stood there before we typed is the user's own.
-            !stoodBefore(row, wholeRow(row, rows), stood),
+            !stoodBefore(row, wholeRow(row, rows), stood) &&
+            // One that comes late has a label beside it or stands under "Saved addresses".
+            !(byName && (placeStood(row, stood) || ownRow(row, rows, ""))),
         );
       }
       if (suggested)

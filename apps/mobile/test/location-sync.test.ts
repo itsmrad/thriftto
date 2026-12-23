@@ -5536,6 +5536,8 @@ test("JioMart's place is searched by area and city, and its first row of that na
     field = 'type="text" placeholder="Search for area, landmark or pincode"',
     /** A row that stands in the window before anything is typed. */
     own = "",
+    /** What the box of saved addresses holds once something is typed. */
+    ownLater = "",
   ) => {
     let typed = "";
     const list = (rows: readonly (readonly [string, string])[]) =>
@@ -5559,6 +5561,8 @@ test("JioMart's place is searched by area and city, and its first row of that na
           );
           if (!results || !value || typed) return;
           typed = value;
+          const saved = document.querySelector("#saved");
+          if (saved) saved.innerHTML = ownLater;
           // Its search for a PIN knows no area of that name.
           results.innerHTML = list(
             value === "122002"
@@ -5608,6 +5612,27 @@ test("JioMart's place is searched by area and city, and its first row of that na
   const own = `<div data-testid="address-suggestion" id="own" box="20 155 360 30">DLF Phase 1, Sector 24, ${rest}</div>`;
   assert.deepEqual(search([], undefined, own).pressed, []);
   assert.equal(search(ours, undefined, own).pressed[0], "row0");
+  // Also when its label, its distance or its last words changed while we typed, or when it comes late.
+  const saved = (inside: string, before = "") =>
+    `${before}<div data-testid="address-suggestion" id="own" box="20 160 360 25">${inside}</div>`;
+  const lines = (after = "") =>
+    `<b>DLF Phase 1</b><p>Sector 24, Gurugram, Haryana${after}</p>`;
+  for (const [before, now] of [
+    [saved(`${lines()}<i>2 km</i>`), saved(lines())],
+    [saved(`<i>Home</i>${lines()}`), saved(lines())],
+    [saved(`<i>2 km</i>${lines()}`), saved(lines())],
+    [saved(lines()), saved(lines(" 122002"))],
+    [saved(lines(", India")), saved(lines())],
+    ["", saved(lines(), '<p box="20 152 360 6">Saved addresses</p>')],
+    ["", saved(lines(), '<i box="20 152 360 6">Home</i>')],
+  ] as const) {
+    const box = (inside: string) =>
+      `<div id="saved" box="0 151 400 38">${inside}</div>`;
+    const pressed = (rows: Parameters<typeof search>[0]) =>
+      search(rows, undefined, box(before), now).pressed;
+    assert.deepEqual(pressed([]), [], before + now);
+    assert.deepEqual(pressed(ours), ["row0", "confirm"], before + now);
+  }
   // A field that takes numbers only still gets the PIN.
   assert.equal(
     search(ours, 'type="tel" placeholder="Enter pincode"').typed,
@@ -6022,8 +6047,11 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
             ),
             provider,
           ).pressed,
-          // At Instamart "Home" beside it makes it one of the user's own.
-          provider === "instamart" && name.startsWith("a name") ? [] : pressed,
+          // At Instamart and JioMart "Home" beside it makes it one of the user's own.
+          ["instamart", "jiomart"].includes(provider) &&
+            name.startsWith("a name")
+            ? []
+            : pressed,
           `${provider} ${name}`,
         );
   // Minutes' own list marks nothing, and what stands there before we type is the user's own.
