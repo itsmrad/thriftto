@@ -23,8 +23,19 @@ const headers: Record<Provider, string> = {
 const area = { locality: "Sample Area", pin: "400001" };
 const named = `${area.locality}, Sample City`;
 
+test("Minutes and Now start at the address page, including legacy Minutes login", () => {
+  for (const provider of ["flipkart-minutes", "amazon-now"] as const) {
+    assert.equal(initialConnection(provider), "address");
+    assert.equal(setupPage(provider).mode, "address");
+  }
+  assert.equal(
+    restoreConnections('{"flipkart-minutes":"login"}', null, null)["flipkart-minutes"],
+    "address",
+  );
+});
+
 function run(provider: Provider, mode = "match") {
-  const saved = initialConnection(provider) === "login";
+  const saved = provider === "amazon-now" || provider === "flipkart-minutes";
   const { document, window: dom } = parseHTML(
     `<html><body><div ${headers[provider]}>Set location</div></body></html>`,
   );
@@ -1018,7 +1029,7 @@ test("step traces are debug-only and withhold non-UI words and non-PIN digits", 
 for (const provider of PROVIDERS) {
   test(`${provider}: sync uses a unique visible choice and checks the header`, () => {
     const saved = provider === "amazon-now" || provider === "flipkart-minutes";
-    assert.equal(setupPage(provider).mode, saved ? "connect" : "address");
+    assert.equal(setupPage(provider).mode, "address");
     const start = saved
       ? ["open"]
       : ["open", provider === "jiomart" ? area.pin : area.locality];

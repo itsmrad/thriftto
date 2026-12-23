@@ -154,10 +154,8 @@ export function openStoreCount(states: Connections) {
   );
 }
 
-export function initialConnection(provider: Provider): Connection {
-  return provider === "amazon-now" || provider === "flipkart-minutes"
-    ? "login"
-    : "address";
+export function initialConnection(_provider: Provider): Connection {
+  return "address";
 }
 
 export function setupPage(
@@ -219,7 +217,8 @@ export function restoreConnections(
         state === "login" ||
         state === "retry"
       )
-        states[provider] = state;
+        states[provider] =
+          provider === "flipkart-minutes" && state === "login" ? "address" : state;
       else if (
         provider === "flipkart-minutes" &&
         state &&
