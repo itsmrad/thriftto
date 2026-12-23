@@ -61,7 +61,7 @@ export const pages = {
     head: ({ area, rest, pin }) =>
       `<div data-testid="addressDropdown" id="bar" ${box(0, 0, 390, 56)}><div data-inner ${box(0, 0, 390, 56)}><span data-line ${box(10, 28, 170, 20)}>${area}, ${rest} ${pin}</span></div></div>`,
     picker: dialog(
-      `${field("Search for area or street name")}<div class="chakra-modal__body" ${box(0, 160, 390, 400)}><div data-row ${ROW}><p class="chakra-text">${area.pin}</p><p class="chakra-text">Gurugram, Haryana</p></div></div>`,
+      `${field("Search for area or street name")}<div class="chakra-modal__body" ${box(0, 160, 390, 400)}><div data-row ${ROW}><p class="chakra-text">${area.pin}</p><p class="chakra-text">Gurugram, Haryana, India</p></div></div>`,
       'class="chakra-modal__content"',
     ),
   },
@@ -162,7 +162,7 @@ export function storePage(provider, opts = {}) {
             });
           // Its rows are the answer to what is typed.
           const row = document.querySelector("[data-row]");
-          if (row && ["jiomart", "zepto"].includes(provider)) {
+          if (row && ["jiomart", "zepto", "bigbasket"].includes(provider)) {
             const list = row.parentElement;
             row.remove();
             document
