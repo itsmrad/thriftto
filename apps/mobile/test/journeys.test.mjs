@@ -1082,8 +1082,107 @@ test("a search before any store is ready runs once the first one connects", asyn
   ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
 });
 
+async function focusBox(ui) {
+  await act(async () => ui.label("Search groceries").onFocus());
+}
+/** A tap that took the focus away has been handled by the end of this. */
+async function leaveBox(ui) {
+  await act(async () => ui.label("Search groceries").onBlur());
+  await ui.tick(500);
+}
+test("an early search waits while the search box is in use and runs once it is left", async (t) => {
+  const ui = await searchTooEarly(t);
+  await focusBox(ui);
+  await syncOne(ui, "blinkit");
+  assert.equal(searching(ui), 0);
+  await syncOne(ui, "zepto");
+  await leaveBox(ui);
+  assert.equal(searching(ui), 2, "one page for each store");
+  for (const store of ["blinkit", "zepto"])
+    await ui.capture(store, [milk(store, 0, 29)]);
+  await focusBox(ui);
+  await leaveBox(ui);
+  assert.equal(searching(ui), 0, "only once");
+});
+
+test("an early search runs although the search box was used before the first store connects", async (t) => {
+  const ui = await searchTooEarly(t);
+  await focusBox(ui);
+  await leaveBox(ui);
+  await syncOne(ui, "blinkit");
+  assert.equal(searching(ui), 1);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
+  await syncOne(ui, "zepto");
+  assert.equal(searching(ui), 0, "only once");
+});
+
+/** What can come between an early search and the first store. */
+const meanwhile = {
+  "Instamart's page is opened and closed": async (ui) => {
+    await openStores(ui);
+    await ui.press(/^Instamart, /);
+    await ui.load(pageOf(ui, "swiggy"));
+    assert.deepEqual(syncing(ui), []);
+    await ui.press("Close Instamart");
+    await ui.press("Close store list");
+  },
+  "30 seconds in the background": async (ui) => {
+    await ui.appState("background");
+    await ui.tick(30_000);
+    await ui.appState("active");
+  },
+};
+for (const [name, happens] of Object.entries(meanwhile))
+  for (const focus of [false, true])
+    test(`an early search survives ${name}${focus ? ", with the focus given back to the search box" : ""}`, async (t) => {
+      const ui = await searchTooEarly(t);
+      if (focus) await focusBox(ui);
+      await happens(ui);
+      if (focus) {
+        await focusBox(ui);
+        await leaveBox(ui);
+      }
+      await syncOne(ui, "blinkit");
+      assert.equal(searching(ui), 1);
+      await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+      ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
+      await syncOne(ui, "zepto");
+      assert.equal(searching(ui), 0, "only once");
+    });
+
+test("a suggestion tapped while an early search waits is the only search", async (t) => {
+  const ui = await searchTooEarly(t);
+  await focusBox(ui);
+  await syncOne(ui, "blinkit");
+  await act(async () => ui.label("Search groceries").onBlur());
+  assert.equal(searching(ui), 0, "the tap comes first");
+  await ui.press(/^Search for Milk, recent search/i);
+  await ui.tick(500);
+  assert.equal(searching(ui), 1);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  assert.equal(searching(ui), 0);
+});
+
 for (const [name, leave] of [
   ["changed", (ui) => ui.change("Search groceries", "mil")],
+  [
+    "changed and typed again",
+    async (ui) => {
+      await focusBox(ui);
+      await ui.change("Search groceries", "mil");
+      await ui.change("Search groceries", "milk");
+      await leaveBox(ui);
+    },
+  ],
+  [
+    "emptied in the box",
+    async (ui) => {
+      await focusBox(ui);
+      await ui.change("Search groceries", "");
+      await leaveBox(ui);
+    },
+  ],
   ["cleared", (ui) => ui.press("Clear search")],
   [
     "left for another area",
