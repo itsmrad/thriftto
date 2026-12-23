@@ -3704,10 +3704,10 @@ const failed = async (ui, web) => {
   await act(async () => web.onError({ nativeEvent: { url: web.source.uri } }));
 };
 /** The HTTP refusal, then whatever the refusal page goes on to do. */
-const limited = async (ui, web) => {
+const limited = async (ui, web, statusCode = 429) => {
   await act(async () =>
     web.onHttpError?.({
-      nativeEvent: { url: web.source.uri, statusCode: 429 },
+      nativeEvent: { url: web.source.uri, statusCode },
     }),
   );
   if (ui.webs().some((w) => w.source.uri === web.source.uri))
@@ -3768,11 +3768,12 @@ for (const state of ["captcha", "blocked"])
     if (state === "captcha") rows(ui, check);
     else refused(ui);
   });
-test("a 429 in the place step is not followed by a price check", async (t) => {
-  const ui = await syncEvery(t, limited);
-  assert.deepEqual(loadsByStore(ui), each(1));
-  refused(ui);
-});
+for (const status of [401, 429])
+  test(`a ${status} in the place step is not followed by a price check`, async (t) => {
+    const ui = await syncEvery(t, (ui, web) => limited(ui, web, status));
+    assert.deepEqual(loadsByStore(ui), each(1));
+    refused(ui);
+  });
 for (const page of ["captcha", "blocked"])
   test(`a price page read as "${page}" is not tried again`, async (t) => {
     const ui = await syncEvery(t, placed, priced(page));
@@ -4423,7 +4424,7 @@ for (const [step, place, price, count] of [
     await ui.tick(600_000);
     assert.deepEqual(loadsByStore(ui), each(count));
   });
-test("a 503 in a search is no lasting stop: the next search asks the store again", async (t) => {
+test("after a 503 in a search, a search right after it doesn't load the store again; a minute later one does", async (t) => {
   const ui = await results(t);
   await ui.press("Compare prices");
   await act(async () =>
@@ -4432,9 +4433,13 @@ test("a 503 in a search is no lasting stop: the next search asks the store again
     }),
   );
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
-  const loads = loadsByStore(ui).blinkit;
+  const loads = loadsByStore(ui);
   await ui.press("Compare prices");
-  assert.equal(loadsByStore(ui).blinkit, loads + 1);
+  assert.equal(loadsByStore(ui).blinkit, loads.blinkit);
+  assert.equal(loadsByStore(ui).zepto, loads.zepto + 1);
+  await ui.tick(60_000);
+  await ui.press("Compare prices");
+  assert.equal(loadsByStore(ui).blinkit, loads.blinkit + 1);
 });
 
 test("with only one store connected, a refused refresh loads it once", async (t) => {
@@ -6801,4 +6806,23 @@ test("a sign-in asked for on a page opened from the cart leaves the waiting set-
   if (has(ui, "Close cart")) await ui.press("Close cart");
   await runSetup(ui, placed);
   assert.equal(loadsByStore(ui).blinkit, blinkit);
+});
+
+test("a price check that Instamart answers with a check page (HTTP 405) is not loaded again", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const ui = await launch(t, false, []);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await runSetup(ui, placed, async (ui, web) => {
+    if (!web.source.uri.includes("swiggy")) return priced()(ui, web);
+    await act(async () =>
+      web.onHttpError({
+        nativeEvent: { url: web.source.uri, statusCode: 405 },
+      }),
+    );
+  });
+  // Its place page and one price page.
+  assert.equal(loadsByStore(ui).instamart, 2);
 });

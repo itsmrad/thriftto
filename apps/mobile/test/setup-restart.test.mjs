@@ -820,6 +820,22 @@ test("restart: a place that is still there lets the saved prices of the cart cou
   assert.equal(times(ui, "blinkit"), 2);
 });
 
+test("restart: a cart refreshed during a sync of all stores gets its store's place, and doesn't wait for ever", async (t) => {
+  const ui = await cartRestarted(t, "blinkit");
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.press(/^View cart/);
+  await refreshCart(ui);
+  await ui.tick(1000);
+  assert.match(ui.text(), /Checking your area…/);
+  await finish(ui, "blinkit");
+  await ui.tick(1000);
+  assert.doesNotMatch(ui.text(), /Checking your area/);
+  // Only the store the cart waits for goes on behind it.
+  assert.ok(ui.webs().every((web) => web.source.uri.includes("blinkit")));
+});
+
 test("restart: stopping the cart while it waits loads no price", async (t) => {
   const ui = await cartRestarted(t, "blinkit");
   await ui.press(/^View cart/);
@@ -1002,4 +1018,46 @@ test("restart: a screen reader hears no count of prices while the places are bei
   await ui.search();
   await ui.capture("blinkit", [milk(1, "blinkit")]);
   assert.ok(!ui.announced.slice(before).some((text) => /^0 prices/.test(text)));
+});
+
+/** HTTP 503 from the page that is open at this store. */
+const overload = (ui, store) =>
+  act(async () => {
+    const web = pageOf(ui, store);
+    web.onHttpError({
+      nativeEvent: { url: web.source.uri, statusCode: 503 },
+    });
+  });
+
+test("restart: after a 503 in the first search the store isn't loaded again, not for its place either, until a later search", async (t) => {
+  const ui = await restarted(t, ["blinkit"]);
+  await ui.search();
+  await overload(ui, "blinkit");
+  await ui.tick(1000);
+  assert.equal(times(ui, "blinkit"), 1);
+  await next(ui, "bread");
+  await ui.tick(1000);
+  assert.equal(times(ui, "blinkit"), 1);
+  await ui.tick(60_000);
+  await next(ui, "eggs");
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await ui.tick(1000);
+  assert.ok(await looks(ui, "blinkit"));
+});
+
+test("a new address right after a 503 loads that store not at all, and its row says why", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  await ui.search();
+  await overload(ui, "blinkit");
+  await ui.press("Clear search");
+  await openStores(ui);
+  ui.loads.length = 0;
+  await newPlace(ui);
+  await ui.tick(30_000);
+  assert.equal(times(ui, "blinkit"), 0);
+  // The set-up goes on with the others.
+  assert.ok(ui.loads.length);
+  if (!ui.labels().includes("Sync location to all stores"))
+    await openStores(ui);
+  ui.label(/^Blinkit, The store page didn’t load/);
 });

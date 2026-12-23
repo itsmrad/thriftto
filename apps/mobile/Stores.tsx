@@ -88,6 +88,7 @@ import {
   type Connections,
   connectionState,
   doneReads,
+  emptyPage,
   emptyText,
   INSTAMART_BUSY,
   initialConnection,
@@ -228,7 +229,7 @@ function noteRefusal(provider: Provider, refused: boolean) {
   return true;
 }
 const EMPTY = "about:blank";
-const refusedStatus = (status: number) => [403, 429].includes(status);
+const refusedStatus = (status: number) => [401, 403, 405, 429].includes(status);
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
 }
@@ -703,8 +704,6 @@ export type Visible = {
   placed?: boolean;
 };
 
-const emptyPage = (result: StoreResult | "loading" | undefined) =>
-  typeof result === "object" && result.status === "attention" && !!result.busy;
 const wantsShare = (result?: StoreResult) =>
   result?.status === "attention" && !!result.share;
 /** For an empty page: the place script gives up after a minute, a slow phone's a little later. */
@@ -2251,11 +2250,13 @@ function HiddenPage({
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
   const loads = useRef(0);
-  /** The switch met a refusal or a check, so the search page isn't loaded again. */
+  /** The switch met a refusal, a check or a 503, so the search page isn't loaded again. */
   const turnedBack = useRef(false);
-  function turnBack(reason: "blocked" | "captcha") {
+  function turnBack(
+    why: { reason: "blocked" | "captcha" } | { statusCode: number },
+  ) {
     turnedBack.current = true;
-    report(job.id, { type: "error", url: job.url, reason });
+    report(job.id, { type: "error", url: job.url, ...why });
   }
   if (busy) return null;
   if (switching)
@@ -2266,7 +2267,7 @@ function HiddenPage({
       style: StyleSheet.absoluteFill,
       onShouldStartLoadWithRequest: (request) => {
         if (request.isTopFrame === false) return false;
-        if (checkRedirect(request.url)) turnBack("captcha");
+        if (checkRedirect(request.url)) turnBack({ reason: "captcha" });
         return (
           request.url === switching ||
           request.url === job.url ||
@@ -2274,7 +2275,9 @@ function HiddenPage({
         );
       },
       onHttpError: ({ nativeEvent }) => {
-        if (refusedStatus(nativeEvent.statusCode)) turnBack("blocked");
+        const { statusCode } = nativeEvent;
+        if (refusedStatus(statusCode)) turnBack({ reason: "blocked" });
+        else if (statusCode === 503) turnBack({ statusCode });
       },
       onLoad: () => {
         if (turnedBack.current) return;
@@ -3005,7 +3008,12 @@ export function ConnectStores({
                   : "Sign-in status unknown";
         const late = on ? lateText(provider, result) : undefined;
         // A failed search never reads "Connected", and a check or a refusal shows either way.
-        const failed = !late && (on || stopped(result)) ? attention : undefined;
+        // Not set up after a new place: the row says why nothing happens there.
+        const failed =
+          !late &&
+          (on || stopped(result) || (access === "address" && emptyPage(result)))
+            ? attention
+            : undefined;
         const state = pending.includes(provider)
           ? "Syncing…"
           : failed

@@ -96,6 +96,7 @@ import {
   type Connection,
   closeLatePage,
   connectionState,
+  emptyPage,
   fitting,
   initialConnection,
   instamartRefused,
@@ -701,11 +702,14 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
-   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count.
+   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count,
+   * and so does one that the cart itself waits for.
    */
   const wanted = [
     ...rechecks,
-    ...queue.filter((store) => !cartOpen || placing.includes(store)),
+    ...queue.filter(
+      (store) => !cartOpen || placing.includes(store) || waking.includes(store),
+    ),
   ].filter(
     // They wait for the late page, not for a place: JioMart's setup stays alone, also beside it.
     (store) => !lateStore || (store !== lateStore && store !== "jiomart"),
@@ -1060,8 +1064,14 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     const starting = onFirstPage(asked ? providers : [], clearStops);
     // A search the app repeats keeps the answer of a store that refused, wanted a check or asked
     // for a sign-in. The user's own search asks it, and so does their Done on that store's page.
-    const before = (provider: Provider) =>
-      asked || report || provider === forStore ? undefined : stops[provider];
+    // A store that just answered 503 isn't loaded again, also not by the user's own search, while it rests.
+    const before = (provider: Provider) => {
+      if (report) return;
+      return (
+        busyRest(provider) ??
+        (asked || provider === forStore ? undefined : stops[provider])
+      );
+    };
     const score = relevance(next);
     if (providers.includes("instamart") && !before("instamart"))
       setRefusal(undefined);
@@ -1072,6 +1082,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       ),
     }));
     if (!beside) setFound([]);
+    const asking = providers.filter((provider) => !before(provider));
+    // All of them rest or have stopped: there is no page to wait for, and the rows say why.
+    if (!asking.length) return;
 
     const mine = beside ? extraRun : run;
     let open = 0;
@@ -1081,7 +1094,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       late: true,
       ...(pin ? { pin } : {}),
       query: next,
-      connected: providers.filter((provider) => !before(provider)),
+      connected: asking,
       mount: (active, late) => {
         starting(active);
         (beside ? setExtraJobs : setJobs)(active);
@@ -1209,7 +1222,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   function wake(location = area): Provider[] {
     if (!location?.locality) return [];
     const stores = waking.filter(
-      (store) => !woken.current.has(store) && !queue.includes(store),
+      (store) =>
+        !woken.current.has(store) && !queue.includes(store) && !busyRest(store),
     );
     if (!stores.length) return [];
     for (const store of stores) woken.current.add(store);
@@ -1338,12 +1352,25 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     extraJobs.length,
   ]);
 
-  /** A check or a refusal takes the store out of the setup that is waiting. */
+  /** What the store answered, while it rests after a 503. */
+  function busyRest(provider: Provider) {
+    const rest = resting.current[provider];
+    if (rest && emptyPage(rest.outcome) && rest.until > Date.now())
+      return rest.outcome;
+  }
+  /** A check, a refusal or a 503 takes the store out of the setup that is waiting. */
   function noteStop(provider: Provider, outcome?: StoreResult) {
-    if (!outcome || !stopped(outcome)) return;
+    if (!outcome || !(stopped(outcome) || emptyPage(outcome))) return;
     // For a minute no setup, sync or new area loads it again. Only the user's own tap does.
     resting.current[provider] = { until: Date.now() + STORE_REST_MS, outcome };
-    setStops((all) => ({ ...all, [provider]: outcome }));
+    // A 503 is no lasting stop: it only rests.
+    if (!emptyPage(outcome))
+      setStops((all) => ({ ...all, [provider]: outcome }));
+    else {
+      // Nor is its place read again by itself: a search after the rest does that.
+      woken.current.delete(provider);
+      setDoubted((stores) => stores.filter((store) => store !== provider));
+    }
     setQueue((stores) => stores.filter((store) => store !== provider));
   }
   /** The store stays connected, but the app doesn't ask it again by itself. */
