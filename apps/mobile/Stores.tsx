@@ -229,6 +229,14 @@ function noteRefusal(provider: Provider, refused: boolean) {
   return true;
 }
 const EMPTY = "about:blank";
+/**
+ * An address that is no web page, such as `intent:` or `data:`. Android doesn't say when a frame asks for it, and
+ * reports the refused one as loaded. We never load it, so the page that is open stays: that ends nothing.
+ */
+const noPage = (url: string) =>
+  !design.ios &&
+  /^[a-z][a-z\d+.-]*:/i.test(url) &&
+  !/^(?:https?|about):/i.test(url);
 const refusedStatus = (status: number) => [403, 429].includes(status);
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
@@ -1809,6 +1817,7 @@ export function StorePage({
               notLoaded.current = undefined;
               return;
             }
+            if (noPage(event.nativeEvent.url)) return setLoaded(true);
             shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
             if (endless("load", shown.current)) return setLoaded(true);
@@ -1906,6 +1915,7 @@ export function StorePage({
             }
             if (background) {
               if (request.isTopFrame === false) return false;
+              if (noPage(request.url)) return false;
               if (isLocationPage(request.url)) return true;
               if (checkRedirect(request.url)) stop("captcha");
               else fallback(noteSignIn(request.url) ? "login" : "address");
@@ -2308,6 +2318,7 @@ function HiddenPage({
       style: StyleSheet.absoluteFill,
       onShouldStartLoadWithRequest: (request) => {
         if (request.isTopFrame === false) return false;
+        if (noPage(request.url)) return false;
         if (checkRedirect(request.url)) turnBack("captcha");
         return (
           request.url === switching ||
@@ -2318,8 +2329,8 @@ function HiddenPage({
       onHttpError: ({ nativeEvent }) => {
         if (refusedStatus(nativeEvent.statusCode)) turnBack("blocked");
       },
-      onLoad: () => {
-        if (turnedBack.current) return;
+      onLoad: ({ nativeEvent }) => {
+        if (turnedBack.current || noPage(nativeEvent.url)) return;
         report(job.id, { type: "loading", url: job.url, switched: true });
         setReturned(true);
         setSwitching(undefined);
@@ -2581,10 +2592,11 @@ function JobPage({
         report(job.id, { type: "loading", url: job.url });
     },
     onNavigationStateChange: (nav) => {
-      if (!channel.allows(nav.url)) reject(nav.url);
+      if (!noPage(nav.url) && !channel.allows(nav.url)) reject(nav.url);
     },
     onShouldStartLoadWithRequest: (request) => {
       if (request.isTopFrame === false) return false;
+      if (noPage(request.url)) return false;
       if (
         channel.allows(request.url) &&
         (!started.current ||
@@ -2600,7 +2612,9 @@ function JobPage({
       return false;
     },
     onOpenWindow: () => reject(),
-    onLoad: ({ nativeEvent }) => inject(nativeEvent.url),
+    onLoad: ({ nativeEvent }) => {
+      if (!noPage(nativeEvent.url)) inject(nativeEvent.url);
+    },
     onMessage: ({ nativeEvent }) => {
       if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
       if (!started.current) return;
