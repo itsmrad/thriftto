@@ -5739,6 +5739,34 @@ test("a header of Zepto's that was the same before counts only once its last win
   }
 });
 
+test("Zepto's rows are read in its window whatever mark that has, and nothing else in it is pressed", () => {
+  const field =
+    '<input id="field" placeholder="Search a new address" box="20 160 360 40">';
+  const saved = (name: string, address: string) =>
+    `<div box="20 300 360 60"><p box="20 300 300 20">${name}</p><p id="own" box="20 325 300 20">${address}, India</p></div>`;
+  const ours = "Sample City, Maharashtra";
+  for (const marks of ["", 'data-testid="places-page"', 'class="sheet"'])
+    for (const more of [
+      "",
+      saved("Home", `Other Area, ${ours}`),
+      '<button type="button" id="last" box="20 700 360 50">Deliver here</button>',
+    ]) {
+      const { pressed, typed } = zeptoSigned(field, { marks, more });
+      assert.deepEqual(typed, ["Sample Area, Sample City"], marks);
+      assert.deepEqual(pressed, ["open", "row"], marks + more);
+    }
+  // Our own area among the user's addresses is theirs, before the typing and after it.
+  for (const more of [
+    saved("Sample Area", ours),
+    `<p box="20 280 300 20">Saved Addresses</p>${saved("Home", `Other Area, ${ours}`)}`,
+  ])
+    assert.deepEqual(
+      zeptoSigned(field, { marks: "", more }).pressed,
+      ["open"],
+      more,
+    );
+});
+
 test("Zepto's last window is the user's when it says or asks anything more, or our row didn't lead there", () => {
   const last = '<button id="last" box="20 720 360 50">Confirm Action</button>';
   const none = (opts: Parameters<typeof zeptoMap>[0], pressed = ["row"]) => {
@@ -6605,12 +6633,15 @@ function watched(
 
 test("after a pick, Zepto's open list proves nothing, though no dialog marks it", () => {
   const proven = "Sector 5, Gurugram, Haryana 122009";
-  assert.deepEqual(
-    watched("zepto", [proven, proven, proven], {
-      over: '<div data-testid="address-modal" box="0 320 400 480">Your places</div>',
-    }).states,
-    [],
-  );
+  for (const over of [
+    '<div data-testid="address-modal" box="0 320 400 480">Your places</div>',
+    '<div box="0 320 400 480"><p box="20 330 300 30">Your Location</p></div>',
+  ])
+    assert.deepEqual(
+      watched("zepto", [proven, proven, proven], { over }).states,
+      [],
+      over,
+    );
 });
 
 for (const provider of PROVIDERS)
