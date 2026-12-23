@@ -155,6 +155,8 @@ async function inject(page, script) {
  * say "Login": it may be a saved address, so its button stays the user's and the step has to end.
  * JioMart shows its map with the pin's words and "Confirm Location" (seen at the store on 23 Dec 2026). There `card` is a
  * button that comes in the window of the list instead.
+ * Zepto shows a window of its own with a line about the order, the address and "Confirm Action" (seen on a phone). There
+ * `card` is "Confirm location" in the window of the list, which no record shows.
  */
 const takesItself = (provider) =>
   provider === "bigbasket" || provider === "instamart";
@@ -166,10 +168,13 @@ async function locationReplay(page, provider, chip, url, card = false) {
   const pin = provider === "instamart" ? "400001" : "0".repeat(6);
   // Blinkit's rows and header show the area with its city, never a PIN.
   const named = provider === "blinkit";
-  const locality = named ? "Sample Area, Sample City" : "Sample Area";
+  // Zepto's show no PIN either.
+  const ownStep = provider === "zepto";
+  const area = "Sample Area";
+  const locality = named || ownStep ? `${area}, Sample City` : area;
   const row = named
     ? `<button class="LocationSearchList__LocationListContainer-a"><div class="LocationSearchList__LocationDetailContainer-b"><div class="LocationSearchList__LocationLabel-c">Sample Area</div><div>Sample City, India</div></div></button>`
-    : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}${provider === "bigbasket" ? `, ${locality}, India` : ""}</button>`;
+    : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${ownStep ? `${locality}, India` : `${saved ? `${locality}, ` : ""}${pin}`}${provider === "bigbasket" ? `, ${locality}, India` : ""}</button>`;
   await load(
     page,
     url,
@@ -181,7 +186,7 @@ async function locationReplay(page, provider, chip, url, card = false) {
     </div>${provider === "instamart" ? '<button data-testid="user-account-icon">Account</button>' : ""}`,
   );
   await page.evaluate(
-    ({ saved, header, later, direct, mapStep }) => {
+    ({ saved, header, direct, mapStep, ownStep }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -190,7 +195,8 @@ async function locationReplay(page, provider, chip, url, card = false) {
         dialog.hidden = false;
       };
       const result = choice.innerHTML;
-      if (later) choice.innerHTML = "";
+      // What stood there before the typing is no result.
+      if (!saved) choice.innerHTML = "";
       if (!saved)
         document.querySelector("input").oninput = (event) => {
           window.steps.push(event.target.value);
@@ -208,6 +214,11 @@ async function locationReplay(page, provider, chip, url, card = false) {
           document.querySelector("input").remove();
           choice.outerHTML = `<p>Please place pin in exact location</p><p>${result}</p>`;
         }
+        if (ownStep) {
+          document.querySelector("input").remove();
+          choice.outerHTML = `<p>Order will be delivered here</p><p>${result}</p>`;
+          confirm.textContent = "Confirm Action";
+        }
         confirm.hidden = false;
       };
       confirm.onclick = () => {
@@ -219,14 +230,14 @@ async function locationReplay(page, provider, chip, url, card = false) {
     {
       saved,
       direct,
-      // What stood there before the typing is no result at these stores.
-      later: ["instamart", "zepto", "blinkit", "bigbasket"].includes(provider),
       mapStep: provider === "jiomart" && !card,
-      header: named
-        ? `${locality}, India`
-        : provider === "instamart"
-          ? `${locality}, ${pin}`
-          : pin,
+      ownStep: ownStep && !card,
+      header:
+        named || ownStep
+          ? `${locality}, India`
+          : provider === "instamart"
+            ? `${locality}, ${pin}`
+            : pin,
     },
   );
   const target = {
@@ -257,11 +268,11 @@ async function locationReplay(page, provider, chip, url, card = false) {
     });
   if (provider === "zepto" || provider === "flipkart-minutes") {
     // The area's name alone is no proof, with its city it is.
-    const inCity = `${locality}, Sample City`;
+    const inCity = `${area}, Sample City`;
     for (const [text, chosen, result] of [
-      [locality, locality, "unknown"],
+      [area, area, "unknown"],
       [inCity, inCity, "synced"],
-      ["Delivery", locality, "unknown"],
+      ["Delivery", area, "unknown"],
     ]) {
       await page.evaluate((chipText) => {
         window.messages = [];
@@ -1423,7 +1434,7 @@ for (const engine of [chromium, webkit]) {
         await replay(page, store);
       });
     for (const { store, chip, href } of stores.filter(
-      (s) => takesItself(s.store) || s.store === "jiomart",
+      (s) => takesItself(s.store) || ["jiomart", "zepto"].includes(s.store),
     ))
       await t.test(
         `${store}: a card after our entry is the user's`,
