@@ -440,7 +440,7 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
   ]);
   assert.deepEqual(run("amazon-now", "disappear"), [
     "open",
-    "thriftto-location:test:manual",
+    "thriftto-location:test:no-control",
   ]);
   for (const provider of ["zepto", "flipkart-minutes"] as const)
     assert.deepEqual(run(provider, "mobile"), [
@@ -1883,7 +1883,12 @@ const nowHome = "https://www.amazon.in/tez/browse/home";
 /** One run of the location script on Amazon: what it says, and what it taps. */
 function onAmazon(
   html: string,
-  { url = "https://www.amazon.in/", script = locationScript, later = "" } = {},
+  {
+    url = "https://www.amazon.in/",
+    script = locationScript,
+    later = "",
+    check = false,
+  } = {},
 ) {
   const { document, window: dom } = parseHTML(
     `<html><body>${html}<a id="GLUXMobilePostalCodeLink">Choose</a></body></html>`,
@@ -1921,7 +1926,7 @@ function onAmazon(
       ...area,
       url,
       token: "test",
-      check: false,
+      check,
       ...(url !== nowHome && { askAccount: true }),
     },
     Event: dom.Event,
@@ -1988,7 +1993,31 @@ test("Now's home with no place control goes to amazon.in, unless it says signed 
     onAmazon(account("Hello, Zorblax"), { url: nowHome }).last,
     "unknown",
   );
-  // A place control, even one that leads nowhere, is the store's own way.
-  const control = '<div id="glow-ingress-block">Delivery to somewhere</div>';
-  assert.notEqual(onAmazon(control, { url: nowHome }).last, "no-control");
+});
+
+test("Now's home with a place control that leads nowhere goes on to amazon.in too", () => {
+  const block = (text: string) => `<div id="glow-ingress-block">${text}</div>`;
+  const sheet = '<div role="dialog">Sign in to see your addresses</div>';
+  const nowhere = [
+    block("Delivery to somewhere"),
+    "<button>Select location</button>",
+    // Another PIN stays on the header.
+    block("Delivering to 560001"),
+    // The control's sheet offers nothing to set a place with.
+    `${block("Delivery to somewhere")}${sheet}`,
+  ];
+  for (const page of nowhere) {
+    assert.equal(onAmazon(page, { url: nowHome }).last, "no-control", page);
+    const signed = `${account("Hello, Zorblax")}${page}`;
+    assert.notEqual(
+      onAmazon(signed, { url: nowHome }).last,
+      "no-control",
+      signed,
+    );
+  }
+  // An offered saved address is the store's own way, also when none matches.
+  const saved = `${block("Delivery to somewhere")}<div role="dialog"><div data-testid="saved-address">560001</div></div>`;
+  assert.equal(onAmazon(saved, { url: nowHome }).last, "manual");
+  // amazon.in's PIN link leading nowhere asks for the address, never for a sign-in.
+  assert.equal(onAmazon(signIn).last, "unknown");
 });

@@ -838,8 +838,19 @@ function sync() {
         ),
     );
     const closed = !dialogs.length && !field && !savedRows.length;
+    // Now's home couldn't set the place and offers no saved one: a guest would never
+    // get a PIN there, so the app goes on to amazon.in.
+    const give = (state: string) =>
+      finish(
+        nowHome &&
+          !selected &&
+          !savedRows.length &&
+          observeSession(document, target.provider, false, true) !== "signed-in"
+          ? "no-control"
+          : state,
+      );
     if (ticks > 36)
-      return finish(
+      return give(
         !pinShown &&
           location.pathname !== "/hyperlocal-preview-page" &&
           (target.provider === "zepto" ||
@@ -1047,9 +1058,7 @@ function sync() {
       } else changed = "";
     }
     if (
-      (target.provider === "bigbasket" ||
-        guestPin ||
-        (nowHome && !chips.length)) &&
+      (target.provider === "bigbasket" || guestPin || nowHome) &&
       target.check &&
       closed &&
       !pinShown &&
@@ -1065,17 +1074,7 @@ function sync() {
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
           : closed && !pinShown;
-      // With no place control at all, a guest would never get a PIN on Now's home.
-      if (
-        usable &&
-        nowHome &&
-        !chips.length &&
-        !opened &&
-        !retried &&
-        observeSession(document, target.provider, false, true) !== "signed-in"
-      )
-        return finish("no-control");
-      return finish(usable ? "unknown" : "manual");
+      return give(usable ? "unknown" : "manual");
     }
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
       opened = false;
