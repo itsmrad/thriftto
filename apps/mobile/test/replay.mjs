@@ -158,21 +158,29 @@ const takesItself = (provider) =>
   provider === "bigbasket" || provider === "instamart";
 
 async function locationReplay(page, provider, chip, url, card = false) {
-  // Blinkit was seen to take a row without a confirm step.
-  const direct = provider === "blinkit" || (takesItself(provider) && !card);
+  // Blinkit's rows and header show the area with its city, never a PIN. Zepto's rows do, too (seen on 23 Dec 2026).
+  const named = provider === "blinkit" || provider === "zepto";
+  // Blinkit was seen to take a row without a confirm step. Zepto's map after the row isn't played here.
+  const direct = named || (takesItself(provider) && !card);
   const saved = provider === "amazon-now" || provider === "flipkart-minutes";
   const pin = provider === "instamart" ? "400001" : "0".repeat(6);
-  // Blinkit's rows and header show the area with its city, never a PIN.
-  const named = provider === "blinkit";
   const locality = named ? "Sample Area, Sample City" : "Sample Area";
-  const row = named
-    ? `<button class="LocationSearchList__LocationListContainer-a"><div class="LocationSearchList__LocationDetailContainer-b"><div class="LocationSearchList__LocationLabel-c">Sample Area</div><div>Sample City, India</div></div></button>`
-    : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}${provider === "bigbasket" ? `, ${locality}, India` : ""}</button>`;
+  const lines = (address) =>
+    `<div>Sample Area</div><div>Sample City, ${address}</div>`;
+  // Zepto's list was seen without a mark on its rows. No row of Instamart's was ever recorded: a name over its address.
+  const row =
+    provider === "zepto"
+      ? `<button>${lines("India")}</button>`
+      : provider === "instamart"
+        ? `<button data-testid="location-suggestion">${lines(pin)}</button>`
+        : provider === "blinkit"
+          ? `<button class="LocationSearchList__LocationListContainer-a"><div class="LocationSearchList__LocationDetailContainer-b"><div class="LocationSearchList__LocationLabel-c">Sample Area</div><div>Sample City, India</div></div></button>`
+          : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}${provider === "bigbasket" ? `, ${locality}, India` : ""}</button>`;
   await load(
     page,
     url,
     `<button ${chip}>Set location</button>
-    <div role="dialog" hidden>
+    <div role="dialog"${provider === "zepto" ? ' data-testid="address-modal"' : ""} hidden>
       ${saved ? "" : '<input placeholder="Search locality">'}
       ${row}
       <button type="button" hidden>Confirm location</button>
@@ -249,11 +257,12 @@ async function locationReplay(page, provider, chip, url, card = false) {
     });
   if (provider === "zepto" || provider === "flipkart-minutes") {
     // The area's name alone is no proof, with its city it is.
-    const inCity = `${locality}, Sample City`;
+    const area = "Sample Area";
+    const inCity = `${area}, Sample City`;
     for (const [text, chosen, result] of [
-      [locality, locality, "unknown"],
+      [area, area, "unknown"],
       [inCity, inCity, "synced"],
-      ["Delivery", locality, "unknown"],
+      ["Delivery", area, "unknown"],
     ]) {
       await page.evaluate((chipText) => {
         window.messages = [];
