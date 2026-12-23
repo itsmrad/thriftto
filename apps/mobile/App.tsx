@@ -86,6 +86,7 @@ import {
   type Visible,
 } from "./Stores";
 import { SwitchPin } from "./SwitchPin";
+import { useSavedSetup } from "./saved-setup";
 import {
   ADDRESS_PAGES,
   activeSyncStores,
@@ -649,6 +650,24 @@ function Compare() {
     jobs.length || listSearching || (cartOpen && cartWorking) || page
       ? []
       : activeSyncStores(wanted);
+  const { cut, setCut, away } = useSavedSetup(
+    ready && !unread,
+    savedArea?.scope,
+    { waiting: queue, retried },
+    activeSync.filter((provider) => queue.includes(provider)),
+    (next, closed) => {
+      // What the user started since then comes first.
+      if (closed && (syncRun.current || !savedArea?.locality)) return false;
+      setQueue((current) =>
+        closed ? [...new Set([...next.waiting, ...current])] : next.waiting,
+      );
+      setRetried(next.retried);
+      if (closed) lookUp("setup", savedArea);
+      else if (next.cut.some((provider) => pointStores.includes(provider)))
+        lookUp("retry");
+      return true;
+    },
+  );
   const [orders, setOrders] = useState<OrderSession>();
   const [handoff, setHandoff] = useState<Provider>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
@@ -766,6 +785,7 @@ function Compare() {
     syncRun.current++;
     setQueue([]);
     setRetried([]);
+    setCut([]);
     cancelSearch();
   }
   /** A store's own page goes first: that store leaves the sync, and the others go on after it. */
@@ -1900,7 +1920,7 @@ function Compare() {
               synced={() => {
                 if (syncRun.current === runId) markSynced(provider);
               }}
-              key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}:${recheck}`}
+              key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}:${recheck}:${cut.includes(provider)}`}
               checkOnly={recheck}
               movedAway={() => doubt(provider)}
               read={(header) => void readPlace(provider, header)}
@@ -1947,15 +1967,15 @@ function Compare() {
               }
               unverified={(state, outcome, answer) => {
                 if (syncRun.current !== runId) return;
-                if (
-                  !retry &&
-                  (outcome?.status === "timed_out" ||
-                    outcome?.status === "no_results" ||
-                    (outcome?.status === "attention" &&
-                      ((outcome.reason === "error" && !outcome.busy) ||
-                        outcome.reason === "unreadable")))
-                )
-                  return complete(true);
+                const silent =
+                  outcome?.status === "timed_out" ||
+                  outcome?.status === "no_results" ||
+                  (outcome?.status === "attention" &&
+                    ((outcome.reason === "error" && !outcome.busy) ||
+                      outcome.reason === "unreadable"));
+                // The phone may have stopped the page, so its silence says nothing: it gets its new try on return.
+                if (silent && !recheck && away()) return;
+                if (silent && !retry) return complete(true);
                 if (recheck) {
                   noteStop(provider, outcome);
                   if (!answer && typeof state !== "object")

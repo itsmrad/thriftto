@@ -74,6 +74,16 @@ async function finish(ui, store) {
     },
   ]);
 }
+/** The user picks another place, which starts a new set-up. */
+async function newPlace(ui) {
+  await ui.press(/^Edit default delivery location/);
+  await ui.send(
+    ui.webs().find((web) => web.source.html),
+    JSON.stringify({ lat: 12, lng: 77 }),
+  );
+  await ui.tick(401);
+  await ui.press("Confirm location");
+}
 /** No store answers any more, until no page is left. */
 async function runOut(ui) {
   for (let i = 0; i < 60; i++) await ui.tick(30_000);
@@ -190,16 +200,41 @@ test("left: a store that answers meanwhile is finished and gets no second load",
   ui.label(/^Blinkit, Connected/);
 });
 
+test("left: a check seen meanwhile still ends the store's set-up", async (t) => {
+  const ui = await begin(t);
+  await ui.appState("background");
+  await ui.tick(12_000);
+  await say(ui, "blinkit", "captcha");
+  ui.loads.length = 0;
+  await ui.appState("active");
+  await runOut(ui);
+  assert.equal(times(ui, "blinkit"), 0);
+});
+
+test("left: a store whose second try ran out meanwhile gets its new try, too", async (t) => {
+  const ui = await begin(t);
+  for (let i = 0; i < 60 && times(ui, "bigbasket") < 2; i++)
+    await ui.tick(5_000);
+  assert.ok(pageOf(ui, "bigbasket"));
+  ui.loads.length = 0;
+  await leave(ui, 300_000);
+  await runOut(ui);
+  assert.equal(times(ui, "bigbasket"), 1);
+});
+
+test("left: a store that used its new try gets one again in the set-up of a new place", async (t) => {
+  const ui = await begin(t);
+  await leave(ui);
+  await newPlace(ui);
+  ui.loads.length = 0;
+  await leave(ui);
+  assert.equal(times(ui, "blinkit"), 1);
+});
+
 test("closed: an old set-up for another place isn't continued, only the newest", async (t) => {
   const first = await begin(t);
   const old = first.saved.get(SETUP);
-  await first.press(/^Edit default delivery location/);
-  await first.send(
-    first.webs().find((web) => web.source.html),
-    JSON.stringify({ lat: 12, lng: 77 }),
-  );
-  await first.tick(401);
-  await first.press("Confirm location");
+  await newPlace(first);
   assert.notEqual(setup(first).scope, JSON.parse(old).scope);
   const next = { pin: "560002", locality: "Test City" };
   const ui = await reopen(t, first, next);
@@ -253,6 +288,8 @@ test("closed: a place without a name starts nothing", async (t) => {
   const ui = await reopen(t, first, { pin: home.pin });
   await ui.tick(60_000);
   assert.deepEqual(ui.loads, []);
+  // Nor does the list say that it still works on them.
+  assert.equal(setup(ui), null);
 });
 
 test("closed: a set-up the user starts before the old one is read is not mixed with it", async (t) => {
@@ -281,9 +318,11 @@ test("closed: a set-up the user starts before the old one is read is not mixed w
   await ui.press("Sync location to all stores");
   await finish(ui, "blinkit");
   held = false;
+  // Its address page and its price page.
+  assert.equal(times(ui, "blinkit"), 2);
   await act(async () => give());
   await runOut(ui);
-  assert.equal(times(ui, "blinkit"), 1);
+  assert.equal(times(ui, "blinkit"), 2);
 });
 
 test("only store names and the place's code are saved, and nothing once the set-up is over", async (t) => {
@@ -302,6 +341,7 @@ test("forgetting the place ends the saved set-up too", async (t) => {
   const ui = await begin(t);
   await ui.press("Close store list");
   await ui.press(/^Delivery PIN/);
+  await ui.press("Enter address manually");
   await ui.press("Forget saved location");
   await act(async () =>
     ui.alerts

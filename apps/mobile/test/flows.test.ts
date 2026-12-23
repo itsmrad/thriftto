@@ -248,6 +248,10 @@ function loadScreen(
     // No lookup, so no screen test can reach a map service.
     "./store-point": { pointStores: [], storePoint: async () => {} },
     "./location-trace": require("../location-trace.ts"),
+    // Nothing of an earlier set-up is saved. test/setup-restart.test.mjs has the real one.
+    "./saved-setup": {
+      useSavedSetup: () => ({ cut: [], setCut() {}, away: () => false }),
+    },
     "./search": require("../search.ts"),
     "./pin-state": require("../pin-state.ts"),
     "./grid": require("../grid.ts"),
