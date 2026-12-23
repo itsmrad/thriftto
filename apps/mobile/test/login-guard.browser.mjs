@@ -68,6 +68,10 @@ const COMBOS = [
   ["native cover off", { ...ALL, cover: false }],
   ["tap stop off", { ...ALL, taps: false }],
   ["call refusal off", { ...ALL, calls: false }],
+  // Each page layer by itself. The cover by itself is not here: it hears of a
+  // change late, and in that moment only the page layers hold.
+  ["tap stop alone", { cover: false, taps: true, calls: false }],
+  ["call refusal alone", { cover: false, taps: false, calls: true }],
 ];
 const NONE = { cover: false, taps: false, calls: false };
 
