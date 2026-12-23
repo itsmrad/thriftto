@@ -34,7 +34,7 @@ const watching = new Set();
 const announced = [];
 const native = {
   Platform: { OS: "ios" },
-  Easing: { out: noop },
+  Easing: { out: noop, bezier: noop },
   Appearance: { getColorScheme: () => "light" },
   AccessibilityInfo: {
     announceForAccessibility: (text) => announced.push(text),
@@ -99,6 +99,9 @@ for (const name of [
   "Switch",
 ])
   native[name] = name;
+
+/** A test may set `OS` before it launches the app. */
+export const platform = native.Platform;
 
 /** Every address a store page was mounted with or sent to, in order, since the app was launched. */
 const loads = [];
