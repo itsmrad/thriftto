@@ -63,8 +63,14 @@ type Target = {
   shared?: string;
   accountOnly?: boolean;
   askAccount?: boolean;
+  /** The set-up that follows the user's own choice of a place. */
+  placed?: boolean;
   /** A test's way past the permission switch. */
   permit?: boolean;
+  /** The slow look after the user's own pick, on the addresses where a place is chosen. */
+  watch?: boolean;
+  origin?: string;
+  paths?: string[];
 };
 declare const target: Target;
 
@@ -339,7 +345,13 @@ function namesElsewhere(el: HTMLElement) {
     !!area &&
     !` ${words(label(el))} `.includes(` ${area} `) &&
     shownPlace(el)
-      .map((part) => part.replace(/ ?\b\d{6}\b/g, ""))
+      .map((part) =>
+        // The words beside a PIN are no place of their own.
+        part
+          .replace(/ ?\b\d{6}\b/g, "")
+          .replace(/\b(?:pin ?code|pin|change|edit)\b/g, "")
+          .trim(),
+      )
       .some(
         (part) =>
           !!part &&
@@ -742,13 +754,81 @@ const leadsOff =
   /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|allow|join|continue|offers?|pass)\b/i;
 
 /**
- * A permission is the user's to give: the script leaves both questions to them. One switch for each store.
+ * The user's yes: thriftto may answer these two location questions itself. One switch for each store.
  */
 const permissionPress: Partial<Record<Provider, boolean>> = {
-  bigbasket: false,
-  instamart: false,
+  bigbasket: true,
+  instamart: true,
 };
-const permitted = () => target.permit ?? !!permissionPress[target.provider];
+/** Whether the chosen point stands in for the phone's position on this page. */
+const ownPoint = () =>
+  typeof navigator !== "undefined" &&
+  (
+    navigator.geolocation?.getCurrentPosition as
+      | { thrifttoPoint?: boolean }
+      | undefined
+  )?.thrifttoPoint === true;
+/** Only right after the user set a place, once, and never on "Done" or a look. */
+const permitted = () =>
+  (target.permit ?? !!permissionPress[target.provider]) &&
+  !!target.placed &&
+  !target.check &&
+  !!target.hasPoint &&
+  sharedHeader() === undefined &&
+  // Without our stand-in a store would get the phone's own position.
+  ownPoint();
+
+/** A tick box, a choice or a switch. */
+const boxes =
+  "input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]";
+
+/** All that each store's location window says, its buttons included. Anything more, and the user taps. */
+const placeQuestions: Partial<Record<Provider, string[]>> = {
+  bigbasket: [
+    "allow bigbasket to detect the current location of this device",
+    "for quick browsing and checkout experience",
+    "block",
+    "allow",
+    "close",
+  ],
+  instamart: [
+    "share location to find the closest instamart store",
+    "search for an area or address",
+    "login to see your saved addresses",
+    "share location",
+    "or",
+    "close",
+  ],
+};
+function onlyAsksForPlace(control: Element, known: string[]) {
+  const dialogs = "[role=alertdialog],[role=dialog],[aria-modal=true]";
+  let box = control.closest(dialogs);
+  // The outermost one: words around the question belong to it.
+  for (
+    let outer = box;
+    outer;
+    outer = outer.parentElement?.closest(dialogs) ?? null
+  )
+    box = outer;
+  // What a frame says can't be read.
+  if (!box || box.querySelector(`${boxes},iframe`)) return false;
+  const texts = (node: Node): string[] => {
+    if (node.nodeType === 3) return [node.textContent ?? ""];
+    const el = node as Element;
+    if (el.matches?.("[hidden],svg,style,script")) return [];
+    return [
+      // Words a window shows or reads out without a text of their own count as well.
+      ...["aria-label", "alt", "title", "placeholder", "value"].map(
+        (name) => el.getAttribute?.(name) ?? "",
+      ),
+      ...Array.from(el.childNodes).flatMap(texts),
+    ];
+  };
+  let rest = ` ${texts(box).map(words).filter(Boolean).join(" ")} `;
+  for (const part of known)
+    while (rest.includes(` ${part} `)) rest = rest.replace(` ${part} `, " ");
+  return !rest.trim();
+}
 
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
@@ -821,6 +901,66 @@ function stopSign() {
   const asked = priced ? "" : (document.body?.innerText ?? "");
   if (SIGN_IN_WORDS.test(asked)) return "login";
   if (TERMS_WORDS.test(asked)) return "manual";
+}
+
+/** A sheet over the page, a harmless one too: what lies under it proves no place. */
+const covered = () =>
+  pageLayers().some((layer) => !ownPage(layer)) ||
+  standing(sheets).some(covers);
+
+/** Stores whose header has to show the PIN, or the area and its city. */
+const needsPin = () =>
+  target.provider === "amazon-now" ||
+  target.provider === "flipkart-minutes" ||
+  target.provider === "jiomart" ||
+  (target.provider === "bigbasket" && !!target.hasPoint);
+
+/**
+ * After the user's own pick: a slow look at the header while the store's page is open. It reads that and nothing
+ * else: no press, no typing, no load. A header that proves the place for two looks running is told once.
+ */
+export function watch() {
+  const page = window as Window & {
+    __thrifttoWatch?: string;
+    ReactNativeWebView?: { postMessage: (value: string) => void };
+  };
+  // A newer look ends this one.
+  page.__thrifttoWatch = target.token;
+  const post = (state: string) =>
+    page.ReactNativeWebView?.postMessage(
+      `thriftto-location:${target.token}:${state}`,
+    );
+  let proven = "";
+  function look() {
+    if (page.__thrifttoWatch !== target.token) return;
+    let now = "";
+    if (
+      location.origin === target.origin &&
+      target.paths?.includes(location.pathname)
+    ) {
+      const stop = stopSign();
+      if (stop) return post(stop);
+      // A page of signing in, or anything over the page, proves nothing.
+      const chips = signInRoute.test(location.pathname)
+        ? []
+        : deliveryChips(headerOf(target.provider));
+      const chip = chips.length === 1 ? chips[0] : undefined;
+      // With a list or a sheet still open the place isn't chosen yet.
+      if (
+        chip &&
+        !visible("[role=dialog],[aria-modal=true],dialog[open]").length &&
+        !interruption() &&
+        !covered() &&
+        matches(chip, needsPin(), true) &&
+        !namesElsewhere(chip)
+      )
+        now = label(chip);
+    }
+    if (now && now === proven) return post("synced");
+    proven = now;
+    setTimeout(look, 1000);
+  }
+  setTimeout(look, 1000);
 }
 
 export function sync() {
@@ -950,8 +1090,6 @@ export function sync() {
     "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]";
   /** A tick box, a choice or a switch, or what sends a form: the user's to press. */
   function answersOrSends(control: HTMLElement) {
-    const boxes =
-      "input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]";
     if (
       control.closest(`label,${boxes}`) ||
       control.querySelector(boxes) ||
@@ -1008,11 +1146,14 @@ export function sync() {
     }
     if (kind === "opener" && covered()) return false;
     if (kind === "permission") {
-      // Two buttons at two stores, by their exact words.
-      const its = { bigbasket: "allow", instamart: "share location" };
+      // Two buttons at two stores, by their exact words, in a window that asks nothing else.
+      const question = placeQuestions[target.provider];
+      const its = target.provider === "bigbasket" ? "allow" : "share location";
       if (
+        !question ||
         !permitted() ||
-        words(label(control)) !== its[target.provider as keyof typeof its]
+        words(label(control)) !== its ||
+        !onlyAsksForPlace(control, question)
       )
         return false;
     } else if (
@@ -1062,10 +1203,6 @@ export function sync() {
       ...standing("body *").filter(raised),
     ].some((el) => speaks(el) && !ownPage(el));
   }
-  /** A sheet over the page, a harmless one too: what lies under it proves no place. */
-  const covered = () =>
-    pageLayers().some((layer) => !ownPage(layer)) ||
-    standing(sheets).some(covers);
   // What lies over the page hides whether the place is taken: never "synced" or "unknown" under it.
   function verdict(state: string) {
     const over = interruption();
@@ -1215,20 +1352,22 @@ export function sync() {
         ),
       );
       if (prompts.length) {
-        if (!permitted()) return finish("manual");
+        if (allowed)
+          return ticks > 32 ? finish("manual") : setTimeout(step, 300);
         const buttons = visible("button,[role=button]", prompts[0]).filter(
-          (el) => /^(allow|yes)$/i.test(label(el)) && !el.closest("a,form"),
+          (el) => /^allow$/i.test(label(el)) && !el.closest("a,form"),
         );
+        // A window that is still sliding in gets a moment; anything unclear is the user's to tap.
+        if (buttons[0] && !pressable(buttons[0]) && headerWaits++ < 6)
+          return setTimeout(step, 300);
         if (
-          !allowed &&
-          prompts.length === 1 &&
-          buttons.length === 1 &&
-          buttons[0] &&
-          pressable(buttons[0])
-        ) {
-          allowed = detected = true;
-          if (!press(buttons[0], "permission")) return finish("manual");
-        }
+          prompts.length !== 1 ||
+          buttons.length !== 1 ||
+          !buttons[0] ||
+          !press(buttons[0], "permission", noteShare)
+        )
+          return finish("manual");
+        allowed = detected = true;
         return setTimeout(step, 300);
       }
     }
@@ -1347,10 +1486,7 @@ export function sync() {
           ? "unknown"
           : "manual",
       );
-    const pinRequired =
-      saved ||
-      target.provider === "jiomart" ||
-      (target.provider === "bigbasket" && target.hasPoint);
+    const pinRequired = needsPin();
     const matched =
       !!chip &&
       matches(chip, pinRequired, true) &&

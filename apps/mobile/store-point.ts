@@ -157,8 +157,11 @@ function positionScript(provider: Provider, point?: Coordinates) {
       else if(typeof error==="function")error({code:1,message:"User denied Geolocation",PERMISSION_DENIED:1,POSITION_UNAVAILABLE:2,TIMEOUT:3});
     },0)};
     // Only the functions change, so a page can still wrap them. The browser's own are gone from it.
+    const give=(success,error)=>{answer(success,error)};
+    // The place step presses a store's location question only where this mark shows our point stands in.
+    if(point)give.thrifttoPoint=true;
     Object.assign(Object.getPrototypeOf(navigator.geolocation),{
-      getCurrentPosition(success,error){answer(success,error)},
+      getCurrentPosition:give,
       watchPosition(success,error){watches.set(++id,answer(success,error));return id},
       clearWatch(key){clearTimeout(watches.get(key));watches.delete(key)},
     });

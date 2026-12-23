@@ -1337,6 +1337,7 @@ function setupWithLookup(
           ready: true,
           savedArea: saved,
           update() {},
+          savePin() {},
         }),
       },
       "./Stores": {
@@ -1374,6 +1375,31 @@ test("a setup starts one lookup of a typed area's point, before a store that nee
   for (const _store of app.storePoint.pointStores)
     await app.storePoint.storePoint(saved, app.device);
   assert.equal(app.asked.length, 1);
+  act(() => app.renderer.unmount());
+});
+
+test("only the set-up that follows the user's own choice of a place may answer a location question", async () => {
+  const point = { latitude: 19, longitude: 73 };
+  const app = setupWithLookup(
+    { pin: "400001", locality: "Mapped Area", point },
+    () => assert.fail("the point is known"),
+  );
+  const placed = () => app.pages().map((node) => !!node.props.page.placed);
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  assert.ok(placed().length && !placed().includes(true));
+  app.press("Delivery PIN 400001. Change PIN");
+  act(() =>
+    app
+      .find("map-picker")
+      .props.select({ pin: "400002", locality: "New Area", point }),
+  );
+  await app.settle();
+  assert.ok(placed().length && !placed().includes(false));
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  assert.ok(placed().length && !placed().includes(true));
   act(() => app.renderer.unmount());
 });
 
@@ -2638,7 +2664,9 @@ function zeptoPage(props: Record<string, unknown> = {}, dev = false) {
     {
       injectJavaScript: (script: string) => {
         scripts.push(script);
-        looks.push(/"check":true/.test(script));
+        // The slow look after a pick is not a read of the place step.
+        if (!script.includes('"watch":true'))
+          looks.push(/"check":true/.test(script));
       },
     },
   );
@@ -3157,7 +3185,13 @@ test("a place the user set on Minutes' open page is read once, then prices are a
   answer("manual");
   assert.equal(searches.length, 0);
   press("Done with Flipkart Minutes");
-  assert.equal(injectJavaScript.mock.callCount(), 2);
+  // Two reads of the place step; the slow look after a pick is beside them.
+  assert.equal(
+    injectJavaScript.mock.calls.filter(
+      (call) => !call.arguments[0].includes('"watch":true'),
+    ).length,
+    2,
+  );
   answer("synced");
   answer("synced");
   assert.equal(searches.length, 1);
@@ -3308,6 +3342,86 @@ for (const provider of PROVIDERS)
     assert.equal(blank.source(), blank.address);
     assert.equal(blank.disabled(), true);
     blank.close();
+  });
+
+for (const provider of PROVIDERS)
+  test(`after a pick on ${STORES[provider].name}'s page, thriftto takes over without Done`, () => {
+    const { setupPage } = require("../search.ts");
+    const page = setupPage(provider, "address");
+    for (const background of [false, true]) {
+      const scripts: string[] = [];
+      const done = test.mock.fn();
+      let jobs = 0;
+      let search: Parameters<typeof startSearch>[0] | undefined;
+      const { renderer, find } = renderScreen(
+        "Stores",
+        {
+          page,
+          done,
+          background,
+          unverified() {},
+          pin: offer.pin,
+          locality: "Sample Area",
+        },
+        {
+          "./search": {
+            ...require("../search.ts"),
+            startSearch: (options: Parameters<typeof startSearch>[0]) => {
+              search = options;
+              return { cancel() {} };
+            },
+          },
+          "./capture.bundle": require("../capture.bundle.ts"),
+          "./minutes-hours": require("../minutes-hours.ts"),
+          "./ui": {
+            design: { ios: true, target: 44 },
+            palette: {},
+            Button: "button",
+            Bar: "bar",
+            Icon: "icon",
+          },
+          "expo-crypto": { randomUUID: () => `job${++jobs}` },
+        },
+        "StorePage",
+        false,
+        { injectJavaScript: (script: string) => scripts.push(script) },
+      );
+      const web = () => find("web").props;
+      const answer = (token: string, state: string) =>
+        act(() =>
+          web().onMessage({
+            nativeEvent: {
+              url: page.uri,
+              data: `thriftto-location:${token}:${state}`,
+            },
+          }),
+        );
+      const watches = () =>
+        scripts.filter((script) => script.includes('"watch":true'));
+      act(() => web().onLoad({ nativeEvent: { url: page.uri } }));
+      // Not while thriftto is still choosing the place itself.
+      assert.equal(watches().length, 0);
+      answer("job1", "manual");
+      // Only on a page the user sees.
+      assert.equal(watches().length, background ? 0 : 1, provider);
+      if (!background) {
+        const token = /"token":"(job\d+)"/.exec(watches()[0] ?? "")?.[1];
+        assert.ok(token);
+        answer(token, "synced");
+        act(() => {
+          const items = [{ ...offer, provider }];
+          search?.update(provider, { status: "found", items });
+          search?.done(items);
+        });
+        assert.equal(done.mock.callCount(), 1);
+        // The place was shown to be the user's, not only priced.
+        assert.equal(
+          String(done.mock.calls[0]?.arguments.slice(0, 2)),
+          "false,false",
+        );
+      }
+      act(() => renderer.unmount());
+    }
   });
 
 test("the first sync takes all seven stores, Instamart last", () => {

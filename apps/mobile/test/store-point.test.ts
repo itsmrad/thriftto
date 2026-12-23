@@ -490,3 +490,13 @@ test("Minutes only follows an address switch back to the requested search", () =
   ])
     assert.equal(minutesAddressSwitch(invalid, search), false);
 });
+
+test("the place step's mark stands only where the chosen point does", () => {
+  const mark = (area: typeof chosen | null) =>
+    (
+      opened("bigbasket", { area }).navigator.geolocation
+        .getCurrentPosition as unknown as { thrifttoPoint?: boolean }
+    ).thrifttoPoint;
+  assert.equal(mark(chosen), true);
+  assert.equal(mark(null), undefined);
+});

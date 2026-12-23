@@ -64,6 +64,15 @@ test("a password or code field at Minutes and Now is still a sign-in", () => {
       );
 });
 
+/** Our point in place of the phone's position, as the position script leaves it. */
+function standIn() {
+  return {
+    geolocation: {
+      getCurrentPosition: Object.assign(() => {}, { thrifttoPoint: true }),
+    },
+  };
+}
+
 function run(provider: Provider, mode = "match", places?: string[]) {
   const saved = provider === "amazon-now" || provider === "flipkart-minutes";
   const { document, window: dom } = parseHTML(
@@ -428,12 +437,13 @@ function run(provider: Provider, mode = "match", places?: string[]) {
     top: window,
     document,
     location,
+    navigator: standIn(),
     target: {
       ...area,
       hasPoint:
         mode === "point-map" || mode === "allow" || mode === "allow-off",
-      // The switch is off in the app; the press behind it stays tested.
-      ...(mode.startsWith("allow") && mode !== "allow-off" && { permit: true }),
+      // "allow-off": a set-up the user didn't just start.
+      ...(mode.startsWith("allow") && { placed: mode !== "allow-off" }),
       ...(/^(?:jiomart|locality|mobile|zepto-header|minutes-chip)/.test(
         mode,
       ) && {
@@ -519,6 +529,8 @@ test("Minutes preview leaves a guest to set the place and selects an exact saved
 
 test("BigBasket only accepts the store's location prompt with a chosen point", () => {
   assert.deepEqual(run("bigbasket", "allow"), [
+    // The app keeps this, so that a page loaded again isn't pressed again.
+    "thriftto-location:test:shared:0",
     "allow",
     "confirm",
     "thriftto-location:test:synced",
@@ -1490,11 +1502,16 @@ function instamart(options: {
   late?: number;
   /** Done is pressed on the same page afterwards. */
   done?: boolean;
-  /** The switch for the script's own press of "Share location". */
-  permit?: boolean;
+  /** False: a set-up the user didn't just start by setting a place. */
+  placed?: boolean;
+  /** "real": the phone's own position is still in place; "none": there is no geolocation. */
+  position?: "real" | "none";
+  /** More words in the sheet, or other words on its button. */
+  words?: string;
+  button?: string;
 }) {
   const {
-    permit = true,
+    placed = true,
     hasPoint = true,
     check = false,
     sheet = true,
@@ -1524,6 +1541,23 @@ function instamart(options: {
     return el;
   };
   const dialog = find("sheet");
+  if (options.words)
+    dialog.insertAdjacentHTML("beforeend", `<p>${options.words}</p>`);
+  if (options.button) {
+    const button = dialog.querySelector('[data-testid="set-gps-button"]');
+    assert.ok(button);
+    button.textContent = options.button;
+  }
+  const navigator =
+    options.position === "real"
+      ? {
+          geolocation: {
+            getCurrentPosition: () => actions.push("the phone's position"),
+          },
+        }
+      : options.position === "none"
+        ? {}
+        : standIn();
   const address = find("address");
   let steps = 0;
   if (late) address.textContent = "";
@@ -1539,6 +1573,8 @@ function instamart(options: {
   let next = after;
   dialog.querySelector("#share")?.addEventListener("click", () => {
     actions.push("share");
+    // The store asks where we are, as its own button does.
+    (navigator as ReturnType<typeof standIn>).geolocation?.getCurrentPosition();
     dialog.remove();
     if (next !== undefined) address.innerHTML = next;
   });
@@ -1576,6 +1612,7 @@ function instamart(options: {
       top: window,
       document,
       location: { href: url, pathname: "/instamart" },
+      navigator,
       target: {
         pin: options.pin ?? area.pin,
         locality,
@@ -1583,7 +1620,7 @@ function instamart(options: {
         url,
         token: "t",
         hasPoint,
-        ...(permit && { permit }),
+        placed,
         check,
         ...(reloaded && { shared: reloaded }),
         ...(options.say && {
@@ -1677,15 +1714,48 @@ test("a person's own tap on Share location counts like ours, but only if the hea
     );
 });
 
-test("with the switches off both permission buttons are the user's, and their tap still ends as synced", () => {
+test("in any other set-up both permission buttons are the user's, and their tap still ends as synced", () => {
   assert.deepEqual(run("bigbasket", "allow-off"), [
     "thriftto-location:test:manual",
   ]);
-  assert.deepEqual(instamart({ permit: false }), ["tap-share"]);
+  assert.deepEqual(instamart({ placed: false }), ["tap-share"]);
   assert.deepEqual(
-    instamart({ permit: false, tap: `${area.locality} ⌄ Sample City` }),
+    instamart({ placed: false, tap: `${area.locality} ⌄ Sample City` }),
     ["tap-share", "share", "synced"],
   );
+});
+
+test("Instamart's Share location is pressed once, only within the user's limits", () => {
+  assert.ok(instamart({}).includes("share"));
+  const no: [string, Parameters<typeof instamart>[0]][] = [
+    ["no place just set", { placed: false }],
+    ["Done or a look", { check: true }],
+    ["pressed before a reload", { reloaded: "1" }],
+    ["no chosen point", { hasPoint: false }],
+    ["the phone's position in place", { position: "real" }],
+    ["no geolocation", { position: "none" }],
+    ["terms beside it", { words: "By sharing you accept the terms" }],
+    ["notifications", { words: "Get notifications about offers" }],
+    ["ordering", { words: "Order faster" }],
+    ["anything else", { words: "Welcome" }],
+    ["a title", { words: '<span title="Accept our terms"></span>' }],
+    ["a placeholder", { words: '<input placeholder="Get offers">' }],
+    ["a value", { words: '<input type="button" value="Accept terms">' }],
+    ["a tick box without words", { words: '<input type="checkbox">' }],
+    [
+      "words only the eye gets",
+      { words: '<p aria-hidden="true">Turn on notifications</p>' },
+    ],
+    ["a frame", { words: '<iframe src="https://example.com/"></iframe>' }],
+    ["a switch without words", { words: '<span role="switch"></span>' }],
+    ["other words", { button: "Use my current location" }],
+    ["other words", { button: "Share your location" }],
+  ];
+  for (const [why, options] of no) {
+    const actions = instamart(options);
+    assert.ok(!actions.includes("share"), why);
+    assert.ok(!actions.includes("the phone's position"), why);
+  }
 });
 
 test("a reload after Share location never presses or reopens the sheet again", () => {
@@ -3629,6 +3699,7 @@ function setUp(
   provider: Provider = "flipkart-minutes",
   locality = "Sample Area, Sample City",
   pathname = "/",
+  more: { target?: object; navigator?: object } = {},
 ) {
   const page = layout(body);
   // Amazon's controls are known on its own place page only.
@@ -3661,7 +3732,9 @@ function setUp(
       url: href,
       token: "test",
       check: false,
+      ...more.target,
     },
+    ...(more.navigator && { navigator: more.navigator }),
     setTimeout: (fn: () => void) => {
       // Instamart waits up to 200 looks for a page that shows nothing yet.
       assert.ok(++looks <= 200);
@@ -3695,6 +3768,30 @@ test("nothing is chosen for a guest, and only a row of our own area is pressed",
   }
   // Signed in, the user's own row is still pressed.
   assert.deepEqual(setUp(sheet(saved(ours))).pressed, ["row"]);
+});
+
+test("a control that agrees to something is never pressed, at any store", () => {
+  for (const provider of PROVIDERS) {
+    const saved = provider === "amazon-now" || provider === "flipkart-minutes";
+    const sheet = (words: string) =>
+      `<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><div ${saved ? 'data-testid="saved-address"' : 'role="option"'} id="row" box="20 300 300 60">${words}</div>${saved ? "" : '<input placeholder="Search for area" box="20 260 300 30">'}</div>`;
+    for (const words of [
+      "Use 400001 and accept terms",
+      "Allow and continue, Sample Area 400001",
+      "I agree to the terms, Sample Area 400001",
+    ])
+      assert.deepEqual(
+        setUp(sheet(words), provider).pressed,
+        [],
+        `${provider}: ${words}`,
+      );
+    // An address row beside them is still pressed.
+    assert.deepEqual(
+      setUp(sheet("Sample Area, Sample City 400001"), provider).pressed,
+      ["row"],
+      provider,
+    );
+  }
 });
 
 test("a sign-in page never counts as placed, whatever its header says", () => {
@@ -3789,6 +3886,7 @@ test("a row that orders, pays, agrees or installs is never pressed, though it na
       "Place order",
       "Order now",
       "Checkout",
+      "Purchase",
       "Payment",
       "Terms and conditions",
       "I consent",
@@ -4281,3 +4379,181 @@ test("Amazon Now's three confirm buttons are pressed on a plain card only", () =
       assert.deepEqual(pressed(words), ["row"], `${button} ${words}`);
   }
 });
+
+test("a moved page's header with our PIN beside a label is our place, beside other words it is not", () => {
+  const moved = (provider: Provider, place: string) =>
+    looked(
+      provider,
+      `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">${place}</div></header>`,
+      false,
+      "/item/1",
+      true,
+    );
+  for (const provider of PROVIDERS_HERE.filter((p) => p !== "instamart")) {
+    for (const place of ["Pincode: 122009", "Deliver to 122009 Change"])
+      assert.equal(moved(provider, place), "synced", `${provider} ${place}`);
+    for (const place of [
+      "Sector 9, Gurugram 122009",
+      // A name and another area under our PIN look alike: the user says whether this is the place.
+      "Deliver to Rahul - Gurugram 122009",
+      "Deliver to Sohna Road - Gurugram 122009",
+    ])
+      assert.equal(moved(provider, place), "manual", `${provider} ${place}`);
+  }
+});
+
+/** BigBasket's location question as recorded, with what stands beside it. */
+function question(options: {
+  target?: object;
+  navigator?: object;
+  words?: string;
+  button?: string;
+  role?: string;
+  around?: string;
+}) {
+  const real = test.mock.fn();
+  const {
+    words = "",
+    button = "Allow",
+    role = 'role="alertdialog"',
+    around = "",
+    navigator = standIn(),
+  } = options;
+  const result = setUp(
+    `<div${around && ' role="dialog"'} box="0 200 400 400">${around}<div ${role} box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.${words}<button id="block" box="20 450 100 40">Block</button><button id="allow" box="200 450 100 40">${button}</button></div></div>`,
+    "bigbasket",
+    "Sample Area, Sample City",
+    "/",
+    {
+      navigator,
+      target: { hasPoint: true, placed: true, ...options.target },
+    },
+  );
+  return { ...result, real };
+}
+
+test("BigBasket's Allow is pressed once, only within the user's limits", () => {
+  assert.deepEqual(question({}).pressed, ["allow"]);
+  const no: [string, Parameters<typeof question>[0]][] = [
+    ["no place just set", { target: { placed: false } }],
+    ["Done or a look", { target: { check: true } }],
+    ["pressed before a reload", { target: { shared: "0" } }],
+    ["no chosen point", { target: { hasPoint: false } }],
+    [
+      "the phone's position in place",
+      { navigator: { geolocation: { getCurrentPosition: () => {} } } },
+    ],
+    ["no geolocation", { navigator: {} }],
+    ["terms beside it", { words: "<p>By allowing you accept the terms</p>" }],
+    ["notifications", { words: "<p>Get notifications about offers</p>" }],
+    ["ordering", { words: "<p>Order faster</p>" }],
+    ["an app", { words: "<p>Better on the app</p>" }],
+    ["anything else", { words: "<p>Welcome</p>" }],
+    ["a tick box", { words: '<input type="checkbox" aria-label="News">' }],
+    ["a title", { words: '<span title="Accept our terms"></span>' }],
+    ["a placeholder", { words: '<input placeholder="Get offers">' }],
+    ["a value", { words: '<input type="button" value="Accept terms">' }],
+    ["a tick box without words", { words: '<input type="checkbox">' }],
+    [
+      "words only the eye gets",
+      { words: '<p aria-hidden="true">Turn on notifications</p>' },
+    ],
+    ["a frame", { words: '<iframe src="https://example.com/"></iframe>' }],
+    ["a switch without words", { words: '<span role="switch"></span>' }],
+    ["Yes", { button: "Yes" }],
+    ["other words", { button: "Allow all" }],
+    ["no dialog", { role: "" }],
+    ["words in a dialog around it", { around: "<p>Turn on notifications</p>" }],
+  ];
+  for (const [why, options] of no)
+    assert.deepEqual(question(options).pressed, [], why);
+  // Not pressed means the user's to tap, at once.
+  assert.equal(question({ target: { placed: false } }).state, "manual");
+});
+
+/** The slow look after the user's own pick: one header text for each look. */
+function watched(
+  provider: Provider,
+  texts: string[],
+  { path = "/", over = "" } = {},
+) {
+  const page = layout(
+    `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">Select location</div></header>${over}<input box="20 100 300 40" placeholder="Search"><button box="20 200 300 40">Select location</button>`,
+  );
+  const chip = page.document.querySelector("header div");
+  assert.ok(chip);
+  const posted: string[] = [];
+  const touched = test.mock.fn();
+  for (const type of ["click", "input", "change"])
+    page.document.addEventListener(type, touched, true);
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  const timers: (() => void)[] = [];
+  runInNewContext(locationScript, {
+    ...page,
+    window,
+    top: window,
+    location: {
+      href: `https://example.com${path}`,
+      origin: "https://example.com",
+      pathname: path,
+    },
+    target: {
+      provider,
+      pin: "122009",
+      locality: "Sector 5, Gurugram",
+      url: "https://example.com/",
+      origin: "https://example.com",
+      paths: ["/"],
+      token: "test",
+      watch: true,
+    },
+    setTimeout: (fn: () => void) => timers.push(fn),
+  });
+  const after: number[] = [];
+  for (const text of texts) {
+    chip.textContent = text;
+    timers.shift()?.();
+    after.push(posted.length);
+  }
+  assert.equal(touched.mock.callCount(), 0, "the look pressed or typed");
+  return {
+    states: posted.map((text) => text.replace("thriftto-location:test:", "")),
+    after,
+  };
+}
+
+for (const provider of PROVIDERS)
+  test(`after a pick, ${provider}'s own header proves the place without Done`, () => {
+    const proven = "Sector 5, Gurugram, Haryana 122009";
+    // Two looks alike, and then it has said so once.
+    const picked = watched(provider, [
+      "Select location",
+      proven,
+      proven,
+      proven,
+    ]);
+    assert.deepEqual(picked.states, ["synced"]);
+    assert.deepEqual(picked.after, [0, 0, 1, 1]);
+    for (const texts of [
+      [proven, "Tower B", proven, "Tower B"],
+      ["Tower B", "Tower B", "Tower B"],
+      [
+        "Sector 9, Gurugram, Haryana 122018",
+        "Sector 9, Gurugram, Haryana 122018",
+      ],
+    ])
+      assert.deepEqual(watched(provider, texts).states, [], texts.join("|"));
+    // A list still open, or a page where no place is chosen, is not read.
+    assert.deepEqual(
+      watched(provider, [proven, proven, proven], {
+        over: '<div role="dialog" box="0 320 400 480"><input placeholder="Search for area"></div>',
+      }).states,
+      [],
+    );
+    assert.deepEqual(
+      watched(provider, [proven, proven, proven], { path: "/item/1" }).states,
+      [],
+    );
+  });

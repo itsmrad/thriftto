@@ -2,7 +2,7 @@ import { words } from "./place-words.ts";
 
 /** Ordering, paying, consenting and installing: no control that says one of these is pressed. */
 export const refuses =
-  /\b(?:order|checkout|check out|pay|payment|buy|agree|agreeing|accept|accepting|consent|consenting|allow|allowing|policy|terms|install|download|(?:open|get|use) (?:the |our )?app|subscribe)\b/i;
+  /\b(?:order|purchase|checkout|check out|pay|payment|buy|agree|agreeing|accept|accepting|consent|consenting|allow|allowing|policy|terms|install|download|(?:open|get|use) (?:the |our )?app|subscribe)\b/i;
 
 /** Each piece of text on its own: two boxes beside each other would run together, as "122009Order now". */
 function pieces(node: Node): string[] {
