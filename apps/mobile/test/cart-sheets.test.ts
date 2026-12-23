@@ -153,7 +153,8 @@ test("the page is read again before each further tap", async () => {
         if (status === "progress") append(page, "<p>Access denied</p>");
       },
     }),
-    { taps: 1, added: 1, status: "failed" },
+    { taps: 1, added: 1, status: "attention" },
+    "a refusal by the store is told as one",
   );
 });
 

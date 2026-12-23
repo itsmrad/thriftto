@@ -6,6 +6,7 @@ import {
   samePlacePage,
 } from "./amazon-press";
 import type { Provider } from "./capture";
+import { parseHeader, placeOf } from "./confirm-area";
 import {
   covers,
   ownPage,
@@ -121,16 +122,23 @@ function plausibleCity(part: string) {
   );
 }
 
+/** An area that is only a number: one city can have two of "Sector 5" or "Block B". */
+const numbered =
+  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|stage)$/;
+
 function chosenPlace() {
-  const [area = "", second = "", ...more] = target.locality
-    .split(",")
-    .map(words);
+  const [area = "", ...rest] = target.locality.split(",").map(words);
+  // "DLF Phase 5, Sector 43, Gurugram": a sector or block is never the city.
+  const within: string[] = [];
+  while (/^(?:sector|block|phase|stage|pocket)\b/.test(rest[0] ?? ""))
+    within.push(rest.shift() ?? "");
+  const [second = "", ...more] = rest;
   const city =
     region.test(second) || (stateName(second) && !alsoCity.test(second))
       ? ""
       : second;
   const states = (city ? more : [second, ...more]).filter(Boolean);
-  return { area, city, states };
+  return { area, within, city, states };
 }
 
 /** Instamart's header as whole lines and comma parts. */
@@ -175,7 +183,7 @@ function onlyStreets(parts: string[], city: string) {
 }
 
 function provesChosen(el: HTMLElement, header = placeParts(el)) {
-  const { area, city, states } = chosenPlace();
+  const { area, within, city, states } = chosenPlace();
   while (/^(?:home|\d+ ?min(?:s|utes?)?)$/.test(header[0] ?? ""))
     header.shift();
 
@@ -214,6 +222,10 @@ function provesChosen(el: HTMLElement, header = placeParts(el)) {
     : place;
   if (!area || parts.shift() !== area || sameCity(area) === sameCity(city))
     return false;
+  // The header may leave out the user's own sector, but not show another. A "Block B" needs it: each sector has one.
+  for (const part of within)
+    if (parts[0] === part) parts.shift();
+    else if (numbered.test(area)) return false;
   const hasCity = !!city && cityName(parts[0] ?? "") === cityName(city);
   if (hasCity) parts.shift();
 
@@ -619,6 +631,69 @@ function deliveryChips(selector: string) {
 
 const signInRoute = /\/(?:log-?in|sign-?in|sign-?up|register|auth)(?:\/|$)/i;
 const guestCue = /log ?in to (?:see|view) (?:your )?saved address/i;
+const headerOf = (provider: Provider) =>
+  `${headers[provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
+
+/** The other place that the header surely shows, by the set-up's own rule, or "" where it shows the user's PIN, or the area with no other place beside it. It never leaves the page. */
+function headerPlace() {
+  // Pages opened for no area have none to compare with.
+  if (typeof target === "undefined") return;
+  const [chip, second] = deliveryChips(headerOf(target.provider));
+  if (!chip || second) return;
+  const place = placeOf(
+    target.provider,
+    parseHeader(wholeHeader(chip)),
+    target,
+  );
+  const shown = shownPlace(chip);
+  const has = (text: string) =>
+    !!text &&
+    shown
+      .join("")
+      .replaceAll(" ", "")
+      .includes(words(text).replaceAll(" ", ""));
+  if (place.says === "other" && place.sure)
+    return has(place.shown) ? place.shown : undefined;
+  if (has(target.pin)) return "";
+  const { area, within, city } = chosenPlace();
+  // Cut off with dots, a name may be any longer one.
+  if (/(?:…|\.{3})\s*$/.test(chip.textContent ?? "")) shown.pop();
+  // A sector beside "DLF Phase 5" is only where it lies, unless the user named their own.
+  const oneOnly = !within.length && !numbered.test(area);
+  // Typed without a city, any city of the PIN's state raises a doubt, and only that.
+  const doubt = place.says === "other" && (!!city || /\d/.test(place.shown));
+  return !doubt &&
+    shown.includes(area) &&
+    shown.every(
+      (part) =>
+        oneOnly ||
+        part === area ||
+        within.includes(part) ||
+        !/\b(?:sector|block|phase|pocket|ward|stage)\b/.test(part),
+    )
+    ? ""
+    : undefined;
+}
+/** A store may draw its default place before the user's, so one look decides nothing. */
+export const SURE_MS = 2_000;
+let look = { place: "", since: 0, seen: 0 };
+/** For how long the looks have found the same other place. Once found, only the user's own PIN or area in the header ends it: the city alone doesn't. */
+export function lookAway() {
+  let place: string | undefined;
+  try {
+    place = headerPlace();
+  } catch {
+    // An unreadable header proves nothing, and must not cost the page's answer.
+  }
+  const now = Date.now();
+  if (place !== undefined)
+    look =
+      place === look.place
+        ? { ...look, seen: now }
+        : { place, since: now, seen: now };
+  return look.place ? look.seen - look.since : undefined;
+}
+
 /** Nor does a suggestion or saved row say these: they lead elsewhere. */
 const leadsOff =
   /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|allow|join|continue|offers?|pass)\b/i;
@@ -705,12 +780,12 @@ function stopSign() {
   if (TERMS_WORDS.test(asked)) return "manual";
 }
 
-function sync() {
+export function sync() {
   const guestPin =
     target.provider === "amazon-now" && amazonPlacePage(target.url) === "front";
   const saved =
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
-  const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
+  const header = headerOf(target.provider);
   let opened = false;
   let dismissed = false;
   let retried = false;
@@ -811,13 +886,13 @@ function sync() {
     );
   function finish(state: string) {
     // A tap on Instamart's own "Share location" must still get the chosen point.
-    const tappable =
+    if (
       target.provider === "instamart" &&
-      !!target.hasPoint &&
-      state === "manual";
-    if (tappable && shareButtons().length) state = "tap-share";
-    if (target.hasPoint && !tappable)
-      window.dispatchEvent?.(new Event("thriftto-location-finished"));
+      target.hasPoint &&
+      state === "manual" &&
+      shareButtons().length
+    )
+      state = "tap-share";
     if (__DEV__) trace(state);
     reportSession();
     const place = shown && state !== "synced" ? wholeHeader(shown) : "";
@@ -1554,4 +1629,3 @@ function sync() {
   });
   setTimeout(inspect, 3500);
 }
-sync();

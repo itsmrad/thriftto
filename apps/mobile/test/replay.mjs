@@ -9,9 +9,10 @@ import {
   listingScript,
   locationScript,
 } from "../capture.bundle.ts";
+import { PROVIDERS, STORES } from "../capture.ts";
 import { listings } from "../listing.ts";
 import { mapPage } from "../map-page.ts";
-import { storePositionScript } from "../store-point.ts";
+import { ownPosition } from "../store-point.ts";
 import { fixtures, zeptoId } from "./listing-fixtures.ts";
 
 const stores = [
@@ -1060,6 +1061,104 @@ for (const engine of [chromium, webkit]) {
       [],
     );
   });
+  test(`${engine.name()}: a store never gets the phone's own position`, async (t) => {
+    const context = await open(t);
+    await context.grantPermissions(["geolocation"]);
+    await context.setGeolocation({ latitude: 1, longitude: 1 });
+    const area = {
+      pin: "400001",
+      locality: "Sample Area",
+      point: { latitude: 20, longitude: 80 },
+    };
+    const ask = () =>
+      Promise.race([
+        new Promise((resolve) =>
+          navigator.geolocation.getCurrentPosition(
+            ({ coords }) => resolve(coords.latitude),
+            ({ code }) => resolve(`refused ${code}`),
+          ),
+        ),
+        new Promise((resolve) => setTimeout(resolve, 3000, "nothing")),
+      ]);
+    // Without our script this page would hand over the phone's.
+    const bare = await context.newPage();
+    await load(bare, "https://www.bigbasket.com/", "<p>Store</p>");
+    assert.equal(await bare.evaluate(ask), 1);
+    await bare.close();
+    for (const provider of PROVIDERS)
+      await t.test(provider, async () => {
+        const page = await context.newPage();
+        await page.addInitScript(
+          ownPosition(provider, area).injectedJavaScriptBeforeContentLoaded,
+        );
+        const origin = `https://${STORES[provider].host}`;
+        for (const [url, body] of [
+          [`${origin}/own-frame`, "<p>Own</p>"],
+          ["https://check.example.org/", "<p>Check</p>"],
+        ])
+          await page.route(url, (route) =>
+            route.fulfill({ body, contentType: "text/html; charset=utf-8" }),
+          );
+        const told = ["bigbasket", "jiomart", "instamart", "flipkart-minutes"];
+        const answer = told.includes(provider) ? 20 : "refused 1";
+        for (const path of ["/", "/another/page?a=1"]) {
+          await load(
+            page,
+            origin + path,
+            `<iframe src="/own-frame"></iframe><iframe srcdoc="<p>Inline</p>"></iframe>
+            <iframe src="https://check.example.org/"></iframe>`,
+          );
+          await page.evaluate(() => {
+            window.dispatchEvent(new Event("thriftto-location-finished"));
+            history.pushState({}, "", "?moved=1");
+          });
+          for (const frame of page.frames()) {
+            if (frame.url().includes("example.org"))
+              assert.match(
+                await frame.evaluate(() =>
+                  String(navigator.geolocation.getCurrentPosition),
+                ),
+                /native code/,
+              );
+            else assert.equal(await frame.evaluate(ask), answer, frame.url());
+          }
+        }
+        // A store's page or a library of it may wrap the function, in strict mode too.
+        const wrapped = await page.evaluate(async () => {
+          const geo = navigator.geolocation;
+          const before = geo.getCurrentPosition;
+          let calls = 0;
+          geo.getCurrentPosition = function (...given) {
+            calls++;
+            return before.apply(this, given);
+          };
+          const got = await new Promise((resolve) =>
+            geo.getCurrentPosition(
+              ({ coords }) => resolve(coords.latitude),
+              ({ code }) => resolve(`refused ${code}`),
+            ),
+          );
+          const { state } = await navigator.permissions.query({
+            name: "geolocation",
+          });
+          return {
+            got,
+            calls,
+            state,
+            own: Object.getOwnPropertyNames(navigator),
+            real: geo instanceof Geolocation,
+          };
+        });
+        assert.deepEqual(wrapped, {
+          got: answer,
+          calls: 1,
+          state: answer === 20 ? "granted" : "denied",
+          own: [],
+          real: true,
+        });
+        await page.close();
+      });
+  });
   test(engine.name(), async (t) => {
     const context = await open(t);
     await t.test(
@@ -1105,7 +1204,10 @@ for (const engine of [chromium, webkit]) {
       page.setDefaultTimeout(12000);
       const url = "https://www.swiggy.com/instamart";
       const point = { latitude: 20, longitude: 80 };
-      await page.addInitScript(storePositionScript(url, point));
+      await page.addInitScript(
+        ownPosition("instamart", { pin: "400001", locality: "Sample", point })
+          .injectedJavaScriptBeforeContentLoaded,
+      );
       await load(
         page,
         url,

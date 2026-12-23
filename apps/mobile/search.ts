@@ -334,6 +334,8 @@ export type JobEvent =
       url: string;
       readback?: true;
       listingUrl?: string;
+      /** The page surely shows another place. */
+      away?: true;
     }
   | {
       type: "loading";
@@ -414,6 +416,8 @@ export function runJobs<T>(options: {
   abort?: (result: T) => boolean;
   /** A result after which that store's waiting jobs are dropped; the others go on. */
   refused?: (result: T) => boolean;
+  /** The store's page shows another place. Its waiting jobs are dropped at once; the others go on. */
+  away?: ((job: Job) => void) | undefined;
 }) {
   const timers = options.timers ?? realTimers;
   const queue = [...options.jobs];
@@ -436,6 +440,11 @@ export function runJobs<T>(options: {
   let stopped = false;
   let told = false;
 
+  function drop(provider: Provider) {
+    for (let i = queue.length - 1; i >= 0; i--)
+      if (queue[i]?.provider === provider) queue.splice(i, 1);
+  }
+
   function finish(id: string, result: T) {
     const run = active.get(id);
     if (!run || stopped) return;
@@ -445,9 +454,7 @@ export function runJobs<T>(options: {
     results.set(id, result);
     options.update(run.job, result, !!run.release);
     if (options.abort?.(result)) queue.length = 0;
-    if (options.refused?.(result))
-      for (let i = queue.length - 1; i >= 0; i--)
-        if (queue[i]?.provider === run.job.provider) queue.splice(i, 1);
+    if (options.refused?.(result)) drop(run.job.provider);
     fill();
   }
 
@@ -526,6 +533,10 @@ export function runJobs<T>(options: {
       }
       // Said at once: the search may be stopped before it has a result.
       if (event.type === "loading" && event.moved) options.moved?.(run.job);
+      if (event.type === "message" && event.away) {
+        drop(run.job.provider);
+        options.away?.(run.job);
+      }
       if (event.type === "loading" && event.alive) run.alive = true;
       const unfinished =
         event.type === "message" && event.data.startsWith(STILL_LOADING);

@@ -7,14 +7,17 @@ import {
 } from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
 import {
+  ELSEWHERE,
   NOW_HOME,
   NOW_SEARCH,
   nowDestinations,
   STILL_LOADING,
   searchDestinations,
+  unpriced,
 } from "./bridge";
 import { type Provider, storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
+import { lookAway, SURE_MS } from "./location-inject";
 import { minutesBanner } from "./minutes-hours";
 import {
   addressPrompt,
@@ -75,6 +78,7 @@ let submit =
 let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
+let wasAway = false;
 let previousListing: ListingMap | undefined;
 /** The app knows that nothing came so far. It decides how long this page stays open. */
 let told = false;
@@ -87,7 +91,13 @@ function current() {
 
 function post(message: string) {
   observer?.disconnect();
-  view.ReactNativeWebView?.postMessage(message);
+  const away = lookAway();
+  // Without a price, and marked only if the same other place has stood there long enough to be sure.
+  view.ReactNativeWebView?.postMessage(
+    away === undefined
+      ? message
+      : (away >= SURE_MS ? ELSEWHERE : "") + unpriced(message),
+  );
 }
 
 /** Amazon Now has a public listing to go to instead of a sign-in sheet. A password or
@@ -115,7 +125,10 @@ function later(ms: number) {
 
 function hold(cards: typeof steady & object) {
   const now = Date.now();
-  if (now - cards.since >= STABLE_MS || now >= until)
+  if (
+    now >= until ||
+    (now - cards.since >= STABLE_MS && (lookAway() ?? SURE_MS) >= SURE_MS)
+  )
     return post(cards.message);
   if (!observer && typeof MutationObserver === "function") {
     observer = new MutationObserver(() => {
@@ -151,6 +164,12 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
 
 function poll() {
   if (!current()) return observer?.disconnect();
+  // What was read under another place is read again.
+  const away = lookAway() !== undefined;
+  if (away !== wasAway) {
+    wasAway = away;
+    steady = undefined;
+  }
   const url = new URL(location.href);
   if (nowStore) {
     if (
