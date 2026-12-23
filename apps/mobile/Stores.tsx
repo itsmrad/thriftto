@@ -779,6 +779,12 @@ export function StorePage({
               page.provider,
               `prices: ${outcome.status === "attention" ? outcome.reason : outcome.status}`,
             );
+          if (
+            page.provider === "amazon-now" &&
+            (stopped(outcome) ||
+              (outcome.status === "attention" && outcome.busy))
+          )
+            halted.current = true;
           // Nothing the page does by itself after a check or a refusal checks it again.
           if (background || stopped(outcome)) settled.current = true;
           unverified(state, outcome);
@@ -817,6 +823,8 @@ export function StorePage({
   });
   useEffect(() => resume(), []);
   function beginLocation(url: string) {
+    // After a check, a refusal or a 503 nothing is read or pressed.
+    if (halted.current) return;
     if (
       !sync ||
       !isLocationPage(url) ||

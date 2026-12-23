@@ -6802,6 +6802,17 @@ function nowSetup(props = {}) {
           isTopFrame: true,
         });
       }),
+    /** The user's own tap on the page's button. */
+    tap: (name: RegExp) => {
+      const button = screen.renderer.root.findAll(
+        ({ props }) =>
+          /^(?:Retry|Done)/.test(props.accessibilityLabel ?? "") &&
+          name.test(props.accessibilityLabel) &&
+          props.onPress,
+      )[0];
+      assert.ok(button);
+      act(() => button.props.onPress());
+    },
     guestNow: () =>
       screen.renderer.root.find((node) => node.props.guestNow !== undefined)
         .props.guestNow,
@@ -6998,6 +7009,44 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
   now.say("synced");
   assert.equal(now.guestNow(), true);
   act(() => now.renderer.unmount());
+});
+
+test("after a refusal or a 503 the open Amazon Now page gets no script, until the user's own tap", () => {
+  for (const status of [403, 429, 503]) {
+    const now = nowSetup({ background: false });
+    now.refuse(status);
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, 0, `${status}`);
+    now.tap(/Amazon Now/);
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, 1, `${status}`);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("a refusal in the price check keeps the open Amazon Now page off amazon.in", () => {
+  for (const outcome of [
+    { reason: "blocked" },
+    { reason: "captcha" },
+    { reason: "error", busy: true },
+  ]) {
+    const now = nowSetup({ background: false });
+    now.load(nowHomePage);
+    now.say("synced");
+    act(() =>
+      now.searches[0]?.update("amazon-now", {
+        status: "attention",
+        url: nowHomePage,
+        ...outcome,
+      } as import("../search.ts").StoreResult),
+    );
+    now.bounce();
+    assert.equal(now.web().source.uri, nowHomePage, outcome.reason);
+    const scripts = now.scripts.length;
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, scripts, outcome.reason);
+    act(() => now.renderer.unmount());
+  }
 });
 
 test("a sign-in at an Amazon Now search never leads to a third page load", () => {
