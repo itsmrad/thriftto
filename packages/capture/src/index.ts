@@ -6,7 +6,11 @@ export {
   parseAmazonNow,
   readAmazonNow,
 } from "./parsers/amazon-now.js";
-export { parseBigbasket, readBigbasket } from "./parsers/bigbasket.js";
+export {
+  bigbasketQuickCard,
+  parseBigbasket,
+  readBigbasket,
+} from "./parsers/bigbasket.js";
 export { parseBlinkit, readBlinkit } from "./parsers/blinkit.js";
 export {
   availabilityFromSchema,
