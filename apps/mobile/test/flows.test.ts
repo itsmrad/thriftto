@@ -5563,3 +5563,28 @@ test("every amount in the cart can drop below its label at large text, whole, an
   assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
   act(() => renderer.unmount());
 });
+
+test("a narrow unreadable chip keeps the full screen reader label", () => {
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      connected: ["zepto"],
+      results: {
+        zepto: {
+          status: "attention",
+          reason: "unreadable",
+          url: "https://www.zepto.com/search?query=milk",
+        },
+      },
+      states: { zepto: "connected" },
+      fix: () => {},
+      hasProducts: false,
+      reduced: true,
+    },
+    { fontScale: 2 },
+    "Results",
+  );
+  assert.match(JSON.stringify(renderer.toJSON()), /"Zepto: Couldn’t read"/);
+  press("Zepto: couldn’t read this store’s results. Opens Zepto.");
+  act(() => renderer.unmount());
+});

@@ -326,5 +326,11 @@ export function compareList(
       (a.total ?? Number.MAX_SAFE_INTEGER) -
         (b.total ?? Number.MAX_SAFE_INTEGER),
   );
-  return { stores, plan };
+  // A failed search tells us nothing about missing items. Keep any offers for the split plan.
+  return {
+    stores: stores.filter(({ provider }) =>
+      current.every((line) => line.answered?.includes(provider) !== false),
+    ),
+    plan,
+  };
 }

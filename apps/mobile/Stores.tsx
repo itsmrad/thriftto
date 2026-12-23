@@ -1924,12 +1924,18 @@ export function Results({
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
   ];
   const none = noneConfirmed(connected, unshown);
+  const { width, fontScale } = useWindowDimensions();
+  const narrow = width / fontScale < 340;
   // A store to check needs more than one line, which a sideways strip would cut off.
   const sideways =
     hasProducts && !connected.some((provider) => unshown.includes(provider));
   const searching = connected.some(
     (provider) => results[provider] === "loading",
   );
+  const noMatches = connected.some((provider) => {
+    const result = results[provider];
+    return typeof result === "object" && result.status === "no_results";
+  });
   const skipped = providers.filter(
     (provider) =>
       !connected.includes(provider) &&
@@ -2080,7 +2086,7 @@ export function Results({
                   (result?.status === "timed_out"
                     ? `${name} didn’t load. Open to check`
                     : unreadable
-                      ? `${name}: Couldn’t read results`
+                      ? `${name}: ${narrow ? "Couldn’t read" : "Couldn’t read results"}`
                       : `${name}: ${issue.hint}`))
                 : on && result?.status === "found"
                   ? `${result.items.length} found`
@@ -2090,6 +2096,10 @@ export function Results({
                       ? `${name}: Couldn’t verify prices. Retry`
                       : connectionLabel(provider, access);
           const uncertain = on && unshown.includes(provider);
+          const label = unreadable
+            ? `${name}: couldn’t read this store’s results. Opens ${name}.`
+            : (issue?.address ??
+              (access === "retry" && !retrySetup ? `Retry ${name}` : state));
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -2123,7 +2133,11 @@ export function Results({
           return issue || !on ? (
             <Button
               key={provider}
-              accessibilityLabel={`${issue?.address ?? (unreadable ? `${name}: couldn’t read this store’s results. Opens ${name}${uncertain ? "" : "."}` : access === "retry" && !retrySetup ? `Retry ${name}` : state)}${uncertain ? `. ${UNCONFIRMED}` : ""}`}
+              accessibilityLabel={
+                uncertain
+                  ? `${label}${unreadable ? "" : "."} ${UNCONFIRMED}`
+                  : label
+              }
               style={[s.chip, s.issue, uncertain && s.wrap]}
               onPress={() => openStore(provider)}
             >
@@ -2192,9 +2206,11 @@ export function Results({
         !hasProducts && (
           <View style={s.empty}>
             <Icon name="search" size={30} color={c.mint} />
-            <Text accessibilityRole="header" style={s.name}>
-              No matches yet
-            </Text>
+            {!issues.length && noMatches && (
+              <Text accessibilityRole="header" style={s.name}>
+                No matches yet
+              </Text>
+            )}
             <Text style={s.note}>
               {issues.length
                 ? "Open a highlighted store above, then search again."

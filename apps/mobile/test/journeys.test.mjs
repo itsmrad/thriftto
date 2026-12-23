@@ -987,7 +987,7 @@ test("a store tapped while it waits for the setup leaves it and never has two pa
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   await ui.capture("zepto", unreadable);
   assert.deepEqual(syncing(ui), ["blinkit.com", "www.zepto.com"]);
-  await ui.press("Zepto: The store page didn’t load");
+  await ui.press("Zepto: couldn’t read this store’s results. Opens Zepto.");
   assert.ok(pageOf(ui, "zepto"));
   assert.deepEqual(syncing(ui), []);
   await ui.press("Close Zepto");
@@ -1020,7 +1020,7 @@ test("Done on a store's page during the setup keeps the search on the screen", a
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   await ui.capture("zepto", unreadable);
-  await ui.press("Zepto: The store page didn’t load");
+  await ui.press("Zepto: couldn’t read this store’s results. Opens Zepto.");
   await ui.load(pageOf(ui, "zepto"));
   await ui.press("Done with Zepto");
   await answerSync(ui, () => pageOf(ui, "zepto"), "synced");
@@ -2171,3 +2171,80 @@ test("a background sync sent to the sign-in page leaves sign-in unknown", async 
   });
   assert.ok(!ui.labels().some((l) => /^Zepto, .*(Guest|Signed in)/.test(l)));
 });
+
+const noCards = JSON.stringify({
+  type: "thriftto-capture",
+  page: "ok",
+  candidates: [],
+  diagnostic: { cards: 0, reason: "notProduct" },
+});
+
+test("zero Zepto cards without an empty message explain the problem and open the store", async (t) => {
+  const ui = await launch(t, false, ["zepto"]);
+  await ui.search();
+  await ui.capture("zepto", noCards);
+  assert.match(ui.text(), /Zepto: Couldn’t read results/);
+  assert.doesNotMatch(ui.text(), /No matches|didn’t load/i);
+  await ui.press("Zepto: couldn’t read this store’s results. Opens Zepto.");
+  ui.label("Done with Zepto");
+});
+
+function notCompared(ui) {
+  const text = ui.text();
+  assert.match(text, /Not compared: Zepto, /);
+  assert.doesNotMatch(
+    text,
+    /Stores missing items|Zepto · \d of |Left out: [^.]*Zepto/,
+  );
+}
+
+for (const [problem, response] of [
+  ["an unreadable page", noCards],
+  [
+    "only an unrelated price beside an unconfirmed card",
+    JSON.stringify({
+      type: "thriftto-capture",
+      page: "ok",
+      candidates: [milk("zepto", 0, 30)],
+      diagnostic: { cards: 2, reason: "priceAmbiguous" },
+    }),
+  ],
+]) {
+  test(`the list marks Zepto as not compared after ${problem}`, async (t) => {
+    const ui = await launch(t);
+    await ui.press("Ask thriftto or paste a list");
+    await ui.change("Shopping list", "Amul milk, Nandini milk");
+    await ui.press("Preview list");
+    for (const [index, brand] of ["Amul", "Nandini"].entries()) {
+      await ui.press(new RegExp(`^Search stores for .*${brand}`, "i"));
+      await ui.capture("blinkit", [milk("blinkit", index, 29)]);
+      await ui.capture("zepto", index ? response : [milk("zepto", 0, 30)]);
+      await ui.press(new RegExp(`^${brand} .*Blinkit · ₹`));
+    }
+    assert.match(ui.text(), /Blinkit · 2\/2 available/);
+    notCompared(ui);
+  });
+
+  test(`a cart refresh marks Zepto as not compared after ${problem}`, async (t) => {
+    const ui = await launch(t);
+    await ui.search();
+    await ui.capture("blinkit", [
+      milk("blinkit", 0, 29),
+      milk("blinkit", 1, 45),
+    ]);
+    await ui.capture("zepto", [milk("zepto", 0, 30)]);
+    for (const brand of ["Amul", "Nandini"]) {
+      await ui.press(new RegExp(`^Add ${brand}`));
+      await ui.press(new RegExp(`^Add 1 ${brand}`));
+    }
+    await ui.press(/^View cart/);
+    assert.match(ui.text(), /Left out: Zepto \(1 of 2 items\)/);
+    await ui.press("Refresh cart prices");
+    await ui.press(/^Refresh prices/);
+    for (const index of [0, 1]) {
+      await ui.capture("blinkit", [milk("blinkit", index, 29)]);
+      await ui.capture("zepto", index ? response : [milk("zepto", 0, 30)]);
+    }
+    notCompared(ui);
+  });
+}

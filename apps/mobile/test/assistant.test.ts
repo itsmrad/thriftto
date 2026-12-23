@@ -103,6 +103,13 @@ function preview(t: TestContext) {
                           type: "thriftto-capture",
                           candidates,
                           page: "ok",
+                          ...(!candidates.length && {
+                            diagnostic: {
+                              cards: 0,
+                              reason: "notProduct",
+                              empty: true,
+                            },
+                          }),
                         }),
                       }
                     : { type: "error", url: job.url },
