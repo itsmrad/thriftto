@@ -1329,6 +1329,41 @@ test("Blinkit selected pack confirms a nested stepper or an exact cart delta, ne
   }
 });
 
+test("Blinkit's Add is left alone inside a button that says an order, but not for an offer on its card", async () => {
+  const milk = searchIdentity("blinkit", "Sample Milk", "500 ml");
+  assert.ok(milk);
+  for (const [offer, around, expected] of [
+    ["", "<div>", 1],
+    ["Buy 1 Get 1", "<div>", 1],
+    ["", '<div role="button" aria-label="Place order">', 0],
+  ] as const) {
+    const { document } = parseHTML(
+      `<html><body><div role="button" data-pf=""><div>Sample Milk</div><div>500 ml</div><span>₹27</span><i>${offer}</i>${around}<button>ADD</button></div></div></body></html>`,
+    );
+    for (const el of document.querySelectorAll("*"))
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 40,
+        height: 20,
+      });
+    const add = document.querySelector("button");
+    const box = add?.parentElement;
+    assert.ok(add && box);
+    let pressed = 0;
+    add.onclick = () => {
+      pressed++;
+      box.innerHTML = "<button>−</button><div>1</div><button>+</button>";
+    };
+    const result = await runCart(document, milk.productUrl, {
+      ...target,
+      productId: milk.productId,
+      priceInr: "27",
+      searchOnly: true,
+    });
+    assert.equal(pressed, expected, offer + around);
+    assert.equal(result.status, expected ? "added" : "failed", offer + around);
+  }
+});
+
 test("a stale cart total never confirms an item the card has rolled back", async () => {
   const { document, href, add, bar, params } = blinkitPage();
   const slot = add.parentElement;
