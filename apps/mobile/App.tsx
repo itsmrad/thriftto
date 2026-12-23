@@ -2312,10 +2312,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
             }
             failStore(page.provider, state, outcome);
           }}
-          close={() => {
+          close={(atSignIn) => {
             setPage(undefined);
             if (page.mode === "checkout") {
-              setHandoff(page.provider);
+              if (!atSignIn) setHandoff(page.provider);
               setCartOpen(true);
             }
           }}

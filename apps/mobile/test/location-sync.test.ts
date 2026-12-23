@@ -2152,6 +2152,7 @@ function instamart(options: {
   button?: string;
   /** Keep the "shared:" mark in what comes back. */
   marks?: boolean;
+  script?: string;
 }) {
   const {
     placed = true,
@@ -2254,7 +2255,7 @@ function instamart(options: {
     },
   };
   const inject = (check: boolean) =>
-    runInNewContext(locationScript, {
+    runInNewContext(options.script ?? locationScript, {
       window,
       top: window,
       document,
@@ -2410,6 +2411,42 @@ test("Instamart's Share location is pressed once, only within the user's limits"
     assert.ok(!actions.includes("share"), why);
     assert.ok(!actions.includes("the phone's position"), why);
   }
+});
+
+test("the development log names the rule that left Share location to the user, never the window's words", () => {
+  const row = "<div>Asha Zorblax, 42 Quibble Street 400001</div>";
+  const cases: [string, Parameters<typeof instamart>[0]][] = [
+    ["not just set", { placed: false }],
+    ["done or look", { check: true }],
+    ["pressed before", { reloaded: "1" }],
+    ["no point", { hasPoint: false }],
+    ["phone position", { position: "real" }],
+    ["other button", { button: "Share your location" }],
+    ["tick box", { words: '<input type="checkbox">' }],
+    ["frame", { words: '<iframe src="https://example.com/"></iframe>' }],
+    ["terms", { words: "By sharing you accept the terms" }],
+    ["notifications", { words: "Get notifications about offers" }],
+    ["order or pay", { words: `Order again${row}` }],
+    ["saved addresses", { words: `Saved addresses${row}` }],
+    ["saved addresses", { words: `Home${row}` }],
+    ["other text", { words: row }],
+  ];
+  const ruled = (options: Parameters<typeof instamart>[0]) =>
+    printed(
+      "instamart",
+      instamart({ ...options, marks: true, script: locationDebugScript }).map(
+        (text) => `thriftto-location:test:${text}`,
+      ),
+    ).filter((line) => line.includes("no share"));
+  for (const [rule, options] of cases) {
+    const lines = ruled(options);
+    assert.equal(lines.length, 1, rule);
+    assert.match(lines[0] ?? "", new RegExp(`"step":"no share, ${rule}"`));
+    assert.doesNotMatch(lines[0] ?? "", leak);
+  }
+  assert.deepEqual(ruled({ after: `${area.locality} ⌄ Sample City` }), []);
+  // A release page script has no such line.
+  assert.doesNotMatch(locationScript, /no share|not just set/);
 });
 
 test("a reload after Share location never presses or reopens the sheet again", () => {
@@ -4103,7 +4140,8 @@ test("Amazon's check or refusal in another shape stops Now too, and never leads 
 test("a phone field beside Amazon Now's place is no sign-in; a password or code field is one", () => {
   const phone = '<input type="tel" aria-label="Mobile number">';
   const guest = onAmazon(`${signIn}${phone}`);
-  assert.deepEqual(guest.tapped, ["GLUXMobilePostalCodeLink"]);
+  // This page never answers the link: it is pressed three times, and nothing else is.
+  assert.deepEqual(guest.tapped, Array(3).fill("GLUXMobilePostalCodeLink"));
   assert.notEqual(guest.last, "login");
   const control = '<div id="glow-ingress-block">Delivery to somewhere</div>';
   for (const beside of [control, "", "<button>Select location</button>"]) {

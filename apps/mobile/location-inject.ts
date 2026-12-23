@@ -18,7 +18,7 @@ import {
   shown as standing,
 } from "./cover";
 import { indianPin } from "./location";
-import { placeShape, traceLine } from "./location-trace";
+import { placeShape, type ShareRule, traceLine } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
 import { addressPrompt } from "./page-state";
 import {
@@ -1027,18 +1027,20 @@ const placeQuestions: Partial<Record<Provider, string[]>> = {
     "close",
   ],
 };
-function onlyAsksForPlace(control: Element, known: string[]) {
+/** The window around a store's question: the outermost one, as words around the question belong to it. */
+function placeWindow(control: Element) {
   const dialogs = "[role=alertdialog],[role=dialog],[aria-modal=true]";
   let box = control.closest(dialogs);
-  // The outermost one: words around the question belong to it.
   for (
     let outer = box;
     outer;
     outer = outer.parentElement?.closest(dialogs) ?? null
   )
     box = outer;
-  // What a frame says can't be read.
-  if (!box || box.querySelector(`${boxes},iframe`)) return false;
+  return box;
+}
+/** What a window says besides the `known` words. */
+function otherWords(box: Element, known: string[]) {
   const texts = (node: Node): string[] => {
     if (node.nodeType === 3) return [node.textContent ?? ""];
     const el = node as Element;
@@ -1054,7 +1056,41 @@ function onlyAsksForPlace(control: Element, known: string[]) {
   let rest = ` ${texts(box).map(words).filter(Boolean).join(" ")} `;
   for (const part of known)
     while (rest.includes(` ${part} `)) rest = rest.replace(` ${part} `, " ");
-  return !rest.trim();
+  return rest.trim();
+}
+function onlyAsksForPlace(control: Element, known: string[]) {
+  const box = placeWindow(control);
+  // What a frame says can't be read.
+  return (
+    !!box && !box.querySelector(`${boxes},iframe`) && !otherWords(box, known)
+  );
+}
+
+/** For the development log only: the rule that left "Share location" to the user, never the window's words. */
+function whyNoShare(): ShareRule | undefined {
+  const [share, second] = shareButtons();
+  if (!share) return;
+  if (stopSign()) return "check or refusal";
+  if (sharedHeader() !== undefined) return "pressed before";
+  if (target.check) return "done or look";
+  if (!target.hasPoint) return "no point";
+  if (!target.placed) return "not just set";
+  if (!ownPoint()) return "phone position";
+  if (second) return "several buttons";
+  if (words(label(share)) !== "share location") return "other button";
+  const box = placeWindow(share);
+  if (!box) return "no window";
+  if (box.querySelector(boxes)) return "tick box";
+  if (box.querySelector("iframe")) return "frame";
+  const rest = otherWords(box, placeQuestions.instamart ?? []);
+  if (/\b(?:terms|policy|agree|accept|consent)/.test(rest)) return "terms";
+  if (/\bnotif/.test(rest)) return "notifications";
+  if (/\b(?:order|pay|payment|buy|purchase|check ?out|cart)\b/.test(rest))
+    return "order or pay";
+  if (/\b(?:saved|home|work|office|(?:add|new) address)\b/.test(rest))
+    return "saved addresses";
+  if (rest) return "other text";
+  return interruption() ? "covered" : "other rule";
 }
 
 /** A part of the place control that belongs to the place, not one with another purpose. */
@@ -1265,6 +1301,10 @@ export function sync() {
   let applied = false;
   let pinShown = false;
   let selected = false;
+  /** amazon.in's PIN link: the one that was pressed, in which look, and how often. */
+  let pinLink: HTMLElement | undefined;
+  let pinTick = 0;
+  let pinPresses = 0;
   let confirmed = false;
   // One press per sync: after a reload the sheet is not opened or answered again.
   let detected =
@@ -1315,14 +1355,36 @@ export function sync() {
   let trace = (step: string, _chosen?: number) => {
     if (__DEV__) post(`trace:${traceLine(placeShape, { step })}`);
   };
+  let noted = "";
+  /** For the development log: a step of amazon.in's window, once each. */
+  function note(step: string, more = {}) {
+    if (__DEV__ && noted !== step) {
+      noted = step;
+      post(`trace:${traceLine(placeShape, { step, ...more })}`);
+    }
+  }
+  /** Only the store's account page has "Log out" as a plain word of its own. */
+  const accountPage =
+    target.accountOnly &&
+    target.url.split("#")[0] === accountPages[target.provider];
   let reported: ReturnType<typeof observeSession> | null = null;
+  let seen: ReturnType<typeof observeSession> | undefined;
   function reportSession() {
     const session = observeSession(
       document,
       target.provider,
-      target.accountOnly,
+      accountPage,
       unread,
     );
+    // A page that changes its address while it loads may still draw what was there: two looks in a row must agree. That only shortens the risk.
+    if (
+      target.accountOnly &&
+      target.url !== accountPages[target.provider] &&
+      session !== seen
+    ) {
+      seen = session;
+      return;
+    }
     // The account page is read many times: the app hears only what is new.
     if (target.accountOnly && session === reported) return session;
     reported = session;
@@ -1332,9 +1394,8 @@ export function sync() {
   }
   if (target.accountOnly) {
     function checkAccount() {
-      if (window !== top || location.href !== accountPages[target.provider])
-        return;
-      const stop = stopSign();
+      if (window !== top || location.href !== target.url) return;
+      const stop = accountPage && stopSign();
       if (stop) return post(stop);
       if (
         document.querySelector(
@@ -1381,6 +1442,10 @@ export function sync() {
       shareButtons().length
     )
       state = "tap-share";
+    if (__DEV__ && target.provider === "instamart" && state !== "synced") {
+      const rule = whyNoShare();
+      if (rule) trace(`no share, ${rule}`);
+    }
     if (__DEV__) trace(state);
     reportSession();
     const place = shown && state !== "synced" ? wholeHeader(shown) : "";
@@ -1561,18 +1626,41 @@ export function sync() {
       })
     )
       return finish("manual");
-    if (
-      guestPin &&
-      !selected &&
-      !target.check &&
-      !visible("#GLUXZipUpdateInput").length
-    ) {
+    if (guestPin && !target.check) {
       const links = visible("#GLUXMobilePostalCodeLink");
       const link = links[0]?.querySelector("a") ?? links[0];
-      if (links.length === 1 && link && known(link) && pressable(link)) {
-        selected = true;
-        if (!press(link, "step")) return verdict("manual");
-        return setTimeout(step, 600);
+      const pinField = visible("#GLUXZipUpdateInput")[0];
+      if (pinField) {
+        if (__DEV__)
+          note("pin-field", {
+            fieldTel: pinField.matches("[type=tel]"),
+            // Whether its own words name a PIN: without them such a field is taken for a phone number.
+            fieldNamed: /pin[\s_-]*code|postal/i.test(
+              ["aria-label", "placeholder", "autocomplete", "name"]
+                .map((name) => pinField.getAttribute(name))
+                .join(" "),
+            ),
+          });
+        // The link did its work: it isn't pressed again, also if it comes back.
+        pinPresses = 3;
+      } else if (link) {
+        if (__DEV__ && !pinPresses) note("pin-window");
+        // Amazon may not listen yet when its window opens: the same link again after 1.5 s, three times at most.
+        if (
+          links.length === 1 &&
+          (!pinLink || (link === pinLink && ticks - pinTick >= 4)) &&
+          pinPresses < 3 &&
+          known(link) &&
+          pressable(link)
+        ) {
+          selected = true;
+          pinLink = link;
+          pinTick = ticks;
+          pinPresses++;
+          if (__DEV__) note(`pin-link-${pinPresses}`);
+          if (!press(link, "step")) return verdict("manual");
+          return setTimeout(step, 600);
+        }
       }
     }
     if (target.provider === "flipkart-minutes") {

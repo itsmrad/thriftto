@@ -66,7 +66,7 @@ const signInWords =
 /** The page's own words that it shows no prices, products or results without a sign-in.
  * An offer, as for saved addresses, the cart or a checkout, is none. */
 export const signInWall =
-  /\b(?:log|sign)[- ]?in (?:or (?:sign|log)[- ]?(?:up|in) )?to (?:(?:continue|proceed)\b(?! (?:shopping|(?:to|with) (?:your |the )?(?:checkout|cart|basket|bag|order|payment)))|(?:see|view|check) (?:the |our |all )?(?:prices?|products?|results)\b(?! (?:(?:in|from) your|you)\b))/i;
+  /\b(?:log|sign)[- ]?in (?:or (?:sign|log)[- ]?(?:up|in) )?to (?:(?:continue|proceed)\b(?! (?:shopping|(?:to|with) (?:your |the )?(?:checkout|cart|basket|bag|order|payment)))|(?:see|view|check) (?:the |our |all )?(?:prices?|products?|results)\b(?! (?:(?:in|from) your|you|and offers available near you)\b))/i;
 const typingWords =
   /\b(?:enter|verify|confirm|type)\b[^.!?]{0,30}\b(?:phone|mobile|number|code|digits)\b/i;
 /** On a button: another way to sign in than those words. */

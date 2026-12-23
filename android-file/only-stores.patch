@@ -77,18 +77,18 @@ index 7068cd15..1450a42b 100644
              originWhitelist: ["*"],
              setSupportMultipleWindows: false,
 diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
-index 69e73b6a..0a82bb26 100644
+index 84aec705..09bb70a5 100644
 --- a/apps/mobile/Stores.tsx
 +++ b/apps/mobile/Stores.tsx
-@@ -74,6 +74,7 @@ import type { Area, Coordinates } from "./location";
- import { logByYou, logLeftSync, logLocationTrace } from "./location-trace";
+@@ -79,6 +79,7 @@ import {
+ } from "./location-trace";
  import { closedMinutes } from "./minutes-hours";
  import { mock } from "./mock-origin";
 +import { allowedStore } from "./only-stores";
  import { type PlaceWatch, PlaceWatchContext } from "./place-watch";
  import {
    ADDRESS_PAGES,
-@@ -1239,7 +1240,7 @@ export function StorePage({
+@@ -1255,7 +1256,7 @@ export function StorePage({
        />
      </PlaceWatchContext>
    );
@@ -97,7 +97,7 @@ index 69e73b6a..0a82bb26 100644
      <>
        {verificationPages}
        <View style={s.grow}>
-@@ -1913,7 +1914,7 @@ function HiddenPage({
+@@ -1934,7 +1935,7 @@ function HiddenPage({
      turnedBack.current = true;
      report(job.id, { type: "error", url: job.url, reason });
    }
@@ -145,7 +145,7 @@ index 00000000..97576039
 +  only &&
 +  `Test build: ${only.length ? `only ${only.map((provider) => STORES[provider].name).join(", ")}` : "no store, check EXPO_PUBLIC_ONLY_STORES"}`;
 diff --git a/apps/mobile/test/flows.test.ts b/apps/mobile/test/flows.test.ts
-index fc52045d..898c8f4f 100644
+index fbe76311..1b6e360b 100644
 --- a/apps/mobile/test/flows.test.ts
 +++ b/apps/mobile/test/flows.test.ts
 @@ -266,6 +266,7 @@ function loadScreen(

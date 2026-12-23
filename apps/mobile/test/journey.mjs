@@ -383,7 +383,14 @@ export async function launch(
             .findAllByType("Text")
             .some((text) => /^₹\d/.test(text.props.children)),
         ),
-    text: () => texts(hosts()),
+    /** What is on show, and the longer words a screen reader hears for some of it. */
+    text: () =>
+      [
+        texts(hosts()),
+        ...hosts()
+          .filter((n) => n.type === "Text" && n.props.accessibilityLabel)
+          .map((n) => n.props.accessibilityLabel),
+      ].join(" | "),
     /** Each block that a screen reader reads in one go. */
     readTogether: () =>
       hosts()

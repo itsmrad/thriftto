@@ -132,7 +132,7 @@ test("Instamart's own page opens without Done, sync or search, and not during it
   await ui.press("Open Instamart’s page");
   assert.deepEqual(uris(ui), ["https://www.swiggy.com/instamart"]);
   assert.ok(!has(ui, "Done with Instamart"));
-  assert.match(ui.text(), /Instamart’s own page\. Close to return to stores\./);
+  assert.doesNotMatch(ui.text(), /own page/, "the store's page says it all");
   const web = ui.webs()[0];
   assert.equal(web.onMessage, undefined);
   await ui.load(web);
@@ -3345,41 +3345,31 @@ test("a connected store that answered with an error says why, never Connected", 
   ui.label(/^Blinkit, Couldn’t read this store’s results/);
 });
 
-test("a sign-in check with no clear answer says it couldn't tell, and a later answer replaces that", async (t) => {
+test("a sign-in check with no clear answer says nothing on the page, and a later answer still counts", async (t) => {
   const ui = await launch(t, false, ["blinkit"]);
   await openStores(ui);
   await ui.press("Check sign-in on Blinkit");
   const web = () => ui.webs()[0];
-  const answer = async () => {
-    const script = await ui.load(web());
-    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
-    return (state) =>
-      ui.send(web(), `thriftto-location:${token}:session:${state}`);
-  };
-  await (await answer())("unclear");
-  await ui.tick(14_999);
-  assert.match(ui.text(), /Checking sign-in on Blinkit/);
-  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
-  await ui.tick(1);
-  assert.match(ui.text(), /Couldn’t tell if you’re signed in to Blinkit\./);
-  assert.doesNotMatch(ui.text(), /Checking sign-in|Signed in|Guest/);
-  await ui.press("Try again");
-  assert.match(ui.text(), /Checking sign-in on Blinkit/);
-  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
-  const late = await answer();
-  await ui.tick(15_000);
-  assert.match(ui.text(), /Couldn’t tell/);
-  await late("signed-in");
+  const loads = ui.loads.length;
+  const script = await ui.load(web());
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  const quiet = ui.text();
+  const say = (state) =>
+    ui.send(web(), `thriftto-location:${token}:session:${state}`);
+  await say("unclear");
+  await ui.tick(80_000);
+  assert.equal(ui.text(), quiet);
+  assert.ok(!has(ui, "Try again") && !has(ui, "Close") && !has(ui, "Retry"));
+  await say("signed-in");
   assert.match(ui.text(), /Signed in/);
-  assert.doesNotMatch(ui.text(), /Couldn’t tell|Checking sign-in/);
-  await ui.tick(60_000);
-  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
-  // The store's page moves on: the answer is dropped and the wait starts again.
+  // The store's page moves on: the answer is dropped.
   await ui.load(web());
-  assert.doesNotMatch(ui.text(), /Couldn’t tell/);
-  await ui.tick(15_000);
-  await ui.press("Close");
+  assert.equal(ui.text(), quiet);
+  assert.equal(ui.loads.length, loads, "no load of its own");
+  await ui.press("Close Blinkit");
   assert.ok(!uris(ui).includes("https://blinkit.com/account"));
+  const row = ui.label(/^Blinkit, Connected/);
+  assert.equal(row.accessibilityValue.text, "Sign-in status unknown");
 });
 
 for (const [name, account, signIn] of [
@@ -3427,6 +3417,13 @@ test("a signed-in user asked for the password again at checkout is not called a 
   );
   assert.match(ui.text(), /You'll sign in on Blinkit to check out/);
   await ui.press("Close Blinkit");
+  assert.doesNotMatch(ui.text(), /When Blinkit delivers/, "nothing ordered");
+  await ui.press("Check cart on Blinkit");
+  await act(async () =>
+    ui.webs()[0].onLoad({ nativeEvent: { url: "https://blinkit.com/" } }),
+  );
+  await ui.press("Close Blinkit");
+  assert.match(ui.text(), /When Blinkit delivers/);
   await ui.press("Close cart");
   await openStores(ui);
   const row = ui.label(/^Blinkit, /);
@@ -4308,7 +4305,7 @@ test("Try again on a refused account page reads it again", async (t) => {
   await act(async () => stops["a 429"][0](ui.webs()[0]));
   await ui.tick(120_000);
   const loads = ui.loads.length;
-  await ui.press("Try again");
+  await ui.press("Retry");
   assert.equal(ui.loads.length, loads + 1);
   const script = await ui.load(ui.webs()[0]);
   assert.match(script, /"accountOnly":true/);
