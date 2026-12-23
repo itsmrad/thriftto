@@ -2996,6 +2996,106 @@ for (const [name, end] of [
     assert.equal(ui.webs()[0].source.uri, instamart);
     assert.match(await ui.load(ui.webs()[0]), /const target=/);
   });
+/** What a store's page is told when it asks for the position, on a fresh document each time. */
+async function told(web, times = 1) {
+  const answers = [];
+  const window = {};
+  // As in a browser, the functions stand on the class. 1,1 is the phone's own position.
+  class Geolocation {
+    getCurrentPosition(ok) {
+      ok({ coords: { latitude: 1, longitude: 1 } });
+    }
+  }
+  const navigator = { geolocation: new Geolocation() };
+  runInNewContext(web.injectedJavaScriptBeforeContentLoaded ?? "", {
+    window,
+    top: window,
+    navigator,
+    location: new URL(web.source.uri),
+    setTimeout: (fn) => fn(),
+    EventTarget,
+  });
+  for (let i = 0; i < times; i++)
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => answers.push(`${coords.latitude},${coords.longitude}`),
+      ({ code }) => answers.push(`denied ${code}`),
+    );
+  return answers;
+}
+/** The map service knows this PIN, or no PIN at all. */
+const maps = (t, known = true) =>
+  t.mock.method(globalThis, "fetch", async (url) =>
+    known && /photon/.test(url)
+      ? Response.json({
+          features: [
+            {
+              properties: { countrycode: "IN", postcode: "560001" },
+              geometry: { type: "Point", coordinates: [77.5, 12.5] },
+            },
+          ],
+        })
+      : Response.json(null, { status: 404 }),
+  );
+for (const restarted of [false, true])
+  test(`after "tap-share" a tap by hand gives Instamart the chosen point, also when its page is opened later${restarted ? ", after the app was started again" : ""}`, async (t) => {
+    t.mock.timers.enable({
+      apis: ["setTimeout", "setInterval", "Date"],
+      now: Date.parse("2026-01-01T09:00:00Z"),
+    });
+    maps(t);
+    const area = [
+      "thriftto.confirmedPin",
+      JSON.stringify({ pin: "560001", locality: "Test City", scope: "s" }),
+    ];
+    const kept = new Map([["thriftto.installed", "1"], area]);
+    let ui = await launch(t, false, [], undefined, undefined, kept);
+    await ui.press(/^Connect your stores/);
+    await ui.press("Sync location to all stores");
+    const page = await syncPage(ui);
+    const script = await ui.load(page());
+    const target = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    assert.equal(target.hasPoint, true);
+    assert.deepEqual(await told(page()), ["12.5,77.5"], "in the set-up");
+    await ui.send(page(), `thriftto-location:${target.token}:tap-share`);
+    ui.label(/^Instamart, Set location/);
+    await ui.tick(300_000);
+    if (restarted) {
+      // The phone's protected store kept it.
+      kept.set(...area);
+      ui = await launch(t, false, [], undefined, undefined, kept);
+      await ui.press(/^Connect your stores/);
+    }
+    await ui.press(/^Instamart, Set location/);
+    await ui.tick(0);
+    const open = () => ui.webs().find((w) => w.source.uri === instamart);
+    // After a new start the point is looked up first, and the page waits for it.
+    for (let i = 0; !open() && i < 20; i++) await ui.tick(10);
+    assert.ok(open(), ui.text().slice(-600));
+    await answerSync(ui, open, "tap-share");
+    assert.match(ui.text(), /Tap “Share location” on Instamart/);
+    // The tap comes late, twice, and the store reloads its page after it.
+    await ui.tick(300_000);
+    assert.deepEqual(await told(open(), 2), ["12.5,77.5", "12.5,77.5"]);
+    await answerSync(ui, open, "manual");
+    assert.deepEqual(await told(open()), ["12.5,77.5"]);
+    // Done, and the page once more later.
+    await ui.press("Close Instamart");
+    await ui.tick(300_000);
+    await ui.press(/^Instamart, Set location/);
+    await ui.tick(0);
+    assert.deepEqual(await told(open()), ["12.5,77.5"]);
+  });
+test("without a known point a tap by hand on Share location is refused", async (t) => {
+  maps(t, false);
+  const ui = await launch(t, false, ["instamart"]);
+  await ui.press(/^Connect your stores/);
+  await ui.press(/^Instamart, Connected/);
+  await ui.tick(6_000);
+  const web = ui.webs()[0];
+  const script = await ui.load(web);
+  assert.doesNotMatch(script, /"hasPoint":true/);
+  assert.deepEqual(await told(web), ["denied 1"]);
+});
 test("an open Instamart page without a header says it didn't load", async (t) => {
   const ui = await launch(t, false, ["instamart"]);
   await ui.press(/^Connect your stores/);
