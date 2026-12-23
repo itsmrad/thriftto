@@ -16,7 +16,8 @@ export const accountPages: Partial<Record<Provider, string>> = {
 const minutesChip =
   '[data-testid="account-chip"],a[href="/account/"],a[href^="/account/?"]';
 
-const controls: Record<Provider, string> = {
+/** Each store's account control, for a guest and for a user. */
+export const controls: Record<Provider, string> = {
   blinkit: '[class*="ProfileButton__Text"]',
   zepto: '[data-testid="login-btn"],[data-testid="account-btn"]',
   instamart:
