@@ -155,6 +155,8 @@ async function inject(page, script) {
  * say "Login": it may be a saved address, so its button stays the user's and the step has to end.
  * JioMart shows its map with the pin's words and "Confirm Location" (seen at the store on 23 Dec 2026). There `card` is a
  * button that comes in the window of the list instead.
+ * Zepto shows a window of its own with a line about the order, the address and "Confirm Action" (seen on a phone). There
+ * `card` is "Confirm location" in the window of the list, which no record shows.
  */
 const takesItself = (provider) =>
   provider === "bigbasket" || provider === "instamart";
@@ -162,11 +164,13 @@ const takesItself = (provider) =>
 async function locationReplay(page, provider, chip, url, card = false) {
   // Blinkit's rows and header show the area with its city, never a PIN. Zepto's rows do, too (seen on 23 Dec 2026).
   const named = provider === "blinkit" || provider === "zepto";
-  // Blinkit was seen to take a row without a confirm step. Zepto's map after the row isn't played here.
-  const direct = named || (takesItself(provider) && !card);
+  // Blinkit was seen to take a row without a confirm step. Zepto asks in a window of its own.
+  const ownStep = provider === "zepto";
+  const direct = provider === "blinkit" || (takesItself(provider) && !card);
   const saved = provider === "amazon-now" || provider === "flipkart-minutes";
   const pin = provider === "instamart" ? "400001" : "0".repeat(6);
-  const locality = named ? "Sample Area, Sample City" : "Sample Area";
+  const area = "Sample Area";
+  const locality = named ? `${area}, Sample City` : area;
   const lines = (address) =>
     `<div>Sample Area</div><div>Sample City, ${address}</div>`;
   // Zepto's list was seen without a mark on its rows. No row of Instamart's was ever recorded: a name over its address.
@@ -189,7 +193,7 @@ async function locationReplay(page, provider, chip, url, card = false) {
     </div>${provider === "instamart" ? '<button data-testid="user-account-icon">Account</button>' : ""}`,
   );
   await page.evaluate(
-    ({ saved, header, later, direct, mapStep }) => {
+    ({ saved, header, direct, mapStep, ownStep }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -198,7 +202,8 @@ async function locationReplay(page, provider, chip, url, card = false) {
         dialog.hidden = false;
       };
       const result = choice.innerHTML;
-      if (later) choice.innerHTML = "";
+      // What stood there before the typing is no result.
+      if (!saved) choice.innerHTML = "";
       if (!saved)
         document.querySelector("input").oninput = (event) => {
           window.steps.push(event.target.value);
@@ -216,6 +221,11 @@ async function locationReplay(page, provider, chip, url, card = false) {
           document.querySelector("input").remove();
           choice.outerHTML = `<p>Please place pin in exact location</p><p>${result}</p>`;
         }
+        if (ownStep) {
+          document.querySelector("input").remove();
+          choice.outerHTML = `<p>Order will be delivered here</p><p>${result}</p>`;
+          confirm.textContent = "Confirm Action";
+        }
         confirm.hidden = false;
       };
       confirm.onclick = () => {
@@ -227,9 +237,8 @@ async function locationReplay(page, provider, chip, url, card = false) {
     {
       saved,
       direct,
-      // What stood there before the typing is no result at these stores.
-      later: ["instamart", "zepto", "blinkit", "bigbasket"].includes(provider),
       mapStep: provider === "jiomart" && !card,
+      ownStep: ownStep && !card,
       header: named
         ? `${locality}, India`
         : provider === "instamart"
@@ -263,9 +272,10 @@ async function locationReplay(page, provider, chip, url, card = false) {
     await page.evaluate(() => {
       document.querySelector("[role=dialog]").hidden = true;
     });
+  // The window with the card is still open.
+  if (card) return;
   if (provider === "zepto" || provider === "flipkart-minutes") {
     // The area's name alone is no proof, with its city it is.
-    const area = "Sample Area";
     const inCity = `${area}, Sample City`;
     for (const [text, chosen, result] of [
       [area, area, "unknown"],
@@ -1431,8 +1441,8 @@ for (const engine of [chromium, webkit]) {
         page.setDefaultTimeout(12000);
         await replay(page, store);
       });
-    for (const { store, chip, href } of stores.filter(
-      (s) => takesItself(s.store) || s.store === "jiomart",
+    for (const { store, chip, ...rest } of stores.filter(
+      (s) => takesItself(s.store) || ["jiomart", "zepto"].includes(s.store),
     ))
       await t.test(
         `${store}: a card after our entry is the user's`,
@@ -1442,7 +1452,8 @@ for (const engine of [chromium, webkit]) {
           // The app itself waits 22 seconds.
           page.setDefaultTimeout(22000);
           const started = Date.now();
-          await locationReplay(page, store, chip, href, true);
+          const { url } = fixturePage({ store, ...rest });
+          await locationReplay(page, store, chip, url, true);
           t.diagnostic(`ended after ${Date.now() - started} ms`);
         },
       );
