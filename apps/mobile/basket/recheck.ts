@@ -8,6 +8,7 @@ import {
   type StoreResult,
   searchTarget,
   settleSearch,
+  stopped,
 } from "../search.ts";
 
 export const RECHECK_LIMIT = 14;
@@ -79,6 +80,7 @@ export function startRecheck(options: {
     settle: (job, event) =>
       settleSearch(job, event, options.now?.() ?? new Date(), 0, options.pin),
     timeout: (job) => ({ status: "timed_out", url: job.url }),
+    refused: stopped,
     done: (results) =>
       options.done(
         [...results.values()].flatMap((r) =>

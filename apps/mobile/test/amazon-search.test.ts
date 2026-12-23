@@ -29,6 +29,8 @@ function storefront(
     sheetText?: string;
     /** A check or refusal page in place of the store. */
     stopped?: string;
+    /** "Verify you are human" beside whatever the page shows: at once, or after so many ms. */
+    check?: boolean | number;
   } = {},
 ) {
   const { document, window: dom } = parseHTML(`<html><body>
@@ -64,6 +66,12 @@ function storefront(
   if (options.sheet === "before")
     document.body.insertAdjacentHTML("beforeend", sheet);
   if (options.stopped) document.body.innerHTML = options.stopped;
+  const check = () =>
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      "<p>Verify you are human</p>",
+    );
+  if (options.check === true) check();
   // Read only to tell a check page from a page that stays without results.
   let reads = 0;
   Object.defineProperty(document.body, "innerText", {
@@ -128,6 +136,12 @@ function storefront(
     }),
     setTimeout: (fn: () => void, delay: number) =>
       timers.push(() => {
+        if (
+          typeof options.check === "number" &&
+          ms < options.check &&
+          ms + delay >= options.check
+        )
+          check();
         ms += delay;
         fn();
       }),
@@ -145,12 +159,45 @@ function storefront(
       { type: "message", data: raw, url: target.url },
       new Date(),
     );
-  return { clicks, result, replies, reads };
+  return { clicks, result, replies, reads, ms };
 }
+
+test("a check on Now's home page is read before anything is typed or submitted", () => {
+  // The search control works, and submitting would replace the check with products.
+  const { clicks, result } = storefront({ check: true });
+  assert.deepEqual(clicks, []);
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "captcha");
+});
+
+test("Now waits behind a covering sheet, and a check that comes up there wins at once", () => {
+  const phone = 'Enter phone<input inputmode="numeric" maxlength="10">';
+  for (const guest of [false, true]) {
+    const waited = storefront({ guest, sheet: "before", sheetText: phone });
+    assert.ok(waited.ms >= 8_000, `${waited.ms}`);
+    assert.deepEqual(waited.clicks, []);
+    const run = storefront({
+      guest,
+      sheet: "before",
+      sheetText: phone,
+      check: 2_000,
+    });
+    assert.ok(run.result && run.result.status === "attention");
+    assert.equal(run.result.reason, "captcha");
+    assert.ok(run.ms < 2_500, `${run.ms}`);
+    assert.deepEqual(run.clicks, []);
+  }
+});
+
+test("a check beside Now's products wins: no price is taken", () => {
+  const { result } = storefront({ guest: true, check: true });
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "captcha");
+});
 
 test("the public Now listing reads guest prices without touching the login invitation", () => {
   const { clicks, result, reads } = storefront({ guest: true });
-  assert.equal(reads, 0, "a listing is read without the whole page");
+  assert.ok(reads > 0, "a check's words are looked for beside products too");
   assert.deepEqual(clicks, []);
   assert.ok(result && result.status === "found");
   assert.equal(result.items[0]?.priceInr, "32");
@@ -184,7 +231,7 @@ test("Now navigation stays bound to the exact query and service", () => {
 
 test("Now opens and submits a visible product search once; no adjacent controls or MRP-only rows", () => {
   const { clicks, result, reads } = storefront();
-  assert.equal(reads, 0, "a listing is read without the whole page");
+  assert.ok(reads > 0, "a check's words are looked for beside products too");
   assert.deepEqual(clicks, ["open", "input", "submit"]);
   assert.ok(result && result.status === "found");
   assert.deepEqual(

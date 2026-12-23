@@ -491,6 +491,67 @@ test("a sheet that covers nothing leaves the prices, one over the middle or with
   }
 });
 
+test("a sign-in address that shows a check is a check", () => {
+  const { document } = parseHTML(
+    "<html><body><p>Verify you are human</p></body></html>",
+  );
+  Object.defineProperty(document.body, "innerText", {
+    get: () => document.body.textContent,
+  });
+  // The reader's own page check, as it is bundled into a page.
+  const { buildSync } = require("esbuild") as typeof import("esbuild");
+  const [script] = buildSync({
+    entryPoints: [require.resolve("../page-state.ts")],
+    bundle: true,
+    write: false,
+    format: "iife",
+    globalName: "reader",
+  }).outputFiles;
+  assert.equal(
+    runInNewContext(`${script?.text}reader.pageState(0)`, {
+      document,
+      location: new URL("https://www.zepto.com/login"),
+    }),
+    "captcha",
+  );
+});
+
+test("a lost location permission is a place prompt, not a refusal", (t) => {
+  for (const provider of ["blinkit", "instamart", "flipkart-minutes"] as const)
+    assert.equal(
+      play(t, {
+        provider,
+        ends: [9_000],
+        page: () =>
+          '<div role="dialog">Location access denied. Select your delivery location</div>',
+      }).outcome,
+      "location",
+      provider,
+    );
+  assert.equal(
+    play(t, {
+      provider: "blinkit",
+      ends: [9_000],
+      page: () =>
+        "<p>Our systems have detected unusual traffic from your computer network.</p>",
+    }).outcome,
+    "captcha",
+  );
+});
+
+test("a check beside products wins over them at every store", (t) => {
+  for (const provider of ["blinkit", "zepto"] as const)
+    assert.equal(
+      play(t, {
+        provider,
+        ends: [9_000],
+        page: () => `<p>Verify you are human</p>${listing(provider, 2)}`,
+      }).outcome,
+      "captcha",
+      provider,
+    );
+});
+
 test("a listing that only mentions a refusal keeps its prices", (t) => {
   for (const provider of ["blinkit", "zepto"] as const) {
     const run = play(t, {
