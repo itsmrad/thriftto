@@ -342,8 +342,8 @@ const basketLink = (document: Document, inside: string) => {
 const several = ["blinkit", "instamart"];
 
 test("a page that stood still after the press is watched on, and gets no second press before it ran", async () => {
+  // Right after the press, and when the shorter watch was nearly over.
   for (const name of names)
-    // Right after the press, and when the shorter watch was nearly over.
     for (const inside of ["Cart", "Cart<b>3</b>"])
       for (const age of [0, 2000])
         for (const quantity of several.includes(name) ? [1, 2] : [1]) {
