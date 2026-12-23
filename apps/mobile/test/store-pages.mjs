@@ -161,8 +161,8 @@ export function storePage(provider, opts = {}) {
               waiting = late && { n: late, button };
             });
           // Its rows are the answer to what is typed.
-          if (provider === "jiomart") {
-            const row = document.querySelector("[data-row]");
+          const row = document.querySelector("[data-row]");
+          if (row && ["jiomart", "zepto"].includes(provider)) {
             const list = row.parentElement;
             row.remove();
             document
