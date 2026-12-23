@@ -9149,6 +9149,35 @@ test("Amazon Now's place is set though Amazon adds a query, also after the PIN r
   }
 });
 
+test("JioMart's place gets its whole time once more after our row, and no second one after that", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const setup = (provider: string) => {
+    const page = nowSetup({
+      page: require("../search.ts").setupPage(provider, "address"),
+    });
+    page.load(page.web().source.uri);
+    const wait = (ms: number) => act(() => t.mock.timers.tick(ms));
+    wait(25_000);
+    page.say("choosing");
+    wait(20_000);
+    return { ...page, wait };
+  };
+  const slow = setup("jiomart");
+  assert.equal(slow.unverified.mock.callCount(), 0);
+  slow.say("synced");
+  assert.equal(slow.searches.length, 1);
+  act(() => slow.renderer.unmount());
+  const silent = setup("jiomart");
+  silent.wait(10_001);
+  assert.equal(silent.unverified.mock.callCount(), 1);
+  assert.equal(silent.searches.length, 0);
+  act(() => silent.renderer.unmount());
+  // The other stores keep the one time they had.
+  const other = setup("blinkit");
+  assert.equal(other.unverified.mock.callCount(), 1);
+  act(() => other.renderer.unmount());
+});
+
 test("on Android an Amazon Now page that only adds a query to its address goes on being read", () => {
   const now = nowSetup();
   now.load(nowHomePage);
