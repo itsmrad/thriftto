@@ -516,9 +516,9 @@ test("all seven can run in parallel with per-store deadlines", () => {
     web
       .mounted()
       .map((job) =>
-        ["zepto", "instamart", "amazon-now", "jiomart"].includes(job.provider)
+        ["zepto", "instamart"].includes(job.provider)
           ? 20_000
-          : job.provider === "bigbasket"
+          : ["amazon-now", "jiomart", "bigbasket"].includes(job.provider)
             ? 30_000
             : 15_000,
       ),
