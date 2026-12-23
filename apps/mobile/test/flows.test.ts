@@ -102,21 +102,20 @@ const lines = cart.addToCart(cart.addToCart([], offer), {
 });
 const stores = ["blinkit", "zepto"];
 
-function renderScreen(
-  name:
-    | "App"
-    | "Cart"
-    | "Home"
-    | "Stores"
-    | "Shop"
-    | "ProductImage"
-    | "MapPicker"
-    | "SwitchPin",
-  props: Record<string, unknown>,
-  overrides: Record<string, unknown> = {},
-  component?: string,
-  dev = false,
-  web?: object,
+type ScreenName =
+  | "App"
+  | "Cart"
+  | "Home"
+  | "Stores"
+  | "Shop"
+  | "ProductImage"
+  | "MapPicker"
+  | "SwitchPin";
+
+function loadScreen(
+  name: ScreenName,
+  overrides: Record<string, unknown>,
+  dev: boolean,
 ) {
   const source = readFileSync(
     new URL(`../${name}.tsx`, import.meta.url),
@@ -268,6 +267,18 @@ function renderScreen(
         ? require(id)
         : (deps[id] ?? {}),
   });
+  return module.exports;
+}
+
+function renderScreen(
+  name: ScreenName,
+  props: Record<string, unknown>,
+  overrides: Record<string, unknown> = {},
+  component?: string,
+  dev = false,
+  web?: object,
+) {
+  const module = { exports: loadScreen(name, overrides, dev) };
   const Component =
     component === "useCart"
       ? () => {
@@ -514,6 +525,508 @@ test("a save that fails leaves the old address still to be deleted", async () =>
   const next = await launch(disk, keychain);
   assert.equal(next.area, undefined);
   assert.equal(keychain.size, 0);
+});
+
+const homeScope = "0f0e0d0c-0000-4000-8000-000000000001";
+const home = { pin: "110001", scope: homeScope, locality: "Sample Area" };
+const elsewhere = { pin: "400001", locality: "Test Nagar" };
+const storeList = JSON.stringify({
+  blinkit: "connected",
+  zepto: "connected",
+  scope: homeScope,
+  unshown: ["zepto"],
+});
+const lockedLines = lines.map((line, i) =>
+  i ? line : { ...line, uncertain: true as const },
+);
+
+/** The whole app on a phone whose saved data can be unreadable. `fail` counts the reads that go wrong. */
+async function startApp(
+  fail: { cart?: number; area?: number; list?: number; save?: number } = {},
+  saved: {
+    cart?: string;
+    copy?: string;
+    area?: string;
+    oldArea?: string;
+    list?: string;
+  } = {
+    cart: JSON.stringify(lockedLines),
+    area: JSON.stringify(home),
+    list: storeList,
+  },
+) {
+  const disk = new Map([["thriftto.installed", "1"]]);
+  if (saved.cart) disk.set(cart.CART_KEY, saved.cart);
+  if (saved.copy) disk.set("thriftto.cartUnreadable", saved.copy);
+  if (saved.list) disk.set("thriftto.storeAccess", saved.list);
+  if (saved.oldArea) disk.set(cart.PIN_KEY, saved.oldArea);
+  const keychain = new Map<string, string>();
+  if (saved.area) keychain.set(cart.PIN_KEY, saved.area);
+  const before = new Map([...disk, ...keychain]);
+  const broken = (what: keyof typeof fail) => {
+    if (!fail[what]) return;
+    fail[what]--;
+    throw new Error("unreadable");
+  };
+  const alerts: {
+    title: string;
+    buttons: { text: string; onPress?: () => void }[];
+  }[] = [];
+  const phone = {
+    alert: (
+      title: string,
+      _: string,
+      buttons: (typeof alerts)[0]["buttons"] = [],
+    ) => alerts.push({ title, buttons }),
+    "@react-native-async-storage/async-storage": {
+      getAllKeys: async () => [...disk.keys()],
+      getItem: async (key: string) => {
+        if (key === cart.CART_KEY) broken("cart");
+        return disk.get(key) ?? null;
+      },
+      multiGet: async (keys: string[]) => {
+        broken("list");
+        return keys.map((key) => [key, disk.get(key) ?? null]);
+      },
+      setItem: async (key: string, value: string) => {
+        // What is written anew can be read again.
+        if (key === cart.CART_KEY) fail.cart = 0;
+        disk.set(key, value);
+      },
+      removeItem: async (key: string) => {
+        disk.delete(key);
+      },
+    },
+    "expo-secure-store": {
+      getItemAsync: async (key: string) => {
+        broken("area");
+        return keychain.get(key) ?? null;
+      },
+      setItemAsync: async (key: string, value: string) => {
+        broken("save");
+        keychain.set(key, value);
+      },
+      deleteItemAsync: async (key: string) => {
+        keychain.delete(key);
+      },
+    },
+  };
+  let state!: ReturnType<typeof import("../Cart.tsx").useCart>;
+  let access!: ReturnType<typeof import("../Stores.tsx").useConnected>;
+  const { useCart } = loadScreen(
+    "Cart",
+    phone,
+    false,
+  ) as unknown as typeof import("../Cart.tsx");
+  const { useConnected } = loadScreen(
+    "Stores",
+    phone,
+    false,
+  ) as unknown as typeof import("../Stores.tsx");
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      ...phone,
+      "./Cart.tsx": {
+        useCart: () => {
+          state = useCart();
+          return state;
+        },
+        CartSheet: "Cart",
+      },
+      "./Stores": {
+        useConnected: (...args: Parameters<typeof useConnected>) => {
+          access = useConnected(...args);
+          return access;
+        },
+        HiddenPages: "jobs",
+        ConnectStores: "stores",
+        StorePage: "page",
+        Results: "results",
+      },
+    },
+  );
+  const settle = () => act(async () => {});
+  await settle();
+  const openPicker = () =>
+    act(() => {
+      app.renderer.root
+        .find(
+          (node) =>
+            /^(Set delivery PIN|Delivery PIN)/.test(
+              node.props.accessibilityLabel,
+            ) && String(node.type) === "button",
+        )
+        .props.onPress();
+    });
+  return {
+    disk,
+    keychain,
+    alerts,
+    cart: () => state,
+    access: () => access,
+    /** What is on the phone, less what was there at the start. */
+    changed: () =>
+      [...new Map([...disk, ...keychain])].filter(
+        ([key, value]) => before.get(key) !== value,
+      ).length +
+      [...before.keys()].filter((key) => !disk.has(key) && !keychain.has(key))
+        .length,
+    list: () => JSON.parse(disk.get("thriftto.storeAccess") ?? "null"),
+    unread: () =>
+      app.renderer.root.findAll(
+        (node) =>
+          String(node.type) === "Text" &&
+          /^Couldn’t read what’s saved/.test(String(node.props.children)),
+      ).length > 0,
+    broken: () =>
+      app.renderer.root.findAll(
+        (node) =>
+          String(node.type) === "Text" &&
+          /^Some items in your saved cart/.test(String(node.props.children)),
+      ).length > 0,
+    retry: async () => {
+      app.press("Try again to read saved data");
+      await settle();
+    },
+    canStartNew: () =>
+      app.renderer.root.findAllByProps({
+        accessibilityLabel: "Start a new cart",
+      }).length > 0,
+    startNew: () => app.press("Start a new cart"),
+    answer: async (text: string) => {
+      await act(async () => {
+        const button = alerts.at(-1)?.buttons.find((b) => b.text === text);
+        assert.ok(button);
+        button.onPress?.();
+      });
+      await settle();
+    },
+    choose: async (area: object) => {
+      openPicker();
+      act(() => app.find("map-picker").props.select(area));
+      await settle();
+    },
+    forget: async () => {
+      openPicker();
+      act(() => app.find("map-picker").props.manual());
+      app.press("Forget saved location");
+      await act(async () => {
+        alerts
+          .at(-1)
+          ?.buttons.find(({ text }) => text === "Forget")
+          ?.onPress?.();
+      });
+      await settle();
+    },
+    end: () => act(() => app.renderer.unmount()),
+  };
+}
+
+for (const what of ["cart", "area", "list"] as const) {
+  test(`saved data: one failed read of the ${what} changes nothing`, async () => {
+    const app = await startApp({ [what]: 1 });
+    assert.equal(app.list().blinkit, "connected");
+    assert.equal(app.changed(), 0);
+    assert.deepEqual([...app.access().connected], ["blinkit", "zepto"]);
+    assert.deepEqual([...app.access().unshown], ["zepto"]);
+    assert.equal(app.cart().cart[0]?.uncertain, true);
+    assert.equal(app.cart().savedArea?.locality, home.locality);
+    assert.equal(app.unread(), false);
+    app.end();
+  });
+
+  test(`saved data: an unreadable ${what} is left alone, said, and read again on request`, async () => {
+    const app = await startApp({ [what]: 4 });
+    assert.equal(app.changed(), 0);
+    assert.equal(app.access().connected.length, 0);
+    assert.equal(app.unread(), true);
+    await app.retry();
+    assert.equal(app.unread(), true);
+    assert.equal(app.changed(), 0);
+    await app.retry();
+    assert.equal(app.unread(), false);
+    assert.equal(app.changed(), 0);
+    assert.deepEqual([...app.access().connected], ["blinkit", "zepto"]);
+    assert.equal(app.cart().cart.length, lines.length);
+    assert.equal(app.cart().savedArea?.locality, home.locality);
+    app.end();
+  });
+}
+
+test("saved data: an add before the cart is read is not saved over it, and joins it afterwards", async () => {
+  const app = await startApp({ cart: 2 });
+  const added = {
+    ...offer,
+    productId: "789",
+    productUrl: "https://blinkit.com/prn/milk/prid/789",
+  };
+  await act(async () => {
+    assert.equal(
+      await app.cart().update((current) => cart.addToCart(current, added)),
+      false,
+    );
+  });
+  assert.equal(app.changed(), 0);
+  await app.retry();
+  const kept = JSON.parse(app.disk.get(cart.CART_KEY) ?? "");
+  assert.deepEqual(
+    kept.map((line: { productId: string }) => line.productId),
+    ["123", "456", "789"],
+  );
+  assert.equal(kept[0].uncertain, true);
+  app.end();
+});
+
+test("saved data: broken cart data is kept under a second key before an add", async () => {
+  const good = JSON.stringify(lines[1]);
+  for (const [raw, whole] of [
+    ["{not json", 0],
+    ['{"lines":1}', 0],
+    [`[{"key":"?","uncertain":true},${good}]`, 1],
+  ] as const) {
+    const app = await startApp({}, { cart: raw, area: JSON.stringify(home) });
+    assert.equal(app.disk.get(cart.CART_KEY), raw);
+    assert.equal(app.cart().cart.length, whole);
+    await act(async () => {
+      await app.cart().update((current) => cart.addToCart(current, offer));
+    });
+    assert.equal(
+      JSON.parse(app.disk.get(cart.CART_KEY) ?? "").length,
+      whole + 1,
+    );
+    assert.equal(app.disk.get("thriftto.cartUnreadable"), raw);
+    assert.equal(app.broken(), true);
+    // The same cart again adds nothing, another one goes beside it.
+    for (const [next, kept] of [
+      [raw, raw],
+      ["[broken again", `${raw}\n[broken again`],
+    ] as const) {
+      const later = await startApp({}, { cart: next, copy: raw });
+      assert.equal(later.disk.get("thriftto.cartUnreadable"), kept);
+      later.end();
+    }
+    // Emptying the cart takes the copy and the message with it.
+    await act(async () => {
+      assert.equal(await app.cart().update(() => []), true);
+    });
+    assert.equal(app.disk.get("thriftto.cartUnreadable"), undefined);
+    assert.equal(app.broken(), false);
+    app.end();
+  }
+  // An add that is turned down on an empty cart empties nothing.
+  const app = await startApp({}, { cart: "{not json" });
+  await act(async () => {
+    await app.cart().update((current) => [...current]);
+  });
+  assert.equal(app.disk.get("thriftto.cartUnreadable"), "{not json");
+  app.end();
+});
+
+test("saved data: a new area waits for the cart, and replaces an address that can't be read", async () => {
+  const waiting = await startApp({ cart: 2 });
+  await waiting.choose(elsewhere);
+  assert.equal(waiting.alerts.at(-1)?.title, "Couldn’t save location");
+  assert.equal(waiting.changed(), 0);
+  waiting.end();
+
+  const saved = { area: JSON.stringify(home), list: storeList };
+  const locked = await startApp({ area: 2, save: 1 }, saved);
+  await locked.choose(elsewhere);
+  assert.equal(locked.alerts.at(-1)?.title, "Couldn’t save location");
+  assert.equal(locked.changed(), 0);
+  assert.equal(locked.unread(), true);
+  await locked.choose(elsewhere);
+  assert.equal(
+    JSON.parse(locked.keychain.get(cart.PIN_KEY) ?? "").pin,
+    elsewhere.pin,
+  );
+  assert.equal(locked.unread(), false);
+  assert.equal(locked.cart().savedArea?.locality, elsewhere.locality);
+  assert.equal(locked.list().scope, "job");
+  assert.equal(locked.list().blinkit, "address");
+  assert.equal(locked.access().connected.length, 0);
+  locked.end();
+
+  // A store set up for the old area meanwhile isn't confirmed for the new one, also after a restart.
+  const moved = await startApp({ area: 2 }, saved);
+  await act(async () => moved.access().connect("jiomart"));
+  assert.equal(moved.changed(), 0);
+  await moved.choose(elsewhere);
+  assert.equal(moved.access().connected.length, 0);
+  assert.equal(moved.list().jiomart, "address");
+  moved.end();
+  const restarted = await startApp(
+    {},
+    {
+      area: moved.keychain.get(cart.PIN_KEY) ?? "",
+      list: moved.disk.get("thriftto.storeAccess") ?? "",
+    },
+  );
+  assert.equal(restarted.access().connected.length, 0);
+  assert.equal(restarted.cart().savedArea?.pin, elsewhere.pin);
+  restarted.end();
+});
+
+test("saved data: a new area keeps the stores of a list or address that couldn't be read", async () => {
+  for (const what of ["list", "area"] as const) {
+    const app = await startApp(
+      { [what]: 2 },
+      { area: JSON.stringify(home), list: storeList },
+    );
+    await app.choose(elsewhere);
+    assert.equal(app.list().blinkit, "address", what);
+    assert.equal(app.list().zepto, "address", what);
+    assert.notEqual(app.list().scope, homeScope);
+    assert.equal(app.access().connected.length, 0);
+    assert.equal(app.unread(), false);
+    app.end();
+  }
+  // Still unreadable: nothing is written over it until it is read.
+  const app = await startApp(
+    { list: 4 },
+    { area: JSON.stringify(home), list: storeList },
+  );
+  await app.choose(elsewhere);
+  assert.equal(app.unread(), true);
+  assert.equal(app.disk.get("thriftto.storeAccess"), storeList);
+  await app.retry();
+  assert.equal(app.list().blinkit, "address");
+  app.end();
+});
+
+test("saved data: Try again tapped twice on a broken cart opens it once", async () => {
+  const app = await startApp(
+    { cart: 2 },
+    { cart: "[broken", area: JSON.stringify(home) },
+  );
+  await act(async () => {
+    await Promise.all([app.cart().readSaved(), app.cart().readSaved()]);
+  });
+  assert.equal(app.unread(), false);
+  assert.equal(app.broken(), true);
+  assert.equal(app.disk.get("thriftto.cartUnreadable"), "[broken");
+  app.end();
+});
+
+test("saved data: a broken address of the old format goes once a new one is saved", async () => {
+  const app = await startApp({}, { oldArea: '{"pin":"11"}' });
+  assert.equal(app.unread(), true);
+  assert.ok(app.disk.has(cart.PIN_KEY));
+  await app.choose(elsewhere);
+  assert.ok(!app.disk.has(cart.PIN_KEY));
+  assert.equal(
+    JSON.parse(app.keychain.get(cart.PIN_KEY) ?? "").pin,
+    elsewhere.pin,
+  );
+  app.end();
+});
+
+test("saved data: a new cart is offered after a failed retry, asked for, and leaves the stores alone", async () => {
+  const saved = {
+    cart: JSON.stringify(lockedLines),
+    copy: "[broken",
+    area: JSON.stringify(home),
+    list: storeList,
+  };
+  const app = await startApp({ cart: Number.POSITIVE_INFINITY }, saved);
+  assert.equal(app.canStartNew(), false);
+  await app.retry();
+  app.startNew();
+  assert.equal(app.alerts.at(-1)?.title, "Start a new cart?");
+  assert.equal(app.changed(), 0);
+  await app.answer("Cancel");
+  assert.equal(app.changed(), 0);
+  assert.equal(app.unread(), true);
+
+  app.startNew();
+  await app.answer("Start a new cart");
+  assert.equal(app.unread(), false);
+  assert.equal(app.canStartNew(), false);
+  assert.equal(app.cart().cart.length, 0);
+  assert.equal(app.disk.get("thriftto.cartUnreadable"), saved.copy);
+  await act(async () => {
+    assert.equal(
+      await app.cart().update((current) => cart.addToCart(current, offer)),
+      true,
+    );
+  });
+  const kept = {
+    cart: app.disk.get(cart.CART_KEY) ?? "",
+    area: app.keychain.get(cart.PIN_KEY) ?? "",
+    list: app.disk.get("thriftto.storeAccess") ?? "",
+  };
+  assert.equal(kept.area, saved.area);
+  assert.equal(kept.list, saved.list);
+  app.end();
+  const restarted = await startApp({}, kept);
+  assert.equal(restarted.cart().cart.length, 1);
+  assert.deepEqual([...restarted.access().connected], ["blinkit", "zepto"]);
+  restarted.end();
+
+  // The old cart came back while the question was open: it stays.
+  const late = await startApp({ cart: 4 }, saved);
+  await late.retry();
+  late.startNew();
+  await late.retry();
+  await late.answer("Start a new cart");
+  assert.equal(late.cart().cart.length, lines.length);
+  assert.equal(late.changed(), 0);
+  late.end();
+});
+
+test("saved data: an address that is saved but broken is not taken for none", async () => {
+  const app = await startApp({}, { area: '{"pin":"11"}', list: storeList });
+  assert.equal(app.changed(), 0);
+  assert.equal(app.unread(), true);
+  app.end();
+});
+
+test("saved data: a first start with nothing saved works as before", async () => {
+  const app = await startApp({}, {});
+  assert.equal(app.unread(), false);
+  assert.equal(app.access().firstRun, true);
+  assert.deepEqual(app.list(), { unshown: [] });
+  await app.choose(elsewhere);
+  assert.equal(
+    JSON.parse(app.keychain.get(cart.PIN_KEY) ?? "").pin,
+    elsewhere.pin,
+  );
+  assert.equal(app.alerts.length, 0);
+  app.end();
+});
+
+test("saved data: Disconnect and Forget still delete after a failed read", async () => {
+  const later = await startApp({ area: 2 });
+  await later.retry();
+  await act(async () => later.access().disconnect("zepto"));
+  assert.equal(later.list().zepto, undefined);
+  assert.equal(later.list().blinkit, "connected");
+  await later.forget();
+  assert.equal(later.keychain.size, 0);
+  assert.equal(later.list().blinkit, undefined);
+  later.end();
+
+  // Without the address on screen it can still be deleted.
+  const now = await startApp({ area: 2 });
+  await now.forget();
+  assert.equal(now.keychain.size, 0);
+  assert.equal(now.list().blinkit, undefined);
+  assert.equal(now.unread(), false);
+  now.end();
+
+  // A store set up and disconnected before the list could be read stays off.
+  const early = await startApp({ list: 2 });
+  await act(async () => early.access().connect("zepto"));
+  await act(async () => early.access().disconnect("zepto"));
+  await act(async () => early.access().connect("jiomart"));
+  assert.equal(early.changed(), 0);
+  await early.retry();
+  assert.equal(early.list().zepto, undefined);
+  assert.equal(early.list().blinkit, "connected");
+  assert.equal(early.list().jiomart, "connected");
+  early.end();
 });
 
 test("map opens on first run, accepts a corrected PIN, and saves the settled point before sync", async () => {
