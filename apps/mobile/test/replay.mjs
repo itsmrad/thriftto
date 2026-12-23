@@ -266,6 +266,8 @@ async function locationReplay(page, provider, chip, url, card = false) {
     await page.evaluate(() => {
       document.querySelector("[role=dialog]").hidden = true;
     });
+  // The window with the card is still open.
+  if (card) return;
   if (provider === "zepto" || provider === "flipkart-minutes") {
     // The area's name alone is no proof, with its city it is.
     const inCity = `${area}, Sample City`;
