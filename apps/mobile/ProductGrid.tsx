@@ -273,6 +273,22 @@ export function ProductTile({
   const lines = cartLines(cart, first, pack.pack);
   const last = lines.at(-1);
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
+  // With ADD, the card says so if another pack of it is in the cart.
+  const otherLines = count
+    ? []
+    : cart.filter((line) =>
+        product.packs.some(
+          ({ items: [item] }) =>
+            item && cartLines([line], item, line.pack).length,
+        ),
+      );
+  const otherPacks = [...new Set(otherLines.map((l) => l.pack.toLowerCase()))];
+  const inCart =
+    otherPacks.length > 1
+      ? `${otherLines.reduce((sum, line) => sum + line.quantity, 0)} in cart`
+      : otherPacks[0]
+        ? `${otherPacks[0]} in cart`
+        : "";
   const store = low && STORES[low.item.provider].name;
   const stale = !low && pack.items.some((item) => item.available);
   const unit = low?.unit?.label ?? "";
@@ -293,7 +309,7 @@ export function ProductTile({
     <View style={{ width }}>
       <View style={s.card}>
         <Button
-          accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${count ? `, ${count} in cart` : ""}`}
+          accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${count ? `, ${count} in cart` : inCart && `, ${inCart}`}`}
           accessibilityHint="Shows prices at every store"
           onPress={details}
           style={s.tilePress}
@@ -350,7 +366,7 @@ export function ProductTile({
             accessibilityLabel={
               stale
                 ? `Check prices for ${shown.label}`
-                : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}`
+                : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}${inCart && `, ${inCart}`}`
             }
             disabled={!low && !stale}
             onPress={stale ? refresh : open}
@@ -410,7 +426,8 @@ export function ProductTile({
         maxFontSizeMultiplier={GRID_TEXT_SCALE}
         style={[s.meta, fixed(t.caption.lineHeight)]}
       >
-        {unit}
+        {/* In place of the unit price: ADD has no room for a pack like "500 ml", and a line more would move the grid. */}
+        {inCart || unit}
       </Text>
       <View style={[s.metaRow, fixed(t.label.lineHeight)]}>
         {low && <StoreDot provider={low.item.provider} />}

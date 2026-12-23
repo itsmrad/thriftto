@@ -6,6 +6,7 @@ import type { PackGroup } from "./search.ts";
 import {
   availableQuantity,
   type ProductPacks,
+  searchedSize,
   UNCONFIRMED,
 } from "./shopping.ts";
 
@@ -101,12 +102,16 @@ export function sortProducts(
 
 /**
  * Cards already shown keep their place and their pack, so a store that answers late can't put another product or pack
- * under a finger. New ones follow. A pack that no store has in stock gives way.
+ * under a finger. New ones follow. A pack gives way if no store has it in stock, or once to the size named in the search.
  */
 export function keepPlaces(
   products: readonly ProductPacks[],
   shown: readonly ProductPacks[],
+  query: string,
 ) {
+  const searched = searchedSize(query);
+  const inStock = (pack: PackGroup) =>
+    pack.items.some((item) => item.available);
   const place = new Map(shown.map(({ key }, index) => [key, index]));
   const at = ({ key }: ProductPacks) => place.get(key) ?? shown.length;
   // Matching products across stores writes "500 ml" as "500ml".
@@ -114,8 +119,12 @@ export function keepPlaces(
   return products
     .map((product) => {
       const was = size(shown[at(product)]?.packs[0]);
-      const pack = product.packs.find((entry) => size(entry) === was);
-      if (!pack?.items.some((item) => item.available)) return product;
+      const kept = product.packs.find((entry) => size(entry) === was);
+      if (!kept || !inStock(kept)) return product;
+      const pack =
+        (!searched?.(kept.pack) &&
+          product.packs.find((p) => searched?.(p.pack) && inStock(p))) ||
+        kept;
       const others = product.packs.filter((entry) => entry !== pack);
       return { ...product, packs: [pack, ...others] };
     })
