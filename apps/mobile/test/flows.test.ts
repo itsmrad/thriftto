@@ -3710,6 +3710,7 @@ test("Done verifies only the selected store, rejects unpriced pages and offers a
 });
 
 test("address setup is visible and script-free, then verifies just that store before connecting", () => {
+  const savedArea = { pin: "110001", locality: "Test City" };
   for (const provider of ["amazon-now", "flipkart-minutes"] as const) {
     const { ADDRESS_PAGES } = require("../search.ts");
     const { STORES } = require("../capture.ts");
@@ -3719,6 +3720,10 @@ test("address setup is visible and script-free, then verifies just that store be
       "App",
       {},
       {
+        // Without a place name the app asks for one first.
+        "./Cart.tsx": {
+          useCart: () => ({ cart: lines, ready: true, savedArea, update() {} }),
+        },
         "./Stores": {
           useConnected: () => ({
             connected: stores,
@@ -3745,7 +3750,9 @@ test("address setup is visible and script-free, then verifies just that store be
     assert.equal(page.mode, "address");
     assert.equal(page.uri, ADDRESS_PAGES[provider]);
     let search!: Parameters<typeof startSearch>[0];
-    const modal = renderScreen("Stores", app.find("page").props, {
+    // And without one, as for a store that is connected already.
+    const props = { ...app.find("page").props, locality: undefined };
+    const modal = renderScreen("Stores", props, {
       "./search": {
         ...require("../search.ts"),
         startSearch: (options: typeof search) => {

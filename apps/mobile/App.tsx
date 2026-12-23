@@ -754,6 +754,14 @@ function Compare() {
     cancelSearch();
   }
   /** A store's own page goes first: that store leaves the sync, and the others go on after it. */
+  /** Without a place name the store's place can't be read, so it is asked for before a store is connected. The cart's PIN isn't enough. */
+  function askPlace(next: Visible) {
+    if (area?.locality || (cartPin && connected.includes(next.provider)))
+      return false;
+    setPendingStore(next);
+    setPicker(true);
+    return true;
+  }
   function visitStore(provider: Provider) {
     cancelSearch();
     setRetried((stores) => stores.filter((store) => store !== provider));
@@ -1571,10 +1579,7 @@ function Compare() {
                     mode === "address"
                       ? setupPage(provider, "address")
                       : { provider, uri, mode };
-                  if (!area?.locality && !cartPin) {
-                    setPendingStore(next);
-                    setPicker(true);
-                  } else setPage(next);
+                  if (!askPlace(next)) setPage(next);
                 }}
               />
             )}
@@ -1937,11 +1942,7 @@ function Compare() {
           open={(next) => {
             visitStore(next.provider);
             // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
-            if (next.mode !== "session" && !area?.locality && !cartPin) {
-              setPendingStore(next);
-              setPicker(true);
-              return;
-            }
+            if (next.mode !== "session" && askPlace(next)) return;
             setLastStore(next.provider);
             setPage(next);
           }}
@@ -1988,6 +1989,8 @@ function Compare() {
           working={setCartWorking}
           open={(next) => {
             setCartOpen(false);
+            // Buying, checkout and a store's own check go on without a place.
+            if (next.mode === "address" && askPlace(next)) return;
             setPage(next);
           }}
           close={() => {

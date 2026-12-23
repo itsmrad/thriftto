@@ -3680,6 +3680,8 @@ test("an early search clears a stop only when it starts that store's page", asyn
 
 const bagh = ["Delivery in 8 minutes", "Karol Bagh, New Delhi, Delhi, India"];
 const dlf = { pin: "122009", locality: "DLF Phase 5" };
+/** A saved area without a place name. */
+const bare = { pin: "122009" };
 /** The app is set to DLF Phase 5, or to `area`, and these stores were confirmed for it. */
 async function inGurugram(t, stores = ["blinkit", "zepto"], area = dlf) {
   t.mock.timers.enable({
@@ -4041,17 +4043,11 @@ test("Minutes that shows another place after it moved by itself is marked", asyn
 });
 
 test("with only a PIN as the area, a store's price counts in the total with the warning, and in no claim", async (t) => {
-  // The PIN comes from the cart, so no place is asked for.
-  const before = await mixedCart(t);
-  const ui = await restart(
-    t,
-    before,
-    ({ scope }) => ({ scope, placeRule: 1, unshown: [], zepto: "connected" }),
-    { pin: "122009" },
-  );
-  // Connected as the app does it: the user says Done, and a price is found.
+  // Old saved data: its stores are connected, so no place is asked for.
+  const ui = await restart(t, await mixedCart(t), undefined, bare);
+  // Checked as the app does it: the user says Done, and a price is found.
   await openStores(ui);
-  await ui.press(/^Blinkit, Set location/);
+  await ui.press(/^Blinkit, Connected/);
   await ui.load(pageOf(ui, "blinkit"));
   await ui.press("Done with Blinkit");
   await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
@@ -4299,4 +4295,165 @@ test("a refusal comes before another place", async (t) => {
   assert.ok(!ui.labels().some((label) => label.startsWith(showed("Blinkit"))));
   await openStores(ui);
   assert.ok(!has(ui, "Change it in Blinkit"));
+});
+
+const asksForPlace = (ui) => has(ui, "Close delivery map");
+async function choosePlace(ui, place, pin) {
+  await ui.press("Enter address manually");
+  await ui.change("Area or locality", place);
+  if (pin) await ui.change("Six-digit Indian PIN", pin);
+  await ui.press("Sync to stores");
+}
+/** What the user has: lines, quantities, PINs, and the stores. */
+const kept = (ui) => [
+  JSON.parse(ui.saved.get("thriftto.cart")).map((item) => [
+    item.key,
+    item.quantity,
+    item.pin,
+    item.observedAt,
+  ]),
+  ui.saved.get(access),
+];
+/** Every way to connect Blinkit: each starts and ends on the main screen. */
+const connects = {
+  "the store list": async (ui) => {
+    await openStores(ui);
+    await ui.press(/^Blinkit, Set location/);
+  },
+  "the results": async (ui) => {
+    await ui.search();
+    await ui.press("Set your delivery address on Blinkit");
+  },
+  "the cart": async (ui) => {
+    await ui.press(/^View cart/);
+    await ui.press("Connect Blinkit to refresh its prices.");
+  },
+};
+const starts = {
+  "after Forget": async (t) => {
+    const ui = await mixedCart(t);
+    await ui.press(/^Delivery PIN/);
+    await ui.press("Enter address manually");
+    await ui.press("Forget saved location");
+    await answer(ui, "Forget");
+    return ui;
+  },
+  "with no saved place": async (t) => {
+    const first = await mixedCart(t);
+    first.saved.delete("thriftto.confirmedPin");
+    return launch(t, false, undefined, undefined, undefined, first.saved);
+  },
+  "with a saved place at another PIN than the cart": async (t) =>
+    restart(t, await mixedCart(t)),
+};
+for (const [start, begin] of Object.entries(starts))
+  for (const [way, connect] of Object.entries(connects))
+    test(`a full cart ${start}: ${way} asks for a place first, and a store elsewhere then counts nowhere`, async (t) => {
+      const ui = await begin(t);
+      // Old enough for the cart to offer its button.
+      await ui.tick(31 * 60_000);
+      const before = kept(ui);
+      for (const _ of ["the first tap", "the next tap"]) {
+        await connect(ui);
+        assert.ok(asksForPlace(ui));
+        assert.deepEqual(syncing(ui), []);
+        await ui.press("Close delivery map");
+        assert.ok(!asksForPlace(ui));
+        // Closing it changed nothing, and nothing asks by itself.
+        assert.deepEqual(kept(ui), before);
+        await ui.tick(60_000);
+        assert.ok(!asksForPlace(ui));
+        assert.deepEqual(syncing(ui), []);
+        if (way === "the store list") await ui.press("Close store list");
+      }
+      await connect(ui);
+      await choosePlace(ui, "DLF Phase 5");
+      await shows(ui, "blinkit", bagh);
+      await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
+      assert.deepEqual(markedIn(ui), ["blinkit"]);
+      await ui.press("Close store list");
+      await ui.press(/^View cart/);
+      assert.match(cartText(ui), /Without Blinkit: 1 item not counted/);
+      assert.doesNotMatch(cartText(ui), /₹20/);
+    });
+
+test("the place question, answered with another PIN than the cart's, asks about the switch as before", async (t) => {
+  const ui = await starts["with no saved place"](t);
+  await connects["the store list"](ui);
+  await choosePlace(ui, "Test City", "560001");
+  ui.label(/^Switch/);
+  assert.equal(JSON.parse(ui.saved.get("thriftto.cart"))[0].pin, "122009");
+});
+
+test("without a place name the connected stores still work, and buying or checkout asks for nothing", async (t) => {
+  const ui = await restart(t, await mixedCart(t), undefined, bare);
+  await openStores(ui);
+  await ui.press(/^Blinkit, Connected/);
+  assert.ok(!asksForPlace(ui));
+  await ui.press("Close Blinkit");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹/);
+  await ui.press(/^View cart/);
+  await refreshCart(ui);
+  await toCheckout(ui);
+  assert.ok(!asksForPlace(ui));
+});
+
+test("the store's own cart opens without a question, also when the store isn't connected", async (t) => {
+  const first = await mixedCart(t);
+  // An add that the store never confirmed.
+  const [line, ...others] = JSON.parse(first.saved.get("thriftto.cart"));
+  first.saved.set(
+    "thriftto.cart",
+    JSON.stringify([{ ...line, uncertain: true }, ...others]),
+  );
+  for (const [button, page] of [
+    ["Check cart on Blinkit", "https://blinkit.com/"],
+    ["Fix Amul Toned Milk on Blinkit", line.productUrl],
+  ]) {
+    first.saved.delete("thriftto.confirmedPin");
+    const again = [t, false, undefined, undefined, undefined, first.saved];
+    const ui = await launch(...again);
+    assert.equal(count(ui), "Connect your stores. 0 of 7 connected");
+    await ui.press(/^View cart/);
+    await ui.press(button);
+    assert.ok(!asksForPlace(ui));
+    assert.deepEqual(uris(ui), [page]);
+  }
+});
+
+test("an area with a place name is never asked for one", async (t) => {
+  const ui = await restart(
+    t,
+    await mixedCart(t),
+    ({ scope }) => ({ scope, placeRule: 1, unshown: [] }),
+    dlf,
+  );
+  for (const [way, connect] of Object.entries(connects)) {
+    if (way === "the cart") await ui.tick(31 * 60_000);
+    await connect(ui);
+    assert.ok(!asksForPlace(ui), way);
+    await ui.press("Close Blinkit");
+    if (way === "the store list") await ui.press("Close store list");
+  }
+});
+
+test("with an empty cart a store that is connected asks for a place too, as before", async (t) => {
+  const ui = await inGurugram(t, ["blinkit"], bare);
+  await openStores(ui);
+  await ui.press(/^Blinkit, Connected/);
+  assert.ok(asksForPlace(ui));
+});
+
+test("an app without any area asks for a place, as before", async (t) => {
+  const ui = await inGurugram(t, []);
+  await ui.press(/^Delivery PIN/);
+  await ui.press("Enter address manually");
+  await ui.press("Forget saved location");
+  await answer(ui, "Forget");
+  await connects["the store list"](ui);
+  assert.ok(asksForPlace(ui));
 });
