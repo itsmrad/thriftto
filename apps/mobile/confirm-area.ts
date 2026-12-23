@@ -191,10 +191,15 @@ function endPin(part: string, rest: string[]) {
   if (!pin || !endsPlace([after, ...rest])) return "";
   const digits = pin.replace(/\D/g, "");
   if (says.test(before)) return digits;
-  // "121-122" may be two houses.
-  if (/[-‐‑–]/.test(pin) || numbered.test(before)) return "";
+  if (numbered.test(before)) return "";
   const name = words(before);
   const place = name.replace(lead, "");
+  // "121-122" may be two houses, unless it is a PIN of the city or state right before it.
+  if (/[-‐‑–]/.test(pin)) {
+    const city = cities.find((c) => ` ${place}`.endsWith(` ${words(c.name)}`));
+    const state = stateName(place) || city?.state;
+    return state && pinFits(state, digits) ? digits : "";
+  }
   return !place ||
     place !== name ||
     place.includes(" ") ||

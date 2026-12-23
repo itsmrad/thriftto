@@ -334,6 +334,9 @@ test("a number that may be a house's, or that the page doesn't show, is never su
     "Plot - 123456",
     "Sample Colony 012345",
     "Sample Colony 110-005",
+    // Two houses: no PIN of that city.
+    "Mumbai 121-122",
+    "Flat Mumbai 400-053",
     "Sample Colony 110005 Sample Road, Gurugram",
     "Sample Colony 122009, Sample Road 110005",
   ])
@@ -394,6 +397,9 @@ test("right prices are never thrown away over the user's own PIN, a cut-off name
     "Deliver to Gurugram 122099",
     "Example Park 500001",
     "Deliver to 500-001",
+    "Mumbai 400-053",
+    "Andheri West, Mumbai 400-053",
+    "Sample Colony, Hyderabad, Telangana 500-001",
     "Deliver to 500001 Change",
     "Deliver to Example Park 500001\nChange",
     "Delivering to Example Park 500001 Update location",
