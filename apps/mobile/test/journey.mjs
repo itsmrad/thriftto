@@ -141,7 +141,7 @@ export async function launch(
   // Without this the lookup of a store's position asks the real service. Its late answer clears a timer of a later test.
   if (!replay && !globalThis.fetch.mock)
     t.mock.method(globalThis, "fetch", async () => reply(null, 404));
-  const saved = new Map(kept);
+  const saved = kept ?? new Map();
   const scope = randomUUID();
   if (!first && !kept) {
     saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));

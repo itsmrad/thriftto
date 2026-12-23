@@ -3852,7 +3852,7 @@ test("a button that sends a form it stands outside of is never pressed", () => {
   const button = (provider: Provider, attrs: string) =>
     form +
     listed(provider, ours).replace(
-      /<div (data-testid="[^"]+" id="row"[^>]*)>(.*?)<\/div>/,
+      /<div ((?:class|data-testid)="[^"]+" id="row"[^>]*)>(.*?)<\/div>/,
       `<button ${attrs} $1>$2</button>`,
     );
   for (const provider of PROVIDERS_HERE) {
@@ -3959,7 +3959,7 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
         assert.deepEqual(
           setUp(
             listed(provider, ours).replace(
-              /<div data-testid="[^"]+" id="row"[^>]*>.*?<\/div>/,
+              /<div (?:class|data-testid)="[^"]+" id="row"[^>]*>.*?<\/div>/,
               wrap,
             ),
             provider,

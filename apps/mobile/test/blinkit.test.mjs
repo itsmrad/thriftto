@@ -33,16 +33,9 @@ async function setLocation(t, shown) {
   await ui.press("Sync location to all stores");
   await turnOf(ui, "blinkit");
   const said = (await answer(ui, "blinkit", page)).at(-1);
-  if (shown === noPlace) {
-    // Blinkit still shows prices without a place, so they stay, marked, and lead to its page.
-    assert.match(said, /:unknown$/);
-    await milk(ui);
-    assert.match(row(ui), /^Blinkit, Connected.*Location not confirmed/);
-    await ui.press(/^Blinkit, Connected/);
-  } else {
-    assert.match(said, /:manual$/);
-    await ui.press(/^Blinkit, Set location/);
-  }
+  // Prices prove no place, so where none shows the setup doesn't ask for any.
+  assert.match(said, shown === noPlace ? /:unknown$/ : /:manual$/);
+  await ui.press(/^Blinkit, Set location/);
   const state = (await answer(ui, "blinkit", page)).at(-1).split(":").at(-1);
   assert.equal(state, shown === noPlace ? "unknown" : "manual");
   assert.match(ui.text(), /Choose DLF Phase 5, Gurugram and tap Done/);

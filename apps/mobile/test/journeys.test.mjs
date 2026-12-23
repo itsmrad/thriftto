@@ -3052,7 +3052,7 @@ for (const restarted of [false, true])
       JSON.stringify({ pin: "560001", locality: "Test City", scope: "s" }),
     ];
     const kept = new Map([["thriftto.installed", "1"], area]);
-    let ui = await launch(t, false, [], undefined, undefined, kept);
+    let ui = await launch(t, false, [], undefined, undefined, { kept });
     await ui.press(/^Connect your stores/);
     await ui.press("Sync location to all stores");
     const page = await syncPage(ui);
@@ -3066,7 +3066,7 @@ for (const restarted of [false, true])
     if (restarted) {
       // The phone's protected store kept it.
       kept.set(...area);
-      ui = await launch(t, false, [], undefined, undefined, kept);
+      ui = await launch(t, false, [], undefined, undefined, { kept });
       await ui.press(/^Connect your stores/);
     }
     await ui.press(/^Instamart, Set location/);
