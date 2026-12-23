@@ -8349,6 +8349,11 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
       "Not added: couldn’t read the price in time. Try again.",
     ],
     [
+      "not_quick",
+      true,
+      "Not added: Blinkit doesn’t show quick delivery for this item now.",
+    ],
+    [
       "two_alike",
       true,
       "Not added: Blinkit shows more than one of these at ₹30, and thriftto can’t tell them apart. Add yours on Blinkit.",

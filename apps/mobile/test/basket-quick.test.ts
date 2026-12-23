@@ -76,6 +76,8 @@ async function add(
     listing?: ListingMap;
     /** Called at every step of the clock. */
     tick?: (elapsed: number, document: Document) => void;
+    /** Called once the script has found the card, before its last look and the press. */
+    found?: (document: Document) => void;
   } = {},
 ) {
   const { href, html } = stores[store];
@@ -116,12 +118,15 @@ async function add(
   };
   step();
   let coded = false;
+  let reads = 0;
   const result = await new Promise<Record<string, unknown>>((resolve) => {
     runInNewContext(cartScript, {
       URL,
       URLSearchParams,
       Date: class extends Date {
         static override now() {
+          // Three reads belong to the first look, the fourth to the check right before the press.
+          if (++reads === 4) options.found?.(document as unknown as Document);
           return elapsed;
         }
       },
@@ -337,5 +342,97 @@ test("the app keeps the page open until the script has waited, pressed and read 
     assert.equal(dead.timers[0]?.ms, 30_000);
     dead.timers[0]?.fn();
     assert.ok(untouched(dead.outcome()));
+  }
+});
+
+for (const store of names)
+  test(`${store}: a card that lost its quick mark since the search isn't pressed, and the line stays free`, async () => {
+    const { html, later, unmarked } = stores[store];
+    for (const change of [later, unmarked]) {
+      const { result, pressed, coded } = await add(store, {
+        html: change(html),
+      });
+      assert.deepEqual(pressed, []);
+      assert.deepEqual(result, {
+        type: "thriftto-cart",
+        status: "failed",
+        reason: "not_quick",
+        added: 0,
+      });
+      assert.ok(coded);
+    }
+    const page = checkout(store);
+    page.started();
+    page.says({ status: "failed", reason: "not_quick", added: 0 });
+    assert.deepEqual(page.outcome(), {
+      status: "failed",
+      reason: "not_quick",
+      added: 0,
+    });
+    assert.ok(untouched(page.outcome()));
+  });
+
+for (const store of names)
+  test(`${store}: a quick mark that comes a little after the card is waited for`, async () => {
+    const { html, unmarked } = stores[store];
+    const { result, pressed } = await add(store, {
+      html: unmarked(html),
+      tick: (elapsed, document) => {
+        if (elapsed < 3_000) return;
+        if (store === "jiomart")
+          document
+            .querySelector(".productCard__cardWrapper")
+            ?.classList.add("quickDelivery");
+        else if (!document.querySelector("#eta")) {
+          const eta = document.createElement("div");
+          eta.id = "eta";
+          eta.textContent = "10 mins";
+          document.querySelector("h3 a div")?.append(eta);
+        }
+      },
+    });
+    assert.equal(result.status, "added");
+    assert.deepEqual(pressed, [first[store]]);
+  });
+
+test("JioMart: the same product in the later list doesn't hide the quick one, and only that is pressed", async () => {
+  const { html, later } = stores.jiomart;
+  const copy = later(html);
+  const { result, pressed } = await add("jiomart", { html: copy + html });
+  assert.equal(result.status, "added");
+  assert.deepEqual(pressed, [first.jiomart]);
+});
+
+test("what changed between the look and the press is told, and nothing is pressed", async () => {
+  const edit =
+    (selector: string, from: string, to: string) => (doc: Document) => {
+      const el = [...doc.querySelectorAll(selector)].find(
+        (el) => el.textContent === from,
+      );
+      assert.ok(el);
+      el.textContent = to;
+    };
+  for (const [store, found, expected] of [
+    ["bigbasket", edit("div", "10 mins", "5 hrs"), { reason: "not_quick" }],
+    ["bigbasket", edit("span", "₹83", "₹84"), { priceInr: "84" }],
+    [
+      "jiomart",
+      (doc: Document) =>
+        doc
+          .querySelector(".productCard__cardWrapper")
+          ?.classList.remove("quickDelivery"),
+      { reason: "not_quick" },
+    ],
+    ["jiomart", edit("span", "₹32", "₹33"), { priceInr: "33" }],
+  ] as const) {
+    const { result, pressed, coded } = await add(store, { found });
+    assert.deepEqual(pressed, []);
+    assert.deepEqual(result, {
+      type: "thriftto-cart",
+      status: "reason" in expected ? "failed" : "price_changed",
+      added: 0,
+      ...expected,
+    });
+    assert.ok(coded);
   }
 });

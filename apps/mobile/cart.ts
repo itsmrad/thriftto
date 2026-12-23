@@ -381,6 +381,8 @@ export type AddResult =
         | "no_button"
         | "not_confirmed"
         | "price_unreadable"
+        /** The store no longer marks it for quick delivery. */
+        | "not_quick"
         /** Several cards show this name, size and price. */
         | "two_alike"
         | "timed_out"
@@ -395,6 +397,7 @@ const REASONS = [
   "no_button",
   "not_confirmed",
   "price_unreadable",
+  "not_quick",
   "two_alike",
   "not_deliverable",
   "another_place",
@@ -648,8 +651,12 @@ export function untouched(result: AddResult | undefined) {
   return (
     result?.status === "failed" &&
     result.added === 0 &&
-    ["too_slow", "price_unreadable", "two_alike", "another_place"].includes(
-      result.reason,
-    )
+    [
+      "too_slow",
+      "price_unreadable",
+      "not_quick",
+      "two_alike",
+      "another_place",
+    ].includes(result.reason)
   );
 }

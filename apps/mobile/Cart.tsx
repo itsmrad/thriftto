@@ -329,6 +329,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
               : `${STORES[item.provider].name} shows ${result.observed}. You chose ${item.quantity}.`,
         price_unreadable:
           "Not added: couldn’t read the price in time. Try again.",
+        not_quick: `Not added: ${STORES[item.provider].name} doesn’t show quick delivery for this item now.`,
         two_alike: `Not added: ${STORES[item.provider].name} shows more than one of these at ${price(paise(item.priceInr))}, and thriftto can’t tell them apart. Add yours on ${STORES[item.provider].name}.`,
         too_slow: `Not added: ${STORES[item.provider].name} was too slow. Try again.`,
         timed_out: "Quantity not confirmed.",

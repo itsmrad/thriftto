@@ -368,8 +368,18 @@ function stepperCount(node: Element) {
 }
 
 let selectedCard: HTMLElement | undefined;
+/** The last look found our card ready, but without the store's quick mark. */
+let unmarked = false;
+/** The search's own sign: JioMart marks the card, and BigBasket's reader weighs the times on it. */
+const markedQuick = (card: Element, id: string) =>
+  hostProvider(url) === "jiomart"
+    ? !!card.querySelector(".productCard__cardWrapper.quickDelivery")
+    : !!parserFor(url)?.(document, url).some(
+        (row) => row.productId === id && row.quickService,
+      );
 
 function scopedListing(id: string, readback: boolean) {
+  unmarked = false;
   if (!params?.label || params.quantity !== 1) return;
   const provider = hostProvider(url);
   let cards: HTMLElement[];
@@ -403,6 +413,9 @@ function scopedListing(id: string, readback: boolean) {
         productIdFromUrl("jiomart", `${url.origin}/product/${slug}`) === id
       );
     });
+    // The same product can stand in the list for later days, too.
+    const quick = cards.filter((card) => markedQuick(card, id));
+    if (quick.length) cards = quick;
   } else if (
     provider === "amazon-now" &&
     url.pathname === "/tez/browse/search"
@@ -521,6 +534,10 @@ function scopedListing(id: string, readback: boolean) {
       buttons.some((el) => PLUS.test(label(el)) || MINUS.test(label(el)))
     )
       return;
+    if (provider !== "amazon-now" && !markedQuick(element, id)) {
+      unmarked = true;
+      return;
+    }
     selectedCard = element;
     return { element, button, count: 0, priceInr, minus: undefined };
   }
@@ -1030,7 +1047,7 @@ async function run(id: string, quantity: number, expected: string) {
         lookAway() === undefined &&
         unclear(id)) || {
         status: "failed",
-        reason: "price_unreadable",
+        reason: unmarked ? "not_quick" : "price_unreadable",
         added: 0,
       },
       untapped,
@@ -1054,6 +1071,14 @@ async function run(id: string, quantity: number, expected: string) {
   while (added < quantity) {
     if (!(await mayTap())) return;
     const current = target(id);
+    // Changed since the look above, and nothing was pressed yet.
+    if (late && !added && unmarked)
+      return post({ status: "failed", reason: "not_quick", added }, untapped);
+    if (late && !added && current && paise(current.priceInr) !== paise(seen))
+      return post(
+        { status: "price_changed", added, priceInr: current.priceInr },
+        untapped,
+      );
     if (
       pageState(0) !== "ok" ||
       !current ||
