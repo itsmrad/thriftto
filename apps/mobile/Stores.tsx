@@ -404,6 +404,7 @@ export function StorePage({
   checkOnly = false,
   movedAway,
   limited,
+  tried,
   pin,
   locality,
   reconcile,
@@ -428,6 +429,8 @@ export function StorePage({
   movedAway?: () => void;
   /** A page that checks no store met a refusal or a check. */
   limited?: (reason: "blocked" | "captcha") => void;
+  /** The user's tap is about to load or read this store again. */
+  tried?: () => void;
   pin?: string | undefined;
   locality?: string | undefined;
   page: Visible;
@@ -584,8 +587,26 @@ export function StorePage({
     );
     return () => clearTimeout(timer);
   }, [background, page.provider]);
+  /** The page itself was refused or showed a check. */
+  const halted = useRef(false);
+  /** Loads the store's page once more, from the start. */
+  function reload() {
+    halted.current = false;
+    settled.current = false;
+    opened.current = false;
+    // The old page's one-time code goes with it.
+    channel.current = "";
+    ownAddress.current = activeUrl.current = page.uri;
+    setUri(page.uri);
+    setNotice("");
+    setRetry(false);
+    setUntold(false);
+    setLoaded(false);
+    setAttempt(attempt + 1);
+  }
   /** A refusal or a check: this store's setup ends here, and only the user's tap tries it again. */
   function stop(reason: "blocked" | "captcha") {
+    halted.current = true;
     const busy = noteRefusal(page.provider, reason === "blocked");
     channel.current = "";
     // Buying, paying and an account page check no store: the app only has to stay away after this.
@@ -903,8 +924,18 @@ export function StorePage({
           },
           onHttpError: ({ nativeEvent }) => {
             // Only the main page reports here, wherever on the store it is.
-            if (!settled.current && refusedStatus(nativeEvent.statusCode))
-              stop("blocked");
+            if (settled.current) return;
+            if (refusedStatus(nativeEvent.statusCode)) return stop("blocked");
+            // A store too busy to answer isn't asked again by the set-up itself.
+            if (!background || nativeEvent.statusCode !== 503) return;
+            settled.current = true;
+            channel.current = "";
+            unverified("retry", {
+              status: "attention",
+              reason: "error",
+              url: page.uri,
+              busy: true,
+            });
           },
           onLoad: (event) => {
             noteSignIn(event.nativeEvent.url);
@@ -1062,6 +1093,9 @@ export function StorePage({
               }
               disabled={!loaded || !!jobs.length || syncing}
               onPress={() => {
+                tried?.();
+                // Reading a refused page again would only repeat the refusal.
+                if (halted.current) return reload();
                 settled.current = false;
                 if (sync) syncLocation(true);
                 else finish();
@@ -1096,14 +1130,8 @@ export function StorePage({
               <Button
                 accessibilityLabel="Try again"
                 onPress={() => {
-                  ownAddress.current = page.uri;
-                  setUri(page.uri);
-                  setNotice("");
-                  // The old page's one-time code goes with it.
-                  channel.current = "";
-                  settled.current = false;
-                  setUntold(false);
-                  setAttempt(attempt + 1);
+                  tried?.();
+                  reload();
                 }}
               >
                 <Text style={s.action}>Try again</Text>
@@ -1146,7 +1174,8 @@ export function StorePage({
               accessibilityLabel="Retry Instamart"
               style={s.done}
               onPress={() => {
-                settled.current = false;
+                tried?.();
+                halted.current = settled.current = false;
                 setBusy(instamartBusy());
               }}
             >

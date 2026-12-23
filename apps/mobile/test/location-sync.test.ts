@@ -94,6 +94,10 @@ function run(provider: Provider, mode = "match") {
     robot: '<p>Verify you are human</p><input type="password">',
     "robot-frame": '<iframe src="https://example.com/challenge"></iframe>',
     denied: '<p>Access denied</p><div role="dialog">Log in</div>',
+    "denied-priced": "<p>Access denied</p><span>₹32</span>",
+    "gps-denied": "<p>Location access denied. Enter your address below</p>",
+    "permission-denied": "<p>Location permission: access denied</p>",
+    traffic: "<p>Unusual traffic near you: delivery may take longer</p>",
   };
   document.body.insertAdjacentHTML("beforeend", stopped[mode] ?? "");
   if (mode === "closed")
@@ -1933,6 +1937,21 @@ test("the place step reads a check or a refusal before sign-in and place", () =>
       assert.deepEqual(
         run(provider, mode),
         [`thriftto-location:test:${state}`],
+        `${provider} ${mode}`,
+      );
+});
+
+test("words about the phone or the roads don't stop the place step", () => {
+  for (const provider of ["zepto", "jiomart"] as const)
+    for (const mode of [
+      "denied-priced",
+      "gps-denied",
+      "permission-denied",
+      "traffic",
+    ])
+      assert.deepEqual(
+        run(provider, mode),
+        run(provider),
         `${provider} ${mode}`,
       );
 });
