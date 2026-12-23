@@ -13,6 +13,7 @@ import { minutesBanner } from "./minutes-hours";
 import { pageState } from "./page-state";
 import { capturePath } from "./paths";
 import { observeSession } from "./session";
+import { stopWords } from "./stop-words";
 import { readerFor } from "./store-parser";
 
 type CaptureWindow = Window & {
@@ -107,7 +108,8 @@ function poll() {
       post(
         JSON.stringify({
           type: "thriftto-capture",
-          page: gate,
+          // A check page has no search to type into: say that, not "didn't load".
+          page: gate === "ok" ? (stopWords() ?? gate) : gate,
           candidates: [],
           diagnostic: {
             cards: 0,
@@ -153,6 +155,10 @@ function poll() {
   let rows = report?.candidates ?? [];
   const elapsed = Date.now() - started;
   const page =
+    // These stores' pages skip the reading below, so their check pages are read here.
+    (!gate && state && !rows.length
+      ? stopWords(!!report?.cardsSeen)
+      : undefined) ??
     state ??
     pageState(
       Math.max(rows.length, report?.cardsSeen ?? 0),

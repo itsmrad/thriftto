@@ -289,6 +289,7 @@ test("Minutes fallback is limited to an explicit primary-route 404", () => {
       `<header>REDACTED</header><article data-id="SAMPLE1234567890"><a href="/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890" aria-label="Toned Milk">Milk</a><span>500 ml</span><span>₹42</span><button>Add</button></article>`,
     );
     assert.equal(listing.result()?.candidates[0]?.priceInr, "42");
+    assert.equal(listing.reads(), 0);
   }
 });
 
@@ -314,9 +315,12 @@ function fixture(href: string, html: string) {
   const channel = bridge("job", href);
   assert.ok(channel.commit(href));
   let now = 0;
+  // Read only behind a prompt, to tell a check page from it. A listing is read without.
+  let reads = 0;
   Object.defineProperty(document.body, "innerText", {
     get() {
-      throw new Error("must not read the whole page");
+      reads++;
+      return document.body.textContent;
     },
   });
   runInNewContext(
@@ -341,6 +345,7 @@ function fixture(href: string, html: string) {
     },
   );
   return {
+    reads: () => reads,
     result: () => {
       assert.ok(!replies.join("").includes("REDACTED"));
       const text = channel.accept(href, replies[0] ?? "");

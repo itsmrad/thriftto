@@ -274,6 +274,37 @@ test("a store's check page is reported as one", (t) => {
     );
 });
 
+test("a check or a refusal is read before a sign-in or a place prompt", (t) => {
+  const secret = '<input type="password">';
+  const sheet = '<div role="dialog">Log in to continue</div>';
+  const robot = "<p>Verify you are human</p>";
+  const denied = "<p>Access denied</p>";
+  for (const provider of ["instamart", "blinkit", "flipkart-minutes"] as const)
+    for (const [html, outcome] of [
+      [robot + secret, "captcha"],
+      [denied + sheet, "blocked"],
+      [robot + sheet, "captcha"],
+      [denied, "blocked"],
+      [robot, "captcha"],
+    ] as const)
+      assert.equal(
+        play(t, { provider, ends: [9_000], page: () => html }).outcome,
+        outcome,
+        `${provider}: ${html}`,
+      );
+});
+
+test("a listing that only mentions a refusal keeps its prices", (t) => {
+  for (const provider of ["blinkit", "zepto"] as const) {
+    const run = play(t, {
+      provider,
+      ends: [9_000],
+      page: () => `<p>Access denied</p>${listing(provider, 2)}`,
+    });
+    assert.equal(run.outcome, "found", provider);
+  }
+});
+
 const bubble = "Re-check your address to see if we deliver to your location";
 
 test("Instamart's address check is named once no cards came", (t) => {
