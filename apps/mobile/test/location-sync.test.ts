@@ -5560,7 +5560,7 @@ test("JioMart's place is searched by area and city, and its first row of that na
           if (saved) saved.innerHTML = ownLater;
           // Its search for a PIN knows no area of that name.
           results.innerHTML = list(
-            value === "122002"
+            value === "122002" && !named.some(([name]) => name === value)
               ? [
                   ["122002, Gurugram, Haryana, India", ""],
                   ["DLF Phase 2", `${rest} 122002`],
@@ -5634,10 +5634,14 @@ test("JioMart's place is searched by area and city, and its first row of that na
     assert.deepEqual(pressed(ours), ["row0", "confirm"], before + now);
   }
   // A field that takes numbers only still gets the PIN.
-  assert.equal(
-    search(ours, 'type="tel" placeholder="Enter pincode"').typed,
-    "122002",
-  );
+  const numbers = 'type="tel" placeholder="Enter pincode"';
+  assert.equal(search(ours, numbers).typed, "122002");
+  // Of several rows with that PIN the one in our city is taken.
+  const pins = [
+    ["122002", "Noida, Uttar Pradesh, India"],
+    ["122002", rest],
+  ] as const;
+  assert.deepEqual(search(pins, numbers).pressed, ["row1", "confirm"]);
 });
 
 test("Instamart's long wait ends when an unmarked sheet with words covers the page, not for a loading screen", () => {
