@@ -7194,6 +7194,118 @@ test("Amazon Now's page offers no sign-in that would press nothing", () => {
   }
 });
 
+test("the bar asks for no sign-in once the store's page shows an account", () => {
+  const { setupPage } = require("../search.ts");
+  for (const provider of ["zepto", "jiomart"] as const) {
+    const page = setupPage(provider, "address");
+    const label = `Sign in on ${STORES[provider].name} for saved addresses and faster checkout`;
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+    for (const [state, offers] of [
+      ["session:guest", 1],
+      // Signed in, a store's home page has an account control and no "Log out".
+      ["session:unclear", 0],
+      ["session:guest", 1],
+      ["session:signed-in", 0],
+    ] as const) {
+      act(() =>
+        find("web").props.onMessage({
+          nativeEvent: {
+            url: page.uri,
+            data: `thriftto-location:job:${state}`,
+          },
+        }),
+      );
+      assert.equal(
+        renderer.root.findAllByProps({ accessibilityLabel: label }).length,
+        offers,
+        `${provider} ${state}`,
+      );
+    }
+    act(() => renderer.unmount());
+    // Already known from the store's account page.
+    const known = renderScreen(
+      "Stores",
+      { page, session: "signed-in" },
+      {},
+      "StorePage",
+    );
+    assert.equal(
+      known.renderer.root.findAllByProps({ accessibilityLabel: label }).length,
+      0,
+      provider,
+    );
+    act(() => known.renderer.unmount());
+  }
+  // A guest's phone header may show only an account icon: elsewhere that proves nothing.
+  const page = setupPage("blinkit", "address");
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page, pin: offer.pin, locality: "Sample Area" },
+    { "./capture.bundle": require("../capture.bundle.ts") },
+    "StorePage",
+    false,
+    { injectJavaScript() {} },
+  );
+  act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+  act(() =>
+    find("web").props.onMessage({
+      nativeEvent: {
+        url: page.uri,
+        data: "thriftto-location:job:session:unclear",
+      },
+    }),
+  );
+  assert.equal(
+    renderer.root.findAllByProps({
+      accessibilityLabel:
+        "Sign in on Blinkit for saved addresses and faster checkout",
+    }).length,
+    1,
+  );
+  act(() => renderer.unmount());
+});
+
+test("Done at Zepto that reads no area says so", () => {
+  const said =
+    "Couldn’t confirm Sample Area on Zepto. Choose it, close any window, tap Done.";
+  const shows = (zepto: ReturnType<typeof zeptoPage>) =>
+    JSON.stringify(zepto.renderer.toJSON()).includes(said);
+  const zepto = zeptoPage();
+  zepto.load();
+  zepto.answer("manual");
+  assert.ok(!shows(zepto));
+  zepto.press("Done with Zepto");
+  zepto.answer("manual");
+  assert.ok(shows(zepto));
+  // A guest can still sign in for a saved address.
+  assert.ok(
+    zepto.renderer.root.findByProps({
+      accessibilityLabel:
+        "Sign in on Zepto for saved addresses and faster checkout",
+    }),
+  );
+  assert.equal(zepto.done.mock.callCount(), 0);
+  act(() => zepto.renderer.unmount());
+  // The page gives no answer at all.
+  test.mock.timers.enable({ apis: ["setTimeout"] });
+  const silent = zeptoPage();
+  silent.load();
+  silent.answer("manual");
+  silent.press("Done with Zepto");
+  act(() => test.mock.timers.tick(60_000));
+  assert.ok(shows(silent));
+  act(() => silent.renderer.unmount());
+  test.mock.timers.reset();
+});
+
 test("chips wrap until the first price arrives, then the store row scrolls sideways", () => {
   const waiting = renderScreen(
     "Stores",
@@ -9088,6 +9200,107 @@ test("signed in on amazon.in goes on as before, and confirms no place", () => {
   act(() => now.renderer.unmount());
 });
 
+/** One run of a script the app put into amazon.in, on a page of ours: what it says, and what it taps. */
+function runOnAmazon(script: string, html: string) {
+  const { parseHTML } = createRequire(import.meta.url)(
+    "linkedom",
+  ) as typeof import("linkedom");
+  const { document, window: dom } = parseHTML(
+    `<html><body>${html}</body></html>`,
+  );
+  const tapped: string[] = [];
+  const said: string[] = [];
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+    click(this: Element) {
+      this.dispatchEvent(new dom.Event("click", { bubbles: true }));
+    },
+  });
+  Object.defineProperty(dom.HTMLElement.prototype, "innerText", {
+    configurable: true,
+    get(this: Element) {
+      return this.textContent;
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  document.addEventListener("click", (event) =>
+    tapped.push((event.target as Element).id),
+  );
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => said.push(text) },
+  };
+  runInNewContext(script, {
+    window,
+    top: window,
+    document,
+    location: { href: amazonIn, pathname: "/", origin: amazonIn.slice(0, -1) },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return { tapped, said };
+}
+
+test("Now's home asking a signed-in user for the password again never leads to a PIN typed on their amazon.in", () => {
+  const page = (who: string) =>
+    `<a id="nav-link-accountList">${who}</a><div id="glow-ingress-block">Deliver to 400001</div>
+    <div id="GLUXZipUpdate"><input type="text" id="GLUXZipUpdateInput"><input type="submit" id="apply" value="Apply"></div>`;
+  const run = (who: string) => {
+    const now = nowSetup();
+    now.bounce();
+    assert.equal(now.web().source.uri, amazonIn);
+    now.load(amazonIn);
+    const { tapped, said } = runOnAmazon(now.scripts.at(-1) ?? "", page(who));
+    act(() => now.renderer.unmount());
+    return { tapped, said: said.join() };
+  };
+  // A guest's PIN is set there.
+  assert.deepEqual(run("Hello, sign in").tapped, ["apply"]);
+  // Nobody known: nothing is pressed.
+  assert.deepEqual(run("Account").tapped, []);
+  const own = run("Hello, Zorblax");
+  assert.match(own.said, /session:signed-in/);
+  assert.deepEqual(own.tapped, []);
+});
+
+test("the open page of a signed-in user stays for them to set the place, and doesn't close by itself", () => {
+  const now = nowSetup({ background: false });
+  now.load(nowHomePage);
+  assert.match(now.scripts.at(-1) ?? "", /"userOpened":true/);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("signed-in");
+  if (now.searches.length) now.price();
+  // Nothing has set or proven a place, and the user has not said Done.
+  assert.equal(now.done.mock.callCount(), 0);
+  assert.equal(now.searches.length, 0);
+  assert.equal(now.web().source.uri, amazonIn);
+  // Their Done goes on, with the place unconfirmed.
+  now.tap(/^Done with Amazon Now/);
+  assert.match(now.scripts.at(-1) ?? "", /"check":true/);
+  now.say("signed-in");
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], true);
+  act(() => now.renderer.unmount());
+});
+
+test("after a restart Amazon's sign-in page doesn't cost a signed-in user the place amazon.in still shows", () => {
+  const now = nowSetup({ checkOnly: true });
+  now.bounce();
+  now.load(amazonIn);
+  const { tapped, said } = runOnAmazon(
+    now.scripts.at(-1) ?? "",
+    `<a id="nav-link-accountList">Hello, Zorblax</a><div id="glow-ingress-line2">Deliver to Sample City ${offer.pin}</div>`,
+  );
+  assert.match(said.at(-1) ?? "", /:synced$/);
+  assert.deepEqual(tapped, []);
+  act(() => now.renderer.unmount());
+});
+
 test("an unclear account on amazon.in asks for the address and searches nothing", () => {
   const now = nowSetup();
   now.load(nowHomePage);
@@ -9142,13 +9355,14 @@ test("after a check page or a refusal Amazon Now is not tried on amazon.in", () 
       assert.equal(now.searches.length, 0);
       act(() => now.renderer.unmount());
     }
-  // Amazon sending the home page to sign-in means a guest: unchanged.
+  // Amazon may only want a signed-in user's password again, so amazon.in is asked who is there first.
   const sent = nowSetup();
   sent.load(nowHomePage);
   sent.bounce();
   assert.equal(sent.web().source.uri, amazonIn);
+  sent.event("onLoadStart", amazonIn);
   sent.load(amazonIn);
-  assert.doesNotMatch(sent.scripts.at(-1) ?? "", /"askAccount"/);
+  assert.match(sent.scripts.at(-1) ?? "", /"askAccount":true/);
   act(() => sent.renderer.unmount());
 });
 
