@@ -1933,6 +1933,8 @@ export function sync() {
   let pressedInner = false;
   let dismissed = false;
   let retried = false;
+  /** Zepto: its window was no part of the page before our press, so that a second one would shut it. */
+  let windowless = false;
   let typed = false;
   /** Zepto: the line that opens its search was pressed, and in how many looks it stood there before. */
   let searchTapped = false;
@@ -2818,7 +2820,8 @@ export function sync() {
       !typed &&
       !selected &&
       closed &&
-      ticks >= 16
+      ticks >= 16 &&
+      !(windowless && zeptoWindow())
     ) {
       opened = false;
       retried = true;
@@ -2889,6 +2892,7 @@ export function sync() {
           before = layers();
         }
         opened = true;
+        windowless = target.provider === "zepto" && !zeptoWindow();
         if (
           !control.closest("form,[disabled],[aria-disabled=true]") &&
           !press(spot, "opener")

@@ -5603,6 +5603,8 @@ const zeptoSigned = (
     box = "0 0 400 800",
     /** In how many looks the window only loads. */
     late = 0,
+    /** Whether a press on the header does anything. */
+    opens = true,
   } = {},
 ) => {
   const white = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
@@ -5617,7 +5619,7 @@ const zeptoSigned = (
         // A second press shuts it.
         const open = document.querySelector("#window");
         if (id === "open" && open) open.remove();
-        else if (id === "open")
+        else if (id === "open" && opens)
           document.body.insertAdjacentHTML(
             "beforeend",
             `<div id="window" ${marks} box="${box}" style="${white}"><p box="20 110 300 30">Your Location</p><div id="search" box="20 160 360 40">${late ? "Loading" : field}</div><button id="gps" box="20 210 300 30">Use My Current Location</button><button id="add" box="20 245 300 30">Add New Address</button>${more}<div id="results" box="20 400 360 60"></div></div>`,
@@ -6623,6 +6625,28 @@ test("BigBasket's Allow is pressed once, only within the user's limits", () => {
     assert.deepEqual(question(options).pressed, [], why);
   // Not pressed means the user's to tap, at once.
   assert.equal(question({ target: { placed: false } }).state, "manual");
+});
+
+test("Zepto's header is not pressed a second time while the window that the first press opened still stands", () => {
+  const field =
+    '<input id="field" placeholder="Search a new address" box="20 160 360 40">';
+  // Small, without a mark, and its field comes after the second try's time.
+  const low = { marks: "", box: "0 100 400 280" };
+  const { pressed, typed } = zeptoSigned(field, { ...low, late: 20 });
+  assert.deepEqual(pressed, ["open"]);
+  assert.deepEqual(typed, ["Sample Area, Sample City"]);
+  // Over the whole page, or with the header alone free, no second press comes at all.
+  for (const box of ["0 0 400 800", "0 60 400 740", "0 300 400 500"])
+    assert.deepEqual(
+      zeptoSigned("", { marks: "", box }).pressed,
+      ["open"],
+      box,
+    );
+  // Nothing opened: the second try stays.
+  assert.deepEqual(zeptoSigned("", { ...low, opens: false }).pressed, [
+    "open",
+    "open",
+  ]);
 });
 
 /** The slow look after the user's own pick: one header text for each look. */
