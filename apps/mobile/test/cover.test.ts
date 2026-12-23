@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { locationScript } from "../capture.bundle.ts";
 import { covers, pageLayers, pressable, sheetsOn } from "../cover.ts";
 import { layout } from "./layout.ts";
 
@@ -242,4 +244,112 @@ test("without a layout every open dialog covers the page and nothing else can be
   assert.equal(covers(find("[role=dialog]")), true);
   assert.equal(free(), true);
   assert.deepEqual(layers(), []);
+});
+
+/** One set-up at a store, on a page that shows this place in its header: what it says at its end, and the presses. */
+function setUp(provider: string, chip: string, body: string, place: string) {
+  const { document, ...rest } = layout(
+    `<div box="0 0 400 60"><button ${chip} box="20 10 300 40">${place}</button></div>${body}`,
+  );
+  const posted: string[] = [];
+  let presses = 0;
+  document.addEventListener("click", () => presses++, true);
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  runInNewContext(locationScript, {
+    ...rest,
+    document,
+    window,
+    top: window,
+    location: { href: "https://example.com/", pathname: "/" },
+    target: {
+      provider,
+      pin: "122009",
+      locality: "Sector 5, Gurugram",
+      url: "https://example.com/",
+      token: "test",
+      check: false,
+    },
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return { state: posted.at(-1)?.split(":").at(-1), pressed: presses > 0 };
+}
+const stores = Object.entries({
+  blinkit: 'class="LocationBar__Container"',
+  zepto: 'data-testid="user-address"',
+  instamart: 'data-testid="address-bar"',
+  bigbasket: 'data-testid="addressDropdown"',
+  jiomart: 'class="DeliverySection__addressCntAndDropdown"',
+  "amazon-now": 'data-testid="delivery-address"',
+  "flipkart-minutes": 'data-testid="delivery-pincode"',
+});
+const products = (price: string) =>
+  [70, 110, 150, 190, 230, 270]
+    .map((top) => `<p box="20 ${top} 100 30">Milk <span>${price}</span></p>`)
+    .join("");
+const placed = (content: string, box = "0 60 400 740") =>
+  `<div box="${box}" style="position:fixed;${white}">${content}</div>`;
+/** How a store can write a price ... */
+const written = [
+  "₹27",
+  "₹<b>27</b>",
+  "₹27 (₹5 off)",
+  "₹27 <i>₹5 off</i>",
+  "<i>₹</i><b>27</b>",
+];
+/** ... and an amount that is none. */
+const promises = [
+  "Free delivery above ₹199",
+  "Free delivery above <b>₹199</b>",
+  "Free delivery above ₹<b>199</b>",
+  "₹100 off",
+  "Save ₹50",
+];
+
+test("a sheet beside products hides the place at every store, however their prices are written", () => {
+  const place = "Sector 5, Gurugram, Haryana 122009";
+  const sheet = placed(
+    '<header box="0 250 400 40">Our app</header>Download it',
+    "0 250 400 550",
+  );
+  for (const [provider, chip] of stores) {
+    const end = (body: string) => setUp(provider, chip, body, place).state;
+    for (const price of written) {
+      assert.equal(
+        end(products(price) + sheet),
+        "manual",
+        `${provider} ${price}`,
+      );
+      // Without the sheet, on the page or in the store's own placed list.
+      for (const body of [products(price), placed(products(price))])
+        assert.equal(end(body), "synced", `${provider} ${body}`);
+    }
+    for (const words of promises)
+      assert.equal(
+        end(
+          `<p box="200 10 200 40">${words}</p>${placed('<a href="/login">Login</a>')}`,
+        ),
+        "synced",
+        `${provider} ${words}`,
+      );
+  }
+});
+
+test("a store's own location button is pressed beside its placed list, never beside a sheet", () => {
+  for (const [provider, chip] of stores.slice(0, 2)) {
+    const pressed = (body: string) =>
+      setUp(provider, chip, body, "Set location").pressed;
+    assert.ok(pressed(products("₹27")), provider);
+    assert.ok(pressed(placed('<a href="/login">Login</a>')), provider);
+    for (const price of written)
+      assert.ok(
+        !pressed(products(price) + placed("Download app", "0 250 400 550")),
+        `${provider} ${price}`,
+      );
+    assert.ok(
+      !pressed(`<div ${full} style="position:fixed;${dark};${through}"></div>`),
+      provider,
+    );
+  }
 });
