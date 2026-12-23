@@ -621,14 +621,16 @@ function payable(el: Element) {
 }
 
 /**
- * The card of a Minutes link, which can hold only the name while pack, price and "Add" stand beside it: the smallest box
- * round it with a price and an "Add" or a counter. With another link in it, or as the whole page, it is no longer a card.
+ * The card of a Minutes link, which can hold only the name while pack, price and "Add" stand beside it: the link or the
+ * box right round it, as in the search's reader, with a price and an "Add" or a counter. A bigger box can hold another
+ * thing's "Add". With another link in it, or as the whole page, it is no card either.
  */
 function minutesCard(link: HTMLElement) {
   for (
     let box: HTMLElement | null = link;
     box &&
     box !== document.body &&
+    (box === link || box === link.parentElement) &&
     [...box.querySelectorAll("a[href]")].every((el) => el === link);
     box = box.parentElement
   ) {

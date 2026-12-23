@@ -2457,6 +2457,16 @@ test("Minutes: only the Add that surely belongs to our product's card is pressed
     ],
     ["its own price is missing", card(card(pack, ours, add), other), 0],
     [
+      "it is coming soon, a loose Add lies in the next box",
+      card(card(pack, ours, price, "<div>Coming soon</div>"), card(add)),
+      0,
+    ],
+    [
+      "it has no price and no Add, the next box has both",
+      card(card(pack, ours), card(price, add)),
+      0,
+    ],
+    [
       "only the members' price is there",
       card(card(pack, ours, extra, add), other),
       0,
