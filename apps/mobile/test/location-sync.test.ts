@@ -2632,6 +2632,8 @@ test("signed in, Share location is pressed beside the user's own address list, w
     savedList(savedRow("Other", "42, Quibble Street, New Delhi 110001")),
     // The heading and its entries side by side in the window's own block.
     `<div>Saved Addresses</div>${savedHome}${work}`,
+    // A line or a gap between them says nothing.
+    `<div>Saved Addresses</div><hr>${savedHome}<div></div>${work}`,
   ]) {
     assert.deepEqual(instamart({ list, after }), ["share", "synced"]);
     const limits: [string, Parameters<typeof instamart>[0]][] = [
@@ -2667,6 +2669,19 @@ test("only what is clearly an address counts as the user's list: anything else l
   const stops: [string, string][] = [
     ["entries without the heading", savedHome],
     ["the heading alone", "<div>Saved addresses</div>"],
+    ["a heading and a line", "<div>Saved addresses</div><hr>"],
+    [
+      "a line that is read out",
+      `<div>Saved addresses</div><hr aria-label="Agree">${savedHome}`,
+    ],
+    [
+      "a tick box without words",
+      `<div>Saved addresses</div><div><input type="checkbox"></div>${savedHome}`,
+    ],
+    [
+      "a frame without words",
+      `<div>Saved addresses</div><div><iframe></iframe></div>${savedHome}`,
+    ],
     ["another word in the list", savedList(`${savedHome}<div>Welcome</div>`)],
     ["a word after the list", `${savedList(savedHome)}<div>Welcome</div>`],
     [
@@ -2698,6 +2713,45 @@ test("only what is clearly an address counts as the user's list: anything else l
   const after = `${area.locality} ⌄ Sample City`;
   for (const [why, list] of stops)
     assert.deepEqual(instamart({ list, after }), ["tap-share"], why);
+});
+
+test("beside the saved addresses only a line or an empty gap is passed over: what this script can't read leaves Share location to the user", () => {
+  const after = `${area.locality} ⌄ Sample City`;
+  const pressed = ["share", "synced"];
+  const user = ["tap-share"];
+  const parts: [string, string[]][] = [
+    ["<hr>", pressed],
+    ['<hr class="line">', pressed],
+    ["<div></div>", pressed],
+    ['<div style="height:8px"></div>', pressed],
+    ["<svg><text>By sharing you accept the terms</text></svg>", user],
+    ["<svg><title>Accept terms</title></svg>", user],
+    ['<svg role="img" aria-label="Accept terms"></svg>', user],
+    ["<div><svg><text>Accept terms</text></svg></div>", user],
+    ['<img src="terms.png">', user],
+    ["<canvas></canvas>", user],
+    ['<object data="terms.html"></object>', user],
+    ["<store-terms></store-terms>", user],
+    ['<button type="button"><svg></svg></button>', user],
+    ['<div role="button"></div>', user],
+    ['<a href="/terms"></a>', user],
+    ['<input type="submit">', user],
+    ['<input type="text">', user],
+    ["<textarea></textarea>", user],
+    ['<select><option label="Accept terms"></option></select>', user],
+    ['<div aria-labelledby="terms"></div>', user],
+    ['<hr aria-description="Accept terms">', user],
+    ["<div hidden>Accept terms</div>", user],
+    ['<div class="skeleton"><div></div><div></div></div>', user],
+    ['<div aria-busy="true"></div>', user],
+  ];
+  for (const [part, answer] of parts)
+    for (const rows of [part + savedHome, savedHome + part])
+      assert.deepEqual(
+        instamart({ list: `<div>Saved addresses</div>${rows}`, after }),
+        answer,
+        rows,
+      );
 });
 
 test("every rule of an address line and every word that stops it is needed", () => {
