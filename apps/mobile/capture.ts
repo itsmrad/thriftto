@@ -104,11 +104,20 @@ const REASONS = [
   "priceAmbiguous",
   "availabilityUnknown",
   "quickServiceUnknown",
+  "laterOnly",
+  "notHere",
   "packUnknown",
 ] as const;
+/** BigBasket's cards say how many hours they take, from the shortest to the longest. */
+export type HoursOnly = `hoursOnly:${number}-${number}`;
+export function isHoursOnly(value: unknown): value is HoursOnly {
+  return (
+    typeof value === "string" && /^hoursOnly:[1-9]\d?-[1-9]\d?$/.test(value)
+  );
+}
 type ParserDiagnostic = {
   cards: number;
-  reason: (typeof REASONS)[number];
+  reason: (typeof REASONS)[number] | HoursOnly;
   /** No card was read, though the page shows prices. */
   unread?: true;
   /** The store itself says that it has nothing. */
@@ -120,7 +129,9 @@ type ParserDiagnostic = {
 function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
   if (!value || typeof value !== "object") return;
   const record = value as Record<string, unknown>;
-  const reason = REASONS.find((key) => key === record.reason);
+  const reason = isHoursOnly(record.reason)
+    ? record.reason
+    : REASONS.find((key) => key === record.reason);
   const cards = record.cards;
   const facts =
     typeof record.facts === "string" &&

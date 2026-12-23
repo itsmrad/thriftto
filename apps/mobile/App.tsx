@@ -90,6 +90,7 @@ import {
   ADDRESS_PAGES,
   activeSyncStores,
   type Connection,
+  closeLatePage,
   connectionState,
   fitting,
   initialConnection,
@@ -478,7 +479,12 @@ function Compare() {
   const request = useRef<AbortController | null>(null);
   const run = useRef<ReturnType<typeof startSearch> | null>(null);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
+  /** Its page is slow and stays open, but nothing waits for it. */
+  const [lateStore, setLateStore] = useState<Provider>();
+  const working = jobs.some((job) => job.provider !== lateStore);
   const listingAdd = useRef<ListingAdd>(undefined);
+  /** How each store's last set-up ended without its place: the store list says what to do. */
+  const [ends, setEnds] = useState<Partial<Record<Provider, StoreResult>>>({});
   const [storeResults, setStoreResults] = useState<
     Partial<Record<Provider, StoreResult | "loading">>
   >({});
@@ -488,6 +494,15 @@ function Compare() {
   const [stops, setStops] = useState<Partial<Record<Provider, StoreResult>>>(
     {},
   );
+  /** What a set-up's price check said of a store without quick delivery, for its row in the store list. */
+  const [lateStores, setLateStores] = useState<
+    Partial<Record<Provider, StoreResult>>
+  >({});
+  function noteLate(provider: Provider, late?: StoreResult) {
+    setLateStores(({ [provider]: _, ...rest }) =>
+      late ? { ...rest, [provider]: late } : rest,
+    );
+  }
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
   const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
@@ -637,9 +652,12 @@ function Compare() {
    * The stores it was busy with start again after that.
    * A place that is only read again also goes on behind the cart, where its prices count.
    */
-  const wanted = cartOpen ? rechecks : [...rechecks, ...queue];
+  const wanted = (cartOpen ? rechecks : [...rechecks, ...queue]).filter(
+    // They wait for the late page, not for a place: JioMart's setup stays alone, also beside it.
+    (store) => !lateStore || (store !== lateStore && store !== "jiomart"),
+  );
   const activeSync =
-    jobs.length || listSearching || (cartOpen && cartWorking) || page
+    working || listSearching || (cartOpen && cartWorking) || page
       ? []
       : activeSyncStores(wanted);
   const [orders, setOrders] = useState<OrderSession>();
@@ -682,6 +700,12 @@ function Compare() {
     },
     [],
   );
+  useEffect(() => {
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "background") closeLatePage();
+    });
+    return () => listener.remove();
+  }, []);
   const data = typeof result === "object" ? result : undefined;
   const group = data
     ? (data.groups.find((entry) => entry.sku === sku) ?? data.groups[0])
@@ -707,7 +731,7 @@ function Compare() {
     counted,
     connected,
     unshown,
-    jobs.length ? undefined : ask,
+    working ? undefined : ask,
     query,
   );
   const products = showing && searched ? matches.products : [];
@@ -845,6 +869,7 @@ function Compare() {
   const visit = useEffectEvent((provider: Provider) => {
     located.current.delete(`${syncRun.current}:${provider}`);
     doubt(provider);
+    if (provider === lateStore) closeLatePage();
   });
   const visiting = page?.provider;
   // When the page opens, not when it closes: the app may be ended in between.
@@ -877,14 +902,21 @@ function Compare() {
     );
     setFound([]);
 
+    let open = 0;
+    let settled = false;
     const current = startSearch({
       parallel: PRODUCTION_PARALLEL,
+      late: true,
       ...(pin ? { pin } : {}),
       query: next,
       connected: providers.filter((provider) => !before(provider)),
-      mount: (active) => {
+      mount: (active, late) => {
         starting(active);
         setJobs(active);
+        setLateStore(late?.provider);
+        open = active.length;
+        // The late page ended after the search.
+        if (settled && !open && run.current === current) run.current = null;
       },
       moved: doubt,
       update: (provider, outcome) => {
@@ -911,12 +943,15 @@ function Compare() {
           setFound((previous) => [...previous, ...items]);
         }
         noteStop(provider, result);
+        // What the set-up said of its delivery no longer holds.
+        if (outcome.status === "found") noteLate(provider);
         setStoreResults((all) => ({ ...all, [provider]: result }));
         report?.(result);
       },
       done: (items) => {
         if (run.current !== current) return;
-        run.current = null;
+        settled = true;
+        if (!open) run.current = null;
         // Which stores are elsewhere may have changed since the search began.
         const count = items.filter(
           (item) =>
@@ -1067,7 +1102,9 @@ function Compare() {
     pricesRead.current.clear();
     setLastStore(undefined);
     setRefusal(undefined);
+    setEnds({});
     setStops({});
+    setLateStores({});
     setStoreResults({});
     setFound([]);
     setBasketOffers([]);
@@ -1125,16 +1162,17 @@ function Compare() {
     setSynced([]);
     setRefusal(undefined);
     setStops({});
+    setLateStores({});
     setStoreResults({});
     setFound([]);
     // While the saved data can't be read, this may be the first run too.
     const visibleInstamart =
       (firstRun || unread) && !connected.includes("instamart");
-    const providers = PROVIDERS.filter(
-      (provider) =>
-        provider !== first?.provider &&
-        !(visibleInstamart && provider === "instamart"),
-    );
+    // Instamart's page may need two minutes, so it goes last and holds nobody up.
+    const providers = [
+      ...PROVIDERS.filter((provider) => provider !== "instamart"),
+      "instamart" as const,
+    ].filter((provider) => provider !== first?.provider);
     if (first?.provider === "instamart" && visibleInstamart)
       setPage(setupPage(first.provider, "address"));
     else if (first) providers.unshift(first.provider);
@@ -1386,6 +1424,7 @@ function Compare() {
     outcome: StoreResult,
   ) {
     record(provider, state);
+    setEnds((all) => ({ ...all, [provider]: outcome }));
     setStoreResults((all) =>
       Object.keys(all).length ? { ...all, [provider]: outcome } : all,
     );
@@ -1411,7 +1450,7 @@ function Compare() {
     connect(provider, pinNotShown);
   }
 
-  function finishPage(pinNotShown = false, moved = false) {
+  function finishPage(pinNotShown = false, moved = false, late?: StoreResult) {
     if (page?.mode === "connect" || page?.mode === "fix") {
       const uri =
         ADDRESS_PAGES[page.provider] ??
@@ -1424,6 +1463,7 @@ function Compare() {
     if (page && page.mode !== "buy") {
       if (page.provider === "instamart") setRefusal(undefined);
       connectStore(page.provider, pinNotShown);
+      noteLate(page.provider, late);
       if (moved) setDoubted((stores) => [...stores, page.provider]);
       compareAgain(page.provider);
     }
@@ -1617,6 +1657,7 @@ function Compare() {
                 reduced={reduced}
                 connected={connected}
                 results={storeResults}
+                late={lateStore}
                 hasProducts={products.length > 0}
                 fix={(provider, uri, mode) => {
                   visitStore(provider);
@@ -1728,8 +1769,11 @@ function Compare() {
               unconfirmed={unshown}
               rechecking={doubted}
               reduced={reduced}
-              searching={jobs.length > 0}
-              working={setListSearching}
+              searching={working}
+              working={(on) => {
+                if (on) closeLatePage();
+                setListSearching(on);
+              }}
               answered={readElsewhere}
               asked={clearStops}
               drops={drops}
@@ -1810,6 +1854,7 @@ function Compare() {
         listingAdd={listingAdd}
         retainListing={
           !page &&
+          !lateStore &&
           !activeSync.includes("instamart") &&
           found.some((item) => item.provider === "instamart" && item.searchOnly)
         }
@@ -1913,7 +1958,7 @@ function Compare() {
               reduced
               reconcile={undefined}
               close={() => complete()}
-              done={(missing, moved) => {
+              done={(missing, moved, late) => {
                 if (syncRun.current !== runId) return;
                 if (recheck) {
                   if (!missing && asked.current.has(provider))
@@ -1928,6 +1973,7 @@ function Compare() {
                 answered(provider);
                 if (provider === "instamart") turnedAway.current = false;
                 connectStore(provider, missing);
+                noteLate(provider, late);
                 complete();
                 if (moved) setDoubted((stores) => [...stores, provider]);
               }}
@@ -1943,7 +1989,12 @@ function Compare() {
                 if (syncRun.current !== runId) return;
                 if (
                   !retry &&
-                  (outcome?.status === "timed_out" ||
+                  // Instamart's price check has waited two minutes already.
+                  ((outcome?.status === "timed_out" &&
+                    !(
+                      provider === "instamart" &&
+                      located.current.has(`${runId}:${provider}`)
+                    )) ||
                     outcome?.status === "no_results" ||
                     (outcome?.status === "attention" &&
                       ((outcome.reason === "error" && !outcome.busy) ||
@@ -1996,7 +2047,9 @@ function Compare() {
           after={lastStore}
           states={states}
           connected={connected}
+          ends={ends}
           results={{
+            ...lateStores,
             ...storeResults,
             ...stops,
             ...(refusal && { instamart: refusal }),

@@ -140,7 +140,7 @@ test("Blinkit: a page that loads again after a refusal or a check is left alone"
 const barWith =
   (middle) =>
   ({ place }) =>
-    `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><div ${box(10, 4, 170, 20)}>Delivery in 8 minutes</div><div data-inner ${box(10, 28, 170, 20)}>${place}</div>${middle}</div>`;
+    `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><div ${box(10, 4, 170, 20)}>Delivery in 8 minutes</div><div class="LocationBar__Subtitle-sc-3" data-inner ${box(10, 28, 170, 20)}>${place}</div>${middle}</div>`;
 
 for (const [name, middle] of [
   ["a sign-in button", "<button data-other>Login</button>"],
