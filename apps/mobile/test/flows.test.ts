@@ -1998,7 +1998,8 @@ function androidTab(
         heard,
         sent,
         listeners,
-        document: {},
+        // Still loading: here it is the end of the load that counts.
+        document: { readyState: "loading", addEventListener() {} },
         CustomEvent: class {
           detail: unknown;
           constructor(_: string, { detail }: { detail: unknown }) {
