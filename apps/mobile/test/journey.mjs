@@ -234,9 +234,10 @@ export async function launch(
     },
   };
   const module = { exports: {} };
-  new Function("module", "require", app(fees))(
+  new Function("module", "require", "requestAnimationFrame", app(fees))(
     module,
     (id) => deps[id] ?? require(id),
+    (run) => setTimeout(run),
   );
   let root;
   const scripts = new Map();
@@ -345,6 +346,8 @@ export async function launch(
     await press("Compare prices");
   }
   return {
+    /** The phone ends the app. What is saved stays. */
+    quit: () => act(async () => root.unmount()),
     alerts,
     loads,
     script: (url) => scripts.get(url),

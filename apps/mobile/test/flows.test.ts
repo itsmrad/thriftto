@@ -261,6 +261,10 @@ function loadScreen(
       ownPosition: require("../store-point.ts").ownPosition,
     },
     "./location-trace": require("../location-trace.ts"),
+    // Nothing of an earlier set-up is saved. test/setup-restart.test.mjs has the real one.
+    "./saved-setup": {
+      useSavedSetup: () => ({ cut: [], setCut() {}, gone: () => false }),
+    },
     "./search": require("../search.ts"),
     "./pin-state": require("../pin-state.ts"),
     "./grid": require("../grid.ts"),
@@ -283,6 +287,7 @@ function loadScreen(
     Date,
     setTimeout,
     clearTimeout,
+    requestAnimationFrame: (run: () => void) => setTimeout(run),
     URL,
     console,
     module,
@@ -334,7 +339,11 @@ function renderScreen(
   act(() => {
     renderer = create(createElement(Component, props), {
       createNodeMock: (node) =>
-        node.type === "web" || name === "ConfirmArea" ? (web ?? null) : null,
+        node.type === "web" || name === "ConfirmArea"
+          ? (web ?? null)
+          : node.type === "TextInput"
+            ? (overrides.textInput ?? null)
+            : null,
     });
   });
   const find = (type: string) =>
@@ -2549,11 +2558,20 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
     );
     const web = find("web");
     act(() => web.props.onLoad({ nativeEvent: { url: page.uri } }));
-    act(() =>
-      web.props.onMessage({
-        nativeEvent: { url: page.uri, data: "thriftto-location:job:unknown" },
-      }),
-    );
+    const place = JSON.stringify({
+      text: "Sample Heights",
+      label: "",
+      parts: ["Sample Heights"],
+    });
+    for (const said of [`place:${place}`, "unknown"])
+      act(() =>
+        web.props.onMessage({
+          nativeEvent: {
+            url: page.uri,
+            data: `thriftto-location:job:${said}`,
+          },
+        }),
+      );
     assert.equal(done.mock.callCount(), 0);
     if (!background) {
       // The open page first lets the user set the place; "Done" says that it is set.
@@ -2737,6 +2755,9 @@ test("a store that leaves the setup says why in one development line, without it
       [
         (z) => {
           z.load();
+          z.answer(
+            'place:{"text":"Sample Heights","label":"","parts":["Sample Heights"]}',
+          );
           z.answer("unknown");
           act(() => {
             z.searches[0]?.update("zepto", {
@@ -3313,6 +3334,29 @@ test("the first sync takes all seven stores, Instamart last", () => {
   act(() => renderer.unmount());
 });
 
+test("the clear button gives the search box the focus only after it is empty", async () => {
+  const focused: string[] = [];
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      textInput: {
+        focus: () => focused.push(app.find("TextInput").props.value),
+      },
+    },
+  );
+  act(() => app.find("TextInput").props.onChangeText("milk"));
+  app.press("Clear search");
+  assert.equal(focused.length, 0);
+  await act(async () => {
+    for (let tries = 0; tries < 50 && !focused.length; tries++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  assert.equal(focused.length, 1);
+  assert.equal(focused[0], "");
+  act(() => app.renderer.unmount());
+});
+
 test("on Android, focusing the search box selects its word, and typing never selects again", () => {
   const app = renderScreen("App", {});
   const box = () => app.find("TextInput").props;
@@ -3422,8 +3466,8 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   act(() => find("chooser").props.syncAll());
   const fail = (outcome: object = { status: "timed_out" }) =>
     act(() => jobs()[0]?.props.unverified("retry", outcome));
-  // A check that couldn't be read and one that got no answer are each tried once more.
-  fail({ status: "attention", reason: "unreadable" });
+  // Only a store that didn't answer is tried once more.
+  fail();
   assert.equal(jobs()[0]?.props.page.provider, "zepto");
   fail();
   for (let i = 0; i < 5; i++) act(() => jobs()[0]?.props.close());

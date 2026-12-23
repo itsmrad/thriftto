@@ -3628,6 +3628,7 @@ function setUp(
   body: string,
   provider: Provider = "flipkart-minutes",
   locality = "Sample Area, Sample City",
+  pathname = "/",
 ) {
   const page = layout(body);
   // Amazon's controls are known on its own place page only.
@@ -3649,7 +3650,10 @@ function setUp(
     top: window,
     Event: page.document.defaultView?.Event ?? Event,
     HTMLInputElement: page.document.createElement("input").constructor,
-    location: { href, pathname: new URL(href).pathname },
+    location: {
+      href,
+      pathname: pathname === "/" ? new URL(href).pathname : pathname,
+    },
     target: {
       provider,
       pin: "400001",
@@ -3664,7 +3668,7 @@ function setUp(
       fn();
     },
   });
-  return { pressed, state: posted.at(-1)?.split(":").at(-1) };
+  return { pressed, looks, state: posted.at(-1)?.split(":").at(-1) };
 }
 
 test("nothing is chosen for a guest, and only a row of our own area is pressed", () => {
@@ -3962,6 +3966,41 @@ test("no kind of press lands on a bad page, at any store", () => {
         );
 });
 
+test("Instamart's long wait ends when an unmarked sheet with words covers the page, not for a loading screen", () => {
+  const over = (inside: string, box = "0 250 400 550", position = "fixed") =>
+    `<div box="${box}" style="position:${position};z-index:10;background-color:rgb(255, 255, 255)">${inside}</div>`;
+  const dim =
+    '<div box="0 0 400 800" style="position:fixed;z-index:5;background-color:rgba(0, 0, 0, 0.5)"></div>';
+  const blank = '<div box="0 0 400 400"></div>';
+  const words = '<p box="20 100 300 30">Search for "Nachos"</p>';
+  const sheet = "<p>Pick a plan to go on</p><button>Go</button>";
+  for (const [name, page] of [
+    ["on an empty page", blank + over(sheet)],
+    ["on a page with words", words + over(sheet)],
+    ["over the whole screen", words + over(sheet, "0 0 400 800")],
+    ["only absolute", words + over(sheet, "0 200 400 600", "absolute")],
+    ["beside what dims the page", words + dim + over(sheet, "0 420 400 380")],
+  ] as const) {
+    const { state, looks, pressed } = setUp(page, "instamart");
+    assert.equal(state, "manual", name);
+    assert.ok(looks < 40, `${name}: ${looks}`);
+    assert.deepEqual(pressed, []);
+  }
+  for (const [name, page] of [
+    ["nothing", blank],
+    ["words of the page itself", words],
+    ["a layer without words", words + over("", "0 0 400 800")],
+    ["what only dims the page", words + dim],
+    ["a loading screen that says so", words + over("<p>Loading…</p>")],
+    ["a bar at the bottom", blank + over("Get the app", "0 700 400 100")],
+    ["the store's page in a placed box", over(words, "0 0 400 800")],
+  ] as const) {
+    const { state, looks } = setUp(page, "instamart");
+    assert.equal(state, "no-header", name);
+    assert.ok(looks >= 200, `${name}: ${looks}`);
+  }
+});
+
 test("none of those pages ends as synced under its sheet, at any store", () => {
   for (const provider of PROVIDERS_HERE)
     for (const words of [
@@ -4042,4 +4081,176 @@ test("BigBasket and JioMart confirm only a card that shows our place", () => {
       provider,
     );
   }
+});
+
+test("no store's card is confirmed that agrees, orders or costs, or that shows another PIN", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const card = (provider: Provider, words: string) =>
+    listed(provider, ours).replace(
+      /<\/div>$/,
+      `<div box="20 400 300 100"><p box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm location</button></div></div>`,
+    );
+  for (const provider of PROVIDERS_HERE) {
+    for (const words of [ours, `Your order comes here: ${ours}`])
+      assert.deepEqual(
+        setUp(card(provider, words), provider).pressed,
+        ["row", "confirm"],
+        `${provider} ${words}`,
+      );
+    for (const words of [
+      `${ours}. By going on you accept the terms`,
+      `${ours}. I agree to the policy`,
+      `Pay \u20B9200 and order for ${ours}`,
+      `${ours}. Tap to order`,
+      `${ours}. Place your order`,
+      `Buy for ${ours}`,
+      `Checkout to ${ours}`,
+      `Purchase for ${ours}`,
+      "Other Area, Other City 400002",
+      `${ours}, not 400002`,
+    ]) {
+      const result = setUp(card(provider, words), provider);
+      assert.deepEqual(result.pressed, ["row"], `${provider} ${words}`);
+      assert.equal(result.state, "manual", `${provider} ${words}`);
+    }
+  }
+});
+
+test("a button that sends a form it stands outside of is never pressed", () => {
+  const form = '<form id="f"></form>';
+  const ours = "Sample Area, Sample City 400001";
+  const button = (provider: Provider, attrs: string) =>
+    form +
+    listed(provider, ours).replace(
+      /<div (data-testid="[^"]+" id="row"[^>]*)>(.*?)<\/div>/,
+      `<button ${attrs} $1>$2</button>`,
+    );
+  for (const provider of PROVIDERS_HERE) {
+    assert.deepEqual(
+      setUp(button(provider, 'type="button" form="f"'), provider).pressed,
+      ["row"],
+      provider,
+    );
+    assert.deepEqual(
+      setUp(button(provider, 'form="f"'), provider).pressed,
+      [],
+      provider,
+    );
+    const opener = (attrs: string) =>
+      `${form}<header box="0 0 400 60"><button ${attrs} box="20 10 300 40"><div ${headers[provider]} id="open" box="20 10 300 40">Select location</div></button></header>`;
+    // The first press falls on the button around it, so only whether there is one counts.
+    assert.notEqual(
+      setUp(opener('type="button" form="f"'), provider).pressed.length,
+      0,
+      provider,
+    );
+    assert.deepEqual(setUp(opener('form="f"'), provider).pressed, [], provider);
+  }
+  const sheet = (inside: string) =>
+    `${form}<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${inside}</div>`;
+  for (const inside of [
+    '<button form="f" id="step" box="20 500 300 40">Select manually</button>',
+    '<input type="text" placeholder="Enter pincode" box="20 300 300 40"><button form="f" id="step" box="20 500 300 40">Apply</button>',
+  ]) {
+    assert.deepEqual(setUp(sheet(inside), "jiomart").pressed, [], inside);
+    assert.deepEqual(
+      setUp(
+        sheet(inside.replace('form="f"', 'type="button" form="f"')),
+        "jiomart",
+      ).pressed,
+      ["step"],
+      inside,
+    );
+  }
+});
+
+test("more words of a check end the step on a page without products, at every store", () => {
+  for (const provider of PROVIDERS_HERE)
+    for (const words of [
+      "Confirm you're not a bot",
+      "I am not a robot",
+      "Drag the slider to the right",
+      "Checking your browser",
+    ])
+      assert.equal(
+        looked(provider, `<p box="20 300 300 40">${words}</p>`),
+        "captcha",
+        `${provider} ${words}`,
+      );
+});
+
+test("a word anywhere in the row leaves it unpressed, though the store marks only the address line", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const around: [string, (line: string) => string][] = [
+    ...["Order now", "You agree to the terms", "Edit", "Pay now"].flatMap(
+      (words): [string, (line: string) => string][] => [
+        [
+          words,
+          (line) =>
+            `<div box="0 295 400 200">${line}<span box="20 400 300 30">${words}</span></div>`,
+        ],
+        [
+          `${words}, a box further out`,
+          (line) =>
+            `<div box="0 295 400 200"><div box="0 295 400 200"><p box="20 370 300 20">Asha</p>${line}</div><span box="20 400 300 30">${words}</span></div>`,
+        ],
+        [
+          `${words}, beside a tag`,
+          (line) =>
+            `<div box="0 295 400 200"><p box="20 370 300 20">Saved address</p>${line}<span box="20 400 300 30">${words}</span></div>`,
+        ],
+        [
+          `${words}, as a label`,
+          (line) =>
+            `<div aria-label="${words}" box="0 295 400 200">${line}</div>`,
+        ],
+      ],
+    ),
+  ];
+  const free: [string, (line: string) => string][] = [
+    ["nothing", (line) => `<div box="0 295 400 200">${line}</div>`],
+    [
+      "a name and what the row does",
+      (line) =>
+        `<div box="0 295 400 200"><p box="20 370 300 20">Asha, Home</p>${line}<span box="20 400 300 30">Deliver here</span></div>`,
+    ],
+    [
+      "another address that can be edited",
+      (line) =>
+        `<div box="0 295 400 200"><div box="0 295 400 70">${line}</div><div box="0 380 400 100"><p box="20 390 300 30">Other Area, Other City 400002</p><span box="20 430 300 30">Edit</span></div></div>`,
+    ],
+  ];
+  for (const provider of PROVIDERS_HERE)
+    for (const [cases, pressed] of [
+      [around, []],
+      [free, ["row"]],
+    ] as const)
+      for (const [name, wrap] of cases)
+        assert.deepEqual(
+          setUp(
+            listed(provider, ours).replace(
+              /<div data-testid="[^"]+" id="row"[^>]*>.*?<\/div>/,
+              wrap,
+            ),
+            provider,
+          ).pressed,
+          pressed,
+          `${provider} ${name}`,
+        );
+  // Minutes' own list marks nothing: there the address line itself is the row.
+  for (const [cases, pressed] of [
+    [around, []],
+    [free, ["row"]],
+  ] as const)
+    for (const [name, wrap] of cases)
+      assert.deepEqual(
+        setUp(
+          `<section box="0 200 400 500"><input placeholder="Search by area, street name, pin code" box="20 210 300 30"><p box="20 260 300 30">Saved addresses</p>${wrap(`<div id="row" box="20 300 300 60">${ours}</div>`)}</section>`,
+          "flipkart-minutes",
+          undefined,
+          "/hyperlocal-preview-page",
+        ).pressed,
+        pressed,
+        `Minutes' own list ${name}`,
+      );
 });
