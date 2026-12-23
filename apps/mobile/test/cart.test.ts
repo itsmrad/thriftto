@@ -2441,6 +2441,11 @@ test("Minutes: only the Add that surely belongs to our product's card is pressed
       1,
     ],
     [
+      "only a members' price",
+      good.replace(price, extra.replace("₹25", "₹27")),
+      0,
+    ],
+    [
       "two products in the smallest box",
       card(pack, ours, link("OTHER12345678901", "Other Milk"), price, add),
       0,
