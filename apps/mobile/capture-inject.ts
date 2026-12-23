@@ -1,5 +1,5 @@
 import type { PageRead } from "@thriftto/capture";
-import { interruption, minutesListing } from "./address-search";
+import { interruption, minutesListing, signInFacts } from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
 import {
   NOW_HOME,
@@ -10,7 +10,7 @@ import {
 import { storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { minutesBanner } from "./minutes-hours";
-import { pageState } from "./page-state";
+import { addressPrompt, pageState, signInWall } from "./page-state";
 import { capturePath } from "./paths";
 import { observeSession } from "./session";
 import { readerFor } from "./store-parser";
@@ -152,19 +152,28 @@ function poll() {
   if (!current()) return;
   let rows = report?.candidates ?? [];
   const elapsed = Date.now() - started;
-  const page =
-    state ??
-    pageState(
-      Math.max(rows.length, report?.cardsSeen ?? 0),
-      elapsed >= full,
-      elapsed >= wait,
-    );
+  const found = Math.max(rows.length, report?.cardsSeen ?? 0);
+  const rendered = () =>
+    // biome-ignore lint/performance/useDomNodeTextContent: the rendered page, not inline script payloads.
+    initialDocument.body?.innerText ?? "";
+  let page = state ?? pageState(found, elapsed >= wait);
   if (!current()) return;
+  let rule = page === "login" ? "path" : "none";
+  // An address prompt beside it changes nothing: without the sign-in there are no prices.
+  // Amazon Now has such words above its products, too, so there they prove nothing.
+  if (
+    !gate &&
+    !nowStore &&
+    !found &&
+    elapsed >= full &&
+    (page === "ok" || page === "location") &&
+    signInWall.test(rendered())
+  ) {
+    page = "login";
+    rule = "words";
+  }
   const blinkit =
     url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
-  const rendered = () =>
-    // biome-ignore lint/performance/useDomNodeTextContent: the rendered listing, not inline script payloads.
-    initialDocument.body?.innerText ?? "";
   const bigbasketEmpty =
     url.hostname === "www.bigbasket.com" &&
     /(?:^|\n)0 items?(?:\n|$)/i.test(rendered());
@@ -201,12 +210,38 @@ function poll() {
   const seen = report?.cardsSeen ?? rows.length;
   // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
   const unfinished = !!report && !seen && pending && elapsed < full;
+  // No products beside two offers to sign in can be a wall in words we don't know: never "no matches".
+  const unproven =
+    page === "ok" &&
+    !seen &&
+    !bigbasketEmpty &&
+    (signInWall.test(rendered()) ||
+      /\b(?:log|sign)[- ]?in\b[\s\S]*\b(?:log|sign)[- ]?in\b/i.test(
+        rendered(),
+      ));
   const reason = !report
     ? "parserError"
-    : unfinished
+    : unfinished || unproven
       ? "searchIncomplete"
       : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
         "none");
+  // Which rule spoke, and what stood on the page. The app writes it to the development log only.
+  const facts = () => {
+    const { secret, sheet, field } = signInFacts();
+    if (gate === "login") rule = secret ? "field" : "sheet";
+    else if (unproven) rule = "offers";
+    return [
+      rule,
+      sheet && "sheet",
+      field && "field",
+      // Behind a sheet or field the page's own text stays unread.
+      gate ? "unread" : rendered().includes("₹") && "rupee",
+      (page === "location" || (!gate && addressPrompt.test(rendered()))) &&
+        "address",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
   const provider = blinkit ? "blinkit" : storeHost(url.hostname);
   const message = JSON.stringify({
     type: "thriftto-capture",
@@ -227,6 +262,7 @@ function poll() {
             ...(page === "ok" &&
               !seen &&
               rendered().includes("₹") && { unread: true }),
+            ...((page !== "ok" || !seen) && { facts: facts() }),
           },
         }
       : {}),

@@ -44,6 +44,12 @@ export function redact(
     .slice(0, 40);
 }
 
+/** Why a store left the setup, without its address or a word of its page. */
+export function logLeftSync(provider: Provider, reason: string) {
+  if (typeof __DEV__ !== "undefined" && __DEV__)
+    console.log(`[thriftto-location] ${provider} left the sync: ${reason}`);
+}
+
 export function logLocationTrace(
   provider: Provider,
   raw: string,
@@ -98,6 +104,12 @@ export function logLocationTrace(
         suggestions: count(data.suggestions),
         chosen: count(data.chosen),
         headerMatch: data.headerMatch === true,
+        headerRead: data.headerRead === true,
+        pinShown: data.pinShown === true,
+        pinOurs: data.pinOurs === true,
+        cityShown: data.cityShown === true,
+        cityOurs: data.cityOurs === true,
+        areaPart: data.areaPart === true,
         header: region(data.header),
         pickerNodes: region(data.pickerNodes),
       })}`,

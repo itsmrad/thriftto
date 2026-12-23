@@ -552,7 +552,12 @@ export function settleSearch(
         : !result.items.length && count && reason === "none"
           ? "candidate rejected"
           : reason,
-  ).concat(result.diagnostic?.unread ? " · prices unread" : "");
+  ).concat(
+    result.diagnostic?.unread ? " · prices unread" : "",
+    typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic?.facts
+      ? ` · sign-in: ${result.diagnostic.facts}`
+      : "",
+  );
   const counts = result.items.length
     ? ` · ${result.items.length - synthetic} real / ${synthetic} synthetic`
     : "";

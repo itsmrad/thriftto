@@ -15,7 +15,7 @@ import {
 } from "../search.ts";
 
 const require = createRequire(import.meta.url);
-const { parseHTML, DOMParser } = require(
+const { parseHTML } = require(
   require.resolve("linkedom", {
     paths: [new URL("../../../packages/capture", import.meta.url).pathname],
   }),
@@ -86,7 +86,9 @@ function play(t: TestContext, options: Play) {
     if (loads[0] === ms && !updates.length) {
       loads.shift();
       run.event(id, { type: "loading", url: at });
-      const { document } = parseHTML(`<html><body>${html}</body></html>`);
+      const { document, DOMParser } = parseHTML(
+        `<html><body>${html}</body></html>`,
+      );
       if (options.breaks)
         document.querySelector = () => {
           throw new Error("REDACTED");
@@ -278,6 +280,101 @@ test("a store's check page is reported as one", (t) => {
     );
 });
 
+// Constructed pages: no real sign-in wall of a store has been saved yet.
+const everyStore: Provider[] = [
+  "blinkit",
+  "zepto",
+  "instamart",
+  "bigbasket",
+  "jiomart",
+  "flipkart-minutes",
+];
+
+test("two offers to sign in and no products are no proof of a sign-in, and never no matches", (t) => {
+  const offers = "<header><button>Log in</button></header> <p>Log in</p>";
+  for (const provider of everyStore)
+    for (const [html, outcome] of [
+      [offers, "error"],
+      [offers.replaceAll("Log in", "Login"), "error"],
+      // One button in the header is on every page of a guest.
+      ["<header><button>Log in</button></header>", "no_results"],
+    ] as const) {
+      const run = play(t, { provider, ends: [1_000], page: () => html });
+      assert.equal(run.outcome, outcome, `${provider}: ${html}`);
+      if (outcome === "error")
+        assert.match(run.result.diagnostic ?? "", / · searchIncomplete$/);
+    }
+  for (const prompt of [
+    "Re-check your address to see if we deliver to your location",
+    "Select your delivery location",
+  ])
+    assert.equal(
+      play(t, {
+        provider: "instamart",
+        ends: [1_000],
+        page: () => `${offers} <p>${prompt}</p>`,
+      }).outcome,
+      "location",
+    );
+});
+
+test("a sign-in wall is reported as one at every store: by its field, its sheet or its words", (t) => {
+  for (const provider of everyStore)
+    for (const html of [
+      '<input type="password">',
+      '<input autocomplete="one-time-code">',
+      '<div role="dialog"><p>Welcome</p><input type="tel"></div>',
+      '<div role="dialog"><p>We deliver to your address</p><input placeholder="Mobile number"></div>',
+      '<div role="dialog"><p>Log in or sign up</p></div>',
+      '<div role="dialog"><p>Sign in</p><input aria-label="Email address"></div>',
+      "<p>Log in to continue</p>",
+      "<p>Please login or sign up to see prices</p> <p>Re-check your address to see if we deliver</p>",
+    ])
+      assert.equal(
+        play(t, { provider, ends: [1_000], page: () => html }).outcome,
+        "login",
+        `${provider}: ${html}`,
+      );
+});
+
+test("an address sheet that also offers a sign-in asks for the address, with or without prices", (t) => {
+  for (const provider of everyStore)
+    for (const sheet of [
+      "<p>Choose your delivery address</p><button>Login to see your saved addresses</button>",
+      '<input type="tel" placeholder="Enter PIN code"><button>Sign in</button>',
+      '<input type="tel" placeholder="Phone"><input placeholder="Search for your area"><button>Log in</button>',
+      "<p>Login to see your saved addresses</p>",
+    ])
+      for (const count of cards[provider] ? [0, 2] : [0])
+        assert.equal(
+          play(t, {
+            provider,
+            ends: [1_000],
+            page: () =>
+              `<div role="dialog">${sheet}</div>${listing(provider, count)}`,
+          }).outcome,
+          "location",
+          `${provider}, ${count} cards: ${sheet}`,
+        );
+});
+
+test("a sheet beside prices that asks for nothing doesn't hide them", (t) => {
+  for (const html of [
+    '<div role="dialog"><p>Get the app on your phone</p></div>',
+    '<div role="dialog" hidden><input type="tel"></div>',
+    "<p>Log in to continue</p>",
+  ])
+    assert.equal(
+      play(t, {
+        provider: "zepto",
+        ends: [1_000],
+        page: () => html + listing("zepto", 2),
+      }).count,
+      2,
+      html,
+    );
+});
+
 const bubble = "Re-check your address to see if we deliver to your location";
 
 test("Instamart's address check is named once no cards came", (t) => {
@@ -323,6 +420,41 @@ test("prices on the page that nobody could read show in the technical line", (t)
   assert.equal(unread.status, "no_results");
   assert.match(unread.diagnostic ?? "", / · 0 cards · \w+ · prices unread$/);
   assert.doesNotMatch(read("<p>Nothing here</p>").diagnostic ?? "", /unread/);
+});
+
+test("the development log names the sign-in rule and what stood on the page, without a word of it", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  const facts = (html: string) => {
+    lines.length = 0;
+    play(t, {
+      provider: "instamart",
+      ends: [1_000],
+      page: () => `${html} <p>Hello Private Person</p>`,
+    });
+    return lines.map((line) => / · sign-in: (.*?) · loads/.exec(line)?.[1]);
+  };
+  const wall = "<p>Log in to continue</p>";
+  assert.deepEqual(facts(wall), [], "nothing outside development");
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  for (const [html, expected] of [
+    [wall, "words"],
+    ['<input type="password">', "field field unread"],
+    ['<div role="dialog"><input type="tel"></div>', "sheet sheet field unread"],
+    ['<div role="dialog">Sign in</div>', "sheet sheet unread"],
+    ["<p>Log in</p> <p>Log in</p> <p>₹30</p>", "offers rupee"],
+    [
+      '<div role="dialog">Your address. Log in</div>',
+      "none sheet unread address",
+    ],
+    ["<p>Nothing here</p>", "none"],
+  ] as const) {
+    assert.deepEqual(facts(html), [expected], html);
+    assert.doesNotMatch(lines.join(), /private|your address|nothing here/i);
+  }
+  // Products need no such line.
+  assert.deepEqual(facts(listing("instamart", 2)), [undefined]);
 });
 
 test("the development log says how often a page loaded and its last error status", (t) => {
