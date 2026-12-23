@@ -3041,7 +3041,7 @@ test("stores saved in the old form start as not confirmed where the area's name 
   for (const store of doubted) {
     const { name } = STORES[store];
     ui.label(new RegExp(`^${name}, Connected.*Location not confirmed`));
-    assert.match(ui.text(), new RegExp(`not confirmed · Check in ${name}`));
+    ui.label(`Check ${name}’s place`);
   }
   const jiomart = ui.label(/^JioMart, Connected/).accessibilityLabel;
   assert.doesNotMatch(jiomart, /Location not confirmed/);
