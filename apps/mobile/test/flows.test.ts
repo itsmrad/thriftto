@@ -7912,6 +7912,28 @@ test("an Amazon Now page that keeps loading itself ends the setup after two relo
       }
 });
 
+test("one Amazon Now page that reports its start again and again is no reload", () => {
+  for (const background of [true, false]) {
+    const now = nowSetup({ background });
+    now.load(nowHomePage);
+    for (let i = 0; i < 10; i++) {
+      now.event("onLoadStart", nowHomePage);
+      // The page's answer: still the same document.
+      act(() =>
+        now.web().onMessage({
+          nativeEvent: { url: nowHomePage, data: "thriftto-document:job:job" },
+        }),
+      );
+    }
+    assert.equal(now.unverified.mock.callCount(), 0);
+    assert.equal(now.web().source.uri, nowHomePage);
+    // Its place is still read.
+    now.say("no-control");
+    assert.equal(now.web().source.uri, amazonIn);
+    act(() => now.renderer.unmount());
+  }
+});
+
 test("a sign-in at an Amazon Now search never leads to a third page load", () => {
   const { NOW_HOME, NOW_SEARCH } = require("../bridge.ts");
   const listing = `${NOW_SEARCH}&searchKeyword=milk`;

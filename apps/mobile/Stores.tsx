@@ -1032,6 +1032,8 @@ export function StorePage({
     verification.current?.cancel();
     verification.current = undefined;
     channel.current = "";
+    // An unanswered question about the page would hold back the next load.
+    identity.ask(null, page.uri, undefined, undefined);
     setSyncing(false);
     if (background) fallback("address", false, false, "page kept loading");
     else {
@@ -1041,6 +1043,11 @@ export function StorePage({
     }
     halted.current = true;
     return true;
+  }
+  /** Android can report one page's start twice: the second is taken back. */
+  function sameStart(url: string) {
+    const last = begun.current[`start ${url.split(/[?#]/)[0]}`];
+    if (last) last.count--;
   }
   function beginLocation(url: string) {
     // After a check, a refusal or a 503 nothing is read or pressed.
@@ -1099,19 +1106,28 @@ export function StorePage({
               geolocationEnabled: false,
             }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
-            if (same) return;
+            if (same) return sameStart(nativeEvent.url);
             if (nativeEvent.url) shown.current = nativeEvent.url;
+            // Counted before the page says whether it is a new one: a page that loads itself again may never say.
+            if (same === undefined && endless("start", nativeEvent.url)) return;
             if (sync && !design.ios && same === undefined) {
+              // After a check or a refusal nothing is put into Amazon's page.
+              const over = page.provider === "amazon-now" && halted.current;
               const from =
-                nativeEvent.url === activeUrl.current && channel.current;
+                !over &&
+                nativeEvent.url === activeUrl.current &&
+                channel.current;
               if (from) channel.current = randomUUID();
               const code = from ? { from, to: channel.current } : undefined;
               const decided = (is: boolean) => begin({ nativeEvent }, is);
-              identity.ask(storefront.current, page.uri, code, code && decided);
+              identity.ask(
+                over ? null : storefront.current,
+                page.uri,
+                code,
+                code && decided,
+              );
               if (code) return;
             }
-            // Once per page: the same one can report its start twice.
-            if (endless("start", nativeEvent.url)) return;
             dropSignIn();
             setLoaded(false);
             // Zepto's reload cut the first look off: once more, but never in a loop.
@@ -1690,8 +1706,10 @@ function HiddenPage({
       key={guestSearch}
       guestSearch={guestSearch}
       job={job}
+      starts={(by) => {
+        loads.current += by;
+      }}
       report={(id, event) => {
-        if (event.type === "loading") loads.current++;
         if (
           !guestSearch &&
           // From the results page it would be a third load, and the same page again.
@@ -1724,11 +1742,14 @@ function HiddenPage({
 function JobPage({
   job,
   guestSearch,
+  starts,
   report,
   switchAddress,
 }: {
   job: Job;
   guestSearch: string | undefined;
+  /** A page began to load, or that start was the same page once more. */
+  starts: (by: 1 | -1) => void;
   report: Report;
   switchAddress: ((url: string) => void) | undefined;
 }) {
@@ -1867,8 +1888,11 @@ function JobPage({
         : StyleSheet.absoluteFill,
     style: StyleSheet.absoluteFill,
     onLoadStart: function begin({ nativeEvent }, same?: boolean) {
-      if (same) started.current = nativeEvent.url;
-      if (same) return;
+      if (same) {
+        started.current = nativeEvent.url;
+        return starts(-1);
+      }
+      if (same === undefined) starts(1);
       if (same === false) injected.current = undefined;
       else if (!design.ios && channel.allows(nativeEvent.url)) {
         const decided = started.current
