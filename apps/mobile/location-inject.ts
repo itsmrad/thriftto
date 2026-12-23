@@ -22,6 +22,7 @@ import { placeShape, type ShareRule, traceLine } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
 import {
   mapAsks,
+  mapAway,
   mapCardWords,
   minutesMapPage,
   windowWords,
@@ -2187,6 +2188,9 @@ export function sync() {
    * it has to stand for longer. Everything else there is the user's.
    */
   function onMap() {
+    // At our row the store says so itself. Its two buttons there are the user's, too.
+    if (target.picked && !target.check && mapAway.test(boxSays(document.body)))
+      return finish("not-here");
     const button =
       target.picked && !target.check && !confirmed
         ? minutesConfirm()

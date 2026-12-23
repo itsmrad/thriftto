@@ -43,6 +43,7 @@ const steps = [
   "captcha",
   "blocked",
   "closed",
+  "not-here",
   "no-control",
   "signed-in",
   "unclear",

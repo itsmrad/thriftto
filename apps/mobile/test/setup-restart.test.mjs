@@ -1003,3 +1003,55 @@ test("restart: a screen reader hears no count of prices while the places are bei
   await ui.capture("blinkit", [milk(1, "blinkit")]);
   assert.ok(!ui.announced.slice(before).some((text) => /^0 prices/.test(text)));
 });
+
+test("a store that says it doesn't deliver to the place: its words, no price, and asked again only for a new place", async (t) => {
+  const first = await begin(t);
+  const minutes = "flipkart-minutes";
+  while (!pageOf(first, minutes))
+    await say(first, storeOf(setUps(first)[0].source.uri), "manual");
+  // A price it showed here before the set-up.
+  first.saved.set(
+    "thriftto.cart",
+    JSON.stringify([
+      {
+        key: `${minutes}:SAMPLE1234567890`,
+        provider: minutes,
+        productUrl:
+          "https://www.flipkart.com/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890",
+        productId: "SAMPLE1234567890",
+        label: "Sample Milk",
+        pack: "500 ml",
+        priceInr: "29",
+        quantity: 1,
+        added: 0,
+        pin: home.pin,
+        observedAt: "2026-01-01T08:00:00.000Z",
+      },
+    ]),
+  );
+  const ui = await reopen(t, first);
+  while (!pageOf(ui, minutes))
+    await say(ui, storeOf(setUps(ui)[0].source.uri), "manual");
+  await say(ui, minutes, "not-here");
+  await runOut(ui);
+  const says = /Flipkart Minutes doesn’t deliver to Test City/;
+  await openStores(ui);
+  assert.match(ui.labels().join(" | "), says);
+  assert.doesNotMatch(ui.text(), /Finish location on Flipkart Minutes/);
+  assert.equal(
+    JSON.parse(ui.saved.get("thriftto.cart"))[0].observedAt,
+    undefined,
+  );
+  assert.equal(times(ui, minutes), 1);
+  // Neither a new start of the app nor time asks the store again.
+  const again = await reopen(t, ui);
+  await again.tick(600_000);
+  assert.equal(times(again, minutes), 0);
+  await openStores(again);
+  assert.match(again.labels().join(" | "), says);
+  await newPlace(again);
+  // The cart has a line of the old PIN, so the app asks first.
+  await again.press("Switch to 560002");
+  while (!pageOf(again, minutes))
+    await say(again, storeOf(setUps(again)[0].source.uri), "manual");
+});

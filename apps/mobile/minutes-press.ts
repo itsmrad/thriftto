@@ -14,7 +14,13 @@ export const mapCardWords = new Set([
 
 /** Anywhere on that page these make "Confirm" more than a place: the user's to press. */
 export const mapAsks =
-  /\b(?:terms?|conditions?|policy|policies|privacy|agree\w*|accept\w*|consent\w*|allow\w*|notif\w*|whatsapp|sms|orders?|ordering|pay|pays|paying|payments?|buy|buying|purchas\w*|check ?out|sav(?:e|es|ed|ing|ings)|subscri\w*|log ?in|sign ?(?:in|up)|otp|phone|mobile|charges?|fees?|install|download|(?:not|(?:do|does|is|are|wo|ca)n['’ ]?t|unable to|cannot) (?:\w+ )?deliver\w*|not here yet|un ?serviceable|not (?:yet )?serviceable|not available|coming soon|be there soon)\b/i;
+  /\b(?:terms?|conditions?|policy|policies|privacy|agree\w*|accept\w*|consent\w*|allow\w*|notif\w*|whatsapp|sms|orders?|ordering|pay|pays|paying|payments?|buy|buying|purchas\w*|check ?out|sav(?:e|es|ed|ing|ings)|subscri\w*|log ?in|sign ?(?:in|up)|otp|phone|mobile|charges?|fees?|install|download|(?:not|\w+n['’ ]t|(?:do|does|is|are|wo|ca)nt|unable to|cannot) (?:\w+ )?deliver\w*|not here yet|un ?serviceable|not (?:yet )?serviceable|not available|coming soon|be there soon)\b/i;
+
+/**
+ * The store's own sentence in place of that card (seen 23 Dec 2026): it brings nothing to the place on the map.
+ * Only these words say so to the user; `mapAsks` also stops at words that merely sound like it.
+ */
+export const mapAway = /\bwe currently do not deliver at this location\b/i;
 
 /** What may stand beside a single suggestion in Minutes' window. Any other word may make it a saved address. */
 export const windowWords = [

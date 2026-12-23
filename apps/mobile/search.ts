@@ -205,7 +205,10 @@ export function parseConnected(raw: string | null): Provider[] {
 }
 
 type Closed = NonNullable<ReturnType<typeof closedMinutes>>;
-export type Connection = "connected" | "address" | "login" | "retry" | Closed;
+/** The store said itself that it doesn't deliver to this place. It stays so until the place changes or a new set-up. */
+export type Away = { status: "no_results"; says: "notHere"; place: string };
+export type Connection =
+  "connected" | "address" | "login" | "retry" | Closed | Away;
 export type Connections = Partial<Record<Provider, Connection>>;
 
 export function openStoreCount(states: Connections) {
@@ -285,6 +288,18 @@ export function restoreConnections(
           (provider === "flipkart-minutes" || provider === "amazon-now")
             ? "address"
             : state;
+      else if (
+        provider === "flipkart-minutes" &&
+        state &&
+        typeof state === "object" &&
+        "place" in state &&
+        typeof state.place === "string"
+      )
+        states[provider] = {
+          status: "no_results",
+          says: "notHere",
+          place: state.place,
+        };
       else if (
         provider === "flipkart-minutes" &&
         state &&
@@ -601,8 +616,8 @@ export type StoreResult = {
       unconfirmed?: { reason: Attention; url: string };
       says?: StoreSays;
     }
-  /** `says`: the store's own words for why there is nothing to compare. */
-  | { status: "no_results"; says?: StoreSays }
+  /** `says`: the store's own words for why there is nothing to compare. `place`: see `Away`. */
+  | { status: "no_results"; says?: StoreSays; place?: string }
   /**
    * `busy`: HTTP 503 or a page that stayed empty, so the set-up doesn't ask the store again by itself.
    * `share`: the place waits for the user's tap on the store's own "Share location".
@@ -661,12 +676,15 @@ export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
 };
 
 /** The chip of a store that answered without products. */
-export function emptyText(result: { says?: StoreSays }) {
+export function emptyText(result: { says?: StoreSays; place?: string }) {
   if (isHoursOnly(result.says)) {
     const [from, to] = result.says.slice("hoursOnly:".length).split("-");
     return `BigBasket delivers in ${from === to ? `about ${from}` : `${from} to ${to}`} ${to === "1" ? "hour" : "hours"} here`;
   }
-  if (result.says === "notHere") return "JioMart doesn’t deliver here";
+  if (result.says === "notHere")
+    return result.place === undefined
+      ? "JioMart doesn’t deliver here"
+      : `Doesn’t deliver to ${result.place}`;
   return result.says ? "Only later delivery for this search" : "No matches";
 }
 

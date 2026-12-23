@@ -402,7 +402,7 @@ test('Minutes: a "Confirm" that the store takes away after a second is not press
     },
   });
   assert.deepEqual(page.pressed, []);
-  assert.equal(page.state, "manual");
+  assert.equal(page.state, "not-here");
   // Nor while both stand there.
   assert.deepEqual(onMap(mapPage(card(), sorry)).pressed, []);
   for (const said of [
@@ -413,6 +413,8 @@ test('Minutes: a "Confirm" that the store takes away after a second is not press
     "This location is unserviceable",
     "Delivery is not available here",
     "Coming soon to your area",
+    "We couldn't deliver here",
+    "We haven’t started delivering here",
   ])
     assert.deepEqual(
       onMap(mapPage(card(), `<div box="0 60 300 20">${said}</div>`)).pressed,
@@ -420,8 +422,25 @@ test('Minutes: a "Confirm" that the store takes away after a second is not press
       said,
     );
   // Words that only sound like it.
-  const current = `<div box="0 60 300 20">Current delivery location</div>`;
-  assert.deepEqual(onMap(mapPage(card(), current)).pressed, ["confirm"]);
+  for (const said of [
+    "Current delivery location",
+    "Convenient delivery",
+    "Instant delivery",
+  ])
+    assert.deepEqual(
+      onMap(mapPage(card(), `<div box="0 60 300 20">${said}</div>`)).pressed,
+      ["confirm"],
+      said,
+    );
+  // Only the store's own sentence, at our row, says it doesn't deliver: a slow card, other words,
+  // and a map that the user brought up say nothing about our place.
+  for (const [name, page] of [
+    ["no card yet", onMap(mapPage(""))],
+    ["other words", onMap(mapPage(card(), "<div>Coming soon</div>"))],
+    ["not our row", onMap(mapPage(sorry), { target: { picked: false } })],
+    ["the user's Done", onMap(mapPage(sorry), { target: { check: true } })],
+  ])
+    assert.equal(page.state, "manual", name);
 });
 
 test('Minutes: a card that shows anything else keeps "Confirm" for the user', () => {

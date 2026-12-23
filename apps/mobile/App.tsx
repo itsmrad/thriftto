@@ -658,7 +658,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   }
   const minutes = states["flipkart-minutes"];
   useEffect(() => {
-    if (typeof minutes !== "object") return;
+    if (typeof minutes !== "object" || !("until" in minutes)) return;
     const timer = setTimeout(
       () => {
         // Open again, so it needs a check. It stays known, unlike a store the user disconnects.
@@ -2378,7 +2378,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                   !turnedAway.current;
                 answered(provider, keep ? undefined : outcome);
                 // Its place is lost for good, so a price from before the app was opened doesn't come back.
-                if (again) dropPrices(provider);
+                // Nor any price of a store that says it doesn't deliver there.
+                if (again || (typeof state === "object" && "place" in state))
+                  dropPrices(provider);
                 if (!keep && !instamartRefused(provider, outcome))
                   failStore(
                     provider,
@@ -2563,11 +2565,13 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
               setSynced((previous) =>
                 previous.filter((store) => store !== page.provider),
               );
+            if (typeof state === "object" && "place" in state)
+              dropPrices(page.provider);
             // A failed check says nothing about prices read before it, unless the store asks for its place.
             if (
               connected.includes(page.provider) &&
               pricesRead.current.has(page.provider) &&
-              outcome.status !== "closed" &&
+              typeof state !== "object" &&
               !(outcome.status === "attention" && outcome.reason === "location")
             ) {
               // Kept, but not read again by the app: the store wants a sign-in first.

@@ -93,7 +93,7 @@ function StoreStrip({
               accessibilityLabel={
                 on && !ticked
                   ? STORES[provider].name
-                  : `${STORES[provider].name}, ${typeof state === "object" ? `closed · opens ${state.opens}` : on ? "connected" : attention ? "needs attention" : "not connected"}`
+                  : `${STORES[provider].name}, ${typeof state === "object" ? ("opens" in state ? `closed · opens ${state.opens}` : `doesn’t deliver to ${state.place}`) : on ? "connected" : attention ? "needs attention" : "not connected"}`
               }
               onPress={manage}
               style={s.store}
@@ -118,7 +118,7 @@ function StoreStrip({
                 </View>
               )}
               <Text numberOfLines={1} style={[s.storeName, !on && s.muted]}>
-                {typeof state === "object"
+                {typeof state === "object" && "opens" in state
                   ? `Opens ${state.opens}`
                   : (short[provider] ?? STORES[provider].name)}
               </Text>

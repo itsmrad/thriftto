@@ -722,7 +722,9 @@ const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
 export function connectionLabel(provider: Provider, state: Connection) {
   const name = STORES[provider].name;
   if (typeof state === "object")
-    return `${name} is closed · opens ${state.opens}`;
+    return "opens" in state
+      ? `${name} is closed · opens ${state.opens}`
+      : `${name} doesn’t deliver to ${state.place}`;
   switch (state) {
     case "address":
       return `Set your delivery address on ${name}`;
@@ -1670,6 +1672,24 @@ export function StorePage({
                 setNotice({
                   text: connectionLabel(page.provider, closed),
                   short: `Closed · opens ${closed.opens}`,
+                });
+                return;
+              }
+              if (state === "not-here") {
+                const away = {
+                  status: "no_results",
+                  says: "notHere",
+                  place: locality ?? "",
+                } as const;
+                // On the open page the user may still pick another address there and tap Done.
+                if (background) {
+                  settled.current = true;
+                  logLeftSync(page.provider, "doesn't deliver here");
+                }
+                unverified(away, away);
+                setNotice({
+                  text: connectionLabel(page.provider, away),
+                  short: "Doesn’t deliver here",
                 });
                 return;
               }
