@@ -303,6 +303,37 @@ test("opening Instamart's page drops an earlier Signed in", async (t) => {
   assert.doesNotMatch(ui.label(/^Instamart,/).accessibilityLabel, /Signed/);
 });
 
+/** The reader's answer for a page without products that offers a sign-in twice. */
+const unproven = JSON.stringify({
+  type: "thriftto-capture",
+  page: "ok",
+  candidates: [],
+  diagnostic: { cards: 0, reason: "searchIncomplete", facts: "offers" },
+});
+
+test("a page that may be a sign-in wall didn't load: never no matches, and its store can be opened from there", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", unproven);
+  assert.doesNotMatch(ui.text(), /No match/);
+  // Zepto and the five that were never set up.
+  assert.match(ui.text(), /Not compared: 6 stores/);
+  assert.deepEqual(claims(ui), []);
+  // From the results.
+  await ui.press(/^Zepto: The store page didn’t load/);
+  assert.ok(uris(ui).some((uri) => uri.startsWith("https://www.zepto.com/")));
+  ui.label("Done with Zepto");
+  await ui.press("Close Zepto");
+  // From the store list, for the check again and as the store's own page.
+  await openStores(ui);
+  await ui.press(/^Zepto, The store page didn’t load/);
+  ui.label("Done with Zepto");
+  await ui.press("Close Zepto");
+  if (!has(ui, "Close store list")) await openStores(ui);
+  ui.label("Check sign-in on Zepto");
+});
+
 test("search reports a store refusal and login gate", async (t) => {
   const ui = await launch(t);
   await ui.search();

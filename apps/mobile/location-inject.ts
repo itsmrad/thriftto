@@ -621,6 +621,7 @@ function sync() {
     sharedHeader() !== undefined;
   let allowed = false;
   let headerWaits = 0;
+  let signIns = 0;
   let stable: HTMLElement | undefined;
   let interrupted = false;
   document.addEventListener(
@@ -846,12 +847,6 @@ function sync() {
         )
       );
     });
-    if (
-      visible(
-        "input[type=password],input[autocomplete=one-time-code],input[type=tel]",
-      ).some((el) => !fields.includes(el))
-    )
-      return finish("login");
     const field = fields[0] as HTMLInputElement | undefined;
     const savedChoices = saved
       ? visible(
@@ -891,6 +886,17 @@ function sync() {
           (child) => child !== el && el.contains(child) && matches(child, true),
         ),
     );
+    // A page can offer a sign-in beside its address: only one with nothing else to use asks for it.
+    if (
+      !chips.length &&
+      !field &&
+      !savedRows.length &&
+      visible(
+        "input[type=password],input[autocomplete=one-time-code],input[type=tel]",
+      ).length
+    )
+      return ++signIns < 3 ? setTimeout(step, 300) : finish("login");
+    signIns = 0;
     const closed = !dialogs.length && !field && !savedRows.length;
     if (ticks > 36)
       return finish(

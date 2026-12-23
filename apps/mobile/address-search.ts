@@ -47,8 +47,8 @@ function sheet(dialog: HTMLElement): Page | undefined {
   if (fields.includes("login") && !fields.includes("location")) return "login";
   const labels = [dialog, ...inside("input,button,[role=button],label")];
   // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden controls in rendered dialogs.
-  const shown = dialog.innerText ?? dialog.textContent ?? "";
-  const text = noMail(`${shown} ${labels.map(names).join(" ")}`);
+  const said = dialog.innerText ?? dialog.textContent ?? "";
+  const text = noMail(`${said} ${labels.map(names).join(" ")}`);
   if (
     fields.includes("location") ||
     dialog.matches(gate) ||
@@ -64,6 +64,16 @@ function sheet(dialog: HTMLElement): Page | undefined {
     return "login";
 }
 
+const shown = (selector: string) =>
+  [...document.querySelectorAll<HTMLElement>(selector)].filter(visible);
+const secret = 'input[type="password"],input[autocomplete="one-time-code"]';
+/** For the development log: what on the page speaks of a sign-in, without a word of it. */
+export const signInFacts = () => ({
+  secret: shown(secret).length > 0,
+  sheet: shown(dialogs).length > 0,
+  field: shown("input").some((field) => asks(field) === "login"),
+});
+
 export function interruption(): Page | undefined {
   if (
     document.querySelector(
@@ -71,19 +81,14 @@ export function interruption(): Page | undefined {
     )
   )
     return "captcha";
-  const any = (selector: string) =>
-    [...document.querySelectorAll(selector)].some(visible);
-  if (any('input[type="password"],input[autocomplete="one-time-code"]'))
-    return "login";
-  const sheets = [...document.querySelectorAll<HTMLElement>(dialogs)]
-    .filter(visible)
-    .map(sheet);
+  if (shown(secret).length) return "login";
+  const sheets = shown(dialogs).map(sheet);
   if (sheets.includes("login")) return "login";
   if (
     sheets.includes("location") ||
-    any(
+    shown(
       '[data-testid="address-gate"],[data-testid="location-gate"],[data-testid="select-address"],[data-testid="address-picker"],[data-testid="location-picker"]',
-    )
+    ).length
   )
     return "location";
 }

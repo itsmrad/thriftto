@@ -760,6 +760,75 @@ test("the development log says what a header shows, as yes or no", () => {
   assert.equal(facts("Sector 5, 201301"), "pinShown areaPart");
 });
 
+/** Zepto's page with these parts; `wait` runs before each further look. */
+function signInLooks(
+  html: string,
+  { check = false, wait = (_: Document) => {} } = {},
+) {
+  const { document, window: dom } = parseHTML(
+    `<html><body>${html}</body></html>`,
+  );
+  const posted: string[] = [];
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  const href = "https://example.com/";
+  let looks = 1;
+  runInNewContext(locationScript, {
+    window,
+    top: window,
+    document,
+    location: { href, pathname: "/" },
+    target: { provider: "zepto", ...area, url: href, token: "test", check },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => {
+      looks++;
+      wait(document);
+      fn();
+    },
+  });
+  return [posted.at(-1)?.replace("thriftto-location:test:", ""), looks];
+}
+
+test("setting the location ends as a sign-in only when the page has nothing else to use, three looks in a row", () => {
+  const phone = '<input type="tel" aria-label="Phone">';
+  const header = (text: string) =>
+    `<h3 data-testid="user-address">${text}</h3>`;
+  for (const check of [false, true])
+    for (const field of [
+      phone,
+      '<input type="password">',
+      '<input autocomplete="one-time-code">',
+    ])
+      assert.deepEqual(signInLooks(field, { check }), ["login", 3], field);
+  // The address stands beside it, or comes at the third look.
+  assert.deepEqual(signInLooks(`${header(area.pin)}${phone}`), ["synced", 1]);
+  let waits = 0;
+  assert.deepEqual(
+    signInLooks(phone, {
+      wait: (document) => {
+        if (++waits === 2)
+          document.body.insertAdjacentHTML("beforeend", header(area.pin));
+      },
+    }),
+    ["synced", 3],
+  );
+  // Beside a place that isn't proven it is neither a sign-in nor a success.
+  assert.equal(
+    signInLooks(`${header("Other Area")}${phone}`, { check: true })[0],
+    "unknown",
+  );
+});
+
 /** The user picks a place in Zepto's own list by hand, then "Done" reads the header. */
 function pickByHand(options: {
   /** What stands in the list; the tap goes to `[data-tap]`. */

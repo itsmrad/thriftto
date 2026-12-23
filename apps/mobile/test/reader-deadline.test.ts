@@ -419,6 +419,41 @@ test("prices on the page that nobody could read show in the technical line", (t)
   assert.doesNotMatch(read("<p>Nothing here</p>").diagnostic ?? "", /unread/);
 });
 
+test("the development log names the sign-in rule and what stood on the page, without a word of it", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  const facts = (html: string) => {
+    lines.length = 0;
+    play(t, {
+      provider: "instamart",
+      ends: [1_000],
+      page: () => `${html} <p>Hello Private Person</p>`,
+    });
+    return lines.map((line) => / · sign-in: (.*?) · loads/.exec(line)?.[1]);
+  };
+  const wall = "<p>Log in to continue</p>";
+  assert.deepEqual(facts(wall), [], "nothing outside development");
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  for (const [html, expected] of [
+    [wall, "words"],
+    ['<input type="password">', "field field unread"],
+    ['<div role="dialog"><input type="tel"></div>', "sheet sheet field unread"],
+    ['<div role="dialog">Sign in</div>', "sheet sheet unread"],
+    ["<p>Log in</p> <p>Log in</p> <p>₹30</p>", "offers rupee"],
+    [
+      '<div role="dialog">Your address. Log in</div>',
+      "none sheet unread address",
+    ],
+    ["<p>Nothing here</p>", "none"],
+  ] as const) {
+    assert.deepEqual(facts(html), [expected], html);
+    assert.doesNotMatch(lines.join(), /private|your address|nothing here/i);
+  }
+  // Products need no such line.
+  assert.deepEqual(facts(listing("instamart", 2)), [undefined]);
+});
+
 test("the development log says how often a page loaded and its last error status", (t) => {
   const lines: string[] = [];
   t.mock.method(console, "log", (line: string) => lines.push(line));

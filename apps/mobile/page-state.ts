@@ -7,6 +7,9 @@ export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
 export const signInWall =
   /\b(?:log|sign)[- ]?in (?:or (?:sign|log)[- ]?(?:up|in) )?to (?:continue|proceed|(?:see|view|check) (?:the |our |all )?(?:prices?|products?|items?|results))\b/i;
 
+export const addressPrompt =
+  /(?:select|enter|detect|choose|set|add) (?:your )?(?:delivery )?(?:location|address|pincode)/i;
+
 /** `ended`: this is the last look. */
 export function pageState(found: number, ended = false): Page {
   if (
@@ -54,12 +57,6 @@ export function pageState(found: number, ended = false): Page {
     /\bre-?check your (?:delivery )?address\b[^.]{0,30}\bdeliver/.test(text)
   )
     return "location";
-  if (
-    !found &&
-    /(?:select|enter|detect|choose|set|add) (?:your )?(?:delivery )?(?:location|address|pincode)/.test(
-      text,
-    )
-  )
-    return "location";
+  if (!found && addressPrompt.test(text)) return "location";
   return "ok";
 }

@@ -1,5 +1,5 @@
 import type { PageRead } from "@thriftto/capture";
-import { interruption, minutesListing } from "./address-search";
+import { interruption, minutesListing, signInFacts } from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
 import {
   NOW_HOME,
@@ -10,7 +10,7 @@ import {
 import { storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { minutesBanner } from "./minutes-hours";
-import { pageState, signInWall } from "./page-state";
+import { addressPrompt, pageState, signInWall } from "./page-state";
 import { capturePath } from "./paths";
 import { observeSession } from "./session";
 import { readerFor } from "./store-parser";
@@ -158,6 +158,7 @@ function poll() {
     initialDocument.body?.innerText ?? "";
   let page = state ?? pageState(found, elapsed >= wait);
   if (!current()) return;
+  let rule = page === "login" ? "path" : "none";
   // An address prompt beside it changes nothing: without the sign-in there are no prices.
   // Amazon Now has such words above its products, too, so there they prove nothing.
   if (
@@ -167,8 +168,10 @@ function poll() {
     elapsed >= full &&
     (page === "ok" || page === "location") &&
     signInWall.test(rendered())
-  )
+  ) {
     page = "login";
+    rule = "words";
+  }
   const blinkit =
     url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
   const bigbasketEmpty =
@@ -222,6 +225,23 @@ function poll() {
       ? "searchIncomplete"
       : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
         "none");
+  // Which rule spoke, and what stood on the page. The app writes it to the development log only.
+  const facts = () => {
+    const { secret, sheet, field } = signInFacts();
+    if (gate === "login") rule = secret ? "field" : "sheet";
+    else if (unproven) rule = "offers";
+    return [
+      rule,
+      sheet && "sheet",
+      field && "field",
+      // Behind a sheet or field the page's own text stays unread.
+      gate ? "unread" : rendered().includes("₹") && "rupee",
+      (page === "location" || (!gate && addressPrompt.test(rendered()))) &&
+        "address",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
   const provider = blinkit ? "blinkit" : storeHost(url.hostname);
   const message = JSON.stringify({
     type: "thriftto-capture",
@@ -242,6 +262,7 @@ function poll() {
             ...(page === "ok" &&
               !seen &&
               rendered().includes("₹") && { unread: true }),
+            ...((page !== "ok" || !seen) && { facts: facts() }),
           },
         }
       : {}),
