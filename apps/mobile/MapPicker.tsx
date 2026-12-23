@@ -461,7 +461,8 @@ const s = StyleSheet.create({
     borderRadius: radius.l,
   },
   input: { ...type.body, flex: 1, minHeight: design.target, color: c.ivory },
-  map: { flex: 1, backgroundColor: c.raised, minHeight: 100 },
+  // Room for two lines of the largest text in the button on it.
+  map: { flex: 1, backgroundColor: c.raised, minHeight: 148 },
   suggestions: {
     position: "absolute",
     top: 0,
