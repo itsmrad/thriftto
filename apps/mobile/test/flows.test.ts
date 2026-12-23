@@ -1883,10 +1883,10 @@ test("guest onboarding walks through unconnected stores and offers login only wh
   );
   press("Connect next: Instamart");
   press("BigBasket, Set location");
-  press("Amazon Now, Sign in");
+  press("Amazon Now, Set location");
   assert.deepEqual(
     open.mock.calls.map((call) => call.arguments[0].mode),
-    ["address", "address", "connect"],
+    ["address", "address", "address"],
   );
   act(() => renderer.unmount());
 });
@@ -1907,7 +1907,7 @@ test("away from iPhone, Disconnect points to the store's page without the iPhone
   act(() => renderer.unmount());
 });
 
-test("Minutes offers a login shortcut beside its location setup", () => {
+test("Minutes location setup has no sign-in offer in the store list", () => {
   const open = test.mock.fn();
   const { renderer, press } = renderScreen(
     "Stores",
@@ -1921,14 +1921,36 @@ test("Minutes offers a login shortcut beside its location setup", () => {
     {},
     "ConnectStores",
   );
-  press("Sign in to Flipkart for Minutes prices");
   assert.equal(
-    open.mock.calls[0]?.arguments[0].uri,
-    "https://www.flipkart.com/account/login",
+    renderer.root.findAllByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    }).length,
+    0,
   );
   press("Flipkart Minutes, Set location");
-  assert.equal(open.mock.calls[1]?.arguments[0].mode, "address");
+  assert.equal(open.mock.calls[0]?.arguments[0].mode, "address");
   act(() => renderer.unmount());
+});
+
+test("Minutes offers saved-address sign-in only on its open location page", () => {
+  const page = require("../search.ts").setupPage("flipkart-minutes", "address");
+  const label = "Sign in to Flipkart for your saved addresses, optional";
+  for (const [session, count] of [
+    ["guest", 1],
+    ["signed-in", 0],
+  ] as const) {
+    const { renderer } = renderScreen(
+      "Stores",
+      { page, session },
+      {},
+      "StorePage",
+    );
+    assert.equal(
+      renderer.root.findAllByProps({ accessibilityLabel: label }).length,
+      count,
+    );
+    act(() => renderer.unmount());
+  }
 });
 
 test("first-run sync leaves Instamart for a visible visit", () => {
@@ -3422,9 +3444,9 @@ test("a store with a matching price counts, whatever else can’t be confirmed",
   }
 });
 
-test("a disconnected Minutes location gate offers Flipkart sign-in without replacing the address picker", () => {
+test("a disconnected Minutes location gate has no sign-in offer in results", () => {
   const fix = test.mock.fn();
-  const { renderer, press } = renderScreen(
+  const { renderer } = renderScreen(
     "Stores",
     {
       connected: [],
@@ -3443,10 +3465,11 @@ test("a disconnected Minutes location gate offers Flipkart sign-in without repla
     {},
     "Results",
   );
-  press("Sign in to Flipkart for Minutes prices");
-  assert.deepEqual(
-    [...(fix.mock.calls[0]?.arguments ?? [])],
-    ["flipkart-minutes", "https://www.flipkart.com/account/login", "fix"],
+  assert.equal(
+    renderer.root.findAllByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    }).length,
+    0,
   );
   act(() => renderer.unmount());
 });
@@ -4754,9 +4777,9 @@ test("two store names always share the attention line", () => {
   act(() => wide.renderer.unmount());
 });
 
-test("priced results keep store notices and the Minutes sign-in button out of the sideways strip", () => {
+test("priced results keep store notices without a Minutes sign-in offer", () => {
   const fix = test.mock.fn();
-  const { renderer, press } = renderScreen(
+  const { renderer } = renderScreen(
     "Stores",
     {
       connected: ["blinkit"],
@@ -4787,10 +4810,11 @@ test("priced results keep store notices and the Minutes sign-in button out of th
     JSON.stringify(renderer.toJSON()),
     /Flipkart Minutes: Set your delivery address on Flipkart Minutes/,
   );
-  press("Sign in to Flipkart for Minutes prices");
-  assert.deepEqual(
-    [...(fix.mock.calls[0]?.arguments ?? [])],
-    ["flipkart-minutes", "https://www.flipkart.com/account/login", "fix"],
+  assert.equal(
+    renderer.root.findAllByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    }).length,
+    0,
   );
   act(() => renderer.unmount());
 });

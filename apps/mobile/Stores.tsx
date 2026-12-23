@@ -396,9 +396,6 @@ export type Visible = {
   mode: "connect" | "address" | "fix" | "buy" | "checkout" | "session";
 };
 
-const minutesSignIn = "Sign in to Flipkart for Minutes prices";
-const minutesLogin = "https://www.flipkart.com/account/login";
-
 export function connectionLabel(provider: Provider, state: Connection) {
   const name = STORES[provider].name;
   if (typeof state === "object")
@@ -407,9 +404,7 @@ export function connectionLabel(provider: Provider, state: Connection) {
     case "address":
       return `Set your delivery address on ${name}`;
     case "login":
-      return provider === "flipkart-minutes"
-        ? minutesSignIn
-        : `Sign in to ${name}`;
+      return `Sign in to ${name}`;
     case "retry":
       return "Retry";
     case "connected":
@@ -419,6 +414,7 @@ export function connectionLabel(provider: Provider, state: Connection) {
 
 export function StorePage({
   observe,
+  session,
   displayArea,
   background = false,
   synced,
@@ -439,6 +435,7 @@ export function StorePage({
 }: {
   displayArea?: Area | undefined;
   observe?: ReturnType<typeof useConnected>["observe"];
+  session?: Session | "price-gate" | undefined;
   background?: boolean;
   synced?: () => void;
   /** The store took the location; only its prices are left to check. */
@@ -479,6 +476,7 @@ export function StorePage({
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [notice, setNotice] = useState("");
+  const [knownSignedIn, setKnownSignedIn] = useState(false);
   const verification = useRef<ReturnType<typeof startSearch> | undefined>(
     undefined,
   );
@@ -878,6 +876,7 @@ export function StorePage({
               if (state === "session:unclear")
                 return observe?.(page.provider, "recheck");
               if (state === "session:guest" || state === "session:signed-in") {
+                setKnownSignedIn(state === "session:signed-in");
                 if (accountOnly)
                   setNotice(state === "session:guest" ? "Guest" : "Signed in");
                 observe?.(
@@ -1175,24 +1174,35 @@ export function StorePage({
               </Button>
             </>
           )}
-          {guest && (
-            <Button
-              disabled={!loaded || !!jobs.length || syncing}
-              accessibilityLabel={`Sign in on ${name} for saved addresses and faster checkout`}
-              onPress={() => {
-                setNotice(
-                  `Use ${name}’s sign-in option, then set your delivery location.`,
-                );
-                storefront.current?.injectJavaScript(
-                  openStoreControl(page.provider, "login"),
-                );
-              }}
-            >
-              <Text style={s.action}>
-                Sign in for saved addresses and faster checkout
-              </Text>
-            </Button>
-          )}
+          {guest &&
+            (page.provider !== "flipkart-minutes" ||
+              (!knownSignedIn &&
+                session !== "signed-in" &&
+                !settled.current &&
+                !jobs.length)) && (
+              <Button
+                disabled={!loaded || !!jobs.length || syncing}
+                accessibilityLabel={
+                  page.provider === "flipkart-minutes"
+                    ? "Sign in to Flipkart for your saved addresses, optional"
+                    : `Sign in on ${name} for saved addresses and faster checkout`
+                }
+                onPress={() => {
+                  setNotice(
+                    `Use ${name}’s sign-in option, then set your delivery location.`,
+                  );
+                  storefront.current?.injectJavaScript(
+                    openStoreControl(page.provider, "login"),
+                  );
+                }}
+              >
+                <Text style={s.action}>
+                  {page.provider === "flipkart-minutes"
+                    ? "Sign in for saved addresses"
+                    : "Sign in for saved addresses and faster checkout"}
+                </Text>
+              </Button>
+            )}
           {!!notice && (
             <Text accessibilityLiveRegion="polite" style={s.note}>
               {notice}
@@ -1803,9 +1813,14 @@ export function ConnectStores({
   }
   function setup(provider: Provider) {
     const access = accessFor(provider);
-    if (provider === "flipkart-minutes" && access === "login")
-      return open({ provider, uri: minutesLogin, mode: "connect" });
     const result = results[provider];
+    if (
+      provider === "flipkart-minutes" &&
+      access === "login" &&
+      typeof result === "object" &&
+      "url" in result
+    )
+      return open({ provider, uri: result.url, mode: "fix" });
     if (instamartRefused(provider, result))
       return open(setupPage(provider, "address"));
     if (access === "retry" && typeof result === "object" && "url" in result)
@@ -1890,7 +1905,13 @@ export function ConnectStores({
               ? "Guest"
               : session === "price-gate" && !on
                 ? "Sign in required for prices"
-                : "Sign-in status unknown";
+                : !on &&
+                    access === "address" &&
+                    !result &&
+                    (provider === "flipkart-minutes" ||
+                      provider === "amazon-now")
+                  ? "Status unknown"
+                  : "Sign-in status unknown";
         // A failed search never reads "Connected", and a check or a refusal shows either way.
         const failed = on || stopped(result) ? attention : undefined;
         const state = pending.includes(provider)
@@ -1905,8 +1926,7 @@ export function ConnectStores({
               ? connectionLabel(provider, access)
               : {
                   address: "Set location",
-                  login:
-                    provider === "flipkart-minutes" ? minutesSignIn : "Sign in",
+                  login: "Sign in",
                   retry: "Retry",
                   connected: "Connected",
                 }[access];
@@ -1969,18 +1989,6 @@ export function ConnectStores({
                 </Text>
               </Button>
             )}
-            {provider === "flipkart-minutes" &&
-              access === "address" &&
-              !pending.includes(provider) && (
-                <Button
-                  accessibilityLabel={minutesSignIn}
-                  onPress={() =>
-                    open({ provider, uri: minutesLogin, mode: "connect" })
-                  }
-                >
-                  <Text style={s.action}>Sign in</Text>
-                </Button>
-              )}
             {on && (
               <Button
                 accessibilityLabel={`Disconnect ${name}`}
@@ -2085,9 +2093,7 @@ export function Results({
     const address = issue?.address || access === "address" || retrySetup;
     fix(
       provider,
-      (provider === "flipkart-minutes" && access === "login"
-        ? minutesLogin
-        : issue?.url) ??
+      issue?.url ??
         (address ? ADDRESS_PAGES[provider] : undefined) ??
         STORES[provider].start,
       address ? "address" : "fix",
@@ -2117,21 +2123,11 @@ export function Results({
   else if (searching) heldSlot.current = true;
   const reserveAttention =
     hasProducts && (Boolean(attention) || searching || heldSlot.current);
-  const details = issues.map(({ provider, hint, address }) => (
+  const details = issues.map(({ provider, hint }) => (
     <View key={provider} style={s.detail}>
       <Text style={[s.note, s.warn]}>
         {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
       </Text>
-      {provider === "flipkart-minutes" &&
-        address &&
-        !connected.includes(provider) && (
-          <Button
-            accessibilityLabel={minutesSignIn}
-            onPress={() => fix(provider, minutesLogin, "fix")}
-          >
-            <Text style={s.action}>{minutesSignIn}</Text>
-          </Button>
-        )}
     </View>
   ));
   return (

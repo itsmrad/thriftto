@@ -1856,6 +1856,7 @@ function Compare() {
       {page && (
         <StorePage
           observe={observe}
+          session={sessions?.[page.provider]}
           displayArea={area}
           synced={() => markSynced(page.provider)}
           pin={area?.pin}

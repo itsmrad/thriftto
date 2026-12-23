@@ -29,7 +29,9 @@ test("Minutes and Now start at the address page, including legacy Minutes login"
     assert.equal(setupPage(provider).mode, "address");
   }
   assert.equal(
-    restoreConnections('{"flipkart-minutes":"login"}', null, null)["flipkart-minutes"],
+    restoreConnections('{"flipkart-minutes":"login"}', null, null)[
+      "flipkart-minutes"
+    ],
     "address",
   );
 });
