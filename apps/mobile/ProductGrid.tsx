@@ -234,16 +234,6 @@ export function GridSkeleton({
   );
 }
 
-/** Lines for this product in cart order: + and − repeat the most recent choice. */
-function productLines(cart: readonly CartItem[], product: ProductPacks) {
-  const lines = new Set(
-    product.packs.flatMap((pack) =>
-      pack.items[0] ? cartLines(cart, pack.items[0], pack.pack) : [],
-    ),
-  );
-  return cart.filter((entry) => lines.has(entry));
-}
-
 export function ProductTile({
   product,
   cart,
@@ -279,7 +269,8 @@ export function ProductTile({
   const unsure = !!low && !best;
   const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
   const shown = low?.item ?? first;
-  const lines = productLines(cart, product);
+  // Only the shown pack's, so + and − never change another pack. They repeat the most recent choice.
+  const lines = cartLines(cart, first, pack.pack);
   const last = lines.at(-1);
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
   const store = low && STORES[low.item.provider].name;

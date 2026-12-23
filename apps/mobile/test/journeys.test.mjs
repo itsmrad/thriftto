@@ -677,6 +677,92 @@ test("the add sheet keeps the amount and the pin of a chosen store that is the o
   await ui.press("Add 2 Amul Toned Milk, 500 ml, Zepto, ₹60");
   assert.deepEqual(saved(ui), [["zepto", "500 ml", "30", 2, true]]);
 });
+/** The same milk in another pack, with its own product number. */
+const litre = (store, price, available) => ({
+  ...milk(store, 5, price, available),
+  label: names[0],
+  variant: names[0],
+  pack: "1 l",
+});
+/** What the one card says, up to its store. */
+const card = (ui) =>
+  ui
+    .labels()
+    .filter((l) => /^Amul Toned Milk, .*₹\d+, .*on (Blinkit|Zepto)/.test(l))
+    .map((l) => l.replace(/( on \w+).*/, "$1"));
+/** The card shows Blinkit's litre, then Zepto answers with a cheaper half litre. */
+const latePack = async (t, ...more) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [litre("blinkit", 60)]);
+  assert.deepEqual(card(ui), ["Amul Toned Milk, 1 l, ₹60, on Blinkit"]);
+  await ui.capture("zepto", [milk("zepto", 0, 32), ...more]);
+  return ui;
+};
+test("a shown card and its add sheet keep their pack when a store answers late", async (t) => {
+  const ui = await latePack(t);
+  assert.deepEqual(card(ui), ["Amul Toned Milk, 1 l, ₹60, on Blinkit"]);
+  await ui.press("Add Amul Toned Milk, 1 l, 2 options");
+  assert.ok(ui.label("1 l").accessibilityState.checked);
+  await ui.press("Add 1 Amul Toned Milk, 1 l, Blinkit, ₹60");
+  assert.deepEqual(saved(ui), [["blinkit", "1 l", "60", 1, undefined]]);
+});
+test("the page of a shown card opens on its pack after a store answered late", async (t) => {
+  const ui = await latePack(t);
+  await ui.press(/^Amul Toned Milk, 1 l, ₹60/);
+  await ui.press("Add Amul Toned Milk from Blinkit");
+  assert.deepEqual(
+    saved(ui).map(([store, pack]) => [store, pack]),
+    [["blinkit", "1 l"]],
+  );
+});
+test("a late price for the shown pack still fills in, and its lowest is that pack's", async (t) => {
+  const ui = await latePack(t, litre("zepto", 58));
+  assert.deepEqual(card(ui), [
+    "Amul Toned Milk, 1 l, ₹58, lowest of the 2 stores checked on Zepto",
+  ]);
+});
+test("a late pack that is in the cart doesn't turn the shown card into its stepper", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 32)]);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.search();
+  await ui.capture("blinkit", [litre("blinkit", 60)]);
+  await ui.capture("zepto", [milk("zepto", 0, 32)]);
+  assert.ok(!ui.labels().some((l) => /^(Add one more|Remove one)/.test(l)));
+  await ui.press("Add Amul Toned Milk, 1 l, 2 options");
+  await ui.press(/^Add 1 Amul Toned Milk, 1 l/);
+  await ui.press("Add one more Amul Toned Milk, 1 l, auto-adjust");
+  assert.deepEqual(
+    saved(ui).map(([, pack, , quantity]) => [pack, quantity]),
+    [
+      ["500 ml", 1],
+      ["1 l", 2],
+    ],
+  );
+});
+test("a new sort or search picks a card's pack again", async (t) => {
+  const ui = await latePack(t);
+  const half = ["Amul Toned Milk, 500 ml, ₹32, on Zepto"];
+  await ui.press("Sort by price");
+  assert.deepEqual(card(ui), half);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 32)]);
+  await ui.capture("blinkit", [litre("blinkit", 20)]);
+  assert.deepEqual(card(ui), half);
+  await ui.press("Sort by price");
+  assert.deepEqual(card(ui), ["Amul Toned Milk, 1 l, ₹20, on Blinkit"]);
+});
+test("a card whose pack no store has in stock gives way to one that can be bought", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [litre("blinkit", 60, false)]);
+  ui.label("Amul Toned Milk, 1 l, out of stock");
+  await ui.capture("zepto", [milk("zepto", 0, 32)]);
+  assert.deepEqual(card(ui), ["Amul Toned Milk, 500 ml, ₹32, on Zepto"]);
+});
 test("grid ranks fresh offers", async (t) => {
   const ui = await results(t);
   await ui.press("Sort by price");
@@ -5318,6 +5404,17 @@ for (const [opener, close] of [
       assert.equal(has(ui, close), both);
       await stays();
     });
+
+test("a card whose pack is gone from all stores shows the one there is", async (t) => {
+  const ui = await inGurugram(t);
+  await visitBlinkit(ui);
+  await ui.search();
+  await ui.capture("blinkit", [litre("blinkit", 60)]);
+  await ui.capture("zepto", [milk("zepto", 0, 32)]);
+  assert.deepEqual(card(ui), ["Amul Toned Milk, 1 l, ₹60, on Blinkit"]);
+  await shows(ui, "blinkit", bagh);
+  assert.deepEqual(card(ui), ["Amul Toned Milk, 500 ml, ₹32, on Zepto"]);
+});
 
 test("another place outlasts a restart, a search, a refresh, time and a header that can't be read", async (t) => {
   const first = await mixedCart(t);

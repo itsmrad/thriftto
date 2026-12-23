@@ -616,7 +616,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   /** A new object with each tap, so the chosen sort tapped again also sorts again. */
   const [sort, setSort] = useState<{ by: Sort }>({ by: "Relevance" });
   /** The cards on the screen in their order, and the sort they were put in. A search empties it with the results. */
-  const placed = useRef<{ sort?: typeof sort; keys: string[] }>({ keys: [] });
+  const placed = useRef<{ sort?: typeof sort; cards: ProductPacks[] }>({
+    cards: [],
+  });
   const [addFor, setAddFor] = useState<ProductPacks>();
   const [details, setDetails] = useState<ProductPacks>();
   const { width, fontScale } = useWindowDimensions();
@@ -851,15 +853,15 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   );
   const cards = keepPlaces(
     sortProducts(matches.products, sort.by, now, unshown),
-    placed.current.sort === sort ? placed.current.keys : [],
+    placed.current.sort === sort ? placed.current.cards : [],
   );
   useLayoutEffect(() => {
-    placed.current = { sort, keys: cards.map(({ key }) => key) };
+    placed.current = { sort, cards };
   });
   const products = showing && searched ? cards : [];
   /** An open sheet shows the current offers, so a store that answers late counts. */
   const latest = (opened: ProductPacks) =>
-    matches.products.find((product) => product.key === opened.key) ?? opened;
+    cards.find((product) => product.key === opened.key) ?? opened;
   /** For the product's page: once a store has answered, its offers from before are gone. */
   const latestOffers = (opened: ProductPacks) => {
     const product = latest(opened);
