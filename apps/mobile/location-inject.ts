@@ -171,9 +171,7 @@ function provesChosen(el: HTMLElement, header = placeParts(el)) {
 
   // A PIN can follow a name or stand alone, never split a name in two.
   const validPin = indianPin.test(target.pin);
-  const pins = words(label(el))
-    .split(" ")
-    .filter((word) => /^\d{6}$/.test(word));
+  const pins = shownPins(el);
   if (
     pins.length &&
     (!validPin ||
@@ -248,14 +246,17 @@ function unseen(el: Element) {
 }
 /** Each piece of text on its own, so a wrong split can only refuse a place. The delivery time and a label may stand first. */
 function shownPlace(el: Element) {
-  const texts = (node: Node): string[] =>
-    node.nodeType === 3
-      ? [node.textContent ?? ""]
-      : node.nodeType !== 1 ||
-          (node as Element).matches("[hidden],[aria-hidden=true],svg") ||
-          unseen(node as Element)
-        ? []
-        : Array.from(node.childNodes).flatMap(texts);
+  const texts = (node: Element): string[] => {
+    if (node.matches("[hidden],[aria-hidden=true],svg") || unseen(node))
+      return [];
+    const found = [""];
+    // "Delivery in ", "8" and " minutes" side by side are one text.
+    for (const child of Array.from(node.childNodes))
+      if (child.nodeType === 3)
+        found.push((found.pop() ?? "") + (child.textContent ?? ""));
+      else if (child.nodeType === 1) found.push(...texts(child as Element), "");
+    return found;
+  };
   // The header itself can stand in something transparent.
   const clear = el.checkVisibility?.({ opacityProperty: true }) !== false;
   const parts = (clear ? texts(el) : [])
@@ -269,6 +270,11 @@ function shownPlace(el: Element) {
   }
   return parts;
 }
+const shownPins = (el: Element) =>
+  shownPlace(el)
+    .join(" ")
+    .split(" ")
+    .filter((word) => /^\d{6}$/.test(word));
 /** The header as it stands, for the user to judge. It goes to the app only, never into a log. */
 function wholeHeader(el: HTMLElement) {
   const texts = (node: Node): string[] => {
@@ -397,9 +403,11 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
         .map((node) => node.innerText),
     ].join(" "),
   );
-  if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   const pins = text.match(/\b\d{6}\b/g);
-  if (pins) return pins.every((pin) => pin === target.pin);
+  // Another PIN refuses wherever it stands. In the header ours is proof only where the user can see it.
+  if (pins && !pins.every((pin) => pin === target.pin)) return false;
+  if (deliveryChip && target.provider === "instamart") return provesChosen(el);
+  if (deliveryChip ? shownPins(el).length : pins) return true;
   // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
   if (deliveryChip && target.provider === "blinkit")
     return blinkitHeader(

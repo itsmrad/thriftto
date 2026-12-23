@@ -955,6 +955,106 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
     );
 });
 
+test("our PIN proves a place only where the user can see it, at every store", () => {
+  const own = "122001";
+  for (const provider of PROVIDERS) {
+    const at = (header: string) =>
+      look(provider, "Sector 5, Gurugram", header).at(-1);
+    const other = "Sushant Lok, Noida";
+    for (const hidden of [
+      `<span hidden>${own}</span>`,
+      `<span aria-hidden="true">${own}</span>`,
+      `<span aria-label="${own}"></span>`,
+    ])
+      assert.doesNotMatch(
+        at(`${other}${hidden}`) ?? "",
+        /synced/,
+        `${provider}: ${hidden}`,
+      );
+    assert.equal(
+      at(`Sector 5, Gurugram ${own}`),
+      "thriftto-location:test:synced",
+      provider,
+    );
+  }
+});
+
+test("our PIN in the header's label, a pixel or see-through text is no proof", () => {
+  const styles = {
+    pixel: { overflow: "hidden", width: 1 },
+    clear: { opacity: "0" },
+    label: {},
+  };
+  for (const provider of PROVIDERS)
+    for (const [way, style] of Object.entries(styles)) {
+      const own = "122001";
+      const inside = way === "label" ? "" : `<span class="odd">${own}</span>`;
+      const mark = way === "label" ? `aria-label="${own}"` : "";
+      const { document, window: dom } = parseHTML(
+        provider === "zepto"
+          ? `<body><div class="x_location-eta"><h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address" ${mark}>Sushant Lok, Noida${inside}</h3></button></div></body>`
+          : `<body><div ${headers[provider]} ${mark}>Sushant Lok, Noida${inside}</div></body>`,
+      );
+      const odd = document.querySelector(".odd");
+      const width = "width" in style ? style.width : 30;
+      let front: Element;
+      Object.assign(dom.HTMLElement.prototype, {
+        getBoundingClientRect(this: Element) {
+          front = this;
+          return {
+            width: this === odd ? width : 30,
+            height: 30,
+            left: 0,
+            top: 0,
+          };
+        },
+      });
+      Object.assign(document, { elementFromPoint: () => front });
+      const posted: string[] = [];
+      const window = { ReactNativeWebView: { postMessage: answers(posted) } };
+      const href = "https://example.com/";
+      runInNewContext(locationScript, {
+        window,
+        top: window,
+        document,
+        getComputedStyle: (el: Element) => ({
+          display: "block",
+          visibility: "visible",
+          opacity: "1",
+          overflow: "visible",
+          position: "static",
+          ...(el === odd ? style : {}),
+        }),
+        location: { href, pathname: "/" },
+        target: {
+          provider,
+          pin: own,
+          locality: "Sector 5, Gurugram",
+          url: href,
+          token: "test",
+          check: true,
+        },
+        Event: dom.Event,
+        HTMLInputElement: dom.HTMLInputElement,
+        setTimeout: (fn: () => void) => fn(),
+      });
+      assert.doesNotMatch(posted.join(), /synced/, `${provider}: ${way}`);
+    }
+});
+
+test("a delivery time in several texts side by side is no part of the place", () => {
+  for (const provider of ["blinkit", "bigbasket"] as const)
+    assert.equal(
+      look(
+        provider,
+        "Sector 5, Gurugram",
+        "<div>Delivery in <!-- -->8<!-- --> minutes</div><div>Sector 5, Gurugram</div>",
+      ).at(-1),
+      "thriftto-location:test:synced",
+      provider,
+    );
+});
+
 test("a block needs the user's own sector in the header: each sector can have one", () => {
   for (const provider of ["blinkit", "zepto", "flipkart-minutes"] as const)
     for (const [header, state] of [
