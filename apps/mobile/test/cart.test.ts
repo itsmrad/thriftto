@@ -311,7 +311,7 @@ test("hidden cart pages load their product page once and never checkout pages", 
 
 type Timer = { fn: () => void; ms: number; cleared: boolean };
 
-test("after a restart an Amazon Now item is added from its search, never from Amazon's product page", () => {
+test("after a restart Amazon Now and Zepto items are added from the store's search, not from a product page", () => {
   const load = (provider: Provider, productId: string, productUrl: string) => {
     let job: Job | undefined;
     const [item] = addToCart(
@@ -348,7 +348,18 @@ test("after a restart an Amazon Now item is added from its search, never from Am
   );
   assert.equal(now.url, new URL(now.url).href);
   assert.equal(now.kind === "cart" && now.label, "Zorblax's Milk");
-  assert.equal(load("zepto", pvid, url(pvid))?.url, url(pvid));
+  // Nothing we know on Zepto's own product page says which button adds it; its search has the card.
+  const zepto = load("zepto", pvid, url(pvid));
+  assert.equal(
+    zepto?.url,
+    "https://www.zepto.com/search?query=Zorblax%27s%20Milk",
+  );
+  assert.equal(zepto.url, new URL(zepto.url).href);
+  assert.equal(zepto.kind === "cart" && zepto.label, "Zorblax's Milk");
+  assert.equal(
+    load("blinkit", "231", "https://blinkit.com/prn/x/prid/231")?.url,
+    "https://blinkit.com/prn/x/prid/231",
+  );
 });
 
 function fakeCheckout(
@@ -389,7 +400,7 @@ function fakeCheckout(
   const reply = (
     key: string,
     message: object,
-    at = url(key.split(":")[1] ?? ""),
+    at = mounted.find((job) => job.id === key)?.url ?? url(pvid),
   ) =>
     run?.event(key, {
       type: "message",
@@ -575,7 +586,9 @@ test("an add page that never got the script leaves its line free; one that did s
   assert.equal(untouched(result), true);
 
   const web = fakeCheckout(cart);
-  const start = { type: "loading", switched: true, url: url(pvid) } as const;
+  const [job] = web.loads;
+  assert.ok(job);
+  const start = { type: "loading", switched: true, url: job.url } as const;
   web.run?.event(key, start);
   // The script gets a full deadline of its own, once.
   assert.equal(web.timers[0]?.cleared, true);
