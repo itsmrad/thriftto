@@ -282,7 +282,9 @@ test("Minutes: an address line with blanks for commas is read from its end, and 
     ]) {
       const other = ["DLF Phase 1", line];
       assert.deepEqual(pressed(other), [], line);
-      assert.deepEqual(pressed(other, ours), ["row1"], line);
+      // A PIN beside our row may be its own: no suggestion ever had one.
+      const beside = /\d{6}/.test(line) ? [] : ["row1"];
+      assert.deepEqual(pressed(other, ours), beside, line);
     }
     // A row whose address ends in "India Nepal" is not read as ours, so
     // nothing is pressed, even beside our own row.
