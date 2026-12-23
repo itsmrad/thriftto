@@ -26,9 +26,10 @@ const headers: Record<Provider, string> = {
 const area = { locality: "Sample Area", pin: "400001" };
 const named = `${area.locality}, Sample City`;
 
-/** Instamart's search results stand there only once something is typed. The answer puts them back. */
+/** A store's search results stand there only once something is typed. The answer puts them back. */
 function resultsLater(provider: Provider, root: ParentNode, rows: string) {
-  if (!["instamart", "zepto", "jiomart"].includes(provider)) return () => {};
+  if (!["instamart", "zepto", "jiomart", "blinkit"].includes(provider))
+    return () => {};
   const waiting = [...root.querySelectorAll(rows)].map((el) => {
     const nodes = [...el.childNodes];
     el.replaceChildren();
@@ -5103,7 +5104,7 @@ function setUp(
   const showResults = resultsLater(
     provider,
     page.document,
-    '[data-testid="location-suggestion"],[data-later]',
+    '[data-testid="location-suggestion"],[class*="LocationListItem"],[data-later]',
   );
   // Amazon's controls are known on its own place page only.
   const href = provider === "amazon-now" ? nowHome : "https://example.com/";
@@ -6332,8 +6333,8 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
             ),
             provider,
           ).pressed,
-          // At Instamart, JioMart and Zepto "Home" beside it makes it one of the user's own.
-          ["instamart", "jiomart", "zepto"].includes(provider) &&
+          // At Instamart, JioMart, Zepto and Blinkit "Home" beside it makes it one of the user's own.
+          ["instamart", "jiomart", "zepto", "blinkit"].includes(provider) &&
             name.startsWith("a name")
             ? []
             : pressed,

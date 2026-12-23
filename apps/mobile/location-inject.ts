@@ -827,8 +827,8 @@ function zeptoStood(row: HTMLElement, line: string) {
   ).test(line);
 }
 /** The row stands in one box with a heading over addresses of the user's own, and after it. */
-function zeptoOwnHeading(row: HTMLElement) {
-  const all = [...document.querySelectorAll(`${zeptoPicker} *`)];
+function zeptoOwnHeading(row: HTMLElement, list = zeptoPicker) {
+  const all = [...document.querySelectorAll(`${list} *`)];
   return all
     .slice(0, all.indexOf(row))
     .some(
@@ -1906,7 +1906,7 @@ export function sync() {
   let held = 0;
   /** Zepto: the parts of our address in the window whose button was pressed. */
   let mapped: string[] | undefined;
-  /** Instamart: what stood around the search field before thriftto typed. Zepto: what stood on the page. */
+  /** Instamart: what stood around the search field before thriftto typed. Zepto and Blinkit: what stood on the page. */
   let beforeTyping = "";
   /** Instamart: "Share location" was pressed on this page for a guest. */
   let guestShare = false;
@@ -2810,9 +2810,10 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
-      if (minutes || ["zepto", "jiomart"].includes(target.provider))
+      if (minutes || ["zepto", "jiomart", "blinkit"].includes(target.provider))
         stood = pageTexts();
-      if (target.provider === "zepto") beforeTyping = pageLine();
+      if (["zepto", "blinkit"].includes(target.provider))
+        beforeTyping = pageLine();
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
@@ -2916,7 +2917,12 @@ export function sync() {
               row.closest("button,[role=button]") ??
                 row.closest(blinkitList) ??
                 row,
-            ),
+            ) &&
+            // The user's own places look like results, and are never pressed.
+            !stoodBefore(row, wholeRow(row, rows), stood) &&
+            !zeptoStood(row, beforeTyping) &&
+            !zeptoOwnHeading(row, "body") &&
+            !ownRow(row, rows, ""),
         );
       if (target.provider === "instamart")
         choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
