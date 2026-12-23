@@ -511,6 +511,12 @@ export function stopped(result: StoreResult | "loading" | undefined) {
   );
 }
 
+/** The store's next page would say the same: a refusal, a check, a sign-in or a sheet over the page. */
+export const walled = (result: StoreResult) =>
+  stopped(result) ||
+  (result.status === "attention" &&
+    (result.reason === "login" || result.reason === "unverified"));
+
 export function instamartRefused(
   provider: Provider,
   result: StoreResult | "loading" | undefined,
@@ -626,7 +632,12 @@ export function settleSearch(
   )
     return {
       status: "attention",
-      reason: quickMissing ? "quickService" : "unreadable",
+      reason: quickMissing
+        ? "quickService"
+        : // It did load, but a sheet lay over it: loading it again only shows that again.
+          result.diagnostic?.facts?.startsWith("covered")
+          ? "unverified"
+          : "unreadable",
       url: job.url,
       diagnostic,
       ...session,

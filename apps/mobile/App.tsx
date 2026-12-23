@@ -620,7 +620,7 @@ function Compare() {
   const [cartOpen, setCartOpen] = useState(false);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
-  // Never a look on its own at a store that refused or wanted a check.
+  // Never a look on its own at a store that refused, wanted a check or asked for a sign-in.
   const rechecks = doubted.filter(
     (provider) =>
       connected.includes(provider) &&
@@ -856,10 +856,17 @@ function Compare() {
   ) {
     if (!providers.length) return;
     const starting = onFirstPage(asked ? providers : [], clearStops);
+    // A search the app repeats keeps the answer of a store that asked for a sign-in: only the user's own asks it again.
+    const before = (provider: Provider) => {
+      const stop = asked || report ? undefined : stops[provider];
+      return stop && connectionState(stop) === "login" ? stop : undefined;
+    };
     const score = relevance(next);
     if (providers.includes("instamart")) setRefusal(undefined);
     setStoreResults(
-      Object.fromEntries(providers.map((provider) => [provider, "loading"])),
+      Object.fromEntries(
+        providers.map((provider) => [provider, before(provider) ?? "loading"]),
+      ),
     );
     setFound([]);
 
@@ -867,7 +874,7 @@ function Compare() {
       parallel: PRODUCTION_PARALLEL,
       ...(pin ? { pin } : {}),
       query: next,
-      connected: providers,
+      connected: providers.filter((provider) => !before(provider)),
       mount: (active) => {
         starting(active);
         setJobs(active);
@@ -883,9 +890,12 @@ function Compare() {
           (outcome.status === "attention" &&
             (outcome.reason === "error" ||
               outcome.reason === "unreadable" ||
+              outcome.reason === "unverified" ||
               outcome.reason === "quickService" ||
               instamartRefused(provider, outcome)));
-        if (verify || !inconclusive) record(provider, state);
+        // It may be asked for at one product only, so the store stays connected and the next search asks again.
+        if (state === "login" && !verify) noteSignIn(provider, outcome);
+        else if (verify || !inconclusive) record(provider, state);
         const result = verify ? outcome : fitting(outcome, score);
         if (result.status === "found") {
           const { items } = result;
@@ -996,6 +1006,11 @@ function Compare() {
     setStops((all) => ({ ...all, [provider]: outcome }));
     setQueue((stores) => stores.filter((store) => store !== provider));
   }
+  /** The store stays connected, but the app doesn't ask it again by itself. */
+  function noteSignIn(provider: Provider, outcome?: StoreResult) {
+    if (outcome && connectionState(outcome) === "login")
+      setStops((all) => ({ [provider]: outcome, ...all }));
+  }
   /**
    * Only the user clears a stop, never a later answer: another page may answer late. A page
    * they asked for clears it when it starts to load, not before: it may never start.
@@ -1012,6 +1027,7 @@ function Compare() {
   function readElsewhere(provider: Provider, outcome?: StoreResult) {
     noteRead(provider);
     answered(provider, outcome);
+    noteSignIn(provider, outcome);
   }
   /** An Instamart answer from outside the main search replaces an old refusal. */
   function answered(provider: Provider, outcome?: StoreResult) {
@@ -1374,6 +1390,9 @@ function Compare() {
       dropPrices(provider);
     else if (old && !replied(old)) dropResult(provider);
     setDoubted((stores) => stores.filter((store) => store !== provider));
+    // Its prices were read since, so no sign-in was needed.
+    const stop = stops[provider];
+    if (stop && connectionState(stop) === "login") clearStops([provider]);
     connect(provider, pinNotShown);
   }
 
