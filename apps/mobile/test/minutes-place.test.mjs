@@ -1055,9 +1055,11 @@ test("Minutes: a header that can't be read, or isn't there yet, is never proof",
     ...Object.entries({
       "an empty place": "",
       "its place only a label": ` aria-label="${TOWER}"`,
+      "its place not drawn": ' style="display:none"',
       "its place still hidden": ' style="visibility:hidden"',
     }).flatMap(([what, mark]) => {
-      const place = `<div box="10 24 200 0"${mark}>${what.endsWith("hidden") ? TOWER : ""}</div>`;
+      const box = what.endsWith("drawn") ? "0 0 0 0" : "10 24 200 0";
+      const place = `<div box="${box}"${mark}>${what.endsWith("hidden") ? TOWER : ""}</div>`;
       const time = '<div box="10 4 200 20">In 8 mins</div>';
       const line = '<div box="10 30 200 20">Indiranagar, Bengaluru</div>';
       return [
@@ -1081,6 +1083,14 @@ test("Minutes: a header that can't be read, or isn't there yet, is never proof",
     ],
     ["transparent", top(TOWER, "10 mins", 'style="opacity:0"') + hint()],
     ["only on an icon", oneBox(top(icon) + hint())],
+    [
+      "only on an icon beside the time",
+      `<div box="0 0 400 56"><div box="10 4 80 20">10 mins</div><div box="95 4 20 20"><svg aria-label="${TOWER}" box="95 8 10 10"></svg></div><div box="10 28 200 20">Indiranagar, Bengaluru</div></div>${goods}`,
+    ],
+    [
+      "a box for it that is still empty and touches the time",
+      `<div box="0 0 400 56"><div box="10 4 200 20">10 mins</div><div box="10 23 200 6"></div><div box="10 30 200 20">Indiranagar, Bengaluru</div></div>${goods}`,
+    ],
     [
       "below our line",
       `${hint(2)}<div id="bar" box="0 40 400 56"><div box="10 44 200 20">10 mins</div><div box="10 68 200 20">${TOWER}</div></div>`,
@@ -1126,6 +1136,14 @@ test("Minutes: a bare number beside the header, or another form of the time, tak
       "an arrow beside the time",
       `<div box="0 0 400 56"><div box="10 4 200 20"><span box="10 4 80 20">10 mins</span><svg box="95 8 10 10"></svg></div><div box="10 28 200 20">${right}</div></div>${goods}`,
     ],
+    ...Object.entries({
+      "an arrow in a box of its own":
+        '<div box="95 4 20 20"><svg box="95 8 10 10"></svg></div>',
+      "an empty box": '<div box="95 4 20 20"></div>',
+    }).map(([what, arrow]) => [
+      `${what} beside the time`,
+      `<div box="0 0 400 56"><div box="10 4 200 20"><span box="10 4 80 20">10 mins</span>${arrow}</div><div box="10 28 200 20">${right}</div></div>${goods}`,
+    ]),
     [
       "the time in three elements",
       top(right, "<span>In </span><b>8</b><span> mins</span>") + goods,
@@ -1322,6 +1340,10 @@ test("Minutes: a late saved address with another PIN beside its name box is not 
       "in a box with a name and a state",
       `<div ${at(200, 40)}><div ${at(200, 20)}>Mum</div><div ${at(222, 20)}>Gurugram, Haryana 122009</div></div>`,
     ],
+    ...["Mum", "12 Sample Street"].map((name) => [
+      `in an element of its own, in a box with "${name}" and a state`,
+      `<div ${at(200, 60)}><div ${at(200, 20)}>${name}</div><div ${at(222, 20)}>Gurugram, Haryana</div><div ${at(244, 20)}>122009</div></div>`,
+    ]),
     ["hidden", `<div ${at(200, 20)}><span hidden>122009</span></div>`],
     ["drawn", `<svg ${at(200, 20)}><text>122009</text></svg>`],
   ])

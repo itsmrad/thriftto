@@ -720,11 +720,15 @@ function placeless(time: Element, bar: Element) {
       next = next.nextElementSibling
     ) {
       const text = words(next.textContent ?? "");
+      const { top, height } = next.getBoundingClientRect();
+      // It is drawn, and its middle stands beside the time: an empty place has no height, or stands below.
       const arrow =
-        next.matches("svg,img") &&
-        !texts(next).join("") &&
-        !next.getAttribute("aria-label") &&
-        next.getBoundingClientRect().top < bottom;
+        height > 0 &&
+        top + height / 2 < bottom &&
+        !texts(next).join("").trim() &&
+        ![next, ...next.querySelectorAll("*")].some((el) =>
+          el.getAttribute("aria-label"),
+        );
       if (!(text ? minutesTime.test(text) || pageWord.test(text) : arrow))
         return true;
     }
@@ -1005,7 +1009,13 @@ function pinAround(whole: HTMLElement, rows: HTMLElement[]) {
     const box = up;
     if (el !== whole && (box === document.body || box.querySelector("input")))
       return false;
-    const list = others.some((row) => box.contains(row) && !hasPin(row));
+    // The whole part, as a PIN can stand beside the line with the state.
+    const list = [...box.childNodes].some(
+      (part) =>
+        part !== el &&
+        others.some((row) => part.contains(row)) &&
+        !hasPin(part),
+    );
     if (
       [...box.childNodes].some(
         (part) =>
