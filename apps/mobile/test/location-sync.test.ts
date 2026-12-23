@@ -3106,6 +3106,90 @@ test("Instamart's search results are pressed, and never a row of the user's own"
   assert.deepEqual(found(saved[0][1], result).pressed, []);
 });
 
+test("a saved address of Instamart's that is drawn again with other words beside it stays the user's, and only our result is pressed", () => {
+  const drawn = (mark: string) => (id: string, inside: string, top: number) =>
+    `<div ${mark} id="${id}" box="20 ${top} 300 40">${inside}</div>`;
+  const lines = (rest: string, between = "") =>
+    `<p>Sample Area</p>${between}<p>${rest}</p>`;
+  const city = "Sample City, Maharashtra 400001";
+  const other = `42, Quibble Street, ${city}`;
+  for (const mark of ['role="option"', 'data-testid="address-suggestion"']) {
+    const row = drawn(mark);
+    const states: unknown[] = [];
+    /** `now` takes the place of the rows that stood `there`, once something is typed. */
+    const pressed = (
+      there: string,
+      now: string,
+      result = "",
+      header = "",
+      window = 'role="dialog"',
+    ) => {
+      const page = setUp(
+        `${header}<div ${window} id="sheet" box="0 200 400 600"><input id="field" placeholder="Search for an area or address" box="20 210 300 30"><div role="listbox" id="list" box="0 240 400 500">${there}</div></div>`,
+        "instamart",
+        undefined,
+        "/",
+        {
+          before: (_, document) => {
+            const list = document.querySelector("#list");
+            if (!document.querySelector("input")?.value || !list?.id) return;
+            list.removeAttribute("id");
+            list.innerHTML = now + result;
+          },
+          after: (id, document) => {
+            document.querySelector("#sheet")?.remove();
+            const place = document.querySelector("header div");
+            if (id === "result" && place) place.innerHTML = lines(city);
+          },
+        },
+      );
+      states.push(page.state);
+      return page.pressed;
+    };
+    const mine = (rest: string) => row("saved", lines(rest), 300);
+    const ours = row("result", lines(city), 500);
+    for (const rest of [city, other])
+      for (const [before, now] of [
+        [lines(rest), `${lines(rest)}<i>2 km</i>`],
+        [`${lines(rest)}<i>1.5 km</i>`, `${lines(rest)}<i>2 km</i>`],
+        [lines(rest), lines(rest, "<i>2 km away</i>")],
+        [lines(rest, "<i>900 m</i>"), lines(rest)],
+        [lines(rest), `<b>Mum</b>${lines(rest)}`],
+        [lines(rest), lines(`${rest}, India`)],
+        [lines(rest), lines(rest.replace(" 400001", ""))],
+        // The area only behind a flat: the row's own words are compared from their start.
+        [`Flat 3, Sample Area, ${rest}`, `Flat 3, Sample Area, ${rest} · 2 km`],
+      ] as const) {
+        const there = row("saved", before, 300);
+        const again = row("saved", now, 300);
+        assert.deepEqual(pressed(there, again), [], again);
+        // A result that reads like the saved address can't be told from it, and nothing is pressed.
+        assert.deepEqual(
+          pressed(there, again, ours),
+          before.startsWith("Flat") || rest === other ? ["result"] : [],
+          again,
+        );
+      }
+    // Longer names of neighbours, in the header or in the list, are other places than the result.
+    for (const name of ["Sample Area 5th Block", "Sample Area Extension"]) {
+      const header = `<header box="0 0 400 60"><div ${headers.instamart} box="20 10 300 40">${name}, ${city}</div></header>`;
+      const near = mine(city).replace("Sample Area", name);
+      assert.deepEqual(pressed("", "", ours, header), ["result"], name);
+      assert.deepEqual(pressed(near, near, ours), ["result"], name);
+    }
+    // The place is still set for a guest and for a signed-in user, beside a saved address too.
+    for (const account of ["login", "profile-button"]) {
+      const header = `<header box="0 0 400 60"><div ${headers.instamart} box="20 10 250 40"><p>Other Area</p><p>Sample City 400002</p></div><button data-testid="${account}" box="330 10 60 40">Account</button></header>`;
+      const there = account === "login" ? "" : mine(other);
+      assert.deepEqual(pressed(there, there, ours, header), ["result"]);
+      assert.equal(states.at(-1), "synced", account);
+    }
+    // Nor is our area in the header an address of a list, where the search has no window of its own.
+    const header = `<header box="0 0 400 60"><div ${headers.instamart} id="open" box="20 10 300 40"><p>Sample Area</p><p>Sample City 400002</p></div></header>`;
+    assert.equal(pressed("", "", ours, header, "").at(-1), "result");
+  }
+});
+
 test("after a PIN is typed at Instamart, no button that takes an address is pressed", () => {
   const pressed = (button: string, provider: Provider = "instamart") =>
     setUp(

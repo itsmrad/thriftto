@@ -1577,9 +1577,42 @@ function sharedStep(button: HTMLElement) {
     )
   );
 }
-/** The texts of an element, each whole: an area is not the longer address that ends with it. */
-const wholeTexts = (el: Element) =>
-  `|${texts(el).map(words).filter(Boolean).join("|")}|`;
+/** The texts of an element, each with its parts between commas, without PINs and distances. */
+const placeTexts = (el: Element, skip: Node[] = []) =>
+  `|${texts(el, skip)
+    .map((text) =>
+      text
+        .replace(
+          /\b(?:\d{6}|\d+(?:\.\d+)?\s*(?:km|m|mins?|minutes?)(?:\s+away)?)\b/gi,
+          "",
+        )
+        .split(/[\n,⌄|•·]/)
+        .map((part) => cityName(words(part)))
+        .filter(Boolean)
+        .join(),
+    )
+    .filter(Boolean)
+    .join("|")}|`;
+/**
+ * The row's place, from the text with our area up to our city, stood there `before`, whatever stands around it now.
+ * Behind a comma our area is no row's name: "Flat 3, Sector 5, ..." is another address than the result.
+ */
+function stoodThere(row: HTMLElement, before: string) {
+  const { area, city } = chosenPlace();
+  const parts = placeTexts(row).split(/(?=\|)/);
+  const named = parts.findIndex((text) =>
+    text.slice(1).split(",").includes(area),
+  );
+  const line = parts.slice(Math.max(named, 0)).join("");
+  const place =
+    (city &&
+      new RegExp(
+        `^(?:.*?[|,]${area}(?=[|,]))?.*?[|,]${cityName(city)}(?=[|,])`,
+        "u",
+      ).exec(line)?.[0]) ||
+    line.slice(0, -1);
+  return [`${place}|`, `${place},`].some((text) => before.includes(text));
+}
 /**
  * A row of the user's own, not a search result: it has an address label, comes after a "Saved addresses" heading
  * or stood there before anything was typed (`before`). A result that looks like one is the user's to tap.
@@ -1604,7 +1637,7 @@ function ownRow(
     (heading >= 0 &&
       all.indexOf(row) >= heading &&
       (!results || results.contains(all[heading] ?? null))) ||
-    before.includes(wholeTexts(row)) ||
+    stoodThere(row, before) ||
     texts(wholeRow(row, rows)).some((text) =>
       text
         .split(/[\n,⌄|•·:]/)
@@ -2819,7 +2852,11 @@ export function sync() {
         stood = pageTexts();
       if (target.provider === "zepto") beforeTyping = pageLine();
       if (target.provider === "instamart")
-        beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
+        beforeTyping = placeTexts(
+          placeWindow(field) ?? document.body,
+          // The header's place is no address of a list.
+          chip && !chip.contains(field) ? [chip] : [],
+        );
       query =
         guestPin ||
         // JioMart's search finds an area by its name with the city. For a PIN it lists others.
