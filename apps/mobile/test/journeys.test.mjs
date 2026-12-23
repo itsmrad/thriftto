@@ -843,7 +843,8 @@ test("a new area or a disconnected store still ends the setup that was waiting",
   // The old area's price is gone, and only the new area is set.
   await ui.press("Close store list");
   assert.ok(!ui.hasPriceTile());
-  const target = await syncOne(ui, "blinkit");
+  // Blinkit was disconnected, so the new area's setup begins with Zepto.
+  const target = await syncOne(ui, "zepto");
   assert.equal(target.pin, "560002");
   assert.equal(count(ui), "Connect your stores. 1 of 7 connected");
 });
@@ -3547,6 +3548,7 @@ for (const [what, act_] of [
   [
     "a new setup of all stores",
     async (ui) => {
+      await ui.tick(60_000); // once the store's pause is over
       await ui.press("Sync location to all stores");
       await runSetup(ui, placed);
     },
@@ -3554,6 +3556,7 @@ for (const [what, act_] of [
   [
     "a new area",
     async (ui) => {
+      await ui.tick(60_000); // once the store's pause is over
       await ui.press(/^Edit default delivery location/);
       await pickArea(ui);
       await runSetup(ui, placed);
@@ -4972,4 +4975,49 @@ test("Forget saved location forgets which stores were disconnected", async (t) =
   await ui.press("Forget saved location");
   await answer(ui, "Forget");
   assert.equal(await off(), undefined);
+});
+
+const syncAgain = async (ui) => {
+  await ui.press("Sync location to all stores");
+  await runSetup(ui, placed);
+};
+for (const [what, stop, words] of [
+  ["showed a check", (ui, web) => placed(ui, web, "captcha"), check],
+  ["refused", limited, refusal],
+])
+  test(`a store that just ${what} isn't loaded by a sync until its pause ends`, async (t) => {
+    const ui = await syncEvery(t, stop);
+    const loads = loadsByStore(ui);
+    await syncAgain(ui);
+    assert.deepEqual(loadsByStore(ui), loads, "all seven rest");
+    // Its words stay, so the list says why nothing happens.
+    ui.label(new RegExp(`^Blinkit, ${words}`));
+    await ui.tick(60_000);
+    await syncAgain(ui);
+    for (const provider of PROVIDERS)
+      assert.ok(loadsByStore(ui)[provider] > loads[provider], provider);
+  });
+
+test("the user's own tap on a resting store opens it, and it joins the next sync", async (t) => {
+  const ui = await syncEvery(t, (ui, web) => placed(ui, web, "captcha"));
+  const loads = loadsByStore(ui);
+  await ui.press(new RegExp(`^Blinkit, ${check}`));
+  await placedOnOpenPage(ui);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  if (has(ui, "Done with Blinkit")) await ui.press("Done with Blinkit");
+  const tapped = loadsByStore(ui).blinkit;
+  assert.ok(tapped > loads.blinkit);
+  await syncAgain(ui);
+  assert.ok(loadsByStore(ui).blinkit > tapped);
+  assert.equal(loadsByStore(ui).zepto, loads.zepto);
+});
+
+test("a new area doesn't load a store that just showed a check", async (t) => {
+  const ui = await syncEvery(t, (ui, web) => placed(ui, web, "captcha"));
+  const loads = ui.loads.length;
+  await ui.press("Close store list");
+  await ui.press(/^Delivery PIN/);
+  await choosePlace(ui, "Other Town", "122009");
+  await runSetup(ui, placed);
+  assert.equal(ui.loads.length, loads);
 });

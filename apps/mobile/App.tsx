@@ -460,6 +460,8 @@ export function Locations({
   );
 }
 
+/** As long as Instamart's own pause. */
+const STORE_REST_MS = 60_000;
 /** A search to run again once a store connects. `asked`: it is still the user's own request. */
 type Unanswered = { text: string; asked: boolean };
 
@@ -511,6 +513,10 @@ function Compare() {
   const [lastStore, setLastStore] = useState<Provider>();
   const [pendingStore, setPendingStore] = useState<Visible>();
   const [queue, setQueue] = useState<Provider[]>([]);
+  /** Stores that just refused or showed a check, and what they said. */
+  const resting = useRef<
+    Partial<Record<Provider, { until: number; outcome: StoreResult }>>
+  >({});
   const syncRun = useRef(0);
   const [retried, setRetried] = useState<Provider[]>([]);
   /** Location steps a sync has passed, so that its retry only checks prices. */
@@ -766,6 +772,7 @@ function Compare() {
     return true;
   }
   function visitStore(provider: Provider) {
+    delete resting.current[provider];
     cancelSearch();
     setRetried((stores) => stores.filter((store) => store !== provider));
     setQueue((stores) => stores.filter((store) => store !== provider));
@@ -994,6 +1001,8 @@ function Compare() {
   /** A check or a refusal takes the store out of the setup that is waiting. */
   function noteStop(provider: Provider, outcome?: StoreResult) {
     if (!outcome || !stopped(outcome)) return;
+    // For a minute no setup, sync or new area loads it again. Only the user's own tap does.
+    resting.current[provider] = { until: Date.now() + STORE_REST_MS, outcome };
     setStops((all) => ({ ...all, [provider]: outcome }));
     setQueue((stores) => stores.filter((store) => store !== provider));
   }
@@ -1094,8 +1103,21 @@ function Compare() {
   function syncStores(first?: Visible) {
     cancel();
     setSynced([]);
-    setRefusal(undefined);
-    setStops({});
+    if (first) delete resting.current[first.provider];
+    const rests = PROVIDERS.filter(
+      (provider) => (resting.current[provider]?.until ?? 0) > Date.now(),
+    );
+    // A resting store keeps its words, so the list says why nothing happens.
+    setRefusal(
+      rests.includes("instamart")
+        ? resting.current.instamart?.outcome
+        : undefined,
+    );
+    setStops(
+      Object.fromEntries(
+        rests.map((provider) => [provider, resting.current[provider]?.outcome]),
+      ),
+    );
     setStoreResults({});
     setFound([]);
     // While the saved data can't be read, this may be the first run too.
@@ -1105,6 +1127,7 @@ function Compare() {
       (provider) =>
         provider !== first?.provider &&
         !off.includes(provider) &&
+        !rests.includes(provider) &&
         !(visibleInstamart && provider === "instamart"),
     );
     if (first?.provider === "instamart" && visibleInstamart)
