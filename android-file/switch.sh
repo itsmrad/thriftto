@@ -18,9 +18,10 @@ python3 android-file/prepare.py test "$1"
 tests=apps/mobile/test/only-stores.test.mjs
 sed -i 's/dev = true) {$/dev = false) {/' "$tests"
 grep -q 'dev = false) {$' "$tests"
-# The cart tests first fill a cart with every store allowed; the fixed name must not stop that.
-sed -i 's/const ui = await start(t);$/const ui = await start(t, PROVIDERS.join(","));/' "$tests"
-grep -q 'start(t, PROVIDERS.join(","));$' "$tests"
+# Where a test means "no switch" (to fill a cart, to start a set-up), every store is allowed, as
+# the fixed name would otherwise stand in for the missing variable.
+sed -i 's/if (only === undefined) delete process\.env\.EXPO_PUBLIC_ONLY_STORES;$/if (only === undefined) process.env.EXPO_PUBLIC_ONLY_STORES = PROVIDERS.join(",");/' "$tests"
+grep -q 'EXPO_PUBLIC_ONLY_STORES = PROVIDERS.join(",");$' "$tests"
 (cd apps/mobile && node --test \
   --test-name-pattern='loads no page|^Amazon Now alone|^two stores|^a wrong name|^a set-up with the switch' \
   test/only-stores.test.mjs)

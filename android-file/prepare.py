@@ -41,7 +41,7 @@ elif sys.argv[1] == "test":
     replace_once(
         Path("apps/mobile/only-stores.ts"),
         r'typeof __DEV__ !== "undefined" && __DEV__\s*\?\s*process\.env\.EXPO_PUBLIC_ONLY_STORES\s*:\s*undefined',
-        f'process.env.EXPO_PUBLIC_ONLY_STORES || "{store}"',
+        f'process.env.EXPO_PUBLIC_ONLY_STORES ?? "{store}"',
     )
     path = Path("apps/mobile/app.json")
     config = json.loads(path.read_text())
