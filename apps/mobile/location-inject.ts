@@ -15,6 +15,7 @@ import {
   shown as standing,
 } from "./cover";
 import { indianPin } from "./location";
+import { placeShape, traceLine } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
 import {
   alsoCity,
@@ -27,7 +28,7 @@ import {
   words,
 } from "./place-words";
 import { accountPages, observeSession } from "./session";
-import { sessionRegion } from "./session-trace";
+import { sessionTrace } from "./session-trace";
 import { stopWords } from "./stop-words";
 
 type Target = {
@@ -224,19 +225,33 @@ function provesChosen(el: HTMLElement, header = placeParts(el)) {
   );
 }
 
-const nameOnly = () =>
-  target.provider === "zepto" || target.provider === "flipkart-minutes";
 const notPlace =
   /^(?:home|work|(?:delivery )?in|(?:(?:delivery )?in )?\d+ ?min(?:s|utes?)?)$/;
+/** Hidden by its style, or cut down to a pixel, as text only for a screen reader is. */
+function unseen(el: Element) {
+  if (typeof getComputedStyle !== "function") return false;
+  const { display, visibility, opacity, overflow } = getComputedStyle(el);
+  const box = el.getBoundingClientRect();
+  return (
+    display === "none" ||
+    visibility !== "visible" ||
+    opacity === "0" ||
+    (overflow !== "visible" && (box.width <= 1 || box.height <= 1))
+  );
+}
 /** Each piece of text on its own, so a wrong split can only refuse a place. The delivery time and a label may stand first. */
 function shownPlace(el: Element) {
   const texts = (node: Node): string[] =>
     node.nodeType === 3
       ? [node.textContent ?? ""]
-      : (node as Element).matches?.("[hidden],[aria-hidden=true],svg")
+      : node.nodeType !== 1 ||
+          (node as Element).matches("[hidden],[aria-hidden=true],svg") ||
+          unseen(node as Element)
         ? []
         : Array.from(node.childNodes).flatMap(texts);
-  const parts = texts(el)
+  // The header itself can stand in something transparent.
+  const clear = el.checkVisibility?.({ opacityProperty: true }) !== false;
+  const parts = (clear ? texts(el) : [])
     .flatMap((text) => text.split(/[\n,⌄|•·]/))
     .map(words)
     .filter(Boolean);
@@ -353,8 +368,9 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
-  // Without a PIN these headers must name the area and its city: "Sector 5" is in more than one.
-  if (deliveryChip && nameOnly()) return provesChosen(el, shownPlace(el));
+  // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
+  if (deliveryChip && (!saved || target.provider === "flipkart-minutes"))
+    return provesChosen(el, shownPlace(el));
   return (
     !saved &&
     !!words(target.locality) &&
@@ -680,10 +696,10 @@ function sync() {
     );
   }
   let trace = (step: string, _chosen?: number) => {
-    if (__DEV__) post(`trace:${JSON.stringify({ step })}`);
+    if (__DEV__) post(`trace:${traceLine(placeShape, { step })}`);
   };
   function reportSession() {
-    if (__DEV__) post(`account:${JSON.stringify(sessionRegion(document))}`);
+    if (__DEV__) post(`account:${sessionTrace(document)}`);
     const session = observeSession(
       document,
       target.provider,
@@ -1045,7 +1061,6 @@ function sync() {
         ].join(":");
         if (previous === key) return;
         previous = key;
-        // Nothing of the page: our own step name, yes or no, and counts.
         const data = {
           step,
           picker: !closed,
@@ -1055,7 +1070,7 @@ function sync() {
           headerMatch: matched,
           ...(chip && headerFacts(chip)),
         };
-        post(`trace:${JSON.stringify(data)}`);
+        post(`trace:${traceLine(placeShape, data)}`);
       };
       if (!previous) trace("inspect");
     }
@@ -1144,7 +1159,8 @@ function sync() {
       (target.provider === "bigbasket" ||
         guestPin ||
         nowHome ||
-        (target.provider === "zepto" && !chip && ticks < 12)) &&
+        // After another page load any store's header may come late.
+        (!chip && ticks < 12)) &&
       target.check &&
       closed &&
       !pinShown &&

@@ -11,6 +11,7 @@ import { restoreArea } from "../location.ts";
 import { logByYou, logLocationTrace } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
 import { accountPages } from "../session.ts";
+import { logSessionTrace } from "../session-trace.ts";
 import { layout } from "./layout.ts";
 
 const headers: Record<Provider, string> = {
@@ -758,18 +759,31 @@ test("Zepto and Minutes accept an area with its city, and changed products prove
     ]);
 });
 
-/** One look at a header of Zepto or Minutes, as the "Done" button takes it. */
+/** One look at a store's header, as the "Done" button takes it. */
 function look(
-  provider: "zepto" | "flipkart-minutes",
+  provider: Provider,
   locality: string,
   header: string,
-  { pin = "122001", check = true, script = locationScript } = {},
+  {
+    pin = "122001",
+    check = true,
+    script = locationScript,
+    hasPoint = false,
+    /** The header comes only after so many waits. */
+    late = 0,
+    /** Or this comes instead of it. */
+    instead = "",
+  } = {},
 ) {
   const { document, window: dom } = parseHTML(
     `<html><body>${
       provider === "zepto"
         ? `<div class="x_location-eta"><h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address">${header}</h3></button></div>`
-        : `<a><svg></svg><span>In 8 mins</span><div>${header}</div></a>`
+        : provider === "flipkart-minutes"
+          ? `<a><svg></svg><span>In 8 mins</span><div>${header}</div></a>`
+          : provider === "blinkit"
+            ? `<div ${headers.blinkit}><div>Delivery in 8 minutes</div><div>${header}</div></div>`
+            : `<div ${headers[provider]}>${header}</div>`
     }</body></html>`,
   );
   const posted: string[] = [];
@@ -784,6 +798,10 @@ function look(
   document.addEventListener("click", () => posted.push("open"));
   const link = document.querySelector("a");
   if (link) link.onclick = () => {};
+  const place = document.body.firstElementChild;
+  assert.ok(place);
+  let waits = late;
+  if (waits) place.remove();
   const window = {
     ReactNativeWebView: { postMessage: answers(posted) },
   };
@@ -793,10 +811,24 @@ function look(
     top: window,
     document,
     location: { href, pathname: "/" },
-    target: { provider, pin, locality, url: href, token: "test", check },
+    target: {
+      provider,
+      pin,
+      locality,
+      url: href,
+      token: "test",
+      check,
+      hasPoint,
+    },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
-    setTimeout: (fn: () => void) => fn(),
+    setTimeout: (fn: () => void) => {
+      if (waits && !--waits) {
+        if (instead) document.body.insertAdjacentHTML("beforeend", instead);
+        else document.body.append(place);
+      }
+      fn();
+    },
   });
   return posted;
 }
@@ -856,6 +888,112 @@ test("Zepto and Minutes never confirm an area of the same name in another city",
       "Sector 5, Gurugram 122001, 201301",
     ])
       assert.doesNotMatch(look(provider, chosen, header).join(), /synced/);
+});
+
+test("Blinkit and BigBasket confirm a place without a PIN only by the area with its city", () => {
+  const answers = (state: string, cases: readonly (readonly string[])[]) => {
+    for (const provider of ["blinkit", "bigbasket"] as const)
+      for (const [locality = "", header = "", pin] of cases)
+        assert.equal(
+          look(provider, locality, header, pin ? { pin } : {}).at(-1),
+          `thriftto-location:test:${state}`,
+          `${provider}: ${locality} | ${header}`,
+        );
+  };
+  const chosen = "Sector 5, Gurugram";
+  answers("unknown", [
+    // The same name in another city.
+    ["Sector 5", "Sector 5, Noida, Uttar Pradesh, India"],
+    [chosen, "Sector 5, Noida, Uttar Pradesh, India"],
+    [chosen, "Sector 5, Gurugram Road, Noida"],
+    [chosen, "Sector 5, Gurugram, Noida"],
+    ["Karol Bagh, New Delhi", "Karol Bagh, New Delhi Road, Noida", "110005"],
+    [chosen, "Sector 5, Gurugram, Uttar Pradesh, India"],
+    // No city on one side: not confirmed, but nothing speaks against it.
+    ["Sector 5", "Sector 5"],
+    ["Sector 5", "Sector 5, Gurugram, Haryana, India"],
+    [chosen, "Sector 5"],
+    [chosen, "Sector 5, Haryana, India"],
+  ]);
+  answers("synced", [
+    // Area, city, state, country: the order seen on Blinkit's own page.
+    ["Karol Bagh, New Delhi", "Karol Bagh, New Delhi, Delhi, India", "110005"],
+    ["Karol Bagh, Delhi", "Karol Bagh, New Delhi, Delhi, India", "110005"],
+    [chosen, "Sector 5, Gurugram, Haryana, India"],
+    [chosen, "Sector 5, Gurugram"],
+    [chosen, "Sector 5, Gurgaon, Haryana, India"],
+    ["Sector 5, Gurgaon", "Sector 5, Gurugram, Haryana, India"],
+    ["MG Road, Bangalore", "MG Road, Bengaluru, Karnataka, India", "560001"],
+    ["MG Road, Bengaluru", "MG Road, Bangalore, Karnataka, India", "560001"],
+    // Our PIN is proof as before, whatever else stands there.
+    [chosen, "Tower 2, 122001"],
+    ["Sector 5", "Sector 5, 122001"],
+  ]);
+  answers("manual", [
+    [chosen, "Sector 5, Gurugram 201301"],
+    [chosen, "Sector 5, Gurugram 122001, 201301"],
+  ]);
+  // With a map point BigBasket's header still has to show the PIN.
+  for (const [header, state] of [
+    ["Sector 5, Gurugram", "unknown"],
+    ["Sector 5, Gurugram 122001", "synced"],
+    ["Sector 5, Gurugram 201301", "manual"],
+  ] as const)
+    assert.equal(
+      look("bigbasket", chosen, header, { hasPoint: true }).at(-1),
+      `thriftto-location:test:${state}`,
+      header,
+    );
+});
+
+test("every store's header may come late after another page load", () => {
+  const chosen = "Sector 5, Gurugram";
+  for (const provider of PROVIDERS)
+    for (const [header, late, state] of [
+      ["Sector 5, Gurugram 122001", 5, "synced"],
+      ["Sector 5, Gurugram 201301", 5, "manual"],
+      // Without a header it ends too, and proves nothing.
+      [
+        "Sector 5, Gurugram 122001",
+        50,
+        provider === "instamart" ? "manual" : "unknown",
+      ],
+    ] as const) {
+      // Minutes' header is only found by our own PIN or name.
+      if (provider === "flipkart-minutes" && state === "manual") continue;
+      const posted = look(provider, chosen, header, { late });
+      assert.deepEqual(
+        posted,
+        [`thriftto-location:test:${state}`],
+        `${provider}: ${header} after ${late}`,
+      );
+    }
+});
+
+test("a check, a refusal or a sign-in ends the wait for a header at once", () => {
+  for (const provider of PROVIDERS)
+    for (const [instead, state] of [
+      ['<iframe src="https://example.com/challenge"></iframe>', "captcha"],
+      ["<p>Access denied</p>", "blocked"],
+      ['<input type="password">', "login"],
+    ] as const)
+      for (const late of [1, 5, 10])
+        assert.deepEqual(
+          look(provider, "Sector 5, Gurugram", "", { late, instead }),
+          [`thriftto-location:test:${state}`],
+          `${provider}: ${state} after ${late}`,
+        );
+});
+
+test("a header that only asks for a place never confirms a store", () => {
+  for (const provider of PROVIDERS)
+    for (const locality of ["Sector 5", "Sector 5, Gurugram"])
+      for (const check of [true, false])
+        assert.doesNotMatch(
+          look(provider, locality, "Select Location", { check }).join(),
+          /synced/,
+          `${provider}: ${locality}`,
+        );
 });
 
 test("Minutes with the right name but no city is left alone, not opened for a guest", () => {
@@ -1099,7 +1237,7 @@ test("saved-address stores recognize a visible delivery PIN without a selector",
   }
 });
 
-test("step traces are debug-only and withhold non-UI words and non-PIN digits", () => {
+test("step traces are debug-only and name each step", () => {
   assert.doesNotMatch(locationScript, /trace:|pickerNodes/);
   const traces = run("blinkit", "debug").filter((line) =>
     line.includes("trace:"),
@@ -1112,6 +1250,136 @@ test("step traces are debug-only and withhold non-UI words and non-PIN digits", 
   );
   assert.equal(data.at(-1).headerMatch, true);
   assert.equal(data.at(-2).chosen, 0);
+});
+
+/** What the console shows of these messages in a development build. */
+function printed(provider: Provider, posted: string[]) {
+  const lines: string[] = [];
+  const log = console.log;
+  Object.assign(globalThis, { __DEV__: true });
+  console.log = (...args: unknown[]) => lines.push(args.join(" "));
+  try {
+    for (const text of posted) {
+      const [, kind, raw = ""] =
+        /^thriftto-location:test:(trace|account):(.*)$/s.exec(text) ?? [];
+      if (kind === "trace") logLocationTrace(provider, raw);
+      if (kind === "account") logSessionTrace(provider, raw);
+    }
+  } finally {
+    console.log = log;
+    Reflect.deleteProperty(globalThis, "__DEV__");
+  }
+  return lines;
+}
+const secret = "Hello, Asha Zorblax, 42 Quibble Street 400001";
+const leak = /asha|zorblax|quibble|street|400001|560042|\b42\b/i;
+/** A page full of the user's own words, with the picker shut or open on another address. */
+function privatePage(provider: Provider, open: boolean, target: object) {
+  const other = "Zorblax Meadows 560042";
+  const { document, window: dom } = parseHTML(
+    `<html><body><header class="zorblax"><a href="/account/asha" aria-label="${secret}">${secret}</a><button>Login</button>
+      <button data-testid="user-address" aria-label="${secret}">${secret}</button><div ${headers[provider]}>${secret}</div></header>${
+        open
+          ? `<div role="dialog" class="zorblax-sheet" data-testid="quibble" aria-label="${secret}"><input class="quibble" placeholder="${secret}" aria-label="${secret}">
+      <button class="zorblax-row" aria-label="${other}">${other}</button><div role="option" data-testid="saved-address" class="asha">${other}</div></div>`
+          : ""
+      }</body></html>`,
+  );
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  for (const link of document.querySelectorAll("a")) link.onclick = () => {};
+  const posted: string[] = [];
+  // The header handed over for the user's own yes is no trace: it is never printed.
+  const window = { ReactNativeWebView: { postMessage: answers(posted, []) } };
+  const href = Object.hasOwn(target, "accountOnly")
+    ? accountPages[provider]
+    : setupPage(provider, "address").uri;
+  runInNewContext(locationDebugScript, {
+    window,
+    top: window,
+    document,
+    location: { href, pathname: new URL(href ?? "").pathname },
+    target: {
+      provider,
+      pin: "400001",
+      locality: "Quibble Street, Zorblax",
+      url: href,
+      token: "test",
+      ...target,
+    },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return posted;
+}
+for (const provider of PROVIDERS)
+  test(`${provider}: no word, number or PIN of the page reaches the bridge's traces or the console`, () => {
+    for (const open of [false, true])
+      for (const target of [{}, { check: true }, { accountOnly: true }]) {
+        if ("accountOnly" in target && !accountPages[provider]) continue;
+        const posted = privatePage(provider, open, target);
+        assert.doesNotMatch(posted.join("\n"), leak);
+        const traces = posted.filter((text) => /:(trace|account):/.test(text));
+        assert.ok(traces.length, "no trace");
+        const lines = printed(provider, posted);
+        assert.equal(lines.length, traces.length);
+        assert.doesNotMatch(lines.join("\n"), /held back/);
+        assert.doesNotMatch(lines.join("\n"), leak);
+      }
+  });
+
+test("a line the page writes itself is held back unless it is ours to the last sign", () => {
+  const ours = '{"step":"inspect","picker":true,"suggestions":3}';
+  const account = '{"controls":3,"signIn":1}';
+  const show = (raw: string, kind = "trace") =>
+    printed("zepto", [`thriftto-location:test:${kind}:${raw}`]);
+  assert.deepEqual(show(ours), [
+    `[thriftto-location] {"provider":"zepto",${ours.slice(1)}`,
+  ]);
+  assert.deepEqual(show(account, "account"), [
+    `[thriftto-session] {"provider":"zepto",${account.slice(1)}`,
+  ]);
+  // The two that another branch adds pass too, as yes or no only.
+  assert.doesNotMatch(
+    String(show('{"step":"open","layerOpened":true,"pressedInner":false}')),
+    /held back/,
+  );
+  // "Done" on a page without the store's header.
+  assert.deepEqual(show('{"step":"away"}'), [
+    '[thriftto-location] {"provider":"zepto","step":"away"}',
+  ]);
+  const held = ["thriftto-location", "thriftto-session"].map(
+    (tag) => `[${tag}] zepto: a line was held back`,
+  );
+  for (const raw of [
+    secret,
+    "",
+    "{}",
+    `{"step":"${secret}"}`,
+    '{"step":"closed:6 AM"}',
+    `{"step":"inspect","header":[{"button":"${secret}"}]}`,
+    `{"step":"inspect","layerOpened":"${secret}"}`,
+    '{"step":"inspect","suggestions":400001}',
+    // A PIN in pieces.
+    '{"step":"inspect","suggestions":40,"suggestions":0,"suggestions":1}',
+    `${ours}\n${secret}`,
+    `${secret}\n${ours}`,
+    ` ${ours}`,
+    '[["A","","Asha"]]',
+    '{"controls":400001}',
+    '{"controls":4,"controls":0}',
+    `{"controls":4,"hello":"${secret}"}`,
+  ]) {
+    assert.deepEqual(show(raw), [held[0]], raw);
+    assert.deepEqual(show(raw, "account"), [held[1]], raw);
+  }
 });
 
 for (const provider of PROVIDERS) {
