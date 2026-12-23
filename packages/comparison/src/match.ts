@@ -129,7 +129,7 @@ const MODEL_WORDS = new Set(
   ),
 );
 const ACCESSORY =
-  /\b(?:(?<!charging )(?:case|cases)|covers?|cables?|straps?|chargers?|adapters?|adaptors?|protectors?|screen guard|tempered|skins?|stickers?|holders?|stand|mount|sleeve|ear ?pads?|cushions?|(?:ear|silicone) ?tips|lanyard|keychain|replacement|spare|dummy|toy|replica|copy|left|right|only|single|empty|bag|remote|box)\b/;
+  /\b(?:(?<!charging )(?:case|cases)|covers?|cables?|straps?|chargers?|adapters?|adaptors?|protectors?|screen guard|tempered|skins?|stickers?|holders?|stand|mount|sleeve|ear ?pads?|cushions?|(?:ear|silicone) ?tips|lanyard|keychain|replacement|spare|dummy|toy|replica|copy|left|right|only|single|empty|bag|remote|box only)\b/;
 const IN_THE_BOX =
   /\b(?:chargers?|cables?|adapters?)(?: is)? (?:in(?: the)? box|included)\b/g;
 const BUNDLE =

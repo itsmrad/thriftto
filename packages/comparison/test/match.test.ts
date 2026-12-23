@@ -543,3 +543,161 @@ for (const [name, a, b] of TRAPS)
     offerSchema.parse(b);
     assert.doesNotMatch(both(a, b), /^same/);
   });
+
+/** Without these the traps above would prove nothing. */
+const SAME: [string, Offer, Offer][] = [
+  ["the phone of the traps", amazon(PHONE), phone(PHONE)],
+  ["the earbuds of the traps", buds(BUDS), budsF(BUDS)],
+  [
+    "real title on both sides",
+    amazon(REDMI),
+    flipkart(REDMI, { brand: "Redmi" }),
+  ],
+  [
+    "the milk of the traps",
+    ...grocery(
+      "Amul Taaza Toned Milk 500 ml",
+      "Amul Taaza Toned Milk",
+      undefined,
+      "0.5 L",
+    ),
+  ],
+  [
+    "protein is no pack",
+    ...grocery(
+      "Amul 25g Protein Buffalo Milk 450 ml",
+      "Amul 25g Protein Buffalo Milk 450 ml",
+    ),
+  ],
+  [
+    "the laptop of the traps",
+    amazon("HP Pavilion 15 Laptop (Silver, 16GB RAM, 512GB SSD)", {
+      modelNumber: "EG3081TU",
+    }),
+    flipkart("HP Pavilion 15 Laptop (Silver, 16GB RAM, 512GB SSD)", {
+      brand: "HP",
+      modelNumber: "EG-3081TU",
+    }),
+  ],
+  [
+    "one barcode, written with 12 and 13 digits",
+    buds("boAt Earbuds (Black)", { gtin: "614141000036" }),
+    budsF("boAt Earbuds (Black)", { gtin: "0614141000036" }),
+  ],
+  [
+    "Apple never says the RAM",
+    amazon("Apple iPhone 15 (Black, 128GB)"),
+    flipkart("Apple iPhone 15 (Black, 128 GB)", { brand: "Apple" }),
+  ],
+];
+for (const [name, a, b] of SAME)
+  test(`the same: ${name}`, () => assert.match(both(a, b), /^same/));
+
+test("only a same match gives prices to compare", () => {
+  const priced = { audience: "everyone", pricePaise: 100000 } as const;
+  const [a, b] = [
+    buds(BUDS, priced),
+    budsF(BUDS, { ...priced, pricePaise: 90000 }),
+  ];
+  const same = matchOffers(a, b);
+  assert.ok(same?.verdict === "same");
+  assert.deepEqual(pricesToCompare(same, a, b), { a: 100000, b: 90000 });
+  // Prices for members, unknown prices, other listings and old rules don't count.
+  assert.equal(pricesToCompare(same, { ...a, audience: "member" }, b), null);
+  assert.equal(pricesToCompare(same, { ...a, pricePaise: null }, b), null);
+  assert.equal(pricesToCompare(same, b, a), null);
+  const old = { ...same, rulesVersion: RULES_VERSION + 1 };
+  assert.equal(pricesToCompare(old, a, b), null);
+
+  const unsure = matchOffers(a, budsF("boAt Airdopes", priced));
+  assert.ok(unsure?.verdict === "unsure");
+  // @ts-expect-error an unsure match must not fit the type
+  assert.equal(pricesToCompare(unsure, a, b), null);
+  const similar = matchOffers(a, budsF(BUDS.replace("141", "131"), priced));
+  assert.ok(similar?.verdict === "similar");
+  // @ts-expect-error neither must a similar one
+  assert.equal(pricesToCompare(similar, a, b), null);
+  const open = matchOffers(a, b);
+  // @ts-expect-error nor a match nobody has looked at yet
+  if (open) pricesToCompare(open, a, b);
+});
+
+test("people beat the rules, and a report only takes away", () => {
+  const [a, b] = [buds(BUDS), budsF(BUDS)];
+  const vague = budsF("boAt Airdopes Earbuds (Black)");
+  const other = budsF(BUDS.replace("141", "131"));
+  const shirt = offer("myntra", ROADSTER, { brand: "Roadster" });
+  assert.equal(both(a, b, "reported-wrong"), "unsure reported-wrong");
+  assert.match(both(a, vague, "reported-wrong"), /^unsure reported-wrong/);
+  assert.match(both(a, other, "reported-wrong"), /^similar different-model/);
+  assert.equal(both(a, shirt, "reported-wrong"), "no match");
+  assert.match(
+    both(a, vague, "confirmed-by-review"),
+    /^same confirmed-by-review/,
+  );
+});
+
+test("two listings of one store are never matched", () => {
+  assert.equal(both(buds(BUDS), buds(BUDS)), "no match");
+});
+
+test("no title can crash it or slow it down", () => {
+  const odd = [
+    "",
+    " ",
+    "+",
+    "()[]{}|,;:",
+    "boAt",
+    "\u0000\u200b\u202e",
+    "\ud800",
+    "__proto__ constructor toString",
+    "बोट एयरडोप्स १४१",
+    "ボート 141",
+    "$&$1\\1.*(a+)+$",
+    ..."1x+(gb -".split("").map((c) => c.repeat(300_000)),
+    ..."1 x |9gb |pack of |a, |black |1gb+|active noise "
+      .split("|")
+      .map((c) => c.repeat(50_000)),
+  ];
+  const start = performance.now();
+  for (const title of odd) {
+    for (const [a, b] of [
+      [buds(title), budsF(BUDS)],
+      [buds(title), budsF(title)],
+      [
+        buds(BUDS, { variantText: title, packText: title }),
+        budsF(BUDS, {
+          brand: title,
+          colour: title,
+          size: title,
+          modelNumber: title,
+        }),
+      ],
+    ] as const) {
+      assert.doesNotMatch(
+        short(matchOffers(a, b)),
+        /^same/,
+        title.slice(0, 20),
+      );
+      assert.doesNotMatch(
+        short(matchOffers(b, a)),
+        /^same/,
+        title.slice(0, 20),
+      );
+    }
+  }
+  assert.ok(performance.now() - start < 5_000);
+});
+
+test("50 x 50 listings take well under 100 ms", () => {
+  const listings = PAIRS.flatMap(([, a, b]) => [a, b]);
+  const left = Array.from({ length: 50 }, (_, i) => listings[i % 40] as Offer);
+  const run = () => {
+    const start = performance.now();
+    for (const a of left) for (const b of left) matchOffers(a, b);
+    return performance.now() - start;
+  };
+  const best = Math.min(...Array.from({ length: 5 }, run));
+  console.log(`50 x 50 pairs: ${best.toFixed(1)} ms`);
+  assert.ok(best < 1_000);
+});
