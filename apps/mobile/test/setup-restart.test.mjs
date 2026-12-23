@@ -231,6 +231,27 @@ test("left: a store that used its new try gets one again in the set-up of a new 
   assert.equal(times(ui, "blinkit"), 1);
 });
 
+test("left: Minutes that used its new try and was closed gets one again once it opens", async (t) => {
+  const ui = await begin(t);
+  const reach = async (step) => {
+    for (let i = 0; i < 100 && !pageOf(ui, "flipkart-minutes"); i++)
+      await ui.tick(step);
+    assert.ok(pageOf(ui, "flipkart-minutes"));
+  };
+  await reach(5_000);
+  await leave(ui);
+  const opens = new Date(Date.now() + 2 * 3_600_000).toLocaleTimeString(
+    "en-US",
+    { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" },
+  );
+  await say(ui, "flipkart-minutes", `closed:${opens.replace(/\s/, " ")}`);
+  assert.equal(pageOf(ui, "flipkart-minutes"), undefined);
+  await reach(300_000);
+  ui.loads.length = 0;
+  await leave(ui);
+  assert.equal(times(ui, "flipkart-minutes"), 1);
+});
+
 test("closed: an old set-up for another place isn't continued, only the newest", async (t) => {
   const first = await begin(t);
   const old = first.saved.get(SETUP);
