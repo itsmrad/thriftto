@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import { closedMinutes, minutesClosure } from "../minutes-hours.ts";
 import {
@@ -9,6 +9,7 @@ import {
   groupByPack,
   type Job,
   type JobEvent,
+  LATE_PAGE_MS,
   listingFor,
   MAX_PARALLEL,
   openStoreCount,
@@ -19,6 +20,7 @@ import {
   searchNavigation,
   searchUrl,
   startSearch,
+  takeLatePlace,
 } from "../search.ts";
 
 const now = new Date("2026-12-15T10:00:00.000Z");
@@ -761,4 +763,138 @@ test("connected stores are parsed strictly from storage", () => {
   ]);
   for (const raw of [null, "", "nope", '{"zepto":true}'])
     assert.deepEqual(parseConnected(raw), []);
+});
+
+/** The main search on a fake clock: two pages at once, and a place for a late one. */
+function lateSearch(t: TestContext, connected: Provider[]) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const updates: [Provider, string, boolean | undefined][] = [];
+  const state = { open: [] as string[], late: "" as string, done: 0 };
+  const run = startSearch({
+    query: "milk",
+    connected,
+    parallel: 2,
+    late: true,
+    mount: (active, late) => {
+      state.open = active.map((job) => job.id);
+      state.late = late?.id ?? "";
+    },
+    update: (provider, result, late) =>
+      updates.push([provider, result.status, late]),
+    done: () => state.done++,
+  });
+  t.after(run.cancel);
+  const alive = (id: Provider) =>
+    run.event(id, { type: "loading", url: searchUrl(id, "milk"), alive: true });
+  return { run, state, updates, alive };
+}
+
+test("a slow page that lives gives its place to the next store and still counts once", (t) => {
+  const { state, updates, alive, run } = lateSearch(t, [
+    "blinkit",
+    "jiomart",
+    "zepto",
+    "bigbasket",
+  ]);
+  const [first, second] = state.open as Provider[];
+  assert.ok(first && second);
+  alive(second);
+  t.mock.timers.tick(20_000);
+  const waiting = state.late;
+  assert.equal(waiting, second);
+  assert.equal(state.open.length, 3, "two that work, and the late one");
+  // The same store never gets a second page, nor a second late page beside it.
+  assert.equal(new Set(state.open).size, 3);
+  for (const id of state.open) alive(id as Provider);
+  t.mock.timers.tick(20_000);
+  assert.equal(state.late, second);
+  t.mock.timers.tick(20_000);
+  assert.deepEqual(state.open, [second]);
+  assert.equal(state.done, 1, "the search is done without the late store");
+  run.event(second, {
+    type: "error",
+    url: searchUrl(second, "milk"),
+    statusCode: 500,
+  });
+  assert.deepEqual(state.open, []);
+  assert.equal(state.done, 1);
+  assert.equal(updates.length, 4);
+  assert.deepEqual(updates.at(-1), [second, "attention", true]);
+  assert.equal(updates.filter(([, , late]) => late).length, 1);
+});
+
+test("a late page ends at LATE_PAGE_MS, counted from its opening, and never loads again by itself", (t) => {
+  const { state, updates, alive } = lateSearch(t, ["instamart"]);
+  alive("instamart");
+  t.mock.timers.tick(20_000);
+  t.mock.timers.tick(LATE_PAGE_MS - 20_001);
+  assert.deepEqual(state.open, ["instamart"]);
+  assert.equal(updates.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(updates, [["instamart", "timed_out", true]]);
+  assert.deepEqual(state.open, []);
+  t.mock.timers.tick(LATE_PAGE_MS);
+  assert.deepEqual(state.open, []);
+});
+
+test("a page becomes the late one as soon as its reader has waited in vain", (t) => {
+  const { state, updates, run } = lateSearch(t, [
+    "blinkit",
+    "zepto",
+    "instamart",
+  ]);
+  t.mock.timers.tick(14_000);
+  const nothing = {
+    type: "message",
+    url: searchUrl("zepto", "milk"),
+    data: `loading:${JSON.stringify({
+      type: "thriftto-capture",
+      page: "ok",
+      candidates: [],
+      diagnostic: { cards: 0, reason: "searchIncomplete" },
+    })}`,
+  } as const;
+  run.event("zepto", nothing);
+  assert.equal(state.late, "zepto");
+  assert.ok(state.open.includes("instamart"), "the next store has its place");
+  run.event("zepto", nothing);
+  assert.equal(updates.length, 0);
+  // Two minutes from its opening, not from here.
+  t.mock.timers.tick(LATE_PAGE_MS - 14_000);
+  assert.deepEqual(
+    updates.find(([provider]) => provider === "zepto"),
+    ["zepto", "timed_out", true],
+  );
+});
+
+test("a cancelled search frees the late place, and its late answer counts nowhere", (t) => {
+  const { state, updates, alive, run } = lateSearch(t, ["instamart"]);
+  alive("instamart");
+  t.mock.timers.tick(20_000);
+  assert.equal(
+    takeLatePlace(() => {}),
+    undefined,
+    "one late page in the app",
+  );
+  run.cancel();
+  assert.deepEqual(state.open, []);
+  const release = takeLatePlace(() => {});
+  assert.ok(release);
+  release();
+  run.event("instamart", {
+    type: "error",
+    url: searchUrl("instamart", "milk"),
+  });
+  t.mock.timers.tick(LATE_PAGE_MS);
+  assert.equal(updates.length, 0);
+});
+
+test("with the late place taken a slow page ends at its limit", (t) => {
+  const release = takeLatePlace(() => {});
+  t.after(() => release?.());
+  const { state, updates, alive } = lateSearch(t, ["instamart"]);
+  alive("instamart");
+  t.mock.timers.tick(20_000);
+  assert.deepEqual(updates, [["instamart", "timed_out", false]]);
+  assert.deepEqual(state.open, []);
 });

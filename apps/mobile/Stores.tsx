@@ -42,6 +42,7 @@ import {
   pageDocument,
   payHost,
   renewable,
+  STILL_LOADING,
   searchDestinations,
   signInRedirect,
   visibleDecision,
@@ -91,6 +92,7 @@ import {
   startSearch,
   stopped,
   storeTimeout,
+  takeLatePlace,
 } from "./search";
 import { accountPages, type Session } from "./session";
 import { logSessionTrace } from "./session-trace";
@@ -972,6 +974,7 @@ export function StorePage({
     verification.current = startSearch({
       query: "milk",
       ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
+      ...(page.provider === "instamart" && { patient: true }),
       ...(pin && { pin }),
       connected: [page.provider],
       mount: (active) => {
@@ -1626,6 +1629,8 @@ function jobIdentity(job: Job) {
 
 type Report = (id: string, event: JobEvent) => void;
 export type ListingAdd = (job: Job, report: Report) => (() => void) | undefined;
+/** A search page says this when its document begins, long before it can be read. */
+const ALIVE = "thriftto-alive";
 const searchScript = (job: Job) =>
   `window.__thrifttoSettle=${settleMs(job.provider)};window.__thrifttoEnds=${jobEnds(job)};${captureScript}`;
 function HiddenPage({
@@ -1829,7 +1834,12 @@ function JobPage({
     injected.current = channel;
     // Said before the script goes in: until then nothing on the page can have been tapped.
     if (job.kind === "cart")
-      report(job.id, { type: "loading", url: job.url, switched: true });
+      report(job.id, {
+        type: "loading",
+        url: job.url,
+        switched: true,
+        alive: true,
+      });
     web.current?.injectJavaScript(channel.script(code));
   }
   const injectListing = useEffectEvent(() => inject(job.url));
@@ -1846,14 +1856,27 @@ function JobPage({
     )
   )
     return null;
+  const listed =
+    (job.kind === "search" || (job.provider === "bigbasket" && job.label)) &&
+    ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider);
+  const failed = () => {
+    diagnostic?.finish("uncertain", "load_error");
+    channel.invalidate();
+    report(job.id, { type: "error", url: job.url });
+  };
   return createElement(Web, {
     ...shared,
     ref: web,
-    ...((job.kind === "search" ||
-      (job.provider === "bigbasket" && job.label)) &&
-      ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider) && {
-        injectedJavaScriptBeforeContentLoaded: `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();true;`,
-      }),
+    ...((job.kind === "search" || listed) && {
+      injectedJavaScriptBeforeContentLoaded:
+        (job.kind === "search"
+          ? `if(window===top)window.ReactNativeWebView?.postMessage(${JSON.stringify(ALIVE)});`
+          : "") +
+        (listed
+          ? `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();`
+          : "") +
+        "true;",
+    }),
     ...(atDocumentEnd && { injectedJavaScript: atDocumentEnd }),
     ...((atDocumentEnd || (design.ios && initial !== job)) && {
       sharedCookiesEnabled: false,
@@ -1923,6 +1946,15 @@ function JobPage({
     onMessage: ({ nativeEvent }) => {
       if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
       if (!started.current) return;
+      if (nativeEvent.data === ALIVE) {
+        const origin = URL.parse(job.url)?.origin;
+        if (
+          job.kind === "search" &&
+          URL.parse(nativeEvent.url)?.origin === origin
+        )
+          report(job.id, { type: "loading", url: job.url, alive: true });
+        return;
+      }
       const data = channel.accept(
         nativeEvent.url,
         nativeEvent.data,
@@ -1958,7 +1990,8 @@ function JobPage({
         } catch {}
       }
       if (data === undefined) return;
-      if (job.provider === "zepto") reloaded.current = true;
+      if (job.provider === "zepto" && !data.startsWith(STILL_LOADING))
+        reloaded.current = true;
       const event: JobEvent = {
         type: "message",
         data,
@@ -1993,11 +2026,12 @@ function JobPage({
         ...(refused ? { reason: "blocked" as const } : {}),
       });
     },
-    onError: () => {
-      diagnostic?.finish("uncertain", "load_error");
-      channel.invalidate();
-      report(job.id, { type: "error", url: job.url });
-    },
+    onError: failed,
+    // The system ended the page: it can't say so itself, and no answer comes any more.
+    ...(job.kind === "search" && {
+      onContentProcessDidTerminate: failed,
+      onRenderProcessGone: failed,
+    }),
   });
 }
 
@@ -2039,7 +2073,12 @@ export function HiddenPages({
       listingAdd.current = undefined;
       clearTimeout(timer);
       hold({ ...held, cart: { job, report } });
-      return release;
+      // Until the add ends, this page is the one beside the two that work.
+      const leave = takeLatePlace(() => {});
+      return () => {
+        leave?.();
+        release();
+      };
     };
     return () => {
       clearTimeout(timer);
@@ -2074,7 +2113,8 @@ export function HiddenPages({
                   listingAdd &&
                   job.provider === "instamart" &&
                   job.kind === "search" &&
-                  event.type === "message"
+                  event.type === "message" &&
+                  !event.data.startsWith(STILL_LOADING)
                 )
                   hold({
                     search: job,
@@ -2453,11 +2493,14 @@ export function Results({
   elsewhere = [],
   states,
   results,
+  late,
   fix,
   hasProducts,
   reduced,
 }: {
   reduced: boolean;
+  /** This store's page is slow: it stays open while the others go on. */
+  late?: Provider | undefined;
   connected: readonly Provider[];
   /** Stores whose location is still being set: nothing is known about them yet. */
   pending?: readonly Provider[];
@@ -2587,6 +2630,7 @@ export function Results({
       <Text accessibilityRole="header" style={hasProducts ? s.name : s.title}>
         Your stores
       </Text>
+      {late && <Text style={s.note}>Still loading: {STORES[late].name}</Text>}
       {none && <Text style={s.note}>{NONE_CONFIRMED}</Text>}
       {!hasProducts && skipped > 0 && (
         <Text style={s.note}>
@@ -2634,7 +2678,9 @@ export function Results({
             result.reason === "unreadable";
           const state =
             result === "loading"
-              ? STATUS_TEXT.loading
+              ? provider === late
+                ? "Loading prices"
+                : STATUS_TEXT.loading
               : moved
                 ? anotherPlace(provider)
                 : on && issue

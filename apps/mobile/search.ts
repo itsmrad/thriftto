@@ -1,4 +1,9 @@
-import { NOW_HOME, nowListing, searchDestinations } from "./bridge.ts";
+import {
+  NOW_HOME,
+  nowListing,
+  STILL_LOADING,
+  searchDestinations,
+} from "./bridge.ts";
 import {
   acceptCapture,
   mediaUrl,
@@ -149,6 +154,19 @@ export const storeTimeout = (provider: Provider) =>
 /** How long a background search page waits for cards after document end. */
 export const settleMs = (provider: Provider) =>
   SETTLE_MS + storeTimeout(provider) - STORE_TIMEOUT_MS;
+/** A page that shows a sign of life may stay open this long in all, beside the stores after it. */
+export const LATE_PAGE_MS = 120_000;
+let latePlace: { close: () => void } | undefined;
+/** The one place in the app for a page beside the two that work. Returns its release, or nothing if it's taken. */
+export function takeLatePlace(close: () => void) {
+  if (latePlace) return;
+  const place = { close };
+  latePlace = place;
+  return () => {
+    if (latePlace === place) latePlace = undefined;
+  };
+}
+export const closeLatePage = () => latePlace?.close();
 export const CONNECTED_KEY = "thriftto.storeAccess";
 export const KEPT_KEY = "thriftto.keptObservations";
 const MAX_KEPT = 500;
@@ -318,6 +336,8 @@ export type JobEvent =
       switched?: true;
       /** The store is changing its delivery address by itself. */
       moved?: true;
+      /** The page itself has begun: not a new load. */
+      alive?: true;
     }
   | {
       type: "error";
@@ -370,12 +390,18 @@ export const jobEnds = (job: Job) => ends.get(job);
 
 export function runJobs<T>(options: {
   jobs: readonly Job[];
-  mount: (active: readonly Job[]) => void;
+  /** `late` is one of `active`, but it no longer counts as working. */
+  mount: (active: readonly Job[], late?: Job) => void;
   settle: (job: Job, event: JobEvent) => T | undefined;
   timeout: (job: Job) => T;
-  update: (job: Job, result: T) => void;
+  update: (job: Job, result: T, late?: boolean) => void;
+  /** At its time limit, a page with a sign of life stays open in the late place, up to LATE_PAGE_MS. */
+  late?: boolean;
+  /** The user waits for this store alone: a page with a sign of life keeps its place just as long. */
+  patient?: boolean;
   /** The store is changing its delivery address by itself, so its place is no longer known. */
   moved?: ((job: Job) => void) | undefined;
+  /** Once, when nothing works any more. A late page may still be open. */
   done: (results: ReadonlyMap<string, T>) => void;
   timeoutMs?: number;
   timers?: Timers;
@@ -388,18 +414,31 @@ export function runJobs<T>(options: {
   const queue = [...options.jobs];
   const active = new Map<
     string,
-    { job: Job; timer: unknown; switched?: true }
+    {
+      job: Job;
+      timer: unknown;
+      switched?: true;
+      alive?: true;
+      /** What the reader had to say so far. */
+      last?: T;
+      /** It runs up to LATE_PAGE_MS. */
+      extended?: true;
+      /** Set while the page is the late one. */
+      release?: (() => void) | undefined;
+    }
   >();
   const results = new Map<string, T>();
   let stopped = false;
+  let told = false;
 
   function finish(id: string, result: T) {
     const run = active.get(id);
     if (!run || stopped) return;
     timers.clear(run.timer);
+    run.release?.();
     active.delete(id);
     results.set(id, result);
-    options.update(run.job, result);
+    options.update(run.job, result, !!run.release);
     if (options.abort?.(result)) queue.length = 0;
     if (options.refused?.(result))
       for (let i = queue.length - 1; i >= 0; i--)
@@ -410,11 +449,38 @@ export function runJobs<T>(options: {
   function limit(job: Job) {
     const ms = options.timeoutMs ?? storeTimeout(job.provider);
     ends.set(job, Date.now() + ms);
-    return timers.set(() => finish(job.id, options.timeout(job)), ms);
+    return timers.set(() => expire(job, ms), ms);
+  }
+
+  /** `ms` after its opening the page has shown nothing yet: at its limit, or when its reader says so. */
+  function expire(job: Job, ms: number) {
+    const run = active.get(job.id);
+    if (!run) return;
+    const end = () => finish(job.id, run.last ?? options.timeout(job));
+    if (!run.alive) return end();
+    // Closed while it still loads: its reader's word so far is no answer.
+    if (options.late) {
+      // Instamart is known to be slow: another store's late page leaves the place to it.
+      const other =
+        job.provider === "instamart" &&
+        [...active.values()].find((run) => run.release);
+      if (other) finish(other.job.id, options.timeout(other.job));
+      run.release = takeLatePlace(() => finish(job.id, options.timeout(job)));
+    }
+    if (!run.release && !options.patient) return end();
+    run.extended = true;
+    run.timer = timers.set(
+      () => finish(job.id, options.timeout(job)),
+      LATE_PAGE_MS - ms,
+    );
+    // A page that keeps its place changes nothing: mounting an add again would forget that it may have tapped.
+    if (run.release) fill();
   }
 
   function fill() {
-    while (active.size < (options.parallel ?? MAX_PARALLEL)) {
+    const late = [...active.values()].find((run) => run.release)?.job;
+    const working = () => active.size - Number(!!late);
+    while (working() < (options.parallel ?? MAX_PARALLEL)) {
       // One page per store: a refusal must be known before that store is asked again.
       const busy = new Set([...active.values()].map((run) => run.job.provider));
       const next = queue.findIndex((job) => !busy.has(job.provider));
@@ -422,9 +488,14 @@ export function runJobs<T>(options: {
       const [job] = queue.splice(next, 1) as [Job];
       active.set(job.id, { job, timer: limit(job) });
     }
-    options.mount([...active.values()].map((run) => run.job));
-    if (!active.size && !queue.length) {
-      stopped = true;
+    options.mount(
+      [...active.values()].map((run) => run.job),
+      late,
+    );
+    if (working() || queue.length) return;
+    stopped = !late;
+    if (!told) {
+      told = true;
       options.done(results);
     }
   }
@@ -438,6 +509,7 @@ export function runJobs<T>(options: {
         event.type === "loading" &&
         event.switched &&
         !run.switched &&
+        !run.extended &&
         (run.job.kind === "cart" ||
           run.job.provider === "flipkart-minutes" ||
           run.job.provider === "amazon-now") &&
@@ -449,13 +521,35 @@ export function runJobs<T>(options: {
       }
       // Said at once: the search may be stopped before it has a result.
       if (event.type === "loading" && event.moved) options.moved?.(run.job);
-      const result = options.settle(run.job, event);
-      if (result !== undefined) finish(id, result);
+      if (event.type === "loading" && event.alive) run.alive = true;
+      const unfinished =
+        event.type === "message" && event.data.startsWith(STILL_LOADING);
+      const result = options.settle(
+        run.job,
+        unfinished
+          ? { ...event, data: event.data.slice(STILL_LOADING.length) }
+          : event,
+      );
+      if (result === undefined) return;
+      if (!unfinished || !(options.late || options.patient))
+        return finish(id, result);
+      run.alive = true;
+      run.last = result;
+      if (run.extended) return;
+      timers.clear(run.timer);
+      const left = (ends.get(run.job) ?? 0) - Date.now();
+      expire(
+        run.job,
+        (options.timeoutMs ?? storeTimeout(run.job.provider)) - left,
+      );
     },
     cancel() {
       if (stopped) return;
       stopped = true;
-      for (const run of active.values()) timers.clear(run.timer);
+      for (const run of active.values()) {
+        timers.clear(run.timer);
+        run.release?.();
+      }
       active.clear();
       queue.length = 0;
       options.mount([]);
@@ -734,8 +828,10 @@ export function startSearch(options: {
   pin?: string;
   query: string;
   connected: readonly Provider[];
-  mount: (active: readonly Job[]) => void;
-  update: (provider: Provider, result: StoreResult) => void;
+  mount: (active: readonly Job[], late?: Job) => void;
+  update: (provider: Provider, result: StoreResult, late?: boolean) => void;
+  late?: boolean;
+  patient?: boolean;
   moved?: (provider: Provider) => void;
   done: (items: ReviewItem[]) => void;
   now?: () => Date;
@@ -762,15 +858,17 @@ export function startSearch(options: {
     jobs,
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.parallel ? { parallel: options.parallel } : {}),
-    mount: (active) => {
+    ...(options.late ? { late: true } : {}),
+    ...(options.patient ? { patient: true } : {}),
+    mount: (active, late) => {
       for (const job of active)
         if (!starts.has(job.id)) starts.set(job.id, now().getTime());
-      options.mount(active);
+      options.mount(active, late);
     },
     settle: (job, event) => {
       if (event.type === "loading") {
         paths.set(job.id, diagnosticPath(job.provider, event.url));
-        if (!event.switched && !event.moved)
+        if (!event.switched && !event.moved && !event.alive)
           loads.set(job.id, (loads.get(job.id) ?? 0) + 1);
         return;
       }
@@ -785,7 +883,7 @@ export function startSearch(options: {
       diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(storeTimeout(job.provider), elapsed(job.id, now()))} ms · 0 cards · no response`,
     }),
     moved: (job) => options.moved?.(job.provider),
-    update: (job, result) => {
+    update: (job, result, late) => {
       // For development only: no screen shows this line or reads it out.
       if (typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic) {
         const status = statuses.get(job.id);
@@ -793,7 +891,7 @@ export function startSearch(options: {
           `[thriftto-search] ${job.provider}: ${result.diagnostic} · loads ${loads.get(job.id) ?? 0}${status ? ` · status ${status}` : ""}`,
         );
       }
-      options.update(job.provider, result);
+      options.update(job.provider, result, late);
     },
     done: (results) =>
       options.done(

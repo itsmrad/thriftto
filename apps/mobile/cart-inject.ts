@@ -33,6 +33,10 @@ const MINUS =
 const CONTROLS = 'button,[role="button"]';
 const SETTLE_MS = 8000;
 const CONFIRM_MS = 6000;
+/** Instamart shows placeholders for up to a minute and more. The app gives the page 120 s, so a tap still has time. */
+const SLOW_MS = 90_000;
+const CARDS =
+  '[data-testid="item-collection-card-full"],[data-testid="buttonpair-add"]';
 
 const view = window as CartWindow;
 const params = view.__thrifttoCart as
@@ -897,19 +901,28 @@ async function tap(
 }
 
 async function run(id: string, quantity: number, expected: string) {
-  const ready = await until(() => {
-    const page = pageState(0);
-    // A sheet over the page may still close.
-    if (page === "covered") return;
-    if (page !== "ok") return "blocked";
-    const found = target(id);
-    return found && pressable(found.button) ? found : undefined;
-  }, SETTLE_MS);
+  const slow = url.origin === "https://www.swiggy.com";
+  let drawn: number | undefined;
+  const ready = await until(
+    () => {
+      const page = pageState(0);
+      if (page !== "ok" && page !== "covered") return "blocked";
+      const found = target(id);
+      // A sheet over the page may still close.
+      if (page === "ok" && found && pressable(found.button)) return found;
+      // Products stand there: ours gets the usual time from then on.
+      if (slow && document.querySelector(CARDS)) drawn ??= Date.now();
+      return drawn !== undefined && Date.now() - drawn >= SETTLE_MS
+        ? "missing"
+        : undefined;
+    },
+    slow ? SLOW_MS : SETTLE_MS,
+  );
   if (!active()) return;
   const page = pageState(0);
   if (page !== "ok" && page !== "covered")
     return post({ status: "attention", page, added: 0 });
-  if (!ready || ready === "blocked" || page === "covered") {
+  if (!ready || typeof ready === "string" || page === "covered") {
     if (__DEV__) traceTarget(id, "before");
     return post({ status: "failed", reason: "price_unreadable", added: 0 });
   }
