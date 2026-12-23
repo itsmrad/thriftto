@@ -2525,6 +2525,34 @@ test("Now's home offering a guest a sign-in for saved addresses still sends the 
   assert.equal(onAmazon(offer, { url: nowHome }).last, "no-control");
 });
 
+test("on Now's home nothing that agrees to something is pressed, for a guest neither", () => {
+  const own = "Sample Area, Sample City 400001";
+  const cue = "<p>Log in to see your saved addresses</p>";
+  const run = (words: string, before = "", sheet = true) => {
+    const button = `<div role="button" id="row">${words}</div>`;
+    return onAmazon(
+      before +
+        (sheet
+          ? `<div role="dialog" data-testid="address-bottom-sheet">${button}</div>`
+          : button),
+      { url: nowHome },
+    ).tapped;
+  };
+  for (const before of ["", cue])
+    for (const sheet of [true, false])
+      for (const words of [
+        "Allow",
+        "Continue",
+        "I accept the terms",
+        `Use ${own} and accept terms`,
+        `Allow ${own}`,
+        `Continue with ${own}`,
+      ])
+        assert.deepEqual(run(words, before, sheet), [], `${words} ${sheet}`);
+  // The same row without such words is pressed, so the words are what stops it.
+  assert.deepEqual(run(own), ["row"]);
+});
+
 test("only Now's home sends the app on: amazon.in without a PIN link never answers no-control", () => {
   const { last, tapped } = onAmazon(signIn, { link: "" });
   assert.equal(last, "unknown");
