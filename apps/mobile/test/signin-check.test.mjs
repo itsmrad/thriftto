@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
 import { act } from "react-test-renderer";
 import { STORES } from "../capture.ts";
+import { storeTimeout } from "../search.ts";
 import { accountPages } from "../session.ts";
 import { launch } from "./journey.mjs";
 
@@ -118,7 +119,7 @@ for (const provider of checks) {
     const page = await check(t, provider);
     page.show("<p>Help</p><a>Saved Addresses</a>");
     await page.load();
-    await page.wait(14);
+    await page.wait(storeTimeout(provider) / 1000 - 1);
     assert.doesNotMatch(page.ui.text(), unsure);
     await page.wait(6);
     assert.match(page.ui.text(), unsure);
