@@ -163,7 +163,6 @@ shot("09-search-milk", 6)
 note("results: " + " | ".join(n[0] for n in nodes()))
 swipe()
 shot("10-search-more")
-if not record:
 swipe(up=False)
 tap(tile)
 wait("^Close product$")
