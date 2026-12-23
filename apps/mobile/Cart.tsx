@@ -55,13 +55,16 @@ import {
   stopped,
 } from "./search";
 import {
+  anotherPlace,
   answeredAll,
   basketAdvice,
   cartSummary,
   currentPrice,
   type Hear,
   leftOut,
+  NO_PRICE,
   nextOrder,
+  notInTotal,
   type OrderSession,
   RECHECK_LIMIT,
   type RecheckJob,
@@ -433,6 +436,7 @@ export function CartSheet({
   const summary = cartSummary(counted);
   const { stores, items: itemsTotal, fees, state, from } = summary;
   const note = totalNote(counted, unconfirmed);
+  const without = notInTotal(cart, elsewhere);
   const { suggestion, stale, plan } =
     busy || orders || review || expired || counted.length < cart.length
       ? { suggestion: undefined, stale: [] as string[], plan: undefined }
@@ -966,15 +970,18 @@ export function CartSheet({
       )}
       {pin && !review && !running && !orders && counted.length > 0 && (
         <View style={s.panel}>
-          <View style={s.summary}>
-            <Text style={s.name}>
-              {expired
-                ? "Refresh stale prices"
-                : TOTAL[summary.short ? "short" : state]}
-            </Text>
-            <Text style={s.amount}>
-              {expired ? "—" : fromPrice(from, state)}
-            </Text>
+          <View accessible={!!without} style={s.sum}>
+            <View style={s.summary}>
+              <Text style={s.name}>
+                {expired
+                  ? "Refresh stale prices"
+                  : TOTAL[summary.short ? "short" : state]}
+              </Text>
+              <Text style={s.amount}>
+                {expired ? "—" : fromPrice(from, state)}
+              </Text>
+            </View>
+            {without && <Text style={s.note}>{without}</Text>}
           </View>
           {!expired && (
             <Text style={s.note}>
@@ -990,6 +997,17 @@ export function CartSheet({
           </Text>
         </View>
       )}
+      {pin &&
+        !review &&
+        !running &&
+        !orders &&
+        cart.length > 0 &&
+        !counted.length && (
+          <View style={s.panel}>
+            <Text style={s.name}>No total yet</Text>
+            <Text style={s.note}>None of these prices are for your area.</Text>
+          </View>
+        )}
       {pin && plan?.split && (
         <View style={s.auto}>
           <Text accessibilityRole="header" style={s.save}>
@@ -1192,6 +1210,24 @@ export function CartSheet({
                   {name}
                 </Text>
               </View>
+              {out && (
+                <>
+                  <View
+                    accessible
+                    accessibilityLabel={`${name}, not in the total. ${anotherPlace(provider)}.`}
+                  >
+                    <Text style={[s.action, s.warnText]}>Not in the total</Text>
+                    <Text style={s.note}>{anotherPlace(provider)}</Text>
+                  </View>
+                  <Button
+                    accessibilityLabel={`Change it in ${name}`}
+                    onPress={() => open(setupPage(provider, "address"))}
+                    style={s.left}
+                  >
+                    <Text style={s.action}>Change it in {name}</Text>
+                  </Button>
+                </>
+              )}
               {items.map((item) => (
                 <View key={item.key} style={s.item}>
                   <ProductImage provider={item.provider} uri={item.imageUrl} />
@@ -1202,13 +1238,15 @@ export function CartSheet({
                     <Text
                       style={[
                         s.note,
-                        !currentPrice(item, pin, now) && s.warnText,
+                        !out && !currentPrice(item, pin, now) && s.warnText,
                       ]}
                     >
                       {item.pack} ·{" "}
-                      {item.observedAt
-                        ? price(paise(item.priceInr))
-                        : "Not confirmed"}
+                      {out
+                        ? NO_PRICE
+                        : item.observedAt
+                          ? price(paise(item.priceInr))
+                          : "Not confirmed"}
                     </Text>
                     <Button
                       accessibilityLabel={
@@ -1477,6 +1515,7 @@ const s = StyleSheet.create({
     columnGap: space.s,
     rowGap: 2,
   },
+  sum: { gap: space.xs },
   amount: { ...type.heading, color: c.ivory, ...numerals },
   suggestion: { gap: space.s },
   auto: {

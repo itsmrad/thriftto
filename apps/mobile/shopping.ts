@@ -272,6 +272,24 @@ export function noneConfirmed(
   return !!connected.length && connected.every((p) => unconfirmed.includes(p));
 }
 
+/** For a store whose page showed another place, wherever its own text isn't shown. Past tense: only the last reading is known. */
+export const anotherPlace = (provider: Provider) =>
+  `${STORES[provider].name} showed another place, not your area`;
+export const NO_PRICE = "No price for your area";
+
+/** Stands under a total that leaves these stores out. */
+export function notInTotal(
+  cart: readonly CartItem[],
+  elsewhere: readonly Provider[],
+) {
+  const items = cart.filter((item) => elsewhere.includes(item.provider));
+  const names = [...new Set(items.map((item) => STORES[item.provider].name))];
+  const count = items.reduce((sum, item) => sum + item.quantity, 0);
+  return names.length
+    ? `Without ${names.join(", ").replace(/, (?=[^,]*$)/, " and ")}: ${count} ${count === 1 ? "item" : "items"} not counted`
+    : undefined;
+}
+
 /** Never leaves a store out silently: a sheet names them all, a tile names at most two and counts more. */
 export function notCompared(missing: readonly Provider[], short = false) {
   if (!missing.length) return undefined;

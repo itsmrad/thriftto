@@ -282,7 +282,8 @@ test("another PIN, a whole city between commas or a state that doesn't fit is su
     // The own city beside it doesn't help a PIN or a state.
     ["DLF Phase 5, Gurugram", "122009", "Gurugram, Kerala"],
     // The doubtful city comes first, the sure one counts.
-    ["DLF Phase 5, Gurugram", "122009", "Old Delhi Road, Jaipur"],
+    ["DLF Phase 5, Gurugram", "122009", "Jaipur Road, Mumbai"],
+    ["DLF Phase 5, Gurugram", "122009", "Mumbai Road, Jaipur"],
     ["Karol Bagh, New Delhi", "110005", "DLF Phase 5, Gurgaon"],
   ] as const)
     assert.ok(sure(locality, pin, text).every(Boolean), text);

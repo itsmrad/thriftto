@@ -88,7 +88,14 @@ import {
 } from "./search";
 import { accountPages, type Session } from "./session";
 import { logSessionTrace } from "./session-trace";
-import { BY_YOU, NONE_CONFIRMED, noneConfirmed, UNCONFIRMED } from "./shopping";
+import {
+  anotherPlace,
+  BY_YOU,
+  NONE_CONFIRMED,
+  noneConfirmed,
+  notCompared,
+  UNCONFIRMED,
+} from "./shopping";
 import {
   minutesAddressMap,
   storePoint,
@@ -309,11 +316,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     [unshown, yes, elsewhere],
   );
   const notCounted = useMemo(
-    () => [
-      ...unshown.filter((p) => !byYou.includes(p) && !elsewhere.includes(p)),
-      ...elsewhere,
-    ],
-    [unshown, byYou, elsewhere],
+    () => unshown.filter((p) => !byYou.includes(p)),
+    [unshown, byYou],
   );
   function markElsewhere(provider: Provider, on: boolean) {
     // Its proof is gone too, so without the mark it is still only unconfirmed.
@@ -383,21 +387,21 @@ export function useConnected(ready: boolean, area: Area | undefined) {
                     ? []
                     : ["zepto", "flipkart-minutes"]),
                 ];
-          setUnshown((previous) => [
-            ...previous,
-            ...PROVIDERS.filter(
-              (p) =>
-                saved[p] === "connected" &&
-                doubted.includes(p) &&
-                !previous.includes(p),
-            ),
-          ]);
           // Missing before there was such a mark. Broken, it may have named any store.
           const away: readonly string[] = Array.isArray(restored.elsewhere)
             ? restored.elsewhere
             : "elsewhere" in restored
               ? PROVIDERS
               : [];
+          setUnshown((previous) => [
+            ...previous,
+            ...PROVIDERS.filter(
+              (p) =>
+                saved[p] === "connected" &&
+                (doubted.includes(p) || away.includes(p)) &&
+                !previous.includes(p),
+            ),
+          ]);
           setElsewhere((previous) =>
             PROVIDERS.filter((p) => previous.includes(p) || away.includes(p)),
           );
@@ -1933,6 +1937,7 @@ export function ConnectStores({
   unshown = [],
   byYou = [],
   differs = [],
+  elsewhere = [],
   looking = [],
   places = {},
   look,
@@ -1958,6 +1963,7 @@ export function ConnectStores({
   unshown?: readonly Provider[];
   byYou?: readonly Provider[];
   differs?: readonly Provider[];
+  elsewhere?: readonly Provider[];
   /** Their place is being read again. */
   looking?: readonly Provider[];
   places?: Partial<Record<Provider, Header | null>>;
@@ -2200,6 +2206,7 @@ export function ConnectStores({
                 header={places[provider]}
                 byYou={byYou.includes(provider)}
                 differs={differs.includes(provider)}
+                elsewhere={elsewhere.includes(provider)}
                 looking={looking.includes(provider)}
                 asking={asking === provider}
                 ask={() => {
@@ -2273,6 +2280,7 @@ export function Results({
   connected,
   pending = [],
   unshown = [],
+  elsewhere = [],
   states,
   results,
   fix,
@@ -2284,6 +2292,7 @@ export function Results({
   /** Stores whose location is still being set: nothing is known about them yet. */
   pending?: readonly Provider[];
   unshown?: readonly Provider[];
+  elsewhere?: readonly Provider[];
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
@@ -2293,7 +2302,9 @@ export function Results({
     ...connected,
     ...PROVIDERS.filter((provider) => !connected.includes(provider)),
   ];
-  const none = noneConfirmed(connected, unshown);
+  const away = connected.filter((provider) => elsewhere.includes(provider));
+  const others = connected.filter((provider) => !away.includes(provider));
+  const none = noneConfirmed(others, unshown);
   // A store to check needs more than one line, which a sideways strip would cut off.
   const sideways =
     hasProducts && !connected.some((provider) => unshown.includes(provider));
@@ -2342,7 +2353,11 @@ export function Results({
     const access = accessOf(provider);
     if (typeof access === "object") return;
     const retrySetup = !on && !issue && access === "retry";
-    const address = issue?.address || access === "address" || retrySetup;
+    const address =
+      issue?.address ||
+      access === "address" ||
+      retrySetup ||
+      (!issue && away.includes(provider));
     fix(
       provider,
       (provider === "flipkart-minutes" && access === "login"
@@ -2360,6 +2375,7 @@ export function Results({
       return false;
     return (
       issues.some((entry) => entry.provider === provider) ||
+      away.includes(provider) ||
       !connected.includes(provider)
     );
   });
@@ -2438,22 +2454,27 @@ export function Results({
               </View>
             );
           const retrySetup = !on && !issue && access === "retry";
+          const moved =
+            away.includes(provider) && !issue && result !== "loading";
           const state =
             result === "loading"
               ? STATUS_TEXT.loading
-              : on && issue
-                ? (issue.address ??
-                  (result?.status === "timed_out"
-                    ? `${name} didn’t load. Open to check`
-                    : `${name}: ${issue.hint}`))
-                : on && result?.status === "found"
-                  ? `${result.items.length} found`
-                  : on && result?.status === "no_results"
-                    ? "No matches"
-                    : retrySetup
-                      ? `${name}: Couldn’t verify prices. Retry`
-                      : connectionLabel(provider, access);
+              : moved
+                ? anotherPlace(provider)
+                : on && issue
+                  ? (issue.address ??
+                    (result?.status === "timed_out"
+                      ? `${name} didn’t load. Open to check`
+                      : `${name}: ${issue.hint}`))
+                  : on && result?.status === "found"
+                    ? `${result.items.length} found`
+                    : on && result?.status === "no_results"
+                      ? "No matches"
+                      : retrySetup
+                        ? `${name}: Couldn’t verify prices. Retry`
+                        : connectionLabel(provider, access);
           const uncertain = on && unshown.includes(provider);
+          const check = `${moved ? "Change it" : "Check"} in ${name}`;
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -2466,6 +2487,7 @@ export function Results({
                   (issue || !on) && s.warn,
                   typeof result === "object" &&
                     result.status === "found" &&
+                    !moved &&
                     s.bestText,
                 ]}
               >
@@ -2475,10 +2497,10 @@ export function Results({
                     ? `${name} · Set location`
                     : state}
               </Text>
-              {uncertain && !none && <Text style={s.note}>{UNCONFIRMED}</Text>}
-              {uncertain && !issue && (
-                <Text style={s.action}>Check in {name}</Text>
+              {uncertain && !none && !moved && (
+                <Text style={s.note}>{UNCONFIRMED}</Text>
               )}
+              {uncertain && !issue && <Text style={s.action}>{check}</Text>}
               {(issue || !on) && (
                 <Icon name="arrow" size={16} color={c.warning} />
               )}
@@ -2496,7 +2518,7 @@ export function Results({
           ) : uncertain ? (
             <Button
               key={provider}
-              accessibilityLabel={`${name}: ${state}. ${UNCONFIRMED}. Check in ${name}`}
+              accessibilityLabel={`${moved ? state : `${name}: ${state}. ${UNCONFIRMED}`}. ${check}`}
               style={[s.chip, s.wrap]}
               onPress={() =>
                 fix(
@@ -2566,6 +2588,7 @@ export function Results({
                   ? "Try a shorter name or leave out the pack size."
                   : "Connect a store to start comparing prices."}
             </Text>
+            {!!away.length && <Text style={s.note}>{notCompared(away)}</Text>}
           </View>
         )
       )}

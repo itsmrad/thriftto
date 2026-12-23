@@ -1177,7 +1177,7 @@ function Compare() {
   }
   function addFound(item: ReviewItem, quantity: number, pinned = false) {
     // A sheet can outlive its prices: they leave `found` once the store's area is confirmed.
-    const error = counted.includes(item)
+    const error = found.includes(item)
       ? addError(cart, item, area?.pin, new Date())
       : "That price has expired. Search again to add this item.";
     if (error) return Alert.alert("Couldn’t add item", error);
@@ -1559,6 +1559,7 @@ function Compare() {
               <Results
                 pending={queue}
                 unshown={unshown}
+                elsewhere={elsewhere}
                 states={states}
                 reduced={reduced}
                 connected={connected}
@@ -1765,6 +1766,7 @@ function Compare() {
           missing={missing}
           cart={cart}
           connected={connected}
+          elsewhere={elsewhere}
           now={now}
           reduced={reduced}
           close={() => setAddFor(undefined)}
@@ -1785,6 +1787,7 @@ function Compare() {
           product={latest(details)}
           unconfirmed={unsureOn(latest(details))}
           connected={connected}
+          elsewhere={elsewhere}
           missing={missing}
           initial={0}
           now={now}
@@ -1914,6 +1917,7 @@ function Compare() {
           unshown={unshown}
           byYou={byYou}
           differs={differs}
+          elsewhere={elsewhere}
           looking={doubted}
           places={places}
           look={look}

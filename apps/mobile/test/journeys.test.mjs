@@ -8,6 +8,7 @@ import { act } from "react-test-renderer";
 import { PROVIDERS, STORES } from "../capture.ts";
 import { setupPage } from "../search.ts";
 import { observeSession } from "../session.ts";
+import { notInTotal } from "../shopping.ts";
 import { launch } from "./journey.mjs";
 
 test("onboarding picks a map location and begins store sync", async (t) => {
@@ -3760,6 +3761,10 @@ test("a store set to another city is in no total, also after a refresh of the pr
   await ui.press("Close store list");
   await ui.press(/^View cart/);
   assert.equal(total(ui), "₹94", "Zepto's part only");
+  // Nothing is searched for a line that doesn't count.
+  await ui.press("Refresh cart prices");
+  ui.label("Refresh prices (1 of 1 searches)");
+  await ui.press("Back to cart");
   await refreshCart(ui);
   assert.equal(total(ui), "₹94");
   assert.doesNotMatch(ui.text(), /₹20|Location not confirmed/);
@@ -3996,6 +4001,8 @@ for (const [name, spoil, marked] of [
     assert.deepEqual(markedIn(ui), marked);
     await openStores(ui);
     ui.label(/^Blinkit, Connected.*Location not confirmed$/);
+    if (marked === PROVIDERS)
+      ui.label(/^Zepto, Connected.*Location not confirmed$/);
     // Its price went with the mark, so an old list brings none back.
     assert.ok(!JSON.parse(ui.saved.get("thriftto.cart"))[0].observedAt);
   });
@@ -4068,4 +4075,228 @@ test("with only a PIN as the area, a store's price counts in the total with the 
   assert.match(ui.text(), /Location not confirmed on Blinkit/);
   assert.deepEqual(claims(ui), []);
   assert.doesNotMatch(ui.text(), /[Ss]av(?:e|ing)|Apply suggestion/);
+});
+const showed = (name) => `${name} showed another place, not your area`;
+const cartText = (ui) => ui.text().slice(ui.text().indexOf("Your cart"));
+
+test("the cart says once per store why its lines count nowhere, and what the total leaves out", async (t) => {
+  const ui = await mixedCart(t);
+  await visitBlinkit(ui, bagh);
+  await ui.press(/^View cart/);
+  const text = cartText(ui);
+  // Directly under the total.
+  assert.match(text, /₹94 \| Without Blinkit: 1 item not counted \| ₹/);
+  assert.ok(
+    ui.readTogether().some((all) => /₹94 \| Without Blinkit: 1/.test(all)),
+  );
+  for (const once of ["Not in the total", showed("Blinkit")])
+    assert.equal(text.split(once).length, 2, once);
+  ui.label(`Blinkit, not in the total. ${showed("Blinkit")}.`);
+  assert.match(text, /500 ml · No price for your area/);
+  assert.doesNotMatch(text, /₹20|Not confirmed|Location not confirmed/);
+  assert.equal(text.split("Item subtotal").length, 2, "Zepto's only");
+  await ui.press("Add one Amul Toned Milk, 500 ml, Blinkit");
+  assert.match(ui.text(), /Without Blinkit: 2 items not counted/);
+  // One way to fix it, and no price to refresh there.
+  assert.doesNotMatch(ui.text(), /Connect Blinkit|need refreshing|expired/);
+  await ui.press("Change it in Blinkit");
+  assert.ok(ui.webs().some((web) => web.source.uri.includes("blinkit")));
+});
+
+test("a cart with only lines from two other places has no total, and names no amount", async (t) => {
+  const first = await mixedCart(t);
+  await visitBlinkit(first, bagh);
+  const ui = await restart(
+    t,
+    first,
+    (list) => ({ ...list, elsewhere: ["blinkit", "zepto"] }),
+    dlf,
+  );
+  await ui.press(/^View cart/);
+  const text = cartText(ui);
+  assert.match(
+    text,
+    /No total yet \| None of these prices are for your area\. \|/,
+  );
+  assert.equal(text.split("Not in the total").length, 3);
+  assert.doesNotMatch(text, /₹|Without|Item subtotal|Refresh/);
+  assert.ok(!ui.labels().some((l) => /^(?:Checkout|Review|Apply)/.test(l)));
+});
+
+test("a total names every store it leaves out", () => {
+  const lines = ["blinkit", "zepto", "jiomart"].map((provider) => ({
+    provider,
+    quantity: 1,
+  }));
+  for (const [stores, text] of [
+    [[], undefined],
+    [["instamart"], undefined],
+    [["blinkit"], "Without Blinkit: 1 item not counted"],
+    [["zepto", "blinkit"], "Without Blinkit and Zepto: 2 items not counted"],
+    [PROVIDERS, "Without Blinkit, Zepto and JioMart: 3 items not counted"],
+  ])
+    assert.equal(notInTotal(lines, stores), text);
+});
+
+test("the store list says what the store showed, and after a restart only that it was another place", async (t) => {
+  const first = await inGurugram(t);
+  await visitBlinkit(first, bagh);
+  await openStores(first);
+  assert.match(first.text(), /Blinkit shows New Delhi, your area is 122009/);
+  first.label("Change it in Blinkit");
+  const ui = await restart(t, first, undefined, dlf);
+  await openStores(ui);
+  assert.match(ui.text(), /Location synced on 1 of 2/);
+  assert.match(ui.text(), new RegExp(showed("Blinkit")));
+  assert.doesNotMatch(ui.text(), /Blinkit shows|Is this your area/);
+  assert.ok(!has(ui, "Check Blinkit’s place"));
+  // Nothing was read there after the visit either.
+  await ui.press("Change it in Blinkit");
+  await ui.press("Close Blinkit");
+  await shows(ui, "blinkit", null);
+  assert.match(ui.text(), new RegExp(showed("Blinkit")));
+  ui.label("Change it in Blinkit");
+});
+
+test("with only a PIN as the area, a store in another state says so and can be changed", async (t) => {
+  const first = await inGurugram(t, undefined, { pin: "122009" });
+  const ui = await restart(
+    t,
+    first,
+    (list) => ({ ...list, unshown: ["blinkit"], elsewhere: ["blinkit"] }),
+    { pin: "122009" },
+  );
+  await openStores(ui);
+  assert.match(ui.text(), new RegExp(showed("Blinkit")));
+  ui.label("Change it in Blinkit");
+});
+
+test("nothing in the cart moves while the place is read again, and the store's row offers nothing", async (t) => {
+  const ui = await mixedCart(t);
+  await visitBlinkit(ui, bagh);
+  await ui.press(/^View cart/);
+  const before = cartText(ui);
+  await ui.press("Change it in Blinkit");
+  await ui.press("Close Blinkit");
+  await ui.press(/^View cart/);
+  assert.equal(cartText(ui), before);
+  await ui.press("Close cart");
+  await openStores(ui);
+  assert.match(ui.text(), /Syncing…/);
+  assert.ok(!has(ui, "Change it in Blinkit"));
+  assert.ok(!has(ui, "Check Blinkit’s place"));
+  await shows(ui, "blinkit", undefined, "synced");
+  await ui.press("Close store list");
+  await ui.press(/^View cart/);
+  // Today's words for a price that needs a refresh, and no word of success.
+  const after = cartText(ui);
+  assert.doesNotMatch(after, /Not in the total|another place|Without|₹20/);
+  assert.match(after, /500 ml · Not confirmed/);
+});
+
+test("the results name a store that is elsewhere as the one to fix, and its rows have no price", async (t) => {
+  const ui = await inGurugram(t, PROVIDERS);
+  await visitBlinkit(ui, bagh);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 10)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  for (let i = 0; i < 20 && ui.webs().length; i++) await ui.tick(60_000);
+  assert.doesNotMatch(ui.text(), /Location not confirmed on any store/);
+  ui.label(`${showed("Blinkit")}. Change it in Blinkit`);
+  await ui.press(/^Add Amul/);
+  const row = ui.label(/^Blinkit, /);
+  assert.equal(row.accessibilityLabel, "Blinkit, No price for your area");
+  assert.ok(row.disabled);
+  await ui.press("Close");
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹30/);
+  ui.label("Blinkit, No price for your area");
+  await ui.press("Close product");
+});
+
+test("“Blinkit needs attention” leads to the page where its place is changed", async (t) => {
+  const ui = await inGurugram(t);
+  await visitBlinkit(ui, bagh);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 10)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  await ui.press(/ need attention$/);
+  assert.match(ui.text(), /Set your delivery location on Blinkit to PIN/);
+});
+
+test("a shopping list asks no store that is elsewhere", async (t) => {
+  const ui = await inGurugram(t);
+  await visitBlinkit(ui, bagh);
+  await ui.press("Ask thriftto or paste a list");
+  await ui.change("Shopping list", "milk");
+  await ui.press("Preview list");
+  await ui.press(/^Search stores for/);
+  assert.equal(pageOf(ui, "blinkit"), undefined);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  ui.label(/^Amul Toned Milk · .*Zepto/);
+});
+
+test("a cart that was just reviewed can't go on to a store that turns out to be elsewhere", async (t) => {
+  const ui = await mixedCart(t);
+  await visitBlinkit(ui);
+  await ui.press(/^View cart/);
+  await ui.press("Checkout on Blinkit");
+  await ui.press(/^Review on/);
+  const [job] = ui.webs();
+  await act(async () => job.onError({ nativeEvent: { url: job.source.uri } }));
+  ui.label("Continue to Blinkit");
+  await shows(ui, "blinkit", bagh);
+  assert.ok(!has(ui, "Continue to Blinkit"));
+  ui.label("Edit cart");
+});
+
+test("a saved yes never lifts the mark of another place", async (t) => {
+  const first = await unsureZepto(t);
+  await sayYes(first);
+  const ui = await restart(t, first, (list) => ({
+    ...list,
+    elsewhere: ["zepto"],
+  }));
+  await openStores(ui);
+  ui.label(/^Zepto, Connected.*Location not confirmed$/);
+  assert.match(ui.text(), new RegExp(showed("Zepto")));
+  assert.doesNotMatch(ui.text(), /You confirmed this area/);
+});
+
+test("a product found only at a store that is elsewhere isn't shown, and the store is named", async (t) => {
+  const ui = await inGurugram(t);
+  await visitBlinkit(ui, bagh);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 10)]);
+  await ui.capture("zepto", []);
+  const text = ui.text();
+  assert.match(text, /No matches yet \| .* \| Not compared: Blinkit\./);
+  assert.doesNotMatch(text, /₹10|1 found/);
+  await openStores(ui);
+  await ui.press("Disconnect Zepto");
+  await answer(ui, "Disconnect");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 10)]);
+  assert.doesNotMatch(ui.text(), /Location not confirmed on any store/);
+});
+
+test("a page that didn't load comes before another place", async (t) => {
+  const ui = await inGurugram(t);
+  await visitBlinkit(ui, bagh);
+  await ui.search();
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  for (let i = 0; i < 20 && ui.webs().length; i++) await ui.tick(60_000);
+  ui.label(/^Blinkit didn’t load\. Open to check/);
+  assert.ok(!ui.labels().some((label) => label.startsWith(showed("Blinkit"))));
+});
+
+test("a refusal comes before another place", async (t) => {
+  const ui = await inGurugram(t);
+  await visitBlinkit(ui, bagh);
+  await ui.search();
+  await ui.capture("blinkit", [], "captcha");
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  assert.ok(!ui.labels().some((label) => label.startsWith(showed("Blinkit"))));
+  await openStores(ui);
+  assert.ok(!has(ui, "Change it in Blinkit"));
 });

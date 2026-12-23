@@ -10,7 +10,7 @@ import {
 import { type Provider, STORES } from "./capture";
 import { type Header, placeOf } from "./confirm-area";
 import type { Area } from "./location";
-import { BY_YOU, UNCONFIRMED } from "./shopping";
+import { anotherPlace, BY_YOU, UNCONFIRMED } from "./shopping";
 import { Button, palette as c, design } from "./ui";
 
 /** Its text, what a screen reader says, and what it does. */
@@ -30,6 +30,7 @@ export function ConfirmArea({
   header,
   byYou,
   differs,
+  elsewhere,
   looking,
   asking,
   ask,
@@ -46,6 +47,8 @@ export function ConfirmArea({
   byYou: boolean;
   /** It ended because the store shows something else now. */
   differs: boolean;
+  /** Its page showed another place, so its prices count nowhere. */
+  elsewhere: boolean;
   looking: boolean;
   asking: boolean;
   ask: () => void;
@@ -94,16 +97,21 @@ export function ConfirmArea({
           ],
         ],
       };
-    if (!area?.locality)
+    if (!area?.locality && !elsewhere)
       return {
         lines: ["Set your delivery place first"],
         actions: [["Set", "Set your delivery place", editLocation]],
       };
     if (looking)
       return {
-        lines: [`Checking ${area.locality} on ${name}…`],
+        lines: [
+          elsewhere ? "Syncing…" : `Checking ${area?.locality} on ${name}…`,
+        ],
         actions: [],
       };
+    // The text itself isn't saved.
+    if (elsewhere && place.says !== "other")
+      return { lines: [anotherPlace(provider)], actions: [change] };
     if (header === undefined || (place.says === "place" && !asking))
       return {
         lines: [
@@ -135,7 +143,7 @@ export function ConfirmArea({
     return {
       lines: [
         `${name} shows this place:`,
-        `Your area: ${area.locality}, ${area.pin}`,
+        `Your area: ${area?.locality}, ${area?.pin}`,
         "Is this your area?",
       ],
       shown: place.text,

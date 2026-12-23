@@ -246,6 +246,11 @@ export async function launch(
   });
   t.after(async () => act(async () => root.unmount()));
   const hosts = () => root.root.findAll((n) => typeof n.type === "string");
+  const texts = (nodes) =>
+    nodes
+      .filter((n) => n.type === "Text")
+      .map((n) => [n.props.children].flat().join(""))
+      .join(" | ");
   const labels = () =>
     hosts()
       .map((n) => n.props.accessibilityLabel)
@@ -358,10 +363,11 @@ export async function launch(
             .findAllByType("Text")
             .some((text) => /^₹\d/.test(text.props.children)),
         ),
-    text: () =>
+    text: () => texts(hosts()),
+    /** Each block that a screen reader reads in one go. */
+    readTogether: () =>
       hosts()
-        .filter((n) => n.type === "Text")
-        .map((n) => [n.props.children].flat().join(""))
-        .join(" | "),
+        .filter((n) => n.props.accessible)
+        .map((n) => texts(n.findAll(() => true))),
   };
 }
