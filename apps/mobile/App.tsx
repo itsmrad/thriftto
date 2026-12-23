@@ -1008,8 +1008,10 @@ function Compare() {
   }
   /** The store stays connected, but the app doesn't ask it again by itself. */
   function noteSignIn(provider: Provider, outcome?: StoreResult) {
-    if (outcome && connectionState(outcome) === "login")
-      setStops((all) => ({ [provider]: outcome, ...all }));
+    if (!outcome || connectionState(outcome) !== "login") return;
+    setStops((all) => ({ [provider]: outcome, ...all }));
+    // A guest may be shown another place than the one the user said yes to.
+    takeBack(provider);
   }
   /**
    * Only the user clears a stop, never a later answer: another page may answer late. A page
