@@ -9,6 +9,7 @@ import {
   type ComponentType,
   createElement,
   type Ref,
+  useContext,
   useEffect,
   useEffectEvent,
   useImperativeHandle,
@@ -35,6 +36,7 @@ import {
   bridge,
   canInspect,
   checkRedirect,
+  ELSEWHERE,
   minutesAddressSwitch,
   minutesLocationGate,
   nowListing,
@@ -45,6 +47,7 @@ import {
   STILL_LOADING,
   searchDestinations,
   signInRedirect,
+  unpriced,
   visibleDecision,
 } from "./bridge";
 import { ConfirmArea } from "./ConfirmArea";
@@ -69,6 +72,7 @@ import type { Area, Coordinates } from "./location";
 import { logByYou, logLeftSync, logLocationTrace } from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
 import { mock } from "./mock-origin";
+import { type PlaceWatch, PlaceWatchContext } from "./place-watch";
 import {
   ADDRESS_PAGES,
   ATTENTION_TEXT,
@@ -497,6 +501,11 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       return true;
     },
     takeBack: dropYes,
+    /** A page with the store's prices or basket surely shows another place. */
+    away: (provider: Provider) => {
+      dropYes(provider);
+      markElsewhere(provider, true);
+    },
     /** A header was read, or couldn't be: the yes stands only for exactly the same one. */
     heard: async (
       provider: Provider,
@@ -693,6 +702,26 @@ export function StorePage({
   const [knownSignedIn, setKnownSignedIn] = useState(false);
   const verification = useRef<ReturnType<typeof startSearch> | undefined>(
     undefined,
+  );
+  /** The price check's own page showed another place, so the set-up confirms none. */
+  const pricesAway = useRef(false);
+  const watch = useContext(PlaceWatchContext);
+  const priceWatch = useMemo(
+    () => ({
+      get current() {
+        const outer = watch.current;
+        return (
+          outer && {
+            ...outer,
+            away: (provider: Provider) => {
+              pricesAway.current = true;
+              outer.away(provider);
+            },
+          }
+        );
+      },
+    }),
+    [watch],
   );
   useEffect(() => () => verification.current?.cancel(), []);
   const name = STORES[page.provider].name;
@@ -999,6 +1028,7 @@ export function StorePage({
     }
     if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
+    pricesAway.current = false;
     setRetry(false);
     setAskedAt(undefined);
     setNotice("Checking for prices…");
@@ -1021,6 +1051,11 @@ export function StorePage({
       },
       update: (provider, outcome) => {
         const state = connectionState(outcome);
+        // The store was reached, only its place is wrong: the row says so, and nothing is loaded again for it.
+        if (pricesAway.current && state === "retry" && !stopped(outcome)) {
+          settled.current = true;
+          return done(true);
+        }
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (state === "connected" && outcome.status !== "found") late = outcome;
         if (state !== "connected") {
@@ -1086,11 +1121,13 @@ export function StorePage({
     opened.current = true;
   }
   const verificationPages = (
-    <HiddenPages
-      jobs={jobs}
-      report={verification.current?.event}
-      guestNow={addressUrl !== page.uri}
-    />
+    <PlaceWatchContext value={priceWatch}>
+      <HiddenPages
+        jobs={jobs}
+        report={verification.current?.event}
+        guestNow={addressUrl !== page.uri}
+      />
+    </PlaceWatchContext>
   );
   const mapPoint =
     !background && signIn === "flipkart-minutes" && displayArea?.point;
@@ -1680,6 +1717,11 @@ function jobIdentity(job: Job) {
 
 type Report = (id: string, event: JobEvent) => void;
 export type ListingAdd = (job: Job, report: Report) => (() => void) | undefined;
+/** Tells the page the user's place, so that it can say whether its own header surely shows another one. */
+const placed = (provider: Provider, area: PlaceWatch["area"], code: string) =>
+  area
+    ? `(()=>{const target=${JSON.stringify({ provider, pin: area.pin, locality: area.locality ?? "" })};${code}})();`
+    : code;
 /** A search page says this when its document begins, long before it can be read. */
 const ALIVE = "thriftto-alive";
 const searchScript = (job: Job) =>
@@ -1803,7 +1845,9 @@ function JobPage({
     () => (job.kind === "cart" ? randomUUID() : undefined),
     [job],
   );
-  const { channel, atDocumentEnd } = useMemo(() => {
+  const watch = useContext(PlaceWatchContext);
+  const { channel, atDocumentEnd, area } = useMemo(() => {
+    const area = watch.current?.area;
     const channel = bridge(
       jobIdentity(job),
       job.url,
@@ -1814,10 +1858,10 @@ function JobPage({
     );
     const atDocumentEnd =
       design.ios && job.kind === "search" && channel.commit(job.url)
-        ? channel.script(searchScript(job))
+        ? channel.script(placed(job.provider, area, searchScript(job)))
         : undefined;
-    return { channel, atDocumentEnd };
-  }, [job]);
+    return { channel, atDocumentEnd, area };
+  }, [job, watch]);
   const started = useRef<string | undefined>(undefined);
   const injectedCart = useRef(false);
   const [identity] = useState(() => pageDocument(randomUUID));
@@ -1891,7 +1935,9 @@ function JobPage({
         switched: true,
         alive: true,
       });
-    web.current?.injectJavaScript(channel.script(code));
+    web.current?.injectJavaScript(
+      channel.script(placed(job.provider, area, code)),
+    );
   }
   const injectListing = useEffectEvent(() => inject(job.url));
   useEffect(() => {
@@ -2006,11 +2052,22 @@ function JobPage({
           report(job.id, { type: "loading", url: job.url, alive: true });
         return;
       }
-      const data = channel.accept(
+      const answer = channel.accept(
         nativeEvent.url,
         nativeEvent.data,
         diagnostic?.trace,
       );
+      const away = answer?.startsWith(ELSEWHERE) || undefined;
+      const data =
+        away && answer ? unpriced(answer.slice(ELSEWHERE.length)) : answer;
+      // Not for a page of the area before.
+      const now = watch.current;
+      if (
+        away &&
+        now?.area?.pin === area?.pin &&
+        now?.area?.locality === area?.locality
+      )
+        now?.away(job.provider);
       if (job.kind === "cart" && receipt && data === receipt) {
         diagnostic?.finish("added");
         report(job.id, {
@@ -2047,6 +2104,7 @@ function JobPage({
         type: "message",
         data,
         url: job.url,
+        ...(away && { away }),
         ...(job.kind === "search" && {
           listingUrl: design.ios ? nativeEvent.url : started.current,
         }),
