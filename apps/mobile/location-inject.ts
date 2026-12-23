@@ -714,6 +714,16 @@ function minutesRows(stood: Set<string>) {
   ).filter((el) => !ours.some((row) => row.contains(el)));
   return { ours, rows: [...ours, ...others] };
 }
+/** A row that begins with exactly our area, then our city, with nothing but a sector or a street between them. */
+function namedRow(row: HTMLElement) {
+  const place = blinkitParts(partsBare(row));
+  return (
+    place?.[0] === chosenPlace().area &&
+    // A row named "Home" shows our area only further on.
+    words(label(row)).startsWith(place[0]) &&
+    provesChosen(row, place)
+  );
+}
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const place = blinkitParts(partsBare(row));
@@ -2579,14 +2589,16 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
-      if (minutes || target.provider === "zepto") stood = pageTexts();
+      if (minutes || ["zepto", "jiomart"].includes(target.provider))
+        stood = pageTexts();
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
         guestPin ||
-        target.provider === "jiomart" ||
-        basketPicker ||
-        (!minutes && pinHint.test(hint(field)))
+        // JioMart's search finds an area by its name with the city. For a PIN it lists others.
+        (target.provider === "jiomart"
+          ? /^(?:tel|number)$/.test(field.type) || !chosenPlace().city
+          : basketPicker || (!minutes && pinHint.test(hint(field))))
           ? target.pin
           : target.locality;
       if (__DEV__) trace("type");
@@ -2620,11 +2632,13 @@ export function sync() {
       let choices = matchingPin.length
         ? matchingPin
         : rows.filter((row) => matches(row, saved || query === target.pin));
-      if (unmarked) {
+      const byName = target.provider === "jiomart" && query !== target.pin;
+      if (unmarked || byName) {
         choices = rows.filter(
           (row) =>
-            namesOurs(row, zeptoPicker) &&
-            rowClear(row) &&
+            (byName
+              ? namedRow(row)
+              : namesOurs(row, zeptoPicker) && rowClear(row)) &&
             // What stood there before we typed is the user's own.
             !stood.has(words(wholeRow(row, rows).textContent ?? "")),
         );
@@ -2698,7 +2712,7 @@ export function sync() {
         );
       });
       // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
-      if (unmarked || suggested) choices = choices.slice(0, 1);
+      if (unmarked || byName || suggested) choices = choices.slice(0, 1);
       if (choices.length > 1 || (found && !choices.length))
         return finish("manual");
       const choice = unmarked
