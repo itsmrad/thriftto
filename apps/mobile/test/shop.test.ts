@@ -27,8 +27,26 @@ const saved = (name: string) =>
     "utf8",
   );
 
+const amazon = sources.find(({ id }) => id === "amazon") as Load["source"];
+/** Made up, so these tests stay the same whatever shops are registered. */
+const others = ["Myntra", "Meesho", "Flipkart"].map((name) => {
+  const id = name.toLowerCase();
+  const host = `www.${id}.com`;
+  return {
+    ...amazon,
+    id,
+    site: id,
+    name,
+    hosts: [host],
+    pictures: [`pictures.${id}.com`],
+    search: (words: string) => `https://${host}/${words}`,
+    product: (product: string) => `https://${host}/${product}`,
+    shows: () => true,
+  } as Load["source"];
+});
+
 /** The shop/ files as the app runs them, around stand-ins for the phone's own parts. */
-function load(mock?: string, extra: readonly object[] = []) {
+function load(mock?: string, extra: readonly object[] = others) {
   const back: (() => boolean)[] = [];
   const asked: string[] = [];
   const stored = new Map<string, string>();
@@ -92,7 +110,7 @@ function load(mock?: string, extra: readonly object[] = []) {
     "../ProductImage": { ProductImage: "image" },
     "../capture.bundle.ts": {
       pageScripts,
-      sources: [...sources, ...extra],
+      sources: [amazon, ...extra],
     },
     "../mock-origin.ts": { mock },
     "../mock-origin": { mock },
@@ -159,7 +177,7 @@ function say(code: string, { url, name }: Page, top?: object) {
 async function screen(
   t: TestContext,
   mock?: string,
-  extra?: readonly object[],
+  extra: readonly object[] = others.slice(0, 2),
 ) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW });
   const app = load(mock, extra);
@@ -169,7 +187,7 @@ async function screen(
   const injected: string[] = [];
   const calls: string[] = [];
   const { asked } = app;
-  let loads = 0;
+  const loads: string[] = [];
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(
@@ -179,7 +197,7 @@ async function screen(
       {
         createNodeMock: (node) => {
           if (node.type !== "web") return null;
-          loads++;
+          loads.push((node.props as Props).source.uri);
           return {
             injectJavaScript: (code: string) => injected.push(code),
             goBack: () => calls.push("back"),
@@ -188,17 +206,22 @@ async function screen(
       },
     );
   });
-  const webs = () =>
+  /** The pages of one shop, Amazon's unless another is named. */
+  const webs = (shop = amazon) =>
     renderer.root
       .findAll((node) => String(node.type) === "web")
-      .map((node) => node.props as Props);
-  const web = () => {
-    const [only, ...more] = webs();
-    assert.ok(only && !more.length, `${webs().length} pages`);
+      .map((node) => node.props as Props)
+      .filter(({ source }) => source.uri.includes(shop.hosts[0] as string));
+  const web = (shop = amazon) => {
+    const [only, ...more] = webs(shop);
+    assert.ok(only && !more.length, `${webs(shop).length} pages`);
     return only;
   };
-  const fire = (event: string, nativeEvent: unknown) =>
-    act(async () => void web()[event]?.({ nativeEvent }));
+  const fire = (event: string, nativeEvent: unknown, shop = amazon) =>
+    act(async () => void web(shop)[event]?.({ nativeEvent }));
+  /** Amazon's places at the page limiter. */
+  const places = () =>
+    run.limiter.pages().filter(({ source }) => source === amazon.id);
   const text = () => {
     const words = (node: unknown): string =>
       typeof node === "string"
@@ -251,7 +274,9 @@ async function screen(
     injected,
     calls,
     asked,
-    loads: () => loads,
+    loads: (shop = amazon) =>
+      loads.filter((uri) => uri.includes(shop.hosts[0] as string)).length,
+    places,
     webs,
     web,
     fire,
@@ -334,9 +359,9 @@ test("offline, no answer, refusals by status, and a slow page", async (t) => {
     [
       "onError",
       { code: -8, description: "net::ERR_TIMED_OUT" },
-      /didn’t answer in time/,
+      /Amazon didn’t answer in time/,
     ],
-    ["onHttpError", { statusCode: 404 }, /can’t read/],
+    ["onHttpError", { statusCode: 404 }, /can’t read Amazon/],
   ] as const) {
     const s = await screen(t);
     await s.search();
@@ -351,7 +376,7 @@ test("offline, no answer, refusals by status, and a slow page", async (t) => {
   assert.equal(s.webs().length, 1);
   await act(async () => t.mock.timers.tick(1));
   assert.equal(s.webs().length, 0);
-  assert.match(s.text(), /didn’t answer in time/);
+  assert.match(s.text(), /Amazon didn’t answer in time/);
   assert.equal(s.loads(), 1);
 });
 
@@ -383,6 +408,7 @@ test("double search, a new search, and leaving in the middle", async (t) => {
   await s.search("kettle");
   assert.equal(s.loads(), 2);
   assert.equal(s.web().source.uri, "https://www.amazon.in/s?k=kettle");
+  assert.match(s.text(), /Searching Amazon/);
   // The first page speaks after its search is over.
   await act(
     async () =>
@@ -390,7 +416,10 @@ test("double search, a new search, and leaving in the middle", async (t) => {
   );
   assert.doesNotMatch(s.text(), /₹/);
   assert.equal(s.heard.length, 0);
-  assert.equal(s.run.mountedLoads().length, 1);
+  assert.equal(
+    s.run.mountedLoads().filter(({ source }) => source === amazon).length,
+    1,
+  );
   await act(async () => s.renderer.unmount());
   assert.equal(s.run.mountedLoads().length, 0);
   assert.deepEqual(s.run.limiter.pages(), []);
@@ -424,10 +453,10 @@ test("a page on another host gets no script and gives no price", async (t) => {
   assert.match(s.text(), /can’t read/);
 });
 
-const amazonLoad = (run: typeof import("../shop/run.ts"), url = SEARCH) =>
+const amazonLoad = (url = SEARCH) =>
   ({
     id: "code",
-    source: run.shops[0],
+    source: amazon,
     page: url === SEARCH ? "search" : "product",
     url,
     end() {},
@@ -437,7 +466,7 @@ test("the script answers only on the shop's own top page", () => {
   const run = load().file(
     "run.ts",
   ) as unknown as typeof import("../shop/run.ts");
-  const code = run.pageCode(amazonLoad(run));
+  const code = run.pageCode(amazonLoad());
   assert.equal(say(code, { url: SEARCH, name: "search" }).length, 1);
   assert.equal(say(code, { url: SEARCH, name: "search" }, {}).length, 0);
   for (const url of [
@@ -451,7 +480,7 @@ test("hostile messages give no price", () => {
   const run = load().file(
     "run.ts",
   ) as unknown as typeof import("../shop/run.ts");
-  const mine = amazonLoad(run);
+  const mine = amazonLoad();
   const [good = ""] = say(run.pageCode(mine), { url: SEARCH, name: "search" });
   const at = new Date(NOW);
   const hear = (message: string, sender = SEARCH, load = mine) =>
@@ -556,7 +585,7 @@ test("a product answer must be the product asked for", () => {
   const run = load().file(
     "run.ts",
   ) as unknown as typeof import("../shop/run.ts");
-  const mine = amazonLoad(run, PHONE);
+  const mine = amazonLoad(PHONE);
   const [good = ""] = say(run.pageCode(mine), { url: PHONE, name: "product" });
   const hear = (message: string) => run.pageAnswer(mine, PHONE, message);
   assert.equal(hear(good)?.state, "ok");
@@ -578,33 +607,18 @@ test("a product answer must be the product asked for", () => {
   });
 });
 
-/** A made-up second shop beside Amazon. */
-const other = {
-  ...sources[0],
-  id: "myntra",
-  site: "myntra",
-  name: "Myntra",
-  hosts: ["www.myntra.com"],
-  pictures: ["assets.myntassets.com"],
-  search: (words: string) => `https://www.myntra.com/${words}`,
-  product: (id: string) => `https://www.myntra.com/${id}`,
-  shows: () => true,
-};
-async function twoShops(t: TestContext) {
-  const s = await screen(t, undefined, [other]);
-  const page = (host: string) => {
-    const found = s.webs().find((web) => web.source.uri.includes(host));
-    assert.ok(found, `no page of ${host}`);
-    return found;
-  };
+const [myntra, meesho] = others as [Load["source"], Load["source"]];
+async function shopsBeside(t: TestContext) {
+  const s = await screen(t);
   /** Amazon's saved results, sent by Amazon or changed into the other shop's. */
   const results = (
-    id: string,
+    shop: Load["source"],
     edit: (offer: Json, index: number) => void = () => {},
     count = 4,
   ) => {
-    const load = s.run.mountedLoads().find((l) => l.source.id === id) as Load;
-    const amazon = s.run.shops[0] as Load["source"];
+    const load = s.run
+      .mountedLoads()
+      .find(({ source }) => source === shop) as Load;
     const [data = ""] = say(s.run.pageCode({ ...load, source: amazon }), {
       url: SEARCH,
       name: "search",
@@ -614,47 +628,43 @@ async function twoShops(t: TestContext) {
     const { offers } = said.answer.data;
     said.answer.data.offers = Array.from({ length: count }, (_, index) => {
       const offer = structuredClone(offers[index % offers.length]);
-      if (id === "myntra") {
-        offer.key.store = id;
+      if (shop !== amazon) {
+        offer.key.store = shop.id;
         offer.key.storeProductId = String(10001 + index);
-        offer.url = `https://www.myntra.com/${10001 + index}`;
+        offer.url = shop.product(String(10001 + index));
         offer.title = `Kurta ${index + 1}`;
       }
       edit(offer, index);
       return offer;
     });
-    return act(
-      async () =>
-        void page(load.source.hosts[0] as string).onMessage?.({
-          nativeEvent: { url: load.url, data: JSON.stringify(said) },
-        }),
+    return s.fire(
+      "onMessage",
+      { url: load.url, data: JSON.stringify(said) },
+      shop,
     );
   };
-  return { ...s, page, results };
+  return { ...s, results };
 }
 
-test("two shops: each has its own results, fault and second try", async (t) => {
-  const s = await twoShops(t);
+test("three shops: each has its own results, fault and second try", async (t) => {
+  const s = await shopsBeside(t);
   await s.search();
-  assert.equal(s.loads(), 2);
-  await s.results("amazon");
+  assert.equal(s.webs(myntra).length, 1);
+  await s.results(amazon);
   assert.match(
     s.text(),
     /4 results at Amazon[\s\S]*₹16,499[\s\S]*Searching Myntra/,
   );
-  await act(
-    async () =>
-      void s
-        .page("myntra")
-        .onError?.({ nativeEvent: { code: -8, description: "" } }),
-  );
+  await s.fire("onError", { code: -8, description: "" }, myntra);
   assert.match(s.text(), /4 results at Amazon[\s\S]*Myntra didn’t answer/);
   // Only the shop that failed is asked again.
   await s.press("Try Myntra again");
-  assert.equal(s.loads(), 3);
-  assert.equal(s.web().source.uri, "https://www.myntra.com/phone");
+  assert.equal(s.loads(), 1);
+  assert.equal(s.loads(myntra), 2);
+  assert.equal(s.loads(meesho), 1);
+  assert.equal(s.web(myntra).source.uri, "https://www.myntra.com/phone");
   assert.match(s.text(), /4 results at Amazon[\s\S]*Searching Myntra/);
-  await s.results("myntra", undefined, 9);
+  await s.results(myntra, undefined, 9);
   // Long lists don't push the next shop away.
   assert.match(s.text(), /9 results at Myntra[\s\S]*Kurta 6/);
   assert.doesNotMatch(s.text(), /Kurta 7|lowest/i);
@@ -663,30 +673,31 @@ test("two shops: each has its own results, fault and second try", async (t) => {
   assert.doesNotMatch(s.text(), /Show all/);
 });
 
-test("two shops: looking at one result leaves the other shop's search alone", async (t) => {
-  const s = await twoShops(t);
+test("three shops: looking at one result leaves the other shop's search alone", async (t) => {
+  const s = await shopsBeside(t);
   await s.search();
-  await s.results("myntra", undefined, 1);
+  await s.results(myntra, undefined, 1);
   await s.press(/^Kurta 1/);
-  assert.equal(s.loads(), 3);
+  assert.equal(s.loads(myntra), 2);
   await s.press("Back to results");
+  assert.equal(s.webs(myntra).length, 0);
   assert.equal(s.webs().length, 1);
-  await s.results("amazon");
+  await s.results(amazon);
   assert.match(s.text(), /4 results at Amazon/);
   await s.press(/^Redmi 15C 5G Prime Edition/);
   assert.equal(s.web().source.uri, PHONE);
   await s.answer({ url: PHONE, name: "product" });
   await s.press("Back to results");
   await s.press(/^Kurta 1/);
-  assert.equal(s.loads(), 5);
+  assert.equal(s.loads(myntra), 3);
   assert.doesNotMatch(s.text(), /Sold by/);
 });
 
 test("an ad and a price with offers stand beside the price, never as it", async (t) => {
-  const s = await twoShops(t);
+  const s = await shopsBeside(t);
   await s.search();
   await s.results(
-    "myntra",
+    myntra,
     (offer, index) => {
       offer.sponsored = index === 0 ? true : index === 1 ? null : false;
       offer.pricePaise = index === 2 ? null : 72100;
@@ -714,16 +725,13 @@ test("an ad and a price with offers stand beside the price, never as it", async 
 });
 
 test("a shop's own page opens inside, others are asked about first", async (t) => {
-  const s = await twoShops(t);
+  const s = await shopsBeside(t);
   await s.search();
-  await s.results("amazon");
-  await act(
-    async () =>
-      void s.page("myntra").onHttpError?.({ nativeEvent: { statusCode: 403 } }),
-  );
+  await s.results(amazon);
+  await s.fire("onHttpError", { statusCode: 403 }, myntra);
   await s.press("Open Myntra");
   const may = (url: string, isTopFrame?: boolean) =>
-    s.web().onShouldStartLoadWithRequest?.({ url, isTopFrame } as never);
+    s.web(myntra).onShouldStartLoadWithRequest?.({ url, isTopFrame } as never);
   assert.equal(may("https://www.myntra.com/login", true), true);
   assert.equal(may("https://www.google.com/recaptcha/", false), true);
   s.asked.length = 0;
@@ -839,6 +847,8 @@ test("the shop's own page: nothing is put in, back and close work", async (t) =>
     (node) =>
       String(node.type) === "View" &&
       node.props.accessibilityElementsHidden &&
+      // Not the pages being read, which are never seen.
+      node.props.pointerEvents !== "none" &&
       node.props.importantForAccessibility === "no-hide-descendants",
   );
   assert.equal(silent.length, 2);
@@ -863,7 +873,7 @@ test("the shop's own page: nothing is put in, back and close work", async (t) =>
   await s.fire("onError", { code: -2, description: "" });
   assert.match(s.text(), /Amazon’s page didn’t load/);
   await s.press("Close Amazon");
-  assert.deepEqual(s.run.limiter.pages(), []);
+  assert.deepEqual(s.places(), []);
 });
 
 test("readProduct for the tracker", async (t) => {
@@ -911,6 +921,23 @@ test("development: the saved pages stand in, and nothing else opens", async (t) 
   const [data] = say(s.injected[0] ?? "", { url: uri, name: "search" });
   await s.fire("onMessage", { url: mock, data });
   assert.match(s.text(), /4 results at Amazon/);
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  await s.press("Back to results");
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  await s.fire("onError", { code: -8, description: "" });
+  await s.press("Open on Amazon");
+  assert.equal(may(`${mock}/shop/${encodeURIComponent(PHONE)}`), true);
+  assert.equal(may(PHONE), false);
+});
+
+test("leaving also ends the searches that still wait for a place", async (t) => {
+  const s = await screen(t, undefined, others);
+  await s.search();
+  const waiting = s.run.limiter.pages().filter(({ mounted }) => !mounted);
+  assert.equal(waiting.length, 1);
+  await act(async () => s.renderer.unmount());
+  assert.deepEqual(s.run.limiter.pages(), []);
+  assert.equal(s.run.mountedLoads().length, 0);
 });
 
 test("prices are written the Indian way", () => {
