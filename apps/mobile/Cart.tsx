@@ -53,7 +53,7 @@ import {
   replied,
   type StoreResult,
   setupPage,
-  stopped,
+  walled,
 } from "./search";
 import {
   anotherPlace,
@@ -555,7 +555,7 @@ export function CartSheet({
       moved: (job) => moved?.(job.provider),
       update: (job, result) => {
         completed.add(job.id);
-        if (stopped(result)) refused.add(job.provider);
+        if (walled(result)) refused.add(job.provider);
         answered?.(job.provider, result);
         const keys = batch.find(({ id }) => id === job.id)?.keys;
         for (const item of cart)

@@ -29,13 +29,15 @@ export function nowDestinations(query: string) {
 export function openStoreControl(
   provider: Provider,
   control: "location" | "login",
+  /** `coverScript`: what lies over the page. */
+  cover: string,
 ) {
   const start = STORES[provider].start;
   const label =
     control === "location"
       ? /^(?:(?:select|choose|set|change|enter|add|update) (?:your )?(?:delivery )?(?:location|address|pin ?code)|deliver to|delivery location)$/i
       : /^(?:log ?in|sign ?in)(?: ?\/ ?(?:sign ?up|register))?$/i;
-  return `(()=>{
+  return `(()=>{${cover}
     if(window!==top||location.href!==${JSON.stringify(start)}||
       document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]'))return;
     const matches=[...document.querySelectorAll('button,[role="button"],header [aria-label],[data-testid="location-selector"],[class*="LocationBar__Container"]')].filter(el=>{
@@ -45,7 +47,7 @@ export function openStoreControl(
       const box=el.getBoundingClientRect();
       return box.width>0&&box.height>0&&el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
     });
-    if(matches.length===1)matches[0].click();
+    if(matches.length===1&&thrifttoCover.pressable(matches[0]))matches[0].click();
   })();true;`;
 }
 export function visibleDecision(
@@ -73,6 +75,24 @@ export function visibleDecision(
   // Visible store pages need third-party frames such as reCAPTCHA; hidden capture pages keep their own stricter rule.
   if (top === false) return decision === "block" ? "block" : "load";
   return decision;
+}
+
+// Exact hosts, as anybody can have a page of their own on another host of the same company.
+const PAYMENT_HOSTS = [
+  "api.razorpay.com",
+  "api.juspay.in",
+  "secure.payu.in",
+  "securegw.paytm.in",
+  "pgi.billdesk.com",
+];
+/** Whether a page at checkout may stand under "Pay on (store)": the store's own, or a known payment page. */
+export function payHost(provider: Provider, host: string) {
+  const own = [STORES[provider].host.replace(/^www\./, "")];
+  if (provider === "instamart") own.push("swiggy.in", "instamart.in");
+  return (
+    PAYMENT_HOSTS.includes(host) ||
+    own.some((store) => host === store || host.endsWith(`.${store}`))
+  );
 }
 
 export function signInRedirect(start: string, target: string) {
