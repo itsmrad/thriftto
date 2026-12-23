@@ -31,6 +31,10 @@ export function deliveryText({ delivery }: Offer) {
   return delivery.pin ? `${words}, PIN ${delivery.pin}` : words;
 }
 
+/** Neither a fault nor a pause of the shop. */
+export const waitText = (name: string) =>
+  `${name} is read when your grocery search is done.`;
+
 /** Said when a shop gave no result. `open`: the user has something to do on its page. */
 export function problem(
   read: Exclude<ShopRead, { state: "ok" }>,

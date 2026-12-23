@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import type { Offer } from "@thriftto/core/shop";
 import { transformSync } from "esbuild";
 import { parseHTML } from "linkedom";
-import { type ComponentType, createElement } from "react";
+import {
+  type ComponentType,
+  createElement,
+  type ReactNode,
+  useLayoutEffect,
+} from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { pageScripts, sources } from "../capture.bundle.ts";
 import { mediaUrl } from "../capture.ts";
@@ -175,6 +180,12 @@ function say(code: string, { url, name }: Page, top?: object) {
   return said;
 }
 
+/** Calls `step` when what lies in it is on the screen, before anything is drawn anew. */
+function Steps({ step, children }: { step: () => void; children?: ReactNode }) {
+  useLayoutEffect(step);
+  return children;
+}
+
 async function screen(
   t: TestContext,
   mock?: string,
@@ -191,23 +202,39 @@ async function screen(
   const { asked } = app;
   const loads: string[] = [];
   let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
+  /** How many web views stood on the screen after each step of the app around it. */
+  const steps: number[] = [];
+  const shell = (tab: { active?: boolean; groceriesBusy?: boolean } = {}) =>
+    createElement(
+      Steps,
+      {
+        step() {
+          const tree = JSON.stringify(renderer?.toJSON() ?? null);
+          steps.push(tree.split('"type":"web"').length - 1);
+        },
+      },
       createElement(Shopping, {
+        active: true,
+        groceriesBusy: false,
+        ...tab,
         onOffers: (offers: readonly Offer[]) => heard.push(offers),
         onVisit: (id: string) => visited.push(id),
       } as never),
-      {
-        createNodeMock: (node) => {
-          if (node.type !== "web") return null;
-          loads.push((node.props as Props).source.uri);
-          return {
-            injectJavaScript: (code: string) => injected.push(code),
-            goBack: () => calls.push("back"),
-          };
-        },
-      },
     );
+  /** What the app around the Shop tab says to it. */
+  const tell = (tab: Parameters<typeof shell>[0]) =>
+    act(async () => renderer.update(shell(tab)));
+  await act(async () => {
+    renderer = create(shell(), {
+      createNodeMock: (node) => {
+        if (node.type !== "web") return null;
+        loads.push((node.props as Props).source.uri);
+        return {
+          injectJavaScript: (code: string) => injected.push(code),
+          goBack: () => calls.push("back"),
+        };
+      },
+    });
   });
   /** The pages of one shop, Amazon's unless another is named. */
   const webs = (shop = amazon) =>
@@ -277,6 +304,8 @@ async function screen(
     injected,
     calls,
     visited,
+    steps,
+    tell,
     asked,
     loads: (shop = amazon) =>
       loads.filter((uri) => uri.includes(shop.hosts[0] as string)).length,
@@ -1055,6 +1084,158 @@ test("leaving also ends the searches that still wait for a place", async (t) => 
   await act(async () => s.renderer.unmount());
   assert.deepEqual(s.run.limiter.pages(), []);
   assert.equal(s.run.mountedLoads().length, 0);
+});
+
+test("a grocery search clears the shops' hidden pages, and each loads once after it", async (t) => {
+  const s = await shopsBeside(t);
+  await s.search();
+  await act(async () => t.mock.timers.tick(20_000));
+  const first = s.web();
+  await s.fire("onLoad", { url: SEARCH });
+  const [late] = say(s.injected[0] ?? "", { url: SEARCH, name: "search" });
+  assert.equal(s.webs(myntra).length + s.webs(meesho).length, 2);
+  s.steps.length = 0;
+  await s.tell({ groceriesBusy: true });
+  // Gone in the step the search starts, not one later.
+  assert.deepEqual(s.steps, [0]);
+  assert.deepEqual(s.run.mountedLoads(), []);
+  assert.ok(s.run.limiter.pages().every(({ mounted }) => !mounted));
+  // The ended page can still speak: it is no answer and no refusal.
+  await act(async () => {
+    first.onMessage?.({ nativeEvent: { url: SEARCH, data: late } });
+    first.onHttpError?.({ nativeEvent: { statusCode: 503 } });
+  });
+  // Longer than a page may take. Waiting is no timeout.
+  await act(async () => t.mock.timers.tick(60_000));
+  for (const shop of [amazon, myntra, meesho]) {
+    assert.match(
+      s.text(),
+      new RegExp(`${shop.name} is read when your grocery search is done`),
+    );
+    assert.equal(s.loads(shop), 1);
+  }
+  assert.doesNotMatch(s.text(), /answer|refused|Searching|₹/);
+  assert.equal(s.app.stored.size, 0);
+  await s.tell({ groceriesBusy: false });
+  // The 30 seconds count from this start.
+  await act(async () => t.mock.timers.tick(s.run.LOAD_MS - 1));
+  for (const shop of [amazon, myntra, meesho]) {
+    assert.match(s.text(), new RegExp(`Searching ${shop.name}`));
+    const { id, url } = s.run
+      .mountedLoads()
+      .find(({ source }) => source === shop) as Load;
+    if (shop !== meesho) await s.results(shop);
+    else
+      await s.fire(
+        "onMessage",
+        {
+          url,
+          data: JSON.stringify({ id, href: url, answer: { state: "empty" } }),
+        },
+        shop,
+      );
+    assert.equal(s.loads(shop), 2);
+  }
+  assert.match(
+    s.text(),
+    /4 results at Amazon[\s\S]*4 results at Myntra[\s\S]*Meesho found nothing/,
+  );
+  assert.equal(s.webs().length, 0);
+  assert.equal(s.heard.length, 2);
+  assert.deepEqual(s.run.limiter.pages(), []);
+});
+
+test("nothing starts during a grocery search, and the open shop page stays", async (t) => {
+  const s = await screen(t, undefined, []);
+  await s.search();
+  await s.answer({ url: SEARCH, name: "search" });
+  await s.tell({ groceriesBusy: true });
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  assert.match(s.text(), /Amazon is read when your grocery search is done/);
+  assert.equal(s.webs().length, 0);
+  await s.press("Open on Amazon");
+  const page = s.web();
+  assert.equal(page.source.uri, PHONE);
+  await s.tell({ groceriesBusy: false });
+  await s.tell({ groceriesBusy: true });
+  assert.equal(s.web().source.uri, PHONE);
+  // Results, the shop's page, and the hidden page between the two grocery searches.
+  assert.equal(s.loads(), 3);
+  await s.press("Close Amazon");
+  await s.press("Back to results");
+  await s.search("kettle");
+  let read: ShopRead | undefined;
+  const track = () =>
+    act(async () => {
+      const key = { store: "amazon", storeProductId: "B0G2B1S4YL" };
+      void s.run.readProduct(key as never).then((r) => {
+        read = r;
+      });
+    });
+  await track();
+  assert.equal(s.webs().length, 0);
+  assert.equal(s.loads(), 3);
+  await s.tell({ groceriesBusy: false });
+  assert.equal(s.web().source.uri, "https://www.amazon.in/s?k=kettle");
+  await s.fire("onError", { code: -8, description: "" });
+  await s.answer({ url: PHONE, name: "product" });
+  assert.equal(read?.state, "ok");
+  // Leaving during a grocery search leaves nothing behind that waits.
+  await s.search("phone");
+  await s.tell({ groceriesBusy: true });
+  await track();
+  await act(async () => s.renderer.unmount());
+  assert.deepEqual(read, { state: "unreached", why: "timeout" });
+  assert.deepEqual(s.run.limiter.pages(), []);
+});
+
+test("behind another tab everything goes on, and Back is let through", async (t) => {
+  const s = await screen(t, undefined, []);
+  const back = async () => {
+    let taken: boolean | undefined;
+    await act(async () => {
+      taken = s.app.back.at(-1)?.();
+    });
+    return taken;
+  };
+  await s.search();
+  await s.tell({ active: false });
+  await s.answer({ url: SEARCH, name: "search" });
+  assert.match(s.text(), /4 results at Amazon/);
+  await s.tell({ active: true });
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  await s.tell({ active: false });
+  assert.equal(s.webs().length, 1);
+  assert.equal(await back(), false);
+  await s.answer({ url: PHONE, name: "product" });
+  await s.tell({ active: true });
+  await s.press("Open on Amazon");
+  await s.tell({ active: false });
+  assert.equal(await back(), false);
+  await s.tell({ active: true });
+  assert.equal(s.webs().length, 1);
+  assert.equal(s.loads(), 3);
+  assert.equal(await back(), true);
+  assert.equal(s.webs().length, 0);
+  assert.match(s.text(), /Sold by/);
+  assert.equal(await back(), true);
+  assert.doesNotMatch(s.text(), /Sold by/);
+});
+
+test("the rest of the app takes nothing from shop/ but its index", () => {
+  const app = new URL("../", import.meta.url);
+  const files = globSync("{*,basket/**/*,engine/**/*}.{ts,tsx}", {
+    cwd: app,
+    // Made by a script; it holds each shop's addresses for shop/ itself.
+    exclude: ["capture.bundle.ts"],
+  });
+  assert.ok(files.includes("App.tsx") && files.includes("engine/limiter.ts"));
+  for (const name of files)
+    assert.doesNotMatch(
+      readFileSync(new URL(name, app), "utf8"),
+      /["'](?:\.\.?\/)+shop\/(?!index)/,
+      name,
+    );
 });
 
 test("a refused shop is asked again at the time that was said, not before", () => {

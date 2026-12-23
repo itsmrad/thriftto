@@ -34,7 +34,7 @@ import {
 import { ShopPages } from "./ShopPages";
 import { ShopProduct } from "./ShopProduct";
 import { ShopVisit } from "./ShopVisit";
-import { deliveryText, priceText, problem, rupees } from "./words";
+import { deliveryText, priceText, problem, rupees, waitText } from "./words";
 
 type Reads = Record<string, ShopRead | undefined>;
 /** Beside other shops, one shows this many results until the user asks for the rest. */
@@ -59,9 +59,15 @@ const covered = (hidden: boolean) => ({
  * sign-in that a grocery store on the same site goes by.
  */
 export function Shopping({
+  active,
+  groceriesBusy,
   onOffers,
   onVisit,
 }: {
+  /** The Shop tab is in front. Behind another one everything goes on, but Android's Back is not ours. */
+  active: boolean;
+  /** A grocery search is running. No hidden page is read beside it; a shop page the user opened stays. */
+  groceriesBusy: boolean;
   onVisit: (shop: ShopSource["id"]) => void;
   onOffers?: (offers: readonly Offer[]) => void;
 }) {
@@ -151,7 +157,7 @@ export function Shopping({
   });
   return (
     <SafeAreaView style={s.root}>
-      <ShopPages />
+      <ShopPages groceriesBusy={groceriesBusy} />
       <View style={s.root} {...covered(!!open || !!visit)}>
         <View style={s.box}>
           <Icon name="search" color={c.muted} />
@@ -213,6 +219,7 @@ export function Shopping({
               <ShopState
                 name={source.name}
                 read={reads[source.id]}
+                waiting={groceriesBusy}
                 again={() => words && ask(source, words)}
                 open={() => words && enter(source, source.search(words))}
               />
@@ -236,6 +243,8 @@ export function Shopping({
             row={open}
             read={products[idOf(open)]}
             name={shopOf(open).name}
+            active={active}
+            waiting={groceriesBusy}
             again={() => look(open)}
             open={() => {
               const url = productLink(open.url);
@@ -245,7 +254,13 @@ export function Shopping({
           />
         </View>
       )}
-      {visit && <ShopVisit {...visit} close={() => setVisit(undefined)} />}
+      {visit && (
+        <ShopVisit
+          {...visit}
+          active={active}
+          close={() => setVisit(undefined)}
+        />
+      )}
     </SafeAreaView>
   );
 }
@@ -254,27 +269,31 @@ export function Shopping({
 function ShopState({
   name,
   read,
+  waiting,
   again,
   open,
 }: {
   name: string;
   read: ShopRead | undefined;
+  waiting: boolean;
   again: () => void;
   open: () => void;
 }) {
-  if (!read)
+  if (!read) {
+    const label = waiting ? waitText(name) : `Searching ${name}`;
     return (
       <View
         accessible
-        accessibilityLabel={`Searching ${name}`}
+        accessibilityLabel={label}
         accessibilityLiveRegion="polite"
         style={s.state}
       >
-        <Text style={s.note}>Searching {name}</Text>
-        <Skeleton />
-        <Skeleton />
+        <Text style={s.note}>{label}</Text>
+        {!waiting && <Skeleton />}
+        {!waiting && <Skeleton />}
       </View>
     );
+  }
   if (read.state === "ok")
     return (
       <Text accessibilityLiveRegion="polite" style={[s.note, s.state]}>

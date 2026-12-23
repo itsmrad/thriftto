@@ -13,10 +13,12 @@ import { fromPage, toPage, Web } from "./web";
 export function ShopVisit({
   source,
   url,
+  active,
   close,
 }: {
   source: ShopSource;
   url: string;
+  active: boolean;
   close: () => void;
 }) {
   const web = useRef<WebView>(null);
@@ -25,7 +27,10 @@ export function ShopVisit({
   /** Another site's host, when the page has moved there. */
   const [elsewhere, setElsewhere] = useState<string>();
   const back = () => (earlier && !failed ? web.current?.goBack() : close());
-  const pressed = useEffectEvent(back);
+  const pressed = useEffectEvent(() => {
+    if (active) back();
+    return active;
+  });
   const stopped = useEffectEvent(close);
   useEffect(() => {
     const slot = limiter.acquire(source, "user", {
@@ -33,10 +38,9 @@ export function ShopVisit({
       stop: () => stopped(),
       refused() {},
     });
-    const key = BackHandler.addEventListener("hardwareBackPress", () => {
-      pressed();
-      return true;
-    });
+    const key = BackHandler.addEventListener("hardwareBackPress", () =>
+      pressed(),
+    );
     return () => {
       key.remove();
       slot.release();

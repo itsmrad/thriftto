@@ -25,7 +25,10 @@ export type ShopRead =
   | Exclude<AmazonRead, { state: "blocked" }>
   | { state: "blocked"; retryAt: string }
   | { state: "unreached"; why: "offline" | "timeout" };
-type Answer = Exclude<ShopRead, { state: "blocked" }> | { state: "blocked" };
+/** Ended for a grocery search. It loads again after it. */
+type GaveWay = { state: "gave-way" };
+type Answer =
+  Exclude<ShopRead, { state: "blocked" }> | { state: "blocked" } | GaveWay;
 type PageKind = "search" | "product";
 export type Load = {
   id: string;
@@ -61,17 +64,34 @@ export function onLoads(listener: () => void) {
   return () => void listeners.delete(listener);
 }
 
-/** One page load and its one result. It never rejects and never loads again by itself. */
-export function readPage(
+let busy = false;
+/** While the groceries search, no page starts and those being read are ended. */
+export function giveWay(next: boolean) {
+  if (next === busy) return;
+  busy = next;
+  limiter.set({ active: !busy });
+  if (busy) for (const load of loads) load.end({ state: "gave-way" });
+}
+
+/** The one result of a page. It never rejects, and only a grocery search makes it load again. */
+export async function readPage(
+  ...asked: Parameters<typeof loadPage>
+): Promise<ShopRead> {
+  let read = await loadPage(...asked);
+  while (read.state === "gave-way") read = await loadPage(...asked);
+  return read;
+}
+
+function loadPage(
   source: ShopSource,
   page: PageKind,
   url: string,
   signal?: AbortSignal,
 ) {
-  return new Promise<ShopRead>((resolve) => {
+  return new Promise<ShopRead | GaveWay>((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
-    const finish = (read: () => ShopRead) => {
+    const finish = (read: () => ShopRead | GaveWay) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
