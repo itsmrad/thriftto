@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { type Provider, type ReviewItem, STORES } from "./capture";
-import { type CartItem, needsReview, paise } from "./cart";
+import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import { cartLines, current, lowest, lowestClaim } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
@@ -33,6 +33,9 @@ type Props = {
   step: (line: CartItem, quantity: number) => void;
 };
 
+/** As in the cart: an offer's `id` changes each time its store is read. */
+const keyOf = (item: ReviewItem) => `${item.provider}:${item.productId}`;
+
 /** Full-page product view: photo, packs, every store's price and a sticky add bar. */
 export function ProductSheet({
   now,
@@ -49,16 +52,19 @@ export function ProductSheet({
   step,
   close,
 }: Props & { close: () => void }) {
-  const [selected, setSelected] = useState(product.packs[0]?.items[0]?.id);
+  const [selected, setSelected] = useState(() => {
+    const first = product.packs[0]?.items[0];
+    return first && keyOf(first);
+  });
   const [compare, setCompare] = useState(false);
   /** The cart that the first tap was for: a second one before the next render adds nothing. */
   const tapped = useRef<readonly CartItem[]>(undefined);
   const group =
     product.packs.find((pack) =>
-      pack.items.some((item) => item.id === selected),
+      pack.items.some((item) => keyOf(item) === selected),
     ) ?? product.packs[0];
   const item =
-    group?.items.find((entry) => entry.id === selected) ?? group?.items[0];
+    group?.items.find((entry) => keyOf(entry) === selected) ?? group?.items[0];
   if (!item || !group) return null;
   const ranked = rankedPacks(product.packs, now, unconfirmed);
   const age = quoteAge(item.observedAt, now);
@@ -70,7 +76,7 @@ export function ProductSheet({
     stale || !item.available
       ? undefined
       : cartLines(cart, item, item.pack).find(
-          (entry) => entry.key === `${item.provider}:${item.productId}`,
+          (entry) => entry.key === keyOf(item),
         );
   const value = paise(item.priceInr);
   const mrp = item.mrpInr ? paise(item.mrpInr) : 0;
@@ -90,7 +96,7 @@ export function ProductSheet({
         .map((entry) => paise(entry.priceInr)),
     ) - value;
   function choose(next: ReviewItem) {
-    setSelected(next.id);
+    setSelected(keyOf(next));
   }
   return (
     <Modal
@@ -339,15 +345,17 @@ export function ProductSheet({
                   </Text>
                   <Button
                     accessibilityLabel="Increase quantity"
-                    disabled={!limit}
-                    onPress={() => add(item, 1)}
+                    disabled={
+                      needsReview(line) || line.quantity >= MAX_QUANTITY
+                    }
+                    onPress={() => step(line, line.quantity + 1)}
                     style={s.step}
                   >
                     <Icon name="plus" size={16} />
                   </Button>
                 </View>
               )}
-              {/* Stays in its place once added, so a double tap can't land on the plus. */}
+              {/* Keeps its place and width once added, so a double tap can't land on the plus. */}
               <Button
                 accessibilityLabel={
                   line
@@ -361,7 +369,7 @@ export function ProductSheet({
                 }}
                 style={s.primary}
               >
-                <Text style={s.primaryText}>
+                <Text maxFontSizeMultiplier={1.2} style={s.primaryText}>
                   {line
                     ? "In cart"
                     : !item.available
@@ -561,8 +569,9 @@ const s = StyleSheet.create({
   },
   primary: {
     minHeight: 48,
-    minWidth: 112,
-    paddingHorizontal: space.l,
+    // Holds "Add to cart" at its largest text size.
+    minWidth: 120,
+    paddingHorizontal: space.m,
     borderRadius: radius.m,
     backgroundColor: c.green,
   },
