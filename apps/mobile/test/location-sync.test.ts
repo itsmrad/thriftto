@@ -953,6 +953,20 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
     );
 });
 
+test("a block needs the user's own sector in the header: each sector can have one", () => {
+  for (const provider of ["blinkit", "zepto", "flipkart-minutes"] as const)
+    for (const [header, state] of [
+      ["Block B, Sector 43, Gurugram", "synced"],
+      ["Block B, Gurugram", "unknown"],
+      ["Block B, Sector 54, Gurugram", "unknown"],
+    ] as const)
+      assert.equal(
+        look(provider, "Block B, Sector 43, Gurugram", header).at(-1),
+        `thriftto-location:test:${state}`,
+        `${provider}: ${header}`,
+      );
+});
+
 test("every store's header may come late after another page load", () => {
   const chosen = "Sector 5, Gurugram";
   for (const provider of PROVIDERS)

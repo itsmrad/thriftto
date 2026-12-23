@@ -103,6 +103,10 @@ function plausibleCity(part: string) {
   );
 }
 
+/** An area that is only a number: one city can have two of "Sector 5" or "Block B". */
+const numbered =
+  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|stage)$/;
+
 function chosenPlace() {
   const [area = "", ...rest] = target.locality.split(",").map(words);
   // "DLF Phase 5, Sector 43, Gurugram": a sector or block is never the city.
@@ -199,8 +203,10 @@ function provesChosen(el: HTMLElement, header = placeParts(el)) {
     : place;
   if (!area || parts.shift() !== area || sameCity(area) === sameCity(city))
     return false;
-  // The header may leave out the user's own sector, but not show another.
-  for (const part of within) if (parts[0] === part) parts.shift();
+  // The header may leave out the user's own sector, but not show another. A "Block B" needs it: each sector has one.
+  for (const part of within)
+    if (parts[0] === part) parts.shift();
+    else if (numbered.test(area)) return false;
   const hasCity = !!city && cityName(parts[0] ?? "") === cityName(city);
   if (hasCity) parts.shift();
 
