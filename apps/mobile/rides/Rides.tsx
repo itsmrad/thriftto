@@ -1,4 +1,4 @@
-/** One trip typed once, fares side by side. The person refreshes; nothing does it by itself. */
+/** One trip typed once, then its fares. The person refreshes; nothing does it by itself. */
 import { useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -18,7 +18,7 @@ import { Button, palette as c, design, Icon, useReducedMotion } from "../ui";
 import { madeUp } from "./build.ts";
 import { CompanyPage } from "./CompanyPage.tsx";
 import { CompanyRead } from "./CompanyRead.tsx";
-import { type Company, companies } from "./companies.ts";
+import { type Company, companies, screenWords } from "./companies.ts";
 import {
   CHECK,
   comparable,
@@ -46,6 +46,7 @@ function RidesScreen({ close }: { close: () => void }) {
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
   const [page, setPage] = useState<Company>();
 
+  const { title, button } = screenWords(all);
   const same = !!pickup && !!drop && placeLine(pickup) === placeLine(drop);
 
   /** Another pickup or drop: what was read is for another trip. */
@@ -54,7 +55,7 @@ function RidesScreen({ close }: { close: () => void }) {
     setSearch(undefined);
     setPage(undefined);
   }
-  function compare() {
+  function ask() {
     if (!pickup || !drop || same) return;
     // After a refusal or a check, and at the limit, CompanyRead loads nothing and says why.
     setStatuses(
@@ -137,7 +138,7 @@ function RidesScreen({ close }: { close: () => void }) {
                   <Icon name="back" />
                 </Button>
                 <Text accessibilityRole="header" style={s.heading}>
-                  Rides
+                  {title}
                 </Text>
               </View>
               <ScrollView
@@ -170,15 +171,13 @@ function RidesScreen({ close }: { close: () => void }) {
                 )}
                 {pickup && drop && !same && (
                   <Button
-                    accessibilityLabel={
-                      search ? "Refresh fares" : "Compare fares"
-                    }
+                    accessibilityLabel={search ? "Refresh fares" : button}
                     disabled={loading}
-                    onPress={compare}
+                    onPress={ask}
                     style={search ? s.secondary : s.primary}
                   >
                     <Text style={search ? s.secondaryText : s.primaryText}>
-                      {search ? "Refresh fares" : "Compare fares"}
+                      {search ? "Refresh fares" : button}
                     </Text>
                   </Button>
                 )}
@@ -308,16 +307,17 @@ function FareRow({
 /** Home's one line: the way into rides. */
 export function RidesEntry() {
   const [open, setOpen] = useState(false);
+  const [{ title }] = useState(() => screenWords(companies()));
   return (
     <View>
       <Button
-        accessibilityLabel="Compare ride fares"
+        accessibilityLabel={`Rides. ${title}`}
         onPress={() => setOpen(true)}
         style={s.entry}
       >
         <View style={s.grow}>
           <Text style={s.name}>Rides</Text>
-          <Text style={s.under}>Compare fares for one trip</Text>
+          <Text style={s.under}>{title}</Text>
         </View>
         <Icon name="next" />
       </Button>

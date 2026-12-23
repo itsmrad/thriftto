@@ -66,3 +66,14 @@ export function companies(origin = madeUp): Company[] {
     none("uber", "Uber"),
   ];
 }
+
+/** "Compare" only when thriftto reads fares of two companies or more. */
+export function screenWords(all: readonly Company[]) {
+  const [first, ...more] = all.filter(({ reads }) => reads);
+  return more.length
+    ? { title: "Compare fares for one trip", button: "Compare fares" }
+    : {
+        title: first ? `${first.name}'s fares for one trip` : "Ride fares",
+        button: "See fares",
+      };
+}

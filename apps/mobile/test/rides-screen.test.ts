@@ -214,10 +214,10 @@ function phone(t: TestContext, code = madeUpBuild) {
     },
     async compare() {
       await self.show("RidesEntry");
-      await self.press(/^Compare ride fares/);
+      await self.press(/^Rides\. /);
       await self.choose("Pickup", "Lime Street");
       await self.choose("Drop", "Fern Park");
-      assert.ok(await self.press(/^Compare fares/));
+      assert.ok(await self.press(/^(Compare|See) fares/));
     },
     page: (company: string) =>
       all("WebView").find(({ props }) =>
@@ -455,7 +455,7 @@ test("each failure says its own sentence", async (t) => {
     ["slow", { state: "changed", code: "notDrawn" }],
     ["empty", { state: "empty" }],
   ];
-  await app.press(/^Compare ride fares/);
+  await app.press(/^Rides\. /);
   await app.choose("Pickup", "Lime Street");
   await app.choose("Drop", "Fern Park");
   await app.press(/^Compare fares/);
@@ -508,7 +508,7 @@ test("no network: the search says so, and so does the row", async (t) => {
   const app = phone(t);
   app.net.up = false;
   await app.show("RidesEntry");
-  await app.press(/^Compare ride fares/);
+  await app.press(/^Rides\. /);
   const input = app.all("TextInput")[0];
   await act(async () => input?.props.onChangeText("Lime Street"));
   await app.wait(400);
@@ -521,6 +521,27 @@ test("a place look-up that fails leaves the note on every fare", async (t) => {
   app.net.up = false;
   await app.say("alder", fares([ride("Bike", 62, 71)]));
   assert.deepEqual(rows(app), ["Alder, Bike, ₹62–71, Check the places"]);
+});
+
+test("only a build that reads two companies says compare; Rapido alone is named", async (t) => {
+  const app = phone(t, normalBuild);
+  await app.compare();
+  assert.match(app.words(), /^Rapido's fares for one trip$/m);
+  assert.match(app.words(), /^Refresh fares$/m);
+  const said = () =>
+    [
+      app.words(),
+      ...app.all("Button").map(({ props }) => props.accessibilityLabel),
+    ].join("\n");
+  assert.doesNotMatch(said(), /compar/i);
+  await app.press(/^Change drop/);
+  await app.choose("Drop", "Oak Gate");
+  assert.match(app.words(), /^See fares$/m);
+  assert.doesNotMatch(said(), /compar/i);
+  t.mock.timers.reset();
+  const three = phone(t);
+  await three.compare();
+  assert.match(three.words(), /^Compare fares for one trip$/m);
 });
 
 test("the normal build: one hidden Rapido load, one honest line each for Ola and Uber", async (t) => {
