@@ -561,7 +561,14 @@ const styles = StyleSheet.create({
   close: { backgroundColor: palette.hint, borderRadius: radius.pill },
   content: { paddingHorizontal: space.l, paddingBottom: space.s, gap: space.s },
   small: { width: 26, height: 26, borderRadius: 9 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
+  // The edge shows a dark dot on black.
+  dot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: palette.outline,
+  },
   monogram: {
     width: 40,
     height: 40,

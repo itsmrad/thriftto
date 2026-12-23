@@ -343,6 +343,9 @@ test("an added card becomes a stepper that repeats the last choice", () => {
     refresh: () => {},
   });
   assert.ok(texts().includes("1"));
+  // The bar covers the picture's foot, so the picture moves up.
+  const picture = renderer.root.find((node) => String(node.type) === "image");
+  assert.equal(picture.props.raised, true);
   act(() =>
     label(
       "Add one more Amul Taaza Toned Milk, 500 ml, Flipkart Minutes",

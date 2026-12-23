@@ -11,6 +11,7 @@ export function ProductImage({
   large = false,
   bare = false,
   wide = false,
+  raised = false,
 }: {
   uri: string | undefined;
   provider: Provider | undefined;
@@ -18,6 +19,8 @@ export function ProductImage({
   bare?: boolean;
   /** A little lower than a square, so more rows fit. */
   wide?: boolean;
+  /** Smaller and higher, so a bar over the lower edge covers nothing. */
+  raised?: boolean;
 }) {
   const [loaded, setLoaded] = useState<string>();
   const uri = mediaUrl(provider, source);
@@ -41,6 +44,7 @@ export function ProductImage({
           source={{ uri: mock ? `${mock}/photo` : uri }}
           style={[
             large ? styles.inset : StyleSheet.absoluteFill,
+            raised && styles.raised,
             !ready && styles.loading,
           ]}
           resizeMode="contain"
@@ -84,6 +88,7 @@ const styles = StyleSheet.create({
     bottom: space.m,
     left: space.s,
   },
+  raised: { bottom: 36 },
   // Store photos come on white, in dark too.
   ready: { backgroundColor: c.pack },
   loading: { opacity: 0 },

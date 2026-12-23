@@ -330,6 +330,7 @@ export function ProductTile({
             large
             bare
             wide
+            raised={count > 0}
             provider={pack.imageProvider}
             uri={pack.imageUrl}
           />
