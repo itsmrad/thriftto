@@ -28,6 +28,8 @@ function storefront(
     sheet?: "before" | "after";
     /** A check or refusal page in place of the store. */
     stopped?: string;
+    /** "Verify you are human" beside whatever the page shows. */
+    check?: boolean;
   } = {},
 ) {
   const { document, window: dom } = parseHTML(`<html><body>
@@ -63,6 +65,11 @@ function storefront(
   if (options.sheet === "before")
     document.body.insertAdjacentHTML("beforeend", sheet);
   if (options.stopped) document.body.innerHTML = options.stopped;
+  if (options.check)
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      "<p>Verify you are human</p>",
+    );
   // Read only to tell a check page from a page that stays without results.
   let reads = 0;
   Object.defineProperty(document.body, "innerText", {
@@ -147,9 +154,23 @@ function storefront(
   return { clicks, result, replies, reads };
 }
 
+test("a check on Now's home page is read before anything is typed or submitted", () => {
+  // The search control works, and submitting would replace the check with products.
+  const { clicks, result } = storefront({ check: true });
+  assert.deepEqual(clicks, []);
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "captcha");
+});
+
+test("a check beside Now's products wins: no price is taken", () => {
+  const { result } = storefront({ guest: true, check: true });
+  assert.ok(result && result.status === "attention");
+  assert.equal(result.reason, "captcha");
+});
+
 test("the public Now listing reads guest prices without touching the login invitation", () => {
   const { clicks, result, reads } = storefront({ guest: true });
-  assert.equal(reads, 0, "a listing is read without the whole page");
+  assert.ok(reads > 0, "a check's words are looked for beside products too");
   assert.deepEqual(clicks, []);
   assert.ok(result && result.status === "found");
   assert.equal(result.items[0]?.priceInr, "32");
@@ -183,7 +204,7 @@ test("Now navigation stays bound to the exact query and service", () => {
 
 test("Now opens and submits a visible product search once; no adjacent controls or MRP-only rows", () => {
   const { clicks, result, reads } = storefront();
-  assert.equal(reads, 0, "a listing is read without the whole page");
+  assert.ok(reads > 0, "a check's words are looked for beside products too");
   assert.deepEqual(clicks, ["open", "input", "submit"]);
   assert.ok(result && result.status === "found");
   assert.deepEqual(

@@ -558,6 +558,7 @@ export function StorePage({
   movedAway,
   read,
   limited,
+  tried,
   pin,
   locality,
   reconcile,
@@ -584,6 +585,8 @@ export function StorePage({
   read?: (header: Header | null) => void;
   /** A page that checks no store met a refusal or a check. */
   limited?: (reason: "blocked" | "captcha") => void;
+  /** A page the user asked for at this store started to load. */
+  tried?: () => void;
   pin?: string | undefined;
   locality?: string | undefined;
   page: Visible;
@@ -762,8 +765,27 @@ export function StorePage({
     );
     return () => clearTimeout(timer);
   }, [background, page.provider]);
+  /** The page itself was refused or showed a check. */
+  const halted = useRef(false);
+  /** Loads the store's page once more, from the start. */
+  function reload() {
+    halted.current = false;
+    settled.current = false;
+    opened.current = false;
+    restarted.current = false;
+    // The old page's one-time code goes with it.
+    channel.current = "";
+    ownAddress.current = activeUrl.current = page.uri;
+    setUri(page.uri);
+    setNotice("");
+    setRetry(false);
+    setUntold(false);
+    setLoaded(false);
+    setAttempt(attempt + 1);
+  }
   /** A refusal or a check: this store's setup ends here, and only the user's tap tries it again. */
   function stop(reason: "blocked" | "captcha") {
+    halted.current = true;
     const busy = noteRefusal(page.provider, reason === "blocked");
     channel.current = "";
     // Buying, paying and an account page check no store: the app only has to stay away after this.
@@ -855,7 +877,11 @@ export function StorePage({
       ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
       ...(pin && { pin }),
       connected: [page.provider],
-      mount: setJobs,
+      mount: (active) => {
+        // Nothing to clear for a set-up: the user's new one already did.
+        if (!background && active.length) tried?.();
+        setJobs(active);
+      },
       moved: () => {
         moved = true;
         movedAway?.();
@@ -1107,8 +1133,18 @@ export function StorePage({
           },
           onHttpError: ({ nativeEvent }) => {
             // Only the main page reports here, wherever on the store it is.
-            if (!settled.current && refusedStatus(nativeEvent.statusCode))
-              stop("blocked");
+            if (settled.current) return;
+            if (refusedStatus(nativeEvent.statusCode)) return stop("blocked");
+            // A store too busy to answer isn't asked again by the set-up itself.
+            if (!background || nativeEvent.statusCode !== 503) return;
+            settled.current = true;
+            channel.current = "";
+            unverified("retry", {
+              status: "attention",
+              reason: "error",
+              url: page.uri,
+              busy: true,
+            });
           },
           onLoad: (event) => {
             noteSignIn(event.nativeEvent.url);
@@ -1205,9 +1241,16 @@ export function StorePage({
       </View>
     </>
   );
+  const locating = lookup && point === undefined;
+  // The page the user asked for starts to load, which a pause or a lookup holds back.
+  const starts = !background && !busy && !locating;
+  const started = useEffectEvent(() => tried?.());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt is a new load.
+  useEffect(() => {
+    if (starts) started();
+  }, [starts, attempt]);
   if (background && busy) return null;
   if (background && located !== undefined) return verificationPages;
-  const locating = lookup && point === undefined;
   if (background && locating) return null;
   if (background && jobs.length) return verificationPages;
   if (background)
@@ -1267,6 +1310,8 @@ export function StorePage({
               disabled={!loaded || !!jobs.length || syncing}
               // A price alone never confirms the area.
               onPress={() => {
+                // Reading a refused page again would only repeat the refusal.
+                if (halted.current) return reload();
                 settled.current = false;
                 if (sync) syncLocation(true, true);
                 else finish(!!pin);
@@ -1298,19 +1343,7 @@ export function StorePage({
               <Text accessibilityLiveRegion="polite" style={s.note}>
                 Couldn’t tell if you’re signed in to {name}.
               </Text>
-              <Button
-                accessibilityLabel="Try again"
-                onPress={() => {
-                  ownAddress.current = page.uri;
-                  setUri(page.uri);
-                  setNotice("");
-                  // The old page's one-time code goes with it.
-                  channel.current = "";
-                  settled.current = false;
-                  setUntold(false);
-                  setAttempt(attempt + 1);
-                }}
-              >
+              <Button accessibilityLabel="Try again" onPress={reload}>
                 <Text style={s.action}>Try again</Text>
               </Button>
               <Button accessibilityLabel="Close" onPress={close}>
@@ -1351,7 +1384,7 @@ export function StorePage({
               accessibilityLabel="Retry Instamart"
               style={s.done}
               onPress={() => {
-                settled.current = false;
+                halted.current = settled.current = false;
                 setBusy(instamartBusy());
               }}
             >

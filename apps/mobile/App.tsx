@@ -94,6 +94,7 @@ import {
   instamartRefused,
   type Job,
   missingStores,
+  onFirstPage,
   openStoreCount,
   PRODUCTION_PARALLEL,
   replied,
@@ -450,12 +451,15 @@ export function Locations({
   );
 }
 
+/** A search to run again once a store connects. `asked`: it is still the user's own request. */
+type Unanswered = { text: string; asked: boolean };
+
 function Compare() {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
   /** A search that no store has answered yet. It runs once, when a store connects. */
-  const [unanswered, setUnanswered] = useState<string>();
+  const [unanswered, setUnanswered] = useState<Unanswered>();
   const devSession = useRef<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -816,8 +820,11 @@ function Compare() {
     providers: readonly Provider[] = connected,
     report?: (result: StoreResult) => void,
     verify = false,
+    /** The user asked for this search, not the app by itself. */
+    asked = false,
   ) {
     if (!providers.length) return;
+    const starting = onFirstPage(asked ? providers : [], clearStops);
     const score = relevance(next);
     if (providers.includes("instamart")) setRefusal(undefined);
     setStoreResults(
@@ -830,7 +837,10 @@ function Compare() {
       ...(pin ? { pin } : {}),
       query: next,
       connected: providers,
-      mount: setJobs,
+      mount: (active) => {
+        starting(active);
+        setJobs(active);
+      },
       moved: doubt,
       update: (provider, outcome) => {
         noteRead(provider);
@@ -876,7 +886,13 @@ function Compare() {
     run.current = current;
   }
 
-  function submit(next: string, location = area, providers = connected) {
+  /** `asked`: the user asked for this search, so it isn't one the app runs again by itself. */
+  function submit(
+    next: string,
+    location = area,
+    providers = connected,
+    asked = true,
+  ) {
     if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
@@ -889,7 +905,7 @@ function Compare() {
 
     setDraft(next);
     setQuery(next);
-    setUnanswered(providers.length ? undefined : next);
+    setUnanswered(providers.length ? undefined : { text: next, asked });
     cancelSearch();
     setFound([]);
     setStoreResults({});
@@ -904,14 +920,15 @@ function Compare() {
       setPicker(true);
       return;
     }
-    beginSearch(next, location.pin, providers);
+    beginSearch(next, location.pin, providers, asked);
   }
   function beginSearch(
     next: string,
     pin: string,
     providers: readonly Provider[],
+    asked: boolean,
   ) {
-    searchStores(next, pin, providers);
+    searchStores(next, pin, providers, undefined, false, asked);
     scroll.current?.scrollToOffset({ offset: 0, animated: !reduced });
     if (!live) return;
     const controller = new AbortController();
@@ -933,8 +950,10 @@ function Compare() {
     );
   }
 
-  const searchAgain = useEffectEvent((text: string) => {
-    if (text === query && draft === query && !searched) submit(text);
+  const searchAgain = useEffectEvent(({ text, asked }: Unanswered) => {
+    // A search that never started is still the user's; one the app repeats is not.
+    if (text === query && draft === query && !searched)
+      submit(text, area, connected, asked);
   });
   // It waits while the box is in use, as a search would take the keyboard away, and while a
   // store's page or the cart is open, so that no store gets two pages.
@@ -944,17 +963,22 @@ function Compare() {
     searchAgain(unanswered);
   }, [unanswered, connected.length, typing, page, cartOpen]);
 
-  /**
-   * A check or a refusal takes the store out of the setup that is waiting: only the
-   * user's tap asks it again. Any other answer clears it.
-   */
+  /** A check or a refusal takes the store out of the setup that is waiting. */
   function noteStop(provider: Provider, outcome?: StoreResult) {
-    const stop = stopped(outcome) ? outcome : undefined;
-    setStops(({ [provider]: _, ...rest }) =>
-      stop ? { ...rest, [provider]: stop } : rest,
-    );
-    if (stop)
-      setQueue((stores) => stores.filter((store) => store !== provider));
+    if (!outcome || !stopped(outcome)) return;
+    setStops((all) => ({ ...all, [provider]: outcome }));
+    setQueue((stores) => stores.filter((store) => store !== provider));
+  }
+  /**
+   * Only the user clears a stop, never a later answer: another page may answer late. A page
+   * they asked for clears it when it starts to load, not before: it may never start.
+   */
+  function clearStops(providers: readonly Provider[]) {
+    setStops((all) => {
+      const rest = { ...all };
+      for (const provider of providers) delete rest[provider];
+      return rest;
+    });
   }
 
   /** The list or the cart read this store, maybe a new price. */
@@ -1087,7 +1111,7 @@ function Compare() {
   function removeStore(provider: Provider) {
     if (!connected.includes(provider)) return;
     disconnect(provider);
-    noteStop(provider);
+    clearStops([provider]);
     if (provider === "instamart") setRefusal(undefined);
     setSynced((previous) => previous.filter((store) => store !== provider));
     setFound([]);
@@ -1288,7 +1312,7 @@ function Compare() {
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
     const old = storeResults[provider];
-    if (old) setUnanswered(query);
+    if (old) setUnanswered({ text: query, asked: false });
     if (
       !connected.includes(provider) ||
       (unshown.includes(provider) &&
@@ -1299,7 +1323,6 @@ function Compare() {
       dropPrices(provider);
     else if (old && !replied(old)) dropResult(provider);
     setDoubted((stores) => stores.filter((store) => store !== provider));
-    noteStop(provider);
     connect(provider, pinNotShown);
   }
 
@@ -1335,6 +1358,8 @@ function Compare() {
         PROVIDERS.filter(
           (provider) => provider === store || connected.includes(provider),
         ),
+        // The app repeats it by itself, so it clears no refusal.
+        false,
       );
   }
 
@@ -1618,6 +1643,7 @@ function Compare() {
               searching={jobs.length > 0}
               working={setListSearching}
               answered={readElsewhere}
+              asked={clearStops}
               drops={drops}
               moved={doubt}
               add={(lines) => {
@@ -1818,7 +1844,8 @@ function Compare() {
                   (outcome?.status === "timed_out" ||
                     outcome?.status === "no_results" ||
                     (outcome?.status === "attention" &&
-                      outcome.reason === "error"))
+                      outcome.reason === "error" &&
+                      !outcome.busy))
                 )
                   return complete(true);
                 if (recheck) {
@@ -1916,6 +1943,7 @@ function Compare() {
           cart={cart}
           update={updateCart}
           answered={readElsewhere}
+          asked={clearStops}
           moved={doubt}
           connected={connected}
           unconfirmed={unshown}
@@ -1983,6 +2011,7 @@ function Compare() {
               ? () => answered(page.provider)
               : undefined
           }
+          tried={() => clearStops([page.provider])}
           limited={(reason) =>
             noteStop(page.provider, {
               status: "attention",

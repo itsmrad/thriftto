@@ -5741,6 +5741,7 @@ test("an add to the Instamart cart clears an old refusal only with a real answer
       connected: ["instamart"],
       offers: [],
       answered: app.find("Cart").props.answered,
+      asked: app.find("Cart").props.asked,
       update: async (change: (items: typeof current) => typeof current) => {
         current = change(current);
         return true;
