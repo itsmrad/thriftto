@@ -607,21 +607,60 @@ function blinkitHeader(line: HTMLElement) {
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
 const costs =
   /\b(?:pay|payment|agree|agreeing|accept|accepting|consent|consenting|terms|policy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
+/** On the card that is confirmed these are the user's, too. "Your order will be delivered here" is no order. */
+const cardAsks =
+  /\b(?:log ?in|sign ?in|sign ?up|otp|subscri\w+|charges?|fees?|order(?! (?:comes|will be delivered)))\b/i;
+/** A map's own small print, as Google's link "Terms", asks the user nothing. */
+const mapBox = ".gm-style,.mapboxgl-map";
+const boxSays = (box: Element) => saying(box, target.locality, mapBox);
+// biome-ignore lint/performance/useDomNodeTextContent: only what the button shows.
+const seenText = (el: HTMLElement) => words(el.innerText ?? "");
+/** Our PIN in the page's header or in a row of the list isn't on the card. */
+function pinOnCard(panel: HTMLElement, button: HTMLElement) {
+  const away = `header,nav,footer,${headers[target.provider]},[role=listbox],[role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],.pac-item,.AddressListModal__search-results`;
+  return [panel, ...panel.querySelectorAll<HTMLElement>("*")].some((el) => {
+    const own = [...el.childNodes]
+      .map((node) => (node.nodeType === 3 ? node.textContent : " "))
+      .join("");
+    const box = el.closest(away);
+    return own.includes(target.pin) && (!box || box.contains(button));
+  });
+}
 /**
  * Whether the card a button belongs to shows our place: the nearest box around it that says more than the
  * button does. Our area elsewhere in the sheet isn't it.
  */
 function onOurCard(button: HTMLElement, pinOnly = false) {
   let panel = button.parentElement;
-  while (panel && words(label(panel)) === words(label(button)))
+  while (panel && seenText(panel) === seenText(button))
     panel = panel.parentElement;
   return (
     !!panel &&
     !panel.matches("body,main,html") &&
     label(panel).length < 450 &&
-    !costs.test(saying(panel, target.locality)) &&
-    matches(panel, pinOnly)
+    !costs.test(boxSays(panel)) &&
+    matches(panel, pinOnly) &&
+    (!pinOnly ||
+      (!cardAsks.test(boxSays(panel)) &&
+        !label(panel).includes("₹") &&
+        !panel.querySelector(boxes) &&
+        pinOnCard(panel, button)))
   );
+}
+/**
+ * The sheet around a card: marked as one, or the outermost box that is fixed over the page. Stores fix the page
+ * itself, too, while a sheet is open: its footer's "Terms" ask nothing.
+ */
+function sheetAround(button: HTMLElement) {
+  let sheet = button.closest<HTMLElement>(sheets);
+  if (!sheet && typeof getComputedStyle === "function")
+    for (
+      let up = button.parentElement;
+      up && !up.matches("body") && !up.querySelector(headers[target.provider]);
+      up = up.parentElement
+    )
+      if (getComputedStyle(up).position === "fixed") sheet = up;
+  return sheet;
 }
 
 /** A PIN that isn't ours; the word after it may stand right beside its last digit. */
@@ -1890,16 +1929,15 @@ export function sync() {
     }
     const map =
       visible('[data-testid*="map" i],.gm-style,.mapboxgl-map').length > 0;
-    if (
-      map &&
+    // A bubble on its middle hides the map from us: then the card has to show our PIN.
+    const asksToConfirm =
       selected &&
-      (target.provider === "jiomart" || target.provider === "bigbasket") &&
-      visible("button,[role=button]").some((el) =>
-        /^confirm location$/i.test(label(el)),
-      )
-    ) {
-      detected = true;
-    }
+      (target.provider === "jiomart" || target.provider === "bigbasket")
+        ? visible("button,[role=button]").filter(
+            (el) => seenText(el) === "confirm location",
+          )
+        : [];
+    if (asksToConfirm.some((el) => map || onOurCard(el, true))) detected = true;
     if (map && !detected) {
       // Our row was tapped: "Confirm location" may come after the map, with or without a point.
       if (
@@ -1910,11 +1948,15 @@ export function sync() {
       return finish("manual");
     }
     if (detected && !confirmed) {
-      const confirm = visible("button,[role=button]").filter(
+      const found = visible("button,[role=button]").filter(
         (btn) =>
-          /^(?:confirm location|confirm|use this location|deliver here)$/i.test(
-            label(btn),
+          /^(?:confirm location|confirm|use this location|deliver here)$/.test(
+            seenText(btn),
           ) && !btn.closest("a,form"),
+      );
+      // A button inside a box marked as one, too, is one button.
+      const confirm = found.filter(
+        (btn) => !found.some((other) => other !== btn && btn.contains(other)),
       );
       const button = confirm[0];
       if (
@@ -1924,10 +1966,13 @@ export function sync() {
         pressable(button)
       ) {
         // The sheet around the card speaks for its button, too.
-        const sheet = button.closest<HTMLElement>(sheets);
+        const sheet = sheetAround(button);
         if (
           sheet &&
-          (costs.test(saying(sheet, target.locality)) || showsOtherPin(sheet))
+          (costs.test(boxSays(sheet)) ||
+            // A layer that isn't marked may still show the place before.
+            (sheet.matches(sheets) && showsOtherPin(sheet)) ||
+            sheet.querySelector(boxes))
         )
           return verdict("manual");
         confirmed = true;
@@ -1939,6 +1984,8 @@ export function sync() {
       setTimeout(step, 300);
       return;
     }
+    // Its card may still be loading, or close a moment after the press: the header alone proves nothing yet.
+    if (closed && asksToConfirm.length) return setTimeout(step, 300);
     // Blinkit's header can show the row that was pressed before the store has taken it.
     if (
       closed &&
