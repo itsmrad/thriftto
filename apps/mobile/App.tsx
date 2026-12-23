@@ -640,6 +640,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     reset,
     unshown = [],
     byYou = [],
+    byMap = [],
     elsewhere = [],
     waking = [],
     inDoubt = [],
@@ -2410,6 +2411,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           unshown={unshown}
           waking={waking}
           byYou={byYou}
+          byMap={byMap}
           differs={differs}
           elsewhere={elsewhere}
           looking={doubted}
