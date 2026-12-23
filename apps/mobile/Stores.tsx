@@ -375,7 +375,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           const restored = JSON.parse(raw);
           if (restored?.scope !== scope)
             return setStates((previous) => previous ?? {});
-          // Saved before rule 1, the area's name alone confirmed these two: once more.
+          // The area's name alone confirmed Zepto and Minutes before rule 1, Blinkit and BigBasket before rule 2: once more.
           // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
           // Without a place name no store's place was ever read, whatever an older version saved.
           const listed = Array.isArray(restored.unshown);
@@ -385,9 +385,11 @@ export function useConnected(ready: boolean, area: Area | undefined) {
               ? PROVIDERS
               : [
                   ...(listed ? restored.unshown : []),
-                  ...(restored.placeRule === 1
+                  ...(restored.placeRule === 2
                     ? []
-                    : ["zepto", "flipkart-minutes"]),
+                    : restored.placeRule === 1
+                      ? ["blinkit", "bigbasket"]
+                      : ["blinkit", "bigbasket", "zepto", "flipkart-minutes"]),
                 ];
           // Missing before there was such a mark. Broken, it may have named any store.
           const away: readonly string[] = Array.isArray(restored.elsewhere)
@@ -407,7 +409,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           setElsewhere((previous) =>
             PROVIDERS.filter((p) => previous.includes(p) || away.includes(p)),
           );
-          if (area?.locality && listed && restored.placeRule === 1)
+          if (area?.locality && listed && restored.placeRule === 2)
             setYes((previous) => ({
               ...savedYes(restored.byYou, restored.unshown, area?.pin),
               ...previous,
@@ -428,7 +430,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           ...states,
           scope,
           unshown,
-          placeRule: 1,
+          placeRule: 2,
           ...(Object.keys(yes).length && { byYou: yes }),
           // Only which stores, never what they showed.
           ...(elsewhere.length && { elsewhere }),
