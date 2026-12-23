@@ -692,7 +692,7 @@ const minutesTime =
   /^(?:(?:deliver(?:y|ing) |get it )?in )?\d+(?: \d+)? ?(?:min(?:s|utes?)?|hrs?|hours?)$/;
 /** Words of Minutes' page that name no place, and the count on the basket. */
 const pageWord =
-  /^(?:log ?in(?: sign ?up)?|sign ?in|cart|(?:my )?account|profile|search|flipkart(?: minutes)?|minutes|back|change|\d{1,2})$/;
+  /^(?:log ?in|sign ?in|cart|account|profile|search|flipkart|minutes|\d{1,2})$/;
 /**
  * At Minutes, whether this is its header. It was only ever seen with the delivery time directly over the place: without the
  * time there the header is still empty, or elsewhere. And no other text stands above or beside it, as that may be the

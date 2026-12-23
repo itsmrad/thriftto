@@ -1087,19 +1087,11 @@ test("Minutes: a header that can't be read, or isn't there yet, is never proof",
     });
 });
 
-test("Minutes: words that name no place, or another form of the time, take no proof away", async (t) => {
+test("Minutes: a bare number beside the header, or another form of the time, takes no proof away", async (t) => {
   const beside = (text) => `<div box="350 10 40 20">${text}</div>`;
   const right = "Indiranagar, Bengaluru";
   for (const [name, body] of [
-    ...[
-      "2",
-      "0",
-      "Flipkart Minutes",
-      "My Account",
-      "Login / Signup",
-      "Back",
-      "Change",
-    ].flatMap((text) => [
+    ...["2", "0"].flatMap((text) => [
       [text, beside(text) + top(right) + goods],
       [`${text}, a link`, beside(text) + store(right)],
     ]),
@@ -1118,6 +1110,24 @@ test("Minutes: words that name no place, or another form of the time, take no pr
         assert.deepEqual(page.pressed, [], when);
       }
     });
+});
+
+test("Minutes: any other words beside the header refuse it, as they may be the place", () => {
+  for (const text of [
+    "My Account",
+    "Flipkart Minutes",
+    "Sample Name",
+    "Free delivery today",
+    "560001",
+  ])
+    for (const header of [store, plain]) {
+      const body = `<div box="350 10 40 20">${text}</div>${header("Indiranagar, Bengaluru")}`;
+      for (const [when, target] of Object.entries(MOMENTS)) {
+        const page = look(body, STORE, { target });
+        assert.notEqual(page.state, "synced", `${text}, ${when}`);
+        assert.deepEqual(page.pressed, [], `${text}, ${when}`);
+      }
+    }
 });
 
 test("Minutes: a saved address, a tile or a hint that names our area is never pressed", async (t) => {
