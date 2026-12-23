@@ -1107,6 +1107,56 @@ test("a row that stood in Zepto's list before we typed stays the user's, also wh
   ]);
 });
 
+test("a saved row of Zepto's stays the user's whatever stood in it before we typed, and a result beside another address is ours", () => {
+  const place = {
+    locality: "DLF Phase 1, Gurugram",
+    pin: "122002",
+    after: "DLF Phase 1, Gurugram",
+  };
+  const own = zeptoRow("DLF Phase 1", "Sector 26, Gurugram, Haryana");
+  const left = (first: string[], now: string) =>
+    assert.deepEqual(
+      zeptoList([now], { ...place, first }),
+      ["open", "manual"],
+      `${first} -> ${now}`,
+    );
+  for (const beside of ["Home", "Mom", "Mom's place", "2 km away", "10 mins"]) {
+    const text = `<i>${beside}</i>`;
+    for (const row of [
+      own.replace("<div>", `<div>${text}`),
+      own.replace("</p><p>", `</p>${text}<p>`),
+      own.replace("</div>", `${text}</div>`),
+    ]) {
+      left([row], own);
+      left([own], row);
+    }
+  }
+  const gurgaon = own.replace("Gurugram", "Gurgaon");
+  left([gurgaon], own);
+  left([own], gurgaon);
+  left([own.replace("Sector 26,", "Sector 26, 122002,")], own);
+  left([own.replace("Sector 26", "12, Sector 26")], own);
+  // It comes late, under a heading.
+  for (const heading of ["Saved Addresses", "Your addresses", "Saved"])
+    left([], `<h4>${heading}</h4>${own}`);
+  // Also where the list marks its rows.
+  const marked =
+    '<div data-testid="address-suggestion">DLF Phase 1, Gurugram, Haryana 122002, India</div>';
+  left([marked], marked);
+  left([], `<h4>Saved Addresses</h4>${marked}`);
+  left([], marked.replace(">DLF", ">Home, DLF"));
+  assert.deepEqual(zeptoList([marked], place), ["open", "row 0", "synced"]);
+  // The user's flat in the same area is another address than the result.
+  for (const flat of ["Sector 26, Gurugram", "Gurugram"])
+    assert.deepEqual(
+      zeptoList([own], {
+        ...place,
+        first: [zeptoRow("Home", `Flat 3, DLF Phase 1, ${flat}, Haryana`)],
+      }),
+      ["open", "row 0", "synced"],
+    );
+});
+
 test("Zepto's list is left to the user, with its page open, unless a row is ours", () => {
   const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
   for (const rows of [
@@ -6282,8 +6332,8 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
             ),
             provider,
           ).pressed,
-          // At Instamart and JioMart "Home" beside it makes it one of the user's own.
-          ["instamart", "jiomart"].includes(provider) &&
+          // At Instamart, JioMart and Zepto "Home" beside it makes it one of the user's own.
+          ["instamart", "jiomart", "zepto"].includes(provider) &&
             name.startsWith("a name")
             ? []
             : pressed,

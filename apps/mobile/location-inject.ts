@@ -758,6 +758,54 @@ function placeStood(row: HTMLElement, stood: Set<string>) {
   );
   return [...stood].some((text) => before.test(text.replaceAll(" ", "")));
 }
+/** All words of the page in one line with the commas inside a text, without PINs and with a city under one name. It stays in the page. */
+const pageLine = () =>
+  ` ${sameCity(
+    texts(document.body)
+      .map((text) =>
+        text
+          .split(",")
+          .map((part) =>
+            words(part)
+              .replace(/\b\d{6}\b/g, "")
+              .trim(),
+          )
+          .filter(Boolean)
+          .join(" , "),
+      )
+      .filter(Boolean)
+      .join(" "),
+  )} `;
+/**
+ * Zepto: our area and then the row's address, up to its city, stood in the page's line before we typed. What stood
+ * before them or, up to 40 characters, between them says nothing: a label of the user's own or how far away it is.
+ * Only behind a comma our area isn't a row's name: "Flat 3, DLF Phase 1, ..." is another address than the result.
+ */
+function zeptoStood(row: HTMLElement, line: string) {
+  const { area, city } = chosenPlace();
+  const parts = partsBare(row).map(cityName);
+  const place = parts.slice(0, parts.indexOf(cityName(city)) + 1);
+  if (place[0] === area) place.shift();
+  const address = sameCity(place.join(" (?:, )?"));
+  return new RegExp(
+    `(?:^|[^,]) ${sameCity(area)} (?:.{0,40} )?${address} `,
+    "u",
+  ).test(line);
+}
+/** The row stands in one box with a heading over addresses of the user's own, and after it. */
+function zeptoOwnHeading(row: HTMLElement) {
+  const all = [...document.querySelectorAll(`${zeptoPicker} *`)];
+  return all
+    .slice(0, all.indexOf(row))
+    .some(
+      (el) =>
+        !el.childElementCount &&
+        !!el.parentElement?.contains(row) &&
+        /^(?:saved|(?:your|my|saved|recent|recently used) (?:saved )?(?:address(?:es)?|places?))$/.test(
+          words(el.textContent ?? ""),
+        ),
+    );
+}
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const place = blinkitParts(partsBare(row));
@@ -1824,7 +1872,7 @@ export function sync() {
   let held = 0;
   /** Zepto: the parts of our address in the window whose button was pressed. */
   let mapped: string[] | undefined;
-  /** Instamart: what stood around the search field before thriftto typed. */
+  /** Instamart: what stood around the search field before thriftto typed. Zepto: what stood on the page. */
   let beforeTyping = "";
   /** Instamart: "Share location" was pressed on this page for a guest. */
   let guestShare = false;
@@ -2724,6 +2772,7 @@ export function sync() {
       typed = true;
       if (minutes || ["zepto", "jiomart"].includes(target.provider))
         stood = pageTexts();
+      if (target.provider === "zepto") beforeTyping = pageLine();
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
@@ -2773,6 +2822,8 @@ export function sync() {
             !stoodBefore(row, wholeRow(row, rows), stood) &&
             // One that comes late has a label beside it or stands under "Saved addresses".
             !placeStood(byName ? row : zeptoBox(row), stood) &&
+            (byName ||
+              !(zeptoStood(row, beforeTyping) || zeptoOwnHeading(row))) &&
             !ownRow(row, rows, ""),
         );
       }
@@ -2829,6 +2880,15 @@ export function sync() {
         );
       if (target.provider === "instamart")
         choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
+      // A mark on Zepto's row makes it no search result.
+      if (target.provider === "zepto" && !unmarked)
+        choices = choices.filter(
+          (row) =>
+            !stoodBefore(row, wholeRow(row, rows), stood) &&
+            !zeptoStood(row, beforeTyping) &&
+            !zeptoOwnHeading(row) &&
+            !ownRow(row, rows, ""),
+        );
       // Only an address row is pressed: nothing that agrees to something.
       const found = choices.length;
       choices = choices.filter((row) => {
