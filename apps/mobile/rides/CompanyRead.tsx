@@ -43,7 +43,8 @@ export function CompanyRead({
     if (answered.current || !signal) return;
     answered.current = true;
     setAllowed(false);
-    void loads.ended(id, status);
+    // Being told why nothing is loaded is no new answer of the page.
+    if (allowed) void loads.ended(id, status);
     const result = await placed(status, trip, (words) =>
       findPlaces(words, signal, fetch as unknown as typeof globalThis.fetch),
     );

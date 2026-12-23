@@ -13,6 +13,7 @@ import {
 import type { RidePlace } from "../../../packages/capture/src/rides/answer.ts";
 import { ARM_MS, LIFT_MS } from "../rides/cover.ts";
 import { CHECK, WORDS } from "../rides/fares.ts";
+import { REST_MS } from "../rides/loads.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
@@ -62,14 +63,17 @@ const PLACES: RidePlace[] = [
   ["Oak Gate", 13.01],
 ].map(([name, latitude]) => ({
   name: String(name),
-  area: "",
+  area: "Old Quarter",
   city: "Bengaluru",
   state: "Karnataka",
   latitude: Number(latitude),
   longitude: 77.6,
 }));
 const END = "Bengaluru, Karnataka 560001, India";
-const OURS = { pickup: `Lime Street, ${END}`, drop: `Fern Park, ${END}` };
+const OURS = {
+  pickup: `Lime Street, Old Quarter, ${END}`,
+  drop: `Fern Park, Old Quarter, ${END}`,
+};
 
 type Props = Record<string, unknown>;
 
@@ -129,12 +133,18 @@ function phone(t: TestContext, code = madeUpBuild) {
           ok: true,
           json: async () => ({
             features: PLACES.filter(({ name }) => words.startsWith(name)).map(
-              ({ name, city, state, latitude, longitude }) => ({
+              ({ name, area, city, state, latitude, longitude }) => ({
                 geometry: {
                   type: "Point",
                   coordinates: [longitude, latitude],
                 },
-                properties: { countrycode: "IN", name, city, state },
+                properties: {
+                  countrycode: "IN",
+                  name,
+                  district: area,
+                  city,
+                  state,
+                },
               }),
             ),
           }),
@@ -313,6 +323,9 @@ test("a page being read out of sight isn't in our window, where a key could reac
   const app = phone(t);
   await app.compare();
   assert.equal(app.all("Modal").length, 1, "our window is on top");
+  // An iPhone would take the pages away under a full-screen window, and none would answer.
+  const { presentationStyle } = app.all("Modal")[0]?.props ?? {};
+  assert.equal(presentationStyle, "overFullScreen");
   const pages = app.all("WebView");
   assert.equal(pages.length, 3);
   for (const page of pages) {
@@ -322,6 +335,21 @@ test("a page being read out of sight isn't in our window, where a key could reac
     const { left, top, opacity } = page.parent?.props.style ?? {};
     assert.deepEqual([left, top, opacity], [0, 0, 0]);
   }
+});
+
+test("one company's fares alone have no lowest, and nothing is said to overlap", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  await app.say("alder", fares([ride("Bike", 62, 71), ride("Auto", 95)]));
+  await app.say("birch", { state: "changed", code: "noFares" });
+  await app.say("cedar", { state: "empty" });
+  assert.equal(rows(app).length, 2);
+  assert.doesNotMatch(app.words(), /lowest/i);
+  await app.press(/^Refresh fares/);
+  await app.say("alder", fares([ride("Bike", 62, 71), ride("Auto", 95)]));
+  await app.say("birch", fares([ride("Bike", 80, 85)]));
+  await app.say("cedar", { state: "empty" });
+  assert.match(app.words(), /Bike · Lowest shown/);
 });
 
 test("the fares come first, and each company's addresses right under its own", async (t) => {
@@ -582,8 +610,8 @@ test("the page opens by our button and the confirmation alone, never by one tap 
   assert.ok(await app.press(/^Book on Alder's page/));
   assertCovered(app, "asked");
   assert.match(app.words(), /This can call a real driver\./);
-  assert.match(app.words(), /From Lime Street, Bengaluru/);
-  assert.match(app.words(), /To Fern Park, Bengaluru/);
+  assert.match(app.words(), /From Lime Street, Old Quarter, Bengaluru/);
+  assert.match(app.words(), /To Fern Park, Old Quarter, Bengaluru/);
   // The second half of a double tap finds both buttons off.
   assert.equal(await app.press(/^Yes, let my taps/), false);
   assert.equal(await app.press(/^Keep the page covered/), false);
@@ -682,6 +710,28 @@ test("a refusal on the covered page is remembered: no load from its row or by a 
     assert.ok(!!app.page("birch"));
     t.mock.timers.reset();
   }
+});
+
+test("a slow look after a rest isn't followed by another, and asking again adds nothing", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  for (const company of ["birch", "cedar"])
+    await app.say(company, { state: "empty" });
+  await app.say("alder", { state: "blocked" });
+  await app.wait(REST_MS);
+  await app.press(/^Refresh fares/);
+  assert.ok(!!app.page("alder"), "one look");
+  await app.wait(25_000);
+  assert.ok(app.words().includes(WORDS.slow));
+  for (let i = 0; i < 3; i++) {
+    await app.press(/^Refresh fares/);
+    assert.equal(!!app.page("alder"), false);
+    await app.wait(25_000);
+  }
+  // Those taps were no second refusal: two hours after the look comes the next.
+  await app.wait(REST_MS);
+  await app.press(/^Refresh fares/);
+  assert.ok(!!app.page("alder"), "the next look");
 });
 
 test("a sign-in, or no fares twice, ends the asking on the screen too", async (t) => {

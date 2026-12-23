@@ -21,6 +21,7 @@ import { CompanyRead } from "./CompanyRead.tsx";
 import { type Company, companies } from "./companies.ts";
 import {
   CHECK,
+  comparable,
   fareText,
   lowest,
   type Row,
@@ -108,6 +109,8 @@ function RidesScreen({ close }: { close: () => void }) {
           ) : null,
         )}
       <Modal
+        // An iPhone takes away what lies under a full-screen window, and the pages lie there.
+        presentationStyle="overFullScreen"
         statusBarTranslucent
         navigationBarTranslucent
         animationType={reduced ? "none" : "slide"}
@@ -245,14 +248,12 @@ function RidesScreen({ close }: { close: () => void }) {
                         </View>
                       );
                     })}
-                    {rows.filter((row) => row.fare.fare).length > 1 &&
-                      !loading &&
-                      !cheapest && (
-                        <Text style={s.note}>
-                          The lowest fares overlap, so thriftto doesn't say
-                          which is cheaper.
-                        </Text>
-                      )}
+                    {comparable(rows) && !loading && !cheapest && (
+                      <Text style={s.note}>
+                        The lowest fares overlap, so thriftto doesn't say which
+                        is cheaper.
+                      </Text>
+                    )}
                   </View>
                 )}
               </ScrollView>

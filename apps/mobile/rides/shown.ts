@@ -79,8 +79,9 @@ export function compareWords(address: string, ours: RidePlace): Match {
   const [name, area, ...more] = parts;
   return name === plain(ours.name) &&
     !more.length &&
-    // Without its area it may be another place of that name.
-    (area ?? "") === plain(ours.area) &&
+    // Without an area on both sides it may be another place of that name.
+    area &&
+    area === plain(ours.area) &&
     shown &&
     state
     ? "same"

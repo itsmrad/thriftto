@@ -236,8 +236,15 @@ export function runs(rows: readonly Row[]) {
   return found;
 }
 
+/** Whether fares of more than one company are there: one alone is compared with nobody. */
+export function comparable(rows: readonly Row[]) {
+  const read = rows.filter((row) => row.fare.fare);
+  return new Set(read.map((row) => row.company)).size > 1;
+}
+
 /** The row that is cheaper than every other however the ranges fall, if there is one. */
 export function lowest(rows: readonly Row[]) {
+  if (!comparable(rows)) return;
   const [first, ...rest] = sortRows(rows).filter((row) => row.fare.fare);
   const top = first?.fare.fare?.to;
   if (
