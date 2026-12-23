@@ -6,21 +6,9 @@ import { createRequire } from "node:module";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
-import { pickTheme } from "../src/app/(site)/theme.ts";
 import { defaultTheme } from "../src/app/themes.ts";
 
 const web = join(import.meta.dirname, "..");
-
-test("only the preview lets a visitor pick a theme", () => {
-  const ids = [defaultTheme, "other"];
-  delete process.env.THRIFTTO_PREVIEW;
-  assert.equal(pickTheme("other", ids), defaultTheme);
-  process.env.THRIFTTO_PREVIEW = "1";
-  assert.equal(pickTheme("other", ids), "other");
-  assert.equal(pickTheme("nope", ids), defaultTheme);
-  assert.equal(pickTheme(undefined, ids), defaultTheme);
-  delete process.env.THRIFTTO_PREVIEW;
-});
 
 const named =
   "black|white|gr[ae]y|silver|red|green|blue|yellow|orange|purple|pink|teal|navy|maroon|olive|lime|aqua|cyan|magenta|fuchsia|brown|gold|beige|ivory";
@@ -41,7 +29,7 @@ function fixedColours(file: string, text: string) {
   return patterns.flatMap((pattern) => code.match(pattern) ?? []);
 }
 
-test("the new site takes every colour from the theme", () => {
+test("the website takes every colour from the theme", () => {
   for (const [file, text] of [
     ["a.css", "a { color: #fff; }"],
     ["a.css", "a { border: 1px solid white; }"],
@@ -62,9 +50,17 @@ test("the new site takes every colour from the theme", () => {
       .map((file) => join("(site)", file)),
   ];
   assert.ok(files.includes(join("(site)", "site.css")));
+  files.push(join("(old)", "styles.css"));
   for (const file of files)
     assert.deepEqual(
-      fixedColours(file, readFileSync(join(app, file), "utf8")),
+      fixedColours(
+        file,
+        // The store marks keep the stores' own colours.
+        readFileSync(join(app, file), "utf8").replace(
+          /\/\* Store marks[\s\S]*?\/\* Categories \*\//,
+          "",
+        ),
+      ),
       [],
       file,
     );
@@ -73,9 +69,8 @@ test("the new site takes every colour from the theme", () => {
 // The rest runs the built site: `corepack pnpm check` builds before it tests.
 const servers: ChildProcess[] = [];
 let site = "";
-let preview = "";
 
-async function start(env: Record<string, string>) {
+async function start() {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
   const { port } = probe.address() as AddressInfo;
@@ -92,8 +87,6 @@ async function start(env: Record<string, string>) {
         ...process.env,
         NODE_ENV: "production",
         THRIFTTO_API_PORT: "9",
-        THRIFTTO_PREVIEW: "",
-        ...env,
       },
     },
   );
@@ -111,15 +104,14 @@ before(async () => {
     existsSync(join(web, ".next/BUILD_ID")),
     "Build the website first: corepack pnpm build",
   );
-  site = await start({});
-  preview = await start({ THRIFTTO_PREVIEW: "1" });
+  site = await start();
 });
 after(() => {
   for (const server of servers) server.kill();
 });
 
-async function get(path: string, base = site, cookie = "") {
-  const response = await fetch(`${base}${path}`, { headers: { cookie } });
+async function get(path: string) {
+  const response = await fetch(`${site}${path}`);
   return { response, html: await response.text() };
 }
 
@@ -232,7 +224,7 @@ test("today's search and list work at their addresses", async () => {
     assert.equal(response.status, 200, path);
     assert.ok(heading(html)?.startsWith(title), path);
     assert.match(html, /<form[^>]*action="\/search"|<textarea/, path);
-    assert.equal(themes(html), "", path);
+    assert.equal(themes(html), defaultTheme, path);
     assertScriptsAllowed(response, html);
   }
 });
@@ -245,18 +237,11 @@ test("a failed price search offers another try; a refused one doesn't", async ()
   assert.equal(await offers("/search?pin=000000&q=milk"), false);
 });
 
-test("the preview remembers a theme; the site ignores it", async () => {
-  const picked = await get(`/help?theme=${defaultTheme}`, preview);
-  assert.match(
-    picked.response.headers.get("set-cookie") ?? "",
-    new RegExp(`^theme=${defaultTheme};`),
-  );
-  const unknown = await get("/help?theme=nope", preview);
-  assert.equal(themes(unknown.html), defaultTheme);
-  assert.equal(
-    themes((await get("/privacy", preview, "theme=nope")).html),
-    defaultTheme,
-  );
-  const ignored = await get(`/help?theme=${defaultTheme}`);
-  assert.equal(ignored.response.headers.get("set-cookie"), null);
+test("no page sets a cookie", async () => {
+  for (const path of ["/", "/help?theme=x", "/privacy", "/search", "/list"])
+    assert.equal(
+      (await get(path)).response.headers.get("set-cookie"),
+      null,
+      path,
+    );
 });
