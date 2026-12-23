@@ -6244,6 +6244,47 @@ test("the user's own tap on a resting store opens it, and it joins the next sync
   assert.equal(loadsByStore(ui).zepto, loads.zepto);
 });
 
+for (const [end, fails] of [
+  ["stays at the old place", (ui, web) => placed(ui, web, "address")],
+  ["asks for a hand", (ui, web) => placed(ui, web, "manual")],
+  ["wants a sign-in", (ui, web) => placed(ui, web, "login")],
+  ["never loads", failed],
+  ["turns the page away", limited],
+])
+  for (const start of ["change of place", "first set-up"])
+    test(`after a ${start}, the synced count names Instamart if it ${end}, also after the next sync`, async (t) => {
+      t.mock.method(globalThis, "fetch", async () =>
+        Response.json(null, { status: 404 }),
+      );
+      const place = (ui, web) =>
+        (hostOf(web).includes("swiggy") ? fails : placed)(ui, web);
+      const price = (ui, web) => {
+        const store = PROVIDERS.find((provider) =>
+          hostOf(web).endsWith(domains[provider]),
+        );
+        return ui.capture(domains[store].replace("amazon.in", "amazon"), [
+          { ...eggs(store), label: "Sample Milk" },
+        ]);
+      };
+      const moves = start === "change of place";
+      const ui = await launch(t, false, moves ? all : []);
+      if (moves) {
+        await ui.press(/^Delivery PIN/);
+        await choosePlace(ui, "Other Town", "122009");
+      } else {
+        await openStores(ui);
+        await ui.press("Sync location to all stores");
+      }
+      await runSetup(ui, place, price);
+      const named =
+        /Location synced on 6 of 7 stores\. Not synced: Instamart \|/;
+      ui.label("Connect next: Instamart");
+      assert.match(ui.text(), named);
+      await ui.press("Sync location to all stores");
+      await runSetup(ui, place, price);
+      assert.match(ui.text(), named);
+    });
+
 test("a new area doesn't load a store that just showed a check", async (t) => {
   const ui = await syncEvery(t, (ui, web) => placed(ui, web, "captcha"));
   const loads = ui.loads.length;

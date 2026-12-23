@@ -2884,10 +2884,12 @@ export function ConnectStores({
   const verified = connected.filter(
     (provider) => !uncounted.includes(provider) && !byYou.includes(provider),
   );
-  // A store that failed its setup has a state; one the user disconnected or never set up has none.
+  // A setup that failed leaves a state, or only a refusal. A store the user disconnected has neither.
   const unsynced = PROVIDERS.filter(
     (provider) =>
-      !verified.includes(provider) && typeof states[provider] === "string",
+      !verified.includes(provider) &&
+      typeof states[provider] !== "object" &&
+      (states[provider] || typeof results[provider] === "object"),
   );
   // Not read yet since the start: no claim about the place, and no warning either.
   const unshown = uncounted.filter((provider) => !waking.includes(provider));
