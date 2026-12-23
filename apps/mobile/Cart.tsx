@@ -62,6 +62,7 @@ import {
   basketAdvice,
   cartSummary,
   currentPrice,
+  feesKnown,
   type Hear,
   leftOut,
   NO_PRICE,
@@ -469,7 +470,7 @@ export function CartSheet({
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
   const summary = cartSummary(counted);
-  const { stores, items: itemsTotal, fees, state, from } = summary;
+  const { stores, state, from } = summary;
   const doubtful = unconfirmed.filter((store) => !waking.includes(store));
   const note = totalNote(counted, doubtful);
   const without = notInTotal(cart, elsewhere);
@@ -1081,14 +1082,7 @@ export function CartSheet({
             </View>
             {without && <Text style={s.note}>{without}</Text>}
           </View>
-          {!expired && (
-            <Text style={s.note}>
-              {price(itemsTotal)} items ·{" "}
-              {fees === null
-                ? "fees not known"
-                : `${price(fees)} delivery & fees`}
-            </Text>
-          )}
+          {!expired && <Text style={s.note}>{feesKnown(summary)}</Text>}
           {!expired && note && <Text style={s.note}>{note}</Text>}
           <Text style={s.fine}>
             {feeNote(stores.flatMap(({ lines }) => Object.values(lines)))}

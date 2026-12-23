@@ -409,6 +409,33 @@ export function cartSummary(
   };
 }
 
+/** Stands under the cart's total. Estimates are called that, and a store with only some fees read counts as not known. */
+export function feesKnown({
+  stores,
+  items,
+  fees,
+  short,
+}: ReturnType<typeof cartSummary>) {
+  const start = `${rupees(items)} items`;
+  if (fees !== null) return `${start} · ${rupees(fees)} delivery & fees`;
+  const said = (["read", "estimated", "unknown"] as const).flatMap((state) => {
+    const some = stores.filter((store) => store.state === state);
+    if (!some[0]) return [];
+    const sum = some.reduce((sum, store) => sum + (store.fee ?? 0), 0);
+    const what = {
+      read: `${rupees(sum)} fees`,
+      estimated: `${sum ? "about " : ""}${rupees(sum)} estimated fees`,
+      unknown: "fees not known",
+    }[state];
+    // One name at most per part, so it stays short on a small phone; the store cards show the rest.
+    return `${what} at ${some.length > 1 ? `${some.length} stores` : STORES[some[0].provider].name}`;
+  });
+  return [
+    start,
+    ...(short || said.length < 2 ? ["fees not known"] : said),
+  ].join(" · ");
+}
+
 export function basketAdvice(
   cart: readonly CartItem[],
   offers: readonly ReviewItem[],
