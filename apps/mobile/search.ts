@@ -20,6 +20,37 @@ export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
     "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
 };
 
+// Sign-in, check and account pages: Done reads none of them.
+const UNREAD =
+  /^\/(?:login|sign-?in|sign-?up|register|auth|account|my-account|profile|ap|ax|captcha|challenge|errors)(?:\/|$)/i;
+
+/** Whether Done may read this page, which the store moved on to by itself. */
+export function doneReads(
+  provider: Provider,
+  href: string,
+  addressUrl: string,
+) {
+  const url = URL.parse(href);
+  const home = URL.parse(addressUrl);
+  if (!url || url.origin !== home?.origin || url.username || url.password)
+    return false;
+  // The rest of these two sites is another shop, with a place of its own.
+  if (
+    (provider === "flipkart-minutes" &&
+      url.searchParams.getAll("marketplace").join() !== "HYPERLOCAL") ||
+    (provider === "instamart" && !/^\/instamart(?:\/|$)/.test(url.pathname))
+  )
+    return false;
+  if (
+    url.pathname === home.pathname ||
+    (provider === "flipkart-minutes" &&
+      url.pathname === "/hyperlocal-preview-page")
+  )
+    return true;
+  // Payment, cart and order pages are the sensitive ones.
+  return !UNREAD.test(url.pathname) && !sensitivePath(href);
+}
+
 export function minutesFallback(href: string, status: number) {
   if (status !== 404) return;
   const query = URL.parse(href)?.searchParams.get("q");

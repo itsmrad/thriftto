@@ -59,6 +59,7 @@ import {
   type Connection,
   type Connections,
   connectionState,
+  doneReads,
   INSTAMART_BUSY,
   initialConnection,
   instamartRefused,
@@ -540,6 +541,8 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
+  /** The address the page shows now: a store moves on by itself. */
+  const shown = useRef(page.uri);
   const isLocationPage = (url: string) =>
     url === addressUrl ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
@@ -693,6 +696,7 @@ export function StorePage({
           pin,
           url: activeUrl.current,
           token: channel.current,
+          ...(!isLocationPage(activeUrl.current) && { moved: true }),
           ...(point && { hasPoint: true }),
           ...(pressed.current && { shared: pressed.current }),
           check: check || checkOnly,
@@ -852,7 +856,8 @@ export function StorePage({
               injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
               geolocationEnabled: false,
             }),
-          onLoadStart: () => {
+          onLoadStart: (event) => {
+            if (event?.nativeEvent.url) shown.current = event.nativeEvent.url;
             dropSignIn();
             setLoaded(false);
             // Zepto's reload cut the first look off: once more, but never in a loop.
@@ -892,8 +897,13 @@ export function StorePage({
               if (
                 !channel.current ||
                 (nativeEvent.url !== activeUrl.current &&
-                  (design.ios ||
-                    nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
+                  (design.ios
+                    ? // After a move without a load, iOS may still name the page as it was loaded.
+                      !(
+                        saidDone.current &&
+                        doneReads(page.provider, nativeEvent.url, addressUrl)
+                      )
+                    : nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
               )
                 return;
               const prefix = `thriftto-location:${channel.current}:`;
@@ -921,6 +931,11 @@ export function StorePage({
                 return stop(state);
               }
               if (accountOnly || !sync) return;
+              // The page Done read shows no header: the address page comes back.
+              if (state === "away") {
+                setSyncing(false);
+                return reload();
+              }
               if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
                 pressed.current = state.slice(7);
                 return;
@@ -1007,6 +1022,7 @@ export function StorePage({
             });
           },
           onLoad: (event) => {
+            shown.current = event.nativeEvent.url;
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
             if (settled.current) return setLoaded(true);
@@ -1037,11 +1053,23 @@ export function StorePage({
               !verification.current
             ) {
               beginLocation(event.nativeEvent.url);
-            } else if (sync && !isLocationPage(event.nativeEvent.url))
-              setNotice(
-                `Finish location on ${name}, then return to the store home page.`,
+            } else if (sync && !isLocationPage(event.nativeEvent.url)) {
+              const readable = doneReads(
+                page.provider,
+                event.nativeEvent.url,
+                addressUrl,
               );
-            else if (
+              // A read still running was for the page before, and answers nothing now.
+              if (readable) {
+                channel.current = "";
+                setSyncing(false);
+              }
+              setNotice(
+                readable
+                  ? `Choose ${locality} on ${name}, then tap Done.`
+                  : `Finish location on ${name}, then return to the store home page.`,
+              );
+            } else if (
               guest &&
               !opened.current &&
               event.nativeEvent.url === STORES[page.provider].start
@@ -1173,8 +1201,16 @@ export function StorePage({
                 // Reading a refused page again would only repeat the refusal.
                 if (halted.current) return reload();
                 settled.current = false;
-                if (sync) syncLocation(true, true);
-                else finish(!!pin);
+                if (!sync) return finish(!!pin);
+                const url = shown.current;
+                // Another site, or a sign-in, payment or cart page: the address page comes back.
+                if (
+                  !isLocationPage(url) &&
+                  !doneReads(page.provider, url, addressUrl)
+                )
+                  return reload();
+                activeUrl.current = url;
+                syncLocation(true, true);
               }}
               style={s.done}
             >

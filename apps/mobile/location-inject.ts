@@ -14,6 +14,8 @@ type Target = {
   token: string;
   /** Only read the page: open and choose nothing. */
   check: boolean;
+  /** Done on a page the store moved on to: only a page with the store's header is read. */
+  moved?: boolean;
   /** A check on a page that has only just loaded, so the header may still come. */
   waits?: boolean;
   hasPoint?: boolean;
@@ -740,6 +742,9 @@ function sync() {
     const chips = deliveryChips(header);
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
     const chip = chips.length === 1 ? chips[0] : undefined;
+    // Without the header nothing there says where the store delivers.
+    if (target.moved && !chips.length)
+      return ++headerWaits < 4 ? setTimeout(step, 300) : finish("away");
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );

@@ -2355,3 +2355,62 @@ test("an account page reads a check before it reads who is signed in", () => {
   );
   assert.deepEqual(posts, ["thriftto-location:test:captcha"]);
 });
+
+test("Done on a page the store moved on to reads its header, and presses nothing", () => {
+  const look = (body: string) => {
+    const { document, window: dom } = parseHTML(
+      `<html><body>${body}</body></html>`,
+    );
+    const posted: string[] = [];
+    const pressed = test.mock.fn();
+    let front: Element;
+    Object.assign(dom.HTMLElement.prototype, {
+      getBoundingClientRect(this: Element) {
+        front = this;
+        return { width: 30, height: 30, left: 0, top: 0 };
+      },
+      click: pressed,
+    });
+    Object.assign(document, { elementFromPoint: () => front });
+    let waits = 0;
+    const window = {
+      ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+    };
+    runInNewContext(locationScript, {
+      window,
+      top: window,
+      document,
+      location: { href: "https://example.com/", pathname: "/" },
+      target: {
+        provider: "zepto",
+        pin: "122009",
+        locality: "Sector 5, Gurugram",
+        url: "https://example.com/",
+        token: "test",
+        check: true,
+        moved: true,
+      },
+      Event: dom.Event,
+      HTMLInputElement: dom.HTMLInputElement,
+      setTimeout: (fn: () => void) => {
+        waits++;
+        fn();
+      },
+    });
+    assert.equal(pressed.mock.callCount(), 0);
+    return {
+      state: posted.at(-1)?.replace("thriftto-location:test:", ""),
+      waits,
+    };
+  };
+  const header = (place: string) =>
+    `<div data-testid="user-address">${place}</div><button>Select location</button>`;
+  assert.equal(
+    look(header("Sector 5, Gurugram, Haryana 122009")).state,
+    "synced",
+  );
+  // No header: said within a second, not after the 15 the app waits.
+  const bare = look("<main><p>Help centre</p></main>");
+  assert.equal(bare.state, "away");
+  assert.ok(bare.waits < 5);
+});
