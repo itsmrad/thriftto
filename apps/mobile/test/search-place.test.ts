@@ -169,6 +169,20 @@ for (const provider of PROVIDERS)
   });
 
 const readable = ["zepto", "blinkit", "instamart"] as const;
+test("a sector before the city and a state cut off by the page are no other place at any store", async (t) => {
+  const area = { pin: "122009", locality: "DLF Phase 5, Gurugram" };
+  // Also where the user typed no city.
+  for (const provider of PROVIDERS)
+    for (const locality of [area.locality, "DLF Phase 5"]) {
+      const header = () => "DLF Phase 5, Sector 43, Gurugram, Hary…";
+      const options = { provider, header };
+      const answer = await read(t, { ...options, area: { ...area, locality } });
+      assert.equal(answer.away, false, provider);
+      const untold = await read(t, { ...options, area: undefined });
+      assert.deepEqual(answer, untold);
+    }
+});
+
 test("one look at another place decides nothing: the store may draw its default place first", async (t) => {
   for (const provider of readable)
     for (const until of [50, 600, 1_100, 1_900]) {

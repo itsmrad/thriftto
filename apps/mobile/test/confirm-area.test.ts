@@ -351,6 +351,10 @@ test("a number that may be a house's, or that the page doesn't show, is never su
 
 test("right prices are never thrown away over the user's own PIN, a cut-off name or a number that is no PIN", () => {
   for (const text of [
+    // As a store shows it: a sector between area and city, and the state cut off by the page.
+    "DLF Phase 5, Sector 43, Gurugram, Hary…",
+    "Delivery in 8 minutes\nDLF Phase 5, Sector 43, Gurugram, Hary...",
+    "DLF Phase 5, Sector 43, Gurugram, Haryana, India",
     "122009, Sample Colony, Faridabad",
     "Sample Colony, Mumbai, Maharashtra 122009",
     "Sample Colony, Kerala\n122 009",
@@ -375,6 +379,7 @@ test("right prices are never thrown away over the user's own PIN, a cut-off name
     "Karol Bagh, New Delhi, Delhi, India",
     "Deliver to New Delhi 110005",
     "DLF Phase 5, Noida",
+    "DLF Phase 5, Sector 43, Noida, Utt…",
     // The neighbour's PIN is another place, as in the set-up.
     "Deliver to Gurugram 122099",
     "Example Park 500001",
