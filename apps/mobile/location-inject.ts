@@ -840,6 +840,43 @@ function zeptoOwnHeading(row: HTMLElement) {
         ),
     );
 }
+/**
+ * Zepto's window for a place, known by its words whatever marks it has: the outermost box around "Your Location"
+ * without the page's own place and without a price. A line that isn't drawn on top is none.
+ */
+function zeptoWindow() {
+  const line = [...document.querySelectorAll<HTMLElement>("body *")].find(
+    (el) => {
+      if (
+        ![...el.childNodes].some(
+          (node) =>
+            node.nodeType === 3 &&
+            /^(?:your location|use my current location)$/.test(
+              words(node.textContent ?? ""),
+            ),
+        )
+      )
+        return false;
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + box.height / 2,
+      );
+      return !!hit && el.contains(hit);
+    },
+  );
+  let box: HTMLElement | undefined;
+  for (
+    let up = line?.closest(headers.zepto) ? null : line;
+    up &&
+    !up.matches("body,main") &&
+    !up.querySelector(`main,${headers.zepto}`) &&
+    !up.textContent?.includes("\u20B9");
+    up = up.parentElement
+  )
+    box = up;
+  return box;
+}
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const place = blinkitParts(minutesPlace(row));
@@ -1880,6 +1917,8 @@ export function sync() {
   let pressedInner = false;
   let dismissed = false;
   let retried = false;
+  /** Zepto: its window was no part of the page before our press, so that a second one would shut it. */
+  let windowless = false;
   let typed = false;
   let query = "";
   let applied = false;
@@ -2724,7 +2763,8 @@ export function sync() {
       !typed &&
       !selected &&
       closed &&
-      ticks >= 16
+      ticks >= 16 &&
+      !(windowless && zeptoWindow())
     ) {
       opened = false;
       retried = true;
@@ -2795,6 +2835,7 @@ export function sync() {
           before = layers();
         }
         opened = true;
+        windowless = target.provider === "zepto" && !zeptoWindow();
         if (
           !control.closest("form,[disabled],[aria-disabled=true]") &&
           !press(spot, "opener")

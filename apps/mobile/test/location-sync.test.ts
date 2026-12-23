@@ -5591,6 +5591,60 @@ test("Zepto's row is pressed in its own list over the page, and not under a shee
   }
 });
 
+/** Zepto signed in: the window "Your Location" that a press on the header opens. GUESS: how it is built. */
+const zeptoSigned = (
+  field: string,
+  {
+    marks = 'data-testid="address-modal"',
+    more = "",
+    /** What stands for the field once its line is tapped. */
+    tapped = "",
+    /** Full screen, or with the header free. */
+    box = "0 0 400 800",
+    /** In how many looks the window only loads. */
+    late = 0,
+    /** Whether a press on the header does anything. */
+    opens = true,
+  } = {},
+) => {
+  const white = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
+  const typed: string[] = [];
+  const result = setUp(
+    '<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">Home, Other Area</h3></button></header><p box="20 70 150 20">Milk ₹27</p>',
+    "zepto",
+    undefined,
+    undefined,
+    {
+      after: (id, document) => {
+        // A second press shuts it.
+        const open = document.querySelector("#window");
+        if (id === "open" && open) open.remove();
+        else if (id === "open" && opens)
+          document.body.insertAdjacentHTML(
+            "beforeend",
+            `<div id="window" ${marks} box="${box}" style="${white}"><p box="20 110 300 30">Your Location</p><div id="search" box="20 160 360 40">${late ? "Loading" : field}</div><button id="gps" box="20 210 300 30">Use My Current Location</button><button id="add" box="20 245 300 30">Add New Address</button>${more}<div id="results" box="20 400 360 60"></div></div>`,
+          );
+        const search = document.querySelector("#search");
+        if (id === "line" && tapped && search) search.innerHTML = tapped;
+        // linkedom knows the attribute alone.
+        for (const field of document.querySelectorAll("input"))
+          field.readOnly = field.matches("[readonly]");
+      },
+      look: (document) => {
+        const search = document.querySelector("#search");
+        if (late && search && !--late) search.innerHTML = field;
+        const { value } = document.querySelector("input") ?? {};
+        const results = document.querySelector("#results");
+        if (!value || !results || typed.includes(value)) return;
+        typed.push(value);
+        results.innerHTML =
+          '<p box="20 400 300 20">Sample Area</p><p id="row" box="20 425 300 20">Sample City, Maharashtra, India</p>';
+      },
+    },
+  );
+  return { ...result, typed };
+};
+
 /** Zepto after our row was pressed, as seen on a phone: a line about the order, an address and one button. Its header then shows one part of the address. How the window is built isn't known. */
 const zeptoMap = ({
   marks = "",
@@ -6496,6 +6550,28 @@ test("BigBasket's Allow is pressed once, only within the user's limits", () => {
     assert.deepEqual(question(options).pressed, [], why);
   // Not pressed means the user's to tap, at once.
   assert.equal(question({ target: { placed: false } }).state, "manual");
+});
+
+test("Zepto's header is not pressed a second time while the window that the first press opened still stands", () => {
+  const field =
+    '<input id="field" placeholder="Search a new address" box="20 160 360 40">';
+  // Small, without a mark, and its field comes after the second try's time.
+  const low = { marks: "", box: "0 100 400 280" };
+  const { pressed, typed } = zeptoSigned(field, { ...low, late: 20 });
+  assert.equal(pressed.filter((id) => id === "open").length, 1);
+  assert.deepEqual(typed, ["Sample Area, Sample City"]);
+  // Over the whole page, or with the header alone free, no second press comes at all.
+  for (const box of ["0 0 400 800", "0 60 400 740", "0 300 400 500"])
+    assert.deepEqual(
+      zeptoSigned("", { marks: "", box }).pressed,
+      ["open"],
+      box,
+    );
+  // Nothing opened: the second try stays.
+  assert.deepEqual(zeptoSigned("", { ...low, opens: false }).pressed, [
+    "open",
+    "open",
+  ]);
 });
 
 /** The slow look after the user's own pick: one header text for each look. */
