@@ -187,16 +187,20 @@ export function ownPage(layer: Element) {
   const surfaces = layers(() => false)
     .map(({ paint }) => paint)
     .filter((paint) => layer.contains(paint));
-  const parts = shown("body *").filter(
-    (el) =>
-      (!el.childElementCount && el.textContent?.trim()) ||
-      el.matches("input,textarea,button"),
+  const words = shown("body *").filter(
+    (el) => !el.childElementCount && el.textContent?.trim(),
   );
+  // A field or an icon counts only on a page without a word.
+  const parts = words.length
+    ? words
+    : shown("body *").filter((el) => el.matches("input,textarea,button"));
   const top = Math.min(
     ...[...surfaces, ...parts.filter((el) => layer.contains(el))]
       .map((el) => el.getBoundingClientRect())
       // Words for a screen reader alone take one pixel.
-      .filter(({ width, height }) => width > 1 && height > 1)
+      .filter(
+        ({ width, height, bottom }) => width > 1 && height > 1 && bottom > 0,
+      )
       .map((box) => box.top),
   );
   if (top > innerHeight / 5) return false;

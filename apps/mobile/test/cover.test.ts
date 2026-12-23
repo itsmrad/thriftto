@@ -381,6 +381,38 @@ test("a sheet that starts well below the header is none of the store's own, on a
     }
 });
 
+test("a sheet with a part above the screen starts where it is seen", () => {
+  const sheet = placed(
+    '<p box="0 -100 400 50">Pull down</p>Slide to verify it is you',
+    "0 250 400 550",
+  );
+  for (const [provider, chip] of stores)
+    assert.equal(
+      setUp(provider, chip, sheet, "Select Location").pressed,
+      false,
+      provider,
+    );
+});
+
+test("an icon or a field behind the store's own list leaves the place", () => {
+  const place = "Sector 5, Gurugram, Haryana 122009";
+  for (const [provider, chip] of stores)
+    for (const behind of [
+      '<button box="20 200 40 40"></button>',
+      '<input box="20 200 200 40">',
+    ])
+      assert.equal(
+        setUp(
+          provider,
+          chip,
+          behind + placed('<a href="/login">Login</a>'),
+          place,
+        ).state,
+        "synced",
+        `${provider} ${behind}`,
+      );
+});
+
 test("an amount in the header or on the cart's bar leaves the place, before the products come and after", () => {
   const lists = {
     loading: '<a href="/login">Login</a> Loading products',

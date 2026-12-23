@@ -1172,7 +1172,7 @@ for (const engine of [chromium, webkit]) {
         "<h1>Access Denied</h1>",
         '<p>Get ₹100 off your first order</p><input type="tel">',
       ].map((words) =>
-        sheet("inset:0", `<header>Our app</header>${words}`, plain),
+        sheet("inset:0", `<header>Our store</header>${words}`, plain),
       );
       for (const over of ["", ...sheets])
         for (const html of [body + over, app(body) + over, app(body + over)]) {
