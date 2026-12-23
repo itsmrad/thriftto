@@ -1381,7 +1381,12 @@ function sync() {
               namesChosen(chip) &&
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
-          : closed && !pinShown && !elsewhere && !changed;
+          : closed &&
+            !pinShown &&
+            !elsewhere &&
+            !changed &&
+            // Its question was open: there was no place.
+            !asked;
       return verdict(usable ? "unknown" : "manual");
     }
     if (

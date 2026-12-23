@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { box, look, storePage } from "./store-pages.mjs";
+import { runInNewContext } from "node:vm";
+import { locationScript } from "../capture.bundle.ts";
+import { STORES } from "../capture.ts";
+import { layout } from "./layout.ts";
+import { area, box, look, storePage } from "./store-pages.mjs";
 
 /**
  * Blinkit's page as it was seen on a phone on 23 December 2026: names of elements and shapes. The words are ours.
@@ -30,6 +34,8 @@ function blinkit({
   stuck = false,
   manual = "opens",
   slow = 0,
+  opensAfter = 0,
+  dead = false,
 } = {}) {
   const page = storePage("blinkit", {
     handler: "[data-none]",
@@ -73,7 +79,7 @@ function blinkit({
   };
   document.querySelector("#bar").addEventListener("click", () => {
     pressed.push("bar");
-    open();
+    if (!dead) open();
   });
   document.addEventListener("click", ({ target }) => {
     if (target.closest("[data-gps]")) pressed.push("own location");
@@ -85,7 +91,9 @@ function blinkit({
     if (!target.closest("[data-manual]")) return;
     pressed.push("manually");
     if (manual !== "nothing") close();
-    if (manual === "opens") open();
+    if (manual !== "opens") return;
+    if (opensAfter) page.later(opensAfter, open);
+    else open();
   });
   return { page, pressed };
 }
@@ -118,8 +126,15 @@ test("where Continue on web doesn't close the offer, it is pressed once and noth
 for (const [where, html] of [
   ["a box without the app's offer", offer.replace("Download the app now", "")],
   [
+    "an offer that says it twice",
+    offer.replace(
+      "<div data-close",
+      `<div data-web ${box(10, 700, 370, 40)}>Continue on web</div><div data-close`,
+    ),
+  ],
+  [
     "a box with the offer that is part of the page",
-    `<div ${box(0, 0, 390, 844)}><div class="LocationBar__Other"></div>${offer.replace("Download the app now", "")}<p>Download the app now</p></div>`,
+    `<div ${box(0, 0, 390, 844)}><div class="LocationBar__Other"></div>${offer.replace("Download the app now", "")}<p ${box(10, 100, 370, 30)}>Download the app now</p></div>`,
   ],
 ])
   test(`Continue on web in ${where} is not pressed`, () => {
@@ -128,6 +143,64 @@ for (const [where, html] of [
     assert.equal(look(page, "blinkit"), "manual");
     assert.ok(!pressed.includes("web"));
   });
+test("Continue on web is found inside a button of its own", () => {
+  const { page, pressed } = blinkit({ asks: true, offers: true });
+  const web = page.document.querySelector("[data-web]");
+  web.innerHTML = `<span>${web.textContent}</span>`;
+  assert.equal(look(page, "blinkit"), "synced");
+  assert.deepEqual(pressed, ["web", "manually", taken]);
+});
+test("where Select manually takes a while to open the list, the place control is left alone", () => {
+  const { page, pressed } = blinkit({ asks: true, opensAfter: 6 });
+  assert.equal(look(page, "blinkit"), "synced");
+  assert.deepEqual(pressed, ["manually", taken]);
+});
+test("where neither Select manually nor the place control opens a list, each is pressed once", () => {
+  const { page, pressed } = blinkit({
+    asks: true,
+    manual: "closes",
+    dead: true,
+  });
+  assert.equal(look(page, "blinkit"), "manual");
+  assert.deepEqual(pressed, ["manually", "bar"]);
+});
+/** With a layout: the question lies over the whole page, its box over the place control or low on the screen. */
+function answers(top, above = "") {
+  const { document, ...screen } = layout(
+    `<main><div id="bar" class="LocationBar__Container-sc-1" box="0 0 400 56"><div class="LocationBar__Subtitle-sc-3" box="10 28 170 20">Select Location</div></div><p box="10 300 300 20">Milk ₹30</p></main><div class="GetLocationModal__GetLocationContainer-sc-1" role="dialog" aria-modal="true" style="position:fixed;z-index:5;background-color:rgba(0, 0, 0, 0.5)" box="0 0 400 800"><div class="GetLocationModal__LocationContainer-sc-2" box="0 ${top} 400 ${800 - top}"><div data-gps box="10 ${top + 100} 380 40">Use my location</div><div data-manual box="10 ${top + 160} 380 40">Select manually</div></div></div>${above}`,
+  );
+  const pressed = [];
+  for (const at of ["#bar", "[data-gps]", "[data-manual]"])
+    document
+      .querySelector(at)
+      .addEventListener("click", () => pressed.push(at));
+  const said = [];
+  const window = {
+    ReactNativeWebView: { postMessage: (text) => said.push(text) },
+    dispatchEvent() {},
+  };
+  const url = STORES.blinkit.start;
+  runInNewContext(locationScript, {
+    ...screen,
+    window,
+    top: window,
+    document,
+    location: { href: url, pathname: new URL(url).pathname },
+    setTimeout: (fn) => fn(),
+    target: { ...area, provider: "blinkit", url, token: "t", check: false },
+  });
+  assert.equal(said.at(-1), "thriftto-location:t:manual");
+  return pressed;
+}
+for (const top of [0, 300]) {
+  test(`Blinkit's question from ${top} px down is answered, and nothing under it is pressed`, () => {
+    assert.deepEqual(answers(top), ["[data-manual]"]);
+  });
+  test(`under a layer that lets taps through, the question from ${top} px down gets no press`, () => {
+    const layer = `<div style="position:fixed;z-index:9;background-color:rgba(0, 0, 0, 0.5);pointer-events:none" box="0 0 400 800">Offer of the day</div>`;
+    assert.deepEqual(answers(top, layer), []);
+  });
+}
 test("a look that only reads leaves Blinkit's question alone", () => {
   const { page, pressed } = blinkit({ asks: true, offers: true });
   assert.equal(look(page, "blinkit", { check: true }), "manual");
@@ -173,6 +246,10 @@ for (const [name, rows] of [
     "another state in between",
     [["DLF Phase 5", "Delhi, Gurugram, Haryana, India"]],
   ],
+  [
+    "another PIN in between",
+    [["DLF Phase 5", "Sector 43 110005, Gurugram, Haryana, India"]],
+  ],
   ["nothing", []],
 ])
   test(`Blinkit: a list with ${name} gets no press`, () => {
@@ -180,17 +257,18 @@ for (const [name, rows] of [
     assert.equal(look(page, "blinkit"), "manual");
     assert.deepEqual(pressed, ["bar"]);
   });
-test("Blinkit: a sector's name with something between it and the city may be another one", () => {
-  const { page, pressed } = blinkit({
-    shown: KAROL,
-    rows: [["Sector 5", "IMT Manesar, Gurugram, Haryana, India"]],
+for (const between of ["IMT Manesar", "Phase 2"])
+  test(`Blinkit: a sector's name with ${between} before the city may be another one`, () => {
+    const { page, pressed } = blinkit({
+      shown: KAROL,
+      rows: [["Sector 5", `${between}, Gurugram, Haryana, India`]],
+    });
+    assert.equal(
+      look(page, "blinkit", { locality: "Sector 5, Gurugram" }),
+      "manual",
+    );
+    assert.deepEqual(pressed, ["bar"]);
   });
-  assert.equal(
-    look(page, "blinkit", { locality: "Sector 5, Gurugram" }),
-    "manual",
-  );
-  assert.deepEqual(pressed, ["bar"]);
-});
 test("Blinkit: a sector right before its city is taken", () => {
   const { page } = blinkit({
     rows: [["Sector 5", "Gurugram, Haryana, India"]],
@@ -214,7 +292,7 @@ for (const [name, after] of [
     assert.notEqual(look(page, "blinkit"), "synced");
   });
 test("Blinkit: the header has to hold our place for two looks", () => {
-  const { page } = blinkit({ slow: 1, after: KAROL });
+  const { page } = blinkit({ slow: 2, after: KAROL });
   const line = page.document.querySelector("[data-line]");
   page.document.addEventListener(
     "click",
