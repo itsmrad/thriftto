@@ -1034,7 +1034,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   }
   const visit = useEffectEvent((provider: Provider) => {
     located.current.delete(`${syncRun.current}:${provider}`);
-    visited(provider);
+    visited?.(provider);
     doubt(provider);
     if (provider === lateStore) closeLatePage();
   });

@@ -5532,13 +5532,16 @@ const zeptoMap = ({
   before = "Home",
   after = "Block B",
   closes = true,
+  /** Whether the window leaves the header free and its map carries no known mark. */
+  low = false,
   line = "Order will be delivered here",
   address = "Block B, Sample Area, Sector 26, Sample City, Maharashtra, India",
   place = "fixed",
 } = {}) => {
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:";
   const header = `<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">${before}</h3></button></header><p box="20 100 150 40">Milk ₹27</p>`;
-  const window = `<div id="window" ${marks} box="0 0 400 800" style="${over.replace("fixed", place)}20"><button id="back" box="0 0 40 40">Back</button><p box="60 0 200 40">Location</p><div class="gm-style" box="0 0 400 500"></div><p box="20 510 300 20">${line}</p><p box="20 535 360 40">${address}</p>${more}${button}</div>`;
+  const top = low ? 100 : 0;
+  const window = `<div id="window" ${marks} box="0 ${top} 400 ${800 - top}" style="${over.replace("fixed", place)}20"><button id="back" box="0 ${top} 40 40">Back</button><p box="60 ${top} 200 40">Location</p><div ${low ? "" : 'class="gm-style"'} box="0 ${top} 400 400"></div><p box="20 510 300 20">${line}</p><p box="20 535 360 40">${address}</p>${more}${button}</div>`;
   if (!chosen) return setUp(header + window, provider);
   const row =
     provider === "zepto"
@@ -5606,9 +5609,12 @@ test('Zepto\'s last window: "Confirm Action" is pressed once after our own row, 
 test("a header of Zepto's that was the same before counts only once its last window has closed", () => {
   const same = { before: "Block B", after: "Block B" };
   assert.equal(zeptoMap(same).state, "mapped");
-  const open = zeptoMap({ ...same, closes: false });
-  assert.deepEqual(open.pressed, ["row", "last"]);
-  assert.doesNotMatch(`${open.state}`, /synced|mapped/);
+  assert.equal(zeptoMap({ ...same, low: true }).state, "mapped");
+  for (const low of [false, true]) {
+    const open = zeptoMap({ ...same, closes: false, low });
+    assert.deepEqual(open.pressed, ["row", "last"]);
+    assert.doesNotMatch(`${open.state}`, /synced|mapped/);
+  }
 });
 
 test("Zepto's last window is the user's when it says or asks anything more, or our row didn't lead there", () => {
