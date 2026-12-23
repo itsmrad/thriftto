@@ -335,6 +335,34 @@ test("two offers to sign in and no products are no proof of a sign-in, and never
     );
 });
 
+test("an offer to sign in for the cart, a checkout or items added before is no wall on an empty page", (t) => {
+  const header = "<header><button>Log in</button></header>";
+  for (const provider of everyStore) {
+    const read = (html: string) =>
+      play(t, { provider, ends: [1_000], page: () => html }).outcome;
+    for (const words of [
+      "Login to see the items you added previously",
+      "Log in to view items in your cart",
+      "Login to see products in your cart",
+      "Login to proceed to checkout",
+      "Sign in to continue shopping",
+      "Log in to continue with your order",
+    ]) {
+      assert.equal(read(`<p>${words}</p>`), "no_results", provider + words);
+      // Two offers stay unproven, as on any empty page.
+      assert.equal(read(`${header} <p>${words}</p>`), "error", words);
+    }
+    for (const words of [
+      "Log in to see prices",
+      "Log in to continue",
+      "Sign in to view our products",
+      "Login to see all results",
+      "Sign in to continue to the store",
+    ])
+      assert.equal(read(`<p>${words}</p>`), "login", provider + words);
+  }
+});
+
 test("a sign-in wall is reported as one at every store: by its field, its sheet or its words", (t) => {
   for (const provider of everyStore)
     for (const html of [
