@@ -131,15 +131,19 @@ async function load(page, href, body) {
   });
 }
 
+/** What the location script says ahead of its result: a note, not a result. */
+const note = /^thriftto-location:[^:]*:(?:shared|session|place):/;
+
 async function inject(page, script) {
   await page.evaluate(script);
-  // A "shared:" note goes ahead of the result and is not one.
-  await page.waitForFunction(() =>
-    window.messages.some((m) => !/:shared:[-.\d]+$/.test(m)),
+  await page.waitForFunction(
+    (note) => window.messages.some((m) => !new RegExp(note).test(m)),
+    note.source,
   );
   const messages = await page.evaluate(() => window.messages);
-  const results = messages.filter((m) => !/:shared:[-.\d]+$/.test(m));
+  const results = messages.filter((m) => !note.test(m));
   assert.equal(results.length, 1);
+  assert.equal(messages.at(-1), results[0], "notes come before the result");
   return results[0];
 }
 
