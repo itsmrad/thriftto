@@ -410,6 +410,54 @@ async function results(t, fees) {
   );
   return ui;
 }
+const inCart = (ui) =>
+  JSON.parse(ui.saved.get("thriftto.cart") ?? "[]").map(
+    ({ provider, quantity }) => [provider, quantity],
+  );
+test("the product page's first tap adds one, and its amount is the cart's", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  await ui.press("Add Amul Toned Milk from Blinkit");
+  assert.deepEqual(inCart(ui), [["blinkit", 1]]);
+  ui.label("Quantity 1");
+  assert.ok(ui.label("1 item · ₹29 · In cart from Blinkit").disabled);
+  await ui.press("Increase quantity");
+  assert.deepEqual(inCart(ui), [["blinkit", 2]]);
+  ui.label("2 items · ₹58 · In cart from Blinkit");
+  await ui.press("Decrease quantity");
+  await ui.press("Decrease quantity");
+  assert.deepEqual(inCart(ui), []);
+  await ui.press("Add Amul Toned Milk from Blinkit");
+  await ui.press("Close product");
+  assert.deepEqual(inCart(ui), [["blinkit", 1]]);
+  ui.label("View cart, 1 items");
+});
+test("a fast double tap on the product page adds one", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  const { onPress } = ui.label("Add Amul Toned Milk from Blinkit");
+  await act(async () => {
+    onPress();
+    onPress();
+  });
+  assert.deepEqual(inCart(ui), [["blinkit", 1]]);
+});
+test("the product page of something in the cart shows that amount, up to the cart limit", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press("Increase quantity");
+  await ui.press(/^Add 2 Amul/);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  ui.label("Quantity 2");
+  // Another store's is not in the cart yet.
+  await ui.press(/^Zepto, ₹30/);
+  ui.label("Add Amul Toned Milk from Zepto");
+  await ui.press(/^Blinkit, ₹29/);
+  for (let i = 2; i < 10; i++) await ui.press("Increase quantity");
+  assert.deepEqual(inCart(ui), [["blinkit", 10]]);
+  ui.label("Quantity 10");
+  assert.ok(ui.label("Increase quantity").disabled);
+});
 test("grid ranks fresh offers", async (t) => {
   const ui = await results(t);
   await ui.press("Sort by price");

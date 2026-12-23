@@ -33,6 +33,7 @@ import { useBack } from "./back";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
+  type CartItem,
   type Drops,
   dropped,
   needsReview,
@@ -1585,8 +1586,15 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     const error = found.includes(item)
       ? addError(cart, item, area?.pin, new Date())
       : "That price has expired. Search again to add this item.";
-    if (error) return Alert.alert("Couldn’t add item", error);
+    if (error) {
+      Alert.alert("Couldn’t add item", error);
+      return false;
+    }
     void addItem(item, quantity, pinned);
+    return true;
+  }
+  function stepLine(line: CartItem, quantity: number) {
+    void updateCart((current) => setQuantity(current, line.key, quantity));
   }
   const [testAdd, setTestAdd] = useState<TestAdd>();
   const adding = useRef(false);
@@ -1910,11 +1918,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
             }}
             details={() => setDetails(product)}
             refresh={() => submit(query)}
-            step={(line, quantity) =>
-              void updateCart((current) =>
-                setQuantity(current, line.key, quantity),
-              )
-            }
+            step={stepLine}
           />
         )}
         ref={scroll}
@@ -2227,7 +2231,6 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           connected={connected}
           elsewhere={elsewhere}
           missing={missing}
-          initial={0}
           now={now}
           cart={cart}
           reduced={reduced}
@@ -2241,6 +2244,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
             })
           }
           add={(item, quantity) => addFound(item, quantity, true)}
+          step={stepLine}
         />
       )}
       {area?.locality &&

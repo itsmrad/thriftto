@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { type Provider, type ReviewItem, STORES } from "./capture";
-import { type CartItem, paise } from "./cart";
-import { current, lowest, lowestClaim } from "./grid";
+import { type CartItem, needsReview, paise } from "./cart";
+import { cartLines, current, lowest, lowestClaim } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
@@ -28,7 +28,9 @@ type Props = {
   missing: readonly Provider[];
   reduced: boolean;
   buy: (item: ReviewItem) => void;
-  add: (item: ReviewItem, count: number) => void;
+  /** False when it was refused. */
+  add: (item: ReviewItem, count: number) => boolean;
+  step: (line: CartItem, quantity: number) => void;
 };
 
 /** Full-page product view: photo, packs, every store's price and a sticky add bar. */
@@ -44,12 +46,13 @@ export function ProductSheet({
   reduced,
   buy,
   add,
-  initial,
+  step,
   close,
-}: Props & { initial: number; close: () => void }) {
+}: Props & { close: () => void }) {
   const [selected, setSelected] = useState(product.packs[0]?.items[0]?.id);
   const [compare, setCompare] = useState(false);
-  const [quantity, setQuantity] = useState(initial);
+  /** The cart that the first tap was for: a second one before the next render adds nothing. */
+  const tapped = useRef<readonly CartItem[]>(undefined);
   const group =
     product.packs.find((pack) =>
       pack.items.some((item) => item.id === selected),
@@ -63,14 +66,18 @@ export function ProductSheet({
   const gap = group.items.find((entry) => !entry.available);
   const other = gap && alternative(product.packs, gap, now, unconfirmed);
   const limit = availableQuantity(cart, item);
-  const count = stale ? 0 : Math.min(quantity, limit);
+  const line =
+    stale || !item.available
+      ? undefined
+      : cartLines(cart, item, item.pack).find(
+          (entry) => entry.key === `${item.provider}:${item.productId}`,
+        );
   const value = paise(item.priceInr);
   const mrp = item.mrpInr ? paise(item.mrpInr) : 0;
   const discount = mrp > value ? Math.floor(((mrp - value) * 100) / mrp) : 0;
   const unit = unitPrice(item.pack, value);
-  const total = price(value * count);
+  const total = price(line ? paise(line.priceInr) * line.quantity : value);
   const name = STORES[item.provider].name;
-  const label = `${count} item${count === 1 ? "" : "s"} · ${total} · Add to cart`;
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
   const allUnsure = product.packs.every((pack) => pack.items.every(unsure));
   const best = lowest(group, now, unconfirmed)?.pricePaise;
@@ -84,7 +91,6 @@ export function ProductSheet({
     ) - value;
   function choose(next: ReviewItem) {
     setSelected(next.id);
-    setQuantity((current) => Math.min(current, availableQuantity(cart, next)));
   }
   return (
     <Modal
@@ -296,7 +302,7 @@ export function ProductSheet({
         </ScrollView>
         <SafeAreaView edges={["bottom"]} style={s.bar}>
           <View style={s.grow}>
-            <Text style={s.barPrice}>{count > 1 ? total : price(value)}</Text>
+            <Text style={s.barPrice}>{total}</Text>
             <Text numberOfLines={1} style={s.meta}>
               {group.pack} · {name}
             </Text>
@@ -312,58 +318,60 @@ export function ProductSheet({
             >
               <Text style={s.outlineText}>Re-check</Text>
             </Button>
-          ) : count > 0 ? (
+          ) : (
             <>
-              <View style={s.stepper}>
-                <Button
-                  accessibilityLabel="Decrease quantity"
-                  onPress={() => setQuantity(count - 1)}
-                  style={s.step}
-                >
-                  <Icon name="minus" size={16} />
-                </Button>
-                <Text
-                  accessibilityLiveRegion="polite"
-                  accessibilityLabel={`Quantity ${count}`}
-                  style={s.count}
-                >
-                  {count}
-                </Text>
-                <Button
-                  accessibilityLabel="Increase quantity"
-                  disabled={count >= limit}
-                  onPress={() => setQuantity(count + 1)}
-                  style={s.step}
-                >
-                  <Icon name="plus" size={16} />
-                </Button>
-              </View>
+              {line && (
+                <View style={s.stepper}>
+                  <Button
+                    accessibilityLabel="Decrease quantity"
+                    disabled={needsReview(line)}
+                    onPress={() => step(line, line.quantity - 1)}
+                    style={s.step}
+                  >
+                    <Icon name="minus" size={16} />
+                  </Button>
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    accessibilityLabel={`Quantity ${line.quantity}`}
+                    style={s.count}
+                  >
+                    {line.quantity}
+                  </Text>
+                  <Button
+                    accessibilityLabel="Increase quantity"
+                    disabled={!limit}
+                    onPress={() => add(item, 1)}
+                    style={s.step}
+                  >
+                    <Icon name="plus" size={16} />
+                  </Button>
+                </View>
+              )}
+              {/* Stays in its place once added, so a double tap can't land on the plus. */}
               <Button
-                accessibilityLabel={`${label} from ${name}`}
+                accessibilityLabel={
+                  line
+                    ? `${line.quantity} item${line.quantity === 1 ? "" : "s"} · ${total} · In cart from ${name}`
+                    : `Add ${item.label} from ${name}`
+                }
+                disabled={!!line || !limit}
                 onPress={() => {
-                  add(item, count);
-                  close();
+                  if (tapped.current === cart) return;
+                  tapped.current = add(item, 1) ? cart : undefined;
                 }}
                 style={s.primary}
               >
-                <Text style={s.primaryText}>Add</Text>
+                <Text style={s.primaryText}>
+                  {line
+                    ? "In cart"
+                    : !item.available
+                      ? "Out of stock"
+                      : limit
+                        ? "Add to cart"
+                        : "Cart limit"}
+                </Text>
               </Button>
             </>
-          ) : (
-            <Button
-              accessibilityLabel={`Add ${item.label} from ${name}`}
-              disabled={!limit}
-              onPress={() => setQuantity(1)}
-              style={s.primary}
-            >
-              <Text style={s.primaryText}>
-                {!item.available
-                  ? "Out of stock"
-                  : limit
-                    ? "Add to cart"
-                    : "Cart limit"}
-              </Text>
-            </Button>
           )}
         </SafeAreaView>
       </SafeAreaView>
