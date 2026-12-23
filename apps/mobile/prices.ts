@@ -4,6 +4,7 @@ import { indianPin } from "./location.ts";
 import { MAX_AGE } from "./quotes.ts";
 import {
   ATTENTION_TEXT,
+  emptyText,
   INSTAMART_BUSY,
   STATUS_TEXT,
   type StoreResult,
@@ -32,7 +33,7 @@ export function storeCoverage(
       ? INSTAMART_BUSY
       : ATTENTION_TEXT[result.reason];
   if (result?.status === "timed_out") return STATUS_TEXT.timed_out;
-  if (result?.status === "no_results") return "No matches";
+  if (result?.status === "no_results") return emptyText(result);
   const prices =
     result?.items ??
     groups.flatMap((group) =>
