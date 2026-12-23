@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { minutesAddressSwitch } from "../bridge.ts";
-import { restoreArea, sameDeliveryArea } from "../location.ts";
+import {
+  type Coordinates,
+  restoreArea,
+  sameDeliveryArea,
+} from "../location.ts";
 import { setupPage } from "../search.ts";
 import {
   minutesAddressMap,
@@ -38,6 +42,189 @@ test("a validated saved point wins, otherwise one geocode serves all stores with
     "Sample Area, 400001, India",
   ]);
   assert.equal(geocodeAsync.mock.callCount(), 1);
+});
+
+// Each simulated clock starts an hour after the last one, so no pause from an earlier lookup is left.
+let hour = 0;
+function lookups(geocode: () => Coordinates[], delay = 0) {
+  test.mock.timers.enable({
+    apis: ["setTimeout", "Date"],
+    now: Date.now() + 3_600_000 * ++hour,
+  });
+  const wait = () => new Promise((resolve) => setTimeout(resolve, delay));
+  const fetched = test.mock.method(globalThis, "fetch", async () =>
+    Response.json({ features: [] }),
+  );
+  const geocodeAsync = test.mock.fn(async (_key: string) => {
+    if (delay) await wait();
+    return geocode();
+  });
+  const device = {
+    geocodeAsync,
+    reverseGeocodeAsync: async (_point: Coordinates) => [
+      { postalCode: area.pin, isoCountryCode: "IN" },
+    ],
+  };
+  return { device, geocodeAsync, fetched };
+}
+
+test.afterEach(() => {
+  test.mock.timers.reset();
+  test.mock.restoreAll();
+});
+
+test("the point of an unchanged area is looked up once, however long set-up takes", async () => {
+  const { device, geocodeAsync, fetched } = lookups(() => [point]);
+  const slow = { ...area, locality: "Long Set-up" };
+  assert.deepEqual(await storePoint(slow, device), point);
+  test.mock.timers.tick(600_000);
+  assert.deepEqual(await storePoint(slow, device), point);
+  assert.equal(geocodeAsync.mock.callCount(), 1);
+  assert.equal(fetched.mock.callCount(), 0);
+});
+
+// How long a store waits for its answer on the simulated clock, in seconds.
+async function waited(asked: Promise<unknown>) {
+  let done = false;
+  void asked.then(() => {
+    done = true;
+  });
+  for (let tenths = 0; ; tenths++) {
+    for (let turn = 0; turn < 20; turn++)
+      await new Promise((resolve) => setImmediate(resolve));
+    if (done) return tenths / 10;
+    test.mock.timers.tick(100);
+  }
+}
+
+// Three stores that need the point ask 0, 30 and 90 s after the first. Before this change
+// a failed answer was kept for 60 s: two lookups, and waits of 6, 0 and 6 s when one hangs.
+test("an empty or hung lookup costs no later store a wait, and no more requests", async () => {
+  for (const [locality, delay, waits, fetches] of [
+    ["No Match", 500, [0.5, 0, 0], 1],
+    ["Hanging", 1e9, [6, 0, 0], 0],
+  ] as const) {
+    const { device, geocodeAsync, fetched } = lookups(() => [], delay);
+    const missing = { ...area, locality };
+    const seconds: number[] = [];
+    for (const pause of [0, 30_000, 60_000]) {
+      test.mock.timers.tick(pause);
+      seconds.push(await waited(storePoint(missing, device)));
+    }
+    assert.deepEqual(seconds, waits);
+    assert.equal(geocodeAsync.mock.callCount(), 1);
+    assert.equal(fetched.mock.callCount(), fetches);
+    test.mock.timers.reset();
+    test.mock.restoreAll();
+  }
+});
+
+test("a second try looks once more, and a new setup starts over", async () => {
+  let found = false;
+  const { device, geocodeAsync, fetched } = lookups(() => {
+    if (!found) throw new Error("unavailable");
+    return [point];
+  });
+  const again = { ...area, locality: "Second Try" };
+  assert.equal(await storePoint(again, device, "setup"), undefined);
+  assert.equal(await storePoint(again, device), undefined);
+  assert.equal(geocodeAsync.mock.callCount(), 1);
+  // Two stores' second tries share one lookup, and there is no third.
+  assert.deepEqual(
+    await Promise.all([
+      storePoint(again, device, "retry"),
+      storePoint(again, device, "retry"),
+    ]),
+    [undefined, undefined],
+  );
+  assert.equal(await storePoint(again, device, "retry"), undefined);
+  assert.equal(geocodeAsync.mock.callCount(), 2);
+  // The second lookup came within 1.5 s of the first, so only the first went on to the map service.
+  assert.equal(fetched.mock.callCount(), 1);
+  found = true;
+  test.mock.timers.tick(1500);
+  assert.deepEqual(await storePoint(again, device, "setup"), point);
+  assert.equal(geocodeAsync.mock.callCount(), 3);
+  // A point that is there is never looked up again.
+  assert.deepEqual(await storePoint(again, device, "setup"), point);
+  assert.deepEqual(await storePoint(again, device, "retry"), point);
+  assert.equal(geocodeAsync.mock.callCount(), 3);
+});
+
+test("an answer to a request already out at 6 s is used by the stores after it", async () => {
+  const { device, geocodeAsync, fetched } = lookups(() => [point]);
+  const reverse = test.mock.method(device, "reverseGeocodeAsync", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 7000));
+    return [{ postalCode: area.pin, isoCountryCode: "IN" }];
+  });
+  const slow = { ...area, locality: "Late" };
+  assert.equal(await waited(storePoint(slow, device)), 6);
+  test.mock.timers.tick(500);
+  assert.equal(await waited(storePoint(slow, device)), 0);
+  assert.equal(await storePoint(slow, device), undefined);
+  test.mock.timers.tick(500);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await storePoint(slow, device), point);
+  assert.equal(geocodeAsync.mock.callCount(), 1);
+  assert.equal(reverse.mock.callCount(), 1);
+  assert.equal(fetched.mock.callCount(), 0);
+});
+
+test("nothing new goes out after 6 s", async () => {
+  for (const [locality, found] of [
+    ["Late Match", [point]],
+    ["Late Empty", []],
+  ] as const) {
+    const { device, fetched } = lookups(() => [...found], 7000);
+    const reverse = test.mock.method(device, "reverseGeocodeAsync");
+    const late = { ...area, locality };
+    assert.equal(await waited(storePoint(late, device)), 6);
+    test.mock.timers.tick(2000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(await storePoint(late, device), undefined);
+    assert.equal(reverse.mock.callCount(), 0);
+    assert.equal(fetched.mock.callCount(), 0);
+    test.mock.timers.reset();
+    test.mock.restoreAll();
+  }
+});
+
+test("an answer for a replaced area never reaches the new one", async () => {
+  const other = { latitude: 13, longitude: 78 };
+  for (const [locality, late] of [
+    ["Left Behind", [point]],
+    ["Left Empty", []],
+  ] as const) {
+    const { device, fetched } = lookups(() => [...late], 1000);
+    const old = storePoint({ ...area, locality }, device);
+    const next = { ...area, locality: `${locality} Moved` };
+    const geocodeAsync = test.mock.fn(async (_key: string) => [other]);
+    const fresh = { ...device, geocodeAsync };
+    assert.deepEqual(await storePoint(next, fresh), other);
+    test.mock.timers.tick(1000);
+    assert.deepEqual(await old, late[0]);
+    assert.deepEqual(await storePoint(next, fresh), other);
+    assert.equal(geocodeAsync.mock.callCount(), 1);
+    assert.ok(fetched.mock.callCount() <= 1);
+    test.mock.timers.reset();
+    test.mock.restoreAll();
+  }
+});
+
+test("nothing about the place is logged", async () => {
+  const logs = (["log", "info", "warn", "error", "debug"] as const).map(
+    (name) => test.mock.method(console, name, () => {}),
+  );
+  let found = false;
+  const { device } = lookups(() => {
+    if (!found) throw new Error("Unlogged, 400001");
+    return [point];
+  });
+  const quiet = { ...area, locality: "Unlogged" };
+  await storePoint(quiet, device, "setup");
+  found = true;
+  await storePoint(quiet, device, "retry");
+  for (const log of logs) assert.equal(log.mock.callCount(), 0);
 });
 
 test("delivery scope changes on a move over 200 m, not a display edit", () => {

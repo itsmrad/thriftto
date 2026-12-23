@@ -19,6 +19,7 @@ import {
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Modal,
   ScrollView,
   StatusBar,
@@ -39,6 +40,7 @@ import {
   nowListing,
   openStoreControl,
   pageDocument,
+  payHost,
   renewable,
   searchDestinations,
   signInRedirect,
@@ -605,6 +607,7 @@ export function StorePage({
   openPage,
   displayArea,
   background = false,
+  hurry = false,
   synced,
   accepted,
   located,
@@ -628,6 +631,8 @@ export function StorePage({
   session?: Session | "price-gate" | undefined;
   openPage?: (next: Visible) => void;
   background?: boolean;
+  /** Another store waits: a set-up page that stays silent gives up its place early. */
+  hurry?: boolean;
   synced?: () => void;
   /** The store took the location; only its prices are left to check. */
   accepted?: (pinNotShown: boolean) => void;
@@ -737,6 +742,7 @@ export function StorePage({
   /** False after a check or a refusal: only the user's own retry goes there again. */
   function goToAmazon() {
     if (halted.current) return false;
+    clearTimeout(silence.current);
     opened.current = false;
     observe?.(page.provider, "recheck");
     setUri("https://www.amazon.in/");
@@ -836,6 +842,26 @@ export function StorePage({
     );
     return () => clearTimeout(timer);
   }, [background, page.provider]);
+  const [hurried] = useState(hurry);
+  const silence = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // A page that looks up its map point first hasn't started yet.
+  const awaited =
+    hurried && located === undefined && !(lookup && point === undefined);
+  useEffect(() => {
+    if (!awaited) return;
+    silence.current = setTimeout(
+      () => onTimeout("retry", false, false, "no answer in time"),
+      storeTimeout(page.provider),
+    );
+    // Silence while the app is away says nothing about the store: then 3x, as before.
+    const away = AppState.addEventListener("change", () =>
+      clearTimeout(silence.current),
+    );
+    return () => {
+      away.remove();
+      clearTimeout(silence.current);
+    };
+  }, [awaited, page.provider]);
   /** The page itself was refused or showed a check. */
   const halted = useRef(false);
   /** Loads the store's page once more, from the start. */
@@ -852,6 +878,7 @@ export function StorePage({
     setUri(page.uri);
     setNotice("");
     setRetry(false);
+    setAskedAt(undefined);
     setUntold(false);
     setLoaded(false);
     setAttempt(attempt + 1);
@@ -912,7 +939,7 @@ export function StorePage({
       setNotice(`Checking ${locality} on ${name}…`);
     }
     storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
+      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
   useEffect(() => {
@@ -933,7 +960,15 @@ export function StorePage({
     return () => clearTimeout(timer);
   }, [syncing, name, page.provider, point]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
+  const [shownHost, setShownHost] = useState("");
+  /** At checkout: the host of a page that is neither the store's nor a known payment page. */
+  const foreign =
+    page.mode === "checkout" &&
+    !!shownHost &&
+    !payHost(page.provider, shownHost);
   const [retry, setRetry] = useState(false);
+  /** The page that asked Minutes' price check for a sign-in. */
+  const [askedAt, setAskedAt] = useState<string>();
   function finish(pinNotShown = false) {
     if (verification.current || (!loaded && !background) || settled.current)
       return;
@@ -945,6 +980,7 @@ export function StorePage({
     if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
+    setAskedAt(undefined);
     setNotice("Checking for prices…");
     let moved = false;
     verification.current = startSearch({
@@ -982,6 +1018,8 @@ export function StorePage({
           if (!background && instamartRefused(provider, outcome))
             return pause();
           setRetry(state === "retry" || state === "login");
+          if (state === "login" && provider === "flipkart-minutes")
+            setAskedAt("url" in outcome ? outcome.url : MINUTES_SIGN_IN);
           setNotice(
             outcome.status === "attention" &&
               (outcome.reason === "quickService" || stopped(outcome))
@@ -1050,6 +1088,7 @@ export function StorePage({
     if (last) last.count--;
   }
   function beginLocation(url: string) {
+    clearTimeout(silence.current);
     // After a check, a refusal or a 503 nothing is read or pressed.
     if (halted.current) return;
     if (
@@ -1094,6 +1133,14 @@ export function StorePage({
                 storefront.current?.injectJavaScript(
                   storePositionScript(minutesAddressMap, mapPoint),
                 );
+            },
+          }),
+          ...(page.mode === "checkout" && {
+            onNavigationStateChange: ({ url }: { url: string }) => {
+              // Another address, such as about:blank or an app link, doesn't tell whose page it is.
+              const web = URL.parse(url);
+              if (web && /^https?:$/.test(web.protocol))
+                setShownHost(web.hostname);
             },
           }),
           ...(sync &&
@@ -1287,6 +1334,7 @@ export function StorePage({
             fallback("retry");
           },
           onHttpError: ({ nativeEvent }) => {
+            clearTimeout(silence.current);
             // Only the main page reports here, wherever on the store it is.
             if (settled.current) return;
             if (refusedStatus(nativeEvent.statusCode)) return stop("blocked");
@@ -1459,11 +1507,13 @@ export function StorePage({
             <Icon name="close" />
           </Button>
           <Text accessibilityRole="header" style={s.title}>
-            {page.mode === "buy"
-              ? `Buy on ${name}`
-              : page.mode === "checkout"
-                ? (page.orderTitle ?? `Pay on ${name}`)
-                : name}
+            {foreign
+              ? shownHost
+              : page.mode === "buy"
+                ? `Buy on ${name}`
+                : page.mode === "checkout"
+                  ? (page.orderTitle ?? `Pay on ${name}`)
+                  : name}
           </Text>
           {page.mode === "checkout" && page.provider === "bigbasket" ? (
             <Button
@@ -1505,7 +1555,7 @@ export function StorePage({
           )}
         </Bar>
         <View style={s.instructions}>
-          {page.mode !== "buy" && !unsure && (
+          {page.mode !== "buy" && !unsure && !foreign && (
             <Text style={s.note}>
               {page.mode === "session"
                 ? `${accountOnly && !answered ? `Checking sign-in on ${name}` : `${name}’s own page`}. Close to return to stores.`
@@ -1533,7 +1583,22 @@ export function StorePage({
               </Button>
             </>
           )}
+          {!!askedAt && (
+            <Button
+              accessibilityLabel="Sign in to Flipkart for Minutes prices"
+              onPress={() =>
+                openPage?.({
+                  provider: page.provider,
+                  uri: askedAt,
+                  mode: "connect",
+                })
+              }
+            >
+              <Text style={s.action}>Sign in to Flipkart</Text>
+            </Button>
+          )}
           {guest &&
+            !askedAt &&
             // Amazon Now's script can't press anything on the addresses its place is set at.
             page.provider !== "amazon-now" &&
             (page.provider !== "flipkart-minutes" ||
@@ -2232,7 +2297,12 @@ export function ConnectStores({
     const result = results[provider];
     // Minutes asked for this sign-in: open the page that asked, never Flipkart's front page.
     // With that page not at hand, its sign-in form: the address page has no way to sign in.
-    if (provider === "flipkart-minutes" && access === "login")
+    // A search can ask while the store stays connected.
+    if (
+      provider === "flipkart-minutes" &&
+      (access === "login" ||
+        (typeof result === "object" && connectionState(result) === "login"))
+    )
       return open({
         provider,
         uri:

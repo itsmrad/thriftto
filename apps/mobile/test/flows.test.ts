@@ -217,7 +217,7 @@ function loadScreen(
     "./ui": {
       palette: {},
       scheme: "light",
-      design: { target: 44 },
+      design: { target: 44, ios: overrides.ios },
       Button: realButton ?? "button",
       Bar: "bar",
       Icon: "icon",
@@ -250,6 +250,8 @@ function loadScreen(
       instamartBusy: () => false,
     },
     "./SwitchPin": { PinConfirmation: "approval" },
+    // No lookup, so no screen test can reach a map service.
+    "./store-point": { pointStores: [], storePoint: async () => {} },
     "./location-trace": require("../location-trace.ts"),
     "./search": require("../search.ts"),
     "./pin-state": require("../pin-state.ts"),
@@ -1252,6 +1254,165 @@ test("map opens on first run, accepts a corrected PIN, and saves the settled poi
   });
 });
 
+/** The store list of a saved area, with the real map point lookup behind fake map services. */
+function setupWithLookup(
+  saved: object,
+  found: () => object[],
+  connected: string[] = [],
+) {
+  const asked: string[] = [];
+  const storePoint = require("../store-point.ts");
+  const device = {
+    geocodeAsync: async (key: string) => {
+      asked.push(key);
+      return found();
+    },
+    reverseGeocodeAsync: async () => [
+      { postalCode: "400001", isoCountryCode: "IN" },
+    ],
+  };
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "expo-location": device,
+      "./store-point": storePoint,
+      "./Cart.tsx": {
+        useCart: () => ({
+          cart: [],
+          ready: true,
+          savedArea: saved,
+          update() {},
+        }),
+      },
+      "./Stores": {
+        useConnected: () => ({
+          connected,
+          states: {},
+          firstRun: true,
+          record() {},
+          connect() {},
+          reset() {},
+        }),
+        HiddenPages: "jobs",
+        ConnectStores: "chooser",
+        StorePage: "page",
+      },
+    },
+  );
+  const settle = () => act(async () => {});
+  const pages = () =>
+    app.renderer.root.findAll((node) => String(node.type) === "page");
+  return { ...app, asked, device, storePoint, settle, pages };
+}
+
+test("a setup starts one lookup of a typed area's point, before a store that needs it", async () => {
+  const saved = { pin: "400001", locality: "Setup Area" };
+  const app = setupWithLookup(saved, () => [{ latitude: 19, longitude: 73 }]);
+  await app.settle();
+  assert.equal(app.asked.length, 0);
+  act(() => app.find("chooser").props.syncAll());
+  const first = app.pages().map((node) => node.props.page.provider);
+  assert.ok(first.length);
+  assert.ok(!first.some((store) => app.storePoint.pointStores.includes(store)));
+  await app.settle();
+  assert.deepEqual(app.asked, ["Setup Area, 400001, India"]);
+  for (const _store of app.storePoint.pointStores)
+    await app.storePoint.storePoint(saved, app.device);
+  assert.equal(app.asked.length, 1);
+  act(() => app.renderer.unmount());
+});
+
+test("a setup of an area set on the map or by GPS looks nothing up", async () => {
+  const app = setupWithLookup(
+    {
+      pin: "400001",
+      locality: "Mapped Area",
+      point: { latitude: 19, longitude: 73 },
+    },
+    () => assert.fail("the point is known"),
+  );
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  assert.ok(app.pages().length);
+  assert.equal(app.asked.length, 0);
+  act(() => app.renderer.unmount());
+});
+
+test("after an empty lookup only a second try asks once more", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ features: [] }),
+  );
+  const app = setupWithLookup(
+    { pin: "400001", locality: "Unfound Area" },
+    () => [],
+    // A first run would leave Instamart to a visit.
+    ["instamart"],
+  );
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  const failed: string[] = [];
+  const counts: [string, number][] = [];
+  while (app.pages().length) {
+    const [page] = app.pages();
+    assert.ok(page);
+    const store: string = page.props.page.provider;
+    const again = failed.includes(store);
+    // Instamart is past its location page here, so its second try never asks for the point.
+    if (store === "instamart" && !again) act(() => page.props.accepted(false));
+    await act(async () => {
+      if (again || !app.storePoint.pointStores.includes(store))
+        page.props.done();
+      else {
+        failed.push(store);
+        page.props.unverified("retry", {
+          status: "timed_out",
+          url: page.props.page.uri,
+        });
+      }
+    });
+    if (!again && app.storePoint.pointStores.includes(store))
+      counts.push([store, app.asked.length]);
+  }
+  assert.deepEqual(counts, [
+    ["instamart", 1],
+    ["bigbasket", 2],
+    ["jiomart", 2],
+  ]);
+  act(() => app.renderer.unmount());
+});
+
+test("a store's own setup page asks once more after an empty lookup, never twice", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ features: [] }),
+  );
+  const app = setupWithLookup(
+    { pin: "400001", locality: "Visited Area" },
+    () => [],
+  );
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  const open = async (provider: string, mode: string) => {
+    await act(async () => {
+      app.find("chooser").props.open({
+        provider,
+        uri: "https://example.org/",
+        mode,
+      });
+    });
+    await act(async () => app.find("page").props.close());
+    return app.asked.length;
+  };
+  assert.equal(await open("blinkit", "address"), 1);
+  assert.equal(await open("jiomart", "session"), 1);
+  assert.equal(await open("jiomart", "address"), 2);
+  assert.equal(await open("bigbasket", "address"), 2);
+  act(() => app.renderer.unmount());
+});
+
 test("default location saves area, display fields and PIN before store sync", () => {
   const select = test.mock.fn();
   const { renderer, press } = renderScreen(
@@ -2083,9 +2244,10 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
 });
 
 /** Zepto's page in the setup or opened by the user, with every look the app takes at it. */
-function zeptoPage(props: Record<string, unknown> = {}) {
+function zeptoPage(props: Record<string, unknown> = {}, dev = false) {
   const uri = "https://www.zepto.com/";
   const looks: boolean[] = [];
+  const scripts: string[] = [];
   const searches: Parameters<typeof startSearch>[0][] = [];
   const done = test.mock.fn();
   const screen = renderScreen(
@@ -2124,16 +2286,19 @@ function zeptoPage(props: Record<string, unknown> = {}) {
       "./capture.bundle": require("../capture.bundle.ts"),
     },
     "StorePage",
-    false,
+    dev,
     {
-      injectJavaScript: (script: string) =>
-        looks.push(/"check":true/.test(script)),
+      injectJavaScript: (script: string) => {
+        scripts.push(script);
+        looks.push(/"check":true/.test(script));
+      },
     },
   );
   const web = () => screen.find("web").props;
   return {
     ...screen,
     looks,
+    scripts,
     searches,
     done,
     web,
@@ -2805,6 +2970,25 @@ test("first-run sync leaves Instamart for a visible visit", () => {
   act(() => renderer.unmount());
 });
 
+test("on Android, focusing the search box selects its word, and typing never selects again", () => {
+  const app = renderScreen("App", {});
+  const box = () => app.find("TextInput").props;
+  assert.equal(box().selectTextOnFocus, true);
+  act(() => box().onFocus());
+  assert.equal(box().selectTextOnFocus, false);
+  act(() => box().onChangeText("m"));
+  assert.equal(box().selectTextOnFocus, false);
+  act(() => box().onBlur());
+  assert.equal(box().value, "m");
+  assert.equal(box().selectTextOnFocus, true);
+  act(() => app.renderer.unmount());
+
+  const phone = renderScreen("App", {}, { ios: true });
+  act(() => phone.find("TextInput").props.onFocus());
+  assert.equal(phone.find("TextInput").props.selectTextOnFocus, true);
+  act(() => phone.renderer.unmount());
+});
+
 test("locality or PIN changes queue all stores; display-only edits do not", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const savePin = test.mock.fn(async () => true);
@@ -2973,6 +3157,53 @@ test("visible store failures discard the failing URL and disable reconciliation"
     JSON.stringify(warn.mock.calls.map((call) => call.arguments)),
     /private-marker/,
   );
+});
+
+test("at checkout the bar names the real host of a page that isn’t the store’s", () => {
+  const { find, renderer } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "zepto",
+        mode: "checkout",
+        uri: cart.CHECKOUT_PAGES.zepto.url,
+      },
+    },
+    {},
+    "StorePage",
+  );
+  const bar = (url: string) => {
+    act(() => find("web").props.onNavigationStateChange({ url }));
+    const title = renderer.root.findByProps({ accessibilityRole: "header" });
+    // Nothing of a long host is cut off.
+    assert.equal(title.props.numberOfLines, undefined);
+    return title.props.children;
+  };
+  const pay = "Pay on Zepto";
+  for (const url of [
+    "https://www.zepto.com/?cart=open",
+    "https://zepto.com/",
+    "https://accounts.zepto.com/login",
+    "https://api.razorpay.com/v1/checkout",
+  ])
+    assert.equal(bar(url), pay, url);
+  for (const [url, host] of [
+    ["https://www.zepto.com.example.org/pay", "www.zepto.com.example.org"],
+    ["https://notzepto.com/", "notzepto.com"],
+    ["https://example.org/www.zepto.com", "example.org"],
+    ["https://example.org/a@www.zepto.com/", "example.org"],
+    ["https://www.zepto.com@example.org/", "example.org"],
+    ["https://pages.razorpay.com/anybody", "pages.razorpay.com"],
+    ["https://www.blinkit.com/", "www.blinkit.com"],
+  ] as const) {
+    assert.equal(bar(url), host);
+    assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /pay on Zepto/i);
+  }
+  const links = ["about:blank", "upi://pay?am=1", "intent://pay#Intent;end"];
+  for (const url of links) assert.equal(bar(url), "www.blinkit.com");
+  assert.equal(bar("https://www.zepto.com/"), pay);
+  for (const url of links) assert.equal(bar(url), pay);
+  act(() => renderer.unmount());
 });
 
 test("BigBasket shows its guest login step and offers only the original basket externally", () => {
@@ -8011,4 +8242,20 @@ test("a sign-in at an Amazon Now search never leads to a third page load", () =>
       assert.ok(last.type === "message" || last.reason === "login", name);
       act(() => renderer.unmount());
     }
+});
+
+test("Done on a page the store moved on to runs no script that traces the page", () => {
+  const zepto = zeptoPage({}, true);
+  zepto.load();
+  assert.match(zepto.scripts.at(-1) ?? "", /trace:/);
+  zepto.answer("manual");
+  const url = `${zepto.uri}item/1`;
+  act(() => {
+    zepto.web().onShouldStartLoadWithRequest({ url, isTopFrame: true });
+  });
+  zepto.load(url);
+  zepto.press("Done with Zepto");
+  assert.ok(zepto.scripts.at(-1)?.includes(JSON.stringify(url)));
+  assert.doesNotMatch(zepto.scripts.at(-1) ?? "", /trace:/);
+  act(() => zepto.renderer.unmount());
 });

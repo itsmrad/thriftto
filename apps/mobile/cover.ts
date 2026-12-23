@@ -156,6 +156,48 @@ export function pageLayers() {
   return [...new Set(roots)];
 }
 
+/** Whether a layer lies on words of the page. */
+function hides(layer: Element) {
+  const painted = layers(() => false)
+    .map(({ paint }) => paint)
+    .filter((paint) => layer.contains(paint));
+  return shown("body *").some((el) => {
+    if (el.childElementCount || !el.textContent?.trim() || layer.contains(el))
+      return false;
+    const [x, y] = middle(el);
+    return painted.some((paint) => {
+      const box = paint.getBoundingClientRect();
+      return (
+        x >= box.left &&
+        x < box.right &&
+        y >= box.top &&
+        y < box.bottom &&
+        over(paint, el)
+      );
+    });
+  });
+}
+
+const landmarks =
+  'header,nav,main,footer,[role="banner"],[role="navigation"],[role="main"]';
+/** Words such as "Free delivery above ₹199": no product's price. */
+const promise = /\b(?:free|above|over|off|save|minimum)\b/i;
+/**
+ * A store can place its list below the header, or its whole app over a few words of the document. Once a product
+ * stands beside it, a layer is a sheet.
+ */
+export const ownPage = (layer: Element) =>
+  !shown("body *").some(
+    (el) =>
+      !el.childElementCount &&
+      el.textContent?.includes("₹") &&
+      !promise.test(el.textContent) &&
+      !layer.contains(el),
+  ) &&
+  (!hides(layer) ||
+    (shown(landmarks).length > 0 &&
+      shown(landmarks).every((el) => layer.contains(el))));
+
 /** The outermost placed boxes with words that lie on a layer: a sheet beside what dims the page for it. */
 export function sheetsOn(layer: Element) {
   const sheets = shown("body *").filter(
@@ -198,7 +240,10 @@ export function covers(dialog: Element) {
   // A low one can still dim the whole page.
   return (
     !out &&
-    pageLayers().some((layer) => layer.contains(dialog) || over(dialog, layer))
+    pageLayers().some(
+      (layer) =>
+        (layer.contains(dialog) || over(dialog, layer)) && !ownPage(layer),
+    )
   );
 }
 

@@ -3,6 +3,7 @@ import {
   covers,
   dialogs,
   measurable,
+  ownPage,
   pageLayers,
   pressable,
   sheetsOn,
@@ -62,6 +63,10 @@ const entry =
   'iframe,textarea,[contenteditable="true"],[role="textbox"],input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]):not([type="range"])';
 const signInWords =
   /\b(?:log[- ]?in|sign[- ]?(?:in|up)|otp|one.time.code|password)\b/i;
+/** The page's own words that it shows no prices, products or results without a sign-in.
+ * An offer, as for saved addresses, the cart or a checkout, is none. */
+export const signInWall =
+  /\b(?:log|sign)[- ]?in (?:or (?:sign|log)[- ]?(?:up|in) )?to (?:(?:continue|proceed)\b(?! (?:shopping|(?:to|with) (?:your |the )?(?:checkout|cart|basket|bag|order|payment)))|(?:see|view|check) (?:the |our |all )?(?:prices?|products?|results)\b(?! (?:(?:in|from) your|you)\b))/i;
 const typingWords =
   /\b(?:enter|verify|confirm|type)\b[^.!?]{0,30}\b(?:phone|mobile|number|code|digits)\b/i;
 /** On a button: another way to sign in than those words. */
@@ -98,11 +103,12 @@ function wording(dialog: HTMLElement) {
   const controls = within(dialog, "button,[role=button],a").map(said);
   return noMail([said(dialog), ...controls, ...labels.map(names)].join(" "));
 }
-const signsIn = (dialog: HTMLElement, text: string) =>
-  signInWords.test(text) ||
+const offersSignIn = (dialog: HTMLElement) =>
   within(dialog, "button,[role=button],a").some((el) =>
     signInButton.test(`${el.getAttribute("aria-label")} ${el.textContent}`),
   );
+const signsIn = (dialog: HTMLElement, text: string) =>
+  signInWords.test(text) || offersSignIn(dialog);
 /** Whether a sheet wants something from the user that may be a sign-in. Loose: it may be harmless, too. */
 function wants(dialog: HTMLElement) {
   const text = wording(dialog);
@@ -153,8 +159,26 @@ function sheet(dialog: HTMLElement, over = covers(dialog)): Page | undefined {
     : "covered";
 }
 
-/** What lies over the page without being marked as a dialog. */
-function unmarked(marked: readonly Element[]) {
+/**
+ * What an unmarked layer must show to be a sign-in: a field for it, a button for another way to sign in, or words
+ * that nothing is shown without one. A plain "Login" also stands in every store's header and lists.
+ */
+function signInSheet(layer: HTMLElement) {
+  const fields = within(layer, "input")
+    .filter((field) => !field.closest("header,nav,footer,aside"))
+    .map(asks);
+  return (
+    fields.includes("secret") ||
+    (!fields.includes("location") &&
+      (fields.includes("phone") ||
+        (fields.includes("mail") && !mailOffer(layer)) ||
+        offersSignIn(layer) ||
+        signInWall.test(wording(layer))))
+  );
+}
+
+/** What lies over the page without being marked as a dialog. `ended`: products may still be on their way before. */
+function unmarked(marked: readonly Element[], ended: boolean) {
   return pageLayers()
     .filter((layer) => !marked.some((dialog) => dialog.contains(layer)))
     .flatMap((layer) => {
@@ -163,8 +187,14 @@ function unmarked(marked: readonly Element[]) {
         /\p{L}/u.test(said(layer)) || within(layer, entry).length
           ? [layer]
           : sheetsOn(layer);
+      if (sheets.some(signInSheet))
+        return [ended ? ("login" as const) : ("covered" as const)];
+      if (ownPage(layer)) return [];
       return sheets.length
-        ? sheets.map((el) => sheet(el, true))
+        ? sheets.map((el) => {
+            const page = sheet(el, true);
+            return page === "login" ? "covered" : page;
+          })
         : ["covered" as const];
     });
 }
@@ -179,13 +209,14 @@ export const signInFacts = () => ({
   ),
 });
 
-export function interruption(): Page | undefined {
-  const asked = prompted();
+/** `ended`: the store had its whole time to show products. */
+export function interruption(ended = true): Page | undefined {
+  const asked = prompted(ended);
   // A sign-in or a place prompt on top of a check or a refusal must not hide it.
   return asked && (stopWords() ?? asked);
 }
 
-function prompted(): Page | undefined {
+function prompted(ended: boolean): Page | undefined {
   if (
     document.querySelector(
       'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],[class*="captcha" i],form[action*="/errors/validateCaptcha" i]',
@@ -194,7 +225,7 @@ function prompted(): Page | undefined {
     return "captcha";
   if (shown(secret).length) return "login";
   const marked = shown(dialogs);
-  const sheets = [...marked.map((el) => sheet(el)), ...unmarked(marked)];
+  const sheets = [...marked.map((el) => sheet(el)), ...unmarked(marked, ended)];
   if (sheets.includes("login")) return "login";
   if (
     sheets.includes("location") ||

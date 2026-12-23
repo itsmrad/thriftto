@@ -335,11 +335,34 @@ test("a store's check page is reported as one", (t) => {
     ['<iframe src="https://example.com/challenge"></iframe>', "captcha"],
     ["<p>Unusual traffic</p>", "captcha"],
     ["<p>Access denied</p>", "blocked"],
+    // They can come with status 200, too.
+    ["<title>Just a moment...</title><p>www.example.com</p>", "captcha"],
+    ["<h1>Press &amp; Hold</h1>", "captcha"],
+    ["<p>Access to this page has been denied.</p>", "blocked"],
+    [
+      "<p>Access to this page has been denied</p><p>Press &amp; Hold to confirm you are a human</p>",
+      "captcha",
+    ],
+    ["<h1>429 Too Many Requests</h1>", "blocked"],
+    ["<p>Request blocked.</p>", "blocked"],
   ] as const)
+    for (const provider of everyStore)
+      assert.equal(
+        play(t, { provider, ends: [1_000], page: () => html }).outcome,
+        outcome,
+        `${provider}: ${html}`,
+      );
+  // A store's own loading words are none, nor a toy to press and hold beside its price.
+  for (const words of ["Just a moment", "Press and hold toy"])
     assert.equal(
-      play(t, { provider: "instamart", ends: [9_000], page: () => html })
-        .outcome,
-      outcome,
+      play(t, {
+        provider: "zepto",
+        ends: [1_000],
+        page: (ms) =>
+          `<p>${words}</p>${ms < 2_000 && words === "Just a moment" ? "" : listing("zepto", 2)}`,
+      }).outcome,
+      "found",
+      words,
     );
 });
 

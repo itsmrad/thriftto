@@ -34,7 +34,7 @@ const watching = new Set();
 const announced = [];
 const native = {
   Platform: { OS: "ios" },
-  Easing: { out: noop },
+  Easing: { out: noop, bezier: noop },
   Appearance: { getColorScheme: () => "light" },
   AccessibilityInfo: {
     announceForAccessibility: (text) => announced.push(text),
@@ -99,6 +99,9 @@ for (const name of [
   "Switch",
 ])
   native[name] = name;
+
+/** A test may set `OS` before it launches the app. */
+export const platform = native.Platform;
 
 /** Every address a store page was mounted with or sent to, in order, since the app was launched. */
 const loads = [];
@@ -307,7 +310,11 @@ export async function launch(
         .map((w) => w.source.uri)
         .join(","),
     );
-    const script = await load(web);
+    const loaded = await load(web);
+    // Amazon Now's own page has the same address, so its script may be the one kept for it.
+    const script = web.injectedJavaScript?.includes("const context=")
+      ? web.injectedJavaScript
+      : loaded;
     const context = JSON.parse(
       /const context=(.*?);/.exec(script)?.[1] ?? "null",
     );
