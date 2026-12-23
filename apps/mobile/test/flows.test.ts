@@ -2000,7 +2000,7 @@ test("after Minutes asked for a sign-in, a tap opens the page that asked", () =>
     {},
     "Results",
   );
-  chips.press("Sign in to Flipkart Minutes");
+  chips.press("Sign in to Flipkart for Minutes prices");
   assert.deepEqual(
     [...(fix.mock.calls[0]?.arguments ?? [])],
     ["flipkart-minutes", minutesPage, "fix"],
@@ -5117,6 +5117,40 @@ test("priced results keep store notices without a Minutes sign-in offer", () => 
     0,
   );
   act(() => renderer.unmount());
+});
+
+test("once Minutes asks for a sign-in, the chip says so in few words and reads out whole", () => {
+  const url = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  const results = {
+    "flipkart-minutes": { status: "attention", reason: "login", url },
+  };
+  for (const connected of [[], ["flipkart-minutes"]]) {
+    const fix = test.mock.fn();
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected,
+        states: { "flipkart-minutes": "login" },
+        results,
+        fix,
+        hasProducts: true,
+        reduced: true,
+      },
+      {},
+      "Results",
+    );
+    const chip = renderer.root.findByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    });
+    assert.match(JSON.stringify(renderer.toJSON()), /"Sign in to Flipkart"/);
+    const style = Object.assign({}, ...chip.props.style.filter(Boolean));
+    assert.equal(style.borderRadius, 12);
+    assert.ok(style.minHeight >= 44);
+    assert.equal(style.height, undefined);
+    act(() => chip.props.onPress());
+    assert.equal(fix.mock.calls[0]?.arguments[0], "flipkart-minutes");
+    act(() => renderer.unmount());
+  }
 });
 
 test("chips wrap until the first price arrives, then the store row scrolls sideways", () => {

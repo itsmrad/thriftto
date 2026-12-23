@@ -2277,6 +2277,13 @@ export function Results({
                       ? `${name}: Couldn’t verify prices. Retry`
                       : connectionLabel(provider, access);
           const uncertain = on && unshown.includes(provider);
+          // Minutes asked for a sign-in: few enough words for a small phone, the whole sentence aloud.
+          const asked =
+            provider === "flipkart-minutes" &&
+            (on
+              ? typeof result === "object" &&
+                connectionState(result) === "login"
+              : access === "login");
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -2292,11 +2299,13 @@ export function Results({
                     s.bestText,
                 ]}
               >
-                {retrySetup
-                  ? `${name} · Prices unverified`
-                  : !on && access === "address"
-                    ? `${name} · Set location`
-                    : state}
+                {asked
+                  ? "Sign in to Flipkart"
+                  : retrySetup
+                    ? `${name} · Prices unverified`
+                    : !on && access === "address"
+                      ? `${name} · Set location`
+                      : state}
               </Text>
               {uncertain && !none && <Text style={s.note}>{UNCONFIRMED}</Text>}
               {uncertain && !issue && (
@@ -2310,8 +2319,8 @@ export function Results({
           return issue || !on ? (
             <Button
               key={provider}
-              accessibilityLabel={`${issue?.address ?? (access === "retry" && !retrySetup ? `Retry ${name}` : state)}${uncertain ? `. ${UNCONFIRMED}` : ""}`}
-              style={[s.chip, s.issue, uncertain && s.wrap]}
+              accessibilityLabel={`${asked ? "Sign in to Flipkart for Minutes prices" : (issue?.address ?? (access === "retry" && !retrySetup ? `Retry ${name}` : state))}${uncertain ? `. ${UNCONFIRMED}` : ""}`}
+              style={[s.chip, s.issue, asked && s.signIn, uncertain && s.wrap]}
               onPress={() => openStore(provider)}
             >
               {content}
@@ -2486,6 +2495,7 @@ const s = StyleSheet.create({
     backgroundColor: c.surface,
   },
   issue: { backgroundColor: scheme === "light" ? "#FCE8E6" : "#382925" },
+  signIn: { borderRadius: 12 },
   chipText: { fontSize: 14, fontWeight: "600", color: c.muted, flexShrink: 1 },
   comparison: {
     marginTop: 6,
