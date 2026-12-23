@@ -22,6 +22,7 @@ import {
   startSearch,
 } from "./search";
 import {
+  anotherPlace,
   leftOut,
   NONE_CONFIRMED,
   noneConfirmed,
@@ -44,6 +45,8 @@ type Props = {
   ask: Ask | undefined;
   cart: CartItem[];
   connected: readonly Provider[];
+  /** Connected, but on another place, so nothing is searched there. */
+  elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   /** Unconfirmed only until their place is read again, so nothing found there is dropped yet. */
   rechecking?: readonly Provider[];
@@ -59,6 +62,7 @@ export function Assistant({
   ask,
   cart,
   connected,
+  elsewhere = [],
   unconfirmed,
   rechecking = [],
   add,
@@ -297,7 +301,9 @@ export function Assistant({
           )}
           {!connected.length && (
             <Text style={s.note}>
-              Connect stores on home to search your list.
+              {elsewhere.length
+                ? `${elsewhere.map(anotherPlace).join(". ")}.`
+                : "Connect stores on home to search your list."}
             </Text>
           )}
           {!!(busy || message) && (
@@ -322,9 +328,11 @@ export function Assistant({
                 <Text style={s.title}>{name}</Text>
                 {intent && (
                   <Text style={s.note}>
-                    {store
-                      ? `${targets.length ? "Pinned to" : "Connect"} ${STORES[store].name}`
-                      : "Auto-adjust"}
+                    {!store
+                      ? "Auto-adjust"
+                      : elsewhere.includes(store)
+                        ? anotherPlace(store)
+                        : `${targets.length ? "Pinned to" : "Connect"} ${STORES[store].name}`}
                   </Text>
                 )}
                 {intent ? (

@@ -3827,6 +3827,9 @@ for (const [opener, close] of [
   for (const both of [false, true])
     test(`an open sheet (${close}) ${both ? "keeps only the other store's price" : "closes"} once its store shows another place, also after the mark ends`, async (t) => {
       const ui = await inGurugram(t);
+      await openStores(ui);
+      const { look } = ui.list();
+      await ui.press("Close store list");
       await visitBlinkit(ui);
       await ui.search();
       await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
@@ -3836,11 +3839,12 @@ for (const [opener, close] of [
       await shows(ui, "blinkit", bagh);
       assert.doesNotMatch(ui.text(), /₹20/);
       assert.equal(has(ui, close), both);
-      if (!both) return;
-      const { connect } = ui.list?.() ?? {};
-      assert.equal(connect, undefined);
-      ui.endMark?.();
-      assert.match(ui.text(), /₹30/);
+      // The old price doesn't come back with the store.
+      await act(async () => look("blinkit"));
+      await shows(ui, "blinkit", undefined, "synced");
+      assert.equal(markedIn(ui), undefined);
+      assert.doesNotMatch(ui.text(), /₹20/);
+      assert.equal(has(ui, close), both);
     });
 
 test("another place outlasts a restart, a search, a refresh, time and a header that can't be read", async (t) => {
@@ -4256,6 +4260,65 @@ test("“Blinkit needs attention” leads to the page where its place is changed
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
   await ui.press(/ need attention$/);
   assert.match(ui.text(), /Set your delivery location on Blinkit to PIN/);
+});
+
+test("a list and a checkout say why a store that is elsewhere isn't asked, never that it isn't connected", async (t) => {
+  for (const stores of [["blinkit", "zepto"], ["blinkit"]]) {
+    const ui = await inGurugram(t, stores);
+    await visitBlinkit(ui, bagh);
+    await ui.press("Ask thriftto or paste a list");
+    await ui.change("Shopping list", "milk 500 ml on Blinkit");
+    await ui.press("Preview list");
+    const list = ui.text().slice(ui.text().lastIndexOf("Ask thriftto |"));
+    assert.match(list, new RegExp(showed("Blinkit")));
+    assert.doesNotMatch(list, /Connect (?:Blinkit|stores)/);
+    t.mock.timers.reset();
+  }
+  const ui = await mixedCart(t);
+  await visitBlinkit(ui);
+  await ui.press(/^View cart/);
+  await ui.press("Checkout on Blinkit");
+  await shows(ui, "blinkit", bagh);
+  await ui.press("Review on Blinkit");
+  assert.match(ui.text(), new RegExp(`${showed("Blinkit")}\\.`));
+  assert.doesNotMatch(ui.text(), /Connect Blinkit/);
+});
+
+test("a refresh that was asked for before the mark leaves out the store that is elsewhere", async (t) => {
+  const ui = await mixedCart(t);
+  await visitBlinkit(ui);
+  await ui.press(/^View cart/);
+  await ui.press("Refresh cart prices");
+  ui.label("Refresh prices (4 of 4 searches)");
+  await shows(ui, "blinkit", bagh);
+  await ui.press("Refresh prices (1 of 1 searches)");
+  assert.equal(pageOf(ui, "blinkit"), undefined);
+  assert.ok(pageOf(ui, "zepto"));
+});
+
+test("a refresh that was asked for only at a store that is elsewhere loads nothing", async (t) => {
+  const ui = await inGurugram(t);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
+  await ui.capture("zepto", []);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await visitBlinkit(ui);
+  await ui.press(/^View cart/);
+  await ui.press("Refresh cart prices");
+  await shows(ui, "blinkit", bagh);
+  assert.ok(!ui.labels().some((label) => /^Refresh/.test(label)));
+  assert.match(cartText(ui), /Not in the total/);
+  assert.equal(ui.webs().length, 0);
+});
+
+test("the count for a screen reader leaves out a store that is elsewhere", async (t) => {
+  const ui = await inGurugram(t);
+  await visitBlinkit(ui, bagh);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 10), milk("blinkit", 1, 12)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  assert.equal(ui.announced.at(-1), "1 prices from your stores");
 });
 
 test("a shopping list asks no store that is elsewhere", async (t) => {

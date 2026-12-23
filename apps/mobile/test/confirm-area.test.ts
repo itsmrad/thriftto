@@ -418,7 +418,7 @@ test("a neighbour city that addresses use too is doubtful, but its PIN or anothe
     for (const [city, pin, shown, otherPin] of [
       [a, pinA, b, pinB],
       [b, pinB, a, pinA],
-    ]) {
+    ] as const) {
       const from = `Sector 5, ${city}`;
       const why = `${city} reads ${shown}`;
       for (const text of [`Sector 5, ${shown}`, `8 mins\n${shown}`])

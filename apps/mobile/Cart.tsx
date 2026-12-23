@@ -415,12 +415,26 @@ export function CartSheet({
   const scope = JSON.stringify([pin, connected, cart.map((item) => item.key)]);
   const remaining =
     continuation?.scope === scope ? continuation.jobs : undefined;
-  const [approval, setApproval] = useState<
+  const [opened, setApproval] = useState<
     { refresh: RecheckJob[] } | { provider: Provider }
   >();
   const busy = !!running || refreshing;
   const now = useQuoteTime();
   const counted = cart.filter((item) => !elsewhere.includes(item.provider));
+  // A store may turn out to be elsewhere while the question is open: nothing is loaded there, or for its lines.
+  const refreshable =
+    opened && "refresh" in opened
+      ? opened.refresh.filter(
+          (job) =>
+            !elsewhere.includes(job.provider) &&
+            counted.some((item) => job.keys.includes(item.key)),
+        )
+      : undefined;
+  const approval = !refreshable
+    ? opened
+    : refreshable.length
+      ? { refresh: refreshable }
+      : undefined;
   const expired = counted.some((item) => !currentPrice(item, pin, now));
   const unset = PROVIDERS.filter(
     (provider) =>
@@ -576,9 +590,11 @@ export function CartSheet({
     if (run.current) return;
     setMessage("");
     if (!connected.includes(provider)) {
-      if (step)
-        return step.reply(`Connect ${STORES[provider].name} first.`, "blocked");
-      setMessage(`Connect ${STORES[provider].name} first.`);
+      const why = elsewhere.includes(provider)
+        ? `${anotherPlace(provider)}.`
+        : `Connect ${STORES[provider].name} first.`;
+      if (step) return step.reply(why, "blocked");
+      setMessage(why);
       return;
     }
     const pending = cart.filter(
