@@ -1382,6 +1382,21 @@ test("a block, a phase or a lane without its sector is never proven by name, at 
     ["5th Main Road, Bengaluru", "5th Main Road, Bengaluru", "560038"],
     ["Lane 4, Pune", "Lane 4, Pune, Maharashtra", "411038"],
     ["B, Noida", "B, Noida, Uttar Pradesh", "201301"],
+    // A number behind "No", and roads and houses that are only a number.
+    ["Gali No 5, New Delhi", "Gali No 5, New Delhi, Delhi", "110092"],
+    ["Street No. 4, New Delhi", "Street No. 4, New Delhi, Delhi", "110092"],
+    ["Lane No 3, Pune", "Lane No 3, Pune, Maharashtra", "411038"],
+    ["Road No 12, Hyderabad", "Road No 12, Hyderabad, Telangana", "500034"],
+    ["80 Feet Road, Bengaluru", "80 Feet Road, Bengaluru", "560038"],
+    ["2nd Cross Street, Chennai", "2nd Cross Street, Chennai", "600020"],
+    [
+      "4th Main 5th Cross, Bengaluru",
+      "4th Main 5th Cross, Bengaluru",
+      "560038",
+    ],
+    ["Tower 5, Gurugram", "Tower 5, Gurugram, Haryana", "122001"],
+    ["Plot 12, Gurugram", "Plot 12, Gurugram, Haryana", "122001"],
+    ["Zone 4, Jamshedpur", "Zone 4, Jamshedpur, Jharkhand", "831001"],
     // Rohini and Dwarka both have one.
     ["Sector 5, New Delhi", "Sector 5, New Delhi, Delhi", "110085"],
     ["Sector 5, Delhi", "Sector 5, Delhi", "110085"],
