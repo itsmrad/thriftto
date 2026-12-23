@@ -700,11 +700,14 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
-   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count.
+   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count,
+   * and so does one that the cart itself waits for.
    */
   const wanted = [
     ...rechecks,
-    ...queue.filter((store) => !cartOpen || placing.includes(store)),
+    ...queue.filter(
+      (store) => !cartOpen || placing.includes(store) || waking.includes(store),
+    ),
   ].filter(
     // They wait for the late page, not for a place: JioMart's setup stays alone, also beside it.
     (store) => !lateStore || (store !== lateStore && store !== "jiomart"),

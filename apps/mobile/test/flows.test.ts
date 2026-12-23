@@ -4247,6 +4247,10 @@ test("a refusal while Minutes switches the address ends the search", () => {
       "blocked",
     ],
     [
+      (web) => web.onHttpError({ nativeEvent: { url: to, statusCode: 503 } }),
+      "error",
+    ],
+    [
       (web) =>
         web.onShouldStartLoadWithRequest({
           url: "https://www.flipkart.com/challenge",
@@ -4382,7 +4386,7 @@ test("the development log tells Instamart's refusal from our own remembered paus
   };
   for (const hidden of [false, true]) {
     globals.__DEV__ = true;
-    for (const status of [403, 429])
+    for (const status of [401, 403, 429])
       assert.deepEqual(look("instamart", hidden, status), [
         `[thriftto-location] instamart main page refused status=${status}`,
         "[thriftto-location] instamart pause remembered",
@@ -4798,7 +4802,7 @@ test("Android adds from the kept Instamart page at the address the store moved i
 });
 
 test("Instamart backs off after a main-frame refusal without loading the next listing", () => {
-  for (const statusCode of [403, 429]) {
+  for (const statusCode of [401, 403, 429]) {
     const url = "https://www.swiggy.com/instamart/search?query=milk";
     const job = { kind: "search", id: "i", provider: "instamart", url };
     const report = test.mock.fn();
@@ -5970,6 +5974,7 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
   const two = now("B0ZORBLAX2", 2);
   const one = now("B0ZORBLAX1", 1);
   const asked: string[] = [];
+  let working = false;
   for (const items of [[two], [two, one]]) {
     const { renderer, find, press } = renderScreen(
       "Cart",
@@ -5978,6 +5983,9 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
         connected: ["amazon-now"],
         offers: [],
         update: async () => assert.fail("Nothing is being added"),
+        working: (on: boolean) => {
+          working = on;
+        },
       },
       {
         "./cart": {
@@ -5994,6 +6002,8 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
     press("Checkout on Amazon Now");
     await act(async () => find("approval").props.onConfirm());
     if (items.length === 1) {
+      // The stores' places are read and set again behind the open cart.
+      assert.equal(working, false);
       renderer.root.findByProps({
         children:
           "thriftto can add only 1 of each item at Amazon Now. Please add your 2 on its page.",
@@ -9064,7 +9074,7 @@ test("after a refusal or a 503 nothing is pressed on a page the user opened", ()
   free.load(uri);
   assert.match(free.scripts.join(""), /go to cart/i);
   act(() => free.renderer.unmount());
-  for (const status of [403, 429, 503]) {
+  for (const status of [401, 403, 429, 503]) {
     const now = nowSetup({ page, background: false });
     now.refuse(status);
     now.load(uri);
@@ -9122,7 +9132,7 @@ test("after a check page or a refusal Amazon Now is not tried on amazon.in", () 
     assert.equal(checked.searches.length, 0);
     act(() => checked.renderer.unmount());
   }
-  for (const status of [403, 429, 503])
+  for (const status of [401, 403, 429, 503])
     for (const hop of [false, true]) {
       const now = nowSetup();
       now.load(nowHomePage);
@@ -9250,7 +9260,7 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
 });
 
 test("after a refusal or a 503 the open Amazon Now page gets no script, until the user's own tap", () => {
-  for (const status of [403, 429, 503]) {
+  for (const status of [401, 403, 429, 503]) {
     const now = nowSetup({ background: false });
     now.refuse(status);
     now.load(nowHomePage);

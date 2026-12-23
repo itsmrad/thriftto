@@ -228,7 +228,7 @@ function noteRefusal(provider: Provider, refused: boolean) {
   return true;
 }
 const EMPTY = "about:blank";
-const refusedStatus = (status: number) => [403, 429].includes(status);
+const refusedStatus = (status: number) => [401, 403, 429].includes(status);
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
 }
@@ -2219,11 +2219,11 @@ function HiddenPage({
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
   const loads = useRef(0);
-  /** The switch met a refusal or a check, so the search page isn't loaded again. */
+  /** The switch met a refusal, a check or a 503, so the search page isn't loaded again. */
   const turnedBack = useRef(false);
-  function turnBack(reason: "blocked" | "captcha") {
+  function turnBack(reason: "blocked" | "captcha" | "error", statusCode = 0) {
     turnedBack.current = true;
-    report(job.id, { type: "error", url: job.url, reason });
+    report(job.id, { type: "error", url: job.url, reason, statusCode });
   }
   if (busy) return null;
   if (switching)
@@ -2242,7 +2242,9 @@ function HiddenPage({
         );
       },
       onHttpError: ({ nativeEvent }) => {
-        if (refusedStatus(nativeEvent.statusCode)) turnBack("blocked");
+        const { statusCode } = nativeEvent;
+        if (refusedStatus(statusCode)) turnBack("blocked");
+        else if (statusCode === 503) turnBack("error", statusCode);
       },
       onLoad: () => {
         if (turnedBack.current) return;

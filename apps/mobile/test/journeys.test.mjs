@@ -3628,10 +3628,10 @@ const failed = async (ui, web) => {
   await act(async () => web.onError({ nativeEvent: { url: web.source.uri } }));
 };
 /** The HTTP refusal, then whatever the refusal page goes on to do. */
-const limited = async (ui, web) => {
+const limited = async (ui, web, statusCode = 429) => {
   await act(async () =>
     web.onHttpError?.({
-      nativeEvent: { url: web.source.uri, statusCode: 429 },
+      nativeEvent: { url: web.source.uri, statusCode },
     }),
   );
   if (ui.webs().some((w) => w.source.uri === web.source.uri))
@@ -3692,11 +3692,12 @@ for (const state of ["captcha", "blocked"])
     if (state === "captcha") rows(ui, check);
     else refused(ui);
   });
-test("a 429 in the place step is not followed by a price check", async (t) => {
-  const ui = await syncEvery(t, limited);
-  assert.deepEqual(loadsByStore(ui), each(1));
-  refused(ui);
-});
+for (const status of [401, 429])
+  test(`a ${status} in the place step is not followed by a price check`, async (t) => {
+    const ui = await syncEvery(t, (ui, web) => limited(ui, web, status));
+    assert.deepEqual(loadsByStore(ui), each(1));
+    refused(ui);
+  });
 for (const page of ["captcha", "blocked"])
   test(`a price page read as "${page}" is not tried again`, async (t) => {
     const ui = await syncEvery(t, placed, priced(page));

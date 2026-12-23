@@ -820,6 +820,22 @@ test("restart: a place that is still there lets the saved prices of the cart cou
   assert.equal(times(ui, "blinkit"), 2);
 });
 
+test("restart: a cart refreshed during a sync of all stores gets its store's place, and doesn't wait for ever", async (t) => {
+  const ui = await cartRestarted(t, "blinkit");
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.press(/^View cart/);
+  await refreshCart(ui);
+  await ui.tick(1000);
+  assert.match(ui.text(), /Checking your area…/);
+  await finish(ui, "blinkit");
+  await ui.tick(1000);
+  assert.doesNotMatch(ui.text(), /Checking your area/);
+  // Only the store the cart waits for goes on behind it.
+  assert.ok(ui.webs().every((web) => web.source.uri.includes("blinkit")));
+});
+
 test("restart: stopping the cart while it waits loads no price", async (t) => {
   const ui = await cartRestarted(t, "blinkit");
   await ui.press(/^View cart/);
