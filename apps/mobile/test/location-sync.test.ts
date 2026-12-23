@@ -2910,6 +2910,32 @@ test("Instamart's search results are pressed, and never a row of the user's own"
   assert.deepEqual(found(saved[0][1], result).pressed, []);
 });
 
+test("after a PIN is typed at Instamart, no button that takes an address is pressed", () => {
+  const pressed = (button: string, provider: Provider = "instamart") =>
+    setUp(
+      `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input placeholder="Enter pin code" box="20 210 300 30"><div box="20 300 300 60">Home, Sample Area, Sample City 400001</div><button type="button" id="button" box="20 400 200 40">${button}</button></div>`,
+      provider,
+      undefined,
+      "/",
+      { target: { hasPoint: true, placed: true } },
+    );
+  for (const button of [
+    "Confirm location",
+    "Confirm address",
+    "Confirm",
+    "Submit address",
+    "Apply location",
+    "Deliver here",
+  ]) {
+    assert.deepEqual(pressed(button).pressed, [], button);
+    assert.equal(pressed(button).state, "manual", button);
+  }
+  // What only looks the PIN up is pressed as before, and so is the button at another store.
+  for (const button of ["Apply", "Check pincode", "Search"])
+    assert.deepEqual(pressed(button).pressed, ["button"], button);
+  assert.deepEqual(pressed("Confirm location", "jiomart").pressed, ["button"]);
+});
+
 test("a saved address at Instamart is never pressed, sent or logged, whatever becomes of the window", () => {
   // The list even holds the chosen area itself, in rows marked as a list to choose from.
   const list = savedList(

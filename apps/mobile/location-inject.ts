@@ -2482,6 +2482,14 @@ export function sync() {
               ) && !el.closest("a"),
           );
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
+            // Such a button may stand on a saved address: at Instamart it is the user's.
+            if (
+              target.provider === "instamart" &&
+              /\bconfirm\b|\b(?:submit|apply|go) (?:location|address)\b/.test(
+                words(label(buttons[0])),
+              )
+            )
+              return verdict("manual");
             if (costs.test(saying(root, target.locality)))
               return verdict("manual");
             applied = true;
