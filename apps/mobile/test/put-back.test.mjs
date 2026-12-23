@@ -332,3 +332,57 @@ test("Blinkit: a page that loads again after a refusal or a check is left alone"
       assert.equal(web(), undefined);
     });
 });
+
+/** Blinkit's bar with something else at its middle. */
+const barWith =
+  (middle) =>
+  ({ place }) =>
+    `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><div ${box(10, 4, 170, 20)}>Delivery in 8 minutes</div><div data-inner ${box(10, 28, 170, 20)}>${place}</div>${middle}</div>`;
+
+for (const [name, middle] of [
+  ["a sign-in button", "<button data-other>Login</button>"],
+  ["a sign-in text", "<span data-other>Login</span>"],
+  ["a button without words", "<button data-other></button>"],
+  ["a link", '<a data-other href="/offers">Deliver to more places</a>'],
+  ["a form", "<form data-other>Delivery</form>"],
+])
+  test(`${name} at the middle of the place control is never pressed`, () => {
+    const page = storePage("blinkit", {
+      head: barWith(
+        middle.replace("data-other", `data-other ${box(180, 0, 30, 56)}`),
+      ),
+    });
+    let pressed = false;
+    page.document
+      .querySelector("[data-other]")
+      .addEventListener("click", () => {
+        pressed = true;
+      });
+    // The second press goes to the line with the place.
+    assert.equal(look(page, "blinkit"), "synced");
+    assert.equal(pressed, false);
+  });
+
+test("a place control under a covering sheet is never pressed", () => {
+  const page = storePage("blinkit", {
+    extra: `<div data-cover ${box(0, 0, 390, 844)}>Get the app</div>`,
+  });
+  look(page, "blinkit");
+  assert.deepEqual(page.presses, []);
+});
+
+test("only a place that is surely another one asks for a new one; an unproven one stays unconfirmed", () => {
+  const end = (place, more) =>
+    look(
+      storePage("blinkit", { events: [], shown: { place } }),
+      "blinkit",
+      more,
+    );
+  assert.equal(end("Karol Bagh, New Delhi, Delhi, India"), "manual");
+  assert.equal(end("Sector 43, Gurugram, Haryana, India"), "unknown");
+  assert.equal(end("Old Delhi Road, Gurugram"), "unknown");
+  assert.equal(end("Select Location"), "unknown");
+  // "Done" on the store's page is the user's word, as before.
+  assert.equal(end(OLD, { check: true, done: true }), "unknown");
+  assert.equal(end(OLD, { check: true }), "manual");
+});

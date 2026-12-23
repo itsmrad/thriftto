@@ -591,27 +591,30 @@ function underFinger(control: HTMLElement, second: boolean) {
     box.top + box.height / 2,
   );
   if (!middle || !control.contains(middle)) return;
-  const line = visible("*", control)
-    .filter((el) => !el.children.length && label(el))
-    .at(-1);
-  const hit = (second && line) || middle;
-  // A drawing can't be clicked by a script, only what holds it.
-  const el = (hit.closest("svg")?.parentElement ?? hit) as HTMLElement;
-  const part = (selector: string) => {
-    const found = el.closest<HTMLElement>(selector);
-    return found !== control && control.contains(found) ? found : null;
+  const ours = (el: HTMLElement) => {
+    const part = (selector: string) => {
+      const found = el.closest<HTMLElement>(selector);
+      return found !== control && control.contains(found) ? found : null;
+    };
+    const button = part("button,[role=button]");
+    return (
+      !part("a[href],[role=link],input,select,textarea,form") &&
+      !/\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app)\b/i.test(
+        label(button ?? el),
+      ) &&
+      (!button ||
+        /\b(?:location|address|deliver\w*|pin ?code|\d{6})\b|,/i.test(
+          label(button),
+        ))
+    );
   };
-  const button = part("button,[role=button]");
-  return part("a[href],[role=link],input,select,textarea,form") ||
-    /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app)\b/i.test(
-      label(button ?? el),
-    ) ||
-    (button &&
-      !/\b(?:location|address|deliver\w*|pin ?code|\d{6})\b|,/i.test(
-        label(button),
-      ))
-    ? control
-    : el;
+  const line = visible("*", control)
+    .filter((el) => !el.children.length && label(el) && ours(el))
+    .at(-1);
+  // A drawing can't be clicked by a script, only what holds it.
+  const el = ((second && line) ||
+    (middle.closest("svg")?.parentElement ?? middle)) as HTMLElement;
+  return ours(el) ? el : control;
 }
 
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
