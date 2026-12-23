@@ -5591,6 +5591,58 @@ test("Zepto's row is pressed in its own list over the page, and not under a shee
   }
 });
 
+/** Zepto signed in: the window "Your Location" that a press on the header opens. GUESS: how it is built. */
+const zeptoSigned = (
+  field: string,
+  {
+    marks = 'data-testid="address-modal"',
+    more = "",
+    /** What stands for the field once its line is tapped. */
+    tapped = "",
+    /** Full screen, or with the header free. */
+    box = "0 0 400 800",
+    /** In how many looks the window only loads. */
+    late = 0,
+  } = {},
+) => {
+  const white = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
+  const typed: string[] = [];
+  const result = setUp(
+    '<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">Home, Other Area</h3></button></header><p box="20 70 150 20">Milk ₹27</p>',
+    "zepto",
+    undefined,
+    undefined,
+    {
+      after: (id, document) => {
+        // A second press shuts it.
+        const open = document.querySelector("#window");
+        if (id === "open" && open) open.remove();
+        else if (id === "open")
+          document.body.insertAdjacentHTML(
+            "beforeend",
+            `<div><div id="window" ${marks} box="${box}" style="${white}"><p box="20 110 300 30">Your Location</p><div id="search" box="20 160 360 40">${late ? "Loading" : field}</div><button id="gps" box="20 210 300 30">Use My Current Location</button><button id="add" box="20 245 300 30">Add New Address</button>${more}<div id="results" box="20 400 360 60"></div></div></div>`,
+          );
+        const search = document.querySelector("#search");
+        if (id === "line" && tapped && search) search.innerHTML = tapped;
+        // linkedom knows the attribute alone.
+        for (const field of document.querySelectorAll("input"))
+          field.readOnly = field.matches("[readonly]");
+      },
+      look: (document) => {
+        const search = document.querySelector("#search");
+        if (late && search && !--late) search.innerHTML = field;
+        const { value } = document.querySelector("input") ?? {};
+        const results = document.querySelector("#results");
+        if (!value || !results || typed.includes(value)) return;
+        typed.push(value);
+        results.innerHTML =
+          '<p box="20 400 300 20">Sample Area</p><p id="row" box="20 425 300 20">Sample City, Maharashtra, India</p>';
+      },
+    },
+  );
+  return { ...result, typed };
+};
+
 /** Zepto after our row was pressed, as seen on a phone: a line about the order, an address and one button. Its header then shows one part of the address. How the window is built isn't known. */
 const zeptoMap = ({
   marks = "",
@@ -5685,6 +5737,39 @@ test("a header of Zepto's that was the same before counts only once its last win
     assert.deepEqual(open.pressed, ["row", "last"]);
     assert.doesNotMatch(`${open.state}`, /synced|mapped/);
   }
+});
+
+test("Zepto's rows are read in its window whatever mark that has, and nothing else in it is pressed", () => {
+  const field =
+    '<input id="field" placeholder="Search a new address" box="20 160 360 40">';
+  const saved = (name: string, address: string) =>
+    `<div box="20 300 360 60"><p box="20 300 300 20">${name}</p><p id="own" box="20 325 300 20">${address}, India</p></div>`;
+  const ours = "Sample City, Maharashtra";
+  for (const marks of [
+    "",
+    'data-testid="places-page"',
+    'class="sheet"',
+    'role="dialog"',
+  ])
+    for (const more of [
+      "",
+      saved("Home", `Other Area, ${ours}`),
+      '<button type="button" id="last" box="20 700 360 50">Deliver here</button>',
+    ]) {
+      const { pressed, typed } = zeptoSigned(field, { marks, more });
+      assert.deepEqual(typed, ["Sample Area, Sample City"], marks);
+      assert.deepEqual(pressed, ["open", "row"], marks + more);
+    }
+  // Our own area among the user's addresses is theirs, before the typing and after it.
+  for (const more of [
+    saved("Sample Area", ours),
+    `<p box="20 280 300 20">Saved Addresses</p>${saved("Home", `Other Area, ${ours}`)}`,
+  ])
+    assert.deepEqual(
+      zeptoSigned(field, { marks: "", more }).pressed,
+      ["open"],
+      more,
+    );
 });
 
 test("Zepto's last window is the user's when it says or asks anything more, or our row didn't lead there", () => {
@@ -6553,12 +6638,15 @@ function watched(
 
 test("after a pick, Zepto's open list proves nothing, though no dialog marks it", () => {
   const proven = "Sector 5, Gurugram, Haryana 122009";
-  assert.deepEqual(
-    watched("zepto", [proven, proven, proven], {
-      over: '<div data-testid="address-modal" box="0 320 400 480">Your places</div>',
-    }).states,
-    [],
-  );
+  for (const over of [
+    '<div data-testid="address-modal" box="0 320 400 480">Your places</div>',
+    '<div box="0 320 400 480"><p box="20 330 300 30">Your Location</p></div>',
+  ])
+    assert.deepEqual(
+      watched("zepto", [proven, proven, proven], { over }).states,
+      [],
+      over,
+    );
 });
 
 for (const provider of PROVIDERS)
