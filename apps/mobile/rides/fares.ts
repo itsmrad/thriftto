@@ -1,14 +1,27 @@
 /** What a company's page said, checked again here, and how the screen orders and words it. */
 import {
   NO_SERVICE,
+  NOT_DRAWN,
   OTHER_PLACE,
   type RideAnswer,
   type RideFare,
+  type RideTrip,
+  TOO_MANY,
 } from "../../../packages/capture/src/rides/answer.ts";
+import { comparePlaces, type Find } from "./shown.ts";
 
 export type Status =
   | { state: "loading" }
-  | { state: "fares"; fares: RideFare[]; at: number }
+  | {
+      state: "fares";
+      fares: RideFare[];
+      at: number;
+      /** The page's own two addresses. They are shown beside its fares, always. */
+      pickup: string;
+      drop: string;
+      /** They aren't surely our places, so every fare says "Check the places". */
+      check: boolean;
+    }
   | { state: "changed"; code: string }
   | {
       state:
@@ -18,6 +31,9 @@ export type Status =
         | "sign-in"
         | "check"
         | "refused"
+        | "too-many"
+        | "limit"
+        | "down"
         | "closed"
         | "slow"
         | "offline";
@@ -67,6 +83,15 @@ function rideFare(value: unknown): RideFare | undefined {
   return { ...result, fare: { from: Number(from), to: Number(to) } };
 }
 
+function address(value: unknown) {
+  return typeof value === "string" &&
+    value.trim() &&
+    value.length <= 200 &&
+    !/[\p{Cc}\p{Bidi_Control}]/u.test(value)
+    ? value.trim()
+    : undefined;
+}
+
 function answerOf(value: unknown): RideAnswer {
   const { state, why, code, opensAt, data } = record(value);
   if (state === "empty" || state === "blocked") return { state };
@@ -84,7 +109,9 @@ function answerOf(value: unknown): RideAnswer {
   if (state === "closed")
     return { state, opensAt: typeof opensAt === "string" ? opensAt : null };
   if (state !== "ok") return BAD;
-  const list = record(data).fares;
+  const { fares: list, pickup: from, drop: to } = record(data);
+  const [pickup, drop] = [address(from), address(to)];
+  if (!pickup || !drop) return BAD;
   if (!Array.isArray(list) || !list.length || list.length > 12) return BAD;
   const fares = list.map(rideFare);
   // One row that isn't understood spoils the answer: a list short of a row would look complete.
@@ -95,7 +122,7 @@ function answerOf(value: unknown): RideAnswer {
     return BAD;
   if (!fares.some((fare) => fare.fare))
     return { state: "changed", code: "noFares" };
-  return { state, data: { fares } };
+  return { state, data: { pickup, drop, fares } };
 }
 
 /** `undefined` for a message that isn't ours; a broken one of ours reads nothing. */
@@ -109,51 +136,77 @@ export function pageMessage(raw: string): RideAnswer | undefined {
   }
 }
 
+const CODES: Partial<Record<string, Status>> = {
+  [NO_SERVICE]: { state: "no-service" },
+  [OTHER_PLACE]: { state: "other-place" },
+  [TOO_MANY]: { state: "too-many" },
+  [NOT_DRAWN]: { state: "slow" },
+};
+
 export function statusOf(answer: RideAnswer, at: number): Status {
   switch (answer.state) {
     case "ok":
-      return { state: "fares", fares: answer.data.fares, at };
+      return { state: "fares", ...answer.data, at, check: true };
     case "needs-user":
       return { state: answer.why === "sign-in" ? "sign-in" : "check" };
     case "blocked":
       return { state: "refused" };
     case "changed":
-      return answer.code === NO_SERVICE
-        ? { state: "no-service" }
-        : answer.code === OTHER_PLACE
-          ? { state: "other-place" }
-          : { state: "changed", code: answer.code };
+      return CODES[answer.code] ?? { state: "changed", code: answer.code };
     default:
       return { state: answer.state };
   }
 }
 
+/** Every company's fares pass here before they are shown: none for another place. */
+export async function placed(
+  status: Status,
+  trip: RideTrip,
+  find: Find,
+): Promise<Status> {
+  if (status.state !== "fares") return status;
+  const match = await comparePlaces(status, trip, find);
+  return match === "elsewhere"
+    ? { state: "other-place" }
+    : { ...status, check: match !== "same" };
+}
+
 export function httpStatus(code: number): Status {
   if (code === 401) return { state: "sign-in" };
-  if (code === 403 || code === 429) return { state: "refused" };
-  if (code >= 500) return { state: "offline" };
+  if (code === 403) return { state: "refused" };
+  if (code === 429) return { state: "too-many" };
+  if (code >= 500) return { state: "down" };
   return { state: "changed", code: `http${code}` };
 }
 
 export const WORDS: Record<Exclude<Status["state"], "fares">, string> = {
   loading: "Reading fares…",
   empty: "No fares for this trip.",
-  "no-service": "No ride service for this trip.",
-  "other-place": "Fare not read: the page chose another pickup or drop.",
+  "no-service":
+    "No fares: the page says it has no service for this trip right now.",
+  "other-place": "No fares: the page chose another pickup or drop than yours.",
   "sign-in": "Fare not read: the page wants a sign-in.",
   check: "Fare not read: the page is checking who is asking.",
   refused: "Refused to show fares. thriftto won't try again now.",
+  "too-many":
+    "The page says there were too many attempts. thriftto won't try again now.",
+  limit: "Not asked: thriftto has opened this page often enough for now.",
+  down: "Fare not read: the page isn't working right now.",
   changed: "Fare not read: the page isn't as expected.",
   closed: "Closed right now.",
   slow: "Fare not read: the page took too long.",
   offline: "Fare not read: couldn't reach the page. Check your connection.",
 };
 
+/** Beside every fare whose places aren't surely ours. */
+export const CHECK = "Check the places";
+
 export type Row = {
   key: string;
   company: string;
   fare: RideFare;
   at: number;
+  check: boolean;
 };
 
 /** By fare, rows without one last and never among the others. */

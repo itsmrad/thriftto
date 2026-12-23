@@ -12,9 +12,9 @@ import {
 } from "../../../packages/capture/test/ride-page.ts";
 import { pageScripts } from "../scripts/page-scripts.mjs";
 
-const scripts: Record<string, string> = pageScripts(
+const scripts = pageScripts(
   fileURLToPath(new URL("..", import.meta.url)),
-);
+) as Record<string, string>;
 const script = scripts.rapido ?? "";
 
 /** The built script on a page that changes at the given milliseconds. */
@@ -125,7 +125,7 @@ test("no service must stay; fares after it win", () => {
 test("a refusal, a check and a changed page are said once", () => {
   assert.deepEqual(
     said(run([[0, "<html><body>Too many attempts</body></html>"]])),
-    [[1500, "blocked", undefined]],
+    [[1500, "changed", "tooMany"]],
   );
   assert.deepEqual(
     said(run([[0, "<html><body>Verify you are human</body></html>"]])),

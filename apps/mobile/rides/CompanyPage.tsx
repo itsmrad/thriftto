@@ -10,6 +10,8 @@ import { radius, space, type } from "../tokens";
 import { Button, palette as c, Icon } from "../ui";
 import { mayUncover } from "./build.ts";
 import { ARM_MS, COVERED, cover, LIFT_MS } from "./cover.ts";
+import { WORDS } from "./fares.ts";
+import { loads } from "./memory.ts";
 import { placeLine } from "./places.ts";
 import { Web, webProps } from "./web.ts";
 
@@ -30,11 +32,13 @@ function Header({ name, leave }: { name: string; leave: () => void }) {
 }
 
 export function CompanyPage({
+  id,
   name,
   url,
   trip,
   leave,
 }: {
+  id: string;
   name: string;
   url: string;
   trip: RideTrip;
@@ -43,6 +47,9 @@ export function CompanyPage({
   const [state, dispatch] = useReducer(cover, COVERED);
   /** The page is made only once our window is over it. */
   const [ready, setReady] = useState(false);
+  const [load, setLoad] = useState<"asking" | "yes" | keyof typeof WORDS>(
+    "asking",
+  );
   const [armed, setArmed] = useState(false);
   const allowed = mayUncover(url);
   const open = state.step === "open";
@@ -53,6 +60,16 @@ export function CompanyPage({
     });
     return () => subscription.remove();
   }, []);
+  useEffect(() => {
+    if (!ready) return;
+    let here = true;
+    loads.take(id).then((stop) => {
+      if (here) setLoad(stop?.state ?? "yes");
+    });
+    return () => {
+      here = false;
+    };
+  }, [ready, id]);
   useEffect(() => {
     if (state.step === "lifting") {
       const timer = setTimeout(() => dispatch({ type: "lifted" }), LIFT_MS);
@@ -90,7 +107,7 @@ export function CompanyPage({
         accessibilityElementsHidden={!open}
         importantForAccessibility={open ? "auto" : "no-hide-descendants"}
       >
-        {ready && (
+        {load === "yes" && (
           <Web
             {...webProps(url)}
             onNavigationStateChange={(nav) => {
@@ -144,9 +161,11 @@ export function CompanyPage({
               ) : (
                 <>
                   <Text style={s.body}>
-                    Covered: nothing you tap reaches {name}'s page.
+                    {load === "yes" || load === "asking"
+                      ? `Covered: nothing you tap reaches ${name}'s page.`
+                      : WORDS[load]}
                   </Text>
-                  {allowed ? (
+                  {allowed && load === "yes" ? (
                     <Button
                       accessibilityLabel={`Book on ${name}'s page`}
                       onPress={() =>

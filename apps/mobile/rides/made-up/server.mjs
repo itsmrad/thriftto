@@ -1,6 +1,7 @@
 /**
  * Made-up ride companies and made-up places, on this machine only, for test builds. It logs
- * nothing about a trip. Each page counts every touch, key and scroll that reaches it.
+ * nothing about a trip. Each page counts every touch, key and scroll that reaches it. Alder's page
+ * is drawn the way Rapido's is and says nothing itself: the app's own reader reads it.
  *
  *   node apps/mobile/rides/made-up/server.mjs [port]     (CERT and KEY serve it sealed)
  *   /ctl?company=birch&mode=refused    /ctl shows modes, loads and what reached the pages
@@ -9,6 +10,12 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createSealed } from "node:https";
+import {
+  card,
+  farePage,
+  NO_SERVICE_PAGE,
+  WAITING,
+} from "../../../../packages/capture/test/ride-page.ts";
 
 export const MODES = [
   "normal",
@@ -18,8 +25,13 @@ export const MODES = [
   "sign-in",
   "check",
   "refused",
+  "too-many",
+  "down",
   "changed",
-  "other-place",
+  // The page shows its places in other words, in another city, or far from ours.
+  "own-words",
+  "other-city",
+  "far",
   "unread",
   "empty",
   "offline",
@@ -61,13 +73,19 @@ const PLACES = [
   ["Juniper Heights", "North End", "Exampur", 22.03, 80.13],
   ["Old Mill Station", "Canal Side", "Exampur", 22.04, 80.14],
   ["Nameless Junction", "Far Fields", "", 22.05, 80.15],
+  ["Distant Depot", "Last Stop", "Exampur", 22.25, 80.35],
 ];
 
 function places(query) {
-  const wanted = query.trim().toLowerCase();
+  const wanted = query
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter(Boolean);
   return {
     features: PLACES.filter(([name, area, city]) =>
-      `${name} ${area} ${city}`.toLowerCase().includes(wanted),
+      wanted.every((word) =>
+        `${name} ${area} ${city}`.toLowerCase().includes(word),
+      ),
     ).map(([name, area, city, latitude, longitude]) => ({
       type: "Feature",
       geometry: { type: "Point", coordinates: [longitude, latitude] },
@@ -88,10 +106,11 @@ function answer(company, mode) {
   if (mode === "sign-in") return { state: "needs-user", why: "sign-in" };
   if (mode === "check") return { state: "needs-user", why: "check" };
   if (mode === "changed") return { state: "changed", code: "noFares" };
-  if (mode === "other-place") return { state: "changed", code: "otherPlace" };
+  if (mode === "too-many") return { state: "changed", code: "tooMany" };
   if (mode === "empty") return { state: "empty" };
   return {
     state: "ok",
+    // The page puts in its two addresses.
     data: {
       // The last vehicle is shown, but its fare isn't readable.
       fares:
@@ -104,13 +123,41 @@ function answer(company, mode) {
   };
 }
 
+/** Alder's fares, as Rapido draws them. */
+function drawn(mode) {
+  const say = (words) =>
+    `<!doctype html><html><body><p>${words}</p></body></html>`;
+  if (mode === "no-service") return NO_SERVICE_PAGE;
+  if (mode === "sign-in") return say("Enter your mobile number");
+  if (mode === "check") return say("Verify you are human");
+  if (mode === "too-many") return say("Too many attempts");
+  if (mode === "empty") return WAITING;
+  const cards = [
+    ["Bike", "₹ 62 - ₹ 71"],
+    ["Auto", "₹ 95 - ₹ 110"],
+    ["Cab", "₹ 182 - ₹ 204"],
+  ].map(([name, price], i) =>
+    card(
+      name,
+      mode === "unread" && i === 2
+        ? `<div>${price}</div><div>4</div>`
+        : `<div>${mode === "changed" ? price.replaceAll("₹", "Rs") : price}</div>`,
+    ),
+  );
+  return farePage(cards.join(""), "", "");
+}
+
 function page(company, mode) {
   const { name } = COMPANIES[company];
-  const message = JSON.stringify({
-    type: "thriftto-page",
-    answer: answer(company, mode),
-  });
   const after = mode === "slow" ? 7000 : mode === "too-slow" ? 90_000 : 300;
+  const body = drawn(mode).match(/<body>([\s\S]*)<\/body>/)[1];
+  const post =
+    company === "alder"
+      ? `document.getElementById("own").innerHTML = ${JSON.stringify(body)};
+for (const input of document.querySelectorAll("#own input")) input.value = shown[input.name];`
+      : `const answer = ${JSON.stringify(answer(company, mode))};
+if (answer.data) Object.assign(answer.data, shown);
+window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: "thriftto-page", answer }));`;
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${name} (made up)</title>
@@ -121,24 +168,30 @@ p{margin:8px 0}
 #count{padding:12px;border:2px solid #111;font-weight:700}
 button,input{font:inherit;width:100%;box-sizing:border-box;padding:16px;margin:8px 0;border:2px solid #111;border-radius:8px;background:#fff;color:#111}
 button{background:#111;color:#fff}
+.card-wrap{display:flex;justify-content:space-between;padding:12px 0}
+img{display:none}
 .tall{height:900px}
 </style>
 <h1>${name}</h1>
 <p>Made-up company. Nothing here is real and no ride can be booked.</p>
-<p>From: <b id="from"></b></p>
-<p>To: <b id="to"></b></p>
 <p id="count">Reached this page: 0</p>
 <button type="button" id="book">Book a made-up ride</button>
 <input aria-label="A field on the page" placeholder="A field on the page">
 <p id="booked"></p>
-<button type="button">Another made-up button</button>
+<div id="own"></div>
 <div class="tall"></div>
 <button type="button">Bottom of the page</button>
 <script>
 let trip = [];
 try { trip = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch {}
-document.getElementById("from").textContent = trip[0] || "not given";
-document.getElementById("to").textContent = trip[1] || "not given";
+const mode = ${JSON.stringify(mode)};
+const end = ", Example Pradesh 500001, India";
+const shown = {
+  pickup: (mode === "own-words" ? "Hall 2, " : "") + trip[0] + end,
+  drop: mode === "far" ? "Distant Depot, Last Stop, Exampur" + end
+    : mode === "other-city" ? "Juniper Heights, Sampleton" + end
+    : trip[1] + end,
+};
 let reached = 0;
 function note(event) {
   reached += 1;
@@ -151,7 +204,7 @@ addEventListener("scroll", note, { passive: true });
 document.getElementById("book").addEventListener("click", () => {
   document.getElementById("booked").textContent = "The page's own button was pressed. Nothing was booked.";
 });
-setTimeout(() => window.ReactNativeWebView && window.ReactNativeWebView.postMessage(${JSON.stringify(message)}), ${after});
+setTimeout(() => { ${post} }, ${after});
 </script></html>`;
 }
 
@@ -204,6 +257,8 @@ export function madeUpServer(options = {}) {
     if (mode === "offline") return request.socket.destroy();
     if (mode === "refused")
       return send(403, "text/html", "<!doctype html><p>Refused.</p>");
+    if (mode === "down")
+      return send(503, "text/html", "<!doctype html><p>Down.</p>");
     return send(200, "text/html", page(company, mode));
   };
   return options.cert

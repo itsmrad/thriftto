@@ -2,6 +2,7 @@ import {
   NO_SERVICE,
   NOT_DRAWN,
   type RideAnswer,
+  TOO_MANY,
 } from "../../../packages/capture/src/rides/answer.ts";
 import { readRapido } from "../../../packages/capture/src/rides/rapido.ts";
 
@@ -37,7 +38,7 @@ function start() {
     }
     const still = now - since;
     const settled =
-      answer.state !== "changed"
+      answer.state !== "changed" || answer.code === TOO_MANY
         ? still >= STILL_MS
         : answer.code === NO_SERVICE && still >= NO_SERVICE_MS;
     if (settled || now - started >= LIMIT_MS) {

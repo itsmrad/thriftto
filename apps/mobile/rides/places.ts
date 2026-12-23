@@ -34,8 +34,8 @@ function part(...values: unknown[]) {
   return "";
 }
 
-/** Photon's features or Nominatim's rows, India only. */
-export function ridePlaces(data: unknown): RidePlace[] {
+/** Every place in Photon's features or Nominatim's rows, India only. */
+export function everyPlace(data: unknown): RidePlace[] {
   const features = record(data).features;
   const rows = Array.isArray(features)
     ? features
@@ -74,18 +74,23 @@ export function ridePlaces(data: unknown): RidePlace[] {
     ]
       .map((value) => part(value))
       .find((value) => value && value !== name && value !== city);
-    const place: RidePlace = {
+    out.push({
       name,
       area: area ?? "",
       city,
       state: part(props.state),
       ...point,
-    };
-    if (!out.some((other) => placeLine(other) === placeLine(place)))
-      out.push(place);
-    if (out.length === 6) break;
+    });
   }
   return out;
+}
+
+/** The list a person chooses from: no line twice. */
+export function ridePlaces(data: unknown) {
+  const lines = new Map<string, RidePlace>();
+  for (const place of everyPlace(data))
+    if (!lines.has(placeLine(place))) lines.set(placeLine(place), place);
+  return [...lines.values()].slice(0, 6);
 }
 
 /** Name, area and city: what tells two places with one name apart. */
@@ -111,6 +116,7 @@ export async function searchPlaces(
   submitted: boolean,
   request: typeof fetch = fetch,
   origin = madeUp,
+  read = ridePlaces,
 ): Promise<RidePlace[] | "failed"> {
   const query = searchable(input);
   if (!query) return [];
@@ -128,7 +134,7 @@ export async function searchPlaces(
         redirect: "error",
         headers: { "User-Agent": mapAgent, Accept: "application/json" },
       });
-      if (response.ok) return ridePlaces(await response.json());
+      if (response.ok) return read(await response.json());
     } catch {
     } finally {
       clearTimeout(timer);
@@ -150,4 +156,22 @@ export async function searchPlaces(
   return lookup(
     `https://nominatim.openstreetmap.org/search?${params}&format=jsonv2&addressdetails=1&accept-language=en&countrycodes=in&limit=5`,
   );
+}
+
+/** Where a page's own words lie: the same search and limits, only the first service. */
+export async function findPlaces(
+  words: string,
+  signal: AbortSignal,
+  request: typeof fetch = fetch,
+  origin = madeUp,
+) {
+  const found = await searchPlaces(
+    words,
+    signal,
+    false,
+    request,
+    origin,
+    everyPlace,
+  );
+  return found === "failed" ? [] : found;
 }

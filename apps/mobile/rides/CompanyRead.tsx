@@ -1,30 +1,66 @@
 /** One load of one company's page, out of sight and out of reach: read it, then close it. */
-import { useEffect, useEffectEvent, useRef } from "react";
+import { fetch } from "expo/fetch";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { httpStatus, pageMessage, type Status, statusOf } from "./fares.ts";
+import type { RideTrip } from "../../../packages/capture/src/rides/answer.ts";
+import {
+  httpStatus,
+  pageMessage,
+  placed,
+  type Status,
+  statusOf,
+} from "./fares.ts";
+import { loads } from "./memory.ts";
+import { findPlaces } from "./places.ts";
 import { sameOrigin, Web, webProps } from "./web.ts";
 
-export const READ_LIMIT_MS = 20_000;
+/** Longer than the page script's own limit. */
+export const READ_LIMIT_MS = 25_000;
 
 export function CompanyRead({
+  id,
   url,
+  trip,
   script,
   done,
 }: {
+  id: string;
   url: string;
+  trip: RideTrip;
   script: string;
   done: (status: Status) => void;
 }) {
+  const [allowed, setAllowed] = useState(false);
   const answered = useRef(false);
-  const finish = useEffectEvent((status: Status) => {
-    if (answered.current) return;
+  const gone = useRef<AbortController>(undefined);
+  /** The first answer counts. A trip changed meanwhile takes this whole reading with it. */
+  const finish = useEffectEvent(async (status: Status) => {
+    const signal = gone.current?.signal;
+    if (answered.current || !signal) return;
     answered.current = true;
-    done(status);
+    setAllowed(false);
+    void loads.ended(id, status);
+    const result = await placed(status, trip, (words) =>
+      findPlaces(words, signal, fetch as unknown as typeof globalThis.fetch),
+    );
+    if (!signal.aborted) done(result);
   });
   useEffect(() => {
+    const controller = new AbortController();
+    gone.current = controller;
+    loads.take(id).then((stop) => {
+      if (controller.signal.aborted) return;
+      if (stop) finish(stop);
+      else setAllowed(true);
+    });
+    return () => controller.abort();
+  }, [id]);
+  useEffect(() => {
+    if (!allowed) return;
     const timer = setTimeout(() => finish({ state: "slow" }), READ_LIMIT_MS);
     return () => clearTimeout(timer);
-  }, []);
+  }, [allowed]);
+  if (!allowed) return null;
   return (
     <View
       style={s.away}

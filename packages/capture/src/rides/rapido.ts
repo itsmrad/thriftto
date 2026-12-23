@@ -10,6 +10,7 @@ import {
   NOT_DRAWN,
   type RideAnswer,
   type RideFare,
+  TOO_MANY,
 } from "./answer.js";
 
 const N = String.raw`([1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d?(?:,\d{2})*,\d{3})`;
@@ -158,8 +159,8 @@ function addressIn(doc: Document, name: "pickup" | "drop") {
 export function readRapido(doc: Document): RideAnswer {
   // biome-ignore lint/performance/useDomNodeTextContent: it leaves out hidden text and scripts.
   const text = doc.body?.innerText ?? "";
-  if (/too many (?:attempts|requests)|access denied/i.test(text))
-    return { state: "blocked" };
+  if (/too many (?:attempts|requests)/i.test(text)) return changed(TOO_MANY);
+  if (/access denied/i.test(text)) return { state: "blocked" };
   if (
     /verify (?:that )?you are|are you (?:a )?(?:human|robot)|solve (?:the|this) captcha|checking your browser|unusual traffic/i.test(
       text,

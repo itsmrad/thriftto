@@ -40,7 +40,7 @@ export type RidePage = { pickup: string; drop: string; fares: RideFare[] };
  *   company, so no trip is handed to a page script.
  * - `empty`: the page itself says there is nothing.
  * - `needs-user`: `sign-in`, or `check` for a checking page.
- * - `blocked`: refused, or too many attempts.
+ * - `blocked`: refused.
  * - `changed`: not understood, so no fare. `code` says why; see the two below.
  */
 export type RideAnswer = PageAnswer<RidePage>;
@@ -50,6 +50,8 @@ export const OTHER_PLACE = "otherPlace";
 /** `changed` code: the page shows that it serves no ride for this trip. */
 export const NO_SERVICE = "noService";
 
+/** `changed` code: the page says there were too many attempts. */
+export const TOO_MANY = "tooMany";
 /** `changed` code: nothing to read was drawn yet, or in time. */
 export const NOT_DRAWN = "notDrawn";
 

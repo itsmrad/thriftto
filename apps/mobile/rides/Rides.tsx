@@ -20,6 +20,7 @@ import { CompanyPage } from "./CompanyPage.tsx";
 import { CompanyRead } from "./CompanyRead.tsx";
 import { type Company, companies } from "./companies.ts";
 import {
+  CHECK,
   fareText,
   lowest,
   type Row,
@@ -28,14 +29,11 @@ import {
   sortRows,
   WORDS,
 } from "./fares.ts";
+import { rests } from "./loads.ts";
 import { PlaceField } from "./PlaceField.tsx";
 import { placeLine } from "./places.ts";
 
 type Search = { n: number; trip: RideTrip };
-
-/** A refusal or a check ends the asking: a refresh leaves such a company alone. */
-const stopped = (status: Status | undefined) =>
-  status?.state === "refused" || status?.state === "check";
 
 function RidesScreen({ close }: { close: () => void }) {
   const reduced = useReducedMotion();
@@ -56,17 +54,12 @@ function RidesScreen({ close }: { close: () => void }) {
   }
   function compare() {
     if (!pickup || !drop || same) return;
-    setStatuses((before) =>
+    // After a refusal or a check, and at the limit, CompanyRead loads nothing and says why.
+    setStatuses(
       Object.fromEntries(
         all
           .filter((company) => company.reads)
-          .map((company): [string, Status] => {
-            const last = before[company.id];
-            return [
-              company.id,
-              last && stopped(last) ? last : { state: "loading" },
-            ];
-          }),
+          .map((company) => [company.id, { state: "loading" }]),
       ),
     );
     setSearch((last) => ({ n: (last?.n ?? 0) + 1, trip: { pickup, drop } }));
@@ -83,6 +76,7 @@ function RidesScreen({ close }: { close: () => void }) {
             company: company.id,
             fare,
             at: status.at,
+            check: status.check,
           });
     }
   const loading =
@@ -104,6 +98,8 @@ function RidesScreen({ close }: { close: () => void }) {
             company.url && statuses[company.id]?.state === "loading" ? (
               <CompanyRead
                 key={`${company.id}:${search.n}`}
+                id={company.id}
+                trip={search.trip}
                 url={company.url(search.trip)}
                 script={company.script}
                 done={(status) =>
@@ -118,6 +114,7 @@ function RidesScreen({ close }: { close: () => void }) {
         {page?.url && search ? (
           <CompanyPage
             key={page.url(search.trip)}
+            id={page.id}
             name={page.name}
             url={page.url(search.trip)}
             trip={search.trip}
@@ -179,6 +176,24 @@ function RidesScreen({ close }: { close: () => void }) {
               )}
               {search && (
                 <View>
+                  {all.map((company) => {
+                    const status = statuses[company.id];
+                    if (status?.state !== "fares") return null;
+                    return (
+                      <View key={company.id} accessible style={s.places}>
+                        <Text style={s.under}>
+                          {company.name}'s fares are for its own two addresses:
+                        </Text>
+                        <Text style={s.address}>From {status.pickup}</Text>
+                        <Text style={s.address}>To {status.drop}</Text>
+                        {status.check && (
+                          <Text style={s.check}>
+                            {CHECK}: they may not be the ones you chose.
+                          </Text>
+                        )}
+                      </View>
+                    );
+                  })}
                   {sortRows(rows).map((row) => {
                     const company = byId(row.company);
                     const fare = row.fare.fare;
@@ -192,16 +207,18 @@ function RidesScreen({ close }: { close: () => void }) {
                       .filter(Boolean)
                       .join(" · ");
                     const amount = fare ? fareText(fare) : "Fare not read";
+                    const check = row.check && fare ? CHECK : "";
                     return (
                       <Button
                         key={row.key}
-                        accessibilityLabel={`${company?.name}, ${words}, ${amount}, ${readAt(row.at)}. Open its page`}
+                        accessibilityLabel={`${company?.name}, ${words}, ${amount}, ${check && `${check}, `}${readAt(row.at)}. Open its page`}
                         onPress={() => setPage(company)}
                         style={s.row}
                       >
                         <View style={s.grow}>
                           <Text style={s.name}>{company?.name}</Text>
                           <Text style={s.under}>{words}</Text>
+                          {!!check && <Text style={s.check}>{check}</Text>}
                         </View>
                         <View style={s.end}>
                           <Text style={fare ? s.fare : s.under}>{amount}</Text>
@@ -218,7 +235,8 @@ function RidesScreen({ close }: { close: () => void }) {
                     const words = status ? WORDS[status.state] : company.note;
                     const opens =
                       !!company.url &&
-                      !stopped(status) &&
+                      !rests(status) &&
+                      status?.state !== "limit" &&
                       status?.state !== "loading";
                     const body = (
                       <View key="body" style={s.grow}>
@@ -334,6 +352,14 @@ const s = StyleSheet.create({
   },
   name: { ...type.bodyStrong, color: c.ivory },
   under: { ...type.meta, color: c.muted },
+  places: {
+    gap: space.xs,
+    paddingVertical: space.m,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+  },
+  address: { ...type.meta, color: c.ivory },
+  check: { ...type.meta, color: c.amber },
   changeText: {
     ...type.label,
     color: c.ivory,

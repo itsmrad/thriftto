@@ -1,4 +1,8 @@
-import type { RideTrip } from "../../../packages/capture/src/rides/answer.ts";
+import type {
+  RidePlace,
+  RideTrip,
+} from "../../../packages/capture/src/rides/answer.ts";
+import { pageScripts } from "../capture.bundle.ts";
 import { madeUp } from "./build.ts";
 import { placeLine } from "./places.ts";
 
@@ -23,18 +27,32 @@ const none = (id: string, name: string): Company => ({
   note: `${name} fares aren't available in thriftto yet.`,
 });
 
+/** Its page takes a place only as "name,city": its own script has no place for a point. */
+const words = ({ name, city }: RidePlace) =>
+  encodeURIComponent(`${name.replace(/[,/\\]+/g, " ")},${city}`);
+
+const rapido: Company = {
+  id: "rapido",
+  name: "Rapido",
+  reads: true,
+  script: pageScripts.rapido ?? "",
+  note: "",
+  url: ({ pickup, drop }) =>
+    `https://m.rapido.bike/unup-home/seo/${words(pickup)}/${words(drop)}?version=v3`,
+};
+
 /**
- * A build with a made-up server shows the made-up companies and loads no company's page; every
- * other build has none of them.
+ * A build with a made-up server shows the made-up companies and loads no real company's page;
+ * every other build has none of them.
  */
 export function companies(origin = madeUp): Company[] {
-  if (!origin)
-    return [none("rapido", "Rapido"), none("ola", "Ola"), none("uber", "Uber")];
+  if (!origin) return [rapido, none("ola", "Ola"), none("uber", "Uber")];
   const demo = (id: string, name: string): Company => ({
     id,
     name,
     reads: true,
-    script: "",
+    // Alder's page is drawn as Rapido's is, so the real reader is tried on it.
+    script: id === "alder" ? (pageScripts.rapido ?? "") : "",
     note: "",
     // The trip rides in the fragment, which no server is sent.
     url: ({ pickup, drop }) =>
@@ -45,5 +63,6 @@ export function companies(origin = madeUp): Company[] {
     demo("birch", "Birch"),
     demo("cedar", "Cedar"),
     none("ola", "Ola"),
+    none("uber", "Uber"),
   ];
 }

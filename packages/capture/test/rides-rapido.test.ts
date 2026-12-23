@@ -267,14 +267,11 @@ test("waiting, no service, sign-in, a check and a refusal each say so", () => {
       state: "needs-user",
       why: "check",
     });
-  for (const words of [
-    "Too many attempts. Try later.",
-    "Too many requests",
-    "Access Denied",
-  ])
-    assert.deepEqual(read(FULL.replace("</body>", `<p>${words}</p></body>`)), {
-      state: "blocked",
-    });
+  const saying = (words: string) =>
+    FULL.replace("</body>", `<p>${words}</p></body>`);
+  assert.equal(code(saying("Too many attempts. Try later.")), "tooMany");
+  assert.equal(code(saying("Too many requests")), "tooMany");
+  assert.equal(code(saying("Access Denied")), "blocked");
 });
 
 test("Logout in the menu is no sign of a sign-in", () => {
