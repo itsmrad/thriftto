@@ -100,7 +100,15 @@ function StoreStrip({
                     s.status,
                     { backgroundColor: on ? c.green : c.amber },
                   ]}
-                />
+                >
+                  {on ? (
+                    <Icon name="check" size={12} color={c.onGreen} />
+                  ) : (
+                    <Text allowFontScaling={false} style={s.alert}>
+                      !
+                    </Text>
+                  )}
+                </View>
               )}
               <Text numberOfLines={1} style={[s.storeName, !on && s.muted]}>
                 {typeof state === "object"
@@ -193,7 +201,7 @@ export function Home({
                         accessibilityIgnoresInvertColors
                       />
                     ) : (
-                      <Icon name="bag" size={28} color="#949C9B" />
+                      <Icon name="bag" size={28} color={c.blank} />
                     )}
                   </View>
                   <Text numberOfLines={2} style={s.againName}>
@@ -281,14 +289,17 @@ const s = StyleSheet.create({
   off: { opacity: 0.45 },
   status: {
     position: "absolute",
-    top: 40,
+    top: 36,
     right: 0,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     borderWidth: 2,
     borderColor: c.ink,
+    alignItems: "center",
+    justifyContent: "center",
   },
+  alert: { fontSize: 11, lineHeight: 14, fontWeight: "700", color: c.onGreen },
   storeName: { ...t.micro, color: c.ivory, textAlign: "center" },
   muted: { color: c.muted },
   intro: {

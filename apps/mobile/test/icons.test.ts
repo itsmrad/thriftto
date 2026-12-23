@@ -35,3 +35,7 @@ test("every app icon in app.json is a square 1024 PNG", () => {
     assert.equal(png.includes("tRNS"), false, `${field} has transparency`);
   }
 });
+
+test("the white letter of the Android icon stands on black", () => {
+  assert.equal(expo.android.adaptiveIcon?.backgroundColor, "#000000");
+});

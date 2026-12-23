@@ -22,14 +22,16 @@ import * as shopping from "../shopping.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
-function loadUiButton(native: Record<string, unknown>) {
+function loadUi(native: Record<string, unknown>) {
   const source = readFileSync(new URL("../ui.tsx", import.meta.url), "utf8");
   const { code } = transformSync(source, {
     loader: "tsx",
     jsx: "automatic",
     format: "cjs",
   });
-  const module = { exports: {} as { Button: ComponentType } };
+  const module = {
+    exports: {} as { Button: ComponentType; palette: Record<string, string> },
+  };
   runInNewContext(code, {
     module,
     exports: module.exports,
@@ -56,8 +58,9 @@ function loadUiButton(native: Record<string, unknown>) {
                       ? { default: "Svg", Path: "Path" }
                       : {},
   });
-  return module.exports.Button;
+  return module.exports;
 }
+const loadUiButton = (native: Record<string, unknown>) => loadUi(native).Button;
 const iosNative = {
   Pressable: "Pressable",
   Platform: { OS: "ios" },
@@ -209,7 +212,6 @@ function loadScreen(
       Button: realButton ?? "button",
       Bar: "bar",
       Icon: "icon",
-      Mark: "mark",
       Material: "material",
       Sheet: "sheet",
       Skeleton: "skeleton",
@@ -6646,6 +6648,87 @@ test("large text moves a Home heading's action below instead of squeezing the ti
   assert.equal(column?.props.style.flexGrow, 1);
   assert.equal(column?.parent?.props.style.flexWrap, "wrap");
   act(() => renderer.unmount());
+});
+
+test("a store's state on Home isn't said by colour alone", () => {
+  const { renderer } = renderScreen(
+    "Home",
+    {
+      width: 343,
+      states: { blinkit: "connected", zepto: "address" },
+      connected: ["blinkit"],
+      recent: [],
+    },
+    {},
+    "Home",
+  );
+  const store = (name: string) =>
+    renderer.root.findByProps({ accessibilityLabel: name });
+  const checks = (name: string) =>
+    store(name).findAll((node) => node.props.name === "check").length;
+  const alerts = (name: string) =>
+    store(name).findAll(
+      (node) => String(node.type) === "Text" && node.props.children === "!",
+    ).length;
+  const [on, attention, off] = [
+    "Blinkit, connected",
+    "Zepto, needs attention",
+    "BigBasket, not connected",
+  ] as const;
+  assert.deepEqual([checks(on), alerts(on)], [1, 0]);
+  assert.deepEqual([checks(attention), alerts(attention)], [0, 1]);
+  assert.deepEqual([checks(off), alerts(off)], [0, 0]);
+  act(() => renderer.unmount());
+});
+
+test("a loaded picture stands on white, a missing one doesn't, in dark", () => {
+  const { dark } = require("../tokens.ts").themes;
+  const { renderer, find } = renderScreen(
+    "ProductImage",
+    { provider: "blinkit", uri: "https://cdn.grofers.com/milk.jpg" },
+    { "./ui": { palette: dark, Icon: "icon" } },
+    "ProductImage",
+  );
+  const ground = () =>
+    iosNative.StyleSheet.flatten(find("View").props.style).backgroundColor;
+  assert.equal(ground(), dark.tile);
+  assert.equal(find("icon").props.color, dark.blank);
+  act(() => find("Image").props.onLoad());
+  assert.equal(ground(), "#FFFFFF");
+  act(() => find("Image").props.onError());
+  assert.equal(ground(), dark.tile);
+  act(() => renderer.unmount());
+});
+
+test("Android shows selected words and a pressed button through a see-through colour", () => {
+  for (const mode of ["light", "dark"] as const) {
+    const { Button, palette } = loadUi({
+      ...iosNative,
+      Platform: { OS: "android" },
+      Appearance: { getColorScheme: () => mode },
+    });
+    const { ivory, onGreen } = require("../tokens.ts").themes[mode];
+    assert.equal(palette.selection, `${ivory}40`, `${mode} selection`);
+    const ripple = (style: object) => {
+      let renderer!: ReactTestRenderer;
+      act(() => {
+        renderer = create(
+          createElement(Button as ComponentType<{ style: object }>, { style }),
+        );
+      });
+      const { color } = renderer.root.find(
+        (node) => String(node.type) === "Pressable",
+      ).props.android_ripple;
+      act(() => renderer.unmount());
+      return color;
+    };
+    assert.equal(ripple({}), `${ivory}40`, `${mode} plain button`);
+    assert.equal(
+      ripple({ backgroundColor: palette.green }),
+      `${onGreen}40`,
+      `${mode} filled button`,
+    );
+  }
 });
 
 test("round button ends don't cut the guest sign-in line or a wrapped filled button", () => {
