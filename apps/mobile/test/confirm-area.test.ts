@@ -8,6 +8,7 @@ import {
   type Header,
   parseHeader,
   placeOf,
+  withCity,
 } from "../confirm-area.ts";
 import { pinFits } from "../place-words.ts";
 
@@ -637,4 +638,26 @@ test("only a whole answer of the page is a header", () => {
     JSON.stringify({ ...good, label: undefined }),
   ])
     assert.equal(parseHeader(bad), null, bad);
+});
+
+test("a missing city is added behind the typed area, and nothing typed is changed", () => {
+  assert.equal(withCity("DLF Phase 5", "Gurugram"), "DLF Phase 5, Gurugram");
+  assert.equal(withCity("DLF Phase 5, ", "Gurugram"), "DLF Phase 5, Gurugram");
+  assert.equal(withCity("Main Market", "Smalltown"), "Main Market, Smalltown");
+  for (const [text, city] of [
+    // The same city, also under its other name, and another one: the user's word stays.
+    ["DLF Phase 5, Gurugram", "Gurugram"],
+    ["DLF Phase 5 Gurgaon", "Gurugram"],
+    ["DLF Phase 5, gurugram", "Gurgaon"],
+    ["Sector 18, Noida", "Gurugram"],
+    // A city that isn't in the list.
+    ["Main Market, smalltown", "Smalltown"],
+    ["DLF Phase 5", ""],
+    ["", "Gurugram"],
+    ["122002", "Gurugram"],
+    // Longer than the box takes.
+    ["A".repeat(75), "Gurugram"],
+  ] as const)
+    assert.equal(withCity(text, city), text);
+  assert.equal(withCity("A".repeat(70), "Gurugram").length, 80);
 });

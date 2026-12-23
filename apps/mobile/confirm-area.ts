@@ -121,6 +121,29 @@ function citiesIn(text: string) {
   });
 }
 
+/** The text names a known city, by any of its names, or the one a look-up found. */
+export function hasCity(text: string, found: string) {
+  const city = words(found);
+  return (
+    citiesIn(text).length > 0 ||
+    (!!city && ` ${words(text)} `.includes(` ${city} `))
+  );
+}
+/** A typed area with the city a look-up found. It only adds to what the user typed, and only a missing city. */
+export function withCity(text: string, found: string) {
+  const base = text.replace(/[\s,]+$/, "");
+  const full = `${base}, ${found}`;
+  // An area longer than 80 characters isn't restored.
+  return found &&
+    /\p{L}/u.test(text) &&
+    // A second part may be the user's own town: a city behind it could never be proven.
+    !base.includes(",") &&
+    !hasCity(text, found) &&
+    full.length <= 80
+    ? full
+    : text;
+}
+
 const commaParts = (text: string) => text.split(/[,⌄|•·]/);
 // What stands before the place on its line. A line break alone ends no part: "Delhi" over "Road" is one road.
 const lead =

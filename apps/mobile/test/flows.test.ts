@@ -142,6 +142,7 @@ function loadScreen(
     "react-native": {
       AppState: iosNative.AppState,
       Linking: overrides.Linking,
+      AppState: { currentState: "active" },
       StyleSheet: { create: (styles: unknown) => styles },
       View: "View",
       Image: "Image",
@@ -1476,6 +1477,209 @@ test("default location saves area, display fields and PIN before store sync", ()
     { locality: "Sample Area", pin: "400001", label: "Home", unit: "Test" },
   );
   act(() => renderer.unmount());
+});
+
+/** The address form on a made-up phone. Both look-ups end at `answer`. */
+function addressForm(answer: () => unknown) {
+  const select = test.mock.fn();
+  const point = { latitude: 28, longitude: 77 };
+  const { renderer, press } = renderScreen(
+    "App",
+    { select, reduced: true },
+    {
+      "./locationPermission": { permit: async () => true },
+      "expo-location": {
+        Accuracy: {},
+        hasServicesEnabledAsync: async () => true,
+        getCurrentPositionAsync: async () => ({ coords: point }),
+        geocodeAsync: async () => [point],
+        reverseGeocodeAsync: async () => answer(),
+      },
+    },
+    "Locations",
+  );
+  const box = (accessibilityLabel: string) =>
+    renderer.root.findByProps({ accessibilityLabel }).props;
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+  return {
+    settle,
+    press,
+    type: (label: string, text: string) =>
+      act(() => box(label).onChangeText(text)),
+    async lookUp(button: string) {
+      press(button);
+      await settle();
+    },
+    area: () => box("Area or locality").value,
+    pin: () => box("Six-digit Indian PIN").value,
+    says: (text: string) =>
+      renderer.root.findAll(
+        (node) => String(node.type) === "Text" && node.props.children === text,
+      ).length > 0,
+    saved() {
+      press("Sync to stores");
+      const { locality, pin } = select.mock.calls.at(-1)?.arguments[0] ?? {};
+      return `${locality} / ${pin}`;
+    },
+    end: () => act(() => renderer.unmount()),
+  };
+}
+const lookUps = ["Search area for PIN", "Use current location"];
+const cityHint = "Add the city, for example: DLF Phase 5, Gurugram";
+const inCity = (city: string | null) => [
+  { isoCountryCode: "IN", postalCode: "122002", city },
+];
+
+test("both look-ups add the missing city to the typed area, in sight before it is saved", async () => {
+  for (const button of lookUps) {
+    const form = addressForm(() => inCity("Gurugram"));
+    assert.ok(!form.says(cityHint), "nothing typed yet");
+    form.type("Area or locality", "DLF Phase 5");
+    assert.ok(form.says(cityHint));
+    await form.lookUp(button);
+    assert.equal(form.area(), "DLF Phase 5, Gurugram");
+    assert.equal(form.pin(), "122002");
+    assert.ok(
+      form.says(
+        "Suggested PIN: 122002, city: Gurugram. Check both before syncing.",
+      ),
+    );
+    assert.ok(!form.says(cityHint));
+    assert.equal(form.saved(), "DLF Phase 5, Gurugram / 122002");
+    form.end();
+  }
+});
+
+test("an area with its city stays as typed after a look-up, also under the city's other name", async () => {
+  for (const button of lookUps)
+    for (const [typed, city] of [
+      ["DLF Phase 5, Gurugram", "Gurugram"],
+      ["DLF Phase 5, Gurgaon", "Gurugram"],
+      ["DLF Phase 5, gurugram", "Gurgaon"],
+      ["Main Market, Smalltown", "Smalltown"],
+    ] as const) {
+      const form = addressForm(() => inCity(city));
+      form.type("Area or locality", typed);
+      await form.lookUp(button);
+      assert.equal(form.area(), typed);
+      assert.equal(form.pin(), "122002");
+      assert.ok(!form.says(cityHint), typed);
+      form.end();
+    }
+});
+
+test("a look-up without a city, or one that fails, changes no text and blocks nothing", async () => {
+  for (const button of lookUps)
+    for (const answer of [
+      () => inCity(null),
+      () => [...inCity("Gurugram"), ...inCity("Delhi")],
+      () => [],
+      () => {
+        throw Error();
+      },
+    ]) {
+      const form = addressForm(answer);
+      form.type("Area or locality", "DLF Phase 5");
+      form.type("Six-digit Indian PIN", "122009");
+      await form.lookUp(button);
+      assert.equal(form.area(), "DLF Phase 5");
+      assert.ok(form.says(cityHint));
+      const pin = form.pin();
+      assert.equal(
+        pin,
+        form.says("Suggested PIN: 122002. Check it before syncing.")
+          ? "122002"
+          : "122009",
+      );
+      assert.equal(form.saved(), `DLF Phase 5 / ${pin}`);
+      form.end();
+    }
+});
+
+test("a late look-up answer changes nothing the user typed meanwhile", async () => {
+  for (const button of lookUps)
+    for (const [label, text, area, pin] of [
+      ["Area or locality", "Sector 43", "Sector 43", ""],
+      ["Six-digit Indian PIN", "122009", "DLF Phase 5", "122009"],
+    ] as const) {
+      const late = Promise.withResolvers<unknown>();
+      const form = addressForm(() => late.promise);
+      form.type("Area or locality", "DLF Phase 5");
+      await form.lookUp(button);
+      assert.ok(!form.says(cityHint), "no hint while it looks");
+      form.type(label, text);
+      late.resolve(inCity("Gurugram"));
+      await form.settle();
+      assert.equal(form.area(), area);
+      assert.equal(form.pin(), pin);
+      form.end();
+    }
+});
+
+test("for an area typed for elsewhere, the current location's PIN is named with its own city", async () => {
+  for (const [typed, after] of [
+    ["Andheri West", "Andheri West, Gurugram"],
+    ["Andheri West, Mumbai", "Andheri West, Mumbai"],
+  ] as const) {
+    const form = addressForm(() => inCity("Gurugram"));
+    form.type("Area or locality", typed);
+    await form.lookUp("Use current location");
+    assert.equal(form.area(), after);
+    assert.equal(form.pin(), "122002");
+    assert.ok(
+      form.says(
+        "Suggested PIN: 122002, city: Gurugram. Check both before syncing.",
+      ),
+    );
+    form.end();
+  }
+});
+
+test("a looked-up city does not outlive the PIN it came with", async () => {
+  let at = ["560001", "Bengaluru"];
+  const form = addressForm(() => [
+    { isoCountryCode: "IN", postalCode: at[0], city: at[1] },
+  ]);
+  form.type("Area or locality", "DLF Phase 5");
+  await form.lookUp("Use current location");
+  form.type("Six-digit Indian PIN", "122009");
+  assert.equal(form.saved(), "DLF Phase 5 / 122009");
+  await form.lookUp("Use current location");
+  at = ["122002", "Gurugram"];
+  await form.lookUp("Use current location");
+  assert.equal(form.saved(), "DLF Phase 5, Gurugram / 122002");
+  form.end();
+});
+
+test("a typed second part gets no city behind it", async () => {
+  const form = addressForm(() => inCity("New Delhi"));
+  form.type("Area or locality", "Sector 5, Dwarka");
+  await form.lookUp("Use current location");
+  assert.equal(form.area(), "Sector 5, Dwarka");
+  form.end();
+});
+
+test("a city typed by hand stays when the PIN is changed, also the one a look-up had added", async () => {
+  const form = addressForm(() => inCity("Gurugram"));
+  form.type("Area or locality", "DLF Phase 5");
+  await form.lookUp("Use current location");
+  form.type("Area or locality", "DLF Phase 5, ");
+  form.type("Area or locality", "DLF Phase 5, Gurugram");
+  form.type("Six-digit Indian PIN", "122009");
+  assert.equal(form.saved(), "DLF Phase 5, Gurugram / 122009");
+  form.end();
+});
+
+test("a city the user takes out again stays out", async () => {
+  const form = addressForm(() => inCity("Gurugram"));
+  form.type("Area or locality", "DLF Phase 5");
+  await form.lookUp("Search area for PIN");
+  form.type("Area or locality", "DLF Phase 5");
+  assert.equal(form.saved(), "DLF Phase 5 / 122002");
+  form.end();
 });
 
 test("a verified visible location starts one PIN-bound price check and never sends display fields", () => {
