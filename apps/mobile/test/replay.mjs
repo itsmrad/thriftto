@@ -169,7 +169,7 @@ async function locationReplay(page, provider, chip, url) {
     </div>`,
   );
   await page.evaluate(
-    ({ saved, header, later }) => {
+    ({ saved, header, later, mapStep }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -186,6 +186,11 @@ async function locationReplay(page, provider, chip, url) {
         };
       choice.onclick = () => {
         window.steps.push("choose");
+        // JioMart's list and search make way for its map, and only there "Confirm location" is pressed.
+        if (mapStep) {
+          document.querySelector("input").remove();
+          choice.outerHTML = `<p>Please place pin in exact location</p><p>${result}</p>`;
+        }
         confirm.hidden = false;
       };
       confirm.onclick = () => {
@@ -199,6 +204,7 @@ async function locationReplay(page, provider, chip, url) {
       saved,
       // What stood there before the typing is no result at Instamart and Zepto.
       later: ["instamart", "zepto"].includes(provider),
+      mapStep: provider === "jiomart",
       header: named
         ? `${locality}, India`
         : provider === "instamart"
