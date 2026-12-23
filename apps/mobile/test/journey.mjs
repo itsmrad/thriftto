@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { buildSync } from "esbuild";
-import { createElement as h } from "react";
+import { createElement as h, useEffect } from "react";
 import { act, create } from "react-test-renderer";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -30,6 +30,7 @@ const app = (fees) =>
   (bundles[fees] ??= bundle(fees ? [require.resolve(`./${fees}.ts`)] : []));
 const noop = () => {};
 const subscribe = () => ({ remove: noop });
+const watching = new Set();
 const native = {
   Platform: { OS: "ios" },
   Easing: { out: noop },
@@ -39,7 +40,12 @@ const native = {
     isReduceMotionEnabled: async () => true,
     addEventListener: subscribe,
   },
-  AppState: { addEventListener: subscribe },
+  AppState: {
+    addEventListener: (_, listener) => {
+      watching.add(listener);
+      return { remove: () => watching.delete(listener) };
+    },
+  },
   Keyboard: { dismiss: noop },
   StyleSheet: {
     create: (x) => x,
@@ -92,6 +98,22 @@ for (const name of [
 ])
   native[name] = name;
 
+/** Every address a store page was mounted with or sent to, in order, since the app was launched. */
+const loads = [];
+function Web(props) {
+  useEffect(() => {
+    if (props.source.uri) loads.push(props.source.uri);
+  }, [props.source.uri]);
+  return h("Web", props);
+}
+
+/** A real Response reads its body some turns later, sometimes after the step that asked for it. */
+const reply = (body, status = 200) => ({
+  ok: status < 400,
+  status,
+  json: async () => body,
+});
+
 export async function launch(
   t,
   first = false,
@@ -104,6 +126,9 @@ export async function launch(
       apis: ["setTimeout", "setInterval", "Date"],
       now: Date.parse("2026-01-01T09:00:00Z"),
     });
+  // Without this the lookup of a store's position asks the real service. Its late answer clears a timer of a later test.
+  if (!replay && !globalThis.fetch.mock)
+    t.mock.method(globalThis, "fetch", async () => reply(null, 404));
   const saved = new Map();
   const scope = randomUUID();
   if (!first) {
@@ -115,6 +140,8 @@ export async function launch(
       "thriftto.storeAccess",
       JSON.stringify({
         scope,
+        placeRule: 1,
+        unshown: [],
         ...Object.fromEntries(stores.map((store) => [store, "connected"])),
       }),
     );
@@ -130,6 +157,7 @@ export async function launch(
   };
   const alerts = [],
     requests = [];
+  loads.length = 0;
   const deps = {
     "react-native": {
       ...native,
@@ -145,7 +173,7 @@ export async function launch(
       SafeAreaProvider: "Provider",
       SafeAreaView: "Safe",
     },
-    "react-native-webview": { WebView: replay?.WebView ?? "Web" },
+    "react-native-webview": { WebView: replay?.WebView ?? Web },
     "react-native-svg": Object.assign(() => null, {
       Path: "Path",
       Defs: "Defs",
@@ -175,15 +203,12 @@ export async function launch(
       fetch: async (url, options) => {
         if (String(url).endsWith("/assist")) {
           const body = JSON.parse(options.body);
-          if (body.task === "status") return Response.json({ available: true });
+          if (body.task === "status") return reply({ available: true });
           requests.push(body);
-          return Response.json(
-            { error: "assistant budget reached" },
-            { status: 503 },
-          );
+          return reply({ error: "assistant budget reached" }, 503);
         }
         if (String(url).includes("reverse"))
-          return Response.json({
+          return reply({
             lat: 12,
             lon: 77,
             address: {
@@ -192,7 +217,7 @@ export async function launch(
               postcode: "560002",
             },
           });
-        return new Response(null, { status: 404 });
+        return reply(null, 404);
       },
     },
   };
@@ -295,6 +320,8 @@ export async function launch(
   }
   return {
     alerts,
+    loads,
+    script: (url) => scripts.get(url),
     storage,
     requests,
     search,
@@ -303,6 +330,11 @@ export async function launch(
     press,
     change,
     tick,
+    /** The phone puts the app in the background or shows it again. */
+    appState: (state) =>
+      act(async () => {
+        for (const listener of [...watching]) listener(state);
+      }),
     webs,
     load,
     send,

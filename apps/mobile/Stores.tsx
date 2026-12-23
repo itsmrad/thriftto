@@ -29,6 +29,7 @@ import { WebView } from "react-native-webview";
 import {
   bridge,
   canInspect,
+  checkRedirect,
   minutesAddressSwitch,
   minutesLocationGate,
   nowListing,
@@ -42,13 +43,14 @@ import {
   captureScript,
   cartDebugScript,
   cartScript,
+  coverScript,
   listingScript,
   locationDebugScript,
   locationScript,
 } from "./capture.bundle";
 import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
 import type { Area, Coordinates } from "./location";
-import { logLocationTrace } from "./location-trace";
+import { logLeftSync, logLocationTrace } from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
 import { mock } from "./mock-origin";
 import {
@@ -58,6 +60,7 @@ import {
   type Connection,
   type Connections,
   connectionState,
+  doneReads,
   INSTAMART_BUSY,
   initialConnection,
   instamartRefused,
@@ -71,6 +74,7 @@ import {
   settleMs,
   setupPage,
   startSearch,
+  stopped,
   storeTimeout,
 } from "./search";
 import { accountPages, type Session } from "./session";
@@ -198,6 +202,34 @@ const shared = {
   webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
 };
 
+/** The same stores, each still to be set up. */
+const toSetUp = (states: Connections | null | undefined): Connections =>
+  Object.fromEntries(
+    PROVIDERS.filter((provider) => states?.[provider]).map((provider) => [
+      provider,
+      initialConnection(provider),
+    ]),
+  );
+
+/** The stores of a list saved for another area. */
+function knownStores(raw: string | null | undefined) {
+  try {
+    return toSetUp(JSON.parse(raw ?? "null"));
+  } catch {
+    return {};
+  }
+}
+
+/** Saved data that is cut off, or no record at all. */
+function damaged(raw: string) {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return !value || typeof value !== "object" || Array.isArray(value);
+  } catch {
+    return true;
+  }
+}
+
 export function useConnected(ready: boolean, area: Area | undefined) {
   const [sessions, setSessions] = useState<
     Partial<Record<Provider, Session | "price-gate">>
@@ -224,19 +256,27 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       });
   }
   const [states, setStates] = useState<Connections>();
+  /** Only a list that was read, or replaced on purpose, may be written. */
+  const [list, setList] = useState<"read" | "unread">();
+  /** The area changed before the list could be read. */
+  const moved = useRef(false);
   const [firstRun, setFirstRun] = useState(false);
   const scope = area?.scope;
   const [unshown, setUnshown] = useState<Provider[]>([]);
   useEffect(() => {
-    if (!ready || states) return;
+    if (!ready || list) return;
     let active = true;
-    void AsyncStorage.multiGet([
-      CONNECTED_KEY,
-      "thriftto.verifiedStores",
-      "thriftto.connectedStores",
-    ])
+    const read = () =>
+      AsyncStorage.multiGet([
+        CONNECTED_KEY,
+        "thriftto.verifiedStores",
+        "thriftto.connectedStores",
+      ]);
+    void read()
+      .catch(read)
       .then(([current, verified, legacy]) => {
         if (!active) return;
+        setList("read");
         setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
         const raw = current?.[1];
         const saved: Connections =
@@ -248,30 +288,55 @@ export function useConnected(ready: boolean, area: Area | undefined) {
                 legacy?.[1] ?? null,
                 scope,
               );
+        if (moved.current) {
+          moved.current = false;
+          return setStates((previous) => ({
+            ...knownStores(raw),
+            ...previous,
+          }));
+        }
+        // Left as it is until there is a store to save over it.
+        if (raw && damaged(raw)) return;
         if (raw && Object.keys(saved).length) {
           const restored = JSON.parse(raw);
-          if (restored?.scope !== scope) return setStates({});
-          if (Array.isArray(restored?.unshown))
-            setUnshown(
-              PROVIDERS.filter(
-                (p) => saved[p] === "connected" && restored.unshown.includes(p),
-              ),
-            );
+          if (restored?.scope !== scope)
+            return setStates((previous) => previous ?? {});
+          // Saved before rule 1, the area's name alone confirmed these two: once more.
+          // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
+          const listed = Array.isArray(restored.unshown);
+          const doubted: readonly string[] =
+            !listed && ("unshown" in restored || "placeRule" in restored)
+              ? PROVIDERS
+              : [
+                  ...(listed ? restored.unshown : []),
+                  ...(restored.placeRule === 1
+                    ? []
+                    : ["zepto", "flipkart-minutes"]),
+                ];
+          setUnshown((previous) => [
+            ...previous,
+            ...PROVIDERS.filter(
+              (p) =>
+                saved[p] === "connected" &&
+                doubted.includes(p) &&
+                !previous.includes(p),
+            ),
+          ]);
         }
         setStates((previous) => ({ ...saved, ...previous }));
       })
-      .catch(() => undefined);
+      .catch(() => active && setList("unread"));
     return () => {
       active = false;
     };
-  }, [ready, scope, states]);
+  }, [ready, scope, list]);
   useEffect(() => {
-    if (states)
+    if (ready && list === "read" && states)
       void AsyncStorage.setItem(
         CONNECTED_KEY,
-        JSON.stringify({ ...states, scope, unshown }),
+        JSON.stringify({ ...states, scope, unshown, placeRule: 1 }),
       ).catch(() => undefined);
-  }, [states, scope, unshown]);
+  }, [ready, list, states, scope, unshown]);
   const connected = useMemo(
     () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
     [states],
@@ -289,17 +354,15 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     observe,
     firstRun,
     unshown,
+    unread: list === "unread",
+    readAgain: () => setList((now) => (now === "unread" ? undefined : now)),
     /** `forget` drops the stores too; otherwise each stays known but has to be set up for the new area. */
     reset: (forget = false) => {
+      moved.current = !forget && list !== "read";
+      setList(moved.current ? undefined : "read");
       setSessions({});
       setUnshown([]);
-      setStates((previous) =>
-        Object.fromEntries(
-          PROVIDERS.filter((provider) => !forget && previous?.[provider]).map(
-            (provider) => [provider, initialConnection(provider)],
-          ),
-        ),
-      );
+      setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
     states: states ?? {},
     record,
@@ -319,7 +382,10 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setUnshown((previous) => previous.filter((p) => p !== provider));
       setStates((previous) => {
         const { [provider]: _, ...rest } = previous ?? {};
-        return rest;
+        // Marked, so that the saved list doesn't bring it back once it is read.
+        return list === "read"
+          ? rest
+          : ({ ...rest, [provider]: undefined } as Connections);
       });
     },
   };
@@ -330,10 +396,9 @@ export type Visible = {
   provider: Provider;
   uri: string;
   mode: "connect" | "address" | "fix" | "buy" | "checkout" | "session";
+  /** A sign-in the user chose: no page asked for it. */
+  optional?: true;
 };
-
-const minutesSignIn = "Sign in to Flipkart for Minutes prices";
-const minutesLogin = "https://www.flipkart.com/account/login";
 
 export function connectionLabel(provider: Provider, state: Connection) {
   const name = STORES[provider].name;
@@ -343,9 +408,7 @@ export function connectionLabel(provider: Provider, state: Connection) {
     case "address":
       return `Set your delivery address on ${name}`;
     case "login":
-      return provider === "flipkart-minutes"
-        ? minutesSignIn
-        : `Sign in to ${name}`;
+      return `Sign in to ${name}`;
     case "retry":
       return "Retry";
     case "connected":
@@ -355,11 +418,17 @@ export function connectionLabel(provider: Provider, state: Connection) {
 
 export function StorePage({
   observe,
+  session,
+  openPage,
   displayArea,
   background = false,
   synced,
   accepted,
   located,
+  checkOnly = false,
+  movedAway,
+  limited,
+  tried,
   pin,
   locality,
   reconcile,
@@ -372,17 +441,28 @@ export function StorePage({
 }: {
   displayArea?: Area | undefined;
   observe?: ReturnType<typeof useConnected>["observe"];
+  session?: Session | "price-gate" | undefined;
+  openPage?: (next: Visible) => void;
   background?: boolean;
   synced?: () => void;
   /** The store took the location; only its prices are left to check. */
   accepted?: (pinNotShown: boolean) => void;
   /** Set on a retry after that, to skip the location page. */
   located?: boolean | undefined;
+  /** Only reads whether the store still shows the chosen place. It changes nothing there and searches nothing. */
+  checkOnly?: boolean;
+  /** The store is changing its address by itself during the price check. */
+  movedAway?: () => void;
+  /** A page that checks no store met a refusal or a check. */
+  limited?: (reason: "blocked" | "captcha") => void;
+  /** A page the user asked for at this store started to load. */
+  tried?: () => void;
   pin?: string | undefined;
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
-  done: (pinNotShown?: boolean) => void;
+  /** `moved`: the place was confirmed, but the store changed its address after that. */
+  done: (pinNotShown?: boolean, moved?: boolean) => void;
   unverified: (
     state: Connection,
     outcome: StoreResult,
@@ -405,6 +485,7 @@ export function StorePage({
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [notice, setNotice] = useState("");
+  const [knownSignedIn, setKnownSignedIn] = useState(false);
   const verification = useRef<ReturnType<typeof startSearch> | undefined>(
     undefined,
   );
@@ -428,6 +509,7 @@ export function StorePage({
     pin &&
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
+  const restarted = useRef(false);
   const activeUrl = useRef(page.uri);
   const ownAddress = useRef(page.uri);
   // The sign-in check has two answers. Without one in time, the page says it couldn't tell.
@@ -469,12 +551,15 @@ export function StorePage({
     observe?.(page.provider, "recheck");
     setUri("https://www.amazon.in/");
   }
+  /** The address the page shows now: a store moves on by itself. */
+  const shown = useRef(page.uri);
   const isLocationPage = (url: string) =>
     url === addressUrl ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
     sync &&
+    !checkOnly &&
     (page.provider === "bigbasket" ||
       page.provider === "jiomart" ||
       page.provider === "instamart") &&
@@ -492,13 +577,27 @@ export function StorePage({
   const [syncing, setSyncing] = useState(false);
   const settled = useRef(false);
   const wasRefused = useRef(!!dropRefusal);
-  function fallback(state: Connection, timeout = false, answer = false) {
+  function fallback(
+    state: Connection,
+    timeout = false,
+    answer = false,
+    reason = timeout
+      ? "no answer in time"
+      : state === "retry"
+        ? "no prices"
+        : state === "login"
+          ? "sent to sign-in"
+          : answer
+            ? "no place chosen"
+            : "page address differs",
+  ) {
     // A store's own page is only for looking: nothing that fails there is a store check.
     if (settled.current || verification.current || page.mode === "session")
       return;
     if (background) {
       settled.current = true;
       channel.current = "";
+      logLeftSync(page.provider, reason);
     } else if (!pauses || !wasRefused.current) return;
     unverified(
       state,
@@ -512,13 +611,14 @@ export function StorePage({
       answer,
     );
   }
-  function refused() {
+  function refused(reason: "blocked" | "captcha" = "blocked") {
     settled.current = true;
-    unverified("address", {
-      status: "attention",
-      reason: "blocked",
-      url: page.uri,
-    });
+    if (background)
+      logLeftSync(
+        page.provider,
+        reason === "captcha" ? "wanted a check" : "refused",
+      );
+    unverified("address", { status: "attention", reason, url: page.uri });
   }
   const pauses =
     page.provider === "instamart" &&
@@ -540,13 +640,58 @@ export function StorePage({
   useEffect(() => {
     if (!background) return;
     const timer = setTimeout(
-      () => onTimeout("retry"),
+      () => onTimeout("retry", false, false, "no answer in time"),
       3 * storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
   }, [background, page.provider]);
-  function syncLocation(check: boolean) {
+  /** The page itself was refused or showed a check. */
+  const halted = useRef(false);
+  /** Loads the store's page once more, from the start. */
+  function reload() {
+    halted.current = false;
+    settled.current = false;
+    opened.current = false;
+    restarted.current = false;
+    // The old page's one-time code goes with it.
+    channel.current = "";
+    ownAddress.current = activeUrl.current = page.uri;
+    setUri(page.uri);
+    setNotice("");
+    setRetry(false);
+    setUntold(false);
+    setLoaded(false);
+    setAttempt(attempt + 1);
+  }
+  /** A refusal or a check: this store's setup ends here, and only the user's tap tries it again. */
+  function stop(reason: "blocked" | "captcha") {
+    halted.current = true;
+    const busy = noteRefusal(page.provider, reason === "blocked");
+    channel.current = "";
+    // Buying, paying and an account page check no store: the app only has to stay away after this.
+    if (
+      page.mode === "buy" ||
+      page.mode === "checkout" ||
+      (page.mode === "session" && page.provider !== "instamart")
+    ) {
+      settled.current = true;
+      if (busy) setNotice(INSTAMART_BUSY);
+      return limited?.(reason);
+    }
+    refused(reason);
+    if (background) return;
+    verification.current?.cancel();
+    verification.current = undefined;
+    setSyncing(false);
+    setRetry(true);
+    setNotice(ATTENTION_TEXT[reason]);
+    if (busy && pauses) pause();
+  }
+  /** `done`: the user says the place is set, so prices may follow without proof of it. */
+  const saidDone = useRef(false);
+  function syncLocation(check: boolean, done = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
+    saidDone.current = done;
     channel.current = randomUUID();
     const target = accountOnly
       ? {
@@ -561,10 +706,12 @@ export function StorePage({
           pin,
           url: activeUrl.current,
           token: channel.current,
+          ...(!isLocationPage(activeUrl.current) && { moved: true }),
           ...(point && { hasPoint: true }),
           ...(pressed.current && { shared: pressed.current }),
           ...(askAccount.current && { askAccount: true }),
-          check,
+          check: check || checkOnly,
+          ...(checkOnly && { waits: true }),
         };
     if (!accountOnly) {
       setSyncing(true);
@@ -597,28 +744,48 @@ export function StorePage({
     if (verification.current || (!loaded && !background) || settled.current)
       return;
     if (chooseAddress) return done();
+    if (checkOnly) {
+      settled.current = true;
+      return done(pinNotShown);
+    }
     if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
     setNotice("Checking for prices…");
+    let moved = false;
     verification.current = startSearch({
       query: "milk",
       ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
       ...(pin && { pin }),
       connected: [page.provider],
-      mount: setJobs,
+      mount: (active) => {
+        // Nothing to clear for a set-up: the user's new one already did.
+        if (!background && active.length) tried?.();
+        setJobs(active);
+      },
+      moved: () => {
+        moved = true;
+        movedAway?.();
+      },
       update: (provider, outcome) => {
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (state !== "connected") {
-          if (background) settled.current = true;
+          if (background)
+            logLeftSync(
+              page.provider,
+              `prices: ${outcome.status === "attention" ? outcome.reason : outcome.status}`,
+            );
+          // Nothing the page does by itself after a check or a refusal checks it again.
+          if (background || stopped(outcome)) settled.current = true;
           unverified(state, outcome);
           if (!background && instamartRefused(provider, outcome))
             return pause();
           setRetry(state === "retry" || state === "login");
           setNotice(
-            outcome.status === "attention" && outcome.reason === "quickService"
-              ? ATTENTION_TEXT.quickService
+            outcome.status === "attention" &&
+              (outcome.reason === "quickService" || stopped(outcome))
+              ? ATTENTION_TEXT[outcome.reason]
               : state === "retry"
                 ? "Couldn’t verify prices. Check the store and retry."
                 : connectionLabel(provider, state),
@@ -637,7 +804,7 @@ export function StorePage({
           )
         ) {
           settled.current = true;
-          done(pinNotShown);
+          done(pinNotShown || moved, moved && !pinNotShown);
         } else if (background) fallback("retry");
       },
     });
@@ -700,11 +867,16 @@ export function StorePage({
               injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
               geolocationEnabled: false,
             }),
-          onLoadStart: () => {
+          onLoadStart: (event) => {
+            if (event?.nativeEvent.url) shown.current = event.nativeEvent.url;
             dropSignIn();
             setLoaded(false);
-            if (page.provider === "instamart" && channel.current)
+            // Zepto's reload cut the first look off: once more, but never in a loop.
+            const again = page.provider === "zepto" && !restarted.current;
+            if ((page.provider === "instamart" || again) && channel.current) {
               opened.current = false;
+              restarted.current = true;
+            }
             channel.current = "";
             setSyncing(false);
           },
@@ -736,8 +908,13 @@ export function StorePage({
               if (
                 !channel.current ||
                 (nativeEvent.url !== activeUrl.current &&
-                  (design.ios ||
-                    nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
+                  (design.ios
+                    ? // After a move without a load, iOS may still name the page as it was loaded.
+                      !(
+                        saidDone.current &&
+                        doneReads(page.provider, nativeEvent.url, addressUrl)
+                      )
+                    : nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
               )
                 return;
               const prefix = `thriftto-location:${channel.current}:`;
@@ -750,6 +927,7 @@ export function StorePage({
               if (state === "session:unclear")
                 return observe?.(page.provider, "recheck");
               if (state === "session:guest" || state === "session:signed-in") {
+                setKnownSignedIn(state === "session:signed-in");
                 if (accountOnly)
                   setNotice(state === "session:guest" ? "Guest" : "Signed in");
                 observe?.(
@@ -758,7 +936,17 @@ export function StorePage({
                 );
                 return;
               }
+              if (state === "captcha" || state === "blocked") {
+                channel.current = "";
+                setSyncing(false);
+                return stop(state);
+              }
               if (accountOnly || !sync) return;
+              // The page Done read shows no header: the address page comes back.
+              if (state === "away") {
+                setSyncing(false);
+                return reload();
+              }
               if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
                 pressed.current = state.slice(7);
                 return;
@@ -792,6 +980,7 @@ export function StorePage({
                 closedMinutes(state, new Date());
               if (closed) {
                 settled.current = true;
+                if (background) logLeftSync(page.provider, "closed now");
                 unverified(closed, closed);
                 setNotice(connectionLabel(page.provider, closed));
                 return;
@@ -799,7 +988,12 @@ export function StorePage({
               if (
                 state === "synced" ||
                 state === "signed-in" ||
-                (state === "unknown" && addressUrl === page.uri)
+                (state === "unknown" &&
+                  addressUrl === page.uri &&
+                  // On the open page the user first gets the chance to set the place.
+                  (background ||
+                    saidDone.current ||
+                    page.provider === "instamart"))
               ) {
                 dropRefusal?.();
                 finish(state !== "synced");
@@ -822,7 +1016,7 @@ export function StorePage({
           }),
           onError: () => {
             if (background) {
-              fallback("retry");
+              fallback("retry", false, false, "page didn't load");
               return;
             }
             verification.current?.cancel();
@@ -833,38 +1027,29 @@ export function StorePage({
             fallback("retry");
           },
           onHttpError: ({ nativeEvent }) => {
-            // Refused: Amazon Now gets no second try on another page.
-            if (
-              sync &&
-              page.provider === "amazon-now" &&
-              nativeEvent.url === addressUrl &&
-              [403, 429, 503].includes(nativeEvent.statusCode)
-            ) {
-              noAmazon.current = true;
-              channel.current = "";
-              setSyncing(false);
-              setNotice(ATTENTION_TEXT.blocked);
-              if (!settled.current) refused();
-              return;
-            }
-            if (
-              settled.current ||
-              nativeEvent.url !== page.uri ||
-              !noteRefusal(page.provider, refusedStatus(nativeEvent.statusCode))
-            )
-              return;
-            if (!pauses) return setNotice(INSTAMART_BUSY);
+            // Only the main page reports here, wherever on the store it is.
+            if (settled.current) return;
+            if (refusedStatus(nativeEvent.statusCode)) return stop("blocked");
+            // A store too busy to answer isn't asked again by the set-up itself.
+            if (!background || nativeEvent.statusCode !== 503) return;
+            settled.current = true;
             channel.current = "";
-            refused();
-            if (background) return;
-            verification.current?.cancel();
-            verification.current = undefined;
-            setSyncing(false);
-            pause();
+            unverified("retry", {
+              status: "attention",
+              reason: "error",
+              url: page.uri,
+              busy: true,
+            });
           },
           onLoad: (event) => {
+            shown.current = event.nativeEvent.url;
             noteSignIn(event.nativeEvent.url);
-            if (settled.current) return;
+            // Done must work after a refusal: the user's tap is what tries again.
+            if (settled.current) return setLoaded(true);
+            if (checkRedirect(event.nativeEvent.url)) {
+              stop("captcha");
+              return setLoaded(true);
+            }
             if (
               (background || (sync && dropRefusal)) &&
               !isLocationPage(event.nativeEvent.url)
@@ -888,24 +1073,40 @@ export function StorePage({
               !verification.current
             ) {
               beginLocation(event.nativeEvent.url);
-            } else if (sync && !isLocationPage(event.nativeEvent.url))
-              setNotice(
-                `Finish location on ${name}, then return to the store home page.`,
+            } else if (sync && !isLocationPage(event.nativeEvent.url)) {
+              const readable = doneReads(
+                page.provider,
+                event.nativeEvent.url,
+                addressUrl,
               );
-            else if (
+              // A read still running was for the page before, and answers nothing now.
+              if (readable) {
+                channel.current = "";
+                setSyncing(false);
+              }
+              setNotice(
+                readable
+                  ? `Choose ${locality} on ${name}, then tap Done.`
+                  : `Finish location on ${name}, then return to the store home page.`,
+              );
+            } else if (
               guest &&
               !opened.current &&
               event.nativeEvent.url === STORES[page.provider].start
             ) {
               opened.current = true;
               storefront.current?.injectJavaScript(
-                openStoreControl(page.provider, "location"),
+                openStoreControl(page.provider, "location", coverScript),
               );
             }
             if (page.mode === "checkout")
               setCheckoutLogin(signInRedirect(page.uri, event.nativeEvent.url));
             if (page.mode !== "checkout" || opened.current) return;
-            const script = openCartDrawer(page.provider, event.nativeEvent.url);
+            const script = openCartDrawer(
+              page.provider,
+              event.nativeEvent.url,
+              coverScript,
+            );
             if (!script) return;
             opened.current = true;
             storefront.current?.injectJavaScript(script);
@@ -927,7 +1128,8 @@ export function StorePage({
             if (background) {
               if (request.isTopFrame === false) return false;
               if (isLocationPage(request.url)) return true;
-              fallback(noteSignIn(request.url) ? "login" : "address");
+              if (checkRedirect(request.url)) stop("captcha");
+              else fallback(noteSignIn(request.url) ? "login" : "address");
               return false;
             }
             const decision = visibleDecision(
@@ -950,9 +1152,16 @@ export function StorePage({
       </View>
     </>
   );
+  const locating = lookup && point === undefined;
+  // The page the user asked for starts to load, which a pause or a lookup holds back.
+  const starts = !background && !busy && !locating;
+  const started = useEffectEvent(() => tried?.());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt is a new load.
+  useEffect(() => {
+    if (starts) started();
+  }, [starts, attempt]);
   if (background && busy) return null;
   if (background && located !== undefined) return verificationPages;
-  const locating = lookup && point === undefined;
   if (background && locating) return null;
   if (background && jobs.length) return verificationPages;
   if (background)
@@ -1010,7 +1219,22 @@ export function StorePage({
                 retry ? `Retry ${name} sign-in check` : `Done with ${name}`
               }
               disabled={!loaded || !!jobs.length || syncing}
-              onPress={() => (sync ? syncLocation(true) : finish())}
+              // A price alone never confirms the area.
+              onPress={() => {
+                // Reading a refused page again would only repeat the refusal.
+                if (halted.current) return reload();
+                settled.current = false;
+                if (!sync) return finish(!!pin);
+                const url = shown.current;
+                // Another site, or a sign-in, payment or cart page: the address page comes back.
+                if (
+                  !isLocationPage(url) &&
+                  !doneReads(page.provider, url, addressUrl)
+                )
+                  return reload();
+                activeUrl.current = url;
+                syncLocation(true, true);
+              }}
               style={s.done}
             >
               <Text style={s.doneLabel}>{retry ? "Retry" : "Done"}</Text>
@@ -1029,7 +1253,7 @@ export function StorePage({
                       : `You'll sign in on ${name} to check out.`
                     : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
                   : chooseAddress
-                    ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
+                    ? `${page.optional ? "Signing in is optional" : page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
                     : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
             </Text>
           )}
@@ -1038,18 +1262,7 @@ export function StorePage({
               <Text accessibilityLiveRegion="polite" style={s.note}>
                 Couldn’t tell if you’re signed in to {name}.
               </Text>
-              <Button
-                accessibilityLabel="Try again"
-                onPress={() => {
-                  ownAddress.current = page.uri;
-                  setUri(page.uri);
-                  setNotice("");
-                  // The old page's one-time code goes with it.
-                  channel.current = "";
-                  setUntold(false);
-                  setAttempt(attempt + 1);
-                }}
-              >
+              <Button accessibilityLabel="Try again" onPress={reload}>
                 <Text style={s.action}>Try again</Text>
               </Button>
               <Button accessibilityLabel="Close" onPress={close}>
@@ -1057,24 +1270,43 @@ export function StorePage({
               </Button>
             </>
           )}
-          {guest && (
-            <Button
-              disabled={!loaded || !!jobs.length || syncing}
-              accessibilityLabel={`Sign in on ${name} for saved addresses and faster checkout`}
-              onPress={() => {
-                setNotice(
-                  `Use ${name}’s sign-in option, then set your delivery location.`,
-                );
-                storefront.current?.injectJavaScript(
-                  openStoreControl(page.provider, "login"),
-                );
-              }}
-            >
-              <Text style={s.action}>
-                Sign in for saved addresses and faster checkout
-              </Text>
-            </Button>
-          )}
+          {guest &&
+            (page.provider !== "flipkart-minutes" ||
+              (!knownSignedIn &&
+                session !== "signed-in" &&
+                !settled.current &&
+                !jobs.length)) && (
+              <Button
+                disabled={!loaded || !!jobs.length || syncing}
+                accessibilityLabel={
+                  page.provider === "flipkart-minutes"
+                    ? "Sign in to Flipkart for your saved addresses, optional"
+                    : `Sign in on ${name} for saved addresses and faster checkout`
+                }
+                onPress={() => {
+                  // Minutes' page has no sign-in button of its own; "Done" there leads back.
+                  if (page.provider === "flipkart-minutes")
+                    return openPage?.({
+                      provider: page.provider,
+                      uri: "https://www.flipkart.com/account/login",
+                      mode: "connect",
+                      optional: true,
+                    });
+                  setNotice(
+                    `Use ${name}’s sign-in option, then set your delivery location.`,
+                  );
+                  storefront.current?.injectJavaScript(
+                    openStoreControl(page.provider, "login", coverScript),
+                  );
+                }}
+              >
+                <Text style={s.action}>
+                  {page.provider === "flipkart-minutes"
+                    ? "Sign in for saved addresses"
+                    : "Sign in for saved addresses and faster checkout"}
+                </Text>
+              </Button>
+            )}
           {!!notice && (
             <Text accessibilityLiveRegion="polite" style={s.note}>
               {notice}
@@ -1090,7 +1322,7 @@ export function StorePage({
               accessibilityLabel="Retry Instamart"
               style={s.done}
               onPress={() => {
-                settled.current = false;
+                halted.current = settled.current = false;
                 setBusy(instamartBusy());
               }}
             >
@@ -1170,18 +1402,32 @@ function HiddenPage({
       : undefined;
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
+  /** The switch met a refusal or a check, so the search page isn't loaded again. */
+  const turnedBack = useRef(false);
+  function turnBack(reason: "blocked" | "captcha") {
+    turnedBack.current = true;
+    report(job.id, { type: "error", url: job.url, reason });
+  }
   if (busy) return null;
   if (switching)
     return createElement(Web, {
       ...shared,
       source: { uri: switching },
       style: StyleSheet.absoluteFill,
-      onShouldStartLoadWithRequest: (request) =>
-        request.isTopFrame !== false &&
-        (request.url === switching ||
+      onShouldStartLoadWithRequest: (request) => {
+        if (request.isTopFrame === false) return false;
+        if (checkRedirect(request.url)) turnBack("captcha");
+        return (
+          request.url === switching ||
           request.url === job.url ||
-          request.url === ADDRESS_PAGES["flipkart-minutes"]),
+          request.url === ADDRESS_PAGES["flipkart-minutes"]
+        );
+      },
+      onHttpError: ({ nativeEvent }) => {
+        if (refusedStatus(nativeEvent.statusCode)) turnBack("blocked");
+      },
       onLoad: () => {
+        if (turnedBack.current) return;
         report(job.id, { type: "loading", url: job.url, switched: true });
         setReturned(true);
         setSwitching(undefined);
@@ -1211,7 +1457,14 @@ function HiddenPage({
         }
         report(id, event);
       }}
-      switchAddress={returned ? undefined : setSwitching}
+      switchAddress={
+        returned
+          ? undefined
+          : (url) => {
+              report(job.id, { type: "loading", url: job.url, moved: true });
+              setSwitching(url);
+            }
+      }
     />
   );
 }
@@ -1296,11 +1549,14 @@ function JobPage({
         (url !== job.url && url === ADDRESS_PAGES[job.provider]));
     report(job.id, {
       type: "error",
-      reason: location
-        ? "location"
-        : job.kind === "search" && url && signInRedirect(job.url, url)
-          ? "login"
-          : "navigation",
+      reason:
+        url && checkRedirect(url)
+          ? "captcha"
+          : location
+            ? "location"
+            : job.kind === "search" && url && signInRedirect(job.url, url)
+              ? "login"
+              : "navigation",
       url: job.url,
     });
   }
@@ -1621,10 +1877,7 @@ export function ConnectStores({
         !after || PROVIDERS.indexOf(provider) > PROVIDERS.indexOf(after),
     ) ?? remaining[0];
   const accessFor = (provider: Provider) =>
-    states[provider] ??
-    (area?.locality && provider === "amazon-now"
-      ? "address"
-      : initialConnection(provider));
+    states[provider] ?? initialConnection(provider);
   const ownPage = (provider: Provider): Visible => ({
     provider,
     uri: accountPages?.[provider] ?? STORES[provider].start,
@@ -1663,9 +1916,17 @@ export function ConnectStores({
   }
   function setup(provider: Provider) {
     const access = accessFor(provider);
-    if (provider === "flipkart-minutes" && access === "login")
-      return open({ provider, uri: minutesLogin, mode: "connect" });
     const result = results[provider];
+    // Minutes asked for this sign-in: open the page that asked, never Flipkart's front page.
+    if (provider === "flipkart-minutes" && access === "login")
+      return open({
+        provider,
+        uri:
+          typeof result === "object" && "url" in result
+            ? result.url
+            : setupPage(provider, "address").uri,
+        mode: "connect",
+      });
     if (instamartRefused(provider, result))
       return open(setupPage(provider, "address"));
     if (access === "retry" && typeof result === "object" && "url" in result)
@@ -1748,11 +2009,18 @@ export function ConnectStores({
             ? "Signed in"
             : session === "guest"
               ? "Guest"
-              : session === "price-gate" && !on
+              : session === "price-gate" &&
+                  (!on || (attention && connectionState(attention) === "login"))
                 ? "Sign in required for prices"
-                : "Sign-in status unknown";
-        // A failed search never reads "Connected".
-        const failed = on ? attention : undefined;
+                : !on &&
+                    access === "address" &&
+                    !result &&
+                    (provider === "flipkart-minutes" ||
+                      provider === "amazon-now")
+                  ? "Status unknown"
+                  : "Sign-in status unknown";
+        // A failed search never reads "Connected", and a check or a refusal shows either way.
+        const failed = on || stopped(result) ? attention : undefined;
         const state = pending.includes(provider)
           ? "Syncing…"
           : failed
@@ -1765,8 +2033,7 @@ export function ConnectStores({
               ? connectionLabel(provider, access)
               : {
                   address: "Set location",
-                  login:
-                    provider === "flipkart-minutes" ? minutesSignIn : "Sign in",
+                  login: "Sign in",
                   retry: "Retry",
                   connected: "Connected",
                 }[access];
@@ -1829,18 +2096,6 @@ export function ConnectStores({
                 </Text>
               </Button>
             )}
-            {provider === "flipkart-minutes" &&
-              access === "address" &&
-              !pending.includes(provider) && (
-                <Button
-                  accessibilityLabel={minutesSignIn}
-                  onPress={() =>
-                    open({ provider, uri: minutesLogin, mode: "connect" })
-                  }
-                >
-                  <Text style={s.action}>Sign in</Text>
-                </Button>
-              )}
             {on && (
               <Button
                 accessibilityLabel={`Disconnect ${name}`}
@@ -1945,10 +2200,8 @@ export function Results({
     const address = issue?.address || access === "address" || retrySetup;
     fix(
       provider,
-      (provider === "flipkart-minutes" && access === "login"
-        ? minutesLogin
-        : issue?.url) ??
-        (address ? ADDRESS_PAGES[provider] : undefined) ??
+      issue?.url ??
+        (address || access === "login" ? ADDRESS_PAGES[provider] : undefined) ??
         STORES[provider].start,
       address ? "address" : "fix",
     );
@@ -1977,21 +2230,11 @@ export function Results({
   else if (searching) heldSlot.current = true;
   const reserveAttention =
     hasProducts && (Boolean(attention) || searching || heldSlot.current);
-  const details = issues.map(({ provider, hint, address }) => (
+  const details = issues.map(({ provider, hint }) => (
     <View key={provider} style={s.detail}>
       <Text style={[s.note, s.warn]}>
         {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
       </Text>
-      {provider === "flipkart-minutes" &&
-        address &&
-        !connected.includes(provider) && (
-          <Button
-            accessibilityLabel={minutesSignIn}
-            onPress={() => fix(provider, minutesLogin, "fix")}
-          >
-            <Text style={s.action}>{minutesSignIn}</Text>
-          </Button>
-        )}
     </View>
   ));
   return (

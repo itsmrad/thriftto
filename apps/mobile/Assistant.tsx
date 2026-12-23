@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 import { PROVIDERS, type Provider, STORES } from "./capture";
-import { type CartItem, paise } from "./cart";
+import { type CartItem, type Drops, paise } from "./cart";
 import {
   compareList,
   type Line,
@@ -10,10 +10,17 @@ import {
   resolveLine,
   selection,
   unresolvedQuery,
+  withoutDropped,
 } from "./list";
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
-import { type Job, PRODUCTION_PARALLEL, replied, startSearch } from "./search";
+import {
+  type Job,
+  onFirstPage,
+  PRODUCTION_PARALLEL,
+  replied,
+  startSearch,
+} from "./search";
 import {
   leftOut,
   NONE_CONFIRMED,
@@ -38,6 +45,8 @@ type Props = {
   cart: CartItem[];
   connected: readonly Provider[];
   unconfirmed: readonly Provider[];
+  /** Unconfirmed only until their place is read again, so nothing found there is dropped yet. */
+  rechecking?: readonly Provider[];
 };
 
 const examples = [
@@ -51,8 +60,12 @@ export function Assistant({
   cart,
   connected,
   unconfirmed,
+  rechecking = [],
   add,
   answered,
+  asked,
+  drops = {},
+  moved,
   reduced,
   searching,
   working,
@@ -61,19 +74,23 @@ export function Assistant({
   pin: string | undefined;
   add: (lines: Line[]) => boolean;
   answered: Parameters<typeof startSearch>[0]["update"];
+  asked?: (providers: readonly Provider[]) => void;
+  drops?: Drops;
+  moved?: (provider: Provider) => void;
   reduced: boolean;
   searching: boolean;
   working: (on: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
-  const [lines, setLines] = useState<Line[]>([]);
+  const [held, setLines] = useState<Line[]>([]);
+  const lines = withoutDropped(held, drops);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const run = useRef<ReturnType<typeof startSearch>>(undefined);
   const pending = useRef<AbortController>(undefined);
-  const scope = `${pin}:${connected.join(",")}:${unconfirmed.join(",")}`;
+  const scope = `${pin}:${connected.join(",")}:${unconfirmed.filter((p) => !rechecking.includes(p)).join(",")}`;
   const activeScope = useRef(scope);
   useLayoutEffect(() => {
     if (activeScope.current === scope) return;
@@ -158,17 +175,21 @@ export function Assistant({
     setBusy(`Searching for ${query}…`);
     setMessage("");
     const heard: Provider[] = [];
+    const stores = line.store
+      ? connected.filter((p) => p === line.store)
+      : connected;
+    const starting = onFirstPage(stores, (started) => asked?.(started));
     run.current = startSearch({
       parallel: PRODUCTION_PARALLEL,
       pin: searchPin,
       query,
-      connected: line.store
-        ? connected.filter((p) => p === line.store)
-        : connected,
+      connected: stores,
       mount: (active) => {
+        starting(active);
         setJobs(active);
         working(active.length > 0);
       },
+      ...(moved && { moved }),
       update: (provider, result) => {
         if (replied(result)) heard.push(provider);
         answered(provider, result);

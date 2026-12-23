@@ -21,6 +21,8 @@ import {
 
 export const CART_KEY = "thriftto.cart";
 export const PIN_KEY = "thriftto.confirmedPin";
+/** Saved carts that couldn't be read whole, as they were, one per line. */
+export const UNREADABLE_CART_KEY = "thriftto.cartUnreadable";
 
 export function restoredPin(cart: readonly CartItem[], saved: string | null) {
   return cart.length ? cart[0]?.pin : saved ? confirmPin(saved) : undefined;
@@ -54,7 +56,12 @@ export const CHECKOUT_PAGES: Record<
   jiomart: { url: "https://www.jiomart.com/cart", verified: false },
 };
 
-export function openCartDrawer(provider: Provider, href: string) {
+export function openCartDrawer(
+  provider: Provider,
+  href: string,
+  /** `coverScript`: what lies over the page. */
+  cover: string,
+) {
   if (href !== CHECKOUT_PAGES[provider].url) return;
   const selector =
     provider === "blinkit"
@@ -63,7 +70,7 @@ export function openCartDrawer(provider: Provider, href: string) {
         ? 'button[aria-label="Go to cart" i],[role="button"][aria-label="Go to cart" i],button[aria-label^="Click to open bottomsheet" i],[role="button"][aria-label^="Click to open bottomsheet" i]'
         : undefined;
   if (!selector) return;
-  return `(()=>{const page=document;let remaining=20;
+  return `(()=>{${cover}const page=document;let remaining=20;
     function open(){
       if(window!==top||document!==page||location.href!==${JSON.stringify(href)})return;
       if(document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]')){
@@ -82,8 +89,8 @@ export function openCartDrawer(provider: Provider, href: string) {
         return box.width>0&&box.height>0&&getComputedStyle(el).visibility==="visible"&&
           el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
       });
-      if(buttons.length===1)buttons[0].click();
-      else if(!buttons.length&&--remaining>0)setTimeout(open,250);
+      if(buttons.length===1&&thrifttoCover.pressable(buttons[0]))buttons[0].click();
+      else if(buttons.length<2&&--remaining>0)setTimeout(open,250);
     }
     open();
   })();true;`;
@@ -204,6 +211,15 @@ export function parseCart(
   }
 }
 
+/** False when parseCart had to leave out something that is saved. */
+export function readWhole(raw: string | null, items: readonly CartItem[]) {
+  try {
+    return raw === null || JSON.parse(raw).length === items.length;
+  } catch {
+    return false;
+  }
+}
+
 export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
   if (cart.some((entry) => entry.pin !== item.pin)) return [...cart];
   const key = `${item.provider}:${item.productId}`;
@@ -284,6 +300,13 @@ export function setPinned(
     return pinned ? { ...rest, pinned: true as const } : rest;
   });
 }
+
+/** When each store's prices were last dropped. Lists and sheets may still hold some from before. */
+export type Drops = Partial<Record<Provider, string>>;
+export const dropped = (
+  item: { provider: Provider; observedAt: string },
+  drops: Drops,
+) => item.observedAt <= (drops[item.provider] ?? "");
 
 export function updatePrice(
   cart: readonly CartItem[],
@@ -380,8 +403,8 @@ export function settleAdd(job: Job, event: JobEvent): AddResult | undefined {
     return {
       status: "attention",
       reason:
-        job.provider === "instamart" && event.reason === "blocked"
-          ? "blocked"
+        event.reason === "blocked" || event.reason === "captcha"
+          ? event.reason
           : "error",
       url: job.url,
     };

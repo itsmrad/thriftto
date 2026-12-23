@@ -1,5 +1,11 @@
 import type { Provider } from "./capture";
 
+/** Why a store left the setup, without its address or a word of its page. */
+export function logLeftSync(provider: Provider, reason: string) {
+  if (typeof __DEV__ !== "undefined" && __DEV__)
+    console.log(`[thriftto-location] ${provider} left the sync: ${reason}`);
+}
+
 export function logLocationTrace(provider: Provider, raw: string) {
   if (typeof __DEV__ === "undefined" || !__DEV__ || raw.length > 16000) return;
   try {
@@ -40,6 +46,12 @@ export function logLocationTrace(provider: Provider, raw: string) {
         suggestions: count(data.suggestions),
         chosen: count(data.chosen),
         headerMatch: data.headerMatch === true,
+        headerRead: data.headerRead === true,
+        pinShown: data.pinShown === true,
+        pinOurs: data.pinOurs === true,
+        cityShown: data.cityShown === true,
+        cityOurs: data.cityOurs === true,
+        areaPart: data.areaPart === true,
       })}`,
     );
   } catch {

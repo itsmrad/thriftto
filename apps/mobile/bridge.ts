@@ -29,13 +29,15 @@ export function nowDestinations(query: string) {
 export function openStoreControl(
   provider: Provider,
   control: "location" | "login",
+  /** `coverScript`: what lies over the page. */
+  cover: string,
 ) {
   const start = STORES[provider].start;
   const label =
     control === "location"
       ? /^(?:(?:select|choose|set|change|enter|add|update) (?:your )?(?:delivery )?(?:location|address|pin ?code)|deliver to|delivery location)$/i
       : /^(?:log ?in|sign ?in)(?: ?\/ ?(?:sign ?up|register))?$/i;
-  return `(()=>{
+  return `(()=>{${cover}
     if(window!==top||location.href!==${JSON.stringify(start)}||
       document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]'))return;
     const matches=[...document.querySelectorAll('button,[role="button"],header [aria-label],[data-testid="location-selector"],[class*="LocationBar__Container"]')].filter(el=>{
@@ -45,7 +47,7 @@ export function openStoreControl(
       const box=el.getBoundingClientRect();
       return box.width>0&&box.height>0&&el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
     });
-    if(matches.length===1)matches[0].click();
+    if(matches.length===1&&thrifttoCover.pressable(matches[0]))matches[0].click();
   })();true;`;
 }
 export function visibleDecision(
@@ -88,6 +90,13 @@ export function signInRedirect(start: string, target: string) {
       (url.origin === "https://www.bigbasket.com" &&
         url.pathname === "/auth/login/") ||
       (url.origin === "https://www.amazon.in" && url.pathname === "/ax/claim"))
+  );
+}
+
+/** A store sent the page to a check. It is never loaded again by the app itself. */
+export function checkRedirect(target: string) {
+  return /^\/(?:captcha|challenge|errors\/validateCaptcha)\/?$/i.test(
+    URL.parse(target)?.pathname ?? "",
   );
 }
 

@@ -1,8 +1,10 @@
 import type { Provider } from "./capture";
+import { pressable } from "./cover";
 import { indianPin } from "./location";
 import { minutesBanner } from "./minutes-hours";
 import { accountPages, observeSession } from "./session";
 import { sessionRegion } from "./session-trace";
+import { stopWords } from "./stop-words";
 
 type Target = {
   provider: Provider;
@@ -10,7 +12,12 @@ type Target = {
   locality: string;
   url: string;
   token: string;
+  /** Only read the page: open and choose nothing. */
   check: boolean;
+  /** Done on a page the store moved on to: only a page with the store's header is read. */
+  moved?: boolean;
+  /** A check on a page that has only just loaded, so the header may still come. */
+  waits?: boolean;
   hasPoint?: boolean;
   shared?: string;
   accountOnly?: boolean;
@@ -205,9 +212,8 @@ function onlyStreets(parts: string[], city: string) {
   );
 }
 
-function provesChosen(el: HTMLElement) {
+function provesChosen(el: HTMLElement, header = placeParts(el)) {
   const { area, city, states } = chosenPlace();
-  const header = placeParts(el);
   while (/^(?:home|\d+ ?min(?:s|utes?)?)$/.test(header[0] ?? ""))
     header.shift();
 
@@ -270,6 +276,71 @@ function provesChosen(el: HTMLElement) {
   );
 }
 
+const nameOnly = () =>
+  target.provider === "zepto" || target.provider === "flipkart-minutes";
+const notPlace =
+  /^(?:home|work|(?:delivery )?in|(?:(?:delivery )?in )?\d+ ?min(?:s|utes?)?)$/;
+/** Each piece of text on its own, so a wrong split can only refuse a place. The delivery time and a label may stand first. */
+function shownPlace(el: Element) {
+  const texts = (node: Node): string[] =>
+    node.nodeType === 3
+      ? [node.textContent ?? ""]
+      : (node as Element).matches?.("[hidden],[aria-hidden=true],svg")
+        ? []
+        : Array.from(node.childNodes).flatMap(texts);
+  const parts = texts(el)
+    .flatMap((text) => text.split(/[\n,⌄|•·]/))
+    .map(words)
+    .filter(Boolean);
+  while (parts[0]) {
+    parts[0] = parts[0].replace(/^deliver(?:y|ing)? to\b ?/, "");
+    if (parts[0] && !notPlace.test(parts[0])) break;
+    parts.shift();
+  }
+  return parts;
+}
+/** The header has the area's name somewhere in it: that finds the header, and proves nothing. */
+function mentionsArea(el: HTMLElement) {
+  const text = ` ${words(label(el))} `;
+  const pins = text.match(/\b\d{6}\b/g);
+  if (pins) return pins.every((pin) => pin === target.pin);
+  const { area } = chosenPlace();
+  const block = /^(.{4,}) ([a-z0-9]+ block)$/.exec(area);
+  return (
+    area.length >= 4 &&
+    (text.includes(` ${area} `) ||
+      (!!block &&
+        text.includes(` ${block[1]} `) &&
+        text.includes(` ${block[2]} `)))
+  );
+}
+
+/** For the development log: what the header shows, without a word of it. */
+function headerFacts(el: HTMLElement) {
+  const pins: string[] = label(el).match(/\b\d{6}\b/g) ?? [];
+  const { area, city } = chosenPlace();
+  const parts = shownPlace(el)
+    .map((part) => part.replace(/ ?\b\d{6}\b/g, ""))
+    .filter(Boolean);
+  // There is no list of cities, so any part beside the area counts as one.
+  const other = parts.filter(
+    (part) =>
+      part !== area &&
+      !notPlace.test(part) &&
+      !region.test(part) &&
+      (!stateName(part) || alsoCity.test(part)),
+  );
+  const named = !!area && parts.includes(area);
+  return {
+    headerRead: true,
+    pinShown: pins.length > 0,
+    pinOurs: pins.length > 0 && pins.every((pin) => pin === target.pin),
+    cityShown: other.length > (named ? 0 : 1),
+    cityOurs: !!city && other.some((part) => cityName(part) === cityName(city)),
+    areaPart: named,
+  };
+}
+
 function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   const text = words(
     [
@@ -288,24 +359,8 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
-  if (deliveryChip && ["zepto", "flipkart-minutes"].includes(target.provider)) {
-    const locality = words(target.locality.split(",")[0] ?? "");
-    if (target.provider === "flipkart-minutes") {
-      const parts = /^(.{4,}) ([a-z0-9]+ block)$/.exec(locality);
-      if (
-        parts &&
-        ` ${text} `.includes(` ${parts[1]} `) &&
-        ` ${text} `.includes(` ${parts[2]} `)
-      )
-        return true;
-    }
-    if (
-      locality.length >= 4 &&
-      /\p{L}/u.test(locality) &&
-      ` ${text} `.includes(` ${locality} `)
-    )
-      return true;
-  }
+  // Without a PIN these headers must name the area and its city: "Sector 5" is in more than one.
+  if (deliveryChip && nameOnly()) return provesChosen(el, shownPlace(el));
   return (
     !saved &&
     !!words(target.locality) &&
@@ -423,26 +478,6 @@ function movedAfterShare() {
   );
 }
 
-function productIds() {
-  if (target.provider !== "zepto" && target.provider !== "flipkart-minutes")
-    return [];
-  const ids = new Set<string>();
-  for (const link of document.querySelectorAll<HTMLAnchorElement>(
-    'a[href*="/pvid/"],a[href*="/p/itm"]',
-  )) {
-    if (link.closest("dialog,[role=dialog],[hidden],[aria-hidden=true]"))
-      continue;
-    const href = link.getAttribute("href") ?? "";
-    const id =
-      target.provider === "zepto"
-        ? /\/pvid\/([a-f\d-]{36})(?:[/?#]|$)/i.exec(href)?.[1]
-        : /[?&]pid=([A-Z\d]{8,32})(?:[&#]|$)/.exec(href)?.[1];
-    if (id) ids.add(id);
-    if (ids.size >= 12) break;
-  }
-  return [...ids].sort();
-}
-
 function deliveryChips(selector: string) {
   let chips = visible(selector);
   if (target.provider === "zepto") {
@@ -497,7 +532,7 @@ function deliveryChips(selector: string) {
               (el.matches("a:not([href])") &&
                 el.querySelector("svg") &&
                 (el.onclick || /\b\d{1,3}\s*min(?:s|utes)?\b/i.test(text)) &&
-                matches(el, true, true))))
+                mentionsArea(el))))
         )
       )
         return false;
@@ -533,6 +568,20 @@ function deliveryChips(selector: string) {
   ];
 }
 
+/** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
+function stopSign() {
+  if (
+    document.querySelector(
+      // The last is Amazon's "Continue shopping" page, at whatever address it is served.
+      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],form[action*="/errors/validateCaptcha" i]',
+    )
+  )
+    return "captcha";
+  // A store's home page shows prices beside its place, where "denied" may be a product.
+  // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
+  return stopWords(!!document.body?.innerText?.includes("₹"));
+}
+
 function sync() {
   const guestPin =
     target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
@@ -547,8 +596,6 @@ function sync() {
   let applied = false;
   let pinShown = false;
   let selected = false;
-  let before: string[] = [];
-  let changed = "";
   let confirmed = false;
   // One press per sync: after a reload the sheet is not opened or answered again.
   let detected =
@@ -557,6 +604,7 @@ function sync() {
     sharedHeader() !== undefined;
   let allowed = false;
   let headerWaits = 0;
+  let signIns = 0;
   let stable: HTMLElement | undefined;
   let interrupted = false;
   // amazon.in after Now's home had no place control: nothing is touched before it says guest.
@@ -596,9 +644,11 @@ function sync() {
   }
   if (target.accountOnly) {
     function checkAccount() {
+      if (window !== top || location.href !== accountPages[target.provider])
+        return;
+      const stop = stopSign();
+      if (stop) return post(stop);
       if (
-        window !== top ||
-        location.href !== accountPages[target.provider] ||
         document.querySelector(
           'input[type="password"],input[type="tel"],input[autocomplete="one-time-code"]',
         )
@@ -646,18 +696,15 @@ function sync() {
   }
   function step() {
     if (window !== top || location.href !== target.url) return;
-    if (
-      interrupted ||
-      document.querySelector(
-        // The last is Amazon's "Continue shopping" page, at whatever address it is served.
-        'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],form[action*="/errors/validateCaptcha" i]',
-      )
-    ) {
-      // Told apart from a failed step: after a check page Amazon Now goes no further.
-      if (!interrupted && target.provider === "amazon-now") post("check-page");
-      return finish("manual");
-    }
+    const stop = stopSign();
+    if (stop) return finish(stop);
+    if (interrupted) return finish("manual");
     ticks++;
+    // Nobody but a sign-in asks for these, whatever address stands beside them.
+    if (
+      visible("input[type=password],input[autocomplete=one-time-code]").length
+    )
+      return finish("login");
     if (unread) {
       const who = observeSession(document, target.provider, false, true);
       if (who === "signed-in") return finish("signed-in");
@@ -673,22 +720,18 @@ function sync() {
       !visible("#GLUXZipUpdateInput").length
     ) {
       const links = visible("#GLUXMobilePostalCodeLink");
-      if (links.length === 1 && links[0]) {
+      const link = links[0]?.querySelector("a") ?? links[0];
+      if (links.length === 1 && link && pressable(link)) {
         selected = true;
-        (links[0].querySelector("a") ?? links[0]).click();
+        link.click();
         return setTimeout(step, 600);
       }
     }
     if (target.provider === "flipkart-minutes") {
       const hours = minutesBanner();
       if (hours) return finish(hours);
-      if (
-        location.pathname === "/hyperlocal-preview-page" &&
-        /login to see saved addresses/i.test(label(document.body))
-      )
-        return finish("login");
     }
-    if (target.provider === "jiomart" && !target.check) {
+    if (target.provider === "jiomart" && (!target.check || target.waits)) {
       const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];
       if (dismiss && !dismissed) {
         dismissed = true;
@@ -696,6 +739,7 @@ function sync() {
         return setTimeout(step, 300);
       }
       const manual =
+        !target.check &&
         !opened &&
         /select manually/i.test(label(document.body)) &&
         visible("button,[role=button],span,div")
@@ -704,7 +748,7 @@ function sync() {
               /^select manually$/i.test(label(el)) && !el.closest("form,a"),
           )
           .at(-1);
-      if (!opened && manual) {
+      if (!opened && manual && pressable(manual)) {
         opened = true;
         manual.click();
         return setTimeout(step, 300);
@@ -713,6 +757,9 @@ function sync() {
     const chips = deliveryChips(header);
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
     const chip = chips.length === 1 ? chips[0] : undefined;
+    // Without the header nothing there says where the store delivers.
+    if (target.moved && !chips.length)
+      return ++headerWaits < 4 ? setTimeout(step, 300) : finish("away");
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
@@ -722,13 +769,17 @@ function sync() {
         .join(" ");
     const pinHint =
       /pin[\s_-]*code|postal[\s_-]*code|zip[\s_-]*code|\bdelivery pin\b/i;
-    if (target.provider === "bigbasket" && !dismissed && !target.check) {
+    if (
+      target.provider === "bigbasket" &&
+      !dismissed &&
+      (!target.check || target.waits)
+    ) {
       const buttons = visible(".chakra-modal__content button").filter(
         (el) =>
           /^continue with web$/i.test(el.textContent?.trim() ?? "") &&
           !el.closest("a,form"),
       );
-      if (buttons.length === 1 && buttons[0]) {
+      if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         dismissed = true;
         buttons[0].click();
         setTimeout(step, 300);
@@ -749,7 +800,8 @@ function sync() {
           !allowed &&
           prompts.length === 1 &&
           buttons.length === 1 &&
-          buttons[0]
+          buttons[0] &&
+          pressable(buttons[0])
         ) {
           allowed = detected = true;
           buttons[0].click();
@@ -764,7 +816,7 @@ function sync() {
       !detected
     ) {
       const leaf = shareButtons();
-      if (leaf.length === 1 && leaf[0]) {
+      if (leaf.length === 1 && leaf[0] && pressable(leaf[0])) {
         // The header can render after the sheet: wait about 2 s to know the old address.
         if (!headerParts().length && headerWaits++ < 6)
           return setTimeout(step, 300);
@@ -792,12 +844,6 @@ function sync() {
         )
       );
     });
-    if (
-      visible(
-        "input[type=password],input[autocomplete=one-time-code],input[type=tel]",
-      ).some((el) => !fields.includes(el))
-    )
-      return finish("login");
     const field = fields[0] as HTMLInputElement | undefined;
     const savedChoices = saved
       ? visible(
@@ -837,12 +883,23 @@ function sync() {
           (child) => child !== el && el.contains(child) && matches(child, true),
         ),
     );
+    // A phone field can stand beside an address: only a page with nothing else to use asks for a sign-in with it.
+    if (
+      !chips.length &&
+      !field &&
+      !savedRows.length &&
+      visible("input[type=tel]").length
+    )
+      return ++signIns < 3 ? setTimeout(step, 300) : finish("login");
+    signIns = 0;
     const closed = !dialogs.length && !field && !savedRows.length;
     // Now's home couldn't set the place and offers no saved one: a guest would never
-    // get a PIN there, so the app goes on to amazon.in.
+    // get a PIN there, so the app goes on to amazon.in. A connected store that is only
+    // read again stays where it is.
     const give = (state: string) =>
       finish(
         nowHome &&
+          !target.waits &&
           !selected &&
           !savedRows.length &&
           observeSession(document, target.provider, false, true) !== "signed-in"
@@ -898,6 +955,7 @@ function sync() {
           suggestions: rows.length,
           chosen,
           headerMatch: matched,
+          ...(chip && headerFacts(chip)),
         };
         post(`trace:${JSON.stringify(data)}`);
       };
@@ -922,7 +980,7 @@ function sync() {
         (node) =>
           !detect.some((child) => child !== node && node.contains(child)),
       );
-      if (leaf.length === 1 && leaf[0]) {
+      if (leaf.length === 1 && leaf[0] && pressable(leaf[0])) {
         detected = true;
         if (__DEV__) trace("detect");
         leaf[0].click();
@@ -971,7 +1029,8 @@ function sync() {
         panel &&
         !panel.matches("body,main,html") &&
         label(panel).length < 450 &&
-        matches(panel, true)
+        matches(panel, true) &&
+        pressable(button)
       ) {
         confirmed = true;
         if (__DEV__) trace("confirm");
@@ -983,25 +1042,18 @@ function sync() {
       return;
     }
     if (closed && matched) return finish("synced");
-    if (closed && selected && !pinShown && before.length >= 2) {
-      const current = productIds();
-      if (
-        current.length >= 2 &&
-        before.some((id) => !current.includes(id)) &&
-        current.some((id) => !before.includes(id))
-      ) {
-        const signature = current.join(",");
-        if (signature === changed) return finish("synced");
-        changed = signature;
-      } else changed = "";
-    }
     if (
-      (target.provider === "bigbasket" || guestPin || nowHome) &&
+      (target.provider === "bigbasket" ||
+        guestPin ||
+        nowHome ||
+        (target.provider === "zepto" && !chip && ticks < 12)) &&
       target.check &&
       closed &&
       !pinShown &&
       ticks < 32
     )
+      return setTimeout(step, 300);
+    if (target.waits && ticks < 32 && !(closed && pinShown))
       return setTimeout(step, 300);
     if (target.check || (closed && ticks > 32)) {
       const usable =
@@ -1023,7 +1075,9 @@ function sync() {
       closed &&
       !selected &&
       !typed &&
-      !(target.provider === "instamart" && detected)
+      !(target.provider === "instamart" && detected) &&
+      // The right name without its city: Minutes would only ask a guest to sign in there.
+      !(target.provider === "flipkart-minutes" && chip && mentionsArea(chip))
     ) {
       const controls =
         chip &&
@@ -1044,14 +1098,14 @@ function sync() {
                   ).trim(),
                 ) && !el.closest("a,form"),
             );
-      if (controls.length === 1 && controls[0]) {
+      const control = controls[0];
+      const trigger =
+        control?.closest<HTMLElement>(
+          "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
+        ) ?? control;
+      if (controls.length === 1 && trigger && pressable(trigger)) {
         if (__DEV__) trace("open");
         opened = true;
-        const control = controls[0];
-        const trigger =
-          control.closest<HTMLElement>(
-            "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
-          ) ?? control;
         if (!trigger.closest("form,[disabled],[aria-disabled=true]"))
           trigger.click();
       }
@@ -1060,7 +1114,8 @@ function sync() {
       !typed &&
       fields.length === 1 &&
       field &&
-      !field.readOnly
+      !field.readOnly &&
+      pressable(field)
     ) {
       typed = true;
       query =
@@ -1083,7 +1138,7 @@ function sync() {
         const apply = visible(
           "#GLUXZipUpdate input[type=submit],#GLUXZipUpdate input[type=button],div.GLUX_Full_Width_Mobile_Zip input[type=submit]",
         );
-        if (apply.length === 1 && apply[0]) {
+        if (apply.length === 1 && apply[0] && pressable(apply[0])) {
           applied = true;
           if (__DEV__) trace("apply");
           apply[0].click();
@@ -1133,14 +1188,14 @@ function sync() {
                 (el.getAttribute("aria-label") || el.textContent || "").trim(),
               ) && !el.closest("a"),
           );
-          if (buttons.length === 1 && buttons[0]) {
+          if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
             applied = true;
             if (__DEV__) trace("apply");
             buttons[0].click();
           }
         }
       }
-      if (choice && choice === stable) {
+      if (choice && choice === stable && pressable(choice)) {
         if (
           choice.closest("a,form") ||
           choice.matches('[type="submit"],[type="reset"]') ||
@@ -1148,7 +1203,6 @@ function sync() {
           /\b(edit|delete|remove|add new)\b/i.test(choice.textContent ?? "")
         )
           return finish("manual");
-        before = productIds();
         selected = true;
         if (__DEV__) trace("choose", rows.indexOf(choice));
         choice.click();
@@ -1164,7 +1218,7 @@ function sync() {
             el.textContent?.trim() ?? "",
           ) && !el.closest("form,a"),
       );
-      if (buttons.length === 1 && buttons[0]) {
+      if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         confirmed = true;
         if (__DEV__) trace("confirm");
         buttons[0].click();
