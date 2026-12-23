@@ -192,6 +192,17 @@ test("Minutes: a saved address is never pressed, nor anything else of its window
   }
 });
 
+test("Minutes: without a visible search field a saved address is neither pressed nor read as the header", () => {
+  const list = (text) =>
+    `<div box="0 0 400 800"><div ${at(20)}>Select delivery address</div><div ${at(100, 20)}>Saved addresses</div><div ${at(130, 50)} id="saved0"><div ${at(130, 20)}>Home</div><div ${at(152, 20)}>${text}</div></div></div>`;
+  for (const href of [WINDOW, STORE])
+    for (const text of [SAVED[0], SAVED[2]]) {
+      const page = look(list(text), href);
+      assert.deepEqual(page.pressed, [], text);
+      assert.notEqual(page.state, "synced", text);
+    }
+});
+
 /** The main test place, as a list showed it on a phone: one name, many sectors and blocks, no PIN. */
 const PHASE = { locality: "DLF Phase 1, Gurugram", pin: "122002" };
 

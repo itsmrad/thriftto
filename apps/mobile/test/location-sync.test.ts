@@ -1055,6 +1055,34 @@ test("of several rows of Zepto's with our area's exact name in our city the firs
   ]);
 });
 
+test("a row that stood in Zepto's list before we typed stays the user's, also when the list around it changed", () => {
+  const place = {
+    locality: "DLF Phase 1, Gurugram",
+    pin: "122002",
+    after: "DLF Phase 1, Gurugram",
+  };
+  const own = zeptoRow("DLF Phase 1", "Sector 26, Gurugram, Haryana");
+  const other = zeptoRow("Other Town", "Gurugram, Haryana");
+  const found = zeptoRow("DLF Phase 1", "Block B, Gurugram, Haryana");
+  const group = (...rows: string[]) =>
+    `<p>Your addresses</p>${rows.map((row) => `<div>${row}</div>`).join("")}`;
+  for (const [before, now] of [
+    [group(own, other), group(own)],
+    [own, `${own}<span>2 km</span>`],
+    [own, own.replace("</div>", "<span>2 km</span></div>")],
+    [`${own}<span>1.5 km</span>`, `${own}<span>2 km</span>`],
+    [
+      own.replace("</div>", "<span>900 m</span></div>"),
+      own.replace("</div>", "<span>2 km</span></div>"),
+    ],
+  ] as const)
+    assert.deepEqual(zeptoList([now, found], { ...place, first: [before] }), [
+      "open",
+      "row 1",
+      "synced",
+    ]);
+});
+
 test("Zepto's list is left to the user, with its page open, unless a row is ours", () => {
   const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
   for (const rows of [
