@@ -1,5 +1,10 @@
 import type { PageRead } from "@thriftto/capture";
-import { interruption, minutesListing, signInFacts } from "./address-search";
+import {
+  interruption,
+  minutesListing,
+  signInFacts,
+  signInWall,
+} from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
 import {
   NOW_HOME,
@@ -15,7 +20,6 @@ import {
   instamartWall,
   type Page,
   pageState,
-  signInWall,
 } from "./page-state";
 import { capturePath } from "./paths";
 import { observeSession } from "./session";
@@ -108,7 +112,7 @@ function hold(cards: typeof steady & object) {
 function facts(rule: string, gate: Page | undefined, more: string[]) {
   const { secret, sheet, field } = signInFacts();
   if (gate === "login") rule = secret ? "field" : "sheet";
-  if (gate === "covered") rule = gate;
+  if (gate === "covered" && rule === "none") rule = gate;
   return [
     rule,
     sheet && "sheet",
@@ -139,7 +143,7 @@ function poll() {
     const results = url.searchParams.has("searchKeyword");
     // A check is read before anything is typed or pressed, on or beside a sheet, too.
     const gate =
-      interruption() ??
+      interruption(elapsed >= full) ??
       (results ? undefined : stopWords(true)) ??
       (needsNowLocation() ? "location" : "ok");
     const covered = gate === "covered";
@@ -173,7 +177,8 @@ function poll() {
   const read = readerFor(url);
   if (!read) return;
   let report: PageRead | undefined;
-  const gate = interruption();
+  const elapsed = Date.now() - started;
+  const gate = interruption(elapsed >= full);
   if (minutes && (!gate || gate === "location")) {
     const hours = minutesBanner();
     if (hours) return post(hours);
@@ -198,7 +203,6 @@ function poll() {
   }
   if (!current()) return;
   let rows = report?.candidates ?? [];
-  const elapsed = Date.now() - started;
   const found = Math.max(rows.length, report?.cardsSeen ?? 0);
   const rendered = () =>
     // biome-ignore lint/performance/useDomNodeTextContent: the rendered page, not inline script payloads.
@@ -213,12 +217,14 @@ function poll() {
   // An address prompt beside it changes nothing: without the sign-in there are no prices.
   // Amazon Now has such words above its products, too, so there they prove nothing.
   if (
-    !gate &&
-    !nowStore &&
-    !found &&
-    (page === "ok" || page === "location") &&
-    ((elapsed >= full && signInWall.test(rendered())) ||
-      (elapsed >= wait && instamartWall()))
+    gate
+      ? // Instamart's wall can stand in a box of its own, over other words.
+        gate === "covered" && elapsed >= full && instamartWall()
+      : !nowStore &&
+        !found &&
+        (page === "ok" || page === "location") &&
+        ((elapsed >= full && signInWall.test(rendered())) ||
+          (elapsed >= wait && instamartWall()))
   ) {
     page = "login";
     rule = "words";
