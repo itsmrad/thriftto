@@ -1,0 +1,65 @@
+name: Page tests in WebKit
+
+on:
+  push:
+    branches: [test/login-check-webkit]
+
+permissions:
+  contents: read
+
+jobs:
+  webkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      # The same image as the browser job in ci.yml.
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 72be64a54008684879c9c574accba137c20838b4
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: corepack pnpm install --frozen-lockfile
+      - name: Image matches the installed Playwright
+        run: |
+          node -e '
+            const info = require("node:fs").readFileSync("/ms-playwright/.docker-info", "utf8");
+            const image = JSON.parse(info).driverVersion;
+            const installed = require("playwright/package.json").version;
+            if (image !== installed) {
+              console.error(`::error::Image has Playwright ${image}, the lockfile has ${installed}. Update the image tag and digest.`);
+              process.exit(1);
+            }
+          '
+      # The test browser answers every page itself behind a closed proxy. This
+      # also points the pages' host names at this machine, in case it did not.
+      - name: Keep the made-up pages on this machine
+        run: |
+          node --input-type=module -e '
+            import { appendFileSync } from "node:fs";
+            import { BOOK, SIGN_IN } from "./apps/mobile/test/login-pages.mjs";
+            for (const address of [BOOK, SIGN_IN]) {
+              const { hostname } = new URL(address);
+              appendFileSync("/etc/hosts", `127.0.0.1 ${hostname}\n::1 ${hostname}\n`);
+            }
+          '
+      # Only test names, counts and the reason a test failed reach the log.
+      - name: Page tests
+        shell: bash
+        run: |
+          set +e
+          scrub() { sed -u -E 's#[a-z]+://[^ "'\'')]+#<address>#g; s#([A-Za-z0-9-]+\.)+(com|in)\b#<host>#g; s#[A-Za-z0-9.-]*example\.test#<host>#g'; }
+          LOGIN_ENGINE=webkit corepack pnpm test:login 2>&1 |
+            tee "$RUNNER_TEMP/full.log" |
+            grep --line-buffered -E '^ *(✔|✖|ℹ) |^test at |Error|^ +[+-] |^ +(actual|expected|operator):' |
+            scrub
+          status=${PIPESTATUS[0]}
+          if ! grep -qE '^ *(✔|✖) ' "$RUNNER_TEMP/full.log"; then
+            echo "No test ran. The end of the output:"
+            tail -n 40 "$RUNNER_TEMP/full.log" | scrub
+          fi
+          exit "$status"
