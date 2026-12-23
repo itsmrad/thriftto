@@ -375,6 +375,7 @@ export type AddResult =
         | "timed_out"
         | "too_slow"
         | "not_deliverable"
+        | "another_place"
         | "quantity_limit";
     }
   | { status: "attention"; reason: Attention; url: string };
@@ -384,6 +385,7 @@ const REASONS = [
   "not_confirmed",
   "price_unreadable",
   "not_deliverable",
+  "another_place",
   "quantity_limit",
 ] as const;
 const PAGES = new Set(["login", "location", "captcha", "blocked"]);
@@ -607,6 +609,6 @@ export function untouched(result: AddResult | undefined) {
   return (
     result?.status === "failed" &&
     result.added === 0 &&
-    (result.reason === "too_slow" || result.reason === "price_unreadable")
+    ["too_slow", "price_unreadable", "another_place"].includes(result.reason)
   );
 }

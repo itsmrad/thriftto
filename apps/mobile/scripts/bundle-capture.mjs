@@ -9,8 +9,8 @@ const app =
   process.env.THRIFTTO_BUNDLE_APP ??
   join(dirname(fileURLToPath(import.meta.url)), "..");
 const scripts = [
-  ["locationScript", "location-inject.ts", "thriftto-location"],
-  ["locationDebugScript", "location-inject.ts", "thriftto-location"],
+  ["locationScript", "location-start.ts", "thriftto-location"],
+  ["locationDebugScript", "location-start.ts", "thriftto-location"],
   ["captureScript", "capture-inject.ts", "thriftto-capture"],
   ["listingScript", "listing-inject.ts", "__thrifttoListing"],
   ["cartScript", "cart-inject.ts", "thriftto-cart"],

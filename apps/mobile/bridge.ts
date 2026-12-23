@@ -7,6 +7,23 @@ import {
 } from "./capture.ts";
 import { capturePath } from "./paths.ts";
 export const canInspect = capturePath;
+/** Stands before a page's answer when its header surely shows another place. No word of the header goes with it. */
+export const ELSEWHERE = "elsewhere:";
+/** The same answer as an unfinished search: a check or a refusal in it stays, its prices don't. */
+export function unpriced(message: string) {
+  try {
+    const report = JSON.parse(message);
+    if (!report.candidates?.length) return message;
+    return JSON.stringify({
+      ...report,
+      candidates: [],
+      diagnostic: { cards: 0, reason: "searchIncomplete" },
+    });
+  } catch {
+    // Whoever reads the answer refuses it.
+    return message;
+  }
+}
 export const NOW_HOME = "https://www.amazon.in/tez/browse/home";
 export const NOW_SEARCH = AMAZON_NOW_ENTRY.replace(
   "/browse?",

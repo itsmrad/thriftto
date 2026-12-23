@@ -314,6 +314,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
     case "failed":
       return {
         not_deliverable: `${STORES[item.provider].name}: not deliverable to this location.`,
+        another_place: `Not added: ${anotherPlace(item.provider)}.`,
         quantity_limit: `${STORES[item.provider].name}: quantity limit reached.`,
         no_button: "Not added: couldn’t find the Add button.",
         not_confirmed:
@@ -468,11 +469,17 @@ export function CartSheet({
   useEffect(() => working?.(busy), [busy, working]);
   useEffect(() => () => working?.(false), [working]);
   // A store was connected or its area confirmed meanwhile, so what this refresh has read may be for another area.
-  const areas = JSON.stringify([
-    connected,
-    unconfirmed.filter((provider) => !rechecking.includes(provider)),
-    cart.map((item) => item.observedAt),
-  ]);
+  // Not for a store that shows another place: its own jobs are dropped, and the others go on.
+  const areas = PROVIDERS.map((provider) =>
+    JSON.stringify([
+      connected.includes(provider),
+      unconfirmed.includes(provider) && !rechecking.includes(provider),
+      cart
+        .filter((item) => item.provider === provider)
+        .map((item) => item.observedAt),
+    ]),
+  );
+  const areaKey = areas.join();
   const lastAreas = useRef(areas);
   const dropRefresh = useEffectEvent(() => {
     if (!stopRefresh.current) return;
@@ -482,11 +489,19 @@ export function CartSheet({
     setProgress(undefined);
     setMessage("A store was just set up. Refresh again.");
   });
-  useEffect(() => {
-    if (lastAreas.current === areas) return;
+  const compareAreas = useEffectEvent(() => {
+    const before = lastAreas.current;
     lastAreas.current = areas;
-    dropRefresh();
-  }, [areas]);
+    if (
+      PROVIDERS.some(
+        (provider, i) =>
+          before[i] !== areas[i] && !elsewhere.includes(provider),
+      )
+    )
+      dropRefresh();
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: It runs when one of the stores changes.
+  useEffect(() => compareAreas(), [areaKey]);
 
   function refresh(queue: RecheckJob[]) {
     if (run.current || !queue.length || !pin) return;
@@ -501,7 +516,10 @@ export function CartSheet({
       (stores) => asked?.(stores),
     );
     const refused = new Set<Provider>();
-    function finish(items: ReviewItem[], pending: RecheckJob[]) {
+    const away = new Set<Provider>();
+    function finish(read: ReviewItem[], rest: RecheckJob[]) {
+      const items = read.filter((item) => !away.has(item.provider));
+      const pending = rest.filter((job) => !away.has(job.provider));
       run.current = undefined;
       stopRefresh.current = undefined;
       setProgress(undefined);
@@ -531,7 +549,10 @@ export function CartSheet({
       );
       if (items.length) setOffers(result.offers);
       if (result.next.some((item, i) => item !== cart[i]))
-        update((current) => (current === cart ? result.next : current));
+        // A line that changed meanwhile, as those of a store at another place do, stays as it is now.
+        update((current) =>
+          current.map((line) => result.next[cart.indexOf(line)] ?? line),
+        );
     }
     stopRefresh.current = () => {
       run.current?.cancel();
@@ -553,6 +574,7 @@ export function CartSheet({
         setJobs(active);
       },
       moved: (job) => moved?.(job.provider),
+      away: (job) => away.add(job.provider),
       update: (job, result) => {
         completed.add(job.id);
         if (walled(result)) refused.add(job.provider);

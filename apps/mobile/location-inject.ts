@@ -1,5 +1,6 @@
 import { interruption } from "./address-search";
 import type { Provider } from "./capture";
+import { parseHeader, placeOf } from "./confirm-area";
 import {
   covers,
   ownPage,
@@ -577,6 +578,55 @@ const guestCue = /log ?in to (?:see|view) (?:your )?saved address/i;
 /** Words of a control that agrees to something or leads elsewhere. */
 const agrees =
   /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app|accept|agree|allow|join|continue|offers?|pass|subscribe|buy|pay)\b/i;
+const headerOf = (provider: Provider) =>
+  `${headers[provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
+
+/** The other place that the header surely shows, by the set-up's own rule, or "" where it names the user's. It never leaves the page. */
+function headerPlace() {
+  // Pages opened for no area have none to compare with.
+  if (typeof target === "undefined") return;
+  const [chip, second] = deliveryChips(headerOf(target.provider));
+  if (!chip || second) return;
+  const place = placeOf(
+    target.provider,
+    parseHeader(wholeHeader(chip)),
+    target,
+  );
+  const shown = shownPlace(chip);
+  const has = (text: string) =>
+    !!text &&
+    shown
+      .join("")
+      .replaceAll(" ", "")
+      .includes(words(text).replaceAll(" ", ""));
+  if (place.says === "other" && place.sure)
+    return has(place.shown) ? place.shown : undefined;
+  const { area, city } = chosenPlace();
+  return has(target.pin) ||
+    has(area) ||
+    (!!city && shown.some((part) => cityName(part) === cityName(city)))
+    ? ""
+    : undefined;
+}
+/** A store may draw its default place before the user's, so one look decides nothing. */
+export const SURE_MS = 2_000;
+let look = { place: "", since: 0, seen: 0 };
+/** For how long the looks have found the same other place. Once found, only the user's own place in the header ends it. */
+export function lookAway() {
+  let place: string | undefined;
+  try {
+    place = headerPlace();
+  } catch {
+    // An unreadable header proves nothing, and must not cost the page's answer.
+  }
+  const now = Date.now();
+  if (place !== undefined)
+    look =
+      place === look.place
+        ? { ...look, seen: now }
+        : { place, since: now, seen: now };
+  return look.place ? look.seen - look.since : undefined;
+}
 
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
@@ -612,12 +662,12 @@ function stopSign() {
   return stopWords(!!document.body?.innerText?.includes("₹"));
 }
 
-function sync() {
+export function sync() {
   const guestPin =
     target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
   const saved =
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
-  const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
+  const header = headerOf(target.provider);
   let opened = false;
   let dismissed = false;
   let retried = false;
@@ -1368,4 +1418,3 @@ function sync() {
   });
   setTimeout(inspect, 3500);
 }
-sync();

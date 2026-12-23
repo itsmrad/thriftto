@@ -65,6 +65,7 @@ import {
   ProductTile,
   Suggestions,
 } from "./ProductGrid";
+import { type PlaceWatch, PlaceWatchContext } from "./place-watch";
 import { livePrices, pricesEndpoint, storeCoverage } from "./prices";
 import {
   groceries,
@@ -465,7 +466,7 @@ export function Locations({
 /** A search to run again once a store connects. `asked`: it is still the user's own request. */
 type Unanswered = { text: string; asked: boolean };
 
-function Compare() {
+function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
@@ -582,6 +583,7 @@ function Compare() {
     differs,
     sayYes,
     takeBack,
+    away,
     heard,
     unread: storesUnread,
     readAgain,
@@ -812,6 +814,16 @@ function Compare() {
     latestPlaces.current = { ...latestPlaces.current, [provider]: header };
     setPlaces(latestPlaces.current);
   }
+  // No load of its own: the row says what the store showed, and the user changes it there.
+  useLayoutEffect(() => {
+    watch.current = {
+      area: savedArea,
+      away: (provider) => {
+        keepPlace(provider);
+        away(provider);
+      },
+    };
+  });
   /** A yes stands only for exactly the header it was given for. */
   async function readPlace(provider: Provider, header: Header | null) {
     const drop = asked.current.has(provider);
@@ -2246,9 +2258,12 @@ function Compare() {
 }
 
 export default function App() {
+  const watch = useRef<PlaceWatch>(undefined);
   return (
     <SafeAreaProvider>
-      <Compare />
+      <PlaceWatchContext value={watch}>
+        <Compare watch={watch} />
+      </PlaceWatchContext>
     </SafeAreaProvider>
   );
 }
