@@ -712,6 +712,11 @@ const wantsShare = (result?: StoreResult) =>
   result?.status === "attention" && !!result.share;
 /** For an empty page: the place script gives up after a minute, a slow phone's a little later. */
 const BLANK_MS = 90_000;
+/** How long the app waits for a store to take the place. */
+const placeMs = (provider: Provider) =>
+  provider === "bigbasket" ? 22_000 : storeTimeout(provider);
+/** The place script answers this long before the app stops listening: two looks of its own, and its message. */
+const PLACE_MARGIN_MS = 1_500;
 /** The bar has room for one short line; a screen reader gets the whole text. A failure has the strip at the bottom. */
 type Notice = { text: string; short?: string; failed?: true };
 const QUIET: Notice = { text: "" };
@@ -888,7 +893,7 @@ export function StorePage({
   const confirmed = useRef(false);
   /** The script for a page that was only about to come: that page gets it again when it is there. */
   const early = useRef<(() => void) | undefined>(undefined);
-  const [moves, setMoves] = useState(0);
+  const [runs, setRuns] = useState(0);
   const ownAddress = useRef(page.uri);
   const [attempt, setAttempt] = useState(0);
   /** An account page that gave no answer is followed by one look at the next page. */
@@ -1193,6 +1198,7 @@ export function StorePage({
           ...(page.placed && { placed: true }),
           ...(pressed.current && { shared: pressed.current }),
           ...(askAccount.current && { askAccount: true }),
+          ends: Date.now() + placeMs(page.provider) - PLACE_MARGIN_MS,
           check: check || checkOnly || (confirmed.current && !map),
           ...((checkOnly || confirmed.current) && { waits: true }),
           ...(confirmed.current && { confirmed: true }),
@@ -1205,6 +1211,7 @@ export function StorePage({
     if (!accountOnly) {
       setBlank(false);
       setSyncing(true);
+      setRuns((count) => count + 1);
       setNotice({
         text: `Checking ${locality} on ${name}…`,
         short: "Checking your area…",
@@ -1241,7 +1248,7 @@ export function StorePage({
     });
   }
   const onBlank = useEffectEvent(noHeader);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each page Minutes moves on to gets its own time.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each run of the place script gets its own time.
   useEffect(() => {
     if (!syncing) return;
     const timer = setTimeout(
@@ -1256,14 +1263,10 @@ export function StorePage({
         );
         onTimeout("address", true);
       },
-      blank
-        ? BLANK_MS
-        : page.provider === "bigbasket"
-          ? 22000
-          : storeTimeout(page.provider),
+      blank ? BLANK_MS : placeMs(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [syncing, blank, name, page.provider, moves]);
+  }, [syncing, blank, name, page.provider, runs]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the host of a page that is neither the store's nor a known payment page. */
@@ -1444,7 +1447,6 @@ export function StorePage({
     )
       return;
     activeUrl.current = url;
-    if (moved) setMoves((count) => count + 1);
     syncLocation(
       opened.current && samePlacePage(url, addressUrl),
       false,

@@ -78,6 +78,8 @@ type Target = {
   permit?: boolean;
   /** Minutes: thriftto itself pressed the row that led to this map page, and not yet its "Confirm". */
   picked?: boolean;
+  /** When the script has to have answered (Date.now()): a moment before the app stops listening. */
+  ends?: number;
   /** Minutes: "Confirm" was pressed. Only the store's own header can say that it worked. */
   confirmed?: boolean;
   /** Minutes: thriftto's own steps are over, so what is picked now is the user's. */
@@ -874,6 +876,8 @@ const cardAsks =
 /** A map's own small print, as Google's link "Terms", asks the user nothing. */
 const mapBox = ".gm-style,.mapboxgl-map";
 const boxSays = (box: Element) => saying(box, target.locality, mapBox);
+/** A card with such a label is an address of the user's own, whatever PIN it shows. */
+const ownCard = (box: Element) => /\b(?:home|work|office)\b/.test(boxSays(box));
 // biome-ignore lint/performance/useDomNodeTextContent: only what the button shows.
 const seenText = (el: HTMLElement) => words(el.innerText ?? "");
 /** Our PIN in the page's header or in a row of the list isn't on the card. */
@@ -900,6 +904,8 @@ function onOurCard(button: HTMLElement, pinOnly = false) {
     !panel.matches("body,main,html") &&
     label(panel).length < 450 &&
     !costs.test(boxSays(panel)) &&
+    // Instamart's sheet after "Share location" has rules of its own.
+    (target.provider === "instamart" || !ownCard(panel)) &&
     matches(panel, pinOnly) &&
     (!pinOnly ||
       (!cardAsks.test(boxSays(panel)) &&
@@ -929,12 +935,7 @@ function minutesConfirm() {
     return;
   let card = button.parentElement;
   while (card && !/\d{6}/.test(label(card))) card = card.parentElement;
-  if (
-    !card ||
-    card.matches("body,html") ||
-    /\b(?:home|work|office)\b/.test(boxSays(card))
-  )
-    return;
+  if (!card || card.matches("body,html") || ownCard(card)) return;
   // A title and a line below it may both name the area.
   const place = [
     ...new Set(
@@ -1174,7 +1175,10 @@ function fingerprint(text: string) {
   return `${hash}`;
 }
 /** The header's fingerprints when "Share location" was first pressed; the app hands it back after a reload. */
-const page = window as Window & { __thrifttoShared?: string };
+const page = window as Window & {
+  __thrifttoShared?: string;
+  __thrifttoSync?: object;
+};
 function sharedHeader() {
   return page.__thrifttoShared ?? target.shared;
 }
@@ -1900,8 +1904,8 @@ export function sync() {
   let shownAtPress = "";
   let lineAtPress: HTMLElement | undefined;
   let changed = false;
-  /** The look in which Blinkit's own question was answered with "Select manually". */
-  let asked = 0;
+  /** Blinkit's own question was answered with "Select manually". */
+  let asked = false;
   /** In how many looks in a row the header has shown our place. */
   let held = 0;
   /** Zepto: the parts of our address in the window whose button was pressed. */
@@ -1930,7 +1934,24 @@ export function sync() {
     },
     { once: true, capture: true },
   );
+  /** Looks since the start, or since our last step: each step's answer gets a wait of its own. */
   let ticks = 0;
+  /** A place was typed, chosen or confirmed: from then on the store has the app's whole time before we say "manual". */
+  let underWay = false;
+  /** When this run has to have answered, just before the app stops listening. */
+  let ends = target.ends ?? Number.POSITIVE_INFINITY;
+  const span = ends - Date.now();
+  /** Looks since that time. In them nothing is pressed any more. */
+  let late = 0;
+  const waited = (looks: number) =>
+    late > 0 || (ticks > looks && !(underWay && target.ends));
+  function stepTaken() {
+    ticks = 0;
+    underWay = true;
+  }
+  // A new run on the same page, for another place perhaps, ends the one before.
+  const run = {};
+  page.__thrifttoSync = run;
   let previous = "";
   function post(state: string) {
     if (target.say) return target.say(state);
@@ -2080,7 +2101,7 @@ export function sync() {
     kind: "opener" | "step" | "close" | "permission" | "confirm",
     before?: () => void,
   ) {
-    if (stopSign() || !known(control)) return false;
+    if (late || stopSign() || !known(control)) return false;
     // A check nobody sees is none: the stop sign judged what shows.
     const over = interruption();
     if (over && over !== "captcha") {
@@ -2137,6 +2158,10 @@ export function sync() {
       choosing();
     }
     before?.();
+    if (kind === "opener") {
+      // Only the first time: a page that needs it again had its wait.
+      if (!retried) ticks = 0;
+    } else if (kind !== "close") stepTaken();
     control.click();
     return true;
   }
@@ -2199,11 +2224,17 @@ export function sync() {
         return finish("manual");
     }
     stable = button;
-    if (!target.picked || target.check || ticks > 32) return finish("manual");
+    if (!target.picked || target.check || waited(32)) return finish("manual");
     setTimeout(step, 300);
   }
   function step() {
-    if (window !== top || !samePlacePage(location.href, target.url)) return;
+    if (
+      window !== top ||
+      page.__thrifttoSync !== run ||
+      !samePlacePage(location.href, target.url)
+    )
+      return;
+    if (Date.now() >= ends) late++;
     shown = undefined;
     const stop = stopSign();
     if (stop) return finish(stop);
@@ -2222,7 +2253,7 @@ export function sync() {
       if (who === "signed-in") return finish("signed-in");
       // A control may come late. The PIN step then gets only what is left of the time.
       if (who !== "guest")
-        return ticks > 32 ? finish("unclear") : setTimeout(step, 300);
+        return waited(32) ? finish("unclear") : setTimeout(step, 300);
       unread = false;
     }
     // To a guest the store only offers a sign-in: nothing is chosen for them, the user picks.
@@ -2317,7 +2348,7 @@ export function sync() {
       const manual = question && !binds(question) && answer;
       if (web || manual) {
         if (web) dismissed = true;
-        else asked = ticks;
+        else asked = true;
         const done = web
           ? press(web, "close")
           : !!manual && press(manual, "step");
@@ -2351,6 +2382,11 @@ export function sync() {
         /\b(?:log|sign)[- ]?in\b/i.test(text);
       if (!drawn && !spoken()) {
         ticks = 0;
+        // Once the app has heard of it, its time for the place starts after this.
+        if (blankWaits > 10) {
+          ends = Date.now() + span;
+          late = 0;
+        }
         if (blankWaits++ === 10) post("waiting");
         return blankWaits > 200 ? finish("no-header") : setTimeout(step, 300);
       }
@@ -2388,7 +2424,7 @@ export function sync() {
       );
       if (prompts.length) {
         if (allowed)
-          return ticks > 32 ? finish("manual") : setTimeout(step, 300);
+          return waited(32) ? finish("manual") : setTimeout(step, 300);
         const buttons = visible("button,[role=button]", prompts[0]).filter(
           (el) => /^allow$/i.test(label(el)) && !el.closest("a,form"),
         );
@@ -2491,7 +2527,8 @@ export function sync() {
       shown = undefined;
       finish("no-control");
     };
-    if (ticks > 36)
+    // One look more than below, where the page may still give an answer.
+    if (late > 1 || (!late && waited(36)))
       return give(
         !pinShown &&
           !elsewhere &&
@@ -2692,16 +2729,16 @@ export function sync() {
       target.check &&
       closed &&
       !pinShown &&
-      ticks < 32
+      !waited(31)
     )
       return setTimeout(step, 300);
     if (
       target.waits &&
-      ticks < 32 &&
+      !waited(31) &&
       (target.confirmed || !(closed && pinShown))
     )
       return setTimeout(step, 300);
-    if (target.check || (closed && ticks > 32)) {
+    if (target.check || (closed && (late || ticks > 32))) {
       const usable =
         target.provider === "instamart"
           ? // Also with a picker still open, unless Share is there to tap.
@@ -2715,7 +2752,8 @@ export function sync() {
             !changed &&
             // Its question was open: there was no place.
             !asked;
-      return give(usable ? "unknown" : "manual");
+      if (usable || target.check || waited(32))
+        return give(usable ? "unknown" : "manual");
     }
     if (
       opened &&
@@ -2733,7 +2771,7 @@ export function sync() {
       !opened &&
       closed &&
       // "Select manually" may open the list by itself: about 3 s for that.
-      (!asked || ticks - asked > 10) &&
+      (!asked || ticks > 10) &&
       !selected &&
       !typed &&
       !(target.provider === "instamart" && detected) &&
@@ -2810,6 +2848,7 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
+      stepTaken();
       if (minutes || ["zepto", "jiomart"].includes(target.provider))
         stood = pageTexts();
       if (target.provider === "zepto") beforeTyping = pageLine();
@@ -3018,8 +3057,9 @@ export function sync() {
         if (
           costs.test(saying(dialogs[0], target.locality)) ||
           showsOtherPin(dialogs[0]) ||
-          ((target.provider === "bigbasket" || target.provider === "jiomart") &&
-            !onOurCard(buttons[0]))
+          (target.provider === "bigbasket" || target.provider === "jiomart"
+            ? !onOurCard(buttons[0])
+            : ownCard(dialogs[0]))
         )
           return verdict("manual");
         confirmed = true;
