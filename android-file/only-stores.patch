@@ -1,8 +1,8 @@
 diff --git a/apps/mobile/App.tsx b/apps/mobile/App.tsx
-index d3187005..9156b42c 100644
+index 80fb710b..b95846e3 100644
 --- a/apps/mobile/App.tsx
 +++ b/apps/mobile/App.tsx
-@@ -56,6 +56,7 @@ import {
+@@ -57,6 +57,7 @@ import {
  import { permit } from "./locationPermission";
  import { MapPicker } from "./MapPicker";
  import Offers from "./Offers";
@@ -10,7 +10,7 @@ index d3187005..9156b42c 100644
  import { ProductSheet } from "./Picker";
  import {
    AddSheet,
-@@ -546,11 +547,14 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -551,11 +552,14 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      );
    };
  
@@ -27,7 +27,7 @@ index d3187005..9156b42c 100644
    /** Stores that just refused or showed a check, and what they said. */
    const resting = useRef<
      Partial<Record<Provider, { until: number; outcome: StoreResult }>>
-@@ -606,7 +610,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -611,7 +615,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      startNewCart,
    } = useCart();
    const {
@@ -36,7 +36,7 @@ index d3187005..9156b42c 100644
      states = {},
      sessions,
      observe,
-@@ -627,6 +631,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -632,6 +636,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      unread: storesUnread,
      readAgain,
    } = useConnected(ready && !unread, savedArea);
@@ -47,7 +47,7 @@ index d3187005..9156b42c 100644
    function readAll() {
      if (unread) void readSaved();
      readAgain();
-@@ -1557,6 +1565,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -1597,6 +1605,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
        <StatusBar
          barStyle={scheme === "light" ? "dark-content" : "light-content"}
        />
@@ -77,10 +77,10 @@ index b562fe57..282ca64a 100644
              originWhitelist: ["*"],
              sharedCookiesEnabled: true,
 diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
-index 4fcbdf20..5cb3d912 100644
+index f457cb8e..87f78b54 100644
 --- a/apps/mobile/Stores.tsx
 +++ b/apps/mobile/Stores.tsx
-@@ -72,6 +72,7 @@ import type { Area, Coordinates } from "./location";
+@@ -73,6 +73,7 @@ import type { Area, Coordinates } from "./location";
  import { logByYou, logLeftSync, logLocationTrace } from "./location-trace";
  import { closedMinutes } from "./minutes-hours";
  import { mock } from "./mock-origin";
@@ -88,7 +88,7 @@ index 4fcbdf20..5cb3d912 100644
  import { type PlaceWatch, PlaceWatchContext } from "./place-watch";
  import {
    ADDRESS_PAGES,
-@@ -1143,7 +1144,7 @@ export function StorePage({
+@@ -1205,7 +1206,7 @@ export function StorePage({
        />
      </PlaceWatchContext>
    );
@@ -97,7 +97,7 @@ index 4fcbdf20..5cb3d912 100644
      <>
        {verificationPages}
        <View style={s.grow}>
-@@ -1761,7 +1762,7 @@ function HiddenPage({
+@@ -1853,7 +1854,7 @@ function HiddenPage({
      turnedBack.current = true;
      report(job.id, { type: "error", url: job.url, reason });
    }
@@ -144,8 +144,20 @@ index 00000000..97576039
 +export const testBuild =
 +  only &&
 +  `Test build: ${only.length ? `only ${only.map((provider) => STORES[provider].name).join(", ")}` : "no store, check EXPO_PUBLIC_ONLY_STORES"}`;
+diff --git a/apps/mobile/test/flows.test.ts b/apps/mobile/test/flows.test.ts
+index c4f7a0b6..49c66ce7 100644
+--- a/apps/mobile/test/flows.test.ts
++++ b/apps/mobile/test/flows.test.ts
+@@ -266,6 +266,7 @@ function loadScreen(
+     "./saved-setup": {
+       useSavedSetup: () => ({ cut: [], setCut() {}, gone: () => false }),
+     },
++    "./only-stores": require("../only-stores.ts"),
+     "./search": require("../search.ts"),
+     "./pin-state": require("../pin-state.ts"),
+     "./grid": require("../grid.ts"),
 diff --git a/apps/mobile/test/journey.mjs b/apps/mobile/test/journey.mjs
-index 5181ab3d..f3905db9 100644
+index cd39b21f..ec1fdc30 100644
 --- a/apps/mobile/test/journey.mjs
 +++ b/apps/mobile/test/journey.mjs
 @@ -8,7 +8,7 @@ import { act, create } from "react-test-renderer";
@@ -178,7 +190,7 @@ index 5181ab3d..f3905db9 100644
  const noop = () => {};
  const subscribe = () => ({ remove: noop });
  const watching = new Set();
-@@ -49,6 +54,8 @@ const native = {
+@@ -50,6 +55,8 @@ const native = {
      },
    },
    Keyboard: { dismiss: noop },
@@ -189,10 +201,10 @@ index 5181ab3d..f3905db9 100644
      flatten: (x) => Object.assign({}, ...[x].flat(Number.POSITIVE_INFINITY)),
 diff --git a/apps/mobile/test/only-stores.test.mjs b/apps/mobile/test/only-stores.test.mjs
 new file mode 100644
-index 00000000..ce9de5f7
+index 00000000..26098ab5
 --- /dev/null
 +++ b/apps/mobile/test/only-stores.test.mjs
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,312 @@
 +// Local only, with only-stores.ts: node --test test/only-stores.test.mjs
 +import assert from "node:assert/strict";
 +import test from "node:test";
@@ -237,7 +249,7 @@ index 00000000..ce9de5f7
 +    const area = { pin: "560001", locality: "Test City", scope };
 +    kept.set("thriftto.confirmedPin", JSON.stringify(area));
 +  }
-+  return launch(t, false, stores, undefined, "known-fees", kept);
++  return launch(t, false, stores, undefined, "known-fees", { kept });
 +}
 +/** Its page names the place, or only shows it again. */
 +async function place(ui, host) {
@@ -294,6 +306,28 @@ index 00000000..ce9de5f7
 +    const ui = await start(t, only, PROVIDERS);
 +    await ui.press(/^Connect your stores/);
 +    await ui.press("Sync location to all stores");
++    await untilQuiet(ui);
++    return ui;
++  },
++  "a set-up that goes on after the app was closed": async (t, only) => {
++    // It begins without the switch, so that every store still waits.
++    const before = await start(t, undefined, PROVIDERS);
++    await before.press(/^Connect your stores/);
++    await before.press("Sync location to all stores");
++    await before.quit();
++    const ui = await start(t, only, undefined, before.saved);
++    await untilQuiet(ui);
++    return ui;
++  },
++  "a set-up that goes on after the app was left": async (t, only) => {
++    const ui = await start(t, only, PROVIDERS);
++    await ui.press(/^Connect your stores/);
++    await ui.press("Sync location to all stores");
++    // Only what loads after the return counts.
++    ui.loads.length = 0;
++    await ui.appState("background");
++    await ui.tick(60_000);
++    await ui.appState("active");
 +    await untilQuiet(ui);
 +    return ui;
 +  },
@@ -390,6 +424,26 @@ index 00000000..ce9de5f7
 +  await ui.tick(600_000);
 +  assert.deepEqual(hosts(ui), ["blinkit.com"]);
 +});
++test("a set-up that goes on after the app was closed ends with its one store", async (t) => {
++  const before = await start(t, undefined, []);
++  await before.press(/^Connect your stores/);
++  await before.press("Sync location to all stores");
++  await before.quit();
++  const ui = await start(t, "blinkit", undefined, before.saved);
++  await place(ui, "blinkit");
++  await ui.capture("blinkit", [milk("blinkit", 29)]);
++  await ui.press(/^Connect your stores/);
++  ui.label(/^Blinkit, Connected/);
++  assert.doesNotMatch(ui.text(), /Syncing/);
++  await ui.tick(600_000);
++  assert.deepEqual(hosts(ui), ["blinkit.com"]);
++});
++for (const name of Object.keys(ways).filter((way) => /goes on/.test(way)))
++  test(`${name} loads nothing with "none"`, async (t) => {
++    const ui = await ways[name](t, "none");
++    assert.deepEqual(ui.loads, []);
++    assert.match(ui.text(), /Test build: no store/);
++  });
 +test("Amazon Now alone", async (t) => {
 +  const ui = await ways["Sync to stores"](t, "amazon-now");
 +  assert.deepEqual(hosts(ui), ["www.amazon.in"]);

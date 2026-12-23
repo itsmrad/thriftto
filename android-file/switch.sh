@@ -16,3 +16,9 @@ grep -q 'start(t, PROVIDERS.join(","));$' "$tests"
   test/only-stores.test.mjs)
 rm "$tests"
 git checkout -q -- apps/mobile/test
+# A second patch for this test file only, after the switch is proven. It may change what goes
+# into the stores' pages, so those scripts are made again.
+if [[ -f android-file/extra.patch ]]; then
+  git apply android-file/extra.patch
+  corepack pnpm --filter @thriftto/mobile bundle:capture
+fi

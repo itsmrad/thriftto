@@ -74,7 +74,9 @@ jobs:
           expected="apps/mobile/app.json apps/mobile/transport.ts "
           if [[ "${{ matrix.variant }}" == test ]]; then
             # What the switch patch touches outside the tests, and the two files changed above.
-            expected=$( { git apply --numstat android-file/only-stores.patch | cut -f3 | grep -v '/test/'
+            patches=(android-file/only-stores.patch)
+            [[ ! -f android-file/extra.patch ]] || patches+=(android-file/extra.patch)
+            expected=$( { git apply --numstat "${patches[@]}" | cut -f3 | grep -v '/test/'
               printf '%s\n' apps/mobile/app.json apps/mobile/transport.ts; } | sort -u | tr '\n' ' ')
           fi
           if [[ "$changed" != "$expected" && "$changed" != "${expected/apps\/mobile\/transport.ts /}" ]]; then
