@@ -874,6 +874,102 @@ test("the setup waits for a shopping list's search too", async (t) => {
   assert.equal(syncing(ui)[0], "blinkit.com");
 });
 
+/** A setup in which Blinkit has asked for a sign-in and the other stores still wait. */
+async function signInAsked(t) {
+  const ui = await launch(t, false, ["blinkit"]);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await answerSync(ui, () => pageOf(ui, "blinkit"), "login");
+  ui.label(/^Blinkit, Sign in/);
+  return ui;
+}
+const unreadable = JSON.stringify({
+  type: "thriftto-capture",
+  page: "ok",
+  candidates: [],
+  diagnostic: { cards: 0, reason: "parserError" },
+});
+const othersGoOn = async (ui) => {
+  assert.equal(syncing(ui)[0], "www.zepto.com");
+  await syncOne(ui, "zepto");
+  assert.equal(count(ui), "Connect your stores. 1 of 7 connected");
+};
+test("signing in to a store from its chip lets the setup of the others go on", async (t) => {
+  const ui = await signInAsked(t);
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.press("Sign in to Blinkit");
+  ui.label("Done with Blinkit");
+  assert.deepEqual(syncing(ui), []);
+  await ui.press("Close Blinkit");
+  await othersGoOn(ui);
+});
+
+test("signing in to a store from the list lets the setup of the others go on", async (t) => {
+  const ui = await signInAsked(t);
+  await ui.press(/^Blinkit, Sign in/);
+  ui.label("Done with Blinkit");
+  assert.deepEqual(syncing(ui), []);
+  await ui.press("Close Blinkit");
+  assert.match(ui.text(), /Syncing locations/);
+  ui.label(/^Blinkit, Sign in/);
+  await othersGoOn(ui);
+});
+
+test("a store tapped while it waits for the setup leaves it and never has two pages", async (t) => {
+  const ui = await launch(t);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", unreadable);
+  assert.deepEqual(syncing(ui), ["blinkit.com", "www.zepto.com"]);
+  await ui.press("Zepto: The store page didn’t load");
+  assert.ok(pageOf(ui, "zepto"));
+  assert.deepEqual(syncing(ui), []);
+  await ui.press("Close Zepto");
+  assert.deepEqual(syncing(ui), ["blinkit.com"]);
+});
+
+test("an address page left open holds the setup, which goes on as soon as it closes", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await answerSync(ui, () => pageOf(ui, "blinkit"), "address");
+  await ui.press(/^Blinkit, Set location/);
+  assert.deepEqual(syncing(ui), []);
+  await ui.tick(30 * 60_000);
+  assert.deepEqual(syncing(ui), []);
+  await ui.press("Close Blinkit");
+  // Nobody is left waiting without a word.
+  for (const name of ["Zepto", "Instamart", "BigBasket", "JioMart"])
+    ui.label(new RegExp(`^${name}, Syncing…`));
+  await othersGoOn(ui);
+});
+
+test("Done on a store's page during the setup keeps the search on the screen", async (t) => {
+  const ui = await launch(t);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", unreadable);
+  await ui.press("Zepto: The store page didn’t load");
+  await ui.load(pageOf(ui, "zepto"));
+  await ui.press("Done with Zepto");
+  await answerSync(ui, () => pageOf(ui, "zepto"), "synced");
+  await ui.capture("zepto", [milk("zepto", 0, 27)]);
+  // The search runs once more, now with Zepto, and the setup waits for it.
+  assert.deepEqual(syncing(ui), []);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [milk("zepto", 0, 27)]);
+  assert.match(ui.text(), /₹27/);
+  assert.match(ui.text(), /Lowest of 2/);
+  assert.deepEqual(syncing(ui), ["blinkit.com"]);
+});
+
 /** Every store's search answers, in the order the pages open; `found` holds what some of them have. */
 async function answerAll(ui, found = {}, stores = all) {
   const pages = {

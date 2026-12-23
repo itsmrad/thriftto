@@ -550,13 +550,14 @@ function Compare() {
   const [listSearching, setListSearching] = useState(false);
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
-   * The stores it was busy with start again after that.
+   * The stores it was busy with start again after that. Only the first run's Instamart page is open beside it.
    */
   const activeSync =
     jobs.length ||
     listSearching ||
     cartOpen ||
-    (page && page.mode !== "address")
+    (page &&
+      !(firstRun && page.provider === "instamart" && page.mode === "address"))
       ? []
       : activeSyncStores(queue);
   const [orders, setOrders] = useState<OrderSession>();
@@ -645,12 +646,19 @@ function Compare() {
   useEffect(() => {
     if (refused) turnedAway.current = true;
   }, [refused]);
-  /** Ends the search and the sync. A search or the cart alone must not: nothing starts a sync again. */
+  /** Ends the search and the sync. A search, the cart or a store's page must not: nothing starts a sync again. */
   function cancel() {
     syncRun.current++;
     setQueue([]);
     setRetried([]);
     cancelSearch();
+  }
+  /** A store's own page goes first: that store leaves the sync, and the others go on after it. */
+  function visitStore(provider: Provider) {
+    cancelSearch();
+    located.current.delete(`${syncRun.current}:${provider}`);
+    setRetried((stores) => stores.filter((store) => store !== provider));
+    setQueue((stores) => stores.filter((store) => store !== provider));
   }
   function cancelSearch() {
     request.current?.abort();
@@ -1073,7 +1081,7 @@ function Compare() {
     if (page && page.mode !== "buy") {
       if (page.provider === "instamart") setRefusal(undefined);
       connectStore(page.provider, pinNotShown);
-      if (!showing || queue.length) {
+      if (!showing) {
         // No search now, so old results without this store must not come back.
         setStoreResults({});
         setFound([]);
@@ -1211,7 +1219,7 @@ function Compare() {
                 results={storeResults}
                 hasProducts={products.length > 0}
                 fix={(provider, uri, mode) => {
-                  cancel();
+                  visitStore(provider);
                   const next =
                     mode === "address"
                       ? setupPage(provider, "address")
@@ -1528,7 +1536,7 @@ function Compare() {
             refusal ? { ...storeResults, instamart: refusal } : storeResults
           }
           open={(next) => {
-            cancel();
+            visitStore(next.provider);
             // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
             if (next.mode !== "session" && !area?.locality && !cartPin) {
               setPendingStore(next);
