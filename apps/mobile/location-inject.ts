@@ -1934,6 +1934,8 @@ export function sync() {
     !target.check &&
     sharedHeader() !== undefined;
   let allowed = false;
+  /** The look in which BigBasket's "Allow" was pressed, until it had its time to take the point. */
+  let allowedAt = 0;
   let headerWaits = 0;
   let signIns = 0;
   /** The header, as last seen, names another place. */
@@ -2462,6 +2464,7 @@ export function sync() {
         )
           return finish("manual");
         allowed = detected = true;
+        allowedAt = ticks;
         return setTimeout(step, 300);
       }
     }
@@ -2728,6 +2731,13 @@ export function sync() {
         if (!press(button, "step")) return verdict("manual");
       }
     }
+    // About 3 s for the point. Not our place by then: it is searched like any other.
+    if (allowedAt && !confirmed && !map && ticks - allowedAt > 10) {
+      allowedAt = 0;
+      detected = false;
+      // What a press did before the question says nothing now.
+      opened = retried = changed = false;
+    }
     if (detected && (!closed || map)) {
       setTimeout(step, 300);
       return;
@@ -2790,6 +2800,8 @@ export function sync() {
       opened &&
       !retried &&
       !asked &&
+      // The window may still be on its way, and a second press would shut it.
+      !allowed &&
       !typed &&
       !selected &&
       closed &&
@@ -2805,7 +2817,7 @@ export function sync() {
       (!asked || ticks - asked > 10) &&
       !selected &&
       !typed &&
-      !(target.provider === "instamart" && detected) &&
+      !((target.provider === "instamart" || allowedAt) && detected) &&
       // The right name without its city: Minutes would only ask a guest to sign in there.
       !(target.provider === "flipkart-minutes" && chip && mentionsArea(chip))
     ) {

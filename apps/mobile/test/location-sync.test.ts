@@ -6926,3 +6926,98 @@ for (const provider of PROVIDERS)
       [],
     );
   });
+
+/** BigBasket after "Allow": it takes the point first, and only some looks later its header shows a place. */
+function allowed(
+  later: number,
+  place: string,
+  /** In how many looks the question comes, and how many its window takes to open. */
+  { asks = 0, slow = 0 } = {},
+) {
+  const opens = (document: Document) =>
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div role="dialog" id="places" class="chakra-modal__content" box="0 100 400 700" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input id="field" placeholder="Search for area or street name" box="20 120 340 40"><div class="chakra-modal__body" box="0 170 400 600"></div></div>',
+    );
+  const row =
+    '<div id="row" box="0 180 400 50"><p class="chakra-text" box="20 180 300 20">400001</p><p class="chakra-text" box="20 205 300 20">Sample Area, Sample City, Maharashtra, India</p></div>';
+  const question =
+    '<div id="ask" role="alertdialog" box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button type="button" id="block" box="20 450 100 40">Block</button><button type="button" id="allow" box="200 450 100 40">Allow</button></div>';
+  let since = 0;
+  let opening = 0;
+  let allowedOnce = false;
+  return setUp(
+    `<header box="0 0 400 60"><div ${headers.bigbasket} id="open" box="20 10 300 40">Other Area, Sample City, 400002</div></header><p box="20 100 150 40">Milk ₹27</p>${asks ? "" : question}`,
+    "bigbasket",
+    undefined,
+    "/",
+    {
+      target: { hasPoint: true, placed: true },
+      navigator: standIn(),
+      after: (id, document) => {
+        const head = document.querySelector("#open");
+        if (id === "allow") {
+          document.querySelector("#ask")?.remove();
+          allowedOnce = true;
+          since = 1;
+        }
+        // Before the question the page isn't ready for a press.
+        if (id === "open" && !document.querySelector("#places") && allowedOnce)
+          opening = slow + 1;
+        if (id === "row") {
+          document.querySelector("#places")?.remove();
+          if (head) head.textContent = "Sample Area, Sample City, 400001";
+        }
+      },
+      before: (look, document) => {
+        if (look === asks)
+          document.body.insertAdjacentHTML("beforeend", question);
+        if (opening && !--opening) opens(document);
+        const list = document.querySelector(".chakra-modal__body");
+        // The row is the answer to what is typed.
+        if (
+          list &&
+          !list.childElementCount &&
+          document.querySelector("input")?.value
+        )
+          list.insertAdjacentHTML("beforeend", row);
+        const head = document.querySelector("#open");
+        if (!since || !head || since++ <= later) return;
+        // It draws the place of the point once.
+        since = 0;
+        head.textContent = place;
+      },
+    },
+  );
+}
+
+test("after BigBasket's Allow its header may take a second or two to show our place", () => {
+  const ours = "Sample Area, Sample City, 400001";
+  for (const later of [0, 3, 6]) {
+    const { pressed, state } = allowed(later, ours);
+    assert.deepEqual([pressed, state], [["allow"], "synced"], `${later} looks`);
+  }
+});
+
+test("where BigBasket takes the point for another PIN, or not at all, ours is typed in its place window", () => {
+  for (const later of [0, 3, 99]) {
+    const { pressed, state } = allowed(later, "Next Area, Sample City, 400003");
+    assert.deepEqual(pressed, ["allow", "open", "row"], `${later} looks`);
+    assert.equal(state, "synced", `${later} looks`);
+  }
+});
+
+test("after Allow the place window is opened once, however late the question or the window comes", () => {
+  const next = "Next Area, Sample City, 400003";
+  for (const slow of [0, 1, 4])
+    for (const asks of [0, 3, 4, 6]) {
+      const { pressed, state } = allowed(1, next, { asks, slow });
+      const name = `asked at ${asks}, window after ${slow}`;
+      assert.deepEqual(
+        pressed.slice(pressed.indexOf("allow")),
+        ["allow", "open", "row"],
+        name,
+      );
+      assert.equal(state, "synced", name);
+    }
+});
