@@ -581,7 +581,7 @@ function Compare() {
     connect,
     disconnect,
     firstRun,
-    off,
+    off = [],
     reset,
     unshown = [],
     byYou = [],
@@ -962,7 +962,9 @@ function Compare() {
       setPicker(true);
       return;
     }
-    beginSearch(next, location.pin, providers, asked);
+    // What the app repeats by itself leaves out a store that refused or showed a check.
+    const searching = asked ? providers : providers.filter((p) => !stops[p]);
+    beginSearch(next, location.pin, searching, asked);
   }
   function beginSearch(
     next: string,
@@ -2142,8 +2144,12 @@ function Compare() {
               pricesRead.current.has(page.provider) &&
               outcome.status !== "closed" &&
               !(outcome.status === "attention" && outcome.reason === "location")
-            )
+            ) {
+              // Kept, but not read again by the app: the store wants a sign-in first.
+              if (state === "login")
+                setStops((all) => ({ ...all, [page.provider]: outcome }));
               return;
+            }
             failStore(page.provider, state, outcome);
           }}
           close={() => {

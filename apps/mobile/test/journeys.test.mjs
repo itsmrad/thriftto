@@ -1046,8 +1046,7 @@ test("a store that connects after a search counts as not compared until the next
   await ui.capture("blinkit", [milk("blinkit", 0, 25)]);
   ui.label(/^Blinkit, Connected.*Location not confirmed/);
   // Ends this setup, so that a second one can start.
-  await ui.press("Disconnect Zepto");
-  await answer(ui, "Disconnect");
+  for (let i = 0; i < 20 && ui.webs().length; i++) await ui.tick(60_000);
   await ui.press("Sync location to all stores");
   await syncOne(ui, "zepto");
   await ui.press("Close store list");
@@ -1214,20 +1213,24 @@ const elsewhere = {
     },
     /^View cart/,
     "Close cart",
+    // Blinkit was disconnected, so the setup begins with Zepto.
+    "zepto",
   ],
 };
-for (const [name, [start, open, close]] of Object.entries(elsewhere))
+for (const [name, [start, open, close, first = "blinkit"]] of Object.entries(
+  elsewhere,
+))
   test(`an early search waits behind ${name} and runs once it is closed`, async (t) => {
     const ui = await start(t);
     await focusBox(ui);
-    await syncOne(ui, "blinkit");
+    await syncOne(ui, first);
     await act(async () => ui.label("Search groceries").onBlur());
     await ui.press(open);
     await ui.tick(500);
     assert.equal(searching(ui), 0);
     await ui.press(close);
     assert.equal(searching(ui), 1);
-    await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+    await ui.capture(first, [milk(first, 0, 29)]);
     await ui.tick(500);
     assert.equal(searching(ui), 0, "only once");
   });
@@ -3592,14 +3595,28 @@ async function stoppedBlinkit(t) {
   await ui.press("Close Blinkit");
   return ui;
 }
-test("an answer to a search the app repeats by itself doesn't clear a stop", async (t) => {
+test("after a sign-in demand on a store's own page, closing it doesn't load the store", async (t) => {
+  const ui = await results(t);
+  await openStores(ui);
+  await ui.press(/^Blinkit, Connected/);
+  // The open page takes the place, then its price check asks for a sign-in.
+  await placedOnOpenPage(ui);
+  await ui.capture("blinkit", [], "login");
+  const loads = ui.loads.length;
+  await ui.press("Close Blinkit");
+  await ui.tick(600_000);
+  assert.deepEqual(uris(ui), []);
+  assert.equal(ui.loads.length, loads);
+});
+test("a search the app repeats by itself doesn't load a store that refused", async (t) => {
   const ui = await stoppedBlinkit(t);
-  // Done on Zepto's page searches again, at Blinkit too.
+  const { blinkit } = loadsByStore(ui);
+  // Done on Zepto's page searches again, but not at Blinkit.
   await ui.press(/^Zepto, /);
   await placedOnOpenPage(ui);
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
-  await ui.capture("blinkit", []);
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  assert.equal(loadsByStore(ui).blinkit, blinkit);
   const loads = ui.loads.length;
   await ui.tick(600_000);
   assert.deepEqual(uris(ui), []);
@@ -3612,9 +3629,10 @@ test("the search that a user's yes repeats doesn't clear another store's stop", 
   await ui.press("Check sign-in on Zepto");
   await ui.press("Close Zepto");
   await shows(ui, "zepto", zeptoPlace);
+  const { blinkit } = loadsByStore(ui);
   await sayYes(ui);
-  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  assert.equal(loadsByStore(ui).blinkit, blinkit);
   await storeList(ui);
   ui.label(byYou);
   ui.label(new RegExp(`^Blinkit, ${refusal}`));
@@ -4131,6 +4149,11 @@ test("disconnecting and connecting again frees a store whose place is never prov
   await openStores(ui);
   await ui.press("Disconnect Blinkit");
   await answer(ui, "Disconnect");
+  // The user connects it again; only then does a sync take it along.
+  await ui.press("Blinkit, Set location");
+  await placedOnOpenPage(ui);
+  await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
+  if (has(ui, "Done with Blinkit")) await ui.press("Done with Blinkit");
   await setUpBlinkit(ui, ["Sample Colony"]);
   ui.label(/^Blinkit, Connected.*Location not confirmed$/);
   assert.equal(markedIn(ui), undefined);
