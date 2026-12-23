@@ -286,6 +286,9 @@ export const renewable = `const renewable=(code,send)=>{let said=[];
  * Android reports a page that only changed its own address like a new load, so we ask the page which document it is.
  * That is only a hint, a page can make it up. What counts is the exact origin and a one-time code that is new
  * after every "load started": the page before never gets it, so nothing it still says is taken.
+ *
+ * Android also reports a load's end only once every picture and frame is there, so each document says once when it
+ * is drawn.
  */
 export function pageDocument(newId: () => string) {
   type Decided = ((same: boolean) => void) | undefined;
@@ -295,6 +298,8 @@ export function pageDocument(newId: () => string) {
   let decided: Decided;
   let told: Decided;
   let waiting: (() => void) | undefined;
+  /** The document that said it is drawn, until that is passed on. */
+  let drew: string | undefined;
   return {
     /** After "load started". The new code goes only to the document we know, and never to another origin. */
     ask(
@@ -312,11 +317,14 @@ export function pageDocument(newId: () => string) {
       told = tell;
       if (!then) waiting = undefined;
       web?.injectJavaScript(`(()=>{if(window!==top||location.origin!==${JSON.stringify(origin)})return;
-        const key="__thrifttoDocument",code=${JSON.stringify(code ?? null)};
-        if(!(key in window))Object.defineProperty(window,key,{value:"${ask}"});
+        const key="__thrifttoDocument",code=${JSON.stringify(code ?? null)},first=!(key in window);
+        if(first)Object.defineProperty(window,key,{value:"${ask}"});
         const doc=String(window[key]);
         window.ReactNativeWebView.postMessage("thriftto-document:${ask}:"+doc);
         if(code&&doc===${JSON.stringify(doc)})window.dispatchEvent(new CustomEvent("thriftto-document",{detail:code}));
+        if(!first)return;
+        const drawn=()=>window.ReactNativeWebView.postMessage("thriftto-drawn:${ask}");
+        if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",drawn,{once:true});else drawn();
       })();true;`);
     },
     /** True while we wait for the answer: `then` runs after it. */
@@ -324,15 +332,21 @@ export function pageDocument(newId: () => string) {
       if (decided) waiting = then;
       return !!decided;
     },
-    /** True if this message was the answer. */
-    heard(sender: string, data: string) {
+    /** True if this message was the answer. `drawn` runs once for a document, when it is the one we know. */
+    heard(sender: string, data: string, drawn?: () => void) {
+      if (!origin || URL.parse(sender)?.origin !== origin) return false;
+      const pass = () => {
+        if (ask || !drew || drew !== doc) return;
+        drew = undefined;
+        drawn?.();
+      };
+      if (data.startsWith("thriftto-drawn:")) {
+        drew = data.slice("thriftto-drawn:".length);
+        pass();
+        return true;
+      }
       const prefix = `thriftto-document:${ask}:`;
-      if (
-        !ask ||
-        URL.parse(sender)?.origin !== origin ||
-        !data.startsWith(prefix)
-      )
-        return false;
+      if (!ask || !data.startsWith(prefix)) return false;
       const same = data.slice(prefix.length) === doc;
       const [decide, then, hear] = [decided, waiting, told];
       doc = data.slice(prefix.length);
@@ -341,6 +355,7 @@ export function pageDocument(newId: () => string) {
       hear?.(same);
       decide?.(same);
       then?.();
+      pass();
       return true;
     },
   };

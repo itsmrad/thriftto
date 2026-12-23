@@ -1575,7 +1575,13 @@ export function StorePage({
             onMessage: ({
               nativeEvent,
             }: NativeEvent<{ data: string; url: string }>) => {
-              if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
+              const drawn = () => {
+                // As on an iPhone, which says "ready" itself.
+                if (background && addressUrl === page.uri)
+                  beginLocation(shown.current);
+              };
+              if (identity.heard(nativeEvent.url, nativeEvent.data, drawn))
+                return;
               if (
                 background &&
                 nativeEvent.data === "thriftto-location-ready"
@@ -2607,7 +2613,11 @@ function JobPage({
       if (!noPage(nativeEvent.url)) inject(nativeEvent.url);
     },
     onMessage: ({ nativeEvent }) => {
-      if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
+      const drawn = () => {
+        // The cart waits for the end of the load.
+        if (job.kind === "search" && started.current) inject(started.current);
+      };
+      if (identity.heard(nativeEvent.url, nativeEvent.data, drawn)) return;
       if (!started.current) return;
       if (nativeEvent.data === ALIVE) {
         const origin = URL.parse(job.url)?.origin;

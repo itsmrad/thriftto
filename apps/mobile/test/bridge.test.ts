@@ -217,6 +217,35 @@ test("Android: only the store's own origin can say which document a page is", ()
   ])
     assert.equal(says(sender), undefined, sender);
 });
+test("Android: a document is read once when it is drawn, and never for the page before it", () => {
+  let id = 0;
+  const page = pageDocument(() => `id${++id}`);
+  const origin = "https://www.swiggy.com";
+  let read = 0;
+  const heard = (data: string, sender = origin) =>
+    page.heard(sender, data, () => read++);
+  const ask = () => page.ask(null, url, undefined, () => {});
+  ask();
+  // Drawn at once: it counts when we know the document.
+  assert.ok(heard("thriftto-drawn:id1"));
+  assert.equal(read, 0);
+  assert.ok(heard("thriftto-document:id1:id1"));
+  assert.equal(read, 1);
+  // Its start told again is still the same document.
+  ask();
+  assert.ok(heard("thriftto-document:id2:id1"));
+  assert.equal(read, 1);
+  // A new document: what the one before says is nothing.
+  ask();
+  heard("thriftto-drawn:id1");
+  heard("thriftto-document:id3:id3");
+  heard("thriftto-drawn:id1");
+  assert.equal(read, 1);
+  assert.equal(heard("thriftto-drawn:id3", "https://other.example"), false);
+  assert.equal(read, 1);
+  heard("thriftto-drawn:id3");
+  assert.equal(read, 2);
+});
 test("H3/H6: injection is main-frame only and bound to the committed URL", () => {
   const op = bridge("run", url);
   assert.ok(op.commit(url));
