@@ -742,6 +742,8 @@ function instamart(options: {
   extra?: string;
   /** The address is not on the account icon's line. */
   stacked?: boolean;
+  /** As on Android, where the app hands the script its way to send. */
+  say?: boolean;
   /** The header is empty until this many timer steps have run. */
   late?: number;
   /** Done is pressed on the same page afterwards. */
@@ -839,6 +841,9 @@ function instamart(options: {
         hasPoint,
         check,
         ...(reloaded && { shared: reloaded }),
+        ...(options.say && {
+          say: (state: string) => actions.push(`said ${state}`),
+        }),
       },
       Event: dom.Event,
       HTMLInputElement: dom.HTMLInputElement,
@@ -864,6 +869,11 @@ function instamart(options: {
 
 test("Instamart's Share location sheet is answered with the chosen delivery point", () => {
   const set = `${area.locality} ⌄ Sample City`;
+  // On Android each message goes out under the code of the moment.
+  assert.deepEqual(instamart({ after: set, say: true }).slice(-2), [
+    "point off",
+    "said synced",
+  ]);
   assert.deepEqual(instamart({ after: set }), ["share", "point off", "synced"]);
   // A header button opens the sheet when it isn't already there, or shows another area.
   for (const before of [undefined, "Other Area ⌄ Sample City"])
