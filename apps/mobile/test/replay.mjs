@@ -132,7 +132,8 @@ async function load(page, href, body) {
 }
 
 /** What the location script says ahead of its result: a note, not a result. */
-const note = /^thriftto-location:[^:]*:(?:(?:shared|session|place):|waiting$)/;
+const note =
+  /^thriftto-location:[^:]*:(?:(?:shared|session|place):|(?:choosing|waiting)$)/;
 
 async function inject(page, script) {
   await page.evaluate(script);
