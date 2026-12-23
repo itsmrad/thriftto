@@ -9425,6 +9425,37 @@ test("a new window without an address leaves the open store page as it is", () =
   }
 });
 
+test("a window opened empty takes no page away, and an address it gets later is opened", () => {
+  const amazon = () => nowSetup({ background: false }, true);
+  const shop = () =>
+    renderScreen(
+      "Shop",
+      { initialPin: "" },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "default",
+    );
+  for (const [screen, later] of [
+    [amazon, `${amazonIn}ap/signin`],
+    [shop, "https://blinkit.com/cart"],
+  ] as const) {
+    const { renderer, find } = screen();
+    const page = () => find("web").props;
+    const open = (targetUrl: string) =>
+      act(() => page().onOpenWindow({ nativeEvent: { targetUrl } }));
+    const before = page().source.uri;
+    act(() => page().onLoad({ nativeEvent: { url: before } }));
+    // window.open("") and window.open("about:blank"), each more than once.
+    for (const empty of ["", "about:blank", "", "about:blank"]) {
+      open(empty);
+      assert.deepEqual({ ...page().source }, { uri: before }, empty);
+    }
+    // Its script sets `location` in that window: where the phone reports it, it opens here.
+    open(later);
+    assert.deepEqual({ ...page().source }, { uri: later });
+    act(() => renderer.unmount());
+  }
+});
+
 test("one Amazon Now page that reports its start again and again is no reload", () => {
   for (const background of [true, false]) {
     const now = nowSetup({ background });
