@@ -315,3 +315,35 @@ test("a whole city's or state's outline keeps its old row", () => {
   assert.equal(outline("county"), "Sample State");
   assert.equal(outline("district"), "Outline, Sample State");
 });
+
+test("a sector's letter counts the same with a space, a dash or nothing before it", () => {
+  const rows = (name: string, query: string) =>
+    places(
+      {
+        features: [
+          {
+            ...feature,
+            properties: {
+              countrycode: "IN",
+              city: "Example City",
+              district: name,
+            },
+          },
+        ],
+      },
+      query,
+    ).map(({ locality }) => locality);
+  for (const query of ["Sector 25A", "Sector 25 A", "Sector 25-A City"])
+    for (const name of ["Sector 25A", "Sector 25-A"])
+      assert.deepEqual(rows(name, query), [`${name}, Example City`], query);
+  // The map may know the sector only without its letter.
+  assert.deepEqual(rows("Sector 25", "Sector 25 A"), [
+    "Sector 25, Example City",
+  ]);
+  for (const [name, query] of [
+    ["Sector 26A", "Sector 25 A"],
+    ["Sector 25B", "Sector 25 A"],
+    ["Sector 25A", "Sector 25"],
+  ] as const)
+    assert.deepEqual(rows(name, query), [], `${name} for ${query}`);
+});

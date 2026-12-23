@@ -50,8 +50,12 @@ const plain = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 const phase = (text: string) => plain(text).match(/\bphase\s*(\d+)\b/)?.[1];
-const sector = (text: string) =>
-  plain(text).match(/\bsector\s*(\d+[a-z]?)\b/)?.[1];
+/** "Sector 25A" is 25a. "Sector 25 A" and "25-A" can mean 25a or 25. */
+function sectors(text: string) {
+  const [, number, letter] =
+    plain(text).match(/\bsector\s*(\d+[a-z]?)\b(?: ([a-z])\b)?/) ?? [];
+  return [number && letter && number + letter, number].filter(Boolean);
+}
 
 /** "DLF 5" is how the map names "DLF Phase 5": the same number, and no word the user didn't type. */
 function shortPhase(name: string, expected: string) {
@@ -69,7 +73,7 @@ export function places(data: unknown, expected = ""): Place[] {
   const requested = phase(expected);
   const inPhase = (name: string) =>
     phase(name) === requested || shortPhase(name, expected);
-  const wanted = sector(expected);
+  const wanted = sectors(expected);
   const features = record(data).features;
   const rows = Array.isArray(features)
     ? features
@@ -122,16 +126,21 @@ export function places(data: unknown, expected = ""): Place[] {
       .map((name) => part(name))
       .filter(Boolean);
     if (requested && ![...names, city].some(inPhase)) continue;
-    const sectors = names.map(sector).filter(Boolean);
-    if (wanted && sectors.length && !sectors.includes(wanted)) continue;
+    const shown = names.flatMap(sectors);
+    if (
+      wanted.length &&
+      shown.length &&
+      !shown.some((one) => wanted.includes(one))
+    )
+      continue;
     const own = requested && names.find(inPhase);
     const area =
       // Saved as the user and the stores write it, so another phase there still reads as another one.
       (own && (phase(own) ? own : own.replace(/\s*(\d+)$/, " Phase $1"))) ||
       // "HUDA Sector 43" in "Sector 43".
-      (wanted &&
-        sector(names[0] ?? "") === wanted &&
-        names.find((name) => plain(name) === `sector ${wanted}`)) ||
+      (wanted.length === 1 &&
+        sectors(names[0] ?? "").includes(wanted[0]) &&
+        names.find((name) => plain(name) === `sector ${wanted[0]}`)) ||
       names[0];
     const locality = [...new Set([area, city].filter(Boolean))].join(", ");
     if (!locality || locality.length > 80) continue;
