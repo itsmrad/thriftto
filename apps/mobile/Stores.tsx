@@ -400,6 +400,8 @@ export type Visible = {
   optional?: true;
 };
 
+const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
+
 export function connectionLabel(provider: Provider, state: Connection) {
   const name = STORES[provider].name;
   if (typeof state === "object")
@@ -1253,6 +1255,8 @@ export function StorePage({
             </>
           )}
           {guest &&
+            // Amazon Now's script can't press anything on the addresses its place is set at.
+            page.provider !== "amazon-now" &&
             (page.provider !== "flipkart-minutes" ||
               (!knownSignedIn &&
                 session !== "signed-in" &&
@@ -1270,7 +1274,7 @@ export function StorePage({
                   if (page.provider === "flipkart-minutes")
                     return openPage?.({
                       provider: page.provider,
-                      uri: "https://www.flipkart.com/account/login",
+                      uri: MINUTES_SIGN_IN,
                       mode: "connect",
                       optional: true,
                     });
@@ -1898,13 +1902,14 @@ export function ConnectStores({
     const access = accessFor(provider);
     const result = results[provider];
     // Minutes asked for this sign-in: open the page that asked, never Flipkart's front page.
+    // With that page not at hand, its sign-in form: the address page has no way to sign in.
     if (provider === "flipkart-minutes" && access === "login")
       return open({
         provider,
         uri:
           typeof result === "object" && "url" in result
             ? result.url
-            : setupPage(provider, "address").uri,
+            : MINUTES_SIGN_IN,
         mode: "connect",
       });
     if (instamartRefused(provider, result))
@@ -2181,6 +2186,9 @@ export function Results({
     fix(
       provider,
       issue?.url ??
+        (provider === "flipkart-minutes" && access === "login" && !address
+          ? MINUTES_SIGN_IN
+          : undefined) ??
         (address || access === "login" ? ADDRESS_PAGES[provider] : undefined) ??
         STORES[provider].start,
       address ? "address" : "fix",
@@ -2257,7 +2265,7 @@ export function Results({
                 style={s.chip}
               >
                 <StoreMark small provider={provider} />
-                <Text style={s.chipText}>Syncing…</Text>
+                <Text style={s.chipText}>{name} · Syncing…</Text>
               </View>
             );
           const retrySetup = !on && !issue && access === "retry";
@@ -2305,7 +2313,10 @@ export function Results({
                     ? `${name} · Prices unverified`
                     : !on && access === "address"
                       ? `${name} · Set location`
-                      : state}
+                      : on && !issue && result && result !== "loading"
+                        ? // Only the mark tells the store otherwise.
+                          `${name} · ${state}`
+                        : state}
               </Text>
               {uncertain && !none && <Text style={s.note}>{UNCONFIRMED}</Text>}
               {uncertain && !issue && (

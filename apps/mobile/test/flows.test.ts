@@ -1945,13 +1945,13 @@ const minutesLogin = {
 };
 
 test("after Minutes asked for a sign-in, a tap opens the page that asked", () => {
-  const { setupPage } = require("../search.ts");
-  const minutesPage = setupPage("flipkart-minutes", "address").uri;
   const search =
     "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
-  // Asked in the set-up, no answer is kept; asked by a search, its page is known.
+  // Asked in the set-up, no answer is kept: the address page can't sign in, so Flipkart's sign-in opens.
+  // Asked by a search, its page is known.
+  const signInPage = "https://www.flipkart.com/account/login";
   for (const [results, uri] of [
-    [{}, minutesPage],
+    [{}, signInPage],
     [
       {
         "flipkart-minutes": {
@@ -2003,7 +2003,7 @@ test("after Minutes asked for a sign-in, a tap opens the page that asked", () =>
   chips.press("Sign in to Flipkart for Minutes prices");
   assert.deepEqual(
     [...(fix.mock.calls[0]?.arguments ?? [])],
-    ["flipkart-minutes", minutesPage, "fix"],
+    ["flipkart-minutes", signInPage, "fix"],
   );
   act(() => chips.renderer.unmount());
 });
@@ -5183,6 +5183,56 @@ test("once Minutes asks for a sign-in, the chip says so in few words and reads o
     assert.equal(style.height, undefined);
     act(() => chip.props.onPress());
     assert.equal(fix.mock.calls[0]?.arguments[0], "flipkart-minutes");
+    act(() => renderer.unmount());
+  }
+});
+
+test("each store chip shows its name with what it found", () => {
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      connected: ["zepto", "amazon-now"],
+      states: { zepto: "connected", "amazon-now": "connected" },
+      results: {
+        zepto: { status: "no_results" },
+        "amazon-now": { status: "found", items: [offer] },
+      },
+      pending: ["jiomart"],
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  const text = JSON.stringify(renderer.toJSON());
+  assert.match(text, /"Zepto · No matches"/);
+  assert.match(text, /"Amazon Now · 1 found"/);
+  act(() => renderer.unmount());
+});
+
+test("Amazon Now's page offers no sign-in that would press nothing", () => {
+  const { setupPage } = require("../search.ts");
+  for (const [provider, offers] of [
+    ["amazon-now", 0],
+    ["blinkit", 1],
+  ] as const) {
+    const page = setupPage(provider, "address");
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+    assert.equal(
+      renderer.root.findAllByProps({
+        accessibilityLabel: `Sign in on ${STORES[provider].name} for saved addresses and faster checkout`,
+      }).length,
+      offers,
+      provider,
+    );
     act(() => renderer.unmount());
   }
 });

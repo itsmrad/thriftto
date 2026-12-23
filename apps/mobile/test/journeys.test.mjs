@@ -705,7 +705,7 @@ test("Minutes stays a known store after it opens again", async (t) => {
   assert.match(ui.text(), /Not compared: [^|]*Flipkart Minutes[^|]*\./);
   assert.deepEqual(claims(ui), []);
 });
-test("Minutes' sign-in answer keeps it connected in a search, and not in the setup, whose row opens its page", async (t) => {
+test("Minutes' sign-in answer keeps it connected in a search, and not in the setup, whose row opens its sign-in", async (t) => {
   const ui = await launch(t, false, ["blinkit", "flipkart-minutes"]);
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 30)]);
@@ -720,12 +720,15 @@ test("Minutes' sign-in answer keeps it connected in a search, and not in the set
     if (web) await act(async () => web.onError({ nativeEvent: { url: "" } }));
     else await ui.tick(0);
   }
-  const address = pageOf(ui, "flipkart").source.uri;
   await answerSync(ui, () => pageOf(ui, "flipkart"), "login");
   ui.label(/^Flipkart Minutes, Sign in\./);
   await ui.press(/^Flipkart Minutes, Sign in\./);
   ui.label("Done with Flipkart Minutes");
-  assert.equal(pageOf(ui, "flipkart").source.uri, address);
+  // The address page has no way to sign in: Flipkart's sign-in form does.
+  assert.equal(
+    pageOf(ui, "flipkart").source.uri,
+    "https://www.flipkart.com/account/login",
+  );
   assert.match(
     ui.text(),
     /Sign in to Flipkart Minutes to see prices. Tap Done to choose your delivery location./,
