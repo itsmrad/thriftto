@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 import { PROVIDERS, type Provider, STORES } from "./capture";
-import { type CartItem, paise } from "./cart";
+import { type CartItem, type Drops, paise } from "./cart";
 import {
   compareList,
   type Line,
@@ -10,6 +10,7 @@ import {
   resolveLine,
   selection,
   unresolvedQuery,
+  withoutDropped,
 } from "./list";
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
@@ -56,6 +57,7 @@ export function Assistant({
   rechecking = [],
   add,
   answered,
+  drops = {},
   moved,
   reduced,
   searching,
@@ -65,6 +67,7 @@ export function Assistant({
   pin: string | undefined;
   add: (lines: Line[]) => boolean;
   answered: Parameters<typeof startSearch>[0]["update"];
+  drops?: Drops;
   moved?: (provider: Provider) => void;
   reduced: boolean;
   searching: boolean;
@@ -72,7 +75,8 @@ export function Assistant({
 }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
-  const [lines, setLines] = useState<Line[]>([]);
+  const [held, setLines] = useState<Line[]>([]);
+  const lines = withoutDropped(held, drops);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [jobs, setJobs] = useState<readonly Job[]>([]);

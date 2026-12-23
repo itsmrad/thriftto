@@ -1536,6 +1536,37 @@ test("Instamart's own location button receives the delivery point chosen in thri
   act(() => renderer.unmount());
 });
 
+test("a look at a store's place gives the page no delivery point", async () => {
+  for (const provider of ["instamart", "bigbasket", "jiomart"]) {
+    const injectJavaScript = test.mock.fn((_: string) => {});
+    const page = require("../search.ts").setupPage(provider, "address");
+    const area = {
+      locality: "Sample Area",
+      pin: "400001",
+      point: { latitude: 20, longitude: 80 },
+    };
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, background: true, checkOnly: true, displayArea: area, ...area },
+      { "./store-point": require("../store-point.ts") },
+      "StorePage",
+      false,
+      { injectJavaScript },
+    );
+    await act(async () => {});
+    const web = find("web").props;
+    assert.doesNotMatch(
+      web.injectedJavaScriptBeforeContentLoaded ?? "",
+      /"latitude"/,
+    );
+    act(() => web.onLoad({ nativeEvent: { url: page.uri } }));
+    const script = injectJavaScript.mock.calls[0]?.arguments[0] ?? "";
+    assert.match(script, /"check":true/);
+    assert.doesNotMatch(script, /"hasPoint":true/);
+    act(() => renderer.unmount());
+  }
+});
+
 test("an Instamart page shows Close while the delivery point is looked up", async () => {
   const page = require("../search.ts").setupPage("instamart", "address");
   let found = () => {};

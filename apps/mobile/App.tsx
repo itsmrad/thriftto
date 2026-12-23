@@ -31,6 +31,8 @@ import { Assistant } from "./Assistant";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
+  type Drops,
+  dropped,
   needsReview,
   reconcileStore,
   setPinned,
@@ -498,6 +500,7 @@ function Compare() {
   const [doubted, setDoubted] = useState<Provider[]>([]);
   /** Stores that gave prices while their place was in doubt. */
   const readInDoubt = useRef(new Set<Provider>());
+  const [drops, setDrops] = useState<Drops>({});
   const [debug, setDebug] = useState(false);
   const [sku, setSku] = useState<string>();
   const [picker, setPicker] = useState(false);
@@ -640,6 +643,19 @@ function Compare() {
   /** An open sheet shows the current offers, so a store that answers late counts. */
   const latest = (opened: ProductPacks) =>
     matches.products.find((product) => product.key === opened.key) ?? opened;
+  /** Also the stores whose dropped price a sheet still shows. */
+  const unsureOn = (product: ProductPacks) => [
+    ...unshown,
+    ...PROVIDERS.filter(
+      (provider) =>
+        !unshown.includes(provider) &&
+        product.packs.some((pack) =>
+          pack.items.some(
+            (item) => item.provider === provider && dropped(item, drops),
+          ),
+        ),
+    ),
+  ];
   const brandList = brands(products);
   const sorted = sortProducts(
     byBrand(
@@ -850,9 +866,13 @@ function Compare() {
     searchAgain(unanswered);
   }, [unanswered, connected.length, typing]);
 
+  /** The list or the cart read this store, maybe a new price. */
+  function readElsewhere(provider: Provider, outcome?: StoreResult) {
+    noteRead(provider);
+    answered(provider, outcome);
+  }
   /** An Instamart answer from outside the main search replaces an old refusal. */
   function answered(provider: Provider, outcome?: StoreResult) {
-    if (outcome) noteRead(provider);
     if (provider !== "instamart") return;
     const reason = outcome && "url" in outcome ? outcome : undefined;
     setRefusal((old) =>
@@ -1123,9 +1143,13 @@ function Compare() {
         ? unconfirmPrices(current, { provider })
         : current,
     );
+    dropFound(provider);
+    dropResult(provider);
+  }
+  function dropFound(provider: Provider) {
     setFound((items) => items.filter((item) => item.provider !== provider));
     dropOffers(provider);
-    dropResult(provider);
+    setDrops((all) => ({ ...all, [provider]: new Date().toISOString() }));
   }
   /** It counts as not compared until the next search. */
   function dropResult(provider: Provider) {
@@ -1141,8 +1165,7 @@ function Compare() {
     setStoreResults((all) =>
       Object.keys(all).length ? { ...all, [provider]: outcome } : all,
     );
-    setFound((items) => items.filter((item) => item.provider !== provider));
-    dropOffers(provider);
+    dropFound(provider);
   }
   /** Prices read before the area was confirmed may be for another area, so they go. */
   function connectStore(provider: Provider, pinNotShown?: boolean) {
@@ -1430,7 +1453,8 @@ function Compare() {
               reduced={reduced}
               searching={jobs.length > 0}
               working={setListSearching}
-              answered={answered}
+              answered={readElsewhere}
+              drops={drops}
               moved={doubt}
               add={(lines) => {
                 const next = selection(lines, cart, area?.pin, new Date());
@@ -1515,10 +1539,10 @@ function Compare() {
       {addFor && (
         <AddSheet
           product={latest(addFor)}
+          unconfirmed={unsureOn(latest(addFor))}
           missing={missing}
           cart={cart}
           connected={connected}
-          unconfirmed={unshown}
           now={now}
           reduced={reduced}
           close={() => setAddFor(undefined)}
@@ -1537,12 +1561,12 @@ function Compare() {
       {details && (
         <ProductSheet
           product={latest(details)}
+          unconfirmed={unsureOn(latest(details))}
           connected={connected}
           missing={missing}
           initial={0}
           now={now}
           cart={cart}
-          unconfirmed={unshown}
           reduced={reduced}
           refresh={() => submit(query)}
           close={() => setDetails(undefined)}
@@ -1710,7 +1734,7 @@ function Compare() {
           setOrders={setOrders}
           cart={cart}
           update={updateCart}
-          answered={answered}
+          answered={readElsewhere}
           moved={doubt}
           connected={connected}
           unconfirmed={unshown}
