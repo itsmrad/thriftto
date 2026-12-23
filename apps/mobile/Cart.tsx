@@ -161,6 +161,8 @@ export function useCart() {
   /** What still can't be read. Without the cart, its PIN isn't known, so the address waits too. */
   const [unread, setUnread] = useState<"cart" | "area">();
   const [cartBroken, setCartBroken] = useState(false);
+  /** Reading the cart again, on request, failed too. */
+  const [cartStuck, setCartStuck] = useState(false);
   /** Changes made before the saved cart was read. */
   const held = useRef<((current: CartItem[]) => CartItem[])[] | undefined>([]);
   /** False when the saved cart couldn't be read, or not kept where a write would lose it. */
@@ -195,14 +197,22 @@ export function useCart() {
       held.current ? readTwice(() => AsyncStorage.getItem(CART_KEY)) : null,
       readTwice(readArea),
     ]);
-    if (!(await openCart(raw))) setUnread("cart");
-    else if (area === undefined) setUnread("area");
+    if (!(await openCart(raw))) {
+      setUnread("cart");
+      setCartStuck(ready);
+    } else if (area === undefined) setUnread("area");
     else {
       const pin = restoredPin(latest.current, area?.pin ?? null);
       if (pin) setSavedArea(area?.pin === pin ? area : { pin });
       setUnread(undefined);
     }
     setReady(true);
+  }
+  async function startNewCart() {
+    // It may have been read while the question was open.
+    if (!held.current) return;
+    await persistCart([]);
+    await readSaved();
   }
   const start = useEffectEvent(readSaved);
   useEffect(() => {
@@ -266,7 +276,9 @@ export function useCart() {
     savePin,
     unread,
     cartBroken,
+    cartStuck,
     readSaved,
+    startNewCart,
   };
 }
 

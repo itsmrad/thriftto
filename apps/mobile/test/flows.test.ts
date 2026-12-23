@@ -582,6 +582,8 @@ async function startApp(
         return keys.map((key) => [key, disk.get(key) ?? null]);
       },
       setItem: async (key: string, value: string) => {
+        // What is written anew can be read again.
+        if (key === cart.CART_KEY) fail.cart = 0;
         disk.set(key, value);
       },
       removeItem: async (key: string) => {
@@ -679,6 +681,19 @@ async function startApp(
       ).length > 0,
     retry: async () => {
       app.press("Try again to read saved data");
+      await settle();
+    },
+    canStartNew: () =>
+      app.renderer.root.findAllByProps({
+        accessibilityLabel: "Start a new cart",
+      }).length > 0,
+    startNew: () => app.press("Start a new cart"),
+    answer: async (text: string) => {
+      await act(async () => {
+        const button = alerts.at(-1)?.buttons.find((b) => b.text === text);
+        assert.ok(button);
+        button.onPress?.();
+      });
       await settle();
     },
     choose: async (area: object) => {
@@ -845,6 +860,59 @@ test("saved data: a new area waits for the cart, and replaces an address that ca
   assert.equal(restarted.access().connected.length, 0);
   assert.equal(restarted.cart().savedArea?.pin, elsewhere.pin);
   restarted.end();
+});
+
+test("saved data: a new cart is offered after a failed retry, asked for, and leaves the stores alone", async () => {
+  const saved = {
+    cart: JSON.stringify(lockedLines),
+    copy: "[broken",
+    area: JSON.stringify(home),
+    list: storeList,
+  };
+  const app = await startApp({ cart: Number.POSITIVE_INFINITY }, saved);
+  assert.equal(app.canStartNew(), false);
+  await app.retry();
+  app.startNew();
+  assert.equal(app.alerts.at(-1)?.title, "Start a new cart?");
+  assert.equal(app.changed(), 0);
+  await app.answer("Cancel");
+  assert.equal(app.changed(), 0);
+  assert.equal(app.unread(), true);
+
+  app.startNew();
+  await app.answer("Start a new cart");
+  assert.equal(app.unread(), false);
+  assert.equal(app.canStartNew(), false);
+  assert.equal(app.cart().cart.length, 0);
+  assert.equal(app.disk.get("thriftto.cartUnreadable"), saved.copy);
+  await act(async () => {
+    assert.equal(
+      await app.cart().update((current) => cart.addToCart(current, offer)),
+      true,
+    );
+  });
+  const kept = {
+    cart: app.disk.get(cart.CART_KEY) ?? "",
+    area: app.keychain.get(cart.PIN_KEY) ?? "",
+    list: app.disk.get("thriftto.storeAccess") ?? "",
+  };
+  assert.equal(kept.area, saved.area);
+  assert.equal(kept.list, saved.list);
+  app.end();
+  const restarted = await startApp({}, kept);
+  assert.equal(restarted.cart().cart.length, 1);
+  assert.deepEqual([...restarted.access().connected], ["blinkit", "zepto"]);
+  restarted.end();
+
+  // The old cart came back while the question was open: it stays.
+  const late = await startApp({ cart: 4 }, saved);
+  await late.retry();
+  late.startNew();
+  await late.retry();
+  await late.answer("Start a new cart");
+  assert.equal(late.cart().cart.length, lines.length);
+  assert.equal(late.changed(), 0);
+  late.end();
 });
 
 test("saved data: an address that is saved but broken is not taken for none", async () => {

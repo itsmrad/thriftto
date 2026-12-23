@@ -513,7 +513,9 @@ function Compare() {
     savePin,
     unread,
     cartBroken,
+    cartStuck,
     readSaved,
+    startNewCart,
   } = useCart();
   const {
     connected,
@@ -1226,6 +1228,28 @@ function Compare() {
                 >
                   <Text style={s.action}>Try again</Text>
                 </Button>
+                {unread === "cart" && cartStuck && (
+                  <Button
+                    accessibilityLabel="Start a new cart"
+                    onPress={() =>
+                      Alert.alert(
+                        "Start a new cart?",
+                        "Your old cart can’t be read, so there is no copy to keep: its items, and its notes on what may already be in a store’s cart, will be lost.",
+                        [
+                          { text: "Cancel", style: "cancel" },
+                          {
+                            text: "Start a new cart",
+                            style: "destructive",
+                            onPress: () => void startNewCart(),
+                          },
+                        ],
+                      )
+                    }
+                    style={s.ghost}
+                  >
+                    <Text style={s.action}>Start a new cart</Text>
+                  </Button>
+                )}
               </>
             )}
             {cartBroken && (
