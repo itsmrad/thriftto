@@ -30,7 +30,7 @@ const url = searchUrl("instamart", "milk");
 const source = (name: string) =>
   readFileSync(new URL(`../${name}.tsx`, import.meta.url), "utf8");
 
-test("Swiggy sign-in stays inside the Instamart connection WebView only", () => {
+test("Swiggy's own pages stay inside Instamart's visible pages only", () => {
   for (const path of [
     "/login",
     "/auth/login",
@@ -38,6 +38,12 @@ test("Swiggy sign-in stays inside the Instamart connection WebView only", () => 
     "/my-account/profile",
     "/profile",
     "/sign-in?returnTo=%2Finstamart",
+    // Its sign-in, its account and what comes after them, as Swiggy's own page names them.
+    "/auth",
+    "/my-account/orders",
+    "/cart",
+    "/restaurants",
+    "/",
   ]) {
     for (const host of [
       "www.swiggy.com",
@@ -49,6 +55,9 @@ test("Swiggy sign-in stays inside the Instamart connection WebView only", () => 
       assert.equal(visibleDecision(href, true, "instamart"), "load", href);
       assert.equal(visibleDecision(href, undefined, "instamart"), "load");
       assert.equal(visibleDecision(href, false, "instamart"), "block");
+      // Buying and paying, too.
+      assert.equal(visibleDecision(href, true, "instamart", true), "load");
+      assert.equal(visibleDecision(href, true, "zepto", true), "external");
       assert.equal(visibleDecision(href, true, "bigbasket"), "external");
       assert.equal(visibleDecision(href, true), "external");
       assert.equal(canInspect(href), false);
@@ -65,16 +74,25 @@ test("Swiggy sign-in stays inside the Instamart connection WebView only", () => 
     "http://swiggy.com/login",
     "https://www.swiggy.com:444/auth",
     "https://user@swiggy.com/login",
-    "https://swiggy.com/authentic",
-    "https://swiggy.com/restaurants",
-    "https://swiggy.com/cart",
-    "https://www.swiggy.com/auth/../restaurants",
+    "https://notswiggy.com/auth",
+    "https://payments.swiggy.com/",
+    "https://api.razorpay.com/v1/checkout",
+    "intent://www.swiggy.com/auth#Intent;end",
+    "swiggy://auth",
+    "javascript:alert(1)",
     "https://swiggy.in.evil.example/",
     "https://auth.swiggy.in/",
     "https://blinkit.com/",
     "http://swiggy.in/",
-  ])
+  ]) {
     assert.notEqual(visibleDecision(href, true, "instamart"), "load", href);
+    // Buying and paying keep their rule for everybody else's address.
+    assert.equal(
+      visibleDecision(href, true, "instamart", true),
+      visibleDecision(href, true),
+      href,
+    );
+  }
   assert.equal(
     visibleDecision("https://swiggy.com/instamart", false, "instamart"),
     "block",

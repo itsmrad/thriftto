@@ -5497,6 +5497,80 @@ test("Instamart opens first-party sign-in popups in the visible sheet only", () 
   act(() => modal.renderer.unmount());
 });
 
+test("Swiggy's own pages open on every Instamart page, without a script, and Done leads back", () => {
+  const start = "https://www.swiggy.com/instamart";
+  const own = ["/auth", "/my-account", "/cart", "/restaurants", "/"].map(
+    (path) => `https://www.swiggy.com${path}`,
+  );
+  for (const mode of [
+    "address",
+    "connect",
+    "fix",
+    "session",
+    "buy",
+    "checkout",
+  ] as const) {
+    const confirmExternal = test.mock.fn();
+    const done = test.mock.fn();
+    const search = test.mock.fn();
+    const scripts: string[] = [];
+    const uri = mode === "checkout" ? cart.CHECKOUT_PAGES.instamart.url : start;
+    const modal = renderScreen(
+      "Stores",
+      {
+        page: { provider: "instamart", uri, mode },
+        pin: offer.pin,
+        locality: "Sample Area",
+        done,
+        unverified() {},
+      },
+      {
+        "./ui": {
+          palette: {},
+          design: {},
+          Button: "button",
+          Icon: "icon",
+          Bar: "bar",
+          confirmExternal,
+        },
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./search": { ...require("../search.ts"), startSearch: search },
+        "./session": require("../session.ts"),
+      },
+      "StorePage",
+      false,
+      { injectJavaScript: (script: string) => scripts.push(script) },
+    );
+    const web = () => modal.find("web").props;
+    const allows = (url: string) =>
+      web().onShouldStartLoadWithRequest({ url, isTopFrame: true });
+    act(() => web().onLoad({ nativeEvent: { url: uri } }));
+    scripts.length = 0;
+    for (const url of own) {
+      assert.equal(allows(url), true, `${mode} ${url}`);
+      act(() => web().onLoadStart({ nativeEvent: { url } }));
+      act(() => web().onLoad({ nativeEvent: { url } }));
+    }
+    assert.equal(confirmExternal.mock.callCount(), 0, mode);
+    // The one question which page this is reads nothing on it.
+    assert.deepEqual(
+      scripts.filter((script) => !script.includes("__thrifttoDocument")),
+      [],
+      mode,
+    );
+    // A frame that moves the whole page asks like any other move.
+    assert.equal(allows("https://www.swiggy.com.example.org/auth"), false);
+    assert.equal(confirmExternal.mock.callCount(), 1, mode);
+    if (["address", "connect", "fix"].includes(mode))
+      modal.press("Done with Instamart");
+    // The address page comes back by itself; the others hand over to it.
+    assert.equal(web().source.uri, uri);
+    assert.equal(done.mock.callCount(), /connect|fix/.test(mode) ? 1 : 0);
+    assert.equal(search.mock.callCount(), 0, mode);
+    act(() => modal.renderer.unmount());
+  }
+});
+
 test("Done verifies only the selected store, rejects unpriced pages and offers an explicit retry", () => {
   const { STORES } = require("../capture.ts");
   for (const provider of [
