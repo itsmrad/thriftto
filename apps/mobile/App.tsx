@@ -855,6 +855,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     sortProducts(matches.products, sort.by, now, unshown),
     placed.current.sort === sort ? placed.current.cards : [],
     query,
+    cart,
   );
   useLayoutEffect(() => {
     placed.current = { sort, cards };

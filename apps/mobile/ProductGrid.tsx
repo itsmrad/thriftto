@@ -14,6 +14,7 @@ import {
   cartLines,
   lowest,
   lowestClaim,
+  productLines,
   SORTS,
   type Sort,
   type Suggestion,
@@ -274,14 +275,7 @@ export function ProductTile({
   const last = lines.at(-1);
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
   // With ADD, the card says so if another pack of it is in the cart.
-  const otherLines = count
-    ? []
-    : cart.filter((line) =>
-        product.packs.some(
-          ({ items: [item] }) =>
-            item && cartLines([line], item, line.pack).length,
-        ),
-      );
+  const otherLines = count ? [] : productLines(cart, product);
   const otherPacks = [...new Set(otherLines.map((l) => l.pack.toLowerCase()))];
   const inCart =
     otherPacks.length > 1
