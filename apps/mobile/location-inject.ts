@@ -650,6 +650,9 @@ const savedHeading = () =>
  * is only opened, and the window then proves itself by its own words. That the place is ours is read elsewhere.
  */
 function otherBar() {
+  // In the window every address is a saved one or a suggestion, never the bar.
+  if (location.pathname === "/hyperlocal-preview-page" || savedHeading())
+    return;
   const bars = visible("body *").filter((el) => {
     const box = el.getBoundingClientRect();
     const parts = shownPlace(el);
@@ -713,6 +716,16 @@ function minutesRows(stood: Set<string>) {
     ),
   ).filter((el) => !ours.some((row) => row.contains(el)));
   return { ours, rows: [...ours, ...others] };
+}
+/** The row, from its name on, or any box around it up to the whole row, stood there before we typed. */
+function stoodBefore(row: HTMLElement, whole: HTMLElement, stood: Set<string>) {
+  const { area } = chosenPlace();
+  for (let el: HTMLElement | null = row; el; el = el.parentElement) {
+    const text = words(el.textContent ?? "");
+    if (stood.has(text) && (el === whole || text.startsWith(area))) return true;
+    if (el === whole) return false;
+  }
+  return false;
 }
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
@@ -2665,7 +2678,7 @@ export function sync() {
             namesOurs(row, zeptoPicker) &&
             rowClear(row) &&
             // What stood there before we typed is the user's own.
-            !stood.has(words(wholeRow(row, rows).textContent ?? "")),
+            !stoodBefore(row, wholeRow(row, rows), stood),
         );
       }
       if (suggested)
