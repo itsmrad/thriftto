@@ -8,6 +8,7 @@ import type {
 } from "../../../packages/capture/src/rides/answer.ts";
 import { madeUpOrigin, mayUncover } from "../rides/build.ts";
 import { companies } from "../rides/companies.ts";
+import { ARM_MS, COVERED, type Cover, cover } from "../rides/cover.ts";
 import {
   fareText,
   httpStatus,
@@ -602,4 +603,26 @@ test("the cover lifts over the made-up server only, and never without one", () =
   ])
     assert.equal(madeUpOrigin(raw), undefined, raw);
   assert.equal(madeUpOrigin(ORIGIN), ORIGIN);
+});
+
+test("the cover opens only by our button, a wait and the confirmation", () => {
+  const ask = { type: "ask", at: 1000, allowed: true } as const;
+  const asking = cover(COVERED, ask);
+  assert.equal(asking.step, "asking");
+  assert.equal(cover(COVERED, { ...ask, allowed: false }), COVERED);
+  assert.equal(cover(COVERED, { type: "confirm", at: 9000 }), COVERED);
+  assert.equal(cover(COVERED, { type: "lifted" }), COVERED);
+  // The second half of a double tap.
+  assert.equal(cover(asking, { ...ask, at: 1100 }), asking);
+  assert.equal(
+    cover(asking, { type: "confirm", at: 1000 + ARM_MS - 1 }),
+    asking,
+  );
+  assert.equal(cover(asking, { type: "lifted" }), asking);
+  const lifting = cover(asking, { type: "confirm", at: 1000 + ARM_MS });
+  assert.equal(lifting.step, "lifting");
+  const open = cover(lifting, { type: "lifted" });
+  assert.equal(open.step, "open");
+  for (const state of [asking, lifting, open] as Cover[])
+    assert.equal(cover(state, { type: "cover" }), COVERED);
 });

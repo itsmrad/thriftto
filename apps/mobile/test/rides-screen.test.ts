@@ -1,0 +1,787 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { type TestContext, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { type ComponentType, createElement } from "react";
+import {
+  act,
+  create,
+  type ReactTestInstance,
+  type ReactTestRenderer,
+} from "react-test-renderer";
+import type { RidePlace } from "../../../packages/capture/src/rides/answer.ts";
+import { ARM_MS, LIFT_MS } from "../rides/cover.ts";
+import { CHECK, WORDS } from "../rides/fares.ts";
+import { REST_MS } from "../rides/loads.ts";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const require = createRequire(import.meta.url);
+const ORIGIN = "http://127.0.0.1:9456";
+const REAL = "https://m.rapido.bike/unup-home/seo/a/b?version=v3";
+
+/** The screen as one build has it: the flags are fixed here, as they are when the app is built. */
+async function bundle(dev: boolean) {
+  const result = await build({
+    stdin: {
+      contents:
+        'export { RidesEntry } from "./Rides.tsx"; export { CompanyPage } from "./CompanyPage.tsx";',
+      resolveDir: fileURLToPath(new URL("../rides", import.meta.url)),
+      loader: "ts",
+    },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    define: {
+      __DEV__: String(dev),
+      "process.env.EXPO_PUBLIC_RIDES_MADE_UP": JSON.stringify(ORIGIN),
+    },
+    plugins: [
+      {
+        name: "phone",
+        setup({ onResolve }) {
+          onResolve(
+            {
+              filter:
+                /^(react|react\/.*|react-native.*|expo\/fetch|@react-native-async-storage\/.*|\.\.\/ui)$/,
+            },
+            ({ path }) => ({ path, external: true }),
+          );
+        },
+      },
+    ],
+  });
+  return result.outputFiles[0]?.text ?? "";
+}
+const [madeUpBuild, normalBuild] = [await bundle(true), await bundle(false)];
+
+const PLACES: RidePlace[] = [
+  ["Lime Street", 12.97],
+  ["Fern Park", 12.99],
+  ["Oak Gate", 13.01],
+].map(([name, latitude]) => ({
+  name: String(name),
+  area: "Old Quarter",
+  city: "Bengaluru",
+  state: "Karnataka",
+  latitude: Number(latitude),
+  longitude: 77.6,
+}));
+const END = "Bengaluru, Karnataka 560001, India";
+const OURS = {
+  pickup: `Lime Street, Old Quarter, ${END}`,
+  drop: `Fern Park, Old Quarter, ${END}`,
+};
+
+type Props = Record<string, unknown>;
+
+function phone(t: TestContext, code = madeUpBuild) {
+  t.mock.timers.enable({
+    apis: ["setTimeout", "Date"],
+    now: 1_800_000_000_000,
+  });
+  const background: ((state: string) => void)[] = [];
+  const searched: string[] = [];
+  const kept = new Map<string, string>();
+  const net: { up: boolean; lookUp?: Promise<void> } = { up: true };
+  const module = { exports: {} as Props };
+  const native: Props = {
+    ...Object.fromEntries(
+      [
+        "KeyboardAvoidingView",
+        "Modal",
+        "ScrollView",
+        "Text",
+        "TextInput",
+        "View",
+      ].map((name) => [name, name]),
+    ),
+    AppState: {
+      addEventListener(_: string, listener: (state: string) => void) {
+        background.push(listener);
+        return { remove: () => background.splice(0) };
+      },
+    },
+    Keyboard: { dismiss() {} },
+    StyleSheet: { create: Object, hairlineWidth: 1 },
+  };
+  const modules: Props = {
+    "react-native": native,
+    "react-native-webview": { WebView: "WebView" },
+    "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+    "@react-native-async-storage/async-storage": {
+      getItem: async (key: string) => kept.get(key) ?? null,
+      setItem: async (key: string, value: string) => kept.set(key, value),
+    },
+    "../ui": {
+      Button: "Button",
+      Icon: () => null,
+      design: {},
+      palette: {},
+      useReducedMotion: () => true,
+    },
+    "expo/fetch": {
+      async fetch(url: string) {
+        searched.push(url);
+        if (!net.up) throw new Error("offline");
+        const words = new URL(url).searchParams.get("q") ?? "";
+        // Only a look-up of a page's own words holds a comma.
+        if (words.includes(",")) await net.lookUp;
+        return {
+          ok: true,
+          json: async () => ({
+            features: PLACES.filter(({ name }) => words.startsWith(name)).map(
+              ({ name, area, city, state, latitude, longitude }) => ({
+                geometry: {
+                  type: "Point",
+                  coordinates: [longitude, latitude],
+                },
+                properties: {
+                  countrycode: "IN",
+                  name,
+                  district: area,
+                  city,
+                  state,
+                },
+              }),
+            ),
+          }),
+        };
+      },
+    },
+  };
+  new Function("module", "exports", "require", code)(
+    module,
+    module.exports,
+    (id: string) => modules[id] ?? require(id),
+  );
+  const parts = module.exports as Record<
+    "RidesEntry" | "CompanyPage",
+    ComponentType<Props>
+  >;
+  let tree: ReactTestRenderer | undefined;
+  t.after(() => act(() => tree?.unmount()));
+  const root = () => tree?.root as ReactTestInstance;
+  const all = (type: string) =>
+    root().findAll((node) => (node.type as unknown) === type);
+  const wait = (ms = 0) =>
+    act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      t.mock.timers.tick(ms);
+      for (let i = 0; i < 60; i++) await Promise.resolve();
+    });
+  const button = (label: RegExp) =>
+    all("Button").find(({ props }) => label.test(props.accessibilityLabel));
+  const words = () =>
+    all("Text")
+      .map(({ props }) => [props.children].flat(9).filter(Boolean).join(""))
+      .join("\n");
+  const self = {
+    all,
+    background: (state: string) =>
+      act(async () => {
+        for (const listener of background) listener(state);
+      }),
+    button,
+    kept,
+    net,
+    searched,
+    wait,
+    words,
+    async show(name: keyof typeof parts, props: Props = {}) {
+      await act(async () => {
+        tree = create(createElement(parts[name], props));
+      });
+      await wait();
+    },
+    /** A press as a finger does it: nothing happens on a button that is off or not there. */
+    async press(label: RegExp) {
+      const found = button(label);
+      if (!found || found.props.disabled) return false;
+      await act(async () => found.props.onPress());
+      await wait();
+      return true;
+    },
+    async choose(field: string, name: string) {
+      const input = all("TextInput").find(
+        ({ props }) => props.accessibilityLabel === `${field} place`,
+      );
+      await act(async () => input?.props.onChangeText(name));
+      await wait(400);
+      assert.ok(await self.press(new RegExp(`^Choose ${name}`)), name);
+    },
+    async compare() {
+      await self.show("RidesEntry");
+      await self.press(/^Compare ride fares/);
+      await self.choose("Pickup", "Lime Street");
+      await self.choose("Drop", "Fern Park");
+      assert.ok(await self.press(/^Compare fares/));
+    },
+    page: (company: string) =>
+      all("WebView").find(({ props }) =>
+        props.source.uri.includes(`/${company}`),
+      ),
+    /** A company's page says something. */
+    async say(company: string, answer: object, from?: string) {
+      const page = self.page(company);
+      assert.ok(page, `${company}'s page is there`);
+      await act(async () =>
+        page.props.onMessage({
+          nativeEvent: {
+            url: from ?? page.props.source.uri,
+            data: JSON.stringify({ type: "thriftto-page", answer }),
+          },
+        }),
+      );
+      await wait();
+    },
+    /** Our window lies over the page: Android tells it is there. */
+    async covered() {
+      const windows = all("Modal").filter(({ props }) => props.onShow);
+      assert.equal(windows.length, 1, "one window of ours over the page");
+      await act(async () => windows[0]?.props.onShow());
+      await wait();
+    },
+  };
+  return self;
+}
+
+const ride = (vehicle: string, from?: number, to = from) => ({
+  id: vehicle.replace(" ", "-"),
+  vehicle,
+  fare: from && to ? { from: from * 100, to: to * 100 } : null,
+  waitMin: null,
+});
+const fares = (list: object[], places = OURS) => ({
+  state: "ok",
+  data: { ...places, fares: list },
+});
+const OWN = {
+  pickup: `Lime Road, Hill Side, ${END}`,
+  drop: `Fern Gate, ${END}`,
+};
+
+/** The rows with a fare or "Fare not read", from top to bottom. */
+const rows = (app: ReturnType<typeof phone>) =>
+  app
+    .all("Button")
+    .map(({ props }) => String(props.accessibilityLabel))
+    .filter((label) => label.includes("Read "))
+    .map((label) => label.replace(/, Read .*/, ""));
+
+test("each company answers alone; a slow or broken one holds up nobody", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  assert.equal(app.all("WebView").length, 3);
+  assert.equal(app.words().split(WORDS.loading).length - 1, 3);
+  await app.say("birch", fares([ride("Auto", 95, 110), ride("Cab")]));
+  assert.deepEqual(rows(app), [
+    "Birch, Auto, ₹95–110",
+    "Birch, Cab, Fare not read",
+  ]);
+  assert.equal(app.all("WebView").length, 2, "read, then closed");
+  // Nothing is the lowest while another may still come.
+  assert.doesNotMatch(app.words(), /Lowest/);
+  await act(async () => app.page("cedar")?.props.onError({}));
+  await app.wait();
+  assert.ok(app.words().includes(WORDS.offline));
+  await app.wait(25_000);
+  assert.ok(app.words().includes(WORDS.slow));
+  assert.equal(app.all("WebView").length, 0);
+  assert.equal(rows(app).length, 2);
+  // Nothing loads again by itself.
+  await app.wait(600_000);
+  assert.equal(app.all("WebView").length, 0);
+  assert.ok(await app.press(/^Refresh fares/));
+  assert.equal(app.all("WebView").length, 3);
+});
+
+test("rows of all companies go by fare; the lowest only when no range overlaps it", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  await app.say("alder", fares([ride("Cab", 180, 204), ride("Bike", 62, 71)]));
+  await app.say("birch", fares([ride("Auto", 95, 110), ride("Van")]));
+  await app.say("cedar", fares([ride("Auto", 105, 125)]));
+  assert.deepEqual(rows(app), [
+    "Alder, Bike · Lowest shown, ₹62–71",
+    "Birch, Auto, ₹95–110",
+    "Cedar, Auto, ₹105–125",
+    "Alder, Cab, ₹180–204",
+    "Birch, Van, Fare not read",
+  ]);
+  await app.press(/^Refresh fares/);
+  await app.say("alder", fares([ride("Bike", 62, 71)]));
+  await app.say("birch", fares([ride("Bike", 71, 80)]));
+  await app.say("cedar", { state: "empty" });
+  assert.doesNotMatch(app.words(), /Lowest/);
+  assert.match(app.words(), /lowest fares overlap/);
+});
+
+test("a page being read out of sight isn't in our window, where a key could reach it", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  assert.equal(app.all("Modal").length, 1, "our window is on top");
+  // An iPhone would take the pages away under a full-screen window, and none would answer.
+  const { presentationStyle } = app.all("Modal")[0]?.props ?? {};
+  assert.equal(presentationStyle, "overFullScreen");
+  const pages = app.all("WebView");
+  assert.equal(pages.length, 3);
+  for (const page of pages) {
+    for (let at = page.parent; at; at = at.parent)
+      assert.equal((at.type as unknown) === "Modal", false);
+    // Home's scroll view takes a page away that lies outside it, and it never answers.
+    const { left, top, opacity } = page.parent?.props.style ?? {};
+    assert.deepEqual([left, top, opacity], [0, 0, 0]);
+  }
+});
+
+test("one company's fares alone have no lowest, and nothing is said to overlap", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  await app.say("alder", fares([ride("Bike", 62, 71), ride("Auto", 95)]));
+  await app.say("birch", { state: "changed", code: "noFares" });
+  await app.say("cedar", { state: "empty" });
+  assert.equal(rows(app).length, 2);
+  assert.doesNotMatch(app.words(), /lowest/i);
+  await app.press(/^Refresh fares/);
+  await app.say("alder", fares([ride("Bike", 62, 71), ride("Auto", 95)]));
+  await app.say("birch", fares([ride("Bike", 80, 85)]));
+  await app.say("cedar", { state: "empty" });
+  assert.match(app.words(), /Bike · Lowest shown/);
+});
+
+test("the fares come first, and each company's addresses right under its own", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  await app.say("alder", fares([ride("Bike", 62, 71), ride("Auto", 95)]));
+  await app.say("birch", fares([ride("Bike", 80, 85)], OWN));
+  await app.say("cedar", { state: "empty" });
+  const lines = app.words().split("\n");
+  const from = lines.indexOf("₹62–71");
+  assert.deepEqual(
+    lines
+      .slice(from)
+      .filter((line) => /₹|pickup:|drop:|Check|own|No fares/.test(line)),
+    [
+      "₹62–71",
+      `Alder's pickup: ${OURS.pickup}`,
+      `Alder's drop: ${OURS.drop}`,
+      CHECK,
+      "₹80–85",
+      `Birch's pickup: ${OWN.pickup}`,
+      `Birch's drop: ${OWN.drop}`,
+      "₹95",
+      `Alder's pickup: ${OURS.pickup}`,
+      `Alder's drop: ${OURS.drop}`,
+      WORDS.empty,
+    ],
+  );
+  assert.doesNotMatch(lines.slice(0, from).join(), /pickup:|drop:/);
+});
+
+test("the page's own addresses stand by its fares, with the note when they differ", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  await app.say("alder", fares([ride("Bike", 62, 71), ride("Van")], OWN));
+  await app.say("birch", fares([ride("Bike", 90, 99)]));
+  await app.say("cedar", { state: "blocked" });
+  for (const address of [OWN.pickup, OWN.drop, OURS.pickup, OURS.drop])
+    assert.ok(app.words().includes(address), address);
+  assert.deepEqual(rows(app), [
+    "Alder, Bike · Lowest shown, ₹62–71, Check the places",
+    "Birch, Bike, ₹90–99",
+    "Alder, Van, Fare not read",
+  ]);
+});
+
+test("fares for another place are never shown", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  const bike = [ride("Bike", 62, 71)];
+  await app.say(
+    "alder",
+    fares(bike, { ...OURS, drop: "Fern Park, Mysuru, Karnataka, India" }),
+  );
+  // Our city, but known to lie over two kilometres off.
+  await app.say("birch", fares(bike, { ...OURS, drop: `Oak Gate, ${END}` }));
+  await app.say("cedar", { state: "changed", code: "otherPlace" });
+  assert.deepEqual(rows(app), []);
+  assert.equal(app.words().split(WORDS["other-place"]).length - 1, 3);
+  assert.doesNotMatch(app.words(), /₹/);
+});
+
+test("fares still being checked when the trip changes belong to nobody", async (t) => {
+  const app = phone(t);
+  let found = () => {};
+  app.net.lookUp = new Promise((resolve) => {
+    found = resolve;
+  });
+  await app.compare();
+  await app.say("alder", fares([ride("Bike", 62, 71)]));
+  assert.equal(!!app.page("alder"), false);
+  await app.press(/^Change drop/);
+  assert.equal(app.all("WebView").length, 0);
+  await app.choose("Drop", "Oak Gate");
+  await app.press(/^Compare fares/);
+  found();
+  await app.wait();
+  assert.doesNotMatch(app.words(), /₹/);
+  assert.equal(app.words().split(WORDS.loading).length - 1, 3);
+});
+
+test("a message from another address, or not as agreed, gives no fare", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  await app.say("alder", fares([ride("Bike", 62)]), "https://example.org/");
+  assert.ok(!!app.page("alder"), "still being read");
+  await app.say("alder", { state: "ok", data: { fares: [ride("Bike", 62)] } });
+  assert.ok(app.words().includes(WORDS.changed));
+  assert.doesNotMatch(app.words(), /₹/);
+});
+
+test("each failure says its own sentence", async (t) => {
+  const app = phone(t);
+  await app.show("RidesEntry");
+  const says: [state: keyof typeof WORDS, answer: object | number][] = [
+    ["no-service", { state: "changed", code: "noService" }],
+    ["changed", { state: "changed", code: "noFares" }],
+    ["sign-in", { state: "needs-user", why: "sign-in" }],
+    ["check", { state: "needs-user", why: "check" }],
+    ["refused", 403],
+    ["too-many", 429],
+    ["down", 503],
+    ["slow", { state: "changed", code: "notDrawn" }],
+    ["empty", { state: "empty" }],
+  ];
+  await app.press(/^Compare ride fares/);
+  await app.choose("Pickup", "Lime Street");
+  await app.choose("Drop", "Fern Park");
+  await app.press(/^Compare fares/);
+  const names = ["birch", "cedar", "alder"];
+  for (const [i, [state, answer]] of says.entries()) {
+    const company = names[i % 3] as string;
+    if (i && i % 3 === 0) {
+      // Past any rest after a refusal, also a second one's.
+      await app.wait(24 * 3_600_000);
+      await app.press(/^Refresh fares/);
+    }
+    if (typeof answer === "number") {
+      const page = app.page(company);
+      await act(async () =>
+        page?.props.onHttpError({ nativeEvent: { statusCode: answer } }),
+      );
+      await app.wait();
+    } else await app.say(company, answer);
+    assert.ok(app.words().includes(WORDS[state]), state);
+  }
+});
+
+test("after a refusal a refresh loads that page no more, and its row opens nothing", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  await app.say("alder", { state: "blocked" });
+  await app.say("birch", { state: "empty" });
+  await app.say("cedar", { state: "empty" });
+  await app.press(/^Refresh fares/);
+  assert.equal(!!app.page("alder"), false);
+  assert.ok(!!app.page("birch"));
+  assert.ok(app.words().includes(WORDS.refused));
+  assert.equal(!!app.button(/^Alder/), false);
+});
+
+test("the 26th load in an hour isn't made, and the screen says so", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  for (let load = 1; load <= 25; load++) {
+    assert.ok(!!app.page("alder"), `${load}`);
+    for (const company of ["alder", "birch", "cedar"])
+      await app.say(company, { state: "empty" });
+    await app.press(/^Refresh fares/);
+  }
+  assert.equal(app.all("WebView").length, 0);
+  assert.equal(app.words().split(WORDS.limit).length - 1, 3);
+});
+
+test("no network: the search says so, and so does the row", async (t) => {
+  const app = phone(t);
+  app.net.up = false;
+  await app.show("RidesEntry");
+  await app.press(/^Compare ride fares/);
+  const input = app.all("TextInput")[0];
+  await act(async () => input?.props.onChangeText("Lime Street"));
+  await app.wait(400);
+  assert.match(app.words(), /Couldn't search\. Check your connection/);
+});
+
+test("a place look-up that fails leaves the note on every fare", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  app.net.up = false;
+  await app.say("alder", fares([ride("Bike", 62, 71)]));
+  assert.deepEqual(rows(app), ["Alder, Bike, ₹62–71, Check the places"]);
+});
+
+test("the normal build: one hidden Rapido load, one honest line each for Ola and Uber", async (t) => {
+  const app = phone(t, normalBuild);
+  await app.compare();
+  const [page, more] = app.all("WebView");
+  assert.equal(!!more, false);
+  assert.equal(
+    page?.props.source.uri,
+    "https://m.rapido.bike/unup-home/seo/Lime%20Street%2CBengaluru/Fern%20Park%2CBengaluru?version=v3",
+  );
+  assert.ok(String(page?.props.injectedJavaScript).includes("thriftto-page"));
+  assert.equal(page?.parent?.props.pointerEvents, "none");
+  assert.doesNotMatch(app.words(), /Alder|Birch|Cedar|Test build/);
+  for (const name of ["Ola", "Uber"]) {
+    assert.ok(
+      app.words().includes(`${name} fares aren't available in thriftto yet.`),
+    );
+    assert.equal(!!app.button(new RegExp(`^${name}`)), false);
+  }
+  assert.ok(app.searched.every((url) => !url.startsWith(ORIGIN)));
+  // The count is kept on the phone, without the trip.
+  assert.match(
+    [...app.kept.values()].join(),
+    /^\{"rapido":\{"times":\[\d+\]\}\}$/,
+  );
+  // The row opens its page covered, for good in this build.
+  await app.say("unup-home", fares([ride("Small Bike", 46, 58)], OWN));
+  assert.deepEqual(rows(app), ["Rapido, Small Bike, ₹46–58, Check the places"]);
+  await app.press(/^Rapido, Small Bike/);
+  await app.covered();
+  assert.ok(!!app.page("unup-home"));
+  assert.equal(!!app.button(/^Book on/), false);
+  assert.match(app.words(), /switched off in this version/);
+});
+
+/** Both native layers of the cover: a window of ours over the page, and a page deaf to touches. */
+function assertCovered(app: ReturnType<typeof phone>, what: string) {
+  assert.equal(
+    app.all("Modal").filter(({ props }) => props.onShow).length,
+    1,
+    `our window: ${what}`,
+  );
+  for (const page of app.all("WebView")) {
+    const holder = page.parent?.props;
+    assert.equal(holder?.pointerEvents, "none", `deaf: ${what}`);
+    assert.equal(
+      holder?.importantForAccessibility,
+      "no-hide-descendants",
+      `a screen reader can't press either: ${what}`,
+    );
+  }
+}
+const isOpen = (app: ReturnType<typeof phone>) =>
+  app.all("WebView")[0]?.parent?.props.pointerEvents === "auto" &&
+  app.all("Modal").every(({ props }) => !props.onShow);
+
+const TRIP = { pickup: PLACES[0], drop: PLACES[1] };
+async function companyPage(t: TestContext, url = `${ORIGIN}/c/alder`) {
+  const app = phone(t);
+  await app.show("CompanyPage", {
+    id: "alder",
+    name: "Alder",
+    url,
+    trip: TRIP,
+    leave() {},
+  });
+  // The page isn't even made before our window is there.
+  assert.equal(app.all("WebView").length, 0);
+  await app.covered();
+  assert.equal(app.all("WebView").length, 1);
+  assertCovered(app, "at first");
+  return app;
+}
+async function lift(app: ReturnType<typeof phone>) {
+  assert.ok(await app.press(/^Book on Alder's page/));
+  await app.wait(ARM_MS);
+  assert.ok(await app.press(/^Yes, let my taps/));
+  await app.wait(LIFT_MS);
+  assert.ok(isOpen(app));
+}
+
+test("the page opens by our button and the confirmation alone, never by one tap or a double tap", async (t) => {
+  const app = await companyPage(t);
+  await app.wait(60_000);
+  assertCovered(app, "left alone");
+  assert.ok(await app.press(/^Book on Alder's page/));
+  assertCovered(app, "asked");
+  assert.match(app.words(), /This can call a real driver\./);
+  assert.match(app.words(), /From Lime Street, Old Quarter, Bengaluru/);
+  assert.match(app.words(), /To Fern Park, Old Quarter, Bengaluru/);
+  // The second half of a double tap finds both buttons off.
+  assert.equal(await app.press(/^Yes, let my taps/), false);
+  assert.equal(await app.press(/^Keep the page covered/), false);
+  await app.wait(ARM_MS - 1);
+  assert.equal(await app.press(/^Yes, let my taps/), false);
+  await app.wait(1);
+  assert.ok(await app.press(/^Yes, let my taps/));
+  // A double tap on Yes: the cover is still there for its second half.
+  assertCovered(app, "lifting");
+  assert.equal(await app.press(/^Yes, let my taps/), false);
+  await app.wait(LIFT_MS - 1);
+  assertCovered(app, "still lifting");
+  await app.wait(1);
+  assert.ok(isOpen(app));
+});
+
+test("the cover comes back by our button and in the background, and asks everything again", async (t) => {
+  const app = await companyPage(t);
+  await lift(app);
+  await app.press(/^Cover the page again/);
+  assertCovered(app, "our button");
+  await lift(app);
+  await app.background("background");
+  assertCovered(app, "background");
+  await app.background("active");
+  await app.wait(60_000);
+  assertCovered(app, "back from the background");
+  // In the middle of asking or lifting too.
+  await app.press(/^Book on Alder's page/);
+  await app.background("background");
+  assert.equal(!!app.button(/^Yes, let my taps/), false);
+  await app.press(/^Book on Alder's page/);
+  await app.wait(ARM_MS);
+  await app.press(/^Yes, let my taps/);
+  await app.background("inactive");
+  await app.wait(60_000);
+  assertCovered(app, "background while lifting");
+  await lift(app);
+  const page = app.all("WebView")[0];
+  await act(async () => page?.props.onNavigationStateChange({ url: REAL }));
+  assertCovered(app, "the page went elsewhere");
+});
+
+test("leaving the page or changing the trip covers it again", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  for (const company of ["alder", "birch", "cedar"])
+    await app.say(company, fares([ride("Bike", 62, 71)]));
+  await app.press(/^Alder, Bike/);
+  await app.covered();
+  await lift(app);
+  await app.press(/^Back to fares/);
+  assert.equal(app.all("WebView").length, 0);
+  await app.press(/^Alder, Bike/);
+  await app.covered();
+  assertCovered(app, "opened again");
+  await app.press(/^Back to fares/);
+  await app.press(/^Change drop/);
+  await app.choose("Drop", "Oak Gate");
+  await app.press(/^Compare fares/);
+  await app.say("alder", { state: "empty" });
+  await app.press(/^Alder/);
+  await app.covered();
+  assertCovered(app, "another trip");
+});
+
+test("a refusal on the covered page is remembered: no load from its row or by a refresh", async (t) => {
+  for (const [code, state] of [
+    [401, "sign-in"],
+    [403, "refused"],
+    [429, "too-many"],
+  ] as const) {
+    const app = phone(t);
+    await app.compare();
+    for (const company of ["alder", "birch", "cedar"])
+      await app.say(company, fares([ride("Bike", 62, 71)]));
+    await app.press(/^Alder, Bike/);
+    await app.covered();
+    await lift(app);
+    await act(async () =>
+      app
+        .page("alder")
+        ?.props.onHttpError({ nativeEvent: { statusCode: code } }),
+    );
+    await app.wait();
+    assert.equal(app.all("WebView").length, 0, "closed");
+    assertCovered(app, state);
+    assert.ok(app.words().includes(WORDS[state]));
+    await app.press(/^Back to fares/);
+    await app.press(/^Alder, Bike/);
+    await app.covered();
+    assert.equal(app.all("WebView").length, 0, "from its row");
+    await app.press(/^Back to fares/);
+    await app.press(/^Refresh fares/);
+    assert.equal(!!app.page("alder"), false, "by a refresh");
+    assert.ok(!!app.page("birch"));
+    t.mock.timers.reset();
+  }
+});
+
+test("a slow look after a rest isn't followed by another, and asking again adds nothing", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  for (const company of ["birch", "cedar"])
+    await app.say(company, { state: "empty" });
+  await app.say("alder", { state: "blocked" });
+  await app.wait(REST_MS);
+  await app.press(/^Refresh fares/);
+  assert.ok(!!app.page("alder"), "one look");
+  await app.wait(25_000);
+  assert.ok(app.words().includes(WORDS.slow));
+  for (let i = 0; i < 3; i++) {
+    await app.press(/^Refresh fares/);
+    assert.equal(!!app.page("alder"), false);
+    await app.wait(25_000);
+  }
+  // Those taps were no second refusal: two hours after the look comes the next.
+  await app.wait(REST_MS);
+  await app.press(/^Refresh fares/);
+  assert.ok(!!app.page("alder"), "the next look");
+});
+
+test("a sign-in, or no fares twice, ends the asking on the screen too", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  const none = { state: "changed", code: "noService" };
+  await app.say("alder", { state: "needs-user", why: "sign-in" });
+  await app.say("birch", none);
+  await app.say("cedar", none);
+  assert.ok(app.words().includes(WORDS["no-service"]));
+  await app.press(/^Refresh fares/);
+  assert.equal(!!app.page("alder"), false);
+  assert.ok(app.words().includes(WORDS["sign-in"]));
+  await app.say("birch", none);
+  await app.say("cedar", fares([ride("Bike", 62, 71)]));
+  await app.press(/^Refresh fares/);
+  assert.equal(!!app.page("birch"), false);
+  assert.ok(app.words().includes(WORDS["no-fares"]));
+  assert.ok(!!app.page("cedar"));
+});
+
+test("a count the phone can't keep: nothing is loaded, and the screen says so", async (t) => {
+  const app = phone(t, normalBuild);
+  app.kept.set = () => {
+    throw new Error("full");
+  };
+  await app.compare();
+  assert.equal(app.all("WebView").length, 0);
+  assert.ok(app.words().includes(WORDS.uncounted));
+});
+
+test("a test build refuses to open over a real company's page", async (t) => {
+  const app = await companyPage(t, REAL);
+  assert.equal(!!app.button(/^Book on/), false);
+  assert.match(app.words(), /switched off in this version/);
+  await app.wait(60_000);
+  assertCovered(app, "a real company");
+});
+
+test("at the limit a company's page isn't opened either", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  for (let load = 1; load <= 25; load++) {
+    for (const company of ["alder", "birch", "cedar"])
+      await app.say(company, fares([ride("Bike", 62, 71)]));
+    if (load < 25) await app.press(/^Refresh fares/);
+  }
+  await app.press(/^Alder, Bike/);
+  await app.covered();
+  assert.equal(app.all("WebView").length, 0);
+  assert.equal(!!app.button(/^Book on/), false);
+  assert.ok(app.words().includes(WORDS.limit));
+});
