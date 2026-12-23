@@ -243,14 +243,14 @@ export function instamartCards(doc: Document) {
   return rows;
 }
 
-export function instamartSearchCard(doc: Document, id: string) {
-  const matches = instamartCards(doc).filter(
-    (row) => !row.sponsored && row.offer.productId === id,
-  );
-  const row = matches[0];
-  if (matches.length !== 1 || !row?.offer.priceInr || row.offer.ambiguous)
-    return;
-  return { element: row.element, priceInr: row.offer.priceInr };
+/** Every card with this name and size. One without a clear price has none. */
+export function instamartSearchCards(doc: Document, id: string) {
+  return instamartCards(doc)
+    .filter((row) => !row.sponsored && row.offer.productId === id)
+    .map(({ element, offer }) => ({
+      element,
+      priceInr: offer.ambiguous ? undefined : offer.priceInr,
+    }));
 }
 
 function listing(doc: Document, url: URL): PageRead {

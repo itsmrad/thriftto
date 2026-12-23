@@ -11,7 +11,7 @@ export { parseBlinkit, readBlinkit } from "./parsers/blinkit.js";
 export {
   availabilityFromSchema,
   availabilityFromText,
-  blinkitSearchCard,
+  blinkitSearchCards,
   CAPTURE_PROVIDERS,
   type Candidate,
   type CandidateDraft,
@@ -60,7 +60,7 @@ export {
   readFlipkartMinutes,
 } from "./parsers/flipkart-minutes.js";
 export {
-  instamartSearchCard,
+  instamartSearchCards,
   parseInstamart,
   readInstamart,
 } from "./parsers/instamart.js";

@@ -8198,6 +8198,11 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
       true,
       "Not added: couldn’t read the price in time. Try again.",
     ],
+    [
+      "two_alike",
+      true,
+      "Not added: Blinkit shows more than one of these at ₹30, and thriftto can’t tell them apart. Add yours on Blinkit.",
+    ],
     ["timed_out", false, "Quantity not confirmed."],
     ["not_confirmed", false, "Quantity not confirmed."],
     ["quantity_limit", false, "Blinkit: quantity limit reached."],
@@ -8217,6 +8222,7 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
         },
       },
       {
+        "./products": { price: (p: number) => `₹${p / 100}` },
         "./cart": {
           ...cart,
           startCheckout: (next: typeof options) => {
