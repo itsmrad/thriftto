@@ -298,9 +298,8 @@ test("after a restart Amazon Now and Zepto items are added from the store's sear
   assert.equal(zepto.url, new URL(zepto.url).href);
   assert.equal(zepto.kind === "cart" && zepto.label, "Zorblax's Milk");
   assert.equal(
-    load("jiomart", "123456", "https://www.jiomart.com/p/groceries/x/123456")
-      ?.url,
-    "https://www.jiomart.com/p/groceries/x/123456",
+    load("blinkit", "231", "https://blinkit.com/prn/x/prid/231")?.url,
+    "https://blinkit.com/prn/x/prid/231",
   );
 });
 
@@ -339,7 +338,7 @@ function fakeCheckout(
   const reply = (
     key: string,
     message: object,
-    at = url(key.split(":")[1] ?? ""),
+    at = mounted.find((job) => job.id === key)?.url ?? url(pvid),
   ) =>
     run?.event(key, {
       type: "message",
@@ -524,7 +523,9 @@ test("an add page that never got the script leaves its line free; one that did s
   assert.equal(untouched(result), true);
 
   const web = fakeCheckout(cart);
-  const start = { type: "loading", switched: true, url: url(pvid) } as const;
+  const [job] = web.loads;
+  assert.ok(job);
+  const start = { type: "loading", switched: true, url: job.url } as const;
   web.run?.event(key, start);
   // The script gets a full deadline of its own, once.
   assert.equal(web.timers[0]?.cleared, true);
