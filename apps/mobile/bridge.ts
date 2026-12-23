@@ -7,6 +7,8 @@ import {
 } from "./capture.ts";
 import { capturePath } from "./paths.ts";
 import { controls } from "./session.ts";
+
+export { minutesMapPage } from "./minutes-press.ts";
 export const canInspect = capturePath;
 /** Stands before a page's answer when its header surely shows another place. No word of the header goes with it. */
 export const ELSEWHERE = "elsewhere:";

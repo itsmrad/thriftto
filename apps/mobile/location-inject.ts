@@ -20,6 +20,12 @@ import {
 import { indianPin } from "./location";
 import { placeShape, type ShareRule, traceLine } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
+import {
+  mapAsks,
+  mapCardWords,
+  minutesMapPage,
+  windowWords,
+} from "./minutes-press";
 import { addressPrompt } from "./page-state";
 import {
   alsoCity,
@@ -70,6 +76,12 @@ type Target = {
   placed?: boolean;
   /** A test's way past the permission switch. */
   permit?: boolean;
+  /** Minutes: thriftto itself pressed the row that led to this map page, and not yet its "Confirm". */
+  picked?: boolean;
+  /** Minutes: "Confirm" was pressed. Only the store's own header can say that it worked. */
+  confirmed?: boolean;
+  /** Minutes: thriftto's own steps are over, so what is picked now is the user's. */
+  byHand?: boolean;
   /** The slow look after the user's own pick, on the addresses where a place is chosen. */
   watch?: boolean;
   origin?: string;
@@ -483,8 +495,9 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
     const lines = visible('[class*="LocationBar__Subtitle"]', el);
     return lines.length < 2 && blinkitHeader(lines[0] ?? el);
   }
-  if (deliveryChip && (!saved || target.provider === "flipkart-minutes"))
-    return provesChosen(el, shownPlace(el));
+  if (deliveryChip && target.provider === "flipkart-minutes")
+    return provesChosen(el, minutesParts(el));
+  if (deliveryChip && !saved) return provesChosen(el, shownPlace(el));
   return (
     !saved &&
     !!words(target.locality) &&
@@ -604,6 +617,141 @@ function blinkitHeader(line: HTMLElement) {
   return !!place && provesChosen(line, place);
 }
 
+/** The parts of a place without our own PIN. Another number stays, and then nothing fits. */
+const partsBare = (el: Element, parts = shownPlace(el)) =>
+  parts
+    .map((part) =>
+      part
+        .split(" ")
+        .filter((word) => word !== target.pin)
+        .join(" "),
+    )
+    .filter(Boolean);
+/** Minutes' header without a sector or a street between our area and city. Anything else there stays, and refuses. */
+function minutesParts(el: Element) {
+  const parts = partsBare(el);
+  return blinkitParts(parts) ?? parts;
+}
+const hasOurCity = (parts: string[]) => {
+  const { city } = chosenPlace();
+  return !!city && parts.some((part) => cityName(part) === cityName(city));
+};
+const innermost = (found: HTMLElement[]) =>
+  found.filter(
+    (el) => !found.some((other) => other !== el && el.contains(other)),
+  );
+/** The heading over the user's own addresses in Minutes' window. A guest has none. */
+const savedHeading = () =>
+  visible("body *").find(
+    (el) => !el.childElementCount && /^saved addresses$/i.test(label(el)),
+  );
+/**
+ * Minutes' bar while it names another place: the topmost "Area, City" at the header's place, whatever it names. It
+ * is only opened, and the window then proves itself by its own words. That the place is ours is read elsewhere.
+ */
+function otherBar() {
+  // In the window every address is a saved one or a suggestion, never the bar.
+  if (location.pathname === "/hyperlocal-preview-page" || savedHeading())
+    return;
+  const bars = visible("body *").filter((el) => {
+    const box = el.getBoundingClientRect();
+    const parts = shownPlace(el);
+    return (
+      box.top >= 0 &&
+      box.top + box.height <= 230 &&
+      label(el).length < 150 &&
+      parts.length > 1 &&
+      parts.length < 7 &&
+      /[\p{L}\p{N}],\s*\p{L}/u.test(label(el)) &&
+      !/₹|%|\b(?:off|add|\d+ ?min(?:s|utes?)?$)\b/i.test(label(el)) &&
+      !leadsOff.test(label(el)) &&
+      ![el, el.parentElement].some((at) =>
+        at?.querySelector("img,picture,button,[role=button],input"),
+      ) &&
+      !el.closest(
+        "a[href],button,form,main,section,article,footer,[role=dialog]",
+      )
+    );
+  });
+  return innermost(bars).sort(
+    (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
+  )[0];
+}
+/** Every text on the page, each as the words of its element. It stays in the page. */
+const pageTexts = () =>
+  new Set(
+    [...document.body.querySelectorAll("*")].map((el) =>
+      words(el.textContent ?? ""),
+    ),
+  );
+/**
+ * Minutes' suggestions carry no mark. They are the addresses that `stood` nowhere on the page before we typed, and
+ * not below the heading of the saved ones. `ours`: those that begin with our area and name our city.
+ */
+function minutesRows(stood: Set<string>) {
+  const { area } = chosenPlace();
+  const heading = savedHeading();
+  const fresh = visible("body *").filter(
+    (el) =>
+      (el.textContent ?? "").length < 250 &&
+      !(heading && heading.compareDocumentPosition(el) & 4) &&
+      [el, ...el.querySelectorAll("*")].every((part) => {
+        const text = words(part.textContent ?? "");
+        return !text || text === area || !stood.has(text);
+      }),
+  );
+  const ours = innermost(
+    fresh.filter(
+      (el) =>
+        words(label(el)).startsWith(area) &&
+        shownPlace(el)[0] === area &&
+        hasOurCity(partsBare(el)),
+    ),
+  );
+  const others = innermost(
+    fresh.filter((el) =>
+      partsBare(el).some(
+        (part) => part === "india" || !!stateName(part) || hasOurCity([part]),
+      ),
+    ),
+  ).filter((el) => !ours.some((row) => row.contains(el)));
+  return { ours, rows: [...ours, ...others] };
+}
+/** The row, from its name on, or any box around it up to the whole row, stood there before we typed. */
+function stoodBefore(row: HTMLElement, whole: HTMLElement, stood: Set<string>) {
+  const { area } = chosenPlace();
+  for (let el: HTMLElement | null = row; el; el = el.parentElement) {
+    const text = words(el.textContent ?? "");
+    if (stood.has(text) && (el === whole || text.startsWith(area))) return true;
+    if (el === whole) return false;
+  }
+  return false;
+}
+/** Our area and city with nothing but a sector or a street between them, and no other word around it. */
+function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
+  const place = blinkitParts(partsBare(row));
+  const whole = wholeRow(row, rows);
+  return (
+    !!place &&
+    provesChosen(row, place) &&
+    !binds(whole) &&
+    // A name, a label or a phone number beside it, but how far away it is says nothing.
+    /^(?:\d+(?: \d+)? k?m)?$/.test(
+      otherWords(whole, [otherWords(row, []), ...windowWords]),
+    )
+  );
+}
+/** After "Confirm" the header has to name both. Our PIN beside the area alone isn't enough. */
+const namesBoth = (el: HTMLElement) =>
+  provesChosen(el, minutesParts(el)) && hasOurCity(partsBare(el));
+/** The store's place control. Minutes' bar can be plain divs: such a one counts only while it names both. */
+function onlyChip(chips: HTMLElement[]) {
+  if (chips.length || target.provider !== "flipkart-minutes")
+    return chips.length === 1 ? chips[0] : undefined;
+  const bar = otherBar();
+  return bar && namesBoth(bar) ? bar : undefined;
+}
+
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
 const costs =
   /\b(?:pay|payment|agree|agreeing|accept|accepting|consent|consenting|terms|policy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
@@ -646,6 +794,50 @@ function onOurCard(button: HTMLElement, pinOnly = false) {
         !panel.querySelector(boxes) &&
         pinOnCard(panel, button)))
   );
+}
+/**
+ * "Confirm" on Minutes' map page, if it is the only one, its card shows our area, city and PIN and no other place,
+ * and nothing on the whole page asks for more or can't be read.
+ */
+function minutesConfirm() {
+  const says = standing("body *").filter((el) => seenText(el) === "confirm");
+  const [button, second] = innermost(says);
+  if (!button || second || !says[0] || otherWords(says[0], ["confirm"])) return;
+  if (button.closest("[disabled],[aria-disabled=true]")) return;
+  const page = boxSays(document.body);
+  if (
+    mapAsks.test(page) ||
+    label(document.body).includes("₹") ||
+    page.match(/\d{6,}/g)?.some((number) => number !== target.pin) ||
+    standing(
+      `input:not([type=hidden]),textarea,select,form,iframe,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],${boxes}`,
+    ).some((el) => !el.closest(mapBox))
+  )
+    return;
+  let card = button.parentElement;
+  while (card && !/\d{6}/.test(label(card))) card = card.parentElement;
+  if (
+    !card ||
+    card.matches("body,html") ||
+    /\b(?:home|work|office)\b/.test(boxSays(card))
+  )
+    return;
+  // A title and a line below it may both name the area.
+  const place = [
+    ...new Set(
+      shownPlace(card)
+        .map((part) => part.replace(/^deliver(?:ing)? to /, ""))
+        .filter((part) => !mapCardWords.has(part)),
+    ),
+  ];
+  // A sector or a street may stand between, as in "DLF Phase 1, Sector 26, Gurugram": the PIN is ours, too.
+  const parts = blinkitParts(partsBare(card, place));
+  return place[0] === chosenPlace().area &&
+    parts &&
+    shownPins(card).length === 1 &&
+    provesChosen(card, parts)
+    ? button
+    : undefined;
 }
 /**
  * The sheet around a card: marked as one, or the outermost box that is fixed over the page. Stores fix the page
@@ -1318,6 +1510,17 @@ function underFinger(control: HTMLElement, line?: HTMLElement) {
   return isPlacePart(control, el) ? el : control;
 }
 
+/** The innermost part at the middle of a row, never a drawing. */
+function underMiddle(row: HTMLElement) {
+  const box = row.getBoundingClientRect();
+  const el = document.elementFromPoint(
+    box.left + box.width / 2,
+    box.top + box.height / 2,
+  );
+  const part = el?.closest("svg")?.parentElement ?? el;
+  return part && row.contains(part) ? (part as HTMLElement) : undefined;
+}
+
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
   // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
@@ -1432,7 +1635,7 @@ export function watch() {
       const chips = signInRoute.test(location.pathname)
         ? []
         : deliveryChips(headerOf(target.provider));
-      const chip = chips.length === 1 ? chips[0] : undefined;
+      const chip = onlyChip(chips);
       // With a list or a sheet still open the place isn't chosen yet.
       if (
         chip &&
@@ -1465,6 +1668,11 @@ export function sync() {
     target.provider === "amazon-now" && amazonPlacePage(target.url) === "front";
   const saved =
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
+  const minutes = target.provider === "flipkart-minutes";
+  /** Minutes' window of a signed-in user, where the place is searched. */
+  let searches = false;
+  /** What the page said before we typed. */
+  let stood = new Set<string>();
   const header = headerOf(target.provider);
   let opened = false;
   let before: HTMLElement[] | undefined;
@@ -1512,6 +1720,8 @@ export function sync() {
     "pointerdown",
     () => {
       interrupted = true;
+      // The page may move on before our next look.
+      if (minutes) post("yours");
     },
     { once: true, capture: true },
   );
@@ -1662,7 +1872,7 @@ export function sync() {
    */
   function press(
     control: HTMLElement,
-    kind: "opener" | "step" | "close" | "permission",
+    kind: "opener" | "step" | "close" | "permission" | "confirm",
     before?: () => void,
   ) {
     if (stopSign() || !known(control)) return false;
@@ -1679,8 +1889,19 @@ export function sync() {
       )
         return false;
       // A sheet that asks for something: only its own controls are pressed, nothing behind it.
-      if (over === "covered" && !control.closest(sheets)) return false;
+      if (over === "covered" && kind !== "confirm" && !control.closest(sheets))
+        return false;
     }
+    // Minutes' card carries no mark and can be such a sheet itself. Any other one stops the press.
+    if (
+      kind === "confirm" &&
+      (over === "login" ||
+        [
+          ...pageLayers().filter((layer) => !ownPage(layer)),
+          ...standing(sheets).filter(covers),
+        ].some((layer) => !layer.contains(control)))
+    )
+      return false;
     if (kind === "opener" && covered()) return false;
     if (kind === "permission") {
       // Two buttons at two stores, by their exact words, in a window that asks nothing else.
@@ -1756,6 +1977,22 @@ export function sync() {
     if (over && over !== "captcha") return finish("manual");
     return finish(covered() ? "manual" : state);
   }
+  /** Minutes' map page: "Confirm", once, after two looks that agree. Everything else there is the user's. */
+  function onMap() {
+    const button =
+      target.picked && !target.check && !confirmed
+        ? minutesConfirm()
+        : undefined;
+    if (button && button === stable && pressable(button)) {
+      confirmed = true;
+      if (__DEV__) trace("confirm");
+      if (!press(button, "confirm", () => post("confirming")))
+        return finish("manual");
+    }
+    stable = button;
+    if (!target.picked || target.check || ticks > 32) return finish("manual");
+    setTimeout(step, 300);
+  }
   function step() {
     if (window !== top || !samePlacePage(location.href, target.url)) return;
     shown = undefined;
@@ -1770,6 +2007,7 @@ export function sync() {
       visible("input[type=password],input[autocomplete=one-time-code]").length
     )
       return finish("login");
+    if (minutes && minutesMapPage(location.href)) return onMap();
     if (unread) {
       const who = observeSession(document, target.provider, false, true);
       if (who === "signed-in") return finish("signed-in");
@@ -1879,7 +2117,7 @@ export function sync() {
     }
     const chips = deliveryChips(header);
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
-    const chip = chips.length === 1 ? chips[0] : undefined;
+    const chip = onlyChip(chips);
     // Without the header nothing there says where the store delivers.
     if (target.moved && !chips.length && !visible("input[type=tel]").length)
       return ++headerWaits < 4 ? setTimeout(step, 300) : verdict("away");
@@ -1981,6 +2219,16 @@ export function sync() {
         return setTimeout(step, 300);
       }
     }
+    searches ||=
+      minutes &&
+      !target.check &&
+      !target.byHand &&
+      // The window has a page of its own, or lies over the store's.
+      /^\/(?:hyperlocal-preview-page|flipkart-minutes-store)$/.test(
+        location.pathname,
+      ) &&
+      !!chosenPlace().city &&
+      !!savedHeading();
     const fields = visible(
       "input:not([type]),input[type=text],input[type=search],input[type=tel],input[type=number]",
     ).filter((el) => {
@@ -1989,7 +2237,8 @@ export function sync() {
         !/password|one-time-code|security|otp|sign.in|login|mobile.number/i.test(
           hint(el),
         ) &&
-        (pinHint.test(hint(el)) ||
+        (searches ||
+          pinHint.test(hint(el)) ||
           /\b(?:location|locality|area|address|landmark|neighbou?rhood|society|apartment)\b/i.test(
             hint(el),
           )) &&
@@ -1999,38 +2248,12 @@ export function sync() {
       );
     });
     const field = fields[0] as HTMLInputElement | undefined;
-    const savedChoices = saved
-      ? visible(
-          '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
-        )
-      : [];
-    if (
-      target.provider === "flipkart-minutes" &&
-      field &&
-      !field.value &&
-      !savedChoices.length &&
-      location.pathname === "/hyperlocal-preview-page" &&
-      /saved addresses/i.test(label(document.body))
-    ) {
-      const candidates = visible("div,span,p").filter(
-        (el) => !el.children.length,
-      );
-      const heading = candidates.findIndex((el) =>
-        /^saved addresses$/i.test(label(el)),
-      );
-      if (heading >= 0) {
-        savedChoices.push(
-          ...candidates
-            .slice(heading + 1)
-            .filter(
-              (el) =>
-                matches(el, true) &&
-                !el.closest("a,form,button") &&
-                label(el).length < 250,
-            ),
-        );
-      }
-    }
+    const savedChoices =
+      target.provider === "amazon-now"
+        ? visible(
+            '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
+          )
+        : [];
     const savedRows = savedChoices.filter(
       (el) =>
         !savedChoices.some(
@@ -2057,6 +2280,8 @@ export function sync() {
     // get a PIN there, so the app goes on to amazon.in. A connected store that is only
     // read again stays where it is.
     const give = (state: string) => {
+      // Without the area and city in the store's own header "Confirm" proved nothing.
+      if (target.confirmed) return verdict("manual");
       if (
         !nowHome ||
         target.waits ||
@@ -2085,10 +2310,12 @@ export function sync() {
     const matched =
       !!chip &&
       matches(chip, pinRequired, true) &&
+      (!target.confirmed || namesBoth(chip)) &&
       !(target.moved && namesElsewhere(chip));
     held = matched ? held + 1 : 0;
+    const suggested = minutes && typed ? minutesRows(stood) : undefined;
     const rows = saved
-      ? savedRows
+      ? (suggested?.rows ?? savedRows)
       : visible(
           '[role=listbox] [role=option],[role=dialog] [role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],[class*="LocationSearchList__LocationListItem"],.pac-item,[aria-label*="location suggestion" i],[class*="AddressSearch"] li,[class*="LocationSearch"] li,[data-testid*="location-result" i],.AddressListModal__search-results .AddressListModal__search-result-item',
         );
@@ -2250,7 +2477,11 @@ export function sync() {
       ticks < 32
     )
       return setTimeout(step, 300);
-    if (target.waits && ticks < 32 && !(closed && pinShown))
+    if (
+      target.waits &&
+      ticks < 32 &&
+      (target.confirmed || !(closed && pinShown))
+    )
       return setTimeout(step, 300);
     if (target.check || (closed && ticks > 32)) {
       const usable =
@@ -2291,13 +2522,15 @@ export function sync() {
       // The right name without its city: Minutes would only ask a guest to sign in there.
       !(target.provider === "flipkart-minutes" && chip && mentionsArea(chip))
     ) {
-      const controls =
-        chip &&
-        // Only Minutes' own bar is a link without an address.
-        !chip.closest(
-          `form,article,${target.provider === "flipkart-minutes" ? "a[href]" : "a"}:not(#nav-global-location-popover-link)`,
-        ) &&
-        !chip.matches("header,nav,[role=banner]")
+      const bar = minutes && !chip ? otherBar() : undefined;
+      const controls = bar
+        ? [bar]
+        : chip &&
+            // Only Minutes' own bar is a link without an address.
+            !chip.closest(
+              `form,article,${target.provider === "flipkart-minutes" ? "a[href]" : "a"}:not(#nav-global-location-popover-link)`,
+            ) &&
+            !chip.matches("header,nav,[role=banner]")
           ? [chip]
           : visible(
               'button,[role="button"],header [aria-label],[aria-label*="location" i],[aria-label*="address" i]',
@@ -2351,7 +2584,7 @@ export function sync() {
           return verdict("manual");
       }
     } else if (
-      (!saved || guestPin) &&
+      (!saved || guestPin || (searches && !field?.value)) &&
       !typed &&
       fields.length === 1 &&
       field &&
@@ -2359,13 +2592,14 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
+      if (minutes || target.provider === "zepto") stood = pageTexts();
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
         guestPin ||
         target.provider === "jiomart" ||
         basketPicker ||
-        pinHint.test(hint(field))
+        (!minutes && pinHint.test(hint(field)))
           ? target.pin
           : target.locality;
       if (__DEV__) trace("type");
@@ -2390,17 +2624,26 @@ export function sync() {
           if (!press(apply[0], "step", choosing)) return verdict("manual");
         }
       }
-    } else if (!selected && (saved || (typed && field?.value === query))) {
+    } else if (
+      !selected &&
+      ((saved && !minutes) || (typed && field?.value === query))
+    ) {
       if (__DEV__ && !stable) trace("suggestions");
       const matchingPin = rows.filter((row) => matches(row, true));
       let choices = matchingPin.length
         ? matchingPin
         : rows.filter((row) => matches(row, saved || query === target.pin));
       if (unmarked) {
-        choices = rows.filter((row) => namesOurs(row, zeptoPicker));
-        // Two that could be ours are a doubt, also where one of them would not be pressed.
-        if (choices.length === 1) choices = choices.filter(rowClear);
+        choices = rows.filter(
+          (row) =>
+            namesOurs(row, zeptoPicker) &&
+            rowClear(row) &&
+            // What stood there before we typed is the user's own.
+            !stoodBefore(row, wholeRow(row, rows), stood),
+        );
       }
+      if (suggested)
+        choices = suggested.ours.filter((row) => minutesRowClear(row, rows));
       if (basketPicker || target.provider === "jiomart") {
         const exact = choices.filter((row) => {
           const title = row.querySelector<HTMLElement>(
@@ -2467,6 +2710,8 @@ export function sync() {
             (!!area && ` ${words(label(row))} `.includes(` ${area} `)))
         );
       });
+      // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
+      if (unmarked || suggested) choices = choices.slice(0, 1);
       if (choices.length > 1 || (found && !choices.length))
         return finish("manual");
       const choice = unmarked
@@ -2514,12 +2759,16 @@ export function sync() {
           '[class*="LocationSearchList__LocationLabel"]',
           choice,
         )[0];
-        if (!press(name ?? choice, "step", choosing)) return verdict("manual");
+        // Nothing says which part of Minutes' row listens, so the press goes where a finger would.
+        const part = minutes ? underMiddle(choice) : name;
+        if (!press(part ?? choice, "step", choosing)) return verdict("manual");
       }
       stable = choice;
     } else if (
       selected &&
       !confirmed &&
+      // Minutes confirms on its map page only.
+      !minutes &&
       dialogs.length === 1 &&
       dialogs[0] &&
       // Its button there may take one of the user's own addresses.

@@ -218,13 +218,21 @@ async function locationReplay(page, provider, chip, url) {
     page,
     `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
   );
-  assert.equal(message, "thriftto-location:replay:synced");
+  // Minutes' saved addresses are never pressed, so nothing is proven.
+  const own = provider === "flipkart-minutes";
+  assert.equal(
+    message,
+    `thriftto-location:replay:${own ? "unknown" : "synced"}`,
+  );
   assert.deepEqual(await page.evaluate(() => window.steps), [
     "open",
     ...(saved ? [] : [provider === "jiomart" ? pin : locality]),
-    "choose",
-    "confirm",
+    ...(own ? [] : ["choose", "confirm"]),
   ]);
+  if (own)
+    await page.evaluate(() => {
+      document.querySelector("[role=dialog]").hidden = true;
+    });
   if (provider === "zepto" || provider === "flipkart-minutes") {
     // The area's name alone is no proof, with its city it is.
     const inCity = `${locality}, Sample City`;
