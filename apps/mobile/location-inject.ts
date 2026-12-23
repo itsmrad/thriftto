@@ -1644,18 +1644,26 @@ function sharedStep(button: HTMLElement) {
     )
   );
 }
-/** The texts of an element, each with its parts between commas, without PINs and distances. */
+/** The texts of an element, each whole: an area is not the longer address that ends with it. */
+const wholeTexts = (el: Element) =>
+  `|${texts(el).map(words).filter(Boolean).join("|")}|`;
+/** The same with the parts between commas, without PINs, distances and what a list says of a row, as "Selected". */
 const placeTexts = (el: Element, skip: Node[] = []) =>
   `|${texts(el, skip)
     .map((text) =>
       text
         .replace(
-          /\b(?:\d{6}|\d+(?:\.\d+)?\s*(?:km|m|mins?|minutes?)(?:\s+away)?)\b/gi,
+          /\b(?:\d{6}|\d+(?:\.\d+)?\s*(?:k?ms?|(?:kilo)?met(?:er|re)s?|mins?|minutes?)(?:\s+away)?|selected|default|last used|deliver to)\b/gi,
           "",
         )
         .split(/[\n,⌄|•·]/)
         .map((part) => cityName(words(part)))
-        .filter(Boolean)
+        // A number and its unit may stand in two elements.
+        .filter(
+          (part) =>
+            part &&
+            !/^(?:[\d ]+|k?ms?|(?:kilo)?met(?:er|re)s?|away)$/.test(part),
+        )
         .join(),
     )
     .filter(Boolean)
@@ -1678,7 +1686,11 @@ function stoodThere(row: HTMLElement, before: string) {
         "u",
       ).exec(line)?.[0]) ||
     line.slice(0, -1);
-  return [`${place}|`, `${place},`].some((text) => before.includes(text));
+  // One line may be drawn as two, and two as one.
+  return new RegExp(
+    `\\|${place.slice(1).split(/[|,]/).join("[|,]")}[|,]`,
+    "u",
+  ).test(before);
 }
 /**
  * A row of the user's own, not a search result: it has an address label, comes after a "Saved addresses" heading
@@ -1704,7 +1716,7 @@ function ownRow(
     (heading >= 0 &&
       all.indexOf(row) >= heading &&
       (!results || results.contains(all[heading] ?? null))) ||
-    stoodThere(row, before) ||
+    before.includes(wholeTexts(row)) ||
     texts(wholeRow(row, rows)).some((text) =>
       text
         .split(/[\n,⌄|•·:]/)
@@ -1718,22 +1730,32 @@ function ownRow(
   );
 }
 /**
- * A marked row at Instamart or Zepto that can be our result: it begins with our area's name, not with one the user
- * gave it, and "Your addresses" doesn't stand before it.
+ * A marked row at Instamart or Zepto that can be our result: it begins with our area's name, how far away it is aside,
+ * and not with a name the user gave it. No heading over places of their own stands before it.
  */
 function resultRow(row: HTMLElement, rows: readonly HTMLElement[]) {
-  const box = placeWindow(row) ?? document.body;
+  const whole = wholeRow(row, rows);
+  const box = placeWindow(row) ?? row.closest(zeptoPicker) ?? document.body;
+  const all = [...box.querySelectorAll("*")];
   return (
-    partsBare(wholeRow(row, rows))[0] === chosenPlace().area &&
-    ![...box.querySelectorAll("*")].some(
-      (el) =>
-        !!(el.compareDocumentPosition(row) & 4) &&
-        [...el.childNodes].some(
+    // As its elements hold it or as it is drawn: the typed letters may be marked in the name.
+    [shownPlace(whole), drawnPlace(whole)].some(
+      (parts) =>
+        partsBare(whole, parts).find(
+          (part) => !/^\d+(?: \d+)? k?m$/.test(part),
+        ) === chosenPlace().area,
+    ) &&
+    !all
+      .slice(0, all.indexOf(row))
+      .some((el) =>
+        [el, ...el.childNodes].some(
           (node) =>
-            node.nodeType === 3 &&
-            /^your addresses\b/.test(words(node.textContent ?? "")),
+            (node === el || node.nodeType === 3) &&
+            /^(?:saved|recently used|address book|(?:all )?(?:(?:your|my|saved|recent|recently used|delivery) )*addresses|(?:your|my|saved|recent|recently used) (?:saved )?(?:address|places?))(?: \d+)?$/.test(
+              words(node.textContent ?? ""),
+            ),
         ),
-    )
+      )
   );
 }
 /**
@@ -2049,6 +2071,7 @@ export function sync() {
   let mapped: string[] | undefined;
   /** Instamart: what stood around the search field before thriftto typed. Zepto and Blinkit: what stood on the page. */
   let beforeTyping = "";
+  let placesBefore = "";
   /** Blinkit: its list held places before thriftto typed: a signed-in user's own have loaded. */
   let ownListed = false;
   /** A placeholder of a list that still loads has no words. */
@@ -2998,12 +3021,17 @@ export function sync() {
       if (target.provider === "blinkit")
         beforeTyping = pageLine([...document.querySelectorAll(header)]);
       ownListed = rows.some(namesPlace);
-      if (target.provider === "instamart")
-        beforeTyping = placeTexts(
-          placeWindow(field) ?? document.body,
-          // The header's place is no address of a list.
-          chip && !chip.contains(field) ? [chip] : [],
-        );
+      if (target.provider === "instamart" || target.provider === "zepto") {
+        const box =
+          placeWindow(field) ?? field.closest(zeptoPicker) ?? document.body;
+        if (target.provider === "instamart") beforeTyping = wholeTexts(box);
+        // The header's area and city are no address of a list. With a street or a flat it is the user's own.
+        const shown = chip ? placeTexts(chip) : "";
+        const city = cityName(chosenPlace().city);
+        placesBefore =
+          placeTexts(box, chip && !chip.contains(field) ? [chip] : []) +
+          (shown.split(/[|,]/).filter(Boolean).indexOf(city) > 1 ? shown : "");
+      }
       query =
         guestPin ||
         // JioMart's search finds an area by its name with the city. For a PIN it lists others.
@@ -3129,14 +3157,11 @@ export function sync() {
       )
         return finish("manual");
       if (target.provider === "instamart")
-        choices = choices.filter(
-          (row) => resultRow(row, rows) && !ownRow(row, rows, beforeTyping),
-        );
+        choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
       // A mark on Zepto's row makes it no search result.
       if (target.provider === "zepto" && !unmarked)
         choices = choices.filter(
           (row) =>
-            resultRow(row, rows) &&
             !stoodBefore(row, wholeRow(row, rows), stood) &&
             !zeptoStood(row, beforeTyping) &&
             !zeptoOwnHeading(row) &&
@@ -3198,7 +3223,11 @@ export function sync() {
           choice.closest("a,form") ||
           choice.matches('[type="submit"],[type="reset"]') ||
           choice.querySelector("button,a,[role=button]") ||
-          /\b(edit|delete|remove|add new)\b/i.test(choice.textContent ?? "")
+          /\b(edit|delete|remove|add new)\b/i.test(choice.textContent ?? "") ||
+          // Asked of the one row that is left, not of each: beside a row of the user's own it may be theirs, too.
+          ((target.provider === "instamart" ||
+            (target.provider === "zepto" && !unmarked)) &&
+            (!resultRow(choice, rows) || stoodThere(choice, placesBefore)))
         )
           return finish("manual");
         selected = true;
