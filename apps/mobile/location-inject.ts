@@ -1,3 +1,4 @@
+import { interruption } from "./address-search";
 import type { Provider } from "./capture";
 import { pressable } from "./cover";
 import { indianPin } from "./location";
@@ -689,6 +690,19 @@ function sync() {
     reportSession();
     post(state);
   }
+  // What lies over the page hides whether the place is taken: never "synced" or "unknown" under it.
+  function verdict(state: string) {
+    const over = interruption();
+    // Instamart is read with its own picker open; the stop sign above judged checks and refusals.
+    if (
+      !over ||
+      over === "captcha" ||
+      over === "blocked" ||
+      (over === "location" && target.provider === "instamart")
+    )
+      return finish(state);
+    return finish(over === "login" ? "login" : "manual");
+  }
   function step() {
     if (window !== top || location.href !== target.url) return;
     const stop = stopSign();
@@ -881,7 +895,7 @@ function sync() {
     signIns = 0;
     const closed = !dialogs.length && !field && !savedRows.length;
     if (ticks > 36)
-      return finish(
+      return verdict(
         !pinShown &&
           location.pathname !== "/hyperlocal-preview-page" &&
           (target.provider === "zepto" ||
@@ -1077,7 +1091,7 @@ function sync() {
       setTimeout(step, 300);
       return;
     }
-    if (closed && matched) return finish("synced");
+    if (closed && matched) return verdict("synced");
     if (
       (target.provider === "bigbasket" ||
         guestPin ||
@@ -1099,7 +1113,7 @@ function sync() {
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
           : closed && !pinShown;
-      return finish(usable ? "unknown" : "manual");
+      return verdict(usable ? "unknown" : "manual");
     }
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
       opened = false;

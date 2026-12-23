@@ -10,6 +10,7 @@ import { restoreArea } from "../location.ts";
 import { logLocationTrace, redact } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
 import { accountPages } from "../session.ts";
+import { layout } from "./layout.ts";
 
 const headers: Record<Provider, string> = {
   blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
@@ -666,7 +667,8 @@ test("Zepto's rows without a known mark are never guessed at", () => {
   assert.deepEqual(run("zepto", "unmarked-rows"), [
     "open",
     area.locality,
-    "thriftto-location:test:unknown",
+    // Its picker is still open over the page: that never counts as done.
+    "thriftto-location:test:manual",
   ]);
 });
 
@@ -2413,4 +2415,60 @@ test("Done on a page the store moved on to reads its header, and presses nothing
   const bare = look("<main><p>Help centre</p></main>");
   assert.equal(bare.state, "away");
   assert.ok(bare.waits < 5);
+});
+
+test("under a sheet over the page a place is never taken and never left unproven", () => {
+  const look = (place: string, over: string, check: boolean) => {
+    const page = layout(
+      `<header box="0 0 400 60"><div data-testid="user-address" box="20 10 300 40">${place}</div></header><main box="0 60 400 740"><p box="20 100 100 30">Milk ₹27</p></main>${over}`,
+    );
+    const posted: string[] = [];
+    const window = {
+      ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+    };
+    runInNewContext(locationScript, {
+      ...page,
+      window,
+      top: window,
+      location: { href: "https://example.com/", pathname: "/" },
+      target: {
+        provider: "zepto",
+        pin: "122009",
+        locality: "Sector 5, Gurugram",
+        url: "https://example.com/",
+        token: "test",
+        check,
+      },
+      setTimeout: (fn: () => void) => fn(),
+    });
+    return posted.at(-1)?.replace("thriftto-location:test:", "");
+  };
+  const sheet = (box: string, role = "") =>
+    `<div ${role} box="${box}" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><button box="20 500 360 44">Continue with Google</button><button box="20 560 360 44">Use mobile number</button></div>`;
+  const layer = (color: string) =>
+    `<div box="0 0 400 800" style="position:fixed;z-index:10;background-color:${color};pointer-events:none"></div>`;
+  const covering = [
+    sheet("0 0 400 800"),
+    sheet("0 0 400 800", 'role="dialog"'),
+    // Leaves the header free.
+    sheet("0 320 400 480", 'role="dialog"'),
+    // Dims the page and lets taps through.
+    layer("rgba(0, 0, 0, 0.5)"),
+  ];
+  const proven = "Sector 5, Gurugram, Haryana 122009";
+  for (const check of [true, false]) {
+    for (const place of [proven, "Tower B"])
+      for (const over of covering)
+        assert.match(
+          look(place, over, check) ?? "",
+          /^(?:manual|login)$/,
+          `${place} ${check} ${over}`,
+        );
+    // An empty layer that dims nothing is no sheet.
+    assert.equal(
+      look(proven, layer("rgba(0, 0, 0, 0)"), check),
+      "synced",
+      `${check}`,
+    );
+  }
 });
