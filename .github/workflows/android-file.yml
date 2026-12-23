@@ -98,7 +98,10 @@ jobs:
           cd android
           # The file has no newline at its end.
           printf '\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g\n' >>gradle.properties
-          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+          # Without the second setting React Native writes this machine's own address into the file,
+          # for a development server that a release never looks for.
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64 \
+            -PreactNativeDevServerIp=localhost
 
       - name: Sign with a key of this run only
         run: |
