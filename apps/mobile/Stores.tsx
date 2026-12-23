@@ -39,6 +39,7 @@ import {
   nowListing,
   openStoreControl,
   pageDocument,
+  payHost,
   renewable,
   searchDestinations,
   signInRedirect,
@@ -909,6 +910,12 @@ export function StorePage({
     return () => clearTimeout(timer);
   }, [syncing, name, page.provider, point]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
+  const [shownHost, setShownHost] = useState("");
+  /** At checkout: the host of a page that is neither the store's nor a known payment page. */
+  const foreign =
+    page.mode === "checkout" &&
+    !!shownHost &&
+    !payHost(page.provider, shownHost);
   const [retry, setRetry] = useState(false);
   function finish(pinNotShown = false) {
     if (verification.current || (!loaded && !background) || settled.current)
@@ -1028,6 +1035,14 @@ export function StorePage({
                 storefront.current?.injectJavaScript(
                   storePositionScript(minutesAddressMap, mapPoint),
                 );
+            },
+          }),
+          ...(page.mode === "checkout" && {
+            onNavigationStateChange: ({ url }: { url: string }) => {
+              // Another address, such as about:blank or an app link, doesn't tell whose page it is.
+              const web = URL.parse(url);
+              if (web && /^https?:$/.test(web.protocol))
+                setShownHost(web.hostname);
             },
           }),
           ...(sync &&
@@ -1348,11 +1363,13 @@ export function StorePage({
             <Icon name="close" />
           </Button>
           <Text accessibilityRole="header" style={s.title}>
-            {page.mode === "buy"
-              ? `Buy on ${name}`
-              : page.mode === "checkout"
-                ? (page.orderTitle ?? `Pay on ${name}`)
-                : name}
+            {foreign
+              ? shownHost
+              : page.mode === "buy"
+                ? `Buy on ${name}`
+                : page.mode === "checkout"
+                  ? (page.orderTitle ?? `Pay on ${name}`)
+                  : name}
           </Text>
           {page.mode === "checkout" && page.provider === "bigbasket" ? (
             <Button
@@ -1386,7 +1403,7 @@ export function StorePage({
           )}
         </Bar>
         <View style={s.instructions}>
-          {page.mode !== "buy" && !unsure && (
+          {page.mode !== "buy" && !unsure && !foreign && (
             <Text style={s.note}>
               {page.mode === "session"
                 ? `${accountOnly && !answered ? `Checking sign-in on ${name}` : `${name}’s own page`}. Close to return to stores.`
