@@ -132,7 +132,7 @@ async function load(page, href, body) {
 }
 
 /** What the location script says ahead of its result: a note, not a result. */
-const note = /^thriftto-location:[^:]*:(?:shared|session|place):/;
+const note = /^thriftto-location:[^:]*:(?:(?:shared|session|place):|waiting$)/;
 
 async function inject(page, script) {
   await page.evaluate(script);
@@ -226,6 +226,52 @@ async function locationReplay(page, provider, chip, url) {
   }
 }
 
+/** Only text that can be seen proves a place: a wrong one would stand for another area's prices. */
+async function hiddenReplay(page, provider, chip, url) {
+  const place = "Sample Area, Sample City";
+  const reader =
+    "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)";
+  const target = {
+    provider,
+    pin: "0".repeat(6),
+    locality: place,
+    url,
+    token: "replay",
+    check: true,
+  };
+  for (const [header, result, outer = ""] of [
+    [`<div>${place}</div>`, "synced"],
+    [`<div style="display:contents"><b>${place}</b></div>`, "synced"],
+    [`<div><div style="float:left">${place}</div></div>`, "synced"],
+    [`<i style="display:none">Other City</i><b>${place}</b>`, "synced"],
+    [`<b style="display:none">${place}</b>`, "unknown"],
+    [`<div style="visibility:hidden"><b>${place}</b></div>`, "unknown"],
+    [`<div style="opacity:0"><b>${place}</b></div>`, "unknown"],
+    [`<b style="${reader}">${place}</b>`, "unknown"],
+    [`<b>Sample Area</b><b style="${reader}">, Sample City</b>`, "unknown"],
+    [`<div>${place}</div>`, "unknown", "opacity:0"],
+  ]) {
+    await load(
+      page,
+      url,
+      `<div style="${outer}"><div ${chip}><p>8 mins</p>${header}</div></div>`,
+    );
+    // BigBasket looks for up to ten seconds.
+    await page.evaluate(() => {
+      const wait = window.setTimeout.bind(window);
+      window.setTimeout = (look) => wait(look, 0);
+    });
+    assert.equal(
+      await inject(
+        page,
+        `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
+      ),
+      `thriftto-location:replay:${result}`,
+      `${provider}: ${outer} ${header}`,
+    );
+  }
+}
+
 async function replayListing(page, store, href) {
   const [method, path] = listings[store];
   const url =
@@ -306,6 +352,8 @@ async function replay(page, { store, fixture, href, count, expected, chip }) {
   const { url, ...saved } = fixturePage({ store, fixture, href });
   let { body } = saved;
   await locationReplay(page, store, chip, url);
+  if (["blinkit", "zepto", "bigbasket", "flipkart-minutes"].includes(store))
+    await hiddenReplay(page, store, chip, url);
   if (store in fixtures) await replayListing(page, store, url);
   await load(page, url, body);
   const capture = await inject(page, captureScript);

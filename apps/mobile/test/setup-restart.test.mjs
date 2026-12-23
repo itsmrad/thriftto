@@ -368,6 +368,33 @@ test("closed: a set-up the user starts before the old one is read is not mixed w
   assert.equal(times(ui, "blinkit"), 2);
 });
 
+for (const [rule, row] of [
+  [1, /^Blinkit, Connected.*Location not confirmed/],
+  [2, /^Blinkit, Connected(?!.*Location not confirmed)/],
+])
+  test(`closed: under place rule ${rule} a saved place ${rule === 2 ? "still" : "no longer"} counts, and a disconnected store stays off`, async (t) => {
+    const first = await launch(t, false, ["blinkit", "zepto"]);
+    await openStores(first);
+    await first.press("Disconnect Zepto");
+    await act(async () =>
+      first.alerts
+        .at(-1)
+        .buttons.find((b) => b.text === "Disconnect")
+        .onPress(),
+    );
+    const record = JSON.parse(first.saved.get(ACCESS));
+    assert.equal(record.placeRule, 2);
+    assert.deepEqual(record.off, ["zepto"]);
+    first.saved.set(ACCESS, JSON.stringify({ ...record, placeRule: rule }));
+    const ui = await reopen(t, first);
+    await openStores(ui);
+    ui.label(row);
+    await ui.press("Sync location to all stores");
+    await runOut(ui);
+    assert.equal(times(ui, "zepto"), 0);
+    assert.ok(times(ui, "blinkit"));
+  });
+
 test("only store names and the place's code are saved, and nothing once the set-up is over", async (t) => {
   const ui = await begin(t);
   const { scope, waiting, ...rest } = setup(ui);

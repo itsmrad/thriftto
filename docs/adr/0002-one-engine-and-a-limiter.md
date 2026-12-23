@@ -6,7 +6,7 @@
 
 **Choice.** Every store page asks one limiter for a place first. It allows 3 pages, and 4 during a ride search. It keeps one background page per site. After a refusal it pauses that site for 60 seconds, then 5 minutes, then 30 minutes, and remembers the pause after a restart. Each store is an adapter with its own reader; the engine doesn't know any store by name.
 
-**Today.** Groceries use a smaller queue in [`search.ts`](../../apps/mobile/search.ts): two pages at a time, a time limit per store, results shown as they come.
+**Today.** Groceries use a smaller queue in [`search.ts`](../../apps/mobile/search.ts): two pages at a time plus one slow page for up to two minutes, a time limit per store, results shown as they come.
 
 **Turned down**
 

@@ -42,6 +42,7 @@ import {
   pageDocument,
   payHost,
   renewable,
+  STILL_LOADING,
   searchDestinations,
   signInRedirect,
   visibleDecision,
@@ -83,6 +84,7 @@ import {
   type Job,
   type JobEvent,
   jobEnds,
+  LATE_PAGE_MS,
   lateText,
   openStoreCount,
   restoreConnections,
@@ -93,6 +95,7 @@ import {
   startSearch,
   stopped,
   storeTimeout,
+  takeLatePlace,
 } from "./search";
 import { accountPages, type Session } from "./session";
 import { logSessionTrace } from "./session-trace";
@@ -398,7 +401,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           const restored = JSON.parse(raw);
           if (restored?.scope !== scope)
             return setStates((previous) => previous ?? {});
-          // Saved before rule 1, the area's name alone confirmed these two: once more.
+          // The area's name alone confirmed Zepto and Minutes before rule 1, Blinkit and BigBasket before rule 2: once more.
           // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
           // Without a place name no store's place was ever read, whatever an older version saved.
           const listed = Array.isArray(restored.unshown);
@@ -408,9 +411,11 @@ export function useConnected(ready: boolean, area: Area | undefined) {
               ? PROVIDERS
               : [
                   ...(listed ? restored.unshown : []),
-                  ...(restored.placeRule === 1
+                  ...(restored.placeRule === 2
                     ? []
-                    : ["zepto", "flipkart-minutes"]),
+                    : restored.placeRule === 1
+                      ? ["blinkit", "bigbasket"]
+                      : ["blinkit", "bigbasket", "zepto", "flipkart-minutes"]),
                 ];
           // Missing before there was such a mark. Broken, it may have named any store.
           const away: readonly string[] = Array.isArray(restored.elsewhere)
@@ -430,7 +435,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           setElsewhere((previous) =>
             PROVIDERS.filter((p) => previous.includes(p) || away.includes(p)),
           );
-          if (area?.locality && listed && restored.placeRule === 1)
+          if (area?.locality && listed && restored.placeRule === 2)
             setYes((previous) => ({
               ...savedYes(restored.byYou, restored.unshown, area?.pin),
               ...previous,
@@ -451,7 +456,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           ...states,
           scope,
           unshown,
-          placeRule: 1,
+          placeRule: 2,
           ...(off.length && { off }),
           ...(Object.keys(yes).length && { byYou: yes }),
           // Only which stores, never what they showed.
@@ -606,6 +611,12 @@ export type Visible = {
   optional?: true;
 };
 
+const emptyPage = (result: StoreResult | "loading" | undefined) =>
+  typeof result === "object" && result.status === "attention" && !!result.busy;
+const wantsShare = (result?: StoreResult) =>
+  result?.status === "attention" && !!result.share;
+/** For an empty page: the place script gives up after a minute, a slow phone's a little later. */
+const BLANK_MS = 90_000;
 const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
 
 export function connectionLabel(provider: Provider, state: Connection) {
@@ -783,6 +794,8 @@ export function StorePage({
     };
   }, [lookup]);
   const [syncing, setSyncing] = useState(false);
+  /** Instamart's page lives, but shows nothing of itself yet: it gets longer. */
+  const [blank, setBlank] = useState(false);
   const settled = useRef(false);
   const wasRefused = useRef(!!dropRefusal);
   function fallback(
@@ -849,10 +862,10 @@ export function StorePage({
     if (!background) return;
     const timer = setTimeout(
       () => onTimeout("retry", false, false, "no answer in time"),
-      3 * storeTimeout(page.provider),
+      blank ? LATE_PAGE_MS : 3 * storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [background, page.provider]);
+  }, [background, blank, page.provider]);
   const [hurried] = useState(hurry);
   const silence = useRef<ReturnType<typeof setTimeout>>(undefined);
   // A page that looks up its map point first hasn't started yet.
@@ -943,6 +956,7 @@ export function StorePage({
           ...(checkOnly && { waits: true }),
         };
     if (!accountOnly) {
+      setBlank(false);
       setSyncing(true);
       setNotice(`Checking ${locality} on ${name}…`);
     }
@@ -950,6 +964,21 @@ export function StorePage({
       `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
+  /** The page stayed empty. That is no work for the user, and the set-up doesn't load it again by itself. */
+  function noHeader() {
+    if (!background)
+      return setNotice("Couldn’t load the store. Close and retry.");
+    if (settled.current || verification.current) return;
+    settled.current = true;
+    logLeftSync(page.provider, "no header");
+    unverified("retry", {
+      status: "attention",
+      reason: "error",
+      url: page.uri,
+      busy: true,
+    });
+  }
+  const onBlank = useEffectEvent(noHeader);
   useEffect(() => {
     if (!syncing) return;
     const timer = setTimeout(
@@ -960,13 +989,18 @@ export function StorePage({
             'window.dispatchEvent(new Event("thriftto-location-finished"));true;',
           );
         setSyncing(false);
+        if (blank) return onBlank();
         setNotice(`Finish location on ${name}`);
         onTimeout("address", true);
       },
-      page.provider === "bigbasket" ? 22000 : storeTimeout(page.provider),
+      blank
+        ? BLANK_MS
+        : page.provider === "bigbasket"
+          ? 22000
+          : storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [syncing, name, page.provider, point]);
+  }, [syncing, blank, name, page.provider, point]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the host of a page that is neither the store's nor a known payment page. */
@@ -995,6 +1029,7 @@ export function StorePage({
     verification.current = startSearch({
       query: "milk",
       ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
+      ...(page.provider === "instamart" && { patient: true }),
       ...(pin && { pin }),
       connected: [page.provider],
       mount: (active) => {
@@ -1216,18 +1251,14 @@ export function StorePage({
                 pressed.current = state.slice(7);
                 return;
               }
+              if (state === "waiting") return setBlank(true);
               if (state.startsWith("place:")) {
                 header.current = parseHeader(state.slice(6));
                 return;
               }
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
-                  logLocationTrace(
-                    page.provider,
-                    state.slice(6),
-                    pin,
-                    [locality, displayArea?.label, displayArea?.unit].join(" "),
-                  );
+                  logLocationTrace(page.provider, state.slice(6));
                 return;
               }
               channel.current = "";
@@ -1264,6 +1295,21 @@ export function StorePage({
                 dropRefusal?.();
                 finish(state === "unknown");
                 return;
+              }
+              if (state === "no-header") return noHeader();
+              if (background && state === "tap-share") {
+                settled.current = true;
+                logLeftSync(page.provider, "wants a tap on Share location");
+                return unverified(
+                  "address",
+                  {
+                    status: "attention",
+                    reason: "location",
+                    url: page.uri,
+                    share: true,
+                  },
+                  true,
+                );
               }
               fallback(state === "login" ? "login" : "address", false, true);
               if (!background)
@@ -1659,6 +1705,8 @@ function jobIdentity(job: Job) {
 
 type Report = (id: string, event: JobEvent) => void;
 export type ListingAdd = (job: Job, report: Report) => (() => void) | undefined;
+/** A search page says this when its document begins, long before it can be read. */
+const ALIVE = "thriftto-alive";
 const searchScript = (job: Job) =>
   `window.__thrifttoSettle=${settleMs(job.provider)};window.__thrifttoEnds=${jobEnds(job)};${captureScript}`;
 function HiddenPage({
@@ -1862,7 +1910,12 @@ function JobPage({
     injected.current = channel;
     // Said before the script goes in: until then nothing on the page can have been tapped.
     if (job.kind === "cart")
-      report(job.id, { type: "loading", url: job.url, switched: true });
+      report(job.id, {
+        type: "loading",
+        url: job.url,
+        switched: true,
+        alive: true,
+      });
     web.current?.injectJavaScript(channel.script(code));
   }
   const injectListing = useEffectEvent(() => inject(job.url));
@@ -1879,14 +1932,27 @@ function JobPage({
     )
   )
     return null;
+  const listed =
+    (job.kind === "search" || (job.provider === "bigbasket" && job.label)) &&
+    ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider);
+  const failed = () => {
+    diagnostic?.finish("uncertain", "load_error");
+    channel.invalidate();
+    report(job.id, { type: "error", url: job.url });
+  };
   return createElement(Web, {
     ...shared,
     ref: web,
-    ...((job.kind === "search" ||
-      (job.provider === "bigbasket" && job.label)) &&
-      ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider) && {
-        injectedJavaScriptBeforeContentLoaded: `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();true;`,
-      }),
+    ...((job.kind === "search" || listed) && {
+      injectedJavaScriptBeforeContentLoaded:
+        (job.kind === "search"
+          ? `if(window===top)window.ReactNativeWebView?.postMessage(${JSON.stringify(ALIVE)});`
+          : "") +
+        (listed
+          ? `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();`
+          : "") +
+        "true;",
+    }),
     ...(atDocumentEnd && { injectedJavaScript: atDocumentEnd }),
     ...((atDocumentEnd || (design.ios && initial !== job)) && {
       sharedCookiesEnabled: false,
@@ -1956,6 +2022,15 @@ function JobPage({
     onMessage: ({ nativeEvent }) => {
       if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
       if (!started.current) return;
+      if (nativeEvent.data === ALIVE) {
+        const origin = URL.parse(job.url)?.origin;
+        if (
+          job.kind === "search" &&
+          URL.parse(nativeEvent.url)?.origin === origin
+        )
+          report(job.id, { type: "loading", url: job.url, alive: true });
+        return;
+      }
       const data = channel.accept(
         nativeEvent.url,
         nativeEvent.data,
@@ -1991,7 +2066,8 @@ function JobPage({
         } catch {}
       }
       if (data === undefined) return;
-      if (job.provider === "zepto") reloaded.current = true;
+      if (job.provider === "zepto" && !data.startsWith(STILL_LOADING))
+        reloaded.current = true;
       const event: JobEvent = {
         type: "message",
         data,
@@ -2026,11 +2102,12 @@ function JobPage({
         ...(refused ? { reason: "blocked" as const } : {}),
       });
     },
-    onError: () => {
-      diagnostic?.finish("uncertain", "load_error");
-      channel.invalidate();
-      report(job.id, { type: "error", url: job.url });
-    },
+    onError: failed,
+    // The system ended the page: it can't say so itself, and no answer comes any more.
+    ...(job.kind === "search" && {
+      onContentProcessDidTerminate: failed,
+      onRenderProcessGone: failed,
+    }),
   });
 }
 
@@ -2072,7 +2149,12 @@ export function HiddenPages({
       listingAdd.current = undefined;
       clearTimeout(timer);
       hold({ ...held, cart: { job, report } });
-      return release;
+      // Until the add ends, this page is the one beside the two that work.
+      const leave = takeLatePlace(() => {});
+      return () => {
+        leave?.();
+        release();
+      };
     };
     return () => {
       clearTimeout(timer);
@@ -2107,7 +2189,8 @@ export function HiddenPages({
                   listingAdd &&
                   job.provider === "instamart" &&
                   job.kind === "search" &&
-                  event.type === "message"
+                  event.type === "message" &&
+                  !event.data.startsWith(STILL_LOADING)
                 )
                   hold({
                     search: job,
@@ -2147,6 +2230,7 @@ export function ConnectStores({
   after,
   connected,
   states,
+  ends = {},
   results,
   open,
   disconnect,
@@ -2174,6 +2258,8 @@ export function ConnectStores({
   after?: Provider | undefined;
   connected: readonly Provider[];
   states: Connections;
+  /** How a set-up ended without the store's place. */
+  ends?: Partial<Record<Provider, StoreResult>>;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   open: (page: Visible) => void;
   disconnect: (provider: Provider) => void;
@@ -2256,7 +2342,13 @@ export function ConnectStores({
       });
     if (instamartRefused(provider, result))
       return open(setupPage(provider, "address"));
-    if (access === "retry" && typeof result === "object" && "url" in result)
+    if (
+      access === "retry" &&
+      typeof result === "object" &&
+      "url" in result &&
+      // Its place was never read.
+      !(provider === "instamart" && emptyPage(result))
+    )
       return open({ provider, uri: result.url, mode: "fix" });
     open(setupPage(provider, access));
   }
@@ -2410,7 +2502,13 @@ export function ConnectStores({
                               ? UNCONFIRMED
                               : access === "login"
                                 ? "Sign in to set location"
-                                : `Finish location on ${name}`}
+                                : access === "address" &&
+                                    wantsShare(ends[provider])
+                                  ? `Tap “Share location” on ${name}, then Done`
+                                  : access === "retry" &&
+                                      emptyPage(ends[provider])
+                                    ? "Its page didn’t load. Tap to try again"
+                                    : `Finish location on ${name}`}
                     </Text>
                   )}
               </View>
@@ -2488,11 +2586,14 @@ export function Results({
   elsewhere = [],
   states,
   results,
+  late,
   fix,
   hasProducts,
   reduced,
 }: {
   reduced: boolean;
+  /** This store's page is slow: it stays open while the others go on. */
+  late?: Provider | undefined;
   connected: readonly Provider[];
   /** Stores whose location is still being set: nothing is known about them yet. */
   pending?: readonly Provider[];
@@ -2623,6 +2724,7 @@ export function Results({
       <Text accessibilityRole="header" style={hasProducts ? s.name : s.title}>
         Your stores
       </Text>
+      {late && <Text style={s.note}>Still loading: {STORES[late].name}</Text>}
       {none && <Text style={s.note}>{NONE_CONFIRMED}</Text>}
       {!hasProducts && skipped > 0 && (
         <Text style={s.note}>
@@ -2670,7 +2772,9 @@ export function Results({
             result.reason === "unreadable";
           const state =
             result === "loading"
-              ? STATUS_TEXT.loading
+              ? provider === late
+                ? "Loading prices"
+                : STATUS_TEXT.loading
               : moved
                 ? anotherPlace(provider)
                 : on && issue
