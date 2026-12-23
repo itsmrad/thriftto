@@ -42,6 +42,7 @@ const native = {
     isReduceMotionEnabled: async () => true,
     addEventListener: subscribe,
   },
+  BackHandler: { addEventListener: () => ({ remove() {} }) },
   AppState: {
     addEventListener: (_, listener) => {
       watching.add(listener);
@@ -125,8 +126,13 @@ export async function launch(
   stores = ["blinkit", "zepto"],
   replay,
   fees = "known-fees",
-  /** What an earlier start of the app left on the phone. */
-  kept,
+  {
+    area = { pin: "560001", locality: "Test City" },
+    /** What the phone kept from an earlier start. */
+    kept,
+    /** What the map says of the point the user picks. */
+    picked = { city: "Test City", postcode: "560002" },
+  } = {},
 ) {
   if (!replay && !kept)
     t.mock.timers.enable({
@@ -139,10 +145,7 @@ export async function launch(
   const saved = kept ?? new Map();
   const scope = randomUUID();
   if (!first && !kept) {
-    saved.set(
-      "thriftto.confirmedPin",
-      JSON.stringify({ pin: "560001", locality: "Test City", scope }),
-    );
+    saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));
     saved.set(
       "thriftto.storeAccess",
       JSON.stringify({
@@ -225,8 +228,7 @@ export async function launch(
             lon: 77,
             address: {
               country_code: "in",
-              city: "Test City",
-              postcode: "560002",
+              ...picked,
             },
           });
         return reply(null, 404);

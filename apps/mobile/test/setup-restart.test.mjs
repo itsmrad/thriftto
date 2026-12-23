@@ -40,7 +40,7 @@ async function reopen(t, ui, area = home) {
   // The phone keeps the area in a safe of its own, which is the same box here.
   const { scope } = JSON.parse(ui.saved.get(ACCESS));
   ui.saved.set(PIN, JSON.stringify({ scope, ...area }));
-  return launch(t, false, undefined, undefined, undefined, ui.saved);
+  return launch(t, false, undefined, undefined, undefined, { kept: ui.saved });
 }
 /** The user switches to another app for this long, and comes back. */
 async function leave(ui, ms = 60_000) {
@@ -291,14 +291,9 @@ test("closed: an old set-up for another place isn't continued, only the newest",
     PIN,
     JSON.stringify({ ...next, scope: JSON.parse(ui.saved.get(ACCESS)).scope }),
   );
-  const again = await launch(
-    t,
-    false,
-    undefined,
-    undefined,
-    undefined,
-    ui.saved,
-  );
+  const again = await launch(t, false, undefined, undefined, undefined, {
+    kept: ui.saved,
+  });
   await again.tick(60_000);
   assert.deepEqual(again.loads, []);
   assert.equal(setup(again), null);
@@ -349,14 +344,9 @@ test("closed: a set-up the user starts before the old one is read is not mixed w
   const get = first.saved.get.bind(first.saved);
   let held = true;
   first.saved.get = (key) => (key === SETUP && held ? late : get(key));
-  const ui = await launch(
-    t,
-    false,
-    undefined,
-    undefined,
-    undefined,
-    first.saved,
-  );
+  const ui = await launch(t, false, undefined, undefined, undefined, {
+    kept: first.saved,
+  });
   await openStores(ui);
   await ui.press("Sync location to all stores");
   await finish(ui, "blinkit");

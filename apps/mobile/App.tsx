@@ -29,6 +29,7 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
+import { useBack } from "./back";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
@@ -818,6 +819,15 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
         ).values(),
       ])
     : [];
+  const atHome = !searched && !(browsing && hints.length);
+  useBack(atHome, queue.length > 0, () => {
+    Keyboard.dismiss();
+    changeDraft("");
+    setQuery("");
+    setResult(undefined);
+    setBrowsing(false);
+    scroll.current?.scrollToOffset({ offset: 0, animated: false });
+  });
   const loading = Object.values(storeResults).includes("loading");
   const refused =
     !!refusal || instamartRefused("instamart", storeResults.instamart);
@@ -861,6 +871,11 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
         Object.entries(previous).filter(([, value]) => value !== "loading"),
       ),
     );
+  }
+  function changeDraft(text: string) {
+    cancelSearch();
+    if (text !== draft) setUnanswered(undefined);
+    setDraft(text);
   }
 
   const confirmed = useRef<readonly Provider[]>([]);
@@ -1097,7 +1112,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
 
   const searchAgain = useEffectEvent(({ text, asked }: Unanswered) => {
     // A search that never started is still the user's; one the app repeats is not.
-    if (text === query && draft === query && !searched)
+    if (text && text === query && draft === query && !searched)
       submit(text, area, connected, asked);
   });
   // It waits while the box is in use, as a search would take the keyboard away, and while a
@@ -1633,11 +1648,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
               setBrowsing(true);
             }
           }}
-          change={(text) => {
-            cancelSearch();
-            if (text !== draft) setUnanswered(undefined);
-            setDraft(text);
-          }}
+          change={changeDraft}
           submit={() => submit(draft)}
         />
         {live && (
@@ -1835,7 +1846,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                     {result}
                   </Text>
                 )}
-                {!searched && !(browsing && hints.length) && (
+                {atHome && (
                   <Home
                     width={Math.min(width, 680) - 2 * space.m}
                     states={states}

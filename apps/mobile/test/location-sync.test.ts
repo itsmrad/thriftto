@@ -29,7 +29,9 @@ const named = `${area.locality}, Sample City`;
 /** Keeps what a page posts, apart from the header it hands over: that has its own tests. */
 const answers = (posted: string[], places?: string[]) => (text: string) => {
   const place = /^thriftto-location:\w+:place:(.*)$/s.exec(text)?.[1];
-  return place ? places?.push(place) : posted.push(text);
+  if (place) places?.push(place);
+  // A note on the way, not a result.
+  else if (!text.endsWith(":choosing")) posted.push(text);
 };
 
 test("Minutes and Now start at the address page, including a saved old login", () => {
@@ -266,7 +268,9 @@ function run(provider: Provider, mode = "match", places?: string[]) {
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Sample City, Sample State</span></button>
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
         </div>`
-        : `<div${mode === "unmarked-rows" ? "" : ' role="option"'}>${area.locality}, ${area.pin}</div>`;
+        : provider === "blinkit"
+          ? `<div class="LocationSearchList__LocationListItem-a">${named}, Maharashtra, India</div>`
+          : `<div role="option">${area.locality}, ${area.pin}</div>`;
   const accountOnly = mode.startsWith("account-");
   const url = accountOnly
     ? accountPages[provider]
@@ -444,9 +448,11 @@ function run(provider: Provider, mode = "match", places?: string[]) {
         mode === "point-map" || mode === "allow" || mode === "allow-off",
       // "allow-off": a set-up the user didn't just start.
       ...(mode.startsWith("allow") && { placed: mode !== "allow-off" }),
-      ...(/^(?:jiomart|locality|mobile|zepto-header|minutes-chip)/.test(
-        mode,
-      ) && {
+      // Blinkit's rows show no PIN: only an area with its city is chosen there.
+      ...((provider === "blinkit" ||
+        /^(?:jiomart|locality|mobile|zepto-header|minutes-chip)/.test(
+          mode,
+        )) && {
         locality: named,
       }),
       ...(mode.endsWith("block") && {
@@ -739,13 +745,298 @@ test("a user interaction stops the picker before it selects a location", () => {
   ]);
 });
 
-test("Zepto's rows without a known mark are never guessed at", () => {
-  assert.deepEqual(run("zepto", "unmarked-rows"), [
+/**
+ * Zepto's list of places as the tester saw it: a name and "area, city, state, India", no mark of ours, no PIN.
+ * GUESS: the tags, and that a press on the address reaches the row.
+ */
+function zeptoList(
+  rows: string[],
+  {
+    locality = "Sector 5, Gurugram",
+    pin = "122001",
+    /** The header once a row was pressed. */
+    after = "Sector 5, Gurugram",
+    covered = false,
+    /** The place in the header before that. */
+    before = "Select Location",
+    /** What the list holds until something is typed. */
+    first = [] as string[],
+    /** What the list, still open, shows after the press. */
+    then = "",
+  } = {},
+) {
+  const { document, window: dom } = parseHTML(
+    `<html><body><div class="x_location-eta"><button><h3 data-testid="user-address">${before}</h3></button></div></body></html>`,
+  );
+  const did: string[] = [];
+  const chip = document.querySelector("h3");
+  assert.ok(chip);
+  chip.closest("button")?.addEventListener("click", () => {
+    did.push("open");
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div data-testid="address-modal"><div data-testid="address-search-input"><input placeholder="Search a new address"></div><ul></ul></div>',
+    );
+    const modal = document.querySelector('[data-testid="address-modal"]');
+    const list = modal?.querySelector("ul");
+    assert.ok(modal && list);
+    const show = (rows: string[], from = "") => {
+      list.innerHTML = rows.map((row) => `<div>${row}</div>`).join("");
+      Array.from(list.children).forEach((row, i) => {
+        row.addEventListener("click", () => {
+          did.push(`${from}row ${i}`);
+          if (then) {
+            list.innerHTML = then;
+            list
+              .querySelector("button")
+              ?.addEventListener("click", () => did.push("confirm"));
+            return;
+          }
+          modal.remove();
+          chip.textContent = after;
+        });
+      });
+    };
+    show(first, "first ");
+    modal.querySelector("input")?.addEventListener("input", () => show(rows));
+  });
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, {
+    elementFromPoint: () =>
+      covered && front.closest("ul") ? document.body : front,
+  });
+  const window = { ReactNativeWebView: { postMessage: answers(did) } };
+  const href = "https://www.zepto.com/";
+  runInNewContext(locationScript, {
+    window,
+    top: window,
+    document,
+    location: { href, pathname: "/" },
+    target: {
+      provider: "zepto",
+      pin,
+      locality,
+      url: href,
+      token: "test",
+      check: false,
+    },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return did.map((step) => step.replace("thriftto-location:test:", ""));
+}
+const zeptoRow = (name: string, address: string) =>
+  `<svg></svg><div><p>${name}</p><p>${address}, India</p></div>`;
+
+test("Zepto's one row that is our area in our city is chosen by its text, and its header still has to prove it", () => {
+  const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
+  const others = [
+    zeptoRow("Sector 5 Market", "Sector 5, Gurugram, Haryana"),
+    zeptoRow("Sector 50", "Gurugram, Haryana"),
+    zeptoRow("Sector 5", "Noida, Uttar Pradesh"),
+    zeptoRow("Sector 5 Extension", "Gurugram, Haryana"),
+  ];
+  assert.deepEqual(zeptoList([ours]), ["open", "row 0", "synced"]);
+  assert.deepEqual(zeptoList(["<p>Sector 5, Gurugram, Haryana, India</p>"]), [
     "open",
-    area.locality,
-    // Its picker is still open over the page: that never counts as done.
-    "thriftto-location:test:manual",
+    "row 0",
+    "synced",
   ]);
+  assert.deepEqual(zeptoList([...others, ours]), ["open", "row 4", "synced"]);
+  for (const [row, locality, pin, after] of [
+    // The city's other name counts.
+    [
+      zeptoRow("Sector 5", "Gurgaon, Haryana"),
+      "Sector 5, Gurugram",
+      "122001",
+      "Sector 5, Gurgaon",
+    ],
+    [
+      zeptoRow("Karol Bagh", "New Delhi, Delhi"),
+      "Karol Bagh, New Delhi",
+      "110005",
+      "Karol Bagh, New Delhi",
+    ],
+    [
+      zeptoRow("Karol Bagh", "Delhi"),
+      "Karol Bagh, New Delhi",
+      "110005",
+      "Karol Bagh, Delhi",
+    ],
+  ] as const)
+    assert.deepEqual(
+      zeptoList([row], { locality, pin, after }),
+      ["open", "row 0", "synced"],
+      row,
+    );
+  // A change of place, with the user's own addresses in the list until we type.
+  assert.deepEqual(
+    zeptoList([...others, ours], {
+      before: "Karol Bagh, New Delhi",
+      first: [zeptoRow("Home", "Sector 5, Gurugram, Haryana"), others[0] ?? ""],
+    }),
+    ["open", "row 4", "synced"],
+  );
+  // Pressing the right row proves nothing yet.
+  for (const after of ["Sector 5", "Sector 5, Noida", "Sector 50, Gurugram"])
+    assert.deepEqual(zeptoList([ours], { after }), [
+      "open",
+      "row 0",
+      "unknown",
+    ]);
+});
+
+test("a row of another sector is never pressed, even as the only one, and a block needs its own", () => {
+  const block = "Block B, Sector 43, Gurugram";
+  const phase = "DLF Phase 5, Sector 43, Gurugram";
+  for (const [locality, name, address, pressed] of [
+    [block, "Block B", "Sector 43, Gurugram, Haryana", true],
+    [block, "Block B", "Sector 54, Gurugram, Haryana", false],
+    [block, "Block B", "Sector 54, Sector 43, Gurugram, Haryana", false],
+    [block, "Block B", "Gurugram, Haryana", false],
+    [block, "Block B", "Old Town, Gurugram, Haryana", false],
+    [phase, "DLF Phase 5", "Sector 43, Gurugram, Haryana", true],
+    [phase, "DLF Phase 5", "Gurugram, Haryana", true],
+    [phase, "DLF Phase 5", "Sector 54, Gurugram, Haryana", false],
+    [phase, "DLF Phase 5", "Block C, Gurugram, Haryana", false],
+    // Without a sector of the user's own, a name that stands for one place may have one.
+    ["DLF Phase 5, Gurugram", "DLF Phase 5", "Sector 43, Gurugram", true],
+    ["Sector 5, Gurugram", "Sector 5", "Gurugram, Haryana", true],
+    ["Sector 5, Gurugram", "Sector 5", "Sector 5, Gurugram, Haryana", true],
+    ["Sector 5, Gurugram", "Sector 5", "Phase 2, Gurugram, Haryana", false],
+  ] as const)
+    assert.deepEqual(
+      zeptoList([zeptoRow(name, address)], { locality, after: locality }),
+      pressed ? ["open", "row 0", "synced"] : ["open", "manual"],
+      `${locality} | ${name}, ${address}`,
+    );
+});
+
+test("a row of Zepto's is read whole: marked words, cut names, stop words and what stands before the city", () => {
+  const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
+  const raw = (inner: string) => `<svg></svg><div>${inner}</div>`;
+  const address = "<p>Gurugram, Haryana, India</p>";
+  const at = (locality: string, pin = "122001") => ({
+    locality,
+    pin,
+    after: locality,
+  });
+  const noida = at("Sector 5, Noida", "201301");
+  const phase = at("DLF Phase 5, Gurugram");
+  const blr = "Bengaluru, Karnataka";
+  for (const [row, opts] of [
+    [ours, {}],
+    [raw(`<p><b>Sector 5</b></p>${address}`), {}],
+    [raw(`<p><b>Sector</b> <b>5</b></p>${address}`), {}],
+    [raw("<p>Sector 5</p><p><b>Noida</b>, Uttar Pradesh, India</p>"), noida],
+    [`<button type="button" aria-label="Sector 5">${ours}</button>`, {}],
+    [zeptoRow("DLF Phase 5", "Golf Course Road, Gurugram, Haryana"), phase],
+    [zeptoRow("Koramangala", blr), at("Koramangala, Bengaluru", "560034")],
+  ] as const)
+    assert.deepEqual(zeptoList([row], opts), ["open", "row 0", "synced"], row);
+  for (const [row, opts] of [
+    // A word marked inside a longer name.
+    [raw(`<p><b>Sector 5</b> Market</p>${address}`), {}],
+    [raw(`<p><b>DLF Phase 5</b> Metro Station</p>${address}`), phase],
+    [raw(`<div><p>Sector 5</p><p>Market</p></div>${address}`), {}],
+    [
+      raw("<p>Sector 5</p><p>Greater <b>Noida</b>, Uttar Pradesh, India</p>"),
+      noida,
+    ],
+    [zeptoRow("Sector 5, Extension", "Gurugram, Haryana"), {}],
+    // Cut names.
+    [
+      zeptoRow("Sector 5…", "Gurugram, Haryana"),
+      { after: "Sector 5…, Gurugram" },
+    ],
+    [zeptoRow("Sector 5...", "Gurugram, Haryana"), {}],
+    [zeptoRow("Sector 5", "Gurug…, Haryana"), {}],
+    // Only a number, and no sector of the user's own.
+    [
+      zeptoRow("Block B", "Sample Society, Noida, Uttar Pradesh"),
+      at("Block B, Noida", "201301"),
+    ],
+    [
+      zeptoRow("Block B", "Noida, Uttar Pradesh"),
+      at("Block B, Noida", "201301"),
+    ],
+    [zeptoRow("Phase 1", "Gurugram, Haryana"), at("Phase 1, Gurugram")],
+    [
+      zeptoRow("Phase 1", "DLF City, Gurugram, Haryana"),
+      at("Phase 1, Gurugram"),
+    ],
+    [zeptoRow("5th Block", blr), at("5th Block, Bengaluru", "560034")],
+    [zeptoRow("4th Cross", blr), at("4th Cross, Bengaluru", "560034")],
+    [zeptoRow("Lane 4", "Pune, Maharashtra"), at("Lane 4, Pune", "411001")],
+    [zeptoRow("Sector 5", "New Delhi, Delhi"), at("Sector 5, Delhi", "110085")],
+    // Orders, pays or agrees, anywhere in the row or its button.
+    [raw(`<p>Sector 5</p><p>Order now</p>${address}`), {}],
+    [raw(`<p>Sector 5</p>${address}<p>Order now</p>`), {}],
+    [raw(`<p>Sector 5</p><p>You agree to the Terms</p>${address}`), {}],
+    [`${ours}<p>By going on you accept the policy</p>`, {}],
+    ...["Checkout", "Accept and continue", "Purchase", "Pay \u20B920"].map(
+      (words) =>
+        [
+          `<button type="button" aria-label="${words}">${ours}</button>`,
+          {},
+        ] as const,
+    ),
+    [zeptoRow("Sector 5", "Place Order Road, Gurugram, Haryana"), {}],
+    // Another PIN, town or area before our city, and the user's own address named after the area.
+    [zeptoRow("Sector 5", "122505, Gurugram, Haryana"), {}],
+    [zeptoRow("DLF Phase 5", "122505, Gurugram, Haryana"), phase],
+    [zeptoRow("Sector 5", "Manesar, Gurugram, Haryana"), {}],
+    [zeptoRow("DLF Phase 5", "Manesar, Gurugram, Haryana"), phase],
+    [zeptoRow("DLF Phase 5", "DLF Phase 1, Gurugram, Haryana"), phase],
+    [zeptoRow("DLF Phase 5", "Gurugram, Manesar, Haryana"), phase],
+    [zeptoRow("Sector 5", "H 12, Sample Tower, Gurugram, Haryana"), {}],
+  ] as const)
+    assert.deepEqual(zeptoList([row], opts), ["open", "manual"], row);
+  // The list stays open and offers another address, or ours with a price.
+  for (const then of [
+    '<div>Home, Sample Tower, Another City <button type="button">Deliver here</button></div>',
+    '<div>Order total \u20B9199 <button type="button">Confirm location</button></div>',
+  ])
+    assert.deepEqual(zeptoList([ours], { then }), ["open", "row 0", "manual"]);
+});
+
+test("Zepto's list is left to the user, with its page open, unless exactly one row is ours", () => {
+  const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
+  for (const rows of [
+    [],
+    [ours, ours],
+    [ours, zeptoRow("Sector 5", "Old Town, Gurugram, Haryana")],
+    [zeptoRow("Sector 5 Market", "Sector 5, Gurugram, Haryana")],
+    [zeptoRow("Sector 5", "Noida, Uttar Pradesh")],
+    // Our city's name must stand where the city does.
+    [zeptoRow("Sector 5", "Gurugram, Noida, Uttar Pradesh")],
+    [zeptoRow("Sector 5", "Gurugram, Uttar Pradesh")],
+    [zeptoRow("Sector 5", "Gurugram Road, Haryana")],
+    [zeptoRow("Sector 5", "Haryana")],
+    // A saved address is the user's own.
+    [zeptoRow("Home", "Sector 5, Gurugram, Haryana")],
+    [zeptoRow("Sector 5", "Gurugram, Haryana").replace("India", "Nepal")],
+    [`<a href="/x">${ours}</a>`],
+    // An address with no name above it.
+    [
+      "<p>Sector 5, Gurugram, Haryana, India</p>",
+      zeptoRow("Sector 50", "Gurugram, Haryana"),
+    ],
+  ])
+    assert.deepEqual(zeptoList(rows), ["open", "manual"], rows.join());
+  assert.deepEqual(zeptoList([ours], { covered: true }), ["open", "manual"]);
+  for (const row of [ours, zeptoRow("Sector 5", "Haryana")])
+    assert.deepEqual(zeptoList([row], { locality: "Sector 5" }), [
+      "open",
+      "manual",
+    ]);
 });
 
 test("account checks wait for visible session evidence but ignore phone login pages", () => {
@@ -973,6 +1264,196 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
     );
 });
 
+test("our PIN proves a place only where the user can see it, at every store", () => {
+  const own = "122001";
+  for (const provider of PROVIDERS) {
+    const at = (header: string) =>
+      look(provider, "Sector 5, Gurugram", header).at(-1);
+    const other = "Sushant Lok, Noida";
+    for (const hidden of [
+      `<span hidden>${own}</span>`,
+      `<span aria-hidden="true">${own}</span>`,
+      `<span aria-label="${own}"></span>`,
+    ])
+      assert.doesNotMatch(
+        at(`${other}${hidden}`) ?? "",
+        /synced/,
+        `${provider}: ${hidden}`,
+      );
+    assert.equal(
+      at(`Sector 5, Gurugram ${own}`),
+      "thriftto-location:test:synced",
+      provider,
+    );
+  }
+});
+
+test("our PIN in the header's label, a pixel or see-through text is no proof", () => {
+  const styles = {
+    pixel: { overflow: "hidden", width: 1 },
+    clear: { opacity: "0" },
+    label: {},
+  };
+  for (const provider of PROVIDERS)
+    for (const [way, style] of Object.entries(styles)) {
+      const own = "122001";
+      const inside = way === "label" ? "" : `<span class="odd">${own}</span>`;
+      const mark = way === "label" ? `aria-label="${own}"` : "";
+      const { document, window: dom } = parseHTML(
+        provider === "zepto"
+          ? `<body><div class="x_location-eta"><h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address" ${mark}>Sushant Lok, Noida${inside}</h3></button></div></body>`
+          : `<body><div ${headers[provider]} ${mark}>Sushant Lok, Noida${inside}</div></body>`,
+      );
+      const odd = document.querySelector(".odd");
+      const width = "width" in style ? style.width : 30;
+      let front: Element;
+      Object.assign(dom.HTMLElement.prototype, {
+        getBoundingClientRect(this: Element) {
+          front = this;
+          return {
+            width: this === odd ? width : 30,
+            height: 30,
+            left: 0,
+            top: 0,
+          };
+        },
+      });
+      Object.assign(document, { elementFromPoint: () => front });
+      const posted: string[] = [];
+      const window = { ReactNativeWebView: { postMessage: answers(posted) } };
+      const href = "https://example.com/";
+      runInNewContext(locationScript, {
+        window,
+        top: window,
+        document,
+        getComputedStyle: (el: Element) => ({
+          display: "block",
+          visibility: "visible",
+          opacity: "1",
+          overflow: "visible",
+          position: "static",
+          ...(el === odd ? style : {}),
+        }),
+        location: { href, pathname: "/" },
+        target: {
+          provider,
+          pin: own,
+          locality: "Sector 5, Gurugram",
+          url: href,
+          token: "test",
+          check: true,
+        },
+        Event: dom.Event,
+        HTMLInputElement: dom.HTMLInputElement,
+        setTimeout: (fn: () => void) => fn(),
+      });
+      assert.doesNotMatch(posted.join(), /synced/, `${provider}: ${way}`);
+    }
+});
+
+test("a delivery time in several texts side by side is no part of the place", () => {
+  for (const provider of ["blinkit", "bigbasket"] as const)
+    assert.equal(
+      look(
+        provider,
+        "Sector 5, Gurugram",
+        "<div>Delivery in <!-- -->8<!-- --> minutes</div><div>Sector 5, Gurugram</div>",
+      ).at(-1),
+      "thriftto-location:test:synced",
+      provider,
+    );
+});
+
+const byName = [
+  "blinkit",
+  "zepto",
+  "bigbasket",
+  "flipkart-minutes",
+  "instamart",
+] as const;
+test("a block, a phase or a lane without its sector is never proven by name, at any store", () => {
+  for (const [locality, header, pin] of [
+    ["Block B, Noida", "Block B, Noida, Uttar Pradesh", "201301"],
+    ["Phase 1, Gurugram", "Phase 1, Gurugram, Haryana", "122001"],
+    ["Pocket A, New Delhi", "Pocket A, New Delhi, Delhi", "110085"],
+    ["5th Block, Bengaluru", "5th Block, Bengaluru, Karnataka", "560038"],
+    ["4th Cross, Bengaluru", "4th Cross, Bengaluru, Karnataka", "560038"],
+    ["4th Cross Road, Bengaluru", "4th Cross Road, Bengaluru", "560038"],
+    ["5th Main Road, Bengaluru", "5th Main Road, Bengaluru", "560038"],
+    ["Lane 4, Pune", "Lane 4, Pune, Maharashtra", "411038"],
+    ["B, Noida", "B, Noida, Uttar Pradesh", "201301"],
+    // Rohini and Dwarka both have one.
+    ["Sector 5, New Delhi", "Sector 5, New Delhi, Delhi", "110085"],
+    ["Sector 5, Delhi", "Sector 5, Delhi", "110085"],
+  ] as const)
+    for (const provider of byName)
+      assert.doesNotMatch(
+        look(provider, locality, header, { pin }).join(),
+        /synced/,
+        `${provider}: ${locality} | ${header}`,
+      );
+  for (const provider of byName)
+    assert.equal(
+      look(provider, "Sector 5, Gurugram", "Sector 5, Gurugram, Haryana").at(
+        -1,
+      ),
+      "thriftto-location:test:synced",
+      provider,
+    );
+});
+
+test("a sector with a letter or a part is proven as itself and as no other, at any store", () => {
+  const sectors = [
+    "Sector 10, Gurugram",
+    "Sector 10-A, Gurugram",
+    "Sector 10-B, Gurugram",
+    "Sector 10 Extension, Gurugram",
+    "Sector 10 Part 2, Gurugram",
+    "Sector 100, Gurugram",
+  ];
+  for (const provider of byName) {
+    for (const ours of sectors)
+      for (const shown of sectors)
+        assert.equal(
+          look(provider, ours, `${shown}, Haryana`).at(-1) ===
+            "thriftto-location:test:synced",
+          ours === shown,
+          `${provider}: ${ours} | ${shown}`,
+        );
+    assert.equal(
+      look(provider, "Sector 22-C, Chandigarh", "Sector 22-C, Chandigarh", {
+        pin: "160022",
+      }).at(-1),
+      "thriftto-location:test:synced",
+      provider,
+    );
+    // Rohini and Dwarka may both have one.
+    assert.doesNotMatch(
+      look(provider, "Sector 10-A, New Delhi", "Sector 10-A, New Delhi", {
+        pin: "110085",
+      }).join(),
+      /synced/,
+      provider,
+    );
+  }
+});
+
+test("a name that was cut off is not that name, at any store", () => {
+  for (const header of [
+    "Sector 5…, Gurugram, Haryana",
+    "Sector 5..., Gurugram",
+    "Sector 5, Gurugram…",
+    "Sector 5, Gurugram..",
+    "Sector 5, Gurugram…<i>⌄</i>",
+  ])
+    for (const provider of byName)
+      assert.doesNotMatch(
+        look(provider, "Sector 5, Gurugram", header).join(),
+        /synced/,
+        `${provider}: ${header}`,
+      );
+});
+
 test("a block needs the user's own sector in the header: each sector can have one", () => {
   for (const provider of ["blinkit", "zepto", "flipkart-minutes"] as const)
     for (const [header, state] of [
@@ -985,6 +1466,144 @@ test("a block needs the user's own sector in the header: each sector can have on
         `thriftto-location:test:${state}`,
         `${provider}: ${header}`,
       );
+});
+
+test("Blinkit's header may have a sector or a street between the area and its city", () => {
+  const chosen = "DLF Phase 5, Gurugram";
+  const line = "DLF Phase 5, Sector 43, Gurugram, Haryana, India";
+  for (const [locality, header, state] of [
+    [chosen, line, "synced"],
+    [chosen, `Home, ${line}`, "synced"],
+    [chosen, "DLF Phase 5, Sector 43, Gurugram, Hary…", "synced"],
+    ["DLF Phase 5, Sector 43, Gurugram", line, "synced"],
+    [chosen, "DLF Phase 5, Sector 43-A, Gurugram, Haryana, India", "synced"],
+    ["Golf Course, Gurugram", "Golf Course, Gurugram, Haryana", "synced"],
+    [chosen, "DLF Phase 5, Sector 43, Gurug…", "unknown"],
+    // A sector with a letter is another one than the user's.
+    [
+      "DLF Phase 5, Sector 43, Gurugram",
+      "DLF Phase 5, Sector 43-A, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [
+      "DLF Phase 5, Sector 43-A, Gurugram",
+      "DLF Phase 5, Sector 43, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [chosen, "DLF Phase 5, Sector 43 Sushant Lok, Gurugram", "unknown"],
+    // One name in two boxes, with no comma between them.
+    [
+      "Golf Course, Gurugram",
+      "<span>Golf Course</span><span>Extension Road</span>, Gurugram, Haryana",
+      "unknown",
+    ],
+    // The cut part may be another city, state or PIN.
+    [chosen, "DLF Phase 5, Gurugram, Noi…", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, Utt…", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, Haryana 1100…", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, …", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, Haryana, Ind…", "synced"],
+    // Another area, or another sector or block than ours.
+    [chosen, "DLF Phase 5, DLF Phase 1, Gurugram, Haryana, India", "unknown"],
+    [chosen, "DLF Phase 5, Phase 1, Gurugram, Haryana, India", "unknown"],
+    [chosen, "DLF Phase 5, Noida Sector 62, Gurugram, Haryana", "unknown"],
+    [
+      "DLF Phase 5, Sector 43, Gurugram",
+      "DLF Phase 5, Block C Sector 54, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [
+      "Sushant Lok, Block C, Gurugram",
+      "Sushant Lok, Sector 43 Block D, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [chosen, "DLF Phase 5, Sector 43, Noida, Uttar Pradesh, India", "unknown"],
+    [chosen, "DLF Phase 5, Sushant Lok, Gurugram, Haryana, India", "unknown"],
+    ["Sector 5, Gurugram", "Sector 5, Gurugram Road, Noida", "unknown"],
+    ["Sector 5, Gurugram", "Sector 5, Phase 2, Gurugram", "unknown"],
+  ] as const)
+    assert.equal(
+      look("blinkit", locality, header).at(-1),
+      `thriftto-location:test:${state}`,
+      `${locality} | ${header}`,
+    );
+});
+
+test("Blinkit's offer and question are answered, and only our own row is chosen", () => {
+  const { document, window: dom } = parseHTML(
+    `<html><body><div class="LocationBar__Container-a"><div class="LocationBar__Subtitle-b">Select Location</div></div><div class="GetLocationModal__LocationContainer-c"><button>Use my location</button><button id="manual">Select manually</button></div><aside><button>Download the app now</button><button id="web">Continue on web</button></aside></body></html>`,
+  );
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  const pressed: string[] = [];
+  const rows = [
+    ["Sample Area Market", "Sector 7, Sample City, Maharashtra, India"],
+    ["Sample Area", "Sector 7, Sample City, Maharashtra, India"],
+    ["Sample Area", "Other City, Maharashtra, India"],
+  ];
+  document.addEventListener("click", (event) => {
+    const el = event.target as Element;
+    const row = el.closest(".LocationSearchList__LocationListContainer-e");
+    pressed.push(row ? (row.textContent ?? "") : (el.textContent ?? ""));
+    if (el.id === "web") document.querySelector("aside")?.remove();
+    if (el.id === "manual") {
+      document
+        .querySelector(".GetLocationModal__LocationContainer-c")
+        ?.remove();
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        `<section role="dialog"><input name="select-locality" placeholder="search delivery location"><div id="list"></div></section>`,
+      );
+      document.querySelector("input")?.addEventListener("input", () => {
+        const list = document.querySelector("#list");
+        assert.ok(list);
+        list.innerHTML = rows
+          .map(
+            ([name, rest]) =>
+              `<div class="LocationSearchList__LocationListContainer-e"><div class="LocationSearchList__LocationDetailContainer-f"><div class="LocationSearchList__LocationLabel-g">${name}</div><div>${rest}</div></div></div>`,
+          )
+          .join("");
+      });
+    }
+    if (row) {
+      const line = document.querySelector(".LocationBar__Subtitle-b");
+      assert.ok(line);
+      line.textContent = "Sample Area, Sector 7, Sample City, Mah…";
+      document.querySelector("section")?.remove();
+    }
+  });
+  const posted: string[] = [];
+  const window = { ReactNativeWebView: { postMessage: answers(posted) } };
+  const href = "https://example.com/";
+  runInNewContext(locationScript, {
+    window,
+    top: window,
+    document,
+    location: { href, pathname: "/" },
+    target: {
+      provider: "blinkit",
+      pin: area.pin,
+      locality: named,
+      url: href,
+      token: "test",
+      check: false,
+    },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  assert.deepEqual(pressed, [
+    "Continue on web",
+    "Select manually",
+    "Sample AreaSector 7, Sample City, Maharashtra, India",
+  ]);
+  assert.deepEqual(posted, ["thriftto-location:test:synced"]);
 });
 
 test("every store's header may come late after another page load", () => {
@@ -1429,7 +2048,14 @@ for (const provider of PROVIDERS) {
     assert.equal(setupPage(provider).mode, "address");
     const start = saved
       ? ["open"]
-      : ["open", provider === "jiomart" ? area.pin : area.locality];
+      : [
+          "open",
+          provider === "jiomart"
+            ? area.pin
+            : provider === "blinkit"
+              ? named
+              : area.locality,
+        ];
     assert.deepEqual(run(provider), [
       ...start,
       "pick",
@@ -1509,6 +2135,8 @@ function instamart(options: {
   /** More words in the sheet, or other words on its button. */
   words?: string;
   button?: string;
+  /** Keep the "shared:" mark in what comes back. */
+  marks?: boolean;
 }) {
   const {
     placed = true,
@@ -1604,7 +2232,11 @@ function instamart(options: {
   });
   const url = setupPage("instamart", "address").uri;
   const window = {
-    ReactNativeWebView: { postMessage: answers(actions) },
+    ReactNativeWebView: {
+      postMessage: options.marks
+        ? (text: string) => actions.push(text)
+        : answers(actions),
+    },
   };
   const inject = (check: boolean) =>
     runInNewContext(locationScript, {
@@ -1646,7 +2278,7 @@ function instamart(options: {
   }
   return actions
     .map((text) => text.replace("thriftto-location:t:", ""))
-    .filter((text) => !/^shared:[-.\d]+$/.test(text));
+    .filter((text) => options.marks || !/^shared:[-.\d]+$/.test(text));
 }
 
 test("Instamart's Share location sheet is answered with the chosen delivery point", () => {
@@ -1723,6 +2355,13 @@ test("in any other set-up both permission buttons are the user's, and their tap 
     instamart({ placed: false, tap: `${area.locality} ⌄ Sample City` }),
     ["tap-share", "share", "synced"],
   );
+});
+
+test("before Instamart's Share location is pressed, the app hears the share and the choice", () => {
+  const all = instamart({ marks: true });
+  const heard = all.slice(0, all.indexOf("share"));
+  assert.ok(heard.some((text) => text.startsWith("shared:")));
+  assert.ok(heard.includes("choosing"));
 });
 
 test("Instamart's Share location is pressed once, only within the user's limits", () => {
@@ -2232,7 +2871,7 @@ test("only the area with its city or PIN, and nothing else, ever confirms Instam
     ],
     ["Sector 1, Bilaspur", "Sector 1, Bilaspur, Chhattisgarh", "495001"],
     ["Dadar, Mumbai", "<div>8 MINS</div><div>Dadar, Mumbai, Maharashtra</div>"],
-    ["SECTOR-5, gurugram", "Sector 5 ⌄ Gurugram..."],
+    ["SECTOR-5, gurugram", "Sector 5 ⌄ Gurugram"],
     ["Block A, Sector 5", "Block A, Sector 5, 400001"],
     ["सेक्टर 5, नोएडा", "सेक्टर 5, नोएडा, 201301", "201301"],
     ["Sector 5, Gurugram", "<div>Sector 5</div><div>Gurgaon</div>"],
@@ -3604,7 +4243,8 @@ function looked(
       check: true,
     },
     setTimeout: (fn: () => void) => {
-      assert.ok(++looks < 60);
+      // Instamart waits up to 200 looks for a page that shows nothing yet.
+      assert.ok(++looks <= 200);
       fn();
     },
   });
@@ -3706,9 +4346,14 @@ function setUp(
   const href = provider === "amazon-now" ? nowHome : "https://example.com/";
   const posted: string[] = [];
   const pressed: string[] = [];
+  const heard: string[] = [];
   page.document.addEventListener(
     "click",
-    (event) => pressed.push((event.target as Element).id),
+    (event) => {
+      if (!pressed.length)
+        heard.push(...posted.map((text) => text.split("test:")[1] ?? ""));
+      pressed.push((event.target as Element).id);
+    },
     true,
   );
   const window = {
@@ -3741,7 +4386,7 @@ function setUp(
       fn();
     },
   });
-  return { pressed, looks, state: posted.at(-1)?.split(":").at(-1) };
+  return { pressed, heard, looks, state: posted.at(-1)?.split(":").at(-1) };
 }
 
 test("nothing is chosen for a guest, and only a row of our own area is pressed", () => {
@@ -3787,7 +4432,8 @@ test("a control that agrees to something is never pressed, at any store", () => 
       );
     // An address row beside them is still pressed.
     assert.deepEqual(
-      setUp(sheet("Sample Area, Sample City 400001"), provider).pressed,
+      setUp(listed(provider, "Sample Area, Sample City 400001"), provider)
+        .pressed,
       ["row"],
       provider,
     );
@@ -3871,7 +4517,15 @@ const listed = (provider: Provider, words: string, inside = "") => {
     kind === "saved-address"
       ? ""
       : '<input type="text" placeholder="Search delivery location" box="20 260 300 30">';
-  return `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div data-testid="${kind}" id="row" box="20 300 300 60">${words}${inside}</div></div>`;
+  // Blinkit's rows have their own mark, and name the state and the country instead of a PIN.
+  const [mark, text] =
+    provider === "blinkit"
+      ? [
+          'class="LocationSearchList__LocationListItem-a"',
+          words.replace(" 400001", ", Maharashtra, India"),
+        ]
+      : [`data-testid="${kind}"`, words];
+  return `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div ${mark} id="row" box="20 300 300 60">${text}${inside}</div></div>`;
 };
 
 test("a row that orders, pays, agrees or installs is never pressed, though it names our area and PIN", () => {
@@ -4064,6 +4718,22 @@ test("no kind of press lands on a bad page, at any store", () => {
         );
 });
 
+test("Zepto's row is pressed in its own list over the page, and not under a sheet that asks for more", () => {
+  const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:";
+  const row = (id: string, name: string, top: number) =>
+    `<div box="20 ${top} 360 60"><p box="20 ${top} 300 20">${name}</p><p id="${id}" box="20 ${top + 25} 300 20">Sample City, Maharashtra, India</p></div>`;
+  for (const [marks, box] of [
+    ["", "0 0 400 800"],
+    ['role="dialog"', "0 200 400 600"],
+  ]) {
+    const page = `<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">Select Location</h3></button></header><p box="20 100 150 40">Milk ₹27</p><div data-testid="address-modal" ${marks} box="${box}" style="${over}10"><div data-testid="address-search-input" box="20 260 360 40"><input placeholder="Search a new address" box="20 260 360 40"></div>${row("ours", "Sample Area", 400)}${row("other", "Other Area", 480)}</div>`;
+    assert.deepEqual(setUp(page, "zepto").pressed, ["ours"], marks);
+    const terms = `<div role="dialog" box="0 250 400 550" style="${over}20">Accept our terms to go on</div>`;
+    const { pressed, state } = setUp(page + terms, "zepto");
+    assert.deepEqual([pressed, state], [[], "manual"]);
+  }
+});
+
 test("Instamart's long wait ends when an unmarked sheet with words covers the page, not for a loading screen", () => {
   const over = (inside: string, box = "0 250 400 550", position = "fixed") =>
     `<div box="${box}" style="position:${position};z-index:10;background-color:rgb(255, 255, 255)">${inside}</div>`;
@@ -4220,7 +4890,7 @@ test("a button that sends a form it stands outside of is never pressed", () => {
   const button = (provider: Provider, attrs: string) =>
     form +
     listed(provider, ours).replace(
-      /<div (data-testid="[^"]+" id="row"[^>]*)>(.*?)<\/div>/,
+      /<div ((?:class|data-testid)="[^"]+" id="row"[^>]*)>(.*?)<\/div>/,
       `<button ${attrs} $1>$2</button>`,
     );
   for (const provider of PROVIDERS_HERE) {
@@ -4327,7 +4997,7 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
         assert.deepEqual(
           setUp(
             listed(provider, ours).replace(
-              /<div data-testid="[^"]+" id="row"[^>]*>.*?<\/div>/,
+              /<div (?:class|data-testid)="[^"]+" id="row"[^>]*>.*?<\/div>/,
               wrap,
             ),
             provider,
@@ -4432,6 +5102,13 @@ function question(options: {
   return { ...result, real };
 }
 
+test("before BigBasket's Allow is pressed, the app hears the share and the choice", () => {
+  const { heard, pressed } = question({});
+  assert.deepEqual(pressed, ["allow"]);
+  assert.ok(heard.some((text) => text.startsWith("shared:")));
+  assert.ok(heard.includes("choosing"));
+});
+
 test("BigBasket's Allow is pressed once, only within the user's limits", () => {
   assert.deepEqual(question({}).pressed, ["allow"]);
   const no: [string, Parameters<typeof question>[0]][] = [
@@ -4523,6 +5200,16 @@ function watched(
     after,
   };
 }
+
+test("after a pick, Zepto's open list proves nothing, though no dialog marks it", () => {
+  const proven = "Sector 5, Gurugram, Haryana 122009";
+  assert.deepEqual(
+    watched("zepto", [proven, proven, proven], {
+      over: '<div data-testid="address-modal" box="0 320 400 480">Your places</div>',
+    }).states,
+    [],
+  );
+});
 
 for (const provider of PROVIDERS)
   test(`after a pick, ${provider}'s own header proves the place without Done`, () => {
