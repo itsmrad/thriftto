@@ -136,7 +136,7 @@ async function add(
         queueMicrotask(fn);
       },
       document,
-      location: { href, pathname: new URL(href).pathname },
+      location: new URL(href),
       getComputedStyle: () => ({ visibility: "visible", display: "block" }),
       addEventListener: (_: string, fn: () => void) => queueMicrotask(fn),
       __thrifttoListing: options.listing,
