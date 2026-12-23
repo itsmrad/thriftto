@@ -46,6 +46,11 @@ export default function Privacy() {
             read in full, the app keeps a copy of it on your phone only, until
             you empty the cart or delete the app.
           </li>
+          <li>
+            If you confirm yourself that a store shows your area: that answer,
+            your PIN code and a code made from the text the store showed. The
+            text itself, which can hold your address, isn’t saved.
+          </li>
           <li>Each store’s sign-in cookies, in the app’s browser storage.</li>
           <li>If you use AI help, a random ID for it.</li>
         </ul>

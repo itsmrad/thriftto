@@ -218,6 +218,7 @@ function loadScreen(
       useReducedMotion: () => true,
     },
     "./Assistant": { Assistant: "assistant" },
+    "./confirm-area": require("../confirm-area.ts"),
     "./Home": { Home: "home" },
     "./prices": { pricesEndpoint: () => undefined },
     "./useAssistant": {
@@ -3497,7 +3498,12 @@ test("address setup is visible and script-free, then verifies just that store be
       {},
       {
         "./Stores": {
-          useConnected: () => ({ connected: stores, connect, record }),
+          useConnected: () => ({
+            connected: stores,
+            connect,
+            record,
+            heard: async () => false,
+          }),
           HiddenPages: "jobs",
           ConnectStores: "stores",
           Results: "results",

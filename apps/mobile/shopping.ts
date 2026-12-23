@@ -261,6 +261,7 @@ export function nextOrder(session: OrderSession, cart: readonly CartItem[]) {
 }
 
 export const UNCONFIRMED = "Location not confirmed";
+export const BY_YOU = "You confirmed this area";
 export const NONE_CONFIRMED = `${UNCONFIRMED} on any store. Prices may be for another area.`;
 
 /** No connected store has a confirmed area, so say it once instead of on every price. */

@@ -228,6 +228,33 @@ function shownPlace(el: Element) {
   }
   return parts;
 }
+/** The header as it stands, for the user to judge. It goes to the app only, never into a log. */
+function wholeHeader(el: HTMLElement) {
+  const texts = (node: Node): string[] => {
+    const found: string[] = [];
+    let run = "";
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) run += child.textContent ?? "";
+      else if (
+        child.nodeType === 1 &&
+        !(child as Element).matches("style,script")
+      ) {
+        found.push(run, ...texts(child));
+        run = "";
+      }
+    }
+    return [...found, run].filter((text) => text.trim());
+  };
+  // biome-ignore lint/performance/useDomNodeTextContent: The user compares what the page shows.
+  const text = el.innerText ?? "";
+  return text.trim() && text.length < 300
+    ? JSON.stringify({
+        text,
+        label: el.getAttribute("aria-label") ?? "",
+        parts: texts(el),
+      })
+    : "";
+}
 /** The header has the area's name somewhere in it: that finds the header, and proves nothing. */
 function mentionsArea(el: HTMLElement) {
   const text = ` ${words(label(el))} `;
@@ -515,6 +542,7 @@ function sync() {
   let allowed = false;
   let headerWaits = 0;
   let stable: HTMLElement | undefined;
+  let shown: HTMLElement | undefined;
   let interrupted = false;
   document.addEventListener(
     "pointerdown",
@@ -595,10 +623,13 @@ function sync() {
       window.dispatchEvent?.(new Event("thriftto-location-finished"));
     if (__DEV__) trace(state);
     reportSession();
+    const place = shown && state !== "synced" ? wholeHeader(shown) : "";
+    if (place) post(`place:${place}`);
     post(state);
   }
   function step() {
     if (window !== top || location.href !== target.url) return;
+    shown = undefined;
     if (
       interrupted ||
       document.querySelector(
@@ -784,6 +815,7 @@ function sync() {
         ),
     );
     const closed = !dialogs.length && !field && !savedRows.length;
+    if (closed) shown = chip;
     if (ticks > 36)
       return finish(
         !pinShown &&
