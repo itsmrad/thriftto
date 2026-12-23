@@ -42,6 +42,15 @@ const CONFIRM_MS = 6000;
 const SLOW_MS = 90_000;
 /** BigBasket's products came up to 26 s after its page. The app gives these pages 120 s as well. */
 const LATE_MS = 30_000;
+/**
+ * A store can draw "Add" first and hear later what its own basket holds. So our card must say the same for this long
+ * before the press: its page has loaded, and this is time for another answer or two. A new amount starts it again.
+ */
+const STEADY_MS = 2000;
+const BUSY =
+  '[aria-busy="true"],[role="progressbar"],[class*="skeleton" i],[class*="shimmer" i],[class*="spinner" i]';
+const BASKET =
+  '[data-testid="cart-bar"],[data-testid="cart-button"],a[href^="/cart"],a[href^="/viewcart"],a[href="/instamart/cart"],a[href^="/basket"]';
 const CARDS =
   '[data-testid="item-collection-card-full"],[data-testid="buttonpair-add"]';
 
@@ -968,7 +977,8 @@ async function tap(
     const age = Date.now() - start;
     if (!evidence || Date.now() - since < 1500) return;
     if (removed) return age >= CONFIRM_MS ? { count: from + 1 } : undefined;
-    if (next && age >= (messaged ? CONFIRM_MS : 2500))
+    // The first unit too: a page that hears of its basket only now shows more than this one.
+    if (next && age >= (messaged || from === 0 ? CONFIRM_MS : 2500))
       return { ...next, gained: gained() };
   }, CONFIRM_MS);
 }
@@ -998,6 +1008,13 @@ async function mayTap(tapped = false) {
   }
 }
 
+/** The page itself says that it still loads: around or in our button, or in its link to the basket. A picture that loads says nothing. */
+const basketUnknown = (button: Element) =>
+  !!button.closest('[aria-busy="true"]') ||
+  [button, ...document.querySelectorAll(BASKET)]
+    .flatMap((el) => [el, ...el.querySelectorAll("*")])
+    .some((el) => el.matches(BUSY) && visible(el));
+
 /** Whether products stand in BigBasket's or JioMart's list, ours or others. */
 const listed = () =>
   [
@@ -1016,7 +1033,13 @@ async function run(id: string, quantity: number, expected: string) {
   const late =
     !!params?.label &&
     ["bigbasket", "jiomart"].includes(hostProvider(url) ?? "");
+  const limit = slow ? SLOW_MS : late ? LATE_MS : SETTLE_MS;
+  const began = Date.now();
   let drawn: number | undefined;
+  /** What our card with its "Add" says, and since when. */
+  let held: { priceInr: string; since: number } | undefined;
+  /** The last look found our card, but not yet for long enough or not yet with its basket. */
+  let unsettled = false;
   const ready = await until(
     () => {
       const page = pageState(0);
@@ -1026,15 +1049,24 @@ async function run(id: string, quantity: number, expected: string) {
       if (away !== undefined && away >= SURE_MS) return "away";
       const found = away === undefined ? target(id) : undefined;
       // A sheet over the page may still close.
-      if (page === "ok" && found && pressable(found.button)) return found;
+      unsettled = page === "ok" && !!found && pressable(found.button);
+      if (!unsettled || !found || basketUnknown(found.button)) held = undefined;
+      else {
+        if (found.count) return found;
+        if (held?.priceInr !== found.priceInr)
+          held = { priceInr: found.priceInr, since: Date.now() };
+        return Date.now() - held.since >= STEADY_MS ? found : undefined;
+      }
       // Products stand there: ours gets the usual time from then on.
       if (slow ? document.querySelector(CARDS) : late && listed())
         drawn ??= Date.now();
-      return drawn !== undefined && Date.now() - drawn >= SETTLE_MS
+      return Date.now() - began >= limit ||
+        (drawn !== undefined && Date.now() - drawn >= SETTLE_MS)
         ? "missing"
         : undefined;
     },
-    slow ? SLOW_MS : late ? LATE_MS : SETTLE_MS,
+    // A card that comes just before the limit still gets its time. At Instamart ten taps must follow within the app's 120 s.
+    slow ? limit : limit + STEADY_MS,
   );
   if (!active()) return;
   const page = pageState(0);
@@ -1049,7 +1081,11 @@ async function run(id: string, quantity: number, expected: string) {
         lookAway() === undefined &&
         unclear(id)) || {
         status: "failed",
-        reason: unmarked ? "not_quick" : "price_unreadable",
+        reason: unmarked
+          ? "not_quick"
+          : unsettled
+            ? "too_slow"
+            : "price_unreadable",
         added: 0,
       },
       untapped,
@@ -1137,6 +1173,9 @@ async function run(id: string, quantity: number, expected: string) {
           ? { status: "attention", page: "location", added }
           : { status: "failed", reason: result.reason, added },
       );
+    // The basket's own bar may have gained more of it than the card shows.
+    if (result && "gained" in result && (result.gained ?? 0) > 1)
+      return post({ status: "failed", reason: "not_confirmed", added });
     if (result?.count !== before + 1)
       return post({
         status: "failed",
