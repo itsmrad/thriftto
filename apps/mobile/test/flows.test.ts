@@ -1791,6 +1791,22 @@ test("a store that leaves the setup says why in one development line, without it
         },
         "prices: login",
       ],
+      [
+        (z) => {
+          z.load();
+          z.answer("captcha");
+        },
+        "wanted a check",
+      ],
+      [
+        (z) =>
+          act(() => {
+            z.web().onHttpError({
+              nativeEvent: { url: z.uri, statusCode: 429 },
+            });
+          }),
+        "refused",
+      ],
     ] as [(zepto: ReturnType<typeof zeptoPage>) => void, string][]) {
       const zepto = zeptoPage({ background: true });
       leave(zepto);

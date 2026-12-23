@@ -598,7 +598,7 @@ export function StorePage({
     if (background)
       logLeftSync(
         page.provider,
-        reason === "captcha" ? "wants a check" : "refused",
+        reason === "captcha" ? "wanted a check" : "refused",
       );
     unverified("address", { status: "attention", reason, url: page.uri });
   }
@@ -728,13 +728,13 @@ export function StorePage({
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (state !== "connected") {
-          // Nothing the page does by itself after a check or a refusal checks it again.
-          if (background || stopped(outcome)) settled.current = true;
           if (background)
             logLeftSync(
               page.provider,
               `prices: ${outcome.status === "attention" ? outcome.reason : outcome.status}`,
             );
+          // Nothing the page does by itself after a check or a refusal checks it again.
+          if (background || stopped(outcome)) settled.current = true;
           unverified(state, outcome);
           if (!background && instamartRefused(provider, outcome))
             return pause();
@@ -1122,9 +1122,9 @@ export function StorePage({
                 retry ? `Retry ${name} sign-in check` : `Done with ${name}`
               }
               disabled={!loaded || !!jobs.length || syncing}
+              // A price alone never confirms the area.
               onPress={() => {
                 settled.current = false;
-                // A price alone never confirms the area.
                 if (sync) syncLocation(true, true);
                 else finish(!!pin);
               }}
