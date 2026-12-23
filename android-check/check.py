@@ -339,15 +339,17 @@ def told(asked):
 def rows(whole=False):
     """The store list's words for each store. Only a scroll shows the last ones."""
     states = {}
-    for step in range(3 if whole else 1):
+    for step in range(7 if whole else 1):
+        if len(states) == len(STORES):
+            break
         if step:
             swipe()
         for label in labels():
-            found = re.match(rf"({'|'.join(STORES.values())}), ([^.]+)", label, re.I)
+            found = re.match(rf"({'|'.join(STORES.values())}), ([^.,]+)", label, re.I)
             if found:
                 states[found[1]] = found[2]
     if whole:
-        for _ in range(3):
+        for _ in range(7):
             swipe(up=False)
     return states
 
@@ -390,15 +392,16 @@ def end(opened):
     took = time.time() - opened
     if has(PENDING, labels()):
         fail("the set-up's end")
-    states = rows(True)
-    return took, sum(state == "Connected" for state in states.values()), states
+    text = next(label for label in labels() if re.search(r"of \d+ connected", label))
+    count = int(re.search(r"of (\d+) connected stores", text)[1]) if "synced on" in text else int(re.match(r"\d+", text)[0])
+    return took, count, rows(True)
 
 
 def control(name):
     began = new_setup()
     took, count, states = end(began)
     normal.update(count=count, pages=pages(began))
-    note(f"SETUP {name}: {count} of {len(states)} connected after {took:.0f} s; pages: {told(normal['pages'])}; {states}")
+    note(f"SETUP {name}: {count} of 7 connected after {took:.0f} s; pages: {told(normal['pages'])}; {states}")
     note(f"      {normal['pages']}")
 
 
@@ -456,7 +459,7 @@ def interrupted(name, how, away):
     took, count, states = end(opened)
     after = pages(opened)
     note(f"SETUP {name}: ready before {sorted(ready)}; {first}; ended {took:.0f} s after opening; "
-         f"{count} of {len(states)} connected (undisturbed {normal.get('count')})")
+         f"{count} of 7 connected (undisturbed {normal.get('count')})")
     note(f"      pages before: {told(before)}; while leaving and away: {told(meanwhile)}; after: {told(after)}")
     note(f"      {states}")
     note(f"      paths after: {after}")
@@ -468,7 +471,9 @@ def interrupted(name, how, away):
         check(f"{name}: nothing starts anew", whole == usual, f"pages {whole}, undisturbed {usual}")
     else:
         # A store that ended while the app was being left waits no more.
-        waiting = set(STORES.values()) - ready - set(meanwhile) - set(before)
+        waiting = set(normal.get("pages", STORES.values())) - ready - set(meanwhile) - set(before)
+        cut = {store: len(after.get(store, [])) for store in {**before, **meanwhile} if store not in ready}
+        note(f"      pages after opening, for each store asked before it and not yet ready: {cut}")
         check(f"{name}: every waiting store goes on by itself", waiting <= set(after) and bool(after), f"never asked: {sorted(waiting - set(after))}")
     check(f"{name}: as many stores as undisturbed", count >= normal.get("count", 0), f"{count} against {normal.get('count')}")
 
@@ -492,7 +497,7 @@ def closed_twice(name):
     opened, first = reopen(name)
     took, count, states = end(opened)
     after = pages(opened)
-    note(f"SETUP {name}: ready before {sorted(ready)}; {first}; ended {took:.0f} s after the second opening; {count} of {len(states)} connected; {states}")
+    note(f"SETUP {name}: ready before {sorted(ready)}; {first}; ended {took:.0f} s after the second opening; {count} of 7 connected; {states}")
     note(f"      pages between: {told(between)}; after the second opening: {told(after)}; paths {after}")
     check(f"{name}: that store is left alone", "Zepto" not in after and states.get("Zepto") == "Set location", f"pages {told(after)}; its words: {states.get('Zepto')}")
     rest = {"BigBasket", "Amazon Now", "Flipkart Minutes", "JioMart"} - set(between) - ready

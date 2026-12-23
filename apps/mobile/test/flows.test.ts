@@ -22,6 +22,7 @@ import {
 import * as cart from "../cart.ts";
 import { lowest } from "../grid.ts";
 import type { Area } from "../location.ts";
+import * as placeWatch from "../place-watch.ts";
 import type { startSearch } from "../search.ts";
 import * as shopping from "../shopping.ts";
 
@@ -140,8 +141,8 @@ function loadScreen(
   const realButton = overrides.realButton ? loadUiButton(iosNative) : undefined;
   const deps: Record<string, unknown> = {
     "react-native": {
+      AppState: { ...iosNative.AppState, currentState: "active" },
       Linking: overrides.Linking,
-      AppState: { currentState: "active" },
       StyleSheet: { create: (styles: unknown) => styles },
       View: "View",
       Image: "Image",
@@ -206,6 +207,7 @@ function loadScreen(
     "expo-crypto": { randomUUID: () => "job" },
     "react-native-webview": { WebView: "web" },
     "./capture": require("../capture.ts"),
+    "./place-watch": placeWatch,
     "./shopping": shopping,
     "./quotes": require("../quotes.ts"),
     "./products": {
@@ -253,11 +255,15 @@ function loadScreen(
     },
     "./SwitchPin": { PinConfirmation: "approval" },
     // No lookup, so no screen test can reach a map service.
-    "./store-point": { pointStores: [], storePoint: async () => {} },
+    "./store-point": {
+      pointStores: [],
+      storePoint: async () => {},
+      ownPosition: require("../store-point.ts").ownPosition,
+    },
     "./location-trace": require("../location-trace.ts"),
     // Nothing of an earlier set-up is saved. test/setup-restart.test.mjs has the real one.
     "./saved-setup": {
-      useSavedSetup: () => ({ cut: [], setCut() {}, away: () => false }),
+      useSavedSetup: () => ({ cut: [], setCut() {}, gone: () => false }),
     },
     "./search": require("../search.ts"),
     "./pin-state": require("../pin-state.ts"),
@@ -281,6 +287,7 @@ function loadScreen(
     Date,
     setTimeout,
     clearTimeout,
+    requestAnimationFrame: (run: () => void) => setTimeout(run),
     URL,
     console,
     module,
@@ -332,7 +339,11 @@ function renderScreen(
   act(() => {
     renderer = create(createElement(Component, props), {
       createNodeMock: (node) =>
-        node.type === "web" || name === "ConfirmArea" ? (web ?? null) : null,
+        node.type === "web" || name === "ConfirmArea"
+          ? (web ?? null)
+          : node.type === "TextInput"
+            ? (overrides.textInput ?? null)
+            : null,
     });
   });
   const find = (type: string) =>
@@ -562,7 +573,7 @@ const storeList = JSON.stringify({
   zepto: "connected",
   scope: homeScope,
   unshown: ["zepto"],
-  placeRule: 1,
+  placeRule: 2,
 });
 const lockedLines = lines.map((line, i) =>
   i ? line : { ...line, uncertain: true as const },
@@ -771,7 +782,7 @@ test("saved data: a list from before the place rule that can't be read is neithe
   const doubted = ["blinkit", "zepto", "flipkart-minutes"];
   assert.deepEqual([...app.access().unshown], doubted);
   assert.deepEqual([...app.access().connected], doubted);
-  assert.equal(app.list().placeRule, 1);
+  assert.equal(app.list().placeRule, 2);
   act(() => app.access().connect("zepto"));
   const later = JSON.stringify(app.list());
   app.end();
@@ -787,7 +798,7 @@ const allThree = {
   "flipkart-minutes": "connected",
   scope: homeScope,
   unshown: [],
-  placeRule: 1,
+  placeRule: 2,
 };
 
 test("saved data: a list that was read but is cut off stays on the phone until a store or area is set, and works after that", async () => {
@@ -823,7 +834,7 @@ test("saved data: a list that was read but is cut off stays on the phone until a
   // A new area is the other way out.
   const app = await startApp({}, { area, list: "{" });
   await app.choose(elsewhere);
-  assert.equal(app.list().placeRule, 1);
+  assert.equal(app.list().placeRule, 2);
   const next = await restart(app);
   assert.equal(next.unread(), false);
   await act(async () => next.access().connect("zepto"));
@@ -832,25 +843,62 @@ test("saved data: a list that was read but is cut off stays on the phone until a
   last.end();
 });
 
-test("saved data: only the place rule with a list of unconfirmed stores confirms Zepto or Minutes", async () => {
-  const two = ["zepto", "flipkart-minutes"];
+const five = { ...allThree, bigbasket: "connected", jiomart: "connected" };
+
+test("saved data: only the place rule with a list of unconfirmed stores confirms a store that its area's name was once enough for", async () => {
+  const newer = ["blinkit", "bigbasket"];
+  const four = ["blinkit", "zepto", "bigbasket", "flipkart-minutes"];
   // With the list broken or gone, no store's warning is known: all of them are unconfirmed.
-  const all = ["blinkit", ...two];
+  const all = ["blinkit", "zepto", "bigbasket", "flipkart-minutes", "jiomart"];
   for (const [damage, doubted] of [
-    [{ placeRule: "invalid" }, two],
-    [{ placeRule: 2 }, two],
+    [{}, []],
+    // Rule 1 had already confirmed Zepto and Minutes by their city.
+    [{ placeRule: 1 }, newer],
+    [{ placeRule: 1, unshown: ["jiomart"] }, [...newer, "jiomart"]],
+    [{ placeRule: "invalid" }, four],
+    [{ placeRule: 3 }, four],
     // The old form, which never had to have a list.
-    [{ placeRule: undefined, unshown: undefined }, two],
+    [{ placeRule: undefined }, four],
+    [{ placeRule: undefined, unshown: undefined }, four],
     [{ unshown: "zepto" }, all],
     [{ unshown: undefined }, all],
+    [{ placeRule: 1, unshown: "zepto" }, all],
+    [{ placeRule: 1, unshown: undefined }, all],
     [{ placeRule: undefined, unshown: "zepto" }, all],
   ] as const) {
-    const list = JSON.stringify({ ...allThree, ...damage });
+    const list = JSON.stringify({ ...five, ...damage });
     const app = await startApp({}, { area: JSON.stringify(home), list });
     assert.deepEqual([...app.access().unshown], doubted, list);
     assert.deepEqual(app.list().unshown, doubted, list);
-    assert.equal(app.list().placeRule, 1);
+    assert.deepEqual([...app.access().connected], all, "no store is lost");
+    assert.equal(app.list().placeRule, 2);
     app.end();
+  }
+});
+
+test("saved data: a store is doubted for the place rule once, until its own place is confirmed again", async () => {
+  const area = JSON.stringify(home);
+  const blinkit = { blinkit: "connected", scope: homeScope };
+  for (const [saved, doubted] of [
+    [blinkit, ["blinkit"]],
+    [{ ...blinkit, unshown: [], placeRule: 1 }, ["blinkit"]],
+    [{ ...five, placeRule: 1 }, ["blinkit", "bigbasket"]],
+  ] as const) {
+    const left: string[] = [...doubted];
+    let list = JSON.stringify(saved);
+    // A restart alone confirms nothing, and one store's place nothing of the other.
+    for (const next of [undefined, ...doubted, undefined]) {
+      const app = await startApp({}, { area, list });
+      assert.deepEqual([...app.access().unshown], left, list);
+      assert.ok(app.access().connected.includes("blinkit"));
+      if (next) {
+        act(() => app.access().connect(next));
+        left.shift();
+      }
+      list = JSON.stringify(app.list());
+      app.end();
+    }
+    assert.deepEqual(left, []);
   }
 });
 
@@ -1117,7 +1165,7 @@ test("saved data: a first start with nothing saved works as before", async () =>
   const app = await startApp({}, {});
   assert.equal(app.unread(), false);
   assert.equal(app.access().firstRun, true);
-  assert.deepEqual(app.list(), { unshown: [], placeRule: 1 });
+  assert.deepEqual(app.list(), { unshown: [], placeRule: 2 });
   await app.choose(elsewhere);
   assert.equal(
     JSON.parse(app.keychain.get(cart.PIN_KEY) ?? "").pin,
@@ -1353,7 +1401,6 @@ test("after an empty lookup only a second try asks once more", async (t) => {
   const app = setupWithLookup(
     { pin: "400001", locality: "Unfound Area" },
     () => [],
-    // A first run would leave Instamart to a visit.
     ["instamart"],
   );
   await app.settle();
@@ -1366,7 +1413,7 @@ test("after an empty lookup only a second try asks once more", async (t) => {
     assert.ok(page);
     const store: string = page.props.page.provider;
     const again = failed.includes(store);
-    // Instamart is past its location page here, so its second try never asks for the point.
+    // Instamart is past its location page here, so it never asks for the point again.
     if (store === "instamart" && !again) act(() => page.props.accepted(false));
     await act(async () => {
       if (again || !app.storePoint.pointStores.includes(store))
@@ -1383,9 +1430,9 @@ test("after an empty lookup only a second try asks once more", async (t) => {
       counts.push([store, app.asked.length]);
   }
   assert.deepEqual(counts, [
-    ["instamart", 1],
     ["bigbasket", 2],
     ["jiomart", 2],
+    ["instamart", 2],
   ]);
   act(() => app.renderer.unmount());
 });
@@ -2303,36 +2350,119 @@ test("Android mock pages answer as the store they stand in for", () => {
   }
 });
 
-test("the visible Minutes sheet supplies the chosen point only when Add New opens", () => {
-  const storePoint = require("../store-point.ts");
-  const map = "https://www.flipkart.com/address-map/changeShippingAddress/add";
+test("no page thriftto opens for a store can ask the phone for its position", () => {
+  const { setupPage, searchTarget } = require("../search.ts");
   const point = { latitude: 19, longitude: 73 };
-  const injectJavaScript = test.mock.fn((_script: string) => {});
+  const area = { pin: offer.pin, locality: "Sample Area", point };
+  const guarded = (
+    name: "Stores" | "Shop",
+    props: Record<string, unknown>,
+    component: string,
+    given: boolean,
+    what: string,
+  ) => {
+    const { renderer } = renderScreen(
+      name,
+      props,
+      { "./session": require("../session.ts") },
+      component,
+      false,
+      {
+        injectJavaScript() {},
+      },
+    );
+    const webs = renderer.root.findAll((node) => String(node.type) === "web");
+    assert.equal(webs.length, 1, what);
+    for (const { props: web } of webs) {
+      const script = web.injectedJavaScriptBeforeContentLoaded ?? "";
+      assert.match(script, /getPrototypeOf\(navigator\.geolocation\)/, what);
+      assert.equal(script.includes('"latitude":19'), given, what);
+      // iOS runs it in the store's frames too.
+      assert.equal(
+        web.injectedJavaScriptBeforeContentLoadedForMainFrameOnly,
+        false,
+        what,
+      );
+      assert.equal(web.geolocationEnabled, false, what);
+    }
+    act(() => renderer.unmount());
+  };
+  for (const provider of PROVIDERS) {
+    const told = [
+      "bigbasket",
+      "jiomart",
+      "instamart",
+      "flipkart-minutes",
+    ].includes(provider);
+    const { start } = STORES[provider];
+    for (const mode of ["session", "connect", "fix", "buy", "checkout"])
+      guarded(
+        "Stores",
+        { page: { provider, mode, uri: start }, displayArea: area },
+        "StorePage",
+        told,
+        `${provider} ${mode}`,
+      );
+    // Without an area name there is no set-up, but the page is still the store's.
+    guarded(
+      "Stores",
+      { page: setupPage(provider, "address"), displayArea: area },
+      "StorePage",
+      told,
+      `${provider} address`,
+    );
+    guarded(
+      "Stores",
+      {
+        jobs: [
+          {
+            kind: "search",
+            id: "a",
+            provider,
+            ...searchTarget(provider, "milk"),
+          },
+        ],
+        report() {},
+      },
+      "HiddenPages",
+      false,
+      `${provider} hidden`,
+    );
+  }
+  guarded("Shop", { initialPin: "" }, "default", false, "shop");
+  // Minutes' page in between, which switches the address before the search.
+  const search = searchTarget("flipkart-minutes", "milk");
   const { renderer, find } = renderScreen(
     "Stores",
     {
-      page: {
-        provider: "flipkart-minutes",
-        mode: "connect",
-        uri: "https://www.flipkart.com/my-account",
-      },
-      displayArea: { pin: offer.pin, point },
+      jobs: [
+        { kind: "search", id: "a", provider: "flipkart-minutes", ...search },
+      ],
+      report() {},
     },
-    { "./store-point": storePoint },
-    "StorePage",
-    false,
-    { injectJavaScript },
+    {},
+    "HiddenPages",
   );
-  const web = find("web");
-  assert.equal(web.props.injectedJavaScriptBeforeContentLoaded, undefined);
-  web.props.onNavigationStateChange({ url: web.props.source.uri });
-  web.props.onNavigationStateChange({ url: `${map}/edit` });
-  assert.equal(injectJavaScript.mock.callCount(), 0);
-  web.props.onNavigationStateChange({ url: `${map}?source=account` });
-  assert.equal(injectJavaScript.mock.callCount(), 1);
+  const { pathname, search: query } = new URL(search.url);
+  const between = new URL("https://www.flipkart.com/flipkart-minutes-store");
+  between.searchParams.set("marketplace", "HYPERLOCAL");
+  between.searchParams.set("autoSwitchAddress", "true");
+  between.searchParams.set("originalUrl", pathname + query);
+  act(() => {
+    find("web").props.onShouldStartLoadWithRequest({
+      url: between.href,
+      isTopFrame: true,
+    });
+  });
+  const { props } = find("web");
+  assert.equal(props.source.uri, between.href);
+  assert.match(
+    props.injectedJavaScriptBeforeContentLoaded,
+    /getPrototypeOf\(navigator\.geolocation\)/,
+  );
   assert.equal(
-    injectJavaScript.mock.calls[0]?.arguments[0],
-    storePoint.storePositionScript(map, point),
+    props.injectedJavaScriptBeforeContentLoadedForMainFrameOnly,
+    false,
   );
   act(() => renderer.unmount());
 });
@@ -2428,11 +2558,20 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
     );
     const web = find("web");
     act(() => web.props.onLoad({ nativeEvent: { url: page.uri } }));
-    act(() =>
-      web.props.onMessage({
-        nativeEvent: { url: page.uri, data: "thriftto-location:job:unknown" },
-      }),
-    );
+    const place = JSON.stringify({
+      text: "Sample Heights",
+      label: "",
+      parts: ["Sample Heights"],
+    });
+    for (const said of [`place:${place}`, "unknown"])
+      act(() =>
+        web.props.onMessage({
+          nativeEvent: {
+            url: page.uri,
+            data: `thriftto-location:job:${said}`,
+          },
+        }),
+      );
     assert.equal(done.mock.callCount(), 0);
     if (!background) {
       // The open page first lets the user set the place; "Done" says that it is set.
@@ -2616,6 +2755,9 @@ test("a store that leaves the setup says why in one development line, without it
       [
         (z) => {
           z.load();
+          z.answer(
+            'place:{"text":"Sample Heights","label":"","parts":["Sample Heights"]}',
+          );
           z.answer("unknown");
           act(() => {
             z.searches[0]?.update("zepto", {
@@ -3130,8 +3272,11 @@ for (const provider of PROVIDERS)
         page.answer("synced", page.address);
         page.priced();
         assert.equal(page.done.mock.callCount(), 1, moved);
-        // The place was shown to be the user's, not only priced.
-        assert.equal(String(page.done.mock.calls[0]?.arguments), "false,false");
+        // The place was shown to be the user's, not only priced, and nothing was late.
+        assert.equal(
+          String(page.done.mock.calls[0]?.arguments),
+          "false,false,",
+        );
         page.close();
       }
     for (const moved of [
@@ -3156,7 +3301,7 @@ for (const provider of PROVIDERS)
     blank.close();
   });
 
-test("first-run sync leaves Instamart for a visible visit", () => {
+test("the first sync takes all seven stores, Instamart last", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const { renderer, find } = renderScreen(
     "App",
@@ -3174,9 +3319,33 @@ test("first-run sync leaves Instamart for a visible visit", () => {
     },
   );
   act(() => find("chooser").props.syncAll());
-  assert.equal(find("chooser").props.pending.length, 6);
-  assert.ok(!find("chooser").props.pending.includes("instamart"));
+  const { pending } = find("chooser").props;
+  assert.equal(new Set(pending).size, 7);
+  assert.equal(pending.at(-1), "instamart");
   act(() => renderer.unmount());
+});
+
+test("the clear button gives the search box the focus only after it is empty", async () => {
+  const focused: string[] = [];
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      textInput: {
+        focus: () => focused.push(app.find("TextInput").props.value),
+      },
+    },
+  );
+  act(() => app.find("TextInput").props.onChangeText("milk"));
+  app.press("Clear search");
+  assert.equal(focused.length, 0);
+  await act(async () => {
+    for (let tries = 0; tries < 50 && !focused.length; tries++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  assert.equal(focused.length, 1);
+  assert.equal(focused[0], "");
+  act(() => app.renderer.unmount());
 });
 
 test("on Android, focusing the search box selects its word, and typing never selects again", () => {
@@ -3521,11 +3690,11 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(connect.mock.callCount(), 0);
   for (const provider of [
     "zepto",
-    "instamart",
     "bigbasket",
     "amazon-now",
     "flipkart-minutes",
     "jiomart",
+    "instamart",
   ]) {
     const job = jobs()[0];
     assert.equal(job?.props.page.provider, provider);
@@ -3539,8 +3708,8 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   act(() => find("chooser").props.syncAll());
   const fail = (outcome: object = { status: "timed_out" }) =>
     act(() => jobs()[0]?.props.unverified("retry", outcome));
-  // A check that couldn't be read and one that got no answer are each tried once more.
-  fail({ status: "attention", reason: "unreadable" });
+  // Only a store that didn't answer is tried once more.
+  fail();
   assert.equal(jobs()[0]?.props.page.provider, "zepto");
   fail();
   for (let i = 0; i < 5; i++) act(() => jobs()[0]?.props.close());
@@ -3701,6 +3870,24 @@ test("BigBasket shows its guest login step and offers only the original basket e
     [...(confirmExternal.mock.calls[0]?.arguments ?? [])],
     [uri],
   );
+  act(() => renderer.unmount());
+});
+
+test("JioMart's cart says one clear line about signing in, whatever way JioMart asks", () => {
+  const uri = "https://www.jiomart.com/cart";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page: { provider: "jiomart", mode: "checkout", uri } },
+    {},
+    "StorePage",
+  );
+  const shows = (url: string, line: RegExp) => {
+    act(() => find("web").props.onLoad({ nativeEvent: { url } }));
+    assert.match(JSON.stringify(renderer.toJSON()), line);
+  };
+  // A sign-in sheet inside the cart page changes no address.
+  shows(uri, /If JioMart asks you to sign in, do that first\./);
+  shows("https://www.jiomart.com/login", /You'll sign in on JioMart/);
   act(() => renderer.unmount());
 });
 
@@ -4316,6 +4503,13 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
   let release: (() => void) | undefined;
   act(() => {
     release = listingAdd.current?.(cartJob, report);
+    // Another store's page is late now: the add still ends first.
+    renderer.update(
+      createElement(
+        renderer.root.type as ComponentType<Record<string, unknown>>,
+        { jobs: [], listingAdd, retainListing: false },
+      ),
+    );
   });
   assert.ok(find("web") === page, "the product page stays mounted");
   assert.equal(page.props.source.uri, url);
@@ -4909,6 +5103,7 @@ function milkAt(
     read: answer.items?.length ?? 0,
     shown,
     text,
+    answer: results[store],
     counted: !real.missingStores(results, [store]).includes(store),
   };
 }
@@ -4923,6 +5118,91 @@ test("JioMart with one unrelated price and 13 unconfirmed cards never says no ma
   assert.deepEqual([read, shown, counted], [1, 0, false]);
   assert.match(text, /JioMart: Prices found, but quick delivery wasn’t conf/);
   assert.doesNotMatch(text, /JioMart: No matches/);
+});
+
+test("JioMart's own words answer a search without a price, and it counts as asked", () => {
+  const { storeCoverage } = require("../prices.ts");
+  for (const [reason, expected] of [
+    ["laterOnly", "Only later delivery for this search"],
+    ["notHere", "JioMart doesn’t deliver here"],
+  ] as const)
+    for (const labels of [[], ["Butter Cookies"]]) {
+      const at = milkAt("jiomart", labels, 14, reason);
+      const { shown, counted, answer, text } = at;
+      assert.deepEqual([shown, counted], [0, true], reason);
+      // The chip names its store, and only once.
+      const chip = reason === "notHere" ? expected : `JioMart · ${expected}`;
+      assert.ok(text.includes(`"${chip}"`), text);
+      assert.doesNotMatch(text, /No matches/);
+      assert.equal(
+        storeCoverage(
+          answer,
+          { provider: "jiomart", status: "no_data" },
+          [],
+          new Date(),
+        ),
+        expected,
+      );
+    }
+  assert.match(
+    milkAt("bigbasket", [], 14, "hoursOnly:5-5").text,
+    /"BigBasket delivers in about 5 hours here"/,
+  );
+  // Only JioMart says these: another store's page can't borrow them.
+  assert.equal(milkAt("blinkit", [], 14, "laterOnly").counted, false);
+  // A later card never hides a quick one that fits.
+  assert.equal(milkAt("jiomart", ["Toned Milk"], 14, "laterOnly").shown, 1);
+});
+
+test("an ordinary empty answer still says no matches at every store", () => {
+  const real = require("../search.ts");
+  const { storeCoverage } = require("../prices.ts");
+  const { PROVIDERS } = require("../capture.ts");
+  for (const provider of PROVIDERS) {
+    const job = {
+      id: provider,
+      kind: "search",
+      provider,
+      ...real.searchTarget(provider, "milk"),
+    };
+    const result = real.settleSearch(
+      job,
+      {
+        type: "message",
+        url: job.url,
+        data: JSON.stringify({
+          type: "thriftto-capture",
+          page: "ok",
+          candidates: [],
+          diagnostic: { cards: 0, reason: "none", empty: true },
+        }),
+      },
+      new Date(),
+    );
+    assert.equal(result.status, "no_results", provider);
+    assert.equal("says" in result, false, provider);
+    assert.equal(
+      storeCoverage(result, { provider, status: "no_data" }, [], new Date()),
+      "No matches",
+    );
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected: [provider],
+        states: { [provider]: "connected" },
+        results: { [provider]: result },
+        hasProducts: false,
+        reduced: true,
+      },
+      {},
+      "Results",
+    );
+    const text = JSON.stringify(renderer.toJSON());
+    act(() => renderer.unmount());
+    assert.match(text, /: No matches"/, provider);
+    assert.match(text, /No matches yet/, provider);
+    assert.doesNotMatch(text, /later delivery|deliver here/, provider);
+  }
 });
 
 test("BigBasket without one confirmed card still says quick delivery wasn’t confirmed", () => {
@@ -6025,6 +6305,69 @@ test("stopping refresh keeps completed quotes, shows the remaining count and res
   assert.notEqual(run.jobs?.[0]?.url, first.url);
   act(() => run.done([]));
   assert.ok(renderer.root.findByProps({ children: "1 more not refreshed" }));
+  act(() => renderer.unmount());
+});
+
+test("a refresh keeps nothing of a store that showed another place, and goes on with the others", () => {
+  const template = lines[0];
+  assert.ok(template);
+  const line = (provider: "blinkit" | "zepto", i: number) => ({
+    ...template,
+    provider,
+    key: `${provider}:${i}`,
+    productId: String(i),
+    label: `Item ${i}`,
+  });
+  const cart = Array.from({ length: 16 }, (_, i) =>
+    line(i ? "blinkit" : "zepto", i),
+  );
+  let current: typeof lines = cart;
+  let run!: Parameters<typeof import("../basket/index.ts").startRecheck>[0];
+  const { renderer, find, press } = renderScreen(
+    "Cart",
+    {
+      cart,
+      offers: [],
+      connected: ["blinkit", "zepto"],
+      update: (change: (items: typeof lines) => typeof lines) => {
+        current = change(current);
+      },
+      setOffers: () => {},
+    },
+    {
+      "./basket": {
+        ...basket,
+        startRecheck: (options: typeof run) => {
+          run = options;
+          return { cancel() {} };
+        },
+      },
+    },
+  );
+  press("Refresh cart prices");
+  act(() => find("approval").props.onConfirm());
+  const marked = run.jobs?.find((job) => job.provider === "blinkit");
+  assert.ok(marked);
+  const fresh = (provider: "blinkit" | "zepto", i: number) => ({
+    ...offer,
+    provider,
+    label: `Item ${i}`,
+    productId: String(i),
+    priceInr: "27",
+  });
+  act(() => {
+    run.away?.(marked);
+    run.done([fresh("zepto", 0), fresh("blinkit", 1)]);
+  });
+  assert.deepEqual(
+    current.map((item) => item.priceInr),
+    ["27", ...cart.slice(1).map((item) => item.priceInr)],
+  );
+  assert.notEqual(cart[1]?.priceInr, "27");
+  press("Continue refreshing cart prices");
+  act(() => find("approval").props.onConfirm());
+  assert.ok(run.jobs?.length);
+  assert.ok(run.jobs?.every((job) => job.provider === "zepto"));
   act(() => renderer.unmount());
 });
 

@@ -144,6 +144,28 @@ for (const [name, back] of Object.entries(comeBack)) {
       assert.ok(times(ui, "bigbasket"));
     });
 
+  test(`${name}: a store whose page proved no place is not started again`, async (t) => {
+    const first = await begin(t);
+    await say(first, "blinkit", "unknown");
+    const ui = await back(t, first);
+    await runOut(ui);
+    assert.equal(times(ui, "blinkit"), 0);
+    assert.ok(times(ui, "bigbasket"));
+  });
+
+  test(`${name} in a store's second round: one more round, its place page and its price page`, async (t) => {
+    const first = await begin(t);
+    for (let i = 0; i < 60 && times(first, "blinkit") < 2; i++)
+      await first.tick(5_000);
+    assert.equal(times(first, "blinkit"), 2);
+    const ui = await back(t, first);
+    for (let i = 0; i < 60 && !pageOf(ui, "blinkit"); i++) await ui.tick(5_000);
+    await say(ui, "blinkit", "synced");
+    // The price page doesn't answer either.
+    await runOut(ui);
+    assert.equal(times(ui, "blinkit"), 2);
+  });
+
   test(`${name}: a disconnected store is not started again`, async (t) => {
     const first = await begin(t);
     await first.press("Disconnect Zepto");
@@ -346,11 +368,38 @@ test("closed: a set-up the user starts before the old one is read is not mixed w
   assert.equal(times(ui, "blinkit"), 2);
 });
 
+for (const [rule, row] of [
+  [1, /^Blinkit, Connected.*Location not confirmed/],
+  [2, /^Blinkit, Connected(?!.*Location not confirmed)/],
+])
+  test(`closed: under place rule ${rule} a saved place ${rule === 2 ? "still" : "no longer"} counts, and a disconnected store stays off`, async (t) => {
+    const first = await launch(t, false, ["blinkit", "zepto"]);
+    await openStores(first);
+    await first.press("Disconnect Zepto");
+    await act(async () =>
+      first.alerts
+        .at(-1)
+        .buttons.find((b) => b.text === "Disconnect")
+        .onPress(),
+    );
+    const record = JSON.parse(first.saved.get(ACCESS));
+    assert.equal(record.placeRule, 2);
+    assert.deepEqual(record.off, ["zepto"]);
+    first.saved.set(ACCESS, JSON.stringify({ ...record, placeRule: rule }));
+    const ui = await reopen(t, first);
+    await openStores(ui);
+    ui.label(row);
+    await ui.press("Sync location to all stores");
+    await runOut(ui);
+    assert.equal(times(ui, "zepto"), 0);
+    assert.ok(times(ui, "blinkit"));
+  });
+
 test("only store names and the place's code are saved, and nothing once the set-up is over", async (t) => {
   const ui = await begin(t);
   const { scope, waiting, ...rest } = setup(ui);
   assert.equal(scope, JSON.parse(ui.saved.get(ACCESS)).scope);
-  assert.deepEqual(waiting, PROVIDERS);
+  assert.deepEqual(waiting.toSorted(), PROVIDERS.toSorted());
   for (const list of Object.values(rest))
     assert.ok(list.every((store) => STORES[store]));
   assert.doesNotMatch(ui.saved.get(SETUP), /Test City|560001/);

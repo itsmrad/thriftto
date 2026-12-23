@@ -23,8 +23,6 @@ stores.emit = (event, req, res) => {
     const { host, pathname } = new URL(decodeURIComponent(req.url.slice(7)));
     console.log(`${(Date.now() / 1000).toFixed(1)} ${host} ${pathname}`);
     if (held.has(host)) return true;
-  }
-  if (event === "request" && req.url.startsWith("/store/")) {
     const end = res.end.bind(res);
     // A name inside a link stays small letters: the app's readers accept no other link.
     const swap = (text, [from, to]) =>
@@ -32,6 +30,9 @@ stores.emit = (event, req, res) => {
         found === found.toLowerCase() ? to.toLowerCase() : to,
       );
     res.end = (body) => end(body && names.reduce(swap, body));
+    // Every page takes 2 seconds, so a set-up is long enough to leave it.
+    setTimeout(() => emit(event, req, res), 2000);
+    return true;
   }
   return emit(event, req, res);
 };

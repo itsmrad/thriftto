@@ -242,12 +242,6 @@ export function Header() {
     <header className="top">
       <div className="wrap bar">
         <Link href="/search" className="logo">
-          <svg aria-hidden="true" viewBox="0 0 40 40" width="24" height="24">
-            <path
-              fill="currentColor"
-              d="M1 18 17 4h20L21 18H1Zm2 18 16-14h20L23 36H3Z"
-            />
-          </svg>
           thriftto
         </Link>
         {comparing ? (

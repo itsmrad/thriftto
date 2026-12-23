@@ -1,11 +1,11 @@
 import "../tokens.css";
 import "./site.css";
 import localFont from "next/font/local";
-import { cookies } from "next/headers";
 import Link from "next/link";
+import { connection } from "next/server";
 import type { ReactNode } from "react";
+import { defaultTheme } from "../themes";
 import { FocusMain, NavLink, SkipLink } from "./nav-link";
-import { pickTheme } from "./theme";
 
 // Figtree from its official release, see _font/OFL.txt.
 const figtree = localFont({
@@ -16,12 +16,12 @@ const figtree = localFont({
 
 /** The new site's page frame, for its layout and for the not-found page. */
 export async function Frame({ children }: { children: ReactNode }) {
-  // Reading cookies renders per request, which the CSP nonce in proxy.ts needs.
-  const theme = pickTheme((await cookies()).get("theme")?.value);
+  // Render per request: the CSP nonce in proxy.ts needs it.
+  await connection();
   return (
     <html lang="en-IN" className={figtree.variable}>
       <head>
-        <link rel="stylesheet" href={`/themes/${theme}.css`} />
+        <link rel="stylesheet" href={`/themes/${defaultTheme}.css`} />
       </head>
       <body>
         <SkipLink />

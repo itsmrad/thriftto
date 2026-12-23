@@ -41,8 +41,8 @@ jobs:
       - name: Prove the app code is the repair
         timeout-minutes: 2
         run: |
-          echo "apps/ and packages/: the trees of setup-restart dca281c8, Back 68d9659c, city b2679d4e and pay bar joined:"
-          test "$(git rev-parse HEAD:apps HEAD:packages | xargs)" = "b2fbfb499da9bac87aa68564303845c0ffefef31 216a59a36001be959a037d3dd6ad34f5140edbd5"
+          echo "apps/ and packages/: the trees of restart b9fdbc60, Back 68d9659c and the clear button 251754b1 joined:"
+          test "$(git rev-parse HEAD:apps HEAD:packages | xargs)" = "ce073c2d3b35b714e7e4700b8e8f42e26f6019ee 27e121e8ffcf06126e7e28f89de1ad34d64832b8"
 
       - name: Prepare the app
         timeout-minutes: 15
@@ -94,8 +94,6 @@ jobs:
           - setup fix light
           - home fix light
           - closed fix light
-          - screens fix light
-          - paybar fix light
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
@@ -117,8 +115,8 @@ jobs:
       - name: Prove the app code is the repair
         timeout-minutes: 2
         run: |
-          echo "apps/ and packages/: the trees of setup-restart dca281c8, Back 68d9659c, city b2679d4e and pay bar joined:"
-          test "$(git rev-parse HEAD:apps HEAD:packages | xargs)" = "b2fbfb499da9bac87aa68564303845c0ffefef31 216a59a36001be959a037d3dd6ad34f5140edbd5"
+          echo "apps/ and packages/: the trees of restart b9fdbc60, Back 68d9659c and the clear button 251754b1 joined:"
+          test "$(git rev-parse HEAD:apps HEAD:packages | xargs)" = "ce073c2d3b35b714e7e4700b8e8f42e26f6019ee 27e121e8ffcf06126e7e28f89de1ad34d64832b8"
 
       - name: Prepare the app
         timeout-minutes: 15

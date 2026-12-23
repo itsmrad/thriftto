@@ -101,6 +101,13 @@ const cities = Object.entries(citiesByState)
   // "Navi Mumbai" is found before "Mumbai".
   .sort((a, b) => b.name.length - a.name.length);
 
+const oldState: Record<string, string> = {
+  telangana: "andhra pradesh",
+  uttarakhand: "uttar pradesh",
+  jharkhand: "bihar",
+  chhattisgarh: "madhya pradesh",
+};
+
 /** Addresses there are written with either name, so one never proves that a store is set to the other. */
 const neighbours = [
   ["hyderabad", "secunderabad"],
@@ -145,28 +152,22 @@ export function withCity(text: string, found: string) {
 }
 
 const commaParts = (text: string) => text.split(/[,⌄|•·]/);
+/** Cut off with dots, a part may be any longer name. */
+const cutOff = /(?:…|\.{3})\s*$/;
 // What stands before the place on its line. A line break alone ends no part: "Delhi" over "Road" is one road.
 const lead =
   /^(?:(?:deliver(?:y|ing)?(?: to| in)?|\d+ min(?:s|utes?)?|in|to|home|work|office|other)\b ?)+/;
 /** The parts of a text that may be a whole place. Before a dash there may be a road: "Mumbai - Pune Highway". */
 const wholeParts = (text: string) =>
   commaParts(text).map((part) =>
-    words(part.replace(/^.*\s[-–]\s/s, "")).replace(lead, ""),
+    cutOff.test(part)
+      ? ""
+      : words(part.replace(/^.*\s[-–]\s/s, "")).replace(lead, ""),
   );
 /** The known cities that stand alone in their part: "Old Delhi Road" isn't one. */
 function wholeCities(parts: string[]) {
   return cities.filter(({ name }) => parts.includes(words(name)));
 }
-/** The PIN that ends a part, unless it may be a house number. */
-function endPin(part: string) {
-  const [, before = "", pin = ""] =
-    /^(.*?)(?<!\d)([1-9]\d{2}[^\S\n]*\d{3})\s*(?:india\s*)?$/is.exec(part) ??
-    [];
-  return /\b(?:plot|flat|house|tower|sco)\b\W*(?:\w+\W+)?$/i.test(before)
-    ? ""
-    : pin.replace(/\D/g, "");
-}
-
 // Words of labels, buttons and prompts, a few of them in Hindi. Text that holds nothing else names no place.
 const plain = new Set(
   "home house work office hotel other others friend friends family default saved address addresses location locations area pin code pincode map delivery deliver delivering express fast current precise exact new my your the and to at in on for from of here now where change edit add select choose set up setup provide enter update detect allow enable share use please a me you we should locate getting outside tap pick spot flat no street name search पता घर लोकेशन डिलीवरी".split(
@@ -184,6 +185,53 @@ const signIn = /\b(?:log ?in|sign ?in|sign ?up)\b/;
 const time =
   /\d.*\b(?:min(?:s|utes?)?|h(?:ou)?rs?|am|pm)\b|\b(?:today|tomorrow|tonight|slots?)\b/;
 
+/** Behind the store's place only its state, the country, a time or a button may stand. In front of more there may be a name or a house number. */
+const endsPlace = (rest: string[]) =>
+  rest.every((part) => {
+    const text = words(part.replace(pinText, " "));
+    if (cutOff.test(part))
+      return Object.keys(statePrefixes).some((state) => state.startsWith(text));
+    return (
+      region.test(text) ||
+      !!stateName(text) ||
+      time.test(text) ||
+      cities.some(({ name }) => words(name) === text) ||
+      text.split(" ").every((word) => !word || plain.has(word))
+    );
+  });
+const pinText = /(?<!\d)[1-9]\d{2}[^\S\n]*[-‐‑–]?[^\S\n]*\d{3}(?!\d)/g;
+const says = /(?:\bdeliver(?:y|ing)? (?:to|in)|\bpin ?(?:code)?(?: no)?)\W*$/i;
+/** What six digits may be the number of, when they are no PIN. */
+const numbered =
+  /(?:#|₹|\brs\.?|\b(?:plot|flat|house|towers?|sco|h|nos?|number|apartments?|apt|units?|rooms?|blocks?|doors?|gate|building|floor|shop|villa|wing|orders?|tickets?|booking|id|otp|call|help|phone|mobile|ref|invoice|bill|token|coupon|code|saved?|points|coins|offer|customer|support|helpline)\b\W*(?:\w+\W+)?)\s*$/i;
+/** The PIN of a part that clearly is one: named as such, alone, or behind the name of a place. */
+function endPin(part: string, rest: string[]) {
+  const [, before = "", pin = ""] =
+    /^(.*?)(?<!\d)([1-9]\d{2}[^\S\n]*[-‐‑–]?[^\S\n]*\d{3})(?!\d)([^\d]*)$/s.exec(
+      part,
+    ) ?? [];
+  const after = pin && part.slice(before.length + pin.length);
+  if (!pin || !endsPlace([after, ...rest])) return "";
+  const digits = pin.replace(/\D/g, "");
+  if (says.test(before)) return digits;
+  if (numbered.test(before)) return "";
+  const name = words(before);
+  const place = name.replace(lead, "");
+  // "121-122" may be two houses, unless it is a PIN of the city or state right before it.
+  if (/[-‐‑–]/.test(pin)) {
+    const city = cities.find((c) => ` ${place}`.endsWith(` ${words(c.name)}`));
+    const state = stateName(place) || city?.state;
+    return state && pinFits(state, digits) ? digits : "";
+  }
+  return !place ||
+    place !== name ||
+    place.includes(" ") ||
+    stateName(place) ||
+    cities.some((city) => words(city.name) === place)
+    ? digits
+    : "";
+}
+
 /** What a header says about the area. Only a place that nothing speaks against can be asked about. A PIN alone is enough to speak against it. */
 export function placeOf(
   provider: Provider,
@@ -196,31 +244,43 @@ export function placeOf(
   const own = words(locality.split(",")[0] ?? "");
   const rest = locality.split(",").slice(1).join(",");
   const ownCities = citiesIn(rest).length ? citiesIn(rest) : citiesIn(locality);
+  const pinsIn = (text: string) =>
+    text
+      .match(/(?<!\d)\d{3}[^\S\n]*[-‐‑–]?[^\S\n]*\d{3}(?!\d)/g)
+      ?.map((found) => found.replace(/\D/g, "")) ?? [];
+  // Whatever stands beside the user's own PIN, the store may well be set to it.
+  const ownPin = pinsIn(header.text).includes(area.pin);
   const other = (shown: string, sure: boolean, ours = area.pin) => ({
     says: "other" as const,
     shown,
     ours,
-    sure,
+    sure: sure && !ownPin,
   });
-  const visible = [header.text, header.label];
+  // A label may be older than what the user sees, so it only raises a doubt.
+  const texts = commaParts(header.text);
   const against: ReturnType<typeof other>[] = [];
-  const pins =
-    all
-      .match(/(?<!\d)\d{3}[^\S\n]*[-‐‑–]?[^\S\n]*\d{3}(?!\d)/g)
-      ?.map((found) => found.replace(/\D/g, "")) ?? [];
-  const pin = pins.find((found) => found !== area.pin);
+  const pin = pinsIn(all).find((found) => found !== area.pin);
   if (pin) {
-    const sure = pins.includes(area.pin)
-      ? ""
-      : visible.flatMap(commaParts).map(endPin).find(Boolean);
+    const sure = texts
+      .map((part, at) => endPin(part, texts.slice(at + 1)))
+      .find(Boolean);
     against.push(other(sure || pin, !!sure));
   }
   // The area's own name may hold a city: "Delhi Gate" isn't Delhi.
   const isCity = citiesIn(own).some(({ name }) => words(name) === own);
   let left = ` ${words(all)} `.replace(/ (?:delhi )?ncr /g, " | ");
   if (own && !isCity) left = left.replaceAll(` ${own} `, " | ");
-  const parts = visible.flatMap(wholeParts);
+  // "Delhi" over "Road" is one road, but nothing follows the last line.
+  const lastLine = header.text.split("\n").at(-1) ?? "";
+  const parts = [header.text, lastLine].flatMap(wholeParts);
   const alone = wholeCities(parts);
+  // "Deliver to Salem, DLF Phase 5": in front of more it may be the user's name.
+  const closing = wholeCities([
+    ...wholeParts(header.text).filter((_, at) =>
+      endsPlace(texts.slice(at + 1)),
+    ),
+    wholeParts(lastLine).at(-1) ?? "",
+  ]);
   // Typed without a comma, the area ends in its city: "Delhi Road" has none.
   const mine = rest
     ? wholeCities(wholeParts(locality))
@@ -234,9 +294,18 @@ export function placeOf(
     c.state === home || mine.some((m) => m.city === c.city);
   // Beside the user's own city another one's name proves nothing. Delhi is a state too: the PIN tells.
   const beside = alone.some(maybeMine);
+  // Typed across a border: the header's city fits the user's PIN, the typed one doesn't.
+  const mistyped =
+    !!mine.length && !mine.some((m) => pinFits(m.state, area.pin));
+  /** The user's city can still stand with the state it was in before. */
+  const formerly = (state: string) =>
+    states.some((now) => oldState[now] === state);
   const provesOther = (city: string, state: string) =>
     !beside &&
-    (alsoCity.test(city) || !!mine.length || (!!home && !!state)) &&
+    !(mistyped && pinFits(state, area.pin)) &&
+    (alsoCity.test(city) ||
+      !!mine.length ||
+      (!!states.length && !!state && !states.includes(state))) &&
     !neighbours.some(
       (names) =>
         names.includes(city) &&
@@ -251,7 +320,7 @@ export function placeOf(
       against.push(
         other(
           name,
-          alone.some((whole) => whole.name === name) &&
+          closing.some((whole) => whole.name === name) &&
             provesOther(city, state),
           ownCities.length ? rest.split(",")[0]?.trim() || area.pin : area.pin,
         ),
@@ -266,6 +335,7 @@ export function placeOf(
         other(
           state.replace(/\b\p{L}/gu, (letter) => letter.toUpperCase()),
           shownStates.includes(state) &&
+            !(formerly(state) && alone.some(maybeMine)) &&
             (!alsoCity.test(state) || provesOther(state, state)),
         ),
       );

@@ -35,6 +35,8 @@ const SERVICE_VALUES = new Set([
 const TEXT = /\bbbnow\b|\bbb now\b|\bbigbasket now\b|\bquick delivery\b/i;
 // The bbnow card badge and location bar read "10 mins" / "Delivers in 8 mins".
 const MINUTES = /^(?:delivers in )?\d{1,2} mins?$/i;
+// The badge of a card that comes later: "5 hrs". It never proves quick delivery.
+const HOURS = /^\W*(?:delivers in )?(\d{1,2}) ?(?:hrs?|hours?)$/i;
 const SCHEDULED = /\b(?:scheduled?|tomorrow|next[ -]day|delivery slot)\b/i;
 
 function digitId(value: unknown): string | undefined {
@@ -154,7 +156,11 @@ function jsonBlocks(doc: Document): unknown[] {
   return blocks;
 }
 
-function delivery(root: Element, hidden: (el: Element) => boolean) {
+function delivery(
+  root: Element,
+  hidden: (el: Element) => boolean,
+  hours: number[] = [],
+) {
   let quick: boolean | undefined;
   for (const el of [root, ...root.querySelectorAll("*")]) {
     if (
@@ -171,6 +177,8 @@ function delivery(root: Element, hidden: (el: Element) => boolean) {
     ]) {
       const value = bit.replace(/\s+/g, " ").trim();
       if (SCHEDULED.test(value)) return false;
+      const late = Number(HOURS.exec(value)?.[1]);
+      if (late) hours.push(late);
       if (
         value.length > 0 &&
         value.length <= 48 &&
@@ -245,17 +253,36 @@ export function readBigbasket(doc: Document, url: URL): PageRead {
       const id = href && productIdFromUrl("bigbasket", href.href);
       return id && id !== pageId;
     });
-    const quick = delivery(doc.body, hidden);
-    if (!related || quick === false) record(pageId, quick);
+    const late: number[] = [];
+    const quick = delivery(doc.body, hidden, late);
+    // The hours may be a related card's. Only without such cards are they this product's.
+    if (!related) record(pageId, late.length ? false : quick);
+    else if (quick === false) record(pageId, quick);
   }
-  return readStore(
+  const hours: number[] = [];
+  let others = false;
+  const report = readStore(
     "bigbasket",
     doc,
     url,
     (doc, url) => embeddedBigbasket(doc, url, record),
     (id) => service.get(id) === true,
-    (card, id) => record(id, delivery(card, hidden)),
+    (card, id) => {
+      const before = hours.length;
+      const quick = delivery(card, hidden, hours);
+      const late = hours.length > before;
+      if (quick === false || !late) others = true;
+      // A card that comes in hours isn't quick, whatever mark it also has.
+      record(id, late ? false : quick);
+    },
   );
+  // Only the cards' own times, and only while every card gives one in hours.
+  if (hours.length && !others && ![...service.values()].includes(true))
+    report.flags.unshift({
+      code: `hoursOnly:${Math.min(...hours)}-${Math.max(...hours)}`,
+      detail: "The cards say they come in hours",
+    });
+  return report;
 }
 
 export function parseBigbasket(doc: Document, url: URL): Candidate[] {

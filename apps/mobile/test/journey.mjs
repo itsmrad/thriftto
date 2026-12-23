@@ -148,7 +148,7 @@ export async function launch(
       "thriftto.storeAccess",
       JSON.stringify({
         scope,
-        placeRule: 1,
+        placeRule: 2,
         unshown: [],
         ...Object.fromEntries(stores.map((store) => [store, "connected"])),
       }),
@@ -235,9 +235,10 @@ export async function launch(
     },
   };
   const module = { exports: {} };
-  new Function("module", "require", app(fees))(
+  new Function("module", "require", "requestAnimationFrame", app(fees))(
     module,
     (id) => deps[id] ?? require(id),
+    (run) => setTimeout(run),
   );
   let root;
   const scripts = new Map();

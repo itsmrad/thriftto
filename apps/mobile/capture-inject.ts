@@ -7,13 +7,17 @@ import {
 } from "./address-search";
 import { needsNowLocation, nowSearch } from "./amazon-search";
 import {
+  ELSEWHERE,
   NOW_HOME,
   NOW_SEARCH,
   nowDestinations,
+  STILL_LOADING,
   searchDestinations,
+  unpriced,
 } from "./bridge";
 import { type Provider, storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
+import { lookAway, SURE_MS } from "./location-inject";
 import { minutesBanner } from "./minutes-hours";
 import {
   addressPrompt,
@@ -74,7 +78,12 @@ let submit =
 let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
+let wasAway = false;
 let previousListing: ListingMap | undefined;
+/** The app knows that nothing came so far. It decides how long this page stays open. */
+let told = false;
+/** Cards that never hold steady are sent then. */
+let until = started + (left > 0 ? wait : full);
 
 function current() {
   return destinations.includes(location.href) && document === initialDocument;
@@ -82,17 +91,32 @@ function current() {
 
 function post(message: string) {
   observer?.disconnect();
-  view.ReactNativeWebView?.postMessage(message);
+  const away = lookAway();
+  // Without a price, and marked only if the same other place has stood there long enough to be sure.
+  view.ReactNativeWebView?.postMessage(
+    away === undefined
+      ? message
+      : (away >= SURE_MS ? ELSEWHERE : "") + unpriced(message),
+  );
+}
+
+function tell(message: string) {
+  if (told) return;
+  told = true;
+  view.ReactNativeWebView?.postMessage(STILL_LOADING + message);
 }
 
 function later(ms: number) {
-  const rest = started + wait - Date.now();
-  setTimeout(run, cut ? Math.max(1, Math.min(ms, rest)) : ms);
+  const rest = until - Date.now();
+  setTimeout(run, cut && !told ? Math.max(1, Math.min(ms, rest)) : ms);
 }
 
 function hold(cards: typeof steady & object) {
   const now = Date.now();
-  if (now - cards.since >= STABLE_MS || now - started >= wait)
+  if (
+    now >= until ||
+    (now - cards.since >= STABLE_MS && (lookAway() ?? SURE_MS) >= SURE_MS)
+  )
     return post(cards.message);
   if (!observer && typeof MutationObserver === "function") {
     observer = new MutationObserver(() => {
@@ -128,6 +152,12 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
 
 function poll() {
   if (!current()) return observer?.disconnect();
+  // What was read under another place is read again.
+  const away = lookAway() !== undefined;
+  if (away !== wasAway) {
+    wasAway = away;
+    steady = undefined;
+  }
   const url = new URL(location.href);
   if (nowStore) {
     if (
@@ -153,20 +183,26 @@ function poll() {
       return;
     }
     if (gate !== "ok" || !submit || (!results && !steady && elapsed >= wait)) {
-      post(
-        JSON.stringify({
-          type: "thriftto-capture",
-          // A check page has no search to type into: say that, not "didn't load".
-          page: covered ? "ok" : gate === "ok" ? (stopWords() ?? gate) : gate,
-          candidates: [],
-          diagnostic: {
-            cards: 0,
-            reason: covered || gate === "ok" ? "searchIncomplete" : "none",
-            ...(gate !== "ok" && { facts: facts("none", gate, []) }),
-          },
-        }),
-      );
-      return;
+      // A check page has no search to type into: say that, not "didn't load".
+      const page = covered
+        ? "ok"
+        : gate === "ok"
+          ? (stopWords() ?? gate)
+          : gate;
+      const message = JSON.stringify({
+        type: "thriftto-capture",
+        page,
+        candidates: [],
+        diagnostic: {
+          cards: 0,
+          reason: covered || gate === "ok" ? "searchIncomplete" : "none",
+          ...(gate !== "ok" && { facts: facts("none", gate, []) }),
+        },
+      });
+      // Behind a sheet nothing is typed or pressed, so waiting on brings nothing.
+      if (covered || page !== "ok" || !submit || elapsed >= full)
+        return post(message);
+      tell(message);
     }
     if (elapsed < Math.min(1000, wait) || (!results && !submit())) {
       later(250);
@@ -262,13 +298,19 @@ function poll() {
     (url.hostname === "www.bigbasket.com" &&
       !rows.some((row) => row.quickService === true));
   if (waitingForCards) steady = undefined;
-  if (waitingForCards && pending && elapsed < wait) {
-    later(500);
+  // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
+  // Instamart shows placeholders for a minute and more, Minutes for longer than its wait.
+  const slow = minutes || url.pathname === "/instamart/search";
+  const open = elapsed < full || (!!wait && !rows.length && !empty && slow);
+  if (waitingForCards && pending && (elapsed < wait || (told && open))) {
+    // Reading a big page costs the phone time, so a late page is read less often.
+    later(elapsed < full ? 500 : 3_000);
     return;
   }
   const seen = report?.cardsSeen ?? rows.length;
-  // Cut short by the limit: a prompt that may pass isn't proven.
-  const unfinished = !!report && !seen && pending && elapsed < full;
+  // What lies over a slow page may be its own loading screen.
+  const unfinished =
+    (!!report || (covered && slow)) && !seen && pending && open;
   // No products beside two offers to sign in can be a wall in words we don't know.
   const unproven =
     page === "ok" &&
@@ -334,11 +376,18 @@ function poll() {
         }
       : {}),
   });
+  if (unfinished && wait) {
+    tell(message);
+    return later(500);
+  }
   // A check seen once is the answer: cards read after it don't take it back.
   if (page === "captcha" || !rows.length || !wait) return post(message);
   const cards = `${rows.length}/${report?.cardsSeen ?? 0}`;
   if (steady?.cards === cards) steady.message = message;
-  else steady = { cards, since: Date.now(), message };
+  else {
+    if (told && !steady) until = Date.now() + full;
+    steady = { cards, since: Date.now(), message };
+  }
   hold(steady);
 }
 
