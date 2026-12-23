@@ -1,0 +1,148 @@
+import type { Provider } from "./capture.ts";
+import type { Area } from "./location.ts";
+import {
+  alsoCity,
+  pinFits,
+  region,
+  statePrefixes,
+  unsettled,
+  words,
+} from "./place-words.ts";
+
+/** What a store's page shows as its place. It can hold a home address: never log, save or send it. */
+export type Header = {
+  text: string;
+  /** Said to a screen reader, if the store gives one. */
+  label: string;
+  /** Each text on its own, as the page holds it. */
+  parts: string[];
+};
+export type Place =
+  | { says: "place"; text: string }
+  | { says: "other"; shown: string; ours: string }
+  | { says: "nothing" };
+
+/**
+ * The ONLY parts left out when two headers are compared: a delivery time that stands alone in its text.
+ * Stores without a line were never seen with one. Everything else counts letter for letter.
+ */
+export const CUT: Partial<Record<Provider, RegExp>> = {
+  blinkit: /^delivery in \d{1,3} ?min(?:s|utes?)?$/i,
+  zepto: /^(?:delivery in )?\d{1,3} ?min(?:s|utes?)?$/i,
+  instamart: /^\d{1,3} ?min(?:s|utes?)?$/i,
+  "flipkart-minutes": /^(?:in )?\d{1,3} ?min(?:s|utes?)?$/i,
+};
+const kept = (provider: Provider, { parts }: Header) =>
+  parts.filter((part) => part.trim() && !CUT[provider]?.test(part.trim()));
+
+/** Exactly what has to stay the same for a user's yes to stand. */
+export const comparedText = (provider: Provider, header: Header) =>
+  JSON.stringify([kept(provider, header), header.label]);
+
+/** The page's answer, or null when it couldn't read one place. */
+export function parseHeader(json: string): Header | null {
+  try {
+    const { text, label, parts } = JSON.parse(json);
+    return typeof text === "string" &&
+      text.trim() &&
+      typeof label === "string" &&
+      Array.isArray(parts) &&
+      parts.every((part) => typeof part === "string")
+      ? { text: text.trim(), label, parts }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+// Each city with its other names. A city that isn't here reads as a locality: then the user has to notice it.
+const cities =
+  `Agra;Ahmedabad;Ajmer;Aligarh;Amritsar;Asansol;Aurangabad,Chhatrapati Sambhajinagar;Bareilly;Belagavi,Belgaum;Bengaluru,Bangalore;Bhopal;Bhubaneswar;Bikaner;Chandigarh;Chennai;Coimbatore;Cuttack;Dehradun;Delhi,New Delhi;Dhanbad;Durgapur;Faridabad;Ghaziabad;Goa;Greater Noida;Guntur;Gurugram,Gurgaon;Guwahati;Gwalior;Haridwar;Hubballi,Hubli;Hyderabad;Indore;Jabalpur;Jaipur;Jalandhar;Jammu;Jamshedpur;Jhansi;Jodhpur;Kanpur;Kochi,Cochin;Kolhapur;Kolkata,Calcutta;Kota;Kozhikode,Calicut;Lucknow;Ludhiana;Madurai;Mangaluru,Mangalore;Meerut;Mohali;Moradabad;Mumbai,Bombay;Mysuru,Mysore;Nagpur;Nashik,Nasik;Navi Mumbai;Noida;Panchkula;Panipat;Patna;Prayagraj,Allahabad;Puducherry,Pondicherry;Pune;Raipur;Rajkot;Ranchi;Salem;Secunderabad;Siliguri;Srinagar;Surat;Thane;Thiruvananthapuram,Trivandrum;Tiruchirappalli,Trichy;Udaipur;Vadodara,Baroda;Varanasi;Vijayawada;Visakhapatnam,Vizag;Warangal;Zirakpur`
+    .split(";")
+    .flatMap((entry) => {
+      const names = entry.split(",");
+      return names.map((name) => ({ name, city: words(names[0] ?? "") }));
+    })
+    // "Navi Mumbai" is found before "Mumbai".
+    .sort((a, b) => b.name.length - a.name.length);
+
+/** The known cities in a text, longest name first, each found only once. */
+function citiesIn(text: string) {
+  let left = ` ${words(text)} `;
+  return cities.filter(({ name }) => {
+    const found = ` ${words(name)} `;
+    if (!left.includes(found)) return false;
+    left = left.replaceAll(found, " | ");
+    return true;
+  });
+}
+
+const label =
+  /^(?:my |your )?(?:home|house|work|office|hotel|others?|friends?(?: and family)?|default|saved|address|location|area|pin ?code|delivery|deliver|delivering|change|edit|now|current location)$/;
+const prompt =
+  /\b(?:select|choose|set|add|change|enter|update|detect|allow|enable|share|use|selected)\b.*\b(?:location|address|pin ?code|area)\b/;
+const signIn = /\b(?:log ?in|sign ?in|sign ?up)\b/;
+const time =
+  /\d.*\b(?:min(?:s|utes?)?|h(?:ou)?rs?|am|pm)\b|\b(?:today|tomorrow|tonight|slots?)\b/;
+
+/** What a header says about the area. Only a place that nothing speaks against can be asked about. */
+export function placeOf(
+  provider: Provider,
+  header: Header | null | undefined,
+  area: Pick<Area, "pin" | "locality">,
+): Place {
+  if (!header || !area.locality) return { says: "nothing" };
+  const all = [header.text, header.label, ...header.parts].join("\n");
+  const own = words(area.locality.split(",")[0] ?? "");
+  const rest = area.locality.split(",").slice(1).join(",");
+  const ownCities = citiesIn(rest).length
+    ? citiesIn(rest)
+    : citiesIn(area.locality);
+  const other = (shown: string, ours = area.pin): Place => ({
+    says: "other",
+    shown,
+    ours,
+  });
+  const pin = all
+    .match(/(?<!\d)\d{3} ?\d{3}(?!\d)/g)
+    ?.map((found) => found.replace(" ", ""))
+    .find((found) => found !== area.pin);
+  if (pin) return other(pin);
+  // The area's own name may hold a city: "Delhi Gate" isn't Delhi.
+  const isCity = citiesIn(own).some(({ name }) => words(name) === own);
+  let left = ` ${words(all)} `.replace(/ (?:delhi )?ncr /g, " | ");
+  if (own && !isCity) left = left.replaceAll(` ${own} `, " | ");
+  for (const { name, city } of citiesIn(left.replaceAll("|", "x")))
+    if (
+      alsoCity.test(city)
+        ? !pinFits(city, area.pin)
+        : !ownCities.some((mine) => mine.city === city)
+    )
+      return other(
+        name,
+        ownCities.length ? rest.split(",")[0]?.trim() || area.pin : area.pin,
+      );
+  for (const state of Object.keys(statePrefixes))
+    if (left.includes(` ${state} `) && !pinFits(state, area.pin))
+      return other(
+        state.replace(/\b\p{L}/gu, (letter) => letter.toUpperCase()),
+      );
+  // A digit of another script could be a PIN this can't check.
+  if (
+    /(?!\d)\p{Nd}/u.test(all) ||
+    unsettled.test(all) ||
+    signIn.test(words(all))
+  )
+    return { says: "nothing" };
+  const names = kept(provider, header)
+    .flatMap((part) => part.split(/[\n,⌄|•·]| [-–] /))
+    .map((part) => words(part).replace(/^deliver(?:y|ing)? (?:to|in)\b ?/, ""));
+  const named =
+    !names.some((part) => prompt.test(part)) &&
+    names.some(
+      (part) =>
+        /\p{L}{2}/u.test(part) &&
+        ![label, time, region].some((known) => known.test(part)),
+    );
+  return named ? { says: "place", text: header.text } : { says: "nothing" };
+}

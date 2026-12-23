@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PROVIDERS, type Provider } from "../capture.ts";
+import {
+  CUT,
+  comparedText,
+  type Header,
+  parseHeader,
+  placeOf,
+} from "../confirm-area.ts";
+
+const area = { locality: "Sector 5, Gurugram, Haryana", pin: "122009" };
+const header = (...parts: string[]): Header => ({
+  text: parts.join("\n"),
+  label: "",
+  parts,
+});
+const says = (text: string | Header | null, place = area, at?: Provider) =>
+  (at ? [at] : PROVIDERS).map((provider) =>
+    placeOf(
+      provider,
+      typeof text === "string" ? header(...text.split("\n")) : text,
+      place,
+    ),
+  );
+
+/** Every part that may be left out of the comparison, per store. Nothing else may. */
+const cutParts: Record<Provider, string[]> = {
+  blinkit: ["Delivery in 8 minutes", "Delivery in 16 mins"],
+  zepto: [
+    "8 mins",
+    "1 min",
+    "12 MINS",
+    "Delivery in 8 minutes",
+    "Delivery in 16 mins",
+  ],
+  instamart: ["8 mins", "1 min", "12 MINS"],
+  bigbasket: [],
+  jiomart: [],
+  "amazon-now": [],
+  "flipkart-minutes": ["In 8 mins", "8 mins", "1 min", "12 MINS"],
+};
+test("only the listed delivery times are left out when two headers are compared", () => {
+  const some = [
+    ...new Set(Object.values(cutParts).flat()),
+    "Delivery in 8 minutes to Sector 5",
+    "8 mins away",
+    "Home",
+    "25 - 30 mins",
+    "8",
+    "mins",
+    "Delivery in",
+  ];
+  for (const provider of PROVIDERS) {
+    assert.equal(!!CUT[provider], cutParts[provider].length > 0, provider);
+    const plain = comparedText(provider, header("Home", "Sector 5"));
+    for (const part of some)
+      assert.equal(
+        comparedText(provider, header("Home", part, "Sector 5")) === plain,
+        cutParts[provider].includes(part),
+        `${provider}: ${part}`,
+      );
+  }
+});
+
+test("a cut part never holds a place, and every other letter counts", () => {
+  for (const provider of PROVIDERS) {
+    for (const part of cutParts[provider])
+      assert.deepEqual(says(part, area, provider), [{ says: "nothing" }]);
+    const plain = comparedText(provider, header("Home", "Sector 5"));
+    for (const changed of [
+      header("Home", "Sector 6"),
+      header("Home", "sector 5"),
+      header("Home", "Sector 5 "),
+      header("Home", "Sector 5."),
+      header("Work", "Sector 5"),
+      header("Home Sector 5"),
+      { ...header("Home", "Sector 5"), label: "Sector 5" },
+    ])
+      assert.notEqual(comparedText(provider, changed), plain, provider);
+  }
+});
+
+test("a header that names a place and speaks against nothing can be asked about, whole and unchanged", () => {
+  for (const text of [
+    "Home\nSector 5",
+    "8 mins\nHome - Flat 1, Sample Heights",
+    "Deliver to\nDLF Phase 5",
+    "Sector 5, Gurgaon",
+    "Sector 5, Gurugram, Haryana, India",
+    "Sector 5, Delhi NCR",
+    "Sample Colony 122009",
+    "Sample Colony 122 009",
+  ])
+    for (const place of says(text))
+      assert.deepEqual(place, { says: "place", text }, text);
+});
+
+test("no yes without a place in the header", () => {
+  for (const text of [
+    "Select Location",
+    "Home",
+    "Work",
+    "Other",
+    "Deliver to",
+    "Delivery in 25 - 30 mins",
+    "Delivery tomorrow, 7 am",
+    "Detecting your location",
+    "Something went wrong",
+    "Not here yet\nSample Colony",
+    "Sample Colony\nLog in",
+    "Please select your delivery address",
+    "Add your location\nTo see items in your area",
+    "India",
+    "122009",
+    "Sample Colony १२२००९",
+  ])
+    for (const place of says(text))
+      assert.deepEqual(place, { says: "nothing" }, text);
+  for (const place of says(null)) assert.deepEqual(place, { says: "nothing" });
+  assert.deepEqual(
+    placeOf("zepto", header("Sample Colony"), { pin: "122009" }),
+    { says: "nothing" },
+  );
+});
+
+test("another PIN, city or state never gets a yes, also when only a part of it shows", () => {
+  for (const [text, shown, ours] of [
+    ["Sector 5 560001", "560001", "122009"],
+    ["Sector 5, Gurugram 560 001", "560001", "122009"],
+    ["122009\n560001", "560001", "122009"],
+    ["Sector 5, Noida", "Noida", "Gurugram"],
+    ["Sector 5 Greater Noida", "Greater Noida", "Gurugram"],
+    ["Sector 5, Gurugram\nNew Delhi", "New Delhi", "Gurugram"],
+    ["Sector 5, Kerala", "Kerala", "122009"],
+  ] as const)
+    for (const place of says(text))
+      assert.deepEqual(place, { says: "other", shown, ours }, text);
+  const hidden = { ...header("Sector 5"), label: "Sector 5, Noida" };
+  for (const place of says(hidden)) assert.equal(place.says, "other");
+});
+
+test("cities with two names and areas named after a city are no contradiction", () => {
+  for (const [locality, pin, text] of [
+    ["Indiranagar, Bangalore", "560038", "Indiranagar, Bengaluru"],
+    ["Karol Bagh, New Delhi", "110005", "Karol Bagh, Delhi"],
+    ["Karol Bagh", "110005", "Karol Bagh, New Delhi"],
+    ["Delhi Gate, Ajmer", "305001", "Delhi Gate, Ajmer"],
+    ["Sector 17, Chandigarh", "160017", "Sector 17, Chandigarh, Punjab"],
+    ["Vashi, Navi Mumbai", "400703", "Vashi, Navi Mumbai"],
+    ["Lalbagh, Mysuru", "570001", "Lalbagh, Mysore"],
+  ] as const)
+    for (const place of says(text, { locality, pin }))
+      assert.equal(place.says, "place", text);
+  for (const [locality, pin, text] of [
+    ["Delhi Gate, Ajmer", "305001", "Delhi Gate, Delhi"],
+    ["Vashi, Navi Mumbai", "400703", "Vashi, Mumbai"],
+    ["Mumbai Naka, Nashik", "422001", "Mumbai Naka, Mumbai"],
+    ["Mumbai, Maharashtra", "400001", "Navi Mumbai"],
+  ] as const)
+    for (const place of says(text, { locality, pin }))
+      assert.equal(place.says, "other", text);
+});
+
+test("only a whole answer of the page is a header", () => {
+  const good = { text: " Sector 5 ", label: "", parts: ["Sector 5"] };
+  assert.deepEqual(parseHeader(JSON.stringify(good)), {
+    ...good,
+    text: "Sector 5",
+  });
+  for (const bad of [
+    "",
+    "null",
+    "{",
+    "[]",
+    JSON.stringify({ ...good, text: " " }),
+    JSON.stringify({ ...good, parts: "Sector 5" }),
+    JSON.stringify({ ...good, parts: [1] }),
+    JSON.stringify({ ...good, label: undefined }),
+  ])
+    assert.equal(parseHeader(bad), null, bad);
+});
