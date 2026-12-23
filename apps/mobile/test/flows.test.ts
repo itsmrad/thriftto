@@ -1640,9 +1640,10 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
 });
 
 /** Zepto's page in the setup or opened by the user, with every look the app takes at it. */
-function zeptoPage(props: Record<string, unknown> = {}) {
+function zeptoPage(props: Record<string, unknown> = {}, dev = false) {
   const uri = "https://www.zepto.com/";
   const looks: boolean[] = [];
+  const scripts: string[] = [];
   const searches: Parameters<typeof startSearch>[0][] = [];
   const done = test.mock.fn();
   const screen = renderScreen(
@@ -1666,16 +1667,19 @@ function zeptoPage(props: Record<string, unknown> = {}) {
       "./capture.bundle": require("../capture.bundle.ts"),
     },
     "StorePage",
-    false,
+    dev,
     {
-      injectJavaScript: (script: string) =>
-        looks.push(/"check":true/.test(script)),
+      injectJavaScript: (script: string) => {
+        scripts.push(script);
+        looks.push(/"check":true/.test(script));
+      },
     },
   );
   const web = () => screen.find("web").props;
   return {
     ...screen,
     looks,
+    scripts,
     searches,
     done,
     web,
@@ -6801,4 +6805,20 @@ test("every amount in the cart can drop below its label at large text, whole, an
   );
   assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
   act(() => renderer.unmount());
+});
+
+test("Done on a page the store moved on to runs no script that traces the page", () => {
+  const zepto = zeptoPage({}, true);
+  zepto.load();
+  assert.match(zepto.scripts.at(-1) ?? "", /trace:/);
+  zepto.answer("manual");
+  const url = `${zepto.uri}item/1`;
+  act(() => {
+    zepto.web().onShouldStartLoadWithRequest({ url, isTopFrame: true });
+  });
+  zepto.load(url);
+  zepto.press("Done with Zepto");
+  assert.ok(zepto.scripts.at(-1)?.includes(JSON.stringify(url)));
+  assert.doesNotMatch(zepto.scripts.at(-1) ?? "", /trace:/);
+  act(() => zepto.renderer.unmount());
 });

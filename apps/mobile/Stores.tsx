@@ -652,6 +652,7 @@ export function StorePage({
     setUri(page.uri);
     setNotice("");
     setRetry(false);
+    setAskedAt(undefined);
     setUntold(false);
     setLoaded(false);
     setAttempt(attempt + 1);
@@ -710,7 +711,7 @@ export function StorePage({
       setNotice(`Checking ${locality} on ${name}…`);
     }
     storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
+      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
   useEffect(() => {
@@ -732,6 +733,8 @@ export function StorePage({
   }, [syncing, name, page.provider, point]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [retry, setRetry] = useState(false);
+  /** The page that asked Minutes' price check for a sign-in. */
+  const [askedAt, setAskedAt] = useState<string>();
   function finish(pinNotShown = false) {
     if (verification.current || (!loaded && !background) || settled.current)
       return;
@@ -743,6 +746,7 @@ export function StorePage({
     if (sync) accepted?.(pinNotShown);
     if (sync && !pinNotShown) synced?.();
     setRetry(false);
+    setAskedAt(undefined);
     setNotice("Checking for prices…");
     let moved = false;
     verification.current = startSearch({
@@ -774,6 +778,8 @@ export function StorePage({
           if (!background && instamartRefused(provider, outcome))
             return pause();
           setRetry(state === "retry" || state === "login");
+          if (state === "login" && provider === "flipkart-minutes")
+            setAskedAt("url" in outcome ? outcome.url : MINUTES_SIGN_IN);
           setNotice(
             outcome.status === "attention" &&
               (outcome.reason === "quickService" || stopped(outcome))
@@ -1254,7 +1260,22 @@ export function StorePage({
               </Button>
             </>
           )}
+          {!!askedAt && (
+            <Button
+              accessibilityLabel="Sign in to Flipkart for Minutes prices"
+              onPress={() =>
+                openPage?.({
+                  provider: page.provider,
+                  uri: askedAt,
+                  mode: "connect",
+                })
+              }
+            >
+              <Text style={s.action}>Sign in to Flipkart</Text>
+            </Button>
+          )}
           {guest &&
+            !askedAt &&
             // Amazon Now's script can't press anything on the addresses its place is set at.
             page.provider !== "amazon-now" &&
             (page.provider !== "flipkart-minutes" ||
@@ -1903,7 +1924,12 @@ export function ConnectStores({
     const result = results[provider];
     // Minutes asked for this sign-in: open the page that asked, never Flipkart's front page.
     // With that page not at hand, its sign-in form: the address page has no way to sign in.
-    if (provider === "flipkart-minutes" && access === "login")
+    // A search can ask while the store stays connected.
+    if (
+      provider === "flipkart-minutes" &&
+      (access === "login" ||
+        (typeof result === "object" && connectionState(result) === "login"))
+    )
       return open({
         provider,
         uri:

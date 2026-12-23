@@ -222,7 +222,7 @@ function run(provider: Provider, mode = "match") {
     );
   if (mode === "unknown") chip.remove();
   const row = saved
-    ? `<div data-testid="saved-address">${area.pin}</div>`
+    ? `<div data-testid="saved-address">${area.locality}, ${area.pin}</div>`
     : mode === "basket-picker"
       ? `<div class="chakra-modal__body"><div><div><p class="chakra-text">${area.pin}</p><p class="chakra-text">Sample City</p></div><div><p class="chakra-text">${area.pin}, Wrong Street</p><p class="chakra-text">Other City</p></div></div></div>`
       : mode === "jiomart"
@@ -248,13 +248,13 @@ function run(provider: Provider, mode = "match") {
     const guest = mode === "preview-guest";
     document.body.insertAdjacentHTML(
       "beforeend",
-      `<section><input placeholder="Search by area, street name, pin code"><p>Saved addresses</p><div>${guest ? "Login to see saved addresses" : `Sample City ${area.pin}`}</div></section>`,
+      `<section><input placeholder="Search by area, street name, pin code"><p>Saved addresses</p><div>${guest ? "Login to see saved addresses" : `${area.locality}, Sample City ${area.pin}`}</div></section>`,
     );
     const section = document.querySelector("section");
     if (mode === "preview-ambiguous")
       section?.insertAdjacentHTML(
         "beforeend",
-        `<div>Another Area ${area.pin}</div>`,
+        `<div>${area.locality}, Another Street ${area.pin}</div>`,
       );
     section?.querySelector("div")?.addEventListener("click", () => {
       actions.push("select");
@@ -2469,6 +2469,232 @@ test("under a sheet over the page a place is never taken and never left unproven
       look(proven, layer("rgba(0, 0, 0, 0)"), check),
       "synced",
       `${check}`,
+    );
+  }
+});
+
+/** One look at a page whose header proves the place, with `body` below it. */
+function looked(
+  provider: Provider,
+  body: string,
+  header = true,
+  pathname = "/",
+  moved = false,
+) {
+  const place = "Sector 5, Gurugram, Haryana 122009";
+  const page = layout(
+    `${header ? `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">${place}</div></header>` : ""}${body}`,
+  );
+  const posted: string[] = [];
+  const pressed = test.mock.fn();
+  page.document.addEventListener("click", pressed, true);
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  let looks = 0;
+  runInNewContext(locationScript, {
+    ...page,
+    window,
+    top: window,
+    location: {
+      href: "https://example.com/",
+      origin: "https://example.com",
+      pathname,
+    },
+    target: {
+      moved,
+      provider,
+      pin: "122009",
+      locality: "Sector 5, Gurugram",
+      url: "https://example.com/",
+      token: "test",
+      check: true,
+    },
+    setTimeout: (fn: () => void) => {
+      assert.ok(++looks < 60);
+      fn();
+    },
+  });
+  assert.equal(pressed.mock.callCount(), 0);
+  return posted.at(-1)?.replace("thriftto-location:test:", "");
+}
+
+test("a visible check or refusal wins over a header that proves the place, at every store", () => {
+  const sheet = (words: string, attrs: string) =>
+    `<div ${attrs} box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${words}</div>`;
+  for (const provider of PROVIDERS) {
+    assert.equal(
+      looked(provider, sheet("Complete the puzzle", 'class="h-captcha"')),
+      "captcha",
+      provider,
+    );
+    assert.equal(
+      looked(provider, '<div class="g-captcha">Complete the puzzle</div>'),
+      "captcha",
+      provider,
+    );
+    assert.equal(
+      looked(
+        provider,
+        `<p box="20 100 150 40">Milk ₹27</p>${sheet("Access denied", 'role="dialog"')}`,
+      ),
+      "blocked",
+      provider,
+    );
+    // The badge of an unseen check is no check.
+    assert.equal(
+      looked(
+        provider,
+        '<div class="grecaptcha-badge" box="300 700 90 60">privacy</div>',
+      ),
+      "synced",
+      provider,
+    );
+  }
+});
+
+test("a number on the page proves no place without the store's delivery header", () => {
+  assert.notEqual(
+    looked(
+      "flipkart-minutes",
+      '<main><h1 box="0 0 400 40">Product code</h1><p box="20 60 230 44">122009</p></main>',
+      false,
+    ),
+    "synced",
+  );
+  // In the header it still does.
+  assert.equal(
+    looked(
+      "flipkart-minutes",
+      '<header box="0 0 400 60"><p box="20 10 230 40">122009</p></header>',
+      false,
+    ),
+    "synced",
+  );
+});
+
+/** The set-up, not "Done", on a saved-address page at Minutes: what was pressed and how it ended. */
+function setUp(body: string) {
+  const page = layout(body);
+  const posted: string[] = [];
+  const pressed: string[] = [];
+  page.document.addEventListener(
+    "click",
+    (event) => pressed.push((event.target as Element).id),
+    true,
+  );
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+  };
+  let looks = 0;
+  runInNewContext(locationScript, {
+    ...page,
+    window,
+    top: window,
+    location: { href: "https://example.com/", pathname: "/" },
+    target: {
+      provider: "flipkart-minutes",
+      pin: "400001",
+      locality: "Sample Area, Sample City",
+      url: "https://example.com/",
+      token: "test",
+      check: false,
+    },
+    setTimeout: (fn: () => void) => {
+      assert.ok(++looks < 60);
+      fn();
+    },
+  });
+  return { pressed, state: posted.at(-1)?.split(":").at(-1) };
+}
+
+test("nothing is chosen for a guest, and only a row of our own area is pressed", () => {
+  const sheet = (inside: string) =>
+    `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${inside}</div>`;
+  const cue = "<p box='20 260 300 30'>Login to see saved addresses</p>";
+  const button = (words: string) =>
+    `<div role="button" id="row" box="20 300 300 60">${words}</div>`;
+  const saved = (words: string) =>
+    `<div data-testid="saved-address" id="row" box="20 300 300 60">${words}</div>`;
+  const ours = "Sample Area, Sample City 400001";
+  for (const [name, inside] of [
+    [
+      "a guest's button that agrees",
+      cue + button("Use 400001 and accept terms"),
+    ],
+    ["a guest's saved row", cue + saved(ours)],
+    ["a button that agrees", button("Use 400001 and accept terms")],
+    ["another area with our PIN", saved("Other Area, Sample City 400001")],
+  ] as const) {
+    const result = setUp(sheet(inside));
+    assert.deepEqual(result.pressed, [], name);
+    assert.equal(result.state, "manual", name);
+  }
+  // Signed in, the user's own row is still pressed.
+  assert.deepEqual(setUp(sheet(saved(ours))).pressed, ["row"]);
+});
+
+test("a sign-in page never counts as placed, whatever its header says", () => {
+  for (const provider of Object.keys(headers) as Provider[]) {
+    for (const path of ["/user/login", "/login", "/x/sign-in/"]) {
+      assert.equal(
+        looked(provider, "<p>₹27</p>", true, path),
+        "login",
+        `${provider} ${path}`,
+      );
+    }
+  }
+});
+
+test("a sheet over the page leaves nothing synced, a harmless one too", () => {
+  const sheet =
+    '<div box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255,255,255)">Download app</div>';
+  for (const provider of Object.keys(headers) as Provider[])
+    assert.equal(
+      looked(provider, `<p box="0 120 150 40">Milk ₹27</p>${sheet}`),
+      "manual",
+      provider,
+    );
+});
+
+test("a refusal or a check ends a moved page without loading it again", () => {
+  for (const [body, state] of [
+    [
+      '<div class="h-captcha" box="0 300 400 350">Complete the puzzle</div>',
+      "captcha",
+    ],
+    [
+      '<p box="0 100 150 40">Milk ₹27</p><div box="0 0 400 800" role="dialog" style="position:fixed;z-index:10;background-color:rgb(255,255,255)">Request blocked</div>',
+      "blocked",
+    ],
+  ] as const)
+    assert.equal(looked("zepto", body, false, "/item/1", true), state, body);
+});
+
+test("a page the store moved on to proves the place only by its delivery header", () => {
+  const header = (provider: Provider, place: string) =>
+    `<header box="0 0 400 60"><div ${headers[provider]} box="20 10 300 40">${place}</div></header>`;
+  const moved = (provider: Provider, body: string) =>
+    looked(provider, body, false, "/item/1", true);
+  for (const provider of Object.keys(headers) as Provider[]) {
+    for (const words of ["122009", "Deliver to 122009"])
+      assert.notEqual(
+        moved(provider, `<main><p box="20 60 230 44">${words}</p></main>`),
+        "synced",
+        `${provider} ${words}`,
+      );
+  }
+  // Instamart's header is judged by its whole address already.
+  for (const provider of ["zepto", "blinkit", "flipkart-minutes"] as const) {
+    assert.equal(
+      moved(provider, header(provider, "Sector 9, Gurugram, Haryana 122009")),
+      "manual",
+      provider,
+    );
+    assert.equal(
+      moved(provider, header(provider, "Sector 5, Gurugram, Haryana 122009")),
+      "synced",
+      provider,
     );
   }
 });
