@@ -96,7 +96,7 @@ test("spacing and radii come from core", () => {
 });
 
 test("selected text stays readable and the cursor stays strong", () => {
-  const all = ["App", "Assistant", "Shop"].map((name) => {
+  const all = ["App", "Assistant", "MapPicker", "Shop"].map((name) => {
     const source = readFileSync(
       new URL(`../${name}.tsx`, import.meta.url),
       "utf8",
@@ -109,5 +109,5 @@ test("selected text stays readable and the cursor stays strong", () => {
     assert.equal(count("selectionHandleColor={c.ivory}"), inputs, name);
     return inputs;
   });
-  assert.deepEqual(all, [3, 1, 3]);
+  assert.deepEqual(all, [3, 1, 3, 3]);
 });
