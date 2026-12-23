@@ -960,6 +960,14 @@ test("a location question that was answered once is not answered again by the se
   });
   assert.deepEqual(tries, { bigbasket: [true, false], swiggy: [true, false] });
 });
+test("a store whose try was cut off by leaving the app gets no answer to its location question in the new try", async (t) => {
+  const tries = await placedTries(t, async (ui) => {
+    await ui.appState("background");
+    await ui.tick(11_000);
+    await ui.appState("active");
+  });
+  assert.deepEqual(tries, { bigbasket: [true, false], swiggy: [true, false] });
+});
 test("a store that refuses gets no second try at its location question", async (t) => {
   const tries = await placedTries(t, (_, web) =>
     act(async () =>

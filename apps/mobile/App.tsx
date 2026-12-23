@@ -2302,6 +2302,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                   !recheck &&
                   // A lost place is set again by the app, not by the user.
                   !placing.includes(provider) &&
+                  // The app was left during its try: by now that may be long ago.
+                  !cut.includes(provider) &&
                   !shared.current.has(`${runId}:${provider}`),
               }}
               pin={area.pin}
