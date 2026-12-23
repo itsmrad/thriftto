@@ -149,7 +149,17 @@ async function inject(page, script) {
   return results[0];
 }
 
-async function locationReplay(page, provider, chip, url) {
+/**
+ * After our entry is tapped, BigBasket takes the place by itself (seen at the store on 23 Dec 2026). At Instamart that
+ * moment was never seen; no confirm card was recorded at either. `card` is that made-up card, under a header that doesn't
+ * say "Login": it may be a saved address, so its button stays the user's and the step has to end.
+ */
+const takesItself = (provider) =>
+  provider === "bigbasket" || provider === "instamart";
+
+async function locationReplay(page, provider, chip, url, card = false) {
+  // Blinkit was seen to take a row without a confirm step.
+  const direct = provider === "blinkit" || (takesItself(provider) && !card);
   const saved = provider === "amazon-now" || provider === "flipkart-minutes";
   const pin = provider === "instamart" ? "400001" : "0".repeat(6);
   // Blinkit's rows and header show the area with its city, never a PIN.
@@ -157,7 +167,7 @@ async function locationReplay(page, provider, chip, url) {
   const locality = named ? "Sample Area, Sample City" : "Sample Area";
   const row = named
     ? `<button class="LocationSearchList__LocationListContainer-a"><div class="LocationSearchList__LocationDetailContainer-b"><div class="LocationSearchList__LocationLabel-c">Sample Area</div><div>Sample City, India</div></div></button>`
-    : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}</button>`;
+    : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}${provider === "bigbasket" ? `, ${locality}, India` : ""}</button>`;
   await load(
     page,
     url,
@@ -166,10 +176,10 @@ async function locationReplay(page, provider, chip, url) {
       ${saved ? "" : '<input placeholder="Search locality">'}
       ${row}
       <button type="button" hidden>Confirm location</button>
-    </div>`,
+    </div>${provider === "instamart" ? '<button data-testid="user-account-icon">Account</button>' : ""}`,
   );
   await page.evaluate(
-    ({ saved, header, later, atOnce }) => {
+    ({ saved, header, later, direct }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -190,7 +200,7 @@ async function locationReplay(page, provider, chip, url) {
       };
       choice.onclick = () => {
         window.steps.push("choose");
-        if (atOnce) take();
+        if (direct) take();
         else confirm.hidden = false;
       };
       confirm.onclick = () => {
@@ -201,10 +211,9 @@ async function locationReplay(page, provider, chip, url) {
     // Instamart's header has to name the area as well as the PIN.
     {
       saved,
-      // What stood there before the typing is no result at Instamart, Zepto and Blinkit.
-      later: ["instamart", "zepto", "blinkit"].includes(provider),
-      // Blinkit was seen to take a row without a confirm step.
-      atOnce: named,
+      direct,
+      // What stood there before the typing is no result at these stores.
+      later: ["instamart", "zepto", "blinkit", "bigbasket"].includes(provider),
       header: named
         ? `${locality}, India`
         : provider === "instamart"
@@ -227,12 +236,12 @@ async function locationReplay(page, provider, chip, url) {
   // Saved addresses are never pressed, so nothing is proven.
   assert.equal(
     message,
-    `thriftto-location:replay:${!saved ? "synced" : provider === "amazon-now" ? "manual" : "unknown"}`,
+    `thriftto-location:replay:${card ? "manual" : !saved ? "synced" : provider === "amazon-now" ? "manual" : "unknown"}`,
   );
   assert.deepEqual(await page.evaluate(() => window.steps), [
     "open",
     ...(saved ? [] : [provider === "jiomart" ? pin : locality]),
-    ...(saved ? [] : named ? ["choose"] : ["choose", "confirm"]),
+    ...(saved ? [] : direct || card ? ["choose"] : ["choose", "confirm"]),
   ]);
   if (saved)
     await page.evaluate(() => {
@@ -1405,5 +1414,20 @@ for (const engine of [chromium, webkit]) {
         page.setDefaultTimeout(12000);
         await replay(page, store);
       });
+    for (const { store, chip, href } of stores.filter((s) =>
+      takesItself(s.store),
+    ))
+      await t.test(
+        `${store}: a card after our entry is the user's`,
+        async (t) => {
+          const page = await context.newPage();
+          t.after(() => page.close());
+          // The app itself waits 22 seconds.
+          page.setDefaultTimeout(22000);
+          const started = Date.now();
+          await locationReplay(page, store, chip, href, true);
+          t.diagnostic(`ended after ${Date.now() - started} ms`);
+        },
+      );
   });
 }
