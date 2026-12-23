@@ -1,5 +1,5 @@
 import { searchIdentity } from "@thriftto/capture";
-import { NOW_HOME, nowListing } from "./bridge.ts";
+import { asAddress, NOW_HOME, nowListing } from "./bridge.ts";
 import {
   confirmPin,
   mediaUrl,
@@ -399,6 +399,7 @@ const REASONS = [
   "price_unreadable",
   "not_quick",
   "two_alike",
+  "too_slow",
   "not_deliverable",
   "another_place",
   "quantity_limit",
@@ -548,16 +549,18 @@ export function startCheckout(options: {
         ? undefined
         : ((offer && listingFor(offer)) ??
           (item.provider === "amazon-now"
-            ? // A page's address has %27 where encodeURIComponent leaves an apostrophe.
-              nowListing(`${item.label} ${item.pack}`).replaceAll("'", "%27")
+            ? nowListing(`${item.label} ${item.pack}`)
             : item.provider === "zepto"
-              ? searchUrl("zepto", item.label).replaceAll("'", "%27")
+              ? searchUrl("zepto", item.label)
               : undefined));
     return {
       id: item.key,
       kind: "cart" as const,
       provider: item.provider,
-      url: listing ?? item.productUrl,
+      // A saved search-only item keeps the address it was saved under: the page writes it its own way.
+      url:
+        listing ??
+        (item.searchOnly ? asAddress(item.productUrl) : item.productUrl),
       productId: item.productId,
       pack: item.pack,
       ...(listing ? { label: item.label } : {}),

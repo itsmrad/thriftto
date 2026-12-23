@@ -916,6 +916,111 @@ test("Instamart's kept search page closes before its setup goes on", async (t) =
   assert.deepEqual(syncing(ui), ["www.swiggy.com"]);
 });
 
+/**
+ * Sets the first place. The first try of each store that has a location question of its own ends as `end`
+ * says, and `next` follows each other page; it returns which of their tries were told that the place was just set.
+ */
+async function placedTries(t, end, next) {
+  const ui = await launch(t, true);
+  await pickArea(ui);
+  const tries = { bigbasket: [], swiggy: [] };
+  for (let i = 0; i < 80; i++) {
+    const web = ui
+      .webs()
+      .find((web) => web.injectedJavaScript?.includes("location-ready"));
+    if (!web) {
+      await ui.tick(0);
+      continue;
+    }
+    const script = await ui.load(web);
+    const target = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    const store = Object.keys(tries).find((name) => hostOf(web).includes(name));
+    if (store) tries[store].push(!!target.placed);
+    if (store && tries[store].length === 1) await end(ui, web, target.token);
+    else {
+      await ui.send(web, `thriftto-location:${target.token}:address`);
+      await next?.(ui);
+    }
+  }
+  return tries;
+}
+const pageError = (_, web) =>
+  act(async () => web.onError({ nativeEvent: { url: web.source.uri } }));
+for (const [name, end] of [
+  ["failed to load", pageError],
+  ["stayed silent", (ui) => ui.tick(61_000)],
+])
+  test(`after a page that ${name}, the setup's second try may still answer the location question`, async (t) => {
+    assert.deepEqual(await placedTries(t, end), {
+      bigbasket: [true, true],
+      swiggy: [true, true],
+    });
+  });
+test("a location question that was answered once is not answered again by the setup's second try", async (t) => {
+  const tries = await placedTries(t, async (ui, web, token) => {
+    await ui.send(web, `thriftto-location:${token}:shared:0`);
+    await pageError(ui, web);
+  });
+  assert.deepEqual(tries, { bigbasket: [true, false], swiggy: [true, false] });
+});
+/** The user opens Blinkit's own page, which holds the set-up, and is back from it `ms` later. */
+async function hold(ui, ms) {
+  await openStores(ui);
+  await ui.press(/^Blinkit, Set location/);
+  await ui.appState("background");
+  await ui.tick(ms);
+  await ui.appState("active");
+  await ui.press("Close Blinkit");
+}
+for (const [when, ms, may] of [
+  ["just under five minutes", 299_999, true],
+  ["five minutes", 300_000, false],
+  ["ten hours", 36_000_000, false],
+]) {
+  const does = may ? "may still answer" : "doesn't answer";
+  test(`a store's first try ${when} after the place was chosen ${does} the location question`, async (t) => {
+    let first = true;
+    const tries = await placedTries(
+      t,
+      (ui, web, token) => ui.send(web, `thriftto-location:${token}:address`),
+      async (ui) => {
+        if (first) await hold(ui, ms);
+        first = false;
+      },
+    );
+    assert.deepEqual(tries, { bigbasket: [may], swiggy: [may] });
+  });
+  test(`a store's second try ${when} after the place was chosen ${does} the location question`, async (t) => {
+    let failed = 0;
+    const tries = await placedTries(t, async (ui, web) => {
+      await pageError(ui, web);
+      if (++failed === 2) await hold(ui, ms);
+    });
+    assert.deepEqual(tries, { bigbasket: [true, may], swiggy: [true, may] });
+  });
+}
+test("a store whose try was cut off by leaving the app for hours doesn't answer the location question in the new try", async (t) => {
+  const { bigbasket } = await placedTries(t, async (ui, web, token) => {
+    if (!hostOf(web).includes("bigbasket"))
+      return ui.send(web, `thriftto-location:${token}:address`);
+    await ui.appState("background");
+    // The phone stops the timers meanwhile.
+    t.mock.timers.setTime(Date.now() + 36_000_000);
+    await ui.appState("active");
+  });
+  assert.deepEqual(bigbasket, [true, false]);
+});
+test("a store that refuses gets no second try at its location question", async (t) => {
+  const tries = await placedTries(t, (_, web) =>
+    act(async () =>
+      web.onHttpError({
+        nativeEvent: { url: web.source.uri, statusCode: 403 },
+      }),
+    ),
+  );
+  assert.deepEqual(tries, { bigbasket: [true], swiggy: [true] });
+});
+
 test("an Instamart setup cut short after its place was accepted only checks prices again", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(null, { status: 404 }),
@@ -2476,7 +2581,15 @@ async function mappedZepto(t) {
   await ui.tick(0);
   return ui;
 }
-const isByYou = (ui) => ui.labels().some((label) => byYou.test(label));
+const byMap = /^Zepto, Connected.*Zepto’s map confirmed this area$/;
+/** Counted on a yes: the user's, or here the one the map gave. */
+const isByMap = (ui) => ui.labels().some((label) => byMap.test(label));
+test("a place that Zepto's map window proved isn't called the user's own yes", async (t) => {
+  const ui = await mappedZepto(t);
+  ui.label(byMap);
+  assert.match(ui.text(), /Zepto’s map confirmed this area/);
+  assert.doesNotMatch(ui.text(), /You confirmed this area/);
+});
 for (const [header, stands] of [
   ["Block B", true],
   ["Block C", false],
@@ -2484,7 +2597,7 @@ for (const [header, stands] of [
 ])
   test(`a place that Zepto's map window proved ${stands ? "counts" : "doesn't count"} after a restart when the header shows ${header}`, async (t) => {
     const ui = await mappedZepto(t);
-    assert.ok(isByYou(ui));
+    assert.ok(isByMap(ui));
     assert.doesNotMatch(JSON.stringify([...ui.saved]), /Block B/);
     const again = await restart(t, ui);
     await again.search();
@@ -2497,7 +2610,7 @@ for (const [header, stands] of [
       stands,
     );
     await openStores(again);
-    assert.equal(isByYou(again), stands);
+    assert.equal(isByMap(again), stands);
   });
 test("Zepto's map window proves the place also in a sync right after a restart", async (t) => {
   const ui = await unsureZepto(t);
@@ -2509,7 +2622,7 @@ test("Zepto's map window proves the place also in a sync right after a restart",
   await shows(again, "zepto", ["Block B"], "mapped");
   await again.capture("zepto", [milk("zepto", 0, 20)]);
   await again.tick(0);
-  assert.ok(isByYou(again));
+  assert.ok(isByMap(again));
 });
 test("a short header that Zepto's map window proved doesn't count any more once the user opened the page", async (t) => {
   const ui = await mappedZepto(t);
@@ -2537,7 +2650,7 @@ for (const [name, done] of [
       await ui.press("Close Zepto");
     }
     await ui.tick(0);
-    assert.equal(isByYou(ui), done);
+    assert.equal(isByMap(ui), done);
     assert.equal(!!JSON.parse(ui.saved.get(access)).byYou, done);
   });
 
@@ -6801,4 +6914,27 @@ test("a sign-in asked for on a page opened from the cart leaves the waiting set-
   if (has(ui, "Close cart")) await ui.press("Close cart");
   await runSetup(ui, placed);
   assert.equal(loadsByStore(ui).blinkit, blinkit);
+});
+
+test("an Instamart search for a name with an apostrophe reads its page", async (t) => {
+  const ui = await launch(t, false, ["instamart"]);
+  await ui.change("Search groceries", "lay's");
+  await ui.press("Compare prices");
+  const web = pageOf(ui, "swiggy");
+  // A page's own address has %27 where encodeURIComponent leaves an apostrophe.
+  const url = new URL(web.source.uri).href;
+  assert.match(url, /lay%27s$/);
+  assert.equal(
+    web.onShouldStartLoadWithRequest({ url, isTopFrame: true }),
+    true,
+  );
+  await act(async () => web.onLoadStart({ nativeEvent: { url } }));
+  assert.ok(
+    pageOf(ui, "swiggy"),
+    "the page was closed as if it had gone elsewhere",
+  );
+  assert.doesNotMatch(
+    ui.labels().join(),
+    /Instamart: The store page didn’t load/,
+  );
 });

@@ -170,7 +170,7 @@ test("a sheet that comes up between two units stops the second, though it only o
   );
 });
 
-test("Blinkit's second tap, which takes one too many back, is a tap like any other", async () => {
+test("Blinkit: two after one tap are told, and never followed by a second tap", async () => {
   const saved = readFileSync(
     new URL(
       "../../../packages/capture/test/fixtures/blinkit-product.html",
@@ -197,7 +197,7 @@ test("Blinkit's second tap, which takes one too many back, is a tap like any oth
   };
   const run = (options: Partial<Parameters<typeof add>[1]>) =>
     add(blinkit, { tapped: recount, ...options });
-  assert.deepEqual(await run({}), { taps: 2, added: 1, status: "added" });
+  assert.deepEqual(await run({}), { taps: 1, added: 0, status: "failed" });
   assert.deepEqual(
     await run({
       tapped: (page) => {
@@ -207,16 +207,5 @@ test("Blinkit's second tap, which takes one too many back, is a tap like any oth
     }),
     { taps: 1, added: 0, status: "failed" },
     "a sheet over it",
-  );
-  assert.deepEqual(
-    await run({
-      debug: true,
-      heard: (page, { type, phase }) => {
-        if (type === "thriftto-cart-trace" && phase === "after")
-          append(page, "<p>Access denied</p>");
-      },
-    }),
-    { taps: 1, added: 0, status: "failed" },
-    "a refusal",
   );
 });

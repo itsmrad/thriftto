@@ -567,8 +567,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     Partial<Record<Provider, { until: number; outcome: StoreResult }>>
   >({});
   const syncRun = useRef(0);
-  /** The setup run that follows the user's own choice of a place. */
-  const placedRun = useRef(-1);
+  /** The setup run that follows the user's own choice of a place, and when that was. */
+  const placedRun = useRef({ run: -1, at: 0 });
+  /** Location questions that a run has answered: its second try leaves them alone. */
+  const shared = useRef(new Set<string>());
   const [retried, setRetried] = useState<Provider[]>([]);
   /** Stores whose lost place is set again by itself: one try, and what fails is the user's to finish. */
   const [placing, setPlacing] = useState<Provider[]>([]);
@@ -638,6 +640,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     reset,
     unshown = [],
     byYou = [],
+    byMap = [],
     elsewhere = [],
     waking = [],
     inDoubt = [],
@@ -1462,7 +1465,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   function syncStores(first?: Visible, next = area, placed = false) {
     cancel();
     setRetried([]);
-    placedRun.current = placed ? syncRun.current : -1;
+    const at = Date.now();
+    placedRun.current = { run: placed ? syncRun.current : -1, at };
     setSynced([]);
     if (first) delete resting.current[first.provider];
     const rests = PROVIDERS.filter(
@@ -1496,7 +1500,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
         !rests.includes(provider),
     );
     if (first?.provider === "instamart" && visibleInstamart)
-      setPage({ ...setupPage(first.provider, "address"), placed });
+      setPage({
+        ...setupPage(first.provider, "address"),
+        ...(placed && { placed: at }),
+      });
     else if (first) providers.unshift(first.provider);
     for (const provider of providers) placedAgain.current.add(provider);
     setQueue(providers);
@@ -2295,7 +2302,13 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
               displayArea={area}
               page={{
                 ...setupPage(provider, "address"),
-                placed: placedRun.current === runId && !recheck && !retry,
+                ...(placedRun.current.run === runId &&
+                  !recheck &&
+                  // A lost place is set again by the app, not by the user.
+                  !placing.includes(provider) &&
+                  !shared.current.has(`${runId}:${provider}`) && {
+                    placed: placedRun.current.at,
+                  }),
               }}
               pin={area.pin}
               locality={area.locality}
@@ -2327,6 +2340,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                 complete();
                 if (moved) setDoubted((stores) => [...stores, provider]);
               }}
+              answering={() => shared.current.add(`${runId}:${provider}`)}
               accepted={(missing) =>
                 located.current.set(`${runId}:${provider}`, missing)
               }
@@ -2400,6 +2414,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           unshown={unshown}
           waking={waking}
           byYou={byYou}
+          byMap={byMap}
           differs={differs}
           elsewhere={elsewhere}
           looking={doubted}

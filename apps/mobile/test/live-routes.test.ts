@@ -3,9 +3,19 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { DOMParser, parseHTML } from "linkedom";
-import { bridge, canInspect, minutesLocationGate } from "../bridge.ts";
+import {
+  bridge,
+  canInspect,
+  minutesLocationGate,
+  nowListing,
+} from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
-import { amazonNowEntry, STORES } from "../capture.ts";
+import {
+  amazonNowEntry,
+  PROVIDERS,
+  type Provider,
+  STORES,
+} from "../capture.ts";
 import { sensitivePath } from "../paths.ts";
 import {
   ADDRESS_PAGES,
@@ -376,3 +386,46 @@ function fixture(
     },
   };
 }
+
+// The ways each store's page is known to write our address. The first is how any page does: `URL` has %27 for an apostrophe.
+const ownWays: Partial<Record<Provider, (page: string) => string[]>> = {
+  jiomart: (page) => [page.replaceAll("%20", "+")],
+  instamart: (page) => [
+    `${page}&custom_back=true`,
+    page.replace("?", "?custom_back=true&"),
+    `${page.replaceAll("%20", "+")}&custom_back=true`,
+  ],
+};
+
+for (const provider of PROVIDERS)
+  test(`${provider}: a search for a name with an apostrophe is read from the page's own address`, () => {
+    const query = "Zorblax's chips";
+    const now = provider === "amazon-now";
+    const url = now ? nowListing(query) : searchUrl(provider, query);
+    const page = new URL(url).href;
+    assert.equal(url, page, "asked for as the page writes it");
+    const read = (at: string) =>
+      (now
+        ? bridge("job", ADDRESS_PAGES[provider] as string, undefined, query)
+        : bridge("job", url)
+      ).commit(at);
+    for (const at of [page, ...(ownWays[provider]?.(page) ?? [])])
+      assert.equal(read(at), true, at);
+  });
+
+test("Amazon Now's other ways of writing a search, and Minutes' second address, keep the apostrophe", () => {
+  const query = "Zorblax's chips";
+  const now = nowListing(query);
+  const channel = () =>
+    bridge("job", ADDRESS_PAGES["amazon-now"] as string, undefined, query);
+  for (const at of [
+    now.replaceAll("%20", "+"),
+    now
+      .replace("Zorblax%27s%20chips", "Zorblax's%2520chips")
+      .replace("'", "%27"),
+  ])
+    assert.equal(channel().commit(at), true, at);
+  const fallback = minutesFallback(searchUrl("flipkart-minutes", query), 404);
+  assert.ok(fallback);
+  assert.equal(fallback, new URL(fallback).href);
+});

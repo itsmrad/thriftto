@@ -3,9 +3,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
-import { parseHTML } from "linkedom";
+import { DOMParser, parseHTML } from "linkedom";
 import { bridge, canInspect, nowListing } from "../bridge.ts";
-import { cartDebugScript, cartScript, coverScript } from "../capture.bundle.ts";
+import {
+  captureScript,
+  cartDebugScript,
+  cartScript,
+  coverScript,
+} from "../capture.bundle.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
 import {
   type AddResult,
@@ -964,8 +969,10 @@ test("Minutes waits for a settled stepper and surfaces store rejections instead 
     assert.ok(slot && alert);
     let clicks = 0;
     let elapsed = 0;
+    let clicked = 0;
     slot.onclick = () => {
       clicks++;
+      clicked = elapsed;
       slot.innerHTML = stepper;
     };
     const result = await runCart(
@@ -976,14 +983,17 @@ test("Minutes waits for a settled stepper and surfaces store rejections instead 
       undefined,
       (ms) => {
         elapsed = ms;
-        if (ms === 250) slot.innerHTML = add;
-        if (ms === 1750 && message !== "rollback") slot.innerHTML = stepper;
-        if (ms === 2000 && message !== "rollback") alert.textContent = message;
+        if (!clicks) return;
+        const after = ms - clicked;
+        if (after === 250) slot.innerHTML = add;
+        if (after === 1750 && message !== "rollback") slot.innerHTML = stepper;
+        if (after === 2000 && message !== "rollback")
+          alert.textContent = message;
       },
     );
     assert.equal(clicks, 1);
     assert.equal(result.reason ?? result.page ?? result.status, expected);
-    if (expected === "added") assert.ok(elapsed >= 3250);
+    if (expected === "added") assert.ok(elapsed - clicked >= 3250);
     else assert.equal(result.added, 0);
   }
 });
@@ -1285,7 +1295,7 @@ test("Blinkit icon-only stepper is readback only and requires one visible exact 
   }
 });
 
-test("Blinkit selected pack confirms a nested stepper or an exact cart delta, never a different total", async () => {
+test("Blinkit selected pack confirms a nested stepper or an exact cart delta, never a different total, and takes nothing out", async () => {
   for (const mode of ["stepper", "cart", "conflict", "hidden", "overshoot"]) {
     const { document, href, add, bar, params } = blinkitPage();
     let corrections = 0;
@@ -1310,48 +1320,12 @@ test("Blinkit selected pack confirms a nested stepper or an exact cart delta, ne
     const result = await runCart(document, href, params);
     assert.equal(
       result.status,
-      mode === "conflict" || mode === "hidden" ? "failed" : "added",
+      mode === "stepper" || mode === "cart" ? "added" : "failed",
       `${mode}: ${result.reason}`,
     );
-    assert.equal(corrections, mode === "overshoot" ? 1 : 0);
-  }
-});
-
-test("Blinkit's minus is left alone when it says an order, a payment or a consent", async () => {
-  for (const [says, corrections, around = "<div>"] of [
-    ["−", 1],
-    ["−", 1, '<div role="button">'],
-    // A tap on it reaches the button around it, too.
-    ["−", 0, '<div role="button" aria-label="Place order">'],
-    ["−", 0, '<div role="button"><b>Pay now</b>'],
-    ["<span>−</span><span>Place order</span>", 0],
-    ['<span aria-label="Accept the terms">−</span>', 0],
-    ["Pay now", 0],
-  ] as [string, number, string?][]) {
-    const { document, href, add, bar, params } = blinkitPage();
-    let pressed = 0;
-    add.onclick = () => {
-      bar.textContent = "View cart · 4 items · ₹212";
-      add.outerHTML = `${around}<button aria-label="Decrease quantity">${says}</button><div><span>2</span></div><div><button aria-label="Increase quantity">+</button></div></div>`;
-      const minus = document.querySelector("button");
-      const count = minus?.parentElement?.querySelector("div span");
-      assert.ok(minus && count);
-      minus.onclick = () => {
-        pressed++;
-        count.textContent = "1";
-        bar.textContent = "View cart · 3 items · ₹151";
-      };
-    };
-    const result = await runCart(document, href, params);
-    assert.equal(pressed, corrections, around + says);
-    // Two are in the store's cart then, and the app says so.
-    assert.deepEqual(
-      [result.status, result.reason, result.observed],
-      corrections
-        ? ["added", undefined, undefined]
-        : ["failed", "not_confirmed", 2],
-      around + says,
-    );
+    // Two after one tap: the basket may have held one before, so it is told and left alone.
+    if (mode === "overshoot") assert.equal(result.observed, 2);
+    assert.equal(corrections, 0);
   }
 });
 
@@ -1397,13 +1371,19 @@ test("a stale cart total never confirms an item the card has rolled back", async
   assert.ok(slot);
   const stepper = document.createElement("div");
   stepper.innerHTML = "<button>−</button><span>1</span><button>+</button>";
+  let elapsed = 0;
+  let clicked: number | undefined;
   add.onclick = () => {
+    clicked = elapsed;
     add.replaceWith(stepper);
     bar.textContent = "View cart · 3 items · ₹151";
   };
   const result = await runCart(document, href, params, [], undefined, (ms) => {
-    if (ms === 500) stepper.replaceWith(fresh);
+    elapsed = ms;
+    if (clicked !== undefined && ms - clicked === 500)
+      stepper.replaceWith(fresh);
   });
+  assert.ok(clicked !== undefined && fresh.isConnected);
   assert.equal(result.reason, "not_confirmed");
   assert.equal(result.added, 0);
 });
@@ -1451,8 +1431,11 @@ test("a refusal shown after the tap beats a drawn stepper on every store", async
     alert.textContent = before;
     document.body.append(alert);
     let clicks = 0;
+    let elapsed = 0;
+    let clicked = 0;
     add.onclick = () => {
       clicks++;
+      clicked = elapsed;
       add.outerHTML =
         "<div><button>−</button><span>1</span><button>+</button></div>";
     };
@@ -1463,7 +1446,8 @@ test("a refusal shown after the tap beats a drawn stepper on every store", async
       [],
       undefined,
       (ms) => {
-        if (ms === 2000) alert.innerHTML = after;
+        elapsed = ms;
+        if (clicks && ms - clicked === 2000) alert.innerHTML = after;
       },
     );
     assert.equal(clicks, 1);
@@ -2392,4 +2376,232 @@ test("Amazon Now's Add button is left alone when it also orders, agrees or subsc
   // The helper counts the presses: here there is none.
   for (const words of ["Subscribe", "Buy now", "I agree to the terms"])
     await assert.rejects(add(words), /0 !== 1/, words);
+});
+
+test("an Instamart item with an apostrophe in its name is added from the address its page really has", () => {
+  const chips = searchIdentity("instamart", "Zorblax's Chips", "50 g");
+  assert.ok(chips);
+  const cart = addToCart(
+    [],
+    review(pvid, {
+      ...chips,
+      provider: "instamart",
+      label: "Zorblax's Chips",
+      variant: "Zorblax's Chips",
+      pack: "50 g",
+      searchOnly: true,
+    }),
+  );
+  const [job] = fakeCheckout(cart, ["instamart"], "instamart").loads;
+  assert.ok(job?.kind === "cart");
+  const page = new URL(job.url).href;
+  assert.equal(bridge("add", job.url, job.productId).commit(page), true, page);
+});
+
+test("Minutes: a card whose link holds only the name is read in the search and added to the basket", async () => {
+  const productId = "SAMPLE1234567890";
+  const href = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  // Pack, price and "Add" stand beside the link, as in packages/capture/test/fixtures/flipkart-minutes-search.html.
+  const { document } = parseHTML(
+    `<html><body><div><div><div>500 ml</div></div><a href="/sample/p/itm0123456789abc?pid=${productId}&marketplace=HYPERLOCAL"><div><div>Sample Toned Milk</div><div>5 mins</div></div></a><div><div><div>₹27 </div></div><div id="slot"><div id="add">Add</div></div></div></div></body></html>`,
+  );
+  for (const el of [
+    ...document.querySelectorAll("*"),
+    document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+  ])
+    Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+      width: 40,
+      height: 20,
+    });
+  // The app's own reader of the search shows its price.
+  const said: string[] = [];
+  runInNewContext(`window.__thrifttoSettle=0;${captureScript}`, {
+    document,
+    window: {
+      ReactNativeWebView: { postMessage: (m: string) => said.push(m) },
+    },
+    URL,
+    URLSearchParams,
+    DOMParser,
+    Date: { now: () => 0 },
+    setTimeout: () => {},
+    getComputedStyle: () => ({
+      visibility: "visible",
+      textDecorationLine: "none",
+    }),
+    location: { href },
+  });
+  assert.equal(JSON.parse(said[0] ?? "{}").candidates?.[0]?.priceInr, "27");
+  let clicks = 0;
+  document.getElementById("add")?.addEventListener("click", () => {
+    clicks++;
+    const slot = document.getElementById("slot");
+    if (slot)
+      slot.innerHTML =
+        "<div><svg></svg><div><div><div>1</div></div></div><svg></svg></div>";
+  });
+  const result = await runCart(document, href, {
+    ...target,
+    productId,
+    label: "Sample Toned Milk",
+  });
+  assert.equal(result.reason ?? result.status, "added");
+  assert.equal(clicks, 1);
+});
+
+test("Minutes: only the Add that surely belongs to our product's card is pressed", async () => {
+  const href = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  const link = (pid: string, name: string) =>
+    `<a href="/sample/p/itm0123456789abc?pid=${pid}&marketplace=HYPERLOCAL"><div>${name}</div><div>5 mins</div></a>`;
+  const ours = link("SAMPLE1234567890", "Toned Milk");
+  const pack = "<div>500 ml</div>";
+  const price = "<div><div>₹27 </div></div>";
+  const add = '<div class="add">Add</div>';
+  const card = (...parts: string[]) => `<div>${parts.join("")}</div>`;
+  const good = card(pack, ours, card(price, add));
+  const other = card(
+    "<div>1 l</div>",
+    link("OTHER12345678901", "Other Milk"),
+    card("<div>₹50 </div>", add),
+  );
+  const extra =
+    "<div><div><i></i><div>₹25</div></div><div><b>XtraSaver</b></div></div>";
+  const old = "<s>₹30</s>";
+  for (const [what, html, taps] of [
+    ["one card", good, 1],
+    ["another product before and after it", other + good + other, 1],
+    [
+      "a struck price and a members' price",
+      good.replace("</a>", `</a>${old}${extra}`),
+      1,
+    ],
+    [
+      "only a members' price",
+      good.replace(price, extra.replace("₹25", "₹27")),
+      0,
+    ],
+    [
+      "two products in the smallest box",
+      card(pack, ours, link("OTHER12345678901", "Other Milk"), price, add),
+      0,
+    ],
+    [
+      "its own Add is missing, the next product has one",
+      card(card(pack, ours, price), other),
+      0,
+    ],
+    ["its own price is missing", card(card(pack, ours, add), other), 0],
+    [
+      "it is coming soon, a loose Add lies in the next box",
+      card(card(pack, ours, price, "<div>Coming soon</div>"), card(add)),
+      0,
+    ],
+    [
+      "it has no price and no Add, the next box has both",
+      card(card(pack, ours), card(price, add)),
+      0,
+    ],
+    [
+      "only the members' price is there",
+      card(card(pack, ours, extra, add), other),
+      0,
+    ],
+    ["two Adds", card(pack, ours, price, add, add), 0],
+    ["two prices", card(pack, ours, price, "<div>₹25</div>", add), 0],
+    ["two packs", card(pack, ours, "<div>1 l</div>", price, add), 0],
+    ["the Add lies loose on the page", pack + ours + price + add, 0],
+    ["another price than the one agreed to", good.replace("₹27", "₹28"), 0],
+    ["another pack", good.replace("500 ml", "1 l"), 0],
+    [
+      "an advertisement",
+      good.replace("<div>", "<div><div>AD</div><div>13%</div>"),
+      0,
+    ],
+    ["sold out", good.replace("</a>", "</a><div>Sold out</div>"), 0],
+    [
+      "a link to something else",
+      good.replace("</a>", '</a><a href="/offers">Offers</a>'),
+      0,
+    ],
+    [
+      "in the store's basket already",
+      good.replace(add, "<div><svg></svg><div>2</div><svg></svg></div>"),
+      0,
+    ],
+  ] as const) {
+    const { document } = parseHTML(`<html><body>${html}</body></html>`);
+    for (const el of [
+      ...document.querySelectorAll("*"),
+      document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+    ])
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 40,
+        height: 20,
+      });
+    const pressed: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(".add"))
+      el.onclick = () => {
+        let box: Element | null = el;
+        while (box && !box.querySelector("a")) box = box.parentElement;
+        pressed.push(box?.querySelector("a")?.textContent ?? "");
+        el.outerHTML = "<div><svg></svg><div>1</div><svg></svg></div>";
+      };
+    const result = await runCart(document, href, {
+      ...target,
+      productId: "SAMPLE1234567890",
+      label: "Toned Milk",
+    });
+    assert.deepEqual(pressed, taps ? ["Toned Milk5 mins"] : [], what);
+    assert.equal(result.status === "added", !!taps, what);
+  }
+});
+
+test("Minutes: every product the reader shows on the saved page can be added, each by its own button", async () => {
+  const href = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  const html = readFileSync(
+    new URL(
+      "../../../packages/capture/test/fixtures/flipkart-minutes-search.html",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  for (const [productId, label, pack, priceInr] of [
+    ["MLKEUGQGVYFKTHWZ", "Amul Taaza Toned Milk", "200 ml", "18"],
+    ["MLKEUJRSJAZUGXEG", "Amul Lactose Free Milk", "250 ml", "26"],
+    ["MLKGC3HYCBJADDFM", "Amul Cow Milk", "1 l", "82"],
+    ["MLKEUGQGCC8GMDUC", "Amul Gold Milk", "1 l", "86"],
+  ] as const) {
+    const { document } = parseHTML(html);
+    for (const el of [
+      ...document.querySelectorAll("*"),
+      document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+    ])
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 40,
+        height: 20,
+      });
+    const links = [...document.querySelectorAll("a")];
+    const pressed: (string | undefined)[] = [];
+    const adds = [...document.querySelectorAll<HTMLElement>("div")].filter(
+      (el) => !el.childElementCount && el.textContent === "Add",
+    );
+    assert.equal(adds.length, links.length);
+    adds.forEach((el, i) => {
+      el.onclick = () => {
+        pressed.push(
+          links[i]?.querySelector("a > div > div")?.textContent ?? "",
+        );
+        el.outerHTML = "<div><svg></svg><div>1</div><svg></svg></div>";
+      };
+    });
+    const result = await runCart(document, href, {
+      ...target,
+      productId,
+      label,
+      pack,
+      priceInr,
+    });
+    assert.deepEqual(pressed, [label]);
+    assert.equal(result.reason ?? result.status, "added", label);
+  }
 });
