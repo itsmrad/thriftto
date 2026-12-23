@@ -3768,6 +3768,29 @@ for (const state of ["captcha", "blocked"])
     if (state === "captcha") rows(ui, check);
     else refused(ui);
   });
+for (const [what, stop, words] of [
+  ["was refused", limited, refusal],
+  ["met a check", (ui, web) => placed(ui, web, "captcha"), check],
+])
+  test(`the search results say why a store that ${what} in its setup shows no prices`, async (t) => {
+    const ui = await syncEvery(t, stop);
+    const loads = ui.loads.length;
+    await ui.press("Close store list");
+    await ui.search();
+    const text = ui.text();
+    assert.match(text, /Your stores/);
+    assert.doesNotMatch(text, /Set location|Sign in to Flipkart/);
+    for (const provider of PROVIDERS) {
+      const { name } = STORES[provider];
+      const said =
+        provider === "instamart" && words === refusal
+          ? "Instamart is busy. Retry in a minute"
+          : `${name}: ${words}`;
+      assert.ok(text.includes(said), said);
+      ui.label(said);
+    }
+    assert.equal(ui.loads.length, loads, "the search asks none of them");
+  });
 test("a 429 in the place step is not followed by a price check", async (t) => {
   const ui = await syncEvery(t, limited);
   assert.deepEqual(loadsByStore(ui), each(1));
