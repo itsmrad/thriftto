@@ -2228,6 +2228,57 @@ for (const [name, parts, state, says] of [
     assert.ok(!ui.labels().some((label) => label.startsWith("Yes, ")));
   });
 
+for (const [reason, says] of [
+  ["captcha", "The store wants you to complete a check"],
+  ["blocked", "The store blocked this search"],
+]) {
+  test(`a yes ends when the next look meets a refusal (${reason}), and no new one is offered`, async (t) => {
+    const ui = await unsureZepto(t);
+    await sayYes(ui);
+    await visitZepto(ui);
+    await shows(ui, "zepto", undefined, reason);
+    await ui.tick(0);
+    assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+    ui.label(new RegExp(`^Zepto, ${says}`));
+    assert.ok(!has(ui, "Check Zepto’s place"));
+    assert.ok(!ui.labels().some((label) => label.startsWith("Yes, ")));
+    assert.deepEqual(syncing(ui), []);
+  });
+  test(`a yes ends with a refused search (${reason}): the refusal is shown, not the question`, async (t) => {
+    const ui = await unsureZepto(t);
+    await sayYes(ui);
+    await ui.press("Close store list");
+    await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+    await ui.capture("zepto", [], reason);
+    await openStores(ui);
+    ui.label(new RegExp(`^Zepto, ${says}`));
+    assert.ok(!has(ui, "Check Zepto’s place"));
+    assert.ok(!ui.labels().some((label) => byYou.test(label)));
+    assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+    assert.deepEqual(syncing(ui), []);
+  });
+}
+
+test("a yes for Instamart stays when it refuses a search, and the refusal is said first", async (t) => {
+  const ui = await launch(t, false, ["blinkit", "instamart"]);
+  await openStores(ui);
+  await ui.press("Open Instamart’s page");
+  await ui.press("Close Instamart");
+  await shows(ui, "swiggy", zeptoPlace);
+  await sayYes(ui, "instamart");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("swiggy", [], "blocked");
+  await openStores(ui);
+  ui.label(/^Instamart, Didn’t load\. .*You confirmed this area$/);
+  assert.match(
+    ui.text(),
+    /Instamart is busy\. Retry in a minute \| You confirmed this area/,
+  );
+  assert.ok(!ui.labels().some((label) => label.startsWith("Yes, ")));
+});
+
 test("Check looks at the store first when nothing was read, and old prices don't count by it", async (t) => {
   const ui = await results(t);
   await visitZepto(ui);
