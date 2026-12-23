@@ -4,8 +4,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 function change(file, from, to) {
   const text = readFileSync(file, "utf8");
-  if (!text.match(from)) throw Error(`${file}: nothing to change`);
-  writeFileSync(file, text.replace(from, to));
+  const changed = text.replace(from, to);
+  if (changed === text) throw Error(`${file}: nothing to change`);
+  writeFileSync(file, changed);
 }
 // The made-up stores also answer in a release build. The loopback check stays.
 change(
