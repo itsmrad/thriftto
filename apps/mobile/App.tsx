@@ -553,14 +553,10 @@ function Compare() {
   const [listSearching, setListSearching] = useState(false);
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
-   * The stores it was busy with start again after that. Only the first run's Instamart page is open beside it.
+   * The stores it was busy with start again after that.
    */
   const activeSync =
-    jobs.length ||
-    listSearching ||
-    cartOpen ||
-    (page &&
-      !(firstRun && page.provider === "instamart" && page.mode === "address"))
+    jobs.length || listSearching || cartOpen || page
       ? []
       : activeSyncStores(queue);
   const [orders, setOrders] = useState<OrderSession>();

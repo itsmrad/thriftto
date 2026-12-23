@@ -1083,6 +1083,60 @@ test("a search whose only answer goes when its store connects runs again", async
   ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
 });
 
+/** "Done" on Instamart's page: its place is accepted, and the price check beside it finds milk. */
+async function finishInstamart(ui) {
+  await answerSync(ui, () => pageOf(ui, "swiggy"), "synced");
+  assert.equal(uris(ui).length, 2);
+  await ui.capture("swiggy", [instamartMilk]);
+}
+for (const [name, finish] of [
+  ["Done", finishInstamart],
+  ["Close", (ui) => ui.press("Close Instamart")],
+])
+  for (const [when, before] of [
+    ["during the first setup", false],
+    ["before the first area was set", true],
+  ])
+    test(`Instamart tapped ${when} holds the setup until ${name}`, async (t) => {
+      t.mock.method(globalThis, "fetch", async () =>
+        Response.json(null, { status: 404 }),
+      );
+      const ui = await launch(t, true);
+      if (before) {
+        await ui.press("Close delivery map");
+        await ui.press(/^Instamart, Set location/);
+      }
+      await pickArea(ui);
+      if (!before) {
+        assert.deepEqual(syncing(ui), ["blinkit.com", "www.zepto.com"]);
+        await ui.press(/^Instamart, Set location/);
+      }
+      await ui.tick(0);
+      ui.label("Done with Instamart");
+      assert.deepEqual(syncing(ui), []);
+      assert.deepEqual(uris(ui), [instamart]);
+      await finish(ui);
+      // It goes on once, and doesn't come back to Instamart.
+      assert.deepEqual(syncing(ui), ["blinkit.com", "www.zepto.com"]);
+      for (const store of ["blinkit", "zepto"]) await syncOne(ui, store);
+      await ui.tick(0);
+      assert.deepEqual(syncing(ui), ["www.bigbasket.com", "www.amazon.in"]);
+      assert.ok(!pageOf(ui, "swiggy"));
+    });
+
+test("a search that had to ask for the very first area runs once a store connects", async (t) => {
+  const ui = await launch(t, true);
+  await ui.press("Close delivery map");
+  await ui.press("Close store list");
+  await ui.search();
+  await pickArea(ui);
+  assert.equal(searching(ui), 0);
+  await syncOne(ui, "blinkit");
+  assert.equal(searching(ui), 1);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
+});
+
 /** Every store's search answers, in the order the pages open; `found` holds what some of them have. */
 async function answerAll(ui, found = {}, stores = all) {
   const pages = {
