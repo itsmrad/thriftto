@@ -535,7 +535,12 @@ function blinkitHeader(line: HTMLElement) {
   const parts = shownPlace(line);
   // "Golf Course" and "Extension Road" without a comma between them are one name.
   const texts = (line.textContent ?? "").split(/[\n,⌄|•·]/).map(words);
-  if (!parts.slice(0, -1).every((part) => texts.some((text) => text.endsWith(part)))) return false;
+  if (
+    !parts
+      .slice(0, -1)
+      .every((part) => texts.some((text) => text.endsWith(part)))
+  )
+    return false;
   if (parts[0] === "home") parts.shift();
   if (parts.at(-1)?.endsWith("…")) {
     const cut = (parts.pop() ?? "").slice(0, -1);

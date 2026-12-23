@@ -1097,6 +1097,42 @@ test("a block, a phase or a lane without its sector is never proven by name, at 
     );
 });
 
+test("a sector with a letter or a part is proven as itself and as no other, at any store", () => {
+  const sectors = [
+    "Sector 10, Gurugram",
+    "Sector 10-A, Gurugram",
+    "Sector 10-B, Gurugram",
+    "Sector 10 Extension, Gurugram",
+    "Sector 10 Part 2, Gurugram",
+    "Sector 100, Gurugram",
+  ];
+  for (const provider of byName) {
+    for (const ours of sectors)
+      for (const shown of sectors)
+        assert.equal(
+          look(provider, ours, `${shown}, Haryana`).at(-1) ===
+            "thriftto-location:test:synced",
+          ours === shown,
+          `${provider}: ${ours} | ${shown}`,
+        );
+    assert.equal(
+      look(provider, "Sector 22-C, Chandigarh", "Sector 22-C, Chandigarh", {
+        pin: "160022",
+      }).at(-1),
+      "thriftto-location:test:synced",
+      provider,
+    );
+    // Rohini and Dwarka may both have one.
+    assert.doesNotMatch(
+      look(provider, "Sector 10-A, New Delhi", "Sector 10-A, New Delhi", {
+        pin: "110085",
+      }).join(),
+      /synced/,
+      provider,
+    );
+  }
+});
+
 test("a name that was cut off is not that name, at any store", () => {
   for (const header of [
     "Sector 5…, Gurugram, Haryana",
@@ -1135,7 +1171,27 @@ test("Blinkit's header may have a sector or a street between the area and its ci
     [chosen, `Home, ${line}`, "synced"],
     [chosen, "DLF Phase 5, Sector 43, Gurugram, Hary…", "synced"],
     ["DLF Phase 5, Sector 43, Gurugram", line, "synced"],
+    [chosen, "DLF Phase 5, Sector 43-A, Gurugram, Haryana, India", "synced"],
+    ["Golf Course, Gurugram", "Golf Course, Gurugram, Haryana", "synced"],
     [chosen, "DLF Phase 5, Sector 43, Gurug…", "unknown"],
+    // A sector with a letter is another one than the user's.
+    [
+      "DLF Phase 5, Sector 43, Gurugram",
+      "DLF Phase 5, Sector 43-A, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [
+      "DLF Phase 5, Sector 43-A, Gurugram",
+      "DLF Phase 5, Sector 43, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [chosen, "DLF Phase 5, Sector 43 Sushant Lok, Gurugram", "unknown"],
+    // One name in two boxes, with no comma between them.
+    [
+      "Golf Course, Gurugram",
+      "<span>Golf Course</span><span>Extension Road</span>, Gurugram, Haryana",
+      "unknown",
+    ],
     // The cut part may be another city, state or PIN.
     [chosen, "DLF Phase 5, Gurugram, Noi…", "unknown"],
     [chosen, "DLF Phase 5, Gurugram, Utt…", "unknown"],
