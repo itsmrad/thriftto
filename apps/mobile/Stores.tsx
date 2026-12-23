@@ -657,6 +657,9 @@ export function connectionLabel(provider: Provider, state: Connection) {
   }
 }
 
+/** The bar's title grows no further, so that "BigBasket" still fits beside a button on a 320-point phone. */
+const BAR_TITLE_SCALE = 1.15;
+
 export function StorePage({
   observe,
   session,
@@ -721,7 +724,8 @@ export function StorePage({
   close: () => void;
   reduced: boolean;
 }) {
-  const { width, height } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
+  const large = fontScale > BAR_TITLE_SCALE;
   const [uri, setUri] = useState(page.uri);
   const addressUrl =
     page.provider === "amazon-now" && uri === "https://www.amazon.in/"
@@ -1865,7 +1869,13 @@ export function StorePage({
             <Icon name="close" />
           </Button>
           <View style={s.heading}>
-            <Text accessibilityRole="header" style={s.title}>
+            <Text
+              accessibilityRole="header"
+              // Another site's address stays whole: its end says whose page it is.
+              numberOfLines={large && !foreign ? 2 : undefined}
+              maxFontSizeMultiplier={BAR_TITLE_SCALE}
+              style={s.title}
+            >
               {foreign
                 ? shownHost
                 : page.mode === "buy"
@@ -1876,10 +1886,9 @@ export function StorePage({
             </Text>
             {!!line.text && (
               <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
-                maxFontSizeMultiplier={1.3}
+                // Never shrunk to fit: Android goes down to 6 points, and lower still at large text.
+                numberOfLines={line.failed ? 2 : 1}
+                maxFontSizeMultiplier={1.2}
                 accessibilityLabel={line.text}
                 accessibilityLiveRegion={notice.text ? "polite" : "none"}
                 style={[s.hint, line.failed && s.warn]}
@@ -1897,14 +1906,18 @@ export function StorePage({
                 setBusy(instamartBusy());
               }}
             >
-              <Text style={s.doneLabel}>Retry</Text>
+              <Text maxFontSizeMultiplier={1.5} style={s.doneLabel}>
+                Retry
+              </Text>
             </Button>
           ) : page.mode === "checkout" && page.provider === "bigbasket" ? (
             <Button
               accessibilityLabel="Open BigBasket basket outside thriftto"
               onPress={() => confirmExternal(CHECKOUT_PAGES.bigbasket.url)}
             >
-              <Text style={s.action}>Open externally</Text>
+              <Text maxFontSizeMultiplier={1.2} style={s.action}>
+                {large ? "Open\nexternally" : "Open externally"}
+              </Text>
             </Button>
           ) : page.mode === "buy" ||
             page.mode === "checkout" ||
@@ -1934,7 +1947,10 @@ export function StorePage({
               }}
               style={s.done}
             >
-              <Text style={s.doneLabel}>{retry ? "Retry" : "Done"}</Text>
+              {/* Leaves the title and hint beside it room for whole words. */}
+              <Text maxFontSizeMultiplier={1.5} style={s.doneLabel}>
+                {retry ? "Retry" : "Done"}
+              </Text>
             </Button>
           )}
         </Bar>
@@ -1959,26 +1975,28 @@ export function StorePage({
         ) : (
           browser
         )}
-        {strip}
-        {reconcile && (
-          <Button
-            accessibilityLabel={`I checked my cart on ${name}`}
-            disabled={!loaded}
-            onPress={reconcile}
-            style={[s.done, s.stripButton]}
-          >
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
-              maxFontSizeMultiplier={1.2}
-              style={s.doneLabel}
+        {/* Around its content: Android gives an empty one no height, and the phone's home bar crossed the strip. */}
+        <SafeAreaView edges={["bottom"]} style={strip && s.foot}>
+          {strip}
+          {reconcile && (
+            <Button
+              accessibilityLabel={`I checked my cart on ${name}`}
+              disabled={!loaded}
+              onPress={reconcile}
+              style={[s.done, s.stripButton]}
             >
-              I checked my cart on {name}
-            </Text>
-          </Button>
-        )}
-        <SafeAreaView edges={["bottom"]} />
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+                maxFontSizeMultiplier={1.2}
+                style={s.doneLabel}
+              >
+                I checked my cart on {name}
+              </Text>
+            </Button>
+          )}
+        </SafeAreaView>
       </SafeAreaView>
     </Modal>
   );
@@ -3296,6 +3314,7 @@ const s = StyleSheet.create({
   instructions: { paddingHorizontal: 20, paddingBottom: 12 },
   heading: { flex: 1, alignItems: "center" },
   hint: { color: c.muted, fontSize: 12, lineHeight: 16 },
+  foot: { borderColor: c.border, borderTopWidth: StyleSheet.hairlineWidth },
   strip: {
     height: 44,
     flexDirection: "row",

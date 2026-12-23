@@ -9503,7 +9503,7 @@ test("in every store and mode the page starts right under the bar, with one shor
           );
           assert.equal(web, bar + 1, `${what}: nothing between bar and page`);
           const [, line, ...more] = words(parts[bar] as Shown).filter(
-            (text) => !/^(Done|Retry|Open externally)$/.test(text),
+            (text) => !/^(Done|Retry|Open\sexternally)$/.test(text),
           );
           assert.deepEqual(more, [], what);
           assert.ok((line ?? "").length <= 40, `${what}: ${line}`);
@@ -9511,12 +9511,30 @@ test("in every store and mode the page starts right under the bar, with one shor
             (n) => n.type === "Text" && n.children?.[0] === line,
           );
           if (hint) {
-            assert.equal(hint.props.numberOfLines, 1);
-            assert.ok(Number(hint.props.maxFontSizeMultiplier) <= 1.3);
+            // Only an error may take a second line, and nothing is shrunk to fit.
+            assert.equal(
+              hint.props.numberOfLines,
+              /^(Couldn’t|Instamart is busy)/.test(line ?? "") ? 2 : 1,
+              `${what}: ${line}`,
+            );
+            assert.equal(hint.props.adjustsFontSizeToFit, undefined);
+            const grows = Number(hint.props.maxFontSizeMultiplier);
+            assert.ok(grows > 1 && grows <= 1.2);
             assert.ok(hint.props.accessibilityLabel);
           }
-          const below = parts.slice(web + 1).filter((n) => n.children);
+          // What stands below is inside the one part that keeps clear of the phone's home bar.
+          const [foot, ...others] = parts.slice(web + 1);
+          assert.ok(foot && !others.length, what);
+          assert.equal(foot.type, "SafeArea", what);
+          assert.equal(String(foot.props.edges), "bottom", what);
+          assert.equal(style(foot).height, undefined, what);
+          const below = (foot.children ?? []) as Shown[];
           assert.ok(below.length <= 1, what);
+          assert.equal(
+            "borderTopWidth" in style(foot),
+            below.length === 1 && !checked,
+            `${what}: a line on top of the strip only`,
+          );
           for (const strip of below) {
             strips++;
             assert.equal(style(strip).height, 44, what);
@@ -9553,4 +9571,141 @@ test("in every store and mode the page starts right under the bar, with one shor
         act(() => renderer.unmount());
       }
   assert.ok(strips > 0);
+});
+
+test("at the largest text no word breaks in an open page's bar on a 320-point phone, and normal text is left alone", () => {
+  // Widths in points at normal size, measured in Android's Roboto and in Inter, close to the iPhone's font.
+  // The longest word of a title, the widest word of each button.
+  const phones = [
+    { ios: false, title: 105.1, Open: 66.3, Done: 32.4, Retry: 33.4 },
+    { ios: true, title: 103.2, Open: 72, Done: 35.7, Retry: 36.7 },
+  ];
+  const { STORES } = require("../capture.ts") as typeof import("../capture.ts");
+  const cap = (node: { props: Record<string, unknown> }) =>
+    Number(node.props.maxFontSizeMultiplier);
+  const open = (
+    provider: keyof typeof STORES,
+    mode: string,
+    fontScale: number,
+  ) => {
+    return renderScreen(
+      "Stores",
+      {
+        page: { provider, uri: STORES[provider].start, mode },
+        pin: "110001",
+        unverified: () => {},
+        reduced: true,
+      },
+      {
+        fontScale,
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./session": require("../session.ts"),
+      },
+      "StorePage",
+      false,
+      { injectJavaScript: () => {} },
+    );
+  };
+  for (const fontScale of [1, 1.15, 1.3, 2, 3.571])
+    for (const [provider, mode, words, full] of [
+      [
+        "bigbasket",
+        "checkout",
+        "Open externally",
+        "Open BigBasket basket outside thriftto",
+      ],
+      ["bigbasket", "address", "Done", "Done with BigBasket"],
+      ["instamart", "address", "Done", "Done with Instamart"],
+      ["instamart", "address", "Retry", "Retry Instamart"],
+    ] as const) {
+      const { renderer, find } = open(provider, mode, fontScale);
+      const what = `${provider} ${words} at ${fontScale}`;
+      const large = fontScale > 1.15;
+      if (words === "Retry")
+        act(() =>
+          find("web").props.onHttpError({
+            nativeEvent: { url: STORES[provider].start, statusCode: 429 },
+          }),
+        );
+      const title = renderer.root.findByProps({ accessibilityRole: "header" });
+      assert.equal(title.props.numberOfLines, large ? 2 : undefined, what);
+      assert.equal(title.props.ellipsizeMode ?? "tail", "tail");
+      assert.equal(title.props.adjustsFontSizeToFit, undefined);
+      const button = renderer.root.findByProps({ accessibilityLabel: full });
+      const [label] = button.findAll((n) => String(n.type) === "Text");
+      assert.ok(label, what);
+      assert.equal(label.props.adjustsFontSizeToFit, undefined);
+      assert.equal(
+        label.props.children,
+        large ? words.replace(" ", "\n") : words,
+        what,
+      );
+      // Nothing is held back until text is larger than normal.
+      assert.ok(cap(title) >= 1.15 && cap(label) >= 1.15, what);
+      if (large)
+        for (const phone of phones) {
+          const target = phone.ios ? 44 : 48;
+          const wide =
+            words === "Open externally"
+              ? phone.Open * Math.min(fontScale, cap(label))
+              : phone[words] * Math.min(fontScale, cap(label)) + 32;
+          // The bar's margins and padding, its two gaps and the close button.
+          const room = 320 - 48 - 16 - target - Math.max(target, wide);
+          assert.ok(
+            phone.title * Math.min(fontScale, cap(title)) <= room,
+            `${what}, ${phone.ios ? "iPhone" : "Android"}: ${room} left`,
+          );
+        }
+      act(() => renderer.unmount());
+    }
+});
+
+test("another site's address in the bar stays whole at the largest text", () => {
+  const { STORES } = require("../capture.ts") as typeof import("../capture.ts");
+  const host = "accounts.a-long-name-in-front.example.com";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "bigbasket",
+        uri: STORES.bigbasket.start,
+        mode: "checkout",
+      },
+      reduced: true,
+    },
+    {
+      fontScale: 3.571,
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./session": require("../session.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript: () => {} },
+  );
+  act(() =>
+    find("web").props.onNavigationStateChange({ url: `https://${host}/` }),
+  );
+  const title = renderer.root.findByProps({ accessibilityRole: "header" });
+  assert.equal(title.props.children, host);
+  assert.equal(title.props.numberOfLines, undefined);
+  act(() => renderer.unmount());
+});
+
+test("a long place ends in dots after the words that say what to do, on one line", () => {
+  const zepto = zeptoPage({ locality: "Banjara Hills Road No. 12, Hyderabad" });
+  zepto.load();
+  zepto.answer("manual");
+  const { props } = zepto.renderer.root.findByProps({
+    accessibilityLabel:
+      "Finish location on Zepto. Choose Banjara Hills Road No. 12, Hyderabad and tap Done.",
+  });
+  assert.equal(
+    props.children,
+    "Tap Done after picking Banjara Hills Road No. 12",
+  );
+  assert.equal(props.numberOfLines, 1);
+  assert.equal(props.adjustsFontSizeToFit, undefined);
+  // Cut at the end, which is also what a phone does by itself.
+  assert.equal(props.ellipsizeMode ?? "tail", "tail");
+  act(() => zepto.renderer.unmount());
 });
