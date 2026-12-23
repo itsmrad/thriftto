@@ -751,6 +751,7 @@ function Compare() {
       readInDoubt.current.add(provider);
   }
   const visit = useEffectEvent((provider: Provider) => {
+    clearStops([provider]);
     located.current.delete(`${syncRun.current}:${provider}`);
     doubt(provider);
   });
@@ -826,7 +827,13 @@ function Compare() {
     run.current = current;
   }
 
-  function submit(next: string, location = area, providers = connected) {
+  /** `asked`: the user asked for this search, so it isn't one the app runs again by itself. */
+  function submit(
+    next: string,
+    location = area,
+    providers = connected,
+    asked = true,
+  ) {
     if (!ready) return;
     Keyboard.dismiss();
     setBrowsing(false);
@@ -853,6 +860,7 @@ function Compare() {
       setPicker(true);
       return;
     }
+    if (asked) clearStops(providers);
     beginSearch(next, location.pin, providers);
   }
   function beginSearch(
@@ -883,7 +891,8 @@ function Compare() {
   }
 
   const searchAgain = useEffectEvent((text: string) => {
-    if (showing && text === query && !searched) submit(text);
+    if (showing && text === query && !searched)
+      submit(text, area, connected, false);
   });
   useEffect(() => {
     if (!unanswered || !connected.length) return;
@@ -891,17 +900,19 @@ function Compare() {
     searchAgain(unanswered);
   }, [unanswered, connected.length]);
 
-  /**
-   * A check or a refusal takes the store out of the setup that is waiting: only the
-   * user's tap asks it again. Any other answer clears it.
-   */
+  /** A check or a refusal takes the store out of the setup that is waiting. */
   function noteStop(provider: Provider, outcome?: StoreResult) {
-    const stop = stopped(outcome) ? outcome : undefined;
-    setStops(({ [provider]: _, ...rest }) =>
-      stop ? { ...rest, [provider]: stop } : rest,
-    );
-    if (stop)
-      setQueue((stores) => stores.filter((store) => store !== provider));
+    if (!outcome || !stopped(outcome)) return;
+    setStops((all) => ({ ...all, [provider]: outcome }));
+    setQueue((stores) => stores.filter((store) => store !== provider));
+  }
+  /** Only something the user does clears a stop, never a later answer: another page may answer late. */
+  function clearStops(providers: readonly Provider[]) {
+    setStops((all) => {
+      const rest = { ...all };
+      for (const provider of providers) delete rest[provider];
+      return rest;
+    });
   }
 
   /** The list or the cart read this store, maybe a new price. */
@@ -1032,7 +1043,7 @@ function Compare() {
   function removeStore(provider: Provider) {
     if (!connected.includes(provider)) return;
     disconnect(provider);
-    noteStop(provider);
+    clearStops([provider]);
     if (provider === "instamart") setRefusal(undefined);
     setSynced((previous) => previous.filter((store) => store !== provider));
     setFound([]);
@@ -1242,7 +1253,6 @@ function Compare() {
       dropPrices(provider);
     else if (old && !replied(old)) dropResult(provider);
     setDoubted((stores) => stores.filter((store) => store !== provider));
-    noteStop(provider);
     connect(provider, pinNotShown);
   }
 
@@ -1276,6 +1286,7 @@ function Compare() {
             (provider) =>
               provider === page.provider || connected.includes(provider),
           ),
+          false,
         );
     }
     setPage(undefined);
@@ -1551,6 +1562,7 @@ function Compare() {
               searching={jobs.length > 0}
               working={setListSearching}
               answered={readElsewhere}
+              asked={clearStops}
               drops={drops}
               moved={doubt}
               add={(lines) => {
@@ -1746,7 +1758,8 @@ function Compare() {
                   (outcome?.status === "timed_out" ||
                     outcome?.status === "no_results" ||
                     (outcome?.status === "attention" &&
-                      outcome.reason === "error"))
+                      outcome.reason === "error" &&
+                      !outcome.busy))
                 )
                   return complete(true);
                 if (recheck) {
@@ -1835,6 +1848,7 @@ function Compare() {
           cart={cart}
           update={updateCart}
           answered={readElsewhere}
+          asked={clearStops}
           moved={doubt}
           connected={connected}
           unconfirmed={unshown}
@@ -1901,6 +1915,7 @@ function Compare() {
               ? () => answered(page.provider)
               : undefined
           }
+          tried={() => clearStops([page.provider])}
           limited={(reason) =>
             noteStop(page.provider, {
               status: "attention",

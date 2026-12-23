@@ -156,8 +156,8 @@ function poll() {
   const elapsed = Date.now() - started;
   const page =
     // These stores' pages skip the reading below, so their check pages are read here.
-    (!gate && state && !rows.length
-      ? stopWords(!!report?.cardsSeen)
+    (!gate && state
+      ? stopWords(!!(rows.length || report?.cardsSeen))
       : undefined) ??
     state ??
     pageState(

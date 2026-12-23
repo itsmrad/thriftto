@@ -2387,6 +2387,11 @@ async function syncEvery(t, place, price = priced()) {
   const ui = await launch(t, false, []);
   await openStores(ui);
   await ui.press("Sync location to all stores");
+  await runSetup(ui, place, price);
+  return ui;
+}
+/** Answers every page the setup opens, until it has no more. */
+async function runSetup(ui, place, price = priced()) {
   for (let i = 0; i < 60; i++) {
     const [web] = ui.webs();
     if (!web) await ui.tick(0);
@@ -2395,7 +2400,6 @@ async function syncEvery(t, place, price = priced()) {
     else await price(ui, web);
   }
   assert.equal(ui.webs().length, 0);
-  return ui;
 }
 const rows = (ui, text) => {
   for (const provider of PROVIDERS)
@@ -2462,14 +2466,17 @@ for (const [step, place, price] of [
     assert.match(ui.loads.at(-1), /zepto/);
   });
 test("a check met by a search takes that store out of the setup that is waiting", async (t) => {
-  const ui = await launch(t, true);
-  await pickArea(ui);
-  await syncOne(ui, "blinkit");
+  const ui = await launch(t, false, PROVIDERS);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
   await ui.press("Close store list");
   await ui.search();
+  // Blinkit still waits for its setup.
   await ui.capture("blinkit", [], "captcha");
-  assert.ok(!syncing(ui).includes("blinkit.com"));
-  assert.ok(syncing(ui).length);
+  const loads = loadsByStore(ui).blinkit;
+  await ui.tick(120_000);
+  await runSetup(ui, placed);
+  assert.equal(loadsByStore(ui).blinkit, loads);
   await openStores(ui);
   ui.label(new RegExp(`^Blinkit, ${check}`));
 });
@@ -2486,10 +2493,20 @@ test("a visible store page that meets a check waits for the user's tap", async (
   assert.ok(ui.script(url) === before, "nothing runs on the refusal page");
   assert.match(ui.text(), new RegExp(refusal));
   const loads = ui.loads.length;
+  // The tap loads the store's page again: the refusal page has nothing to read.
   await ui.press("Retry Zepto sign-in check");
+  assert.equal(ui.loads.length, loads + 1);
+  await act(async () =>
+    web().onHttpError({ nativeEvent: { url, statusCode: 429 } }),
+  );
+  await ui.load(web());
+  await ui.tick(600_000);
+  assert.equal(ui.loads.length, loads + 1, "a second refusal loads nothing");
+  await ui.press("Retry Zepto sign-in check");
+  assert.equal(ui.loads.length, loads + 2);
+  await ui.load(web());
   assert.match(ui.text(), /Checking Test City on Zepto/);
   assert.ok(ui.script(url) !== before);
-  assert.equal(ui.loads.length, loads);
 });
 
 /** Blinkit's own pages that check no store. Each leaves its place in doubt. */
@@ -2562,4 +2579,227 @@ test("a check in the words of an account page is not read as a sign-in", async (
   await ui.press("Close Blinkit");
   await ui.tick(600_000);
   assert.deepEqual(uris(ui), []);
+});
+
+/** Three Blinkit lines in the cart, then "Refresh prices". Blinkit's first page gets `answer`. */
+async function refreshedCart(t, answer) {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^Add Nandini/);
+  await ui.press(/^Blinkit, ₹45/);
+  await ui.press(/^Add 1 Nandini/);
+  await ui.press(/^Add Mother/);
+  await ui.press(/^Add 1 Mother/);
+  await ui.press(/^View cart/);
+  await ui.press("Refresh cart prices");
+  const before = loadsByStore(ui);
+  await ui.press(/^Refresh prices/);
+  await refreshPages(ui, answer);
+  const after = loadsByStore(ui);
+  return {
+    ui,
+    blinkit: after.blinkit - before.blinkit,
+    zepto: after.zepto - before.zepto,
+  };
+}
+async function refreshPages(ui, blinkit) {
+  for (let i = 0; i < 20 && ui.webs().length; i++) {
+    const web = pageOf(ui, "blinkit");
+    if (web) await blinkit(ui, web);
+    else await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  }
+}
+for (const [name, answer, words] of [
+  ["a 429", (_, web) => act(async () => stops["a 429"][0](web)), refusal],
+  [
+    "a check redirect",
+    (_, web) =>
+      act(async () => {
+        web.onShouldStartLoadWithRequest(top(at(web, "/challenge")));
+      }),
+    check,
+  ],
+  ["a captcha", (ui) => ui.capture("blinkit", [], "captcha"), check],
+  ["a blocked page", (ui) => ui.capture("blinkit", [], "blocked"), refusal],
+])
+  test(`a cart refresh that meets ${name} loads that store once, and the others go on`, async (t) => {
+    const { ui, blinkit, zepto } = await refreshedCart(t, answer);
+    assert.equal(blinkit, 1);
+    assert.equal(zepto, 3);
+    const loads = ui.loads.length;
+    await ui.tick(600_000);
+    assert.deepEqual(uris(ui), []);
+    assert.equal(ui.loads.length, loads);
+    await storeList(ui);
+    ui.label(new RegExp(`^Blinkit, ${words}`));
+  });
+test("the user's next refresh asks the store once more, and an answer clears the stop", async (t) => {
+  const { ui } = await refreshedCart(t, (_, web) =>
+    act(async () => stops["a 429"][0](web)),
+  );
+  await ui.press("Refresh cart prices");
+  await ui.press(/^Refresh prices/);
+  await refreshPages(ui, (ui) =>
+    ui.capture("blinkit", [milk("blinkit", 0, 29)]),
+  );
+  await storeList(ui);
+  ui.label(/^Blinkit, Connected/);
+});
+
+/** The open address page takes the place. Its handlers are read again after each step. */
+async function placedOnOpenPage(ui) {
+  const script = await ui.load(ui.webs()[0]);
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(ui.webs()[0], `thriftto-location:${token}:synced`);
+}
+/** Blinkit refused on its account page: its place is in doubt and it has a stop. */
+async function stoppedBlinkit(t) {
+  const ui = await results(t);
+  await ownPages["its account page"](ui);
+  await act(async () => stops["a 429"][0](ui.webs()[0]));
+  await ui.press("Close Blinkit");
+  return ui;
+}
+test("an answer to a search the app repeats by itself doesn't clear a stop", async (t) => {
+  const ui = await stoppedBlinkit(t);
+  // Done on Zepto's page searches again, at Blinkit too.
+  await ui.press(/^Zepto, /);
+  await placedOnOpenPage(ui);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  await ui.capture("blinkit", []);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  const loads = ui.loads.length;
+  await ui.tick(600_000);
+  assert.deepEqual(uris(ui), []);
+  assert.equal(ui.loads.length, loads);
+  await storeList(ui);
+  ui.label(new RegExp(`^Blinkit, ${refusal}`));
+});
+for (const [what, act_] of [
+  [
+    "a search of their own",
+    async (ui) => {
+      await ui.press("Close store list");
+      await ui.press("Compare prices");
+      await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+      await ui.capture("zepto", [milk("zepto", 0, 30)]);
+      await openStores(ui);
+    },
+  ],
+  [
+    "a new setup of all stores",
+    async (ui) => {
+      await ui.press("Sync location to all stores");
+      await runSetup(ui, placed);
+    },
+  ],
+  [
+    "a new area",
+    async (ui) => {
+      await ui.press(/^Edit default delivery location/);
+      await pickArea(ui);
+      await runSetup(ui, placed);
+    },
+  ],
+  [
+    "disconnecting the store",
+    async (ui) => {
+      await ui.press("Disconnect Blinkit");
+      await answer(ui, "Disconnect");
+    },
+  ],
+])
+  test(`the user's ${what} clears the stop`, async (t) => {
+    const ui = await stoppedBlinkit(t);
+    ui.label(new RegExp(`^Blinkit, ${refusal}`));
+    await act_(ui);
+    ui.label(/^Blinkit, /);
+    assert.ok(!ui.labels().some((l) => l.includes(refusal)));
+  });
+
+/** Zepto's open page, its place taken, with the price check under way. */
+async function zeptoPriceCheck(t, page) {
+  const ui = await results(t);
+  await openStores(ui);
+  await ui.press(/^Zepto, /);
+  await placedOnOpenPage(ui);
+  await ui.capture("zepto", [], page);
+  return ui;
+}
+test("after a check in an open page's price check, Retry checks the prices once more", async (t) => {
+  const ui = await zeptoPriceCheck(t, "captcha");
+  // The page says why, not that the prices couldn't be verified.
+  assert.doesNotMatch(ui.text(), /Couldn’t verify prices/);
+  const [web] = ui.webs();
+  const script = ui.script(web.source.uri);
+  // Nothing the page does by itself reads it again.
+  await ui.load(web);
+  assert.equal(ui.script(web.source.uri), script);
+  const loads = ui.loads.length;
+  await ui.press("Retry Zepto sign-in check");
+  await placedOnOpenPage(ui);
+  assert.equal(ui.loads.length, loads + 1);
+  assert.match(ui.loads.at(-1), /zepto\.com\/search/);
+  // The tap's own answer clears the stop.
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  if (has(ui, "Close store list")) ui.label(/^Zepto, Connected/);
+  else {
+    await openStores(ui);
+    ui.label(/^Zepto, Connected/);
+  }
+});
+test("Try again on a refused account page reads it again", async (t) => {
+  const ui = await results(t);
+  await ownPages["its account page"](ui);
+  await act(async () => stops["a 429"][0](ui.webs()[0]));
+  await ui.tick(120_000);
+  const loads = ui.loads.length;
+  await ui.press("Try again");
+  assert.equal(ui.loads.length, loads + 1);
+  const script = await ui.load(ui.webs()[0]);
+  assert.match(script, /"accountOnly":true/);
+});
+
+/** HTTP 503, then whatever its error page goes on to do. */
+const overloaded = async (ui, web) => {
+  await act(async () =>
+    web.onHttpError?.({
+      nativeEvent: { url: web.source.uri, statusCode: 503 },
+    }),
+  );
+  if (ui.webs().some((w) => w.source.uri === web.source.uri))
+    await placed(ui, web, "unknown");
+};
+const overloadedPrice = async (ui, web) => {
+  await ui.load(web);
+  await act(async () =>
+    web.onHttpError({
+      nativeEvent: { url: web.source.uri, statusCode: 503 },
+    }),
+  );
+};
+for (const [step, place, price, count] of [
+  ["place step", overloaded, priced(), 1],
+  ["price check", placed, overloadedPrice, 2],
+])
+  test(`after a 503 in the ${step} the setup doesn't load the store again`, async (t) => {
+    const ui = await syncEvery(t, place, price);
+    assert.deepEqual(loadsByStore(ui), each(count));
+    rows(ui, "Retry");
+    await ui.tick(600_000);
+    assert.deepEqual(loadsByStore(ui), each(count));
+  });
+test("a 503 in a search is no lasting stop: the next search asks the store again", async (t) => {
+  const ui = await results(t);
+  await ui.press("Compare prices");
+  await act(async () =>
+    pageOf(ui, "blinkit").onHttpError({
+      nativeEvent: { url: pageOf(ui, "blinkit").source.uri, statusCode: 503 },
+    }),
+  );
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  const loads = loadsByStore(ui).blinkit;
+  await ui.press("Compare prices");
+  assert.equal(loadsByStore(ui).blinkit, loads + 1);
 });

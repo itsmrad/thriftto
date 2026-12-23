@@ -57,6 +57,7 @@ export function Assistant({
   rechecking = [],
   add,
   answered,
+  asked,
   drops = {},
   moved,
   reduced,
@@ -67,6 +68,7 @@ export function Assistant({
   pin: string | undefined;
   add: (lines: Line[]) => boolean;
   answered: Parameters<typeof startSearch>[0]["update"];
+  asked?: (providers: readonly Provider[]) => void;
   drops?: Drops;
   moved?: (provider: Provider) => void;
   reduced: boolean;
@@ -167,13 +169,15 @@ export function Assistant({
     setBusy(`Searching for ${query}…`);
     setMessage("");
     const heard: Provider[] = [];
+    const stores = line.store
+      ? connected.filter((p) => p === line.store)
+      : connected;
+    asked?.(stores);
     run.current = startSearch({
       parallel: PRODUCTION_PARALLEL,
       pin: searchPin,
       query,
-      connected: line.store
-        ? connected.filter((p) => p === line.store)
-        : connected,
+      connected: stores,
       mount: (active) => {
         setJobs(active);
         working(active.length > 0);
