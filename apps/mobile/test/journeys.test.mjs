@@ -3657,6 +3657,9 @@ test("a setup that reads a store's prices ends the sign-in it asked for in a sea
   await ui.search();
   await ui.capture("blinkit", [], "login");
   await openStores(ui);
+  // The setup that was waiting leaves Blinkit alone; the user starts another.
+  await runSetup(ui, placed);
+  await ui.press("Sync location to all stores");
   await placed(ui, pageOf(ui, "blinkit"));
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   ui.label(/^Blinkit, Connected/);

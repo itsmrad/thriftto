@@ -873,14 +873,9 @@ function Compare() {
     if (!providers.length) return;
     const starting = onFirstPage(asked ? providers : [], clearStops);
     // A search the app repeats keeps the answer of a store that refused, wanted a check or asked
-    // for a sign-in: only the user's own asks it again. So does Done on a refused store's page.
-    const before = (provider: Provider) => {
-      const stop = asked || report ? undefined : stops[provider];
-      return stop &&
-        (provider !== forStore || connectionState(stop) === "login")
-        ? stop
-        : undefined;
-    };
+    // for a sign-in. The user's own search asks it, and so does their Done on that store's page.
+    const before = (provider: Provider) =>
+      asked || report || provider === forStore ? undefined : stops[provider];
     const score = relevance(next);
     if (providers.includes("instamart") && !before("instamart"))
       setRefusal(undefined);
