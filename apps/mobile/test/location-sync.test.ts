@@ -9,7 +9,12 @@ import { PROVIDERS, type Provider } from "../capture.ts";
 import { lowest } from "../grid.ts";
 import { restoreArea } from "../location.ts";
 import { logByYou, logLocationTrace } from "../location-trace.ts";
-import { initialConnection, restoreConnections, setupPage } from "../search.ts";
+import {
+  initialConnection,
+  restoreConnections,
+  setupPage,
+  storeTimeout,
+} from "../search.ts";
 import { accountPages } from "../session.ts";
 import { logSessionTrace } from "../session-trace.ts";
 import { layout } from "./layout.ts";
@@ -525,7 +530,7 @@ function run(provider: Provider, mode = "match", places?: string[]) {
       if (mode === "again-other") chip.textContent = "Other Area 560001";
       if (mode === "account-delayed")
         chip.innerHTML = "<div><svg></svg>Log out</div>";
-      if (mode === "interrupted")
+      if (mode === "interrupted" && actions.includes("open"))
         document.dispatchEvent(new dom.Event("pointerdown"));
       fn();
     },
@@ -5199,6 +5204,8 @@ function setUp(
   more: {
     target?: object;
     navigator?: object;
+    /** How the page is when thriftto starts. */
+    start?: (document: Document) => void;
     /** What the page does after a press. */
     after?: (id: string, document: Document) => void;
     /** What the page does by itself before each look. */
@@ -5208,6 +5215,7 @@ function setUp(
   } = {},
 ) {
   const page = layout(body);
+  more.start?.(page.document);
   const showResults = resultsLater(
     provider,
     page.document,
@@ -5912,6 +5920,151 @@ test("Zepto's row is pressed in its own list over the page, and not under a shee
     const { pressed, state } = setUp(page + terms, "zepto");
     assert.deepEqual([pressed, state], [[], "manual"]);
   }
+});
+
+test("Zepto's header is first pressed once the page has loaded and its words have stood still for 1.5 s, or never", () => {
+  type Looks = (look: number, page: Document) => void;
+  /** `hears` is the look from which the page's code answers a press. Every look is 0.3 s. */
+  const first = (
+    before: Looks,
+    { hears = 0, state = "complete", shown = "Select Location" } = {},
+  ) => {
+    let now = 0;
+    const at: number[] = [];
+    const typed: string[] = [];
+    const say = (page: Document, state: string) =>
+      Object.assign(page, { readyState: state });
+    const { pressed, state: end } = setUp(
+      `<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">${shown}</h3></button></header><p box="20 100 150 40">Milk ₹27</p>`,
+      "zepto",
+      undefined,
+      undefined,
+      {
+        start: (page) => say(page, state),
+        before: (look, page) => {
+          now = look;
+          before(look, page);
+        },
+        after: (id, page) => {
+          if (id === "open") at.push(now);
+          if (id === "row") {
+            page.querySelector("[data-testid=address-modal]")?.remove();
+            const header = page.querySelector("#open");
+            if (header) header.textContent = "Sample Area, Sample City";
+          }
+          if (id !== "open" || now < hears) return;
+          page.body.insertAdjacentHTML(
+            "beforeend",
+            `<div data-testid="address-modal" box="0 0 400 800" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input placeholder="Search a new address" box="20 260 360 40"></div>`,
+          );
+          page
+            .querySelector("input")
+            ?.addEventListener("input", ({ target }) => {
+              typed.push((target as HTMLInputElement).value);
+              page
+                .querySelector("[data-testid=address-modal]")
+                ?.insertAdjacentHTML(
+                  "beforeend",
+                  '<div box="20 400 360 60"><p box="20 400 300 20">Sample Area</p><p id="row" box="20 425 300 20">Sample City, Maharashtra, India</p></div>',
+                );
+            });
+        },
+      },
+    );
+    return { at, pressed, typed: typed.length, end };
+  };
+  const shows = (page: Document, words: string) => {
+    const header = page.querySelector("#open");
+    if (header) header.textContent = words;
+  };
+  const says = (page: Document, readyState: string) =>
+    Object.assign(page, { readyState });
+  const set = { pressed: ["open", "row"], typed: 1, end: "synced" };
+
+  // An already loaded page costs 1.5 s and no more.
+  assert.deepEqual(
+    first(() => {}),
+    { at: [5], ...set },
+  );
+  // The header listens only once the page has loaded, 3 s after it was drawn.
+  assert.deepEqual(
+    first((look, page) => look === 10 && says(page, "complete"), {
+      state: "interactive",
+      hears: 10,
+    }),
+    { at: [15], ...set },
+  );
+  // The page says it has loaded, draws its header at 0.7 s and answers only from 1.6 s.
+  assert.deepEqual(
+    first((look, page) => look === 3 && shows(page, "Select Location"), {
+      shown: "",
+      hears: 6,
+    }),
+    { at: [8], ...set },
+  );
+  // Its words change while we wait: the time starts again. Minutes that count down don't change it.
+  assert.deepEqual(
+    first((look, page) => {
+      if (look === 4) shows(page, "Other Area, Sample City");
+      if (look === 6) shows(page, "Other Area, Sample City 8 mins");
+      if (look === 8) shows(page, "Other Area, Sample City 7 mins");
+    }),
+    { at: [11], ...set },
+  );
+  // They become our place: nothing needs a press.
+  assert.deepEqual(
+    first((look, page) => {
+      if (look === 4) shows(page, "Sample Area, Sample City");
+    }),
+    { at: [], pressed: [], typed: 0, end: "synced" },
+  );
+  // The user touches the page while we wait: it is theirs.
+  assert.deepEqual(
+    first((look, page) => {
+      if (look !== 3) return;
+      const Event = page.defaultView?.Event;
+      if (Event) page.dispatchEvent(new Event("pointerdown"));
+    }),
+    { at: [], pressed: [], typed: 0, end: "manual" },
+  );
+  // It never says it has loaded, or never stands still: no blind press.
+  for (const [state, before] of [
+    ["interactive", () => {}],
+    [
+      "complete",
+      (look: number, page: Document) =>
+        shows(page, `Other ${"Area ".repeat((look % 3) + 1)}`),
+    ],
+  ] as const)
+    assert.deepEqual(
+      first(before, { state }),
+      { at: [], pressed: [], typed: 0, end: "manual" },
+      state,
+    );
+  // The wait costs the window no time: loaded at the last moment, the search still ends with our place.
+  assert.deepEqual(
+    first((look, page) => look === 19 && says(page, "complete"), {
+      state: "loading",
+    }),
+    { at: [24], ...set },
+  );
+  // And when no window opens then either, the run still ends before the app's own limit.
+  const { looks, pressed } = setUp(
+    `<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">Select Location</h3></button></header>`,
+    "zepto",
+    undefined,
+    undefined,
+    {
+      start: (page) => says(page, "loading"),
+      before: (look, page) => {
+        if (look === 19) says(page, "complete");
+        // After the press: a header that has changed isn't pressed again.
+        if (look === 30) shows(page, "Other Area, Sample City");
+      },
+    },
+  );
+  assert.deepEqual(pressed, ["open"]);
+  assert.ok(looks * 300 < storeTimeout("zepto") - 1500, `${looks}`);
 });
 
 /** Zepto after our row was pressed, as seen on a phone: a line about the order, an address and one button. Its header then shows one part of the address. How the window is built isn't known. */
