@@ -7,6 +7,7 @@ import {
   NOW_SEARCH,
   nowDestinations,
   searchDestinations,
+  unpriced,
 } from "./bridge";
 import { storeHost } from "./capture";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
@@ -63,27 +64,14 @@ function current() {
   return destinations.includes(location.href) && document === initialDocument;
 }
 
-/** The time is up while the header shows another place, but not for long enough to be sure: then the search is unfinished. */
-function unpriced(message: string) {
-  const report = JSON.parse(message);
-  return report.candidates?.length
-    ? JSON.stringify({
-        ...report,
-        candidates: [],
-        diagnostic: { cards: 0, reason: "searchIncomplete" },
-      })
-    : message;
-}
-
 function post(message: string) {
   observer?.disconnect();
   const away = lookAway();
+  // Without a price, and marked only if the same other place has stood there long enough to be sure.
   view.ReactNativeWebView?.postMessage(
     away === undefined
       ? message
-      : away >= SURE_MS
-        ? ELSEWHERE + message
-        : unpriced(message),
+      : (away >= SURE_MS ? ELSEWHERE : "") + unpriced(message),
   );
 }
 

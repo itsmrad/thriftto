@@ -42,6 +42,7 @@ import {
   openStoreControl,
   searchDestinations,
   signInRedirect,
+  unpriced,
   visibleDecision,
 } from "./bridge";
 import { ConfirmArea } from "./ConfirmArea";
@@ -967,6 +968,11 @@ export function StorePage({
       },
       update: (provider, outcome) => {
         const state = connectionState(outcome);
+        // The store was reached, only its place is wrong: the row says so, and nothing is loaded again for it.
+        if (pricesAway.current && state === "retry" && !stopped(outcome)) {
+          settled.current = true;
+          return done(true);
+        }
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (state !== "connected") {
           if (background)
@@ -1004,10 +1010,7 @@ export function StorePage({
           settled.current = true;
           // On an open page the user may change the place until now.
           if (!background && pinNotShown) read?.(moved ? null : header.current);
-          done(
-            pinNotShown || moved || pricesAway.current,
-            moved && !pinNotShown,
-          );
+          done(pinNotShown || moved, moved && !pinNotShown);
         } else if (background) fallback("retry");
       },
     });
@@ -1811,8 +1814,9 @@ function JobPage({
         nativeEvent.data,
         diagnostic?.trace,
       );
-      const away = answer?.startsWith(ELSEWHERE);
-      const data = away ? answer?.slice(ELSEWHERE.length) : answer;
+      const away = answer?.startsWith(ELSEWHERE) || undefined;
+      const data =
+        away && answer ? unpriced(answer.slice(ELSEWHERE.length)) : answer;
       // Not for a page of the area before.
       const now = watch.current;
       if (
@@ -1856,6 +1860,7 @@ function JobPage({
         type: "message",
         data,
         url: job.url,
+        ...(away && { away }),
         ...(job.kind === "search" && {
           listingUrl: design.ios ? nativeEvent.url : started.current,
         }),

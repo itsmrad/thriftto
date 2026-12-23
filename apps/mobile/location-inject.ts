@@ -539,38 +539,51 @@ function deliveryChips(selector: string) {
 const headerOf = (provider: Provider) =>
   `${headers[provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
 
-/** The other place that the header surely shows, by the set-up's own rule. It never leaves the page. */
-function otherPlace() {
+/** The other place that the header surely shows, by the set-up's own rule, or "" where it names the user's. It never leaves the page. */
+function headerPlace() {
   // Pages opened for no area have none to compare with.
-  if (typeof target === "undefined") return "";
-  const chips = deliveryChips(headerOf(target.provider));
-  const [chip] = chips;
-  if (!chip || chips.length > 1) return "";
+  if (typeof target === "undefined") return;
+  const [chip, second] = deliveryChips(headerOf(target.provider));
+  if (!chip || second) return;
   const place = placeOf(
     target.provider,
     parseHeader(wholeHeader(chip)),
     target,
   );
-  const close = (text: string) => words(text).replaceAll(" ", "");
-  return place.says === "other" &&
-    place.sure &&
-    close(shownPlace(chip).join(" ")).includes(close(place.shown))
-    ? place.shown
-    : "";
+  const shown = shownPlace(chip);
+  const has = (text: string) =>
+    !!text &&
+    shown
+      .join("")
+      .replaceAll(" ", "")
+      .includes(words(text).replaceAll(" ", ""));
+  if (place.says === "other" && place.sure)
+    return has(place.shown) ? place.shown : undefined;
+  const { area, city } = chosenPlace();
+  return has(target.pin) ||
+    has(area) ||
+    (!!city && shown.some((part) => cityName(part) === cityName(city)))
+    ? ""
+    : undefined;
 }
 /** A store may draw its default place before the user's, so one look decides nothing. */
 export const SURE_MS = 2_000;
-let look = { place: "", since: 0 };
-/** For how long the looks have found the same other place; undefined when the last one found none. */
+let look = { place: "", since: 0, seen: 0 };
+/** For how long the looks have found the same other place. Once found, only the user's own place in the header ends it. */
 export function lookAway() {
-  let place = "";
+  let place: string | undefined;
   try {
-    place = otherPlace();
+    place = headerPlace();
   } catch {
     // An unreadable header proves nothing, and must not cost the page's answer.
   }
-  if (place !== look.place) look = { place, since: Date.now() };
-  return place ? Date.now() - look.since : undefined;
+  const now = Date.now();
+  if (place !== undefined)
+    look =
+      place === look.place
+        ? { ...look, seen: now }
+        : { place, since: now, seen: now };
+  return look.place ? look.seen - look.since : undefined;
 }
 
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */

@@ -64,8 +64,16 @@ function post(message: Record<string, unknown>, before = "") {
     before + JSON.stringify({ type: "thriftto-cart", ...message }),
   );
 }
-const postAway = () =>
-  post({ status: "failed", reason: "another_place", added }, ELSEWHERE);
+/** `tapped`: something was pressed that nobody confirmed, so the line isn't free to try again. */
+const postAway = (tapped = false) =>
+  post(
+    {
+      status: "failed",
+      reason: tapped ? "not_confirmed" : "another_place",
+      added,
+    },
+    ELSEWHERE,
+  );
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -846,6 +854,10 @@ async function tap(
   return until(() => {
     const page = pageState(0);
     if (page === "blocked" || page === "captcha") return { page };
+    // What a page confirms while it shows another place may be for that place's basket.
+    const away = lookAway();
+    if (away !== undefined)
+      return away >= SURE_MS ? { away: true as const } : undefined;
     const lines = notices(card);
     const fresh = lines.filter((el) => old.get(el) !== el.textContent);
     const reason = rejection(minutes ? lines : fresh, card);
@@ -894,6 +906,30 @@ async function tap(
   }, CONFIRM_MS);
 }
 
+/** Asked right before every tap: a check or another place may have come since the last look. */
+async function mayTap(tapped = false) {
+  for (const start = Date.now(); ; ) {
+    if (!active()) return false;
+    const page = pageState(0);
+    if (page !== "ok") {
+      post({ status: "attention", page, added });
+      return false;
+    }
+    const away = lookAway();
+    if (away === undefined) return true;
+    if (away >= SURE_MS) {
+      postAway(tapped);
+      return false;
+    }
+    // Another place was there for a moment, and no header since.
+    if (Date.now() - start >= SETTLE_MS) {
+      post({ status: "failed", reason: "not_confirmed", added });
+      return false;
+    }
+    await sleep(250);
+  }
+}
+
 async function run(id: string, quantity: number, expected: string) {
   const ready = await until(() => {
     if (pageState(0) !== "ok") return "blocked";
@@ -923,12 +959,7 @@ async function run(id: string, quantity: number, expected: string) {
     return post({ status: "price_changed", added: 0, priceInr: seen });
   let before = ready.count;
   while (added < quantity) {
-    // Nothing goes into a basket for another place.
-    for (let away = lookAway(); away !== undefined; away = lookAway()) {
-      if (away >= SURE_MS) return postAway();
-      await sleep(250);
-      if (!active()) return;
-    }
+    if (!(await mayTap())) return;
     const current = target(id);
     if (
       !current ||
@@ -960,7 +991,8 @@ async function run(id: string, quantity: number, expected: string) {
       result.count === quantity + 1 &&
       before + 1 === quantity &&
       result.gained === 2
-    )
+    ) {
+      if (!(await mayTap(true))) return;
       result = await tap(
         id,
         result.minus,
@@ -968,7 +1000,9 @@ async function run(id: string, quantity: number, expected: string) {
         result.count,
         false,
       );
+    }
     if (!active()) return;
+    if (result && "away" in result) return postAway(true);
     if (result && "page" in result)
       return post({ status: "attention", page: result.page, added });
     if (result && "reason" in result)
