@@ -41,6 +41,7 @@ import {
   minutesAddressSwitch,
   minutesLocationGate,
   nowListing,
+  openSignIn,
   openStoreControl,
   pageDocument,
   payHost,
@@ -1515,7 +1516,7 @@ export function StorePage({
             ) {
               opened.current = true;
               storefront.current?.injectJavaScript(
-                openStoreControl(page.provider, "location", coverScript),
+                openStoreControl(page.provider, coverScript),
               );
             }
             if (page.mode === "checkout")
@@ -1730,10 +1731,10 @@ export function StorePage({
                       optional: true,
                     });
                   setNotice(
-                    `Use ${name}’s sign-in option, then set your delivery location.`,
+                    `Sign in on ${name}’s page, then set your delivery location. If nothing opens, tap its account icon.`,
                   );
                   storefront.current?.injectJavaScript(
-                    openStoreControl(page.provider, "login", coverScript),
+                    openSignIn(page.provider, coverScript),
                   );
                 }}
               >

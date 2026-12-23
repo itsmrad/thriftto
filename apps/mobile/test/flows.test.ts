@@ -6902,22 +6902,30 @@ test("Amazon Now's page offers no sign-in that would press nothing", () => {
     ["blinkit", 1],
   ] as const) {
     const page = setupPage(provider, "address");
+    const scripts: string[] = [];
     const { renderer, find } = renderScreen(
       "Stores",
       { page, unverified() {}, pin: offer.pin, locality: "Sample Area" },
       { "./capture.bundle": require("../capture.bundle.ts") },
       "StorePage",
       false,
-      { injectJavaScript() {} },
+      { injectJavaScript: (script: string) => scripts.push(script) },
     );
     act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
-    assert.equal(
-      renderer.root.findAllByProps({
-        accessibilityLabel: `Sign in on ${STORES[provider].name} for saved addresses and faster checkout`,
-      }).length,
-      offers,
-      provider,
-    );
+    const buttons = renderer.root.findAllByProps({
+      accessibilityLabel: `Sign in on ${STORES[provider].name} for saved addresses and faster checkout`,
+    });
+    assert.equal(buttons.length, offers, provider);
+    if (offers) {
+      act(() => buttons[0]?.props.onPress());
+      const { openSignIn } = require("../bridge.ts");
+      const { coverScript } = require("../capture.bundle.ts");
+      assert.equal(scripts.at(-1), openSignIn(provider, coverScript));
+      assert.match(
+        JSON.stringify(renderer.toJSON()),
+        /If nothing opens, tap its account icon/,
+      );
+    }
     act(() => renderer.unmount());
   }
 });
