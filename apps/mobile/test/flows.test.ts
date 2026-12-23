@@ -2006,6 +2006,55 @@ test("the optional Minutes sign-in claims no need, and leads back to the address
   act(() => app.renderer.unmount());
 });
 
+test("a place the user set on Minutes' open page is read once, then prices are asked once", () => {
+  const page = require("../search.ts").setupPage("flipkart-minutes", "address");
+  const injectJavaScript = test.mock.fn((_script: string) => {});
+  const searches: Parameters<typeof startSearch>[0][] = [];
+  const done = test.mock.fn();
+  const { renderer, find, press } = renderScreen(
+    "Stores",
+    { page, done, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: (typeof searches)[0]) => {
+          searches.push(options);
+          return { cancel() {} };
+        },
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./minutes-hours": require("../minutes-hours.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  const answer = (state: string) =>
+    act(() =>
+      find("web").props.onMessage({
+        nativeEvent: {
+          url: page.uri,
+          data: `thriftto-location:job:${state}`,
+        },
+      }),
+    );
+  act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+  // Nothing is typed for a guest yet, so the page stays for the user.
+  answer("manual");
+  assert.equal(searches.length, 0);
+  press("Done with Flipkart Minutes");
+  assert.equal(injectJavaScript.mock.callCount(), 2);
+  answer("synced");
+  answer("synced");
+  assert.equal(searches.length, 1);
+  act(() =>
+    searches[0]?.done([{ ...offer, provider: "flipkart-minutes" as const }]),
+  );
+  assert.equal(done.mock.callCount(), 1);
+  assert.equal(searches.length, 1);
+  act(() => renderer.unmount());
+});
+
 test("first-run sync leaves Instamart for a visible visit", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const { renderer, find } = renderScreen(
