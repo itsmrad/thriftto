@@ -133,7 +133,8 @@ async function load(page, href, body) {
 }
 
 /** What the location script says ahead of its result: a note, not a result. */
-const note = /^thriftto-location:[^:]*:(?:(?:shared|session|place):|waiting$)/;
+const note =
+  /^thriftto-location:[^:]*:(?:(?:shared|session|place):|(?:choosing|waiting)$)/;
 
 async function inject(page, script) {
   await page.evaluate(script);
@@ -151,14 +152,19 @@ async function inject(page, script) {
 async function locationReplay(page, provider, chip, url) {
   const saved = provider === "amazon-now" || provider === "flipkart-minutes";
   const pin = provider === "instamart" ? "400001" : "0".repeat(6);
-  const locality = "Sample Area";
+  // Blinkit's rows and header show the area with its city, never a PIN.
+  const named = provider === "blinkit";
+  const locality = named ? "Sample Area, Sample City" : "Sample Area";
+  const row = named
+    ? `<button class="LocationSearchList__LocationListContainer-a"><div class="LocationSearchList__LocationDetailContainer-b"><div class="LocationSearchList__LocationLabel-c">Sample Area</div><div>Sample City, India</div></div></button>`
+    : `<button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}</button>`;
   await load(
     page,
     url,
     `<button ${chip}>Set location</button>
     <div role="dialog" hidden>
       ${saved ? "" : '<input placeholder="Search locality">'}
-      <button data-testid="${saved ? "saved-address" : "location-suggestion"}">${saved ? `${locality}, ` : ""}${pin}</button>
+      ${row}
       <button type="button" hidden>Confirm location</button>
     </div>`,
   );
@@ -185,7 +191,14 @@ async function locationReplay(page, provider, chip, url) {
       };
     },
     // Instamart's header has to name the area as well as the PIN.
-    { saved, header: provider === "instamart" ? `${locality}, ${pin}` : pin },
+    {
+      saved,
+      header: named
+        ? `${locality}, India`
+        : provider === "instamart"
+          ? `${locality}, ${pin}`
+          : pin,
+    },
   );
   const target = {
     provider,

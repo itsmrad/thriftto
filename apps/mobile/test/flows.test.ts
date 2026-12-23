@@ -8714,6 +8714,7 @@ test("Amazon Now's place is set though Amazon adds a query, also after the PIN r
     assert.equal(now.scripts.length, 2);
     assert.match(now.scripts.at(-1) ?? "", /"check":false/);
     // Pressing Apply loads the page again: now it is only read, never set a second time.
+    say(front, "choosing");
     now.event("onLoadStart", front);
     act(() =>
       now.web().onMessage({

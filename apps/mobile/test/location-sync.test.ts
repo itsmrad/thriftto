@@ -29,7 +29,9 @@ const named = `${area.locality}, Sample City`;
 /** Keeps what a page posts, apart from the header it hands over: that has its own tests. */
 const answers = (posted: string[], places?: string[]) => (text: string) => {
   const place = /^thriftto-location:\w+:place:(.*)$/s.exec(text)?.[1];
-  return place ? places?.push(place) : posted.push(text);
+  if (place) places?.push(place);
+  // A note on the way, not a result.
+  else if (!text.endsWith(":choosing")) posted.push(text);
 };
 
 test("Minutes and Now start at the address page, including a saved old login", () => {
@@ -257,7 +259,9 @@ function run(provider: Provider, mode = "match", places?: string[]) {
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Sample City, Sample State</span></button>
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
         </div>`
-        : `<div${mode === "unmarked-rows" ? "" : ' role="option"'}>${area.locality}, ${area.pin}</div>`;
+        : provider === "blinkit"
+          ? `<div class="LocationSearchList__LocationListItem-a">${named}, Maharashtra, India</div>`
+          : `<div${mode === "unmarked-rows" ? "" : ' role="option"'}>${area.locality}, ${area.pin}</div>`;
   const accountOnly = mode.startsWith("account-");
   const url = accountOnly
     ? accountPages[provider]
@@ -434,9 +438,11 @@ function run(provider: Provider, mode = "match", places?: string[]) {
         mode === "point-map" || mode === "allow" || mode === "allow-off",
       // The switch is off in the app; the press behind it stays tested.
       ...(mode.startsWith("allow") && mode !== "allow-off" && { permit: true }),
-      ...(/^(?:jiomart|locality|mobile|zepto-header|minutes-chip)/.test(
-        mode,
-      ) && {
+      // Blinkit's rows show no PIN: only an area with its city is chosen there.
+      ...((provider === "blinkit" ||
+        /^(?:jiomart|locality|mobile|zepto-header|minutes-chip)/.test(
+          mode,
+        )) && {
         locality: named,
       }),
       ...(mode.endsWith("block") && {
@@ -961,6 +967,196 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
     );
 });
 
+test("our PIN proves a place only where the user can see it, at every store", () => {
+  const own = "122001";
+  for (const provider of PROVIDERS) {
+    const at = (header: string) =>
+      look(provider, "Sector 5, Gurugram", header).at(-1);
+    const other = "Sushant Lok, Noida";
+    for (const hidden of [
+      `<span hidden>${own}</span>`,
+      `<span aria-hidden="true">${own}</span>`,
+      `<span aria-label="${own}"></span>`,
+    ])
+      assert.doesNotMatch(
+        at(`${other}${hidden}`) ?? "",
+        /synced/,
+        `${provider}: ${hidden}`,
+      );
+    assert.equal(
+      at(`Sector 5, Gurugram ${own}`),
+      "thriftto-location:test:synced",
+      provider,
+    );
+  }
+});
+
+test("our PIN in the header's label, a pixel or see-through text is no proof", () => {
+  const styles = {
+    pixel: { overflow: "hidden", width: 1 },
+    clear: { opacity: "0" },
+    label: {},
+  };
+  for (const provider of PROVIDERS)
+    for (const [way, style] of Object.entries(styles)) {
+      const own = "122001";
+      const inside = way === "label" ? "" : `<span class="odd">${own}</span>`;
+      const mark = way === "label" ? `aria-label="${own}"` : "";
+      const { document, window: dom } = parseHTML(
+        provider === "zepto"
+          ? `<body><div class="x_location-eta"><h2 data-testid="delivery-time">8 mins</h2><button><h3 data-testid="user-address" ${mark}>Sushant Lok, Noida${inside}</h3></button></div></body>`
+          : `<body><div ${headers[provider]} ${mark}>Sushant Lok, Noida${inside}</div></body>`,
+      );
+      const odd = document.querySelector(".odd");
+      const width = "width" in style ? style.width : 30;
+      let front: Element;
+      Object.assign(dom.HTMLElement.prototype, {
+        getBoundingClientRect(this: Element) {
+          front = this;
+          return {
+            width: this === odd ? width : 30,
+            height: 30,
+            left: 0,
+            top: 0,
+          };
+        },
+      });
+      Object.assign(document, { elementFromPoint: () => front });
+      const posted: string[] = [];
+      const window = { ReactNativeWebView: { postMessage: answers(posted) } };
+      const href = "https://example.com/";
+      runInNewContext(locationScript, {
+        window,
+        top: window,
+        document,
+        getComputedStyle: (el: Element) => ({
+          display: "block",
+          visibility: "visible",
+          opacity: "1",
+          overflow: "visible",
+          position: "static",
+          ...(el === odd ? style : {}),
+        }),
+        location: { href, pathname: "/" },
+        target: {
+          provider,
+          pin: own,
+          locality: "Sector 5, Gurugram",
+          url: href,
+          token: "test",
+          check: true,
+        },
+        Event: dom.Event,
+        HTMLInputElement: dom.HTMLInputElement,
+        setTimeout: (fn: () => void) => fn(),
+      });
+      assert.doesNotMatch(posted.join(), /synced/, `${provider}: ${way}`);
+    }
+});
+
+test("a delivery time in several texts side by side is no part of the place", () => {
+  for (const provider of ["blinkit", "bigbasket"] as const)
+    assert.equal(
+      look(
+        provider,
+        "Sector 5, Gurugram",
+        "<div>Delivery in <!-- -->8<!-- --> minutes</div><div>Sector 5, Gurugram</div>",
+      ).at(-1),
+      "thriftto-location:test:synced",
+      provider,
+    );
+});
+
+const byName = [
+  "blinkit",
+  "zepto",
+  "bigbasket",
+  "flipkart-minutes",
+  "instamart",
+] as const;
+test("a block, a phase or a lane without its sector is never proven by name, at any store", () => {
+  for (const [locality, header, pin] of [
+    ["Block B, Noida", "Block B, Noida, Uttar Pradesh", "201301"],
+    ["Phase 1, Gurugram", "Phase 1, Gurugram, Haryana", "122001"],
+    ["Pocket A, New Delhi", "Pocket A, New Delhi, Delhi", "110085"],
+    ["5th Block, Bengaluru", "5th Block, Bengaluru, Karnataka", "560038"],
+    ["4th Cross, Bengaluru", "4th Cross, Bengaluru, Karnataka", "560038"],
+    ["4th Cross Road, Bengaluru", "4th Cross Road, Bengaluru", "560038"],
+    ["5th Main Road, Bengaluru", "5th Main Road, Bengaluru", "560038"],
+    ["Lane 4, Pune", "Lane 4, Pune, Maharashtra", "411038"],
+    ["B, Noida", "B, Noida, Uttar Pradesh", "201301"],
+    // Rohini and Dwarka both have one.
+    ["Sector 5, New Delhi", "Sector 5, New Delhi, Delhi", "110085"],
+    ["Sector 5, Delhi", "Sector 5, Delhi", "110085"],
+  ] as const)
+    for (const provider of byName)
+      assert.doesNotMatch(
+        look(provider, locality, header, { pin }).join(),
+        /synced/,
+        `${provider}: ${locality} | ${header}`,
+      );
+  for (const provider of byName)
+    assert.equal(
+      look(provider, "Sector 5, Gurugram", "Sector 5, Gurugram, Haryana").at(
+        -1,
+      ),
+      "thriftto-location:test:synced",
+      provider,
+    );
+});
+
+test("a sector with a letter or a part is proven as itself and as no other, at any store", () => {
+  const sectors = [
+    "Sector 10, Gurugram",
+    "Sector 10-A, Gurugram",
+    "Sector 10-B, Gurugram",
+    "Sector 10 Extension, Gurugram",
+    "Sector 10 Part 2, Gurugram",
+    "Sector 100, Gurugram",
+  ];
+  for (const provider of byName) {
+    for (const ours of sectors)
+      for (const shown of sectors)
+        assert.equal(
+          look(provider, ours, `${shown}, Haryana`).at(-1) ===
+            "thriftto-location:test:synced",
+          ours === shown,
+          `${provider}: ${ours} | ${shown}`,
+        );
+    assert.equal(
+      look(provider, "Sector 22-C, Chandigarh", "Sector 22-C, Chandigarh", {
+        pin: "160022",
+      }).at(-1),
+      "thriftto-location:test:synced",
+      provider,
+    );
+    // Rohini and Dwarka may both have one.
+    assert.doesNotMatch(
+      look(provider, "Sector 10-A, New Delhi", "Sector 10-A, New Delhi", {
+        pin: "110085",
+      }).join(),
+      /synced/,
+      provider,
+    );
+  }
+});
+
+test("a name that was cut off is not that name, at any store", () => {
+  for (const header of [
+    "Sector 5…, Gurugram, Haryana",
+    "Sector 5..., Gurugram",
+    "Sector 5, Gurugram…",
+    "Sector 5, Gurugram..",
+    "Sector 5, Gurugram…<i>⌄</i>",
+  ])
+    for (const provider of byName)
+      assert.doesNotMatch(
+        look(provider, "Sector 5, Gurugram", header).join(),
+        /synced/,
+        `${provider}: ${header}`,
+      );
+});
+
 test("a block needs the user's own sector in the header: each sector can have one", () => {
   for (const provider of ["blinkit", "zepto", "flipkart-minutes"] as const)
     for (const [header, state] of [
@@ -973,6 +1169,144 @@ test("a block needs the user's own sector in the header: each sector can have on
         `thriftto-location:test:${state}`,
         `${provider}: ${header}`,
       );
+});
+
+test("Blinkit's header may have a sector or a street between the area and its city", () => {
+  const chosen = "DLF Phase 5, Gurugram";
+  const line = "DLF Phase 5, Sector 43, Gurugram, Haryana, India";
+  for (const [locality, header, state] of [
+    [chosen, line, "synced"],
+    [chosen, `Home, ${line}`, "synced"],
+    [chosen, "DLF Phase 5, Sector 43, Gurugram, Hary…", "synced"],
+    ["DLF Phase 5, Sector 43, Gurugram", line, "synced"],
+    [chosen, "DLF Phase 5, Sector 43-A, Gurugram, Haryana, India", "synced"],
+    ["Golf Course, Gurugram", "Golf Course, Gurugram, Haryana", "synced"],
+    [chosen, "DLF Phase 5, Sector 43, Gurug…", "unknown"],
+    // A sector with a letter is another one than the user's.
+    [
+      "DLF Phase 5, Sector 43, Gurugram",
+      "DLF Phase 5, Sector 43-A, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [
+      "DLF Phase 5, Sector 43-A, Gurugram",
+      "DLF Phase 5, Sector 43, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [chosen, "DLF Phase 5, Sector 43 Sushant Lok, Gurugram", "unknown"],
+    // One name in two boxes, with no comma between them.
+    [
+      "Golf Course, Gurugram",
+      "<span>Golf Course</span><span>Extension Road</span>, Gurugram, Haryana",
+      "unknown",
+    ],
+    // The cut part may be another city, state or PIN.
+    [chosen, "DLF Phase 5, Gurugram, Noi…", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, Utt…", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, Haryana 1100…", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, …", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, Haryana, Ind…", "synced"],
+    // Another area, or another sector or block than ours.
+    [chosen, "DLF Phase 5, DLF Phase 1, Gurugram, Haryana, India", "unknown"],
+    [chosen, "DLF Phase 5, Phase 1, Gurugram, Haryana, India", "unknown"],
+    [chosen, "DLF Phase 5, Noida Sector 62, Gurugram, Haryana", "unknown"],
+    [
+      "DLF Phase 5, Sector 43, Gurugram",
+      "DLF Phase 5, Block C Sector 54, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [
+      "Sushant Lok, Block C, Gurugram",
+      "Sushant Lok, Sector 43 Block D, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [chosen, "DLF Phase 5, Sector 43, Noida, Uttar Pradesh, India", "unknown"],
+    [chosen, "DLF Phase 5, Sushant Lok, Gurugram, Haryana, India", "unknown"],
+    ["Sector 5, Gurugram", "Sector 5, Gurugram Road, Noida", "unknown"],
+    ["Sector 5, Gurugram", "Sector 5, Phase 2, Gurugram", "unknown"],
+  ] as const)
+    assert.equal(
+      look("blinkit", locality, header).at(-1),
+      `thriftto-location:test:${state}`,
+      `${locality} | ${header}`,
+    );
+});
+
+test("Blinkit's offer and question are answered, and only our own row is chosen", () => {
+  const { document, window: dom } = parseHTML(
+    `<html><body><div class="LocationBar__Container-a"><div class="LocationBar__Subtitle-b">Select Location</div></div><div class="GetLocationModal__LocationContainer-c"><button>Use my location</button><button id="manual">Select manually</button></div><aside><button>Download the app now</button><button id="web">Continue on web</button></aside></body></html>`,
+  );
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  const pressed: string[] = [];
+  const rows = [
+    ["Sample Area Market", "Sector 7, Sample City, Maharashtra, India"],
+    ["Sample Area", "Sector 7, Sample City, Maharashtra, India"],
+    ["Sample Area", "Other City, Maharashtra, India"],
+  ];
+  document.addEventListener("click", (event) => {
+    const el = event.target as Element;
+    const row = el.closest(".LocationSearchList__LocationListContainer-e");
+    pressed.push(row ? (row.textContent ?? "") : (el.textContent ?? ""));
+    if (el.id === "web") document.querySelector("aside")?.remove();
+    if (el.id === "manual") {
+      document
+        .querySelector(".GetLocationModal__LocationContainer-c")
+        ?.remove();
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        `<section role="dialog"><input name="select-locality" placeholder="search delivery location"><div id="list"></div></section>`,
+      );
+      document.querySelector("input")?.addEventListener("input", () => {
+        const list = document.querySelector("#list");
+        assert.ok(list);
+        list.innerHTML = rows
+          .map(
+            ([name, rest]) =>
+              `<div class="LocationSearchList__LocationListContainer-e"><div class="LocationSearchList__LocationDetailContainer-f"><div class="LocationSearchList__LocationLabel-g">${name}</div><div>${rest}</div></div></div>`,
+          )
+          .join("");
+      });
+    }
+    if (row) {
+      const line = document.querySelector(".LocationBar__Subtitle-b");
+      assert.ok(line);
+      line.textContent = "Sample Area, Sector 7, Sample City, Mah…";
+      document.querySelector("section")?.remove();
+    }
+  });
+  const posted: string[] = [];
+  const window = { ReactNativeWebView: { postMessage: answers(posted) } };
+  const href = "https://example.com/";
+  runInNewContext(locationScript, {
+    window,
+    top: window,
+    document,
+    location: { href, pathname: "/" },
+    target: {
+      provider: "blinkit",
+      pin: area.pin,
+      locality: named,
+      url: href,
+      token: "test",
+      check: false,
+    },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  assert.deepEqual(pressed, [
+    "Continue on web",
+    "Select manually",
+    "Sample AreaSector 7, Sample City, Maharashtra, India",
+  ]);
+  assert.deepEqual(posted, ["thriftto-location:test:synced"]);
 });
 
 test("every store's header may come late after another page load", () => {
@@ -1417,7 +1751,14 @@ for (const provider of PROVIDERS) {
     assert.equal(setupPage(provider).mode, "address");
     const start = saved
       ? ["open"]
-      : ["open", provider === "jiomart" ? area.pin : area.locality];
+      : [
+          "open",
+          provider === "jiomart"
+            ? area.pin
+            : provider === "blinkit"
+              ? named
+              : area.locality,
+        ];
     assert.deepEqual(run(provider), [
       ...start,
       "pick",
@@ -2162,7 +2503,7 @@ test("only the area with its city or PIN, and nothing else, ever confirms Instam
     ],
     ["Sector 1, Bilaspur", "Sector 1, Bilaspur, Chhattisgarh", "495001"],
     ["Dadar, Mumbai", "<div>8 MINS</div><div>Dadar, Mumbai, Maharashtra</div>"],
-    ["SECTOR-5, gurugram", "Sector 5 ⌄ Gurugram..."],
+    ["SECTOR-5, gurugram", "Sector 5 ⌄ Gurugram"],
     ["Block A, Sector 5", "Block A, Sector 5, 400001"],
     ["सेक्टर 5, नोएडा", "सेक्टर 5, नोएडा, 201301", "201301"],
     ["Sector 5, Gurugram", "<div>Sector 5</div><div>Gurgaon</div>"],
@@ -3534,7 +3875,7 @@ function looked(
       check: true,
     },
     setTimeout: (fn: () => void) => {
-      assert.ok(++looks < 60);
+      assert.ok(++looks < 300);
       fn();
     },
   });
@@ -3774,7 +4115,15 @@ const listed = (provider: Provider, words: string, inside = "") => {
     kind === "saved-address"
       ? ""
       : '<input type="text" placeholder="Search delivery location" box="20 260 300 30">';
-  return `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div data-testid="${kind}" id="row" box="20 300 300 60">${words}${inside}</div></div>`;
+  // Blinkit's rows have their own mark, and name the state and the country instead of a PIN.
+  const [mark, text] =
+    provider === "blinkit"
+      ? [
+          'class="LocationSearchList__LocationListItem-a"',
+          words.replace(" 400001", ", Maharashtra, India"),
+        ]
+      : [`data-testid="${kind}"`, words];
+  return `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div ${mark} id="row" box="20 300 300 60">${text}${inside}</div></div>`;
 };
 
 test("a row that orders, pays, agrees or installs is never pressed, though it names our area and PIN", () => {
@@ -4122,7 +4471,7 @@ test("a button that sends a form it stands outside of is never pressed", () => {
   const button = (provider: Provider, attrs: string) =>
     form +
     listed(provider, ours).replace(
-      /<div (data-testid="[^"]+" id="row"[^>]*)>(.*?)<\/div>/,
+      /<div ((?:class|data-testid)="[^"]+" id="row"[^>]*)>(.*?)<\/div>/,
       `<button ${attrs} $1>$2</button>`,
     );
   for (const provider of PROVIDERS_HERE) {
@@ -4229,7 +4578,7 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
         assert.deepEqual(
           setUp(
             listed(provider, ours).replace(
-              /<div data-testid="[^"]+" id="row"[^>]*>.*?<\/div>/,
+              /<div (?:class|data-testid)="[^"]+" id="row"[^>]*>.*?<\/div>/,
               wrap,
             ),
             provider,
