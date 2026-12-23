@@ -1,3 +1,4 @@
+import { interruption } from "./address-search";
 import type { Provider } from "./capture";
 import { pressable } from "./cover";
 import { indianPin } from "./location";
@@ -27,6 +28,8 @@ type Target = {
   say?: (state: string) => void;
   /** Only read the page: open and choose nothing. */
   check: boolean;
+  /** Done on a page the store moved on to: only a page with the store's header is read. */
+  moved?: boolean;
   /** A check on a page that has only just loaded, so the header may still come. */
   waits?: boolean;
   hasPoint?: boolean;
@@ -648,6 +651,19 @@ function sync() {
     if (place) post(`place:${place}`);
     post(state);
   }
+  // What lies over the page hides whether the place is taken: never "synced" or "unknown" under it.
+  function verdict(state: string) {
+    const over = interruption();
+    // Instamart is read with its own picker open; the stop sign above judged checks and refusals.
+    if (
+      !over ||
+      over === "captcha" ||
+      over === "blocked" ||
+      (over === "location" && target.provider === "instamart")
+    )
+      return finish(state);
+    return finish(over === "login" ? "login" : "manual");
+  }
   function step() {
     if (window !== top || location.href !== target.url) return;
     shown = undefined;
@@ -677,11 +693,6 @@ function sync() {
     if (target.provider === "flipkart-minutes") {
       const hours = minutesBanner();
       if (hours) return finish(hours);
-      if (
-        location.pathname === "/hyperlocal-preview-page" &&
-        /login to see saved addresses/i.test(label(document.body))
-      )
-        return finish("login");
     }
     if (target.provider === "jiomart" && (!target.check || target.waits)) {
       const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];
@@ -709,6 +720,9 @@ function sync() {
     const chips = deliveryChips(header);
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
     const chip = chips.length === 1 ? chips[0] : undefined;
+    // Without the header nothing there says where the store delivers.
+    if (target.moved && !chips.length)
+      return ++headerWaits < 4 ? setTimeout(step, 300) : finish("away");
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
@@ -842,7 +856,7 @@ function sync() {
     // Beside a phone field the page isn't clear, so its header isn't handed to the user to judge.
     if (closed && !phones) shown = chip;
     if (ticks > 36)
-      return finish(
+      return verdict(
         !pinShown &&
           location.pathname !== "/hyperlocal-preview-page" &&
           (target.provider === "zepto" ||
@@ -1038,7 +1052,7 @@ function sync() {
       setTimeout(step, 300);
       return;
     }
-    if (closed && matched) return finish("synced");
+    if (closed && matched) return verdict("synced");
     if (
       (target.provider === "bigbasket" ||
         guestPin ||
@@ -1060,7 +1074,7 @@ function sync() {
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
           : closed && !pinShown;
-      return finish(usable ? "unknown" : "manual");
+      return verdict(usable ? "unknown" : "manual");
     }
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
       opened = false;

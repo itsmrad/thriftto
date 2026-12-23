@@ -73,6 +73,7 @@ import {
   type Connection,
   type Connections,
   connectionState,
+  doneReads,
   INSTAMART_BUSY,
   initialConnection,
   instamartRefused,
@@ -575,10 +576,11 @@ export type Visible = {
   provider: Provider;
   uri: string;
   mode: "connect" | "address" | "fix" | "buy" | "checkout" | "session";
+  /** A sign-in the user chose: no page asked for it. */
+  optional?: true;
 };
 
-const minutesSignIn = "Sign in to Flipkart for Minutes prices";
-const minutesLogin = "https://www.flipkart.com/account/login";
+const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
 
 export function connectionLabel(provider: Provider, state: Connection) {
   const name = STORES[provider].name;
@@ -588,9 +590,7 @@ export function connectionLabel(provider: Provider, state: Connection) {
     case "address":
       return `Set your delivery address on ${name}`;
     case "login":
-      return provider === "flipkart-minutes"
-        ? minutesSignIn
-        : `Sign in to ${name}`;
+      return `Sign in to ${name}`;
     case "retry":
       return "Retry";
     case "connected":
@@ -600,6 +600,8 @@ export function connectionLabel(provider: Provider, state: Connection) {
 
 export function StorePage({
   observe,
+  session,
+  openPage,
   displayArea,
   background = false,
   synced,
@@ -622,6 +624,8 @@ export function StorePage({
 }: {
   displayArea?: Area | undefined;
   observe?: ReturnType<typeof useConnected>["observe"];
+  session?: Session | "price-gate" | undefined;
+  openPage?: (next: Visible) => void;
   background?: boolean;
   synced?: () => void;
   /** The store took the location; only its prices are left to check. */
@@ -668,6 +672,7 @@ export function StorePage({
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [notice, setNotice] = useState("");
+  const [knownSignedIn, setKnownSignedIn] = useState(false);
   const verification = useRef<ReturnType<typeof startSearch> | undefined>(
     undefined,
   );
@@ -725,6 +730,8 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
+  /** The address the page shows now: a store moves on by itself. */
+  const shown = useRef(page.uri);
   const isLocationPage = (url: string) =>
     url === addressUrl ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
@@ -879,6 +886,7 @@ export function StorePage({
           pin,
           url: activeUrl.current,
           token: channel.current,
+          ...(!isLocationPage(activeUrl.current) && { moved: true }),
           ...(point && { hasPoint: true }),
           ...(pressed.current && { shared: pressed.current }),
           check: check || checkOnly,
@@ -1042,6 +1050,7 @@ export function StorePage({
             }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return;
+            if (nativeEvent.url) shown.current = nativeEvent.url;
             if (sync && !design.ios && same === undefined) {
               const from =
                 nativeEvent.url === activeUrl.current && channel.current;
@@ -1091,8 +1100,13 @@ export function StorePage({
               if (
                 !channel.current ||
                 (nativeEvent.url !== activeUrl.current &&
-                  (design.ios ||
-                    nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
+                  (design.ios
+                    ? // After a move without a load, iOS may still name the page as it was loaded.
+                      !(
+                        saidDone.current &&
+                        doneReads(page.provider, nativeEvent.url, addressUrl)
+                      )
+                    : nativeEvent.url !== URL.parse(activeUrl.current)?.origin))
               )
                 return;
               const prefix = `thriftto-location:${channel.current}:`;
@@ -1105,6 +1119,7 @@ export function StorePage({
               if (state === "session:unclear")
                 return observe?.(page.provider, "recheck");
               if (state === "session:guest" || state === "session:signed-in") {
+                setKnownSignedIn(state === "session:signed-in");
                 if (accountOnly)
                   setNotice(state === "session:guest" ? "Guest" : "Signed in");
                 observe?.(
@@ -1119,6 +1134,11 @@ export function StorePage({
                 return stop(state);
               }
               if (accountOnly || !sync) return;
+              // The page Done read shows no header: the address page comes back.
+              if (state === "away") {
+                setSyncing(false);
+                return reload();
+              }
               if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
                 pressed.current = state.slice(7);
                 return;
@@ -1210,6 +1230,7 @@ export function StorePage({
             });
           },
           onLoad: function load(event) {
+            shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
@@ -1241,11 +1262,23 @@ export function StorePage({
               !verification.current
             ) {
               beginLocation(event.nativeEvent.url);
-            } else if (sync && !isLocationPage(event.nativeEvent.url))
-              setNotice(
-                `Finish location on ${name}, then return to the store home page.`,
+            } else if (sync && !isLocationPage(event.nativeEvent.url)) {
+              const readable = doneReads(
+                page.provider,
+                event.nativeEvent.url,
+                addressUrl,
               );
-            else if (
+              // A read still running was for the page before, and answers nothing now.
+              if (readable) {
+                channel.current = "";
+                setSyncing(false);
+              }
+              setNotice(
+                readable
+                  ? `Choose ${locality} on ${name}, then tap Done.`
+                  : `Finish location on ${name}, then return to the store home page.`,
+              );
+            } else if (
               guest &&
               !opened.current &&
               event.nativeEvent.url === STORES[page.provider].start
@@ -1381,8 +1414,16 @@ export function StorePage({
                 // Reading a refused page again would only repeat the refusal.
                 if (halted.current) return reload();
                 settled.current = false;
-                if (sync) syncLocation(true, true);
-                else finish(!!pin);
+                if (!sync) return finish(!!pin);
+                const url = shown.current;
+                // Another site, or a sign-in, payment or cart page: the address page comes back.
+                if (
+                  !isLocationPage(url) &&
+                  !doneReads(page.provider, url, addressUrl)
+                )
+                  return reload();
+                activeUrl.current = url;
+                syncLocation(true, true);
               }}
               style={s.done}
             >
@@ -1402,7 +1443,7 @@ export function StorePage({
                       : `You'll sign in on ${name} to check out.`
                     : `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : ""}`
                   : chooseAddress
-                    ? `${page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
+                    ? `${page.optional ? "Signing in is optional" : page.mode === "fix" ? "Finish the store check" : `Sign in to ${name} to see prices`}. Tap Done to choose your delivery location.`
                     : `${page.mode === "address" ? `Set your delivery location on ${name}${pin ? ` to PIN ${pin}` : ""}` : page.mode === "connect" ? `Sign in to ${name} to see prices` : `Fix what ${name} is asking for`}. Tap Done to check prices with a milk search.`}
             </Text>
           )}
@@ -1419,24 +1460,45 @@ export function StorePage({
               </Button>
             </>
           )}
-          {guest && (
-            <Button
-              disabled={!loaded || !!jobs.length || syncing}
-              accessibilityLabel={`Sign in on ${name} for saved addresses and faster checkout`}
-              onPress={() => {
-                setNotice(
-                  `Use ${name}’s sign-in option, then set your delivery location.`,
-                );
-                storefront.current?.injectJavaScript(
-                  openStoreControl(page.provider, "login", coverScript),
-                );
-              }}
-            >
-              <Text style={s.action}>
-                Sign in for saved addresses and faster checkout
-              </Text>
-            </Button>
-          )}
+          {guest &&
+            // Amazon Now's script can't press anything on the addresses its place is set at.
+            page.provider !== "amazon-now" &&
+            (page.provider !== "flipkart-minutes" ||
+              (!knownSignedIn &&
+                session !== "signed-in" &&
+                !settled.current &&
+                !jobs.length)) && (
+              <Button
+                disabled={!loaded || !!jobs.length || syncing}
+                accessibilityLabel={
+                  page.provider === "flipkart-minutes"
+                    ? "Sign in to Flipkart for your saved addresses, optional"
+                    : `Sign in on ${name} for saved addresses and faster checkout`
+                }
+                onPress={() => {
+                  // Minutes' page has no sign-in button of its own; "Done" there leads back.
+                  if (page.provider === "flipkart-minutes")
+                    return openPage?.({
+                      provider: page.provider,
+                      uri: MINUTES_SIGN_IN,
+                      mode: "connect",
+                      optional: true,
+                    });
+                  setNotice(
+                    `Use ${name}’s sign-in option, then set your delivery location.`,
+                  );
+                  storefront.current?.injectJavaScript(
+                    openStoreControl(page.provider, "login", coverScript),
+                  );
+                }}
+              >
+                <Text style={s.action}>
+                  {page.provider === "flipkart-minutes"
+                    ? "Sign in for saved addresses"
+                    : "Sign in for saved addresses and faster checkout"}
+                </Text>
+              </Button>
+            )}
           {!!notice && (
             <Text accessibilityLiveRegion="polite" style={s.note}>
               {notice}
@@ -2041,10 +2103,7 @@ export function ConnectStores({
         !after || PROVIDERS.indexOf(provider) > PROVIDERS.indexOf(after),
     ) ?? remaining[0];
   const accessFor = (provider: Provider) =>
-    states[provider] ??
-    (area?.locality && provider === "amazon-now"
-      ? "address"
-      : initialConnection(provider));
+    states[provider] ?? initialConnection(provider);
   const ownPage = (provider: Provider): Visible => ({
     provider,
     uri: accountPages?.[provider] ?? STORES[provider].start,
@@ -2083,9 +2142,18 @@ export function ConnectStores({
   }
   function setup(provider: Provider) {
     const access = accessFor(provider);
-    if (provider === "flipkart-minutes" && access === "login")
-      return open({ provider, uri: minutesLogin, mode: "connect" });
     const result = results[provider];
+    // Minutes asked for this sign-in: open the page that asked, never Flipkart's front page.
+    // With that page not at hand, its sign-in form: the address page has no way to sign in.
+    if (provider === "flipkart-minutes" && access === "login")
+      return open({
+        provider,
+        uri:
+          typeof result === "object" && "url" in result
+            ? result.url
+            : MINUTES_SIGN_IN,
+        mode: "connect",
+      });
     if (instamartRefused(provider, result))
       return open(setupPage(provider, "address"));
     if (access === "retry" && typeof result === "object" && "url" in result)
@@ -2171,7 +2239,13 @@ export function ConnectStores({
               : session === "price-gate" &&
                   (!on || (attention && connectionState(attention) === "login"))
                 ? "Sign in required for prices"
-                : "Sign-in status unknown";
+                : !on &&
+                    access === "address" &&
+                    !result &&
+                    (provider === "flipkart-minutes" ||
+                      provider === "amazon-now")
+                  ? "Status unknown"
+                  : "Sign-in status unknown";
         // A failed search never reads "Connected", and a check or a refusal shows either way.
         const failed = on || stopped(result) ? attention : undefined;
         const state = pending.includes(provider)
@@ -2186,8 +2260,7 @@ export function ConnectStores({
               ? connectionLabel(provider, access)
               : {
                   address: "Set location",
-                  login:
-                    provider === "flipkart-minutes" ? minutesSignIn : "Sign in",
+                  login: "Sign in",
                   retry: "Retry",
                   connected: "Connected",
                 }[access];
@@ -2278,18 +2351,6 @@ export function ConnectStores({
                 </Text>
               </Button>
             )}
-            {provider === "flipkart-minutes" &&
-              access === "address" &&
-              !pending.includes(provider) && (
-                <Button
-                  accessibilityLabel={minutesSignIn}
-                  onPress={() =>
-                    open({ provider, uri: minutesLogin, mode: "connect" })
-                  }
-                >
-                  <Text style={s.action}>Sign in</Text>
-                </Button>
-              )}
             {on && (
               <Button
                 accessibilityLabel={`Disconnect ${name}`}
@@ -2413,10 +2474,11 @@ export function Results({
       (!issue && away.includes(provider));
     fix(
       provider,
-      (provider === "flipkart-minutes" && access === "login"
-        ? minutesLogin
-        : issue?.url) ??
-        (address ? ADDRESS_PAGES[provider] : undefined) ??
+      issue?.url ??
+        (provider === "flipkart-minutes" && access === "login" && !address
+          ? MINUTES_SIGN_IN
+          : undefined) ??
+        (address || access === "login" ? ADDRESS_PAGES[provider] : undefined) ??
         STORES[provider].start,
       address ? "address" : "fix",
     );
@@ -2446,21 +2508,11 @@ export function Results({
   else if (searching) heldSlot.current = true;
   const reserveAttention =
     hasProducts && (Boolean(attention) || searching || heldSlot.current);
-  const details = issues.map(({ provider, hint, address }) => (
+  const details = issues.map(({ provider, hint }) => (
     <View key={provider} style={s.detail}>
       <Text style={[s.note, s.warn]}>
         {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
       </Text>
-      {provider === "flipkart-minutes" &&
-        address &&
-        !connected.includes(provider) && (
-          <Button
-            accessibilityLabel={minutesSignIn}
-            onPress={() => fix(provider, minutesLogin, "fix")}
-          >
-            <Text style={s.action}>{minutesSignIn}</Text>
-          </Button>
-        )}
     </View>
   ));
   return (
@@ -2503,7 +2555,7 @@ export function Results({
                 style={s.chip}
               >
                 <StoreMark small provider={provider} />
-                <Text style={s.chipText}>Syncing…</Text>
+                <Text style={s.chipText}>{name} · Syncing…</Text>
               </View>
             );
           const retrySetup = !on && !issue && access === "retry";
@@ -2533,10 +2585,19 @@ export function Results({
                         ? `${name}: Couldn’t verify prices. Retry`
                         : connectionLabel(provider, access);
           const uncertain = on && unshown.includes(provider);
-          const label = unreadable
-            ? `${name}: couldn’t read this store’s results. Opens ${name}.`
-            : (issue?.address ??
-              (access === "retry" && !retrySetup ? `Retry ${name}` : state));
+          // Minutes asked for a sign-in: few enough words for a small phone, the whole sentence aloud.
+          const asked =
+            provider === "flipkart-minutes" &&
+            (on
+              ? typeof result === "object" &&
+                connectionState(result) === "login"
+              : access === "login");
+          const label = asked
+            ? "Sign in to Flipkart for Minutes prices"
+            : unreadable
+              ? `${name}: couldn’t read this store’s results. Opens ${name}.`
+              : (issue?.address ??
+                (access === "retry" && !retrySetup ? `Retry ${name}` : state));
           const check = `${moved ? "Change it" : "Check"} in ${name}`;
           const content = (
             <>
@@ -2554,11 +2615,16 @@ export function Results({
                     s.bestText,
                 ]}
               >
-                {retrySetup
-                  ? `${name} · Prices unverified`
-                  : !on && access === "address"
-                    ? `${name} · Set location`
-                    : state}
+                {asked
+                  ? "Sign in to Flipkart"
+                  : retrySetup
+                    ? `${name} · Prices unverified`
+                    : !on && access === "address"
+                      ? `${name} · Set location`
+                      : on && !issue && result && result !== "loading"
+                        ? // Only the mark tells the store otherwise.
+                          `${name} · ${state}`
+                        : state}
               </Text>
               {uncertain && !none && !moved && (
                 <Text style={s.note}>{UNCONFIRMED}</Text>
@@ -2574,10 +2640,10 @@ export function Results({
               key={provider}
               accessibilityLabel={
                 uncertain
-                  ? `${label}${unreadable ? "" : "."} ${UNCONFIRMED}`
+                  ? `${label}${unreadable && !asked ? "" : "."} ${UNCONFIRMED}`
                   : label
               }
-              style={[s.chip, s.issue, uncertain && s.wrap]}
+              style={[s.chip, s.issue, asked && s.signIn, uncertain && s.wrap]}
               onPress={() => openStore(provider)}
             >
               {content}
@@ -2755,6 +2821,7 @@ const s = StyleSheet.create({
     backgroundColor: c.surface,
   },
   issue: { backgroundColor: scheme === "light" ? "#FCE8E6" : "#382925" },
+  signIn: { borderRadius: 12 },
   chipText: { fontSize: 14, fontWeight: "600", color: c.muted, flexShrink: 1 },
   comparison: {
     marginTop: 6,

@@ -2038,6 +2038,8 @@ function Compare() {
       {page && (
         <StorePage
           observe={observe}
+          session={sessions?.[page.provider]}
+          openPage={setPage}
           displayArea={area}
           synced={() => markSynced(page.provider)}
           read={(header) => void readPlace(page.provider, header)}

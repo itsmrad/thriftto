@@ -10,6 +10,7 @@ import { restoreArea } from "../location.ts";
 import { logByYou, logLocationTrace, redact } from "../location-trace.ts";
 import { initialConnection, restoreConnections, setupPage } from "../search.ts";
 import { accountPages } from "../session.ts";
+import { layout } from "./layout.ts";
 
 const headers: Record<Provider, string> = {
   blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
@@ -29,8 +30,40 @@ const answers = (posted: string[], places?: string[]) => (text: string) => {
   return place ? places?.push(place) : posted.push(text);
 };
 
+test("Minutes and Now start at the address page, including a saved old login", () => {
+  for (const provider of ["flipkart-minutes", "amazon-now"] as const) {
+    assert.equal(initialConnection(provider), "address");
+    assert.equal(setupPage(provider).mode, "address");
+    assert.equal(
+      restoreConnections(`{"${provider}":"login"}`, null, null)[provider],
+      "address",
+    );
+  }
+  // Other stores keep what they saved.
+  assert.equal(
+    restoreConnections('{"zepto":"login"}', null, null).zepto,
+    "login",
+  );
+});
+
+test("a password or code field at Minutes and Now is still a sign-in", () => {
+  for (const provider of ["flipkart-minutes", "amazon-now"] as const)
+    for (const field of [
+      '<input type="password">',
+      '<input autocomplete="one-time-code">',
+    ])
+      assert.deepEqual(
+        signInLooks(
+          `<p>Login to see saved addresses</p><input placeholder="Search for area"><form>${field}</form>`,
+          { provider },
+        ),
+        ["login", 1],
+        `${provider} ${field}`,
+      );
+});
+
 function run(provider: Provider, mode = "match", places?: string[]) {
-  const saved = initialConnection(provider) === "login";
+  const saved = provider === "amazon-now" || provider === "flipkart-minutes";
   const { document, window: dom } = parseHTML(
     `<html><body><div ${headers[provider]}>Set location</div></body></html>`,
   );
@@ -466,12 +499,12 @@ test("Minutes hours take precedence over a location picker", () => {
   ]);
 });
 
-test("Minutes preview distinguishes guest login from an exact saved address", () => {
+test("Minutes preview leaves a guest to set the place and selects an exact saved address", () => {
   assert.deepEqual(run("flipkart-minutes", "preview-ambiguous"), [
     "thriftto-location:test:manual",
   ]);
   assert.deepEqual(run("flipkart-minutes", "preview-guest"), [
-    "thriftto-location:test:login",
+    "thriftto-location:test:manual",
   ]);
   assert.deepEqual(run("flipkart-minutes", "preview-saved"), [
     "select",
@@ -714,7 +747,8 @@ test("Zepto's rows without a known mark are never guessed at", () => {
   assert.deepEqual(run("zepto", "unmarked-rows"), [
     "open",
     area.locality,
-    "thriftto-location:test:unknown",
+    // Its picker is still open over the page: that never counts as done.
+    "thriftto-location:test:manual",
   ]);
 });
 
@@ -890,10 +924,14 @@ test("the development log says what a header shows, as yes or no", () => {
   assert.equal(facts("Sector 5, 201301"), "pinShown areaPart");
 });
 
-/** Zepto's page with these parts; `wait` runs before each further look. */
+/** A store's page, Zepto's unless named, with these parts; `wait` runs before each further look. */
 function signInLooks(
   html: string,
-  { check = false, wait = (_: Document) => {} } = {},
+  {
+    check = false,
+    wait = (_: Document) => {},
+    provider = "zepto" as Provider,
+  } = {},
 ) {
   const { document, window: dom } = parseHTML(
     `<html><body>${html}</body></html>`,
@@ -917,7 +955,7 @@ function signInLooks(
     top: window,
     document,
     location: { href, pathname: "/" },
-    target: { provider: "zepto", ...area, url: href, token: "test", check },
+    target: { provider, ...area, url: href, token: "test", check },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
     setTimeout: (fn: () => void) => {
@@ -1103,7 +1141,7 @@ test("step traces are debug-only and withhold non-UI words and non-PIN digits", 
 for (const provider of PROVIDERS) {
   test(`${provider}: sync uses a unique visible choice and checks the header`, () => {
     const saved = provider === "amazon-now" || provider === "flipkart-minutes";
-    assert.equal(setupPage(provider).mode, saved ? "connect" : "address");
+    assert.equal(setupPage(provider).mode, "address");
     const start = saved
       ? ["open"]
       : ["open", provider === "jiomart" ? area.pin : area.locality];
@@ -2408,4 +2446,119 @@ test("an account page reads a check before it reads who is signed in", () => {
     { document, window, top: window, location: new URL(href), setTimeout },
   );
   assert.deepEqual(posts, ["thriftto-location:test:captcha"]);
+});
+
+test("Done on a page the store moved on to reads its header, and presses nothing", () => {
+  const look = (body: string) => {
+    const { document, window: dom } = parseHTML(
+      `<html><body>${body}</body></html>`,
+    );
+    const posted: string[] = [];
+    const pressed = test.mock.fn();
+    let front: Element;
+    Object.assign(dom.HTMLElement.prototype, {
+      getBoundingClientRect(this: Element) {
+        front = this;
+        return { width: 30, height: 30, left: 0, top: 0 };
+      },
+      click: pressed,
+    });
+    Object.assign(document, { elementFromPoint: () => front });
+    let waits = 0;
+    const window = {
+      ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+    };
+    runInNewContext(locationScript, {
+      window,
+      top: window,
+      document,
+      location: { href: "https://example.com/", pathname: "/" },
+      target: {
+        provider: "zepto",
+        pin: "122009",
+        locality: "Sector 5, Gurugram",
+        url: "https://example.com/",
+        token: "test",
+        check: true,
+        moved: true,
+      },
+      Event: dom.Event,
+      HTMLInputElement: dom.HTMLInputElement,
+      setTimeout: (fn: () => void) => {
+        waits++;
+        fn();
+      },
+    });
+    assert.equal(pressed.mock.callCount(), 0);
+    return {
+      state: posted.at(-1)?.replace("thriftto-location:test:", ""),
+      waits,
+    };
+  };
+  const header = (place: string) =>
+    `<div data-testid="user-address">${place}</div><button>Select location</button>`;
+  assert.equal(
+    look(header("Sector 5, Gurugram, Haryana 122009")).state,
+    "synced",
+  );
+  // No header: said within a second, not after the 15 the app waits.
+  const bare = look("<main><p>Help centre</p></main>");
+  assert.equal(bare.state, "away");
+  assert.ok(bare.waits < 5);
+});
+
+test("under a sheet over the page a place is never taken and never left unproven", () => {
+  const look = (place: string, over: string, check: boolean) => {
+    const page = layout(
+      `<header box="0 0 400 60"><div data-testid="user-address" box="20 10 300 40">${place}</div></header><main box="0 60 400 740"><p box="20 100 100 30">Milk ₹27</p></main>${over}`,
+    );
+    const posted: string[] = [];
+    const window = {
+      ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+    };
+    runInNewContext(locationScript, {
+      ...page,
+      window,
+      top: window,
+      location: { href: "https://example.com/", pathname: "/" },
+      target: {
+        provider: "zepto",
+        pin: "122009",
+        locality: "Sector 5, Gurugram",
+        url: "https://example.com/",
+        token: "test",
+        check,
+      },
+      setTimeout: (fn: () => void) => fn(),
+    });
+    return posted.at(-1)?.replace("thriftto-location:test:", "");
+  };
+  const sheet = (box: string, role = "") =>
+    `<div ${role} box="${box}" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><button box="20 500 360 44">Continue with Google</button><button box="20 560 360 44">Use mobile number</button></div>`;
+  const layer = (color: string) =>
+    `<div box="0 0 400 800" style="position:fixed;z-index:10;background-color:${color};pointer-events:none"></div>`;
+  const covering = [
+    sheet("0 0 400 800"),
+    sheet("0 0 400 800", 'role="dialog"'),
+    // Leaves the header free.
+    sheet("0 320 400 480", 'role="dialog"'),
+    // Dims the page and lets taps through.
+    layer("rgba(0, 0, 0, 0.5)"),
+  ];
+  const proven = "Sector 5, Gurugram, Haryana 122009";
+  for (const check of [true, false]) {
+    for (const place of [proven, "Tower B"])
+      for (const over of covering)
+        assert.match(
+          look(place, over, check) ?? "",
+          /^(?:manual|login)$/,
+          `${place} ${check} ${over}`,
+        );
+    // An empty layer that dims nothing is no sheet.
+    assert.equal(
+      look(proven, layer("rgba(0, 0, 0, 0)"), check),
+      "synced",
+      `${check}`,
+    );
+  }
 });
