@@ -157,7 +157,7 @@ export function pageLayers() {
 }
 
 /** Whether a layer lies on words of the page or on prices further down. One that leaves them free is a part of the page. */
-export function hides(layer: Element) {
+function hides(layer: Element) {
   const painted = layers(() => false)
     .map(({ paint }) => paint)
     .filter((paint) => layer.contains(paint));
@@ -178,6 +178,20 @@ export function hides(layer: Element) {
     });
   });
 }
+
+const landmarks =
+  'header,nav,main,footer,[role="banner"],[role="navigation"],[role="main"]';
+/** A store can place its list below the header, or its whole app over a few words of the document. */
+export const ownPage = (layer: Element) =>
+  !hides(layer) ||
+  (shown(landmarks).length > 0 &&
+    shown(landmarks).every((el) => layer.contains(el)) &&
+    !shown("body *").some(
+      (el) =>
+        !el.childElementCount &&
+        el.textContent?.includes("₹") &&
+        !layer.contains(el),
+    ));
 
 /** The outermost placed boxes with words that lie on a layer: a sheet beside what dims the page for it. */
 export function sheetsOn(layer: Element) {
@@ -221,7 +235,10 @@ export function covers(dialog: Element) {
   // A low one can still dim the whole page.
   return (
     !out &&
-    pageLayers().some((layer) => layer.contains(dialog) || over(dialog, layer))
+    pageLayers().some(
+      (layer) =>
+        (layer.contains(dialog) || over(dialog, layer)) && !ownPage(layer),
+    )
   );
 }
 

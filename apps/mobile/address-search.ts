@@ -2,8 +2,8 @@ import { readStore } from "@thriftto/capture";
 import {
   covers,
   dialogs,
-  hides,
   measurable,
+  ownPage,
   pageLayers,
   pressable,
   sheetsOn,
@@ -176,19 +176,6 @@ function signInSheet(layer: HTMLElement) {
         signInWall.test(wording(layer))))
   );
 }
-const landmarks =
-  'header,nav,main,footer,[role="banner"],[role="navigation"],[role="main"]';
-/** A store can place its list below the header, or its whole app over a few words of the document. */
-const ownPage = (layer: Element) =>
-  !hides(layer) ||
-  (shown(landmarks).length > 0 &&
-    shown(landmarks).every((el) => layer.contains(el)) &&
-    !shown("body *").some(
-      (el) =>
-        !el.childElementCount &&
-        el.textContent?.includes("₹") &&
-        !layer.contains(el),
-    ));
 
 /** What lies over the page without being marked as a dialog. `ended`: products may still be on their way before. */
 function unmarked(marked: readonly Element[], ended: boolean) {
