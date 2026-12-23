@@ -1,0 +1,198 @@
+name: Android typing and back
+
+# Typing in the search box and the Back button on an emulator, against made-up stores.
+# Test branch only; never merged.
+on:
+  push:
+    branches: [test/android-typing-back]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-typing-back
+  cancel-in-progress: false
+
+env:
+  IMAGE: system-images;android-35;google_apis;x86_64
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        timeout-minutes: 5
+        with:
+          node-version-file: .node-version
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        timeout-minutes: 5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Prove the app code is the repair
+        timeout-minutes: 2
+        run: |
+          repair=533d8c95166f762aa5c374e828e147feca34b1d5
+          echo "apps/ and packages/ against b40837f, the app before the repair:"
+          git diff --stat b40837f91a9e212edcc75b2ee36902002b7d1711 HEAD -- apps packages
+          git diff --exit-code --stat "$repair" HEAD -- apps packages
+
+      - name: Prepare the app
+        timeout-minutes: 15
+        run: |
+          cp android-check/index.view.ts apps/mobile/index.ts
+          corepack pnpm install --frozen-lockfile
+          corepack pnpm --filter @thriftto/capture... build
+          corepack pnpm --filter @thriftto/mobile bundle:capture
+
+      - name: APK cache key
+        id: key
+        timeout-minutes: 2
+        run: |
+          hash=$({ git rev-parse HEAD:pnpm-lock.yaml HEAD:apps/mobile/app.json HEAD:apps/mobile/package.json HEAD:apps/mobile/plugins; cat android-check/apk.sh; } | sha256sum | cut -c1-32)
+          echo "key=apk-x86_64-$hash" >>"$GITHUB_OUTPUT"
+
+      - name: Restore the APK
+        id: apk
+        timeout-minutes: 5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/app-debug.apk
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Build the debug APK
+        if: steps.apk.outputs.cache-hit != 'true'
+        timeout-minutes: 40
+        run: |
+          bash android-check/sdk.sh "platforms;android-37.0" "build-tools;37.0.0" ||
+            bash android-check/sdk.sh "platforms;android-37" "build-tools;37.0.0"
+          bash android-check/apk.sh . "$RUNNER_TEMP/app-debug.apk"
+
+      - name: Save the APK
+        if: steps.apk.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/app-debug.apk
+          key: ${{ steps.key.outputs.key }}
+
+  check:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - type fix light
+          - type fix dark
+          - type base light
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        timeout-minutes: 5
+        with:
+          node-version-file: .node-version
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        timeout-minutes: 5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Prove the app code is the repair
+        timeout-minutes: 2
+        run: |
+          repair=533d8c95166f762aa5c374e828e147feca34b1d5
+          echo "apps/ and packages/ against b40837f, the app before the repair:"
+          git diff --stat b40837f91a9e212edcc75b2ee36902002b7d1711 HEAD -- apps packages
+          git diff --exit-code --stat "$repair" HEAD -- apps packages
+
+      - name: Prepare the app
+        timeout-minutes: 15
+        run: |
+          cp android-check/index.view.ts apps/mobile/index.ts
+          corepack pnpm install --frozen-lockfile
+          corepack pnpm --filter @thriftto/capture... build
+          corepack pnpm --filter @thriftto/mobile bundle:capture
+
+      - name: APK cache key
+        id: key
+        timeout-minutes: 2
+        run: |
+          hash=$({ git rev-parse HEAD:pnpm-lock.yaml HEAD:apps/mobile/app.json HEAD:apps/mobile/package.json HEAD:apps/mobile/plugins; cat android-check/apk.sh; } | sha256sum | cut -c1-32)
+          echo "key=apk-x86_64-$hash" >>"$GITHUB_OUTPUT"
+
+      - name: Restore the APK
+        id: apk
+        timeout-minutes: 5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/app-debug.apk
+          fail-on-cache-miss: true
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Install emulator and image
+        timeout-minutes: 10
+        run: bash android-check/sdk.sh "$IMAGE" emulator platform-tools
+
+      - name: Start emulator
+        timeout-minutes: 8
+        run: bash android-check/boot.sh "$IMAGE" "$RUNNER_TEMP/emulator.log"
+
+      - name: Block outside addresses
+        timeout-minutes: 5
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          bash android-check/block-net.sh | tee "$RUNNER_TEMP/results/network.txt"
+
+      - name: Install the app
+        timeout-minutes: 5
+        run: adb -s emulator-5554 install -r "$RUNNER_TEMP/app-debug.apk"
+
+      - name: Check typing and Back
+        timeout-minutes: 45
+        run: bash android-check/check.sh "$RUNNER_TEMP/results" ${{ matrix.part }}
+
+      - name: Clean the log and check for the private address
+        id: clean
+        if: always()
+        timeout-minutes: 2
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          if [[ -f "$RUNNER_TEMP/emulator.log" ]]; then
+            sed -E -f android-check/public-log.sed "$RUNNER_TEMP/emulator.log" >"$RUNNER_TEMP/results/emulator.log"
+          fi
+          # The public code still holds one private address; it must be in nothing we upload.
+          # Its value is read from the code and never printed.
+          grep -ohE '\b100\.[0-9]+\.[0-9]+\.[0-9]+\b' apps/mobile/transport.ts >"$RUNNER_TEMP/private.txt"
+          test -s "$RUNNER_TEMP/private.txt"
+          rm -rf "$RUNNER_TEMP/results/work"
+          if grep -rlF -f "$RUNNER_TEMP/private.txt" "$RUNNER_TEMP/results"; then
+            echo "private address found in the files listed above"
+            exit 1
+          fi
+          echo "private address: not found in any result file" | tee -a "$RUNNER_TEMP/results/network.txt"
+
+      - name: Upload results
+        if: always() && steps.clean.outcome == 'success'
+        timeout-minutes: 5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ matrix.part }}
+          path: ${{ runner.temp }}/results
+          if-no-files-found: warn
