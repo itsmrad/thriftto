@@ -481,6 +481,10 @@ export function cartNavigation(url: string, loaded: boolean) {
   return !loaded || !productPage(url);
 }
 
+/** Amazon Now's search adds one of a product, and thriftto can't add more there: the user does. */
+export const byHand = (item: CartItem) =>
+  item.provider === "amazon-now" && item.quantity !== 1;
+
 export type Outcome = { item: CartItem; result: AddResult | undefined };
 
 export function startCheckout(options: {
@@ -499,7 +503,10 @@ export function startCheckout(options: {
       !entry.uncertain &&
       entry.quantity > entry.added,
   );
-  if (!options.connected.includes(options.provider)) {
+  if (
+    !options.connected.includes(options.provider) ||
+    (items.length > 0 && items.every(byHand))
+  ) {
     options.done(items.map((item) => ({ item, result: undefined })));
     return undefined;
   }
