@@ -2569,13 +2569,17 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(connect.mock.callCount(), 6);
   assert.equal(find("chooser").props.area.pin, "560001");
   act(() => find("chooser").props.syncAll());
-  const timeout = () =>
-    act(() => jobs()[0]?.props.unverified("retry", { status: "timed_out" }));
-  timeout();
+  const fail = (outcome: object = { status: "timed_out" }) =>
+    act(() => jobs()[0]?.props.unverified("retry", outcome));
+  // A check that couldn't be read and one that got no answer are each tried once more.
+  fail({ status: "attention", reason: "unreadable" });
   assert.equal(jobs()[0]?.props.page.provider, "zepto");
-  for (let i = 0; i < 6; i++) act(() => jobs()[0]?.props.close());
+  fail();
+  for (let i = 0; i < 5; i++) act(() => jobs()[0]?.props.close());
   assert.equal(jobs()[0]?.props.page.provider, "blinkit");
-  timeout();
+  fail({ status: "attention", reason: "unreadable" });
+  assert.equal(jobs()[0]?.props.page.provider, "zepto");
+  fail();
   assert.equal(jobs().length, 0);
   act(() => renderer.unmount());
 });
@@ -3788,7 +3792,7 @@ test("JioMart explains unconfirmed quick delivery, and says no matches only when
           type: "thriftto-capture",
           page: "ok",
           candidates: [],
-          diagnostic: { cards, reason },
+          diagnostic: { cards, reason, ...(!cards && { empty: true }) },
         }),
       },
       new Date(),
@@ -5187,6 +5191,32 @@ const connectedAll = {
     allStores.map((provider) => [provider, "connected"]),
   ),
 };
+
+test("a store on another place, or not confirmed, never counts as no matches", () => {
+  const render = (more: object) => {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected: ["blinkit"],
+        states: { blinkit: "connected" },
+        results: { blinkit: { status: "no_results" } },
+        hasProducts: false,
+        reduced: true,
+        ...more,
+      },
+      {},
+      "Results",
+    );
+    const text = JSON.stringify(renderer.toJSON());
+    act(() => renderer.unmount());
+    return text;
+  };
+  assert.match(render({}), /No matches yet/);
+  const away = render({ elsewhere: ["blinkit"] });
+  assert.doesNotMatch(away, /No matches/);
+  assert.match(away, /Not compared: Blinkit\./);
+  assert.doesNotMatch(render({ unshown: ["blinkit"] }), /No matches yet/);
+});
 
 test("a store that needs the user is named while prices show, and its action stays reachable", () => {
   const fix = test.mock.fn();
@@ -6902,5 +6932,30 @@ test("every amount in the cart can drop below its label at large text, whole, an
       String(node.type) === "Text" && /^All from|^No single/.test(words(node)),
   );
   assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
+  act(() => renderer.unmount());
+});
+
+test("a narrow unreadable chip keeps the full screen reader label", () => {
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      connected: ["zepto"],
+      results: {
+        zepto: {
+          status: "attention",
+          reason: "unreadable",
+          url: "https://www.zepto.com/search?query=milk",
+        },
+      },
+      states: { zepto: "connected" },
+      fix: () => {},
+      hasProducts: false,
+      reduced: true,
+    },
+    { fontScale: 2 },
+    "Results",
+  );
+  assert.match(JSON.stringify(renderer.toJSON()), /"Zepto: Couldn’t read"/);
+  press("Zepto: couldn’t read this store’s results. Opens Zepto.");
   act(() => renderer.unmount());
 });

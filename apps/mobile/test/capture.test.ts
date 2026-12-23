@@ -773,3 +773,22 @@ test("BigBasket keeps reading past its location hint until cards render", async 
     ["40175764"],
   );
 });
+
+test("BigBasket’s 0 Items line is no answer by itself, and cards below it count", async () => {
+  const url = "https://www.bigbasket.com/ps/?q=milk";
+  const card = bigbasketCard("40175764", "milk", "Amul Gold Milk", "₹83");
+  for (const [below, expected] of [
+    ["", "attention"],
+    [`<h2>You may also like</h2>${card}`, "found"],
+  ] as const) {
+    const data = String(
+      await runBundle(`<p>0 Items</p>${below}`, url, 8000).posted,
+    );
+    const result = settleSearch(
+      { id: "bigbasket", kind: "search", provider: "bigbasket", url },
+      { type: "message", url, data },
+      now,
+    );
+    assert.equal(result?.status, expected);
+  }
+});

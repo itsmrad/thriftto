@@ -306,6 +306,37 @@ test("opening Instamart's page drops an earlier Signed in", async (t) => {
   assert.doesNotMatch(ui.label(/^Instamart,/).accessibilityLabel, /Signed/);
 });
 
+/** The reader's answer for a page without products that offers a sign-in twice. */
+const unproven = JSON.stringify({
+  type: "thriftto-capture",
+  page: "ok",
+  candidates: [],
+  diagnostic: { cards: 0, reason: "searchIncomplete", facts: "offers" },
+});
+
+test("a possible sign-in wall is unreadable and the store can be opened from there", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", unproven);
+  assert.doesNotMatch(ui.text(), /No match/);
+  // Zepto and the five that were never set up.
+  assert.match(ui.text(), /Not compared: 6 stores/);
+  assert.deepEqual(claims(ui), []);
+  // From the results.
+  await ui.press(/^Zepto: couldn’t read this store’s results/);
+  assert.ok(uris(ui).some((uri) => uri.startsWith("https://www.zepto.com/")));
+  ui.label("Done with Zepto");
+  await ui.press("Close Zepto");
+  // From the store list, for the check again and as the store's own page.
+  await openStores(ui);
+  await ui.press(/^Zepto, Couldn’t read this store’s results/);
+  ui.label("Done with Zepto");
+  await ui.press("Close Zepto");
+  if (!has(ui, "Close store list")) await openStores(ui);
+  ui.label("Check sign-in on Zepto");
+});
+
 test("search reports a store refusal and login gate", async (t) => {
   const ui = await launch(t);
   await ui.search();
@@ -959,7 +990,7 @@ test("a store tapped while it waits for the setup leaves it and never has two pa
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   await ui.capture("zepto", unreadable);
   assert.deepEqual(syncing(ui), ["blinkit.com", "www.zepto.com"]);
-  await ui.press("Zepto: The store page didn’t load");
+  await ui.press("Zepto: couldn’t read this store’s results. Opens Zepto.");
   assert.ok(pageOf(ui, "zepto"));
   assert.deepEqual(syncing(ui), []);
   await ui.press("Close Zepto");
@@ -992,7 +1023,7 @@ test("Done on a store's page during the setup keeps the search on the screen", a
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   await ui.capture("zepto", unreadable);
-  await ui.press("Zepto: The store page didn’t load");
+  await ui.press("Zepto: couldn’t read this store’s results. Opens Zepto.");
   await ui.load(pageOf(ui, "zepto"));
   await ui.press("Done with Zepto");
   await answerSync(ui, () => pageOf(ui, "zepto"), "synced");
@@ -2909,9 +2940,9 @@ test("a connected store that answered with an error says why, never Connected", 
       diagnostic: { cards: 0, reason: "parserError" },
     }),
   );
-  ui.label("Blinkit: The store page didn’t load");
+  ui.label("Blinkit: couldn’t read this store’s results. Opens Blinkit.");
   await ui.press(/^Connect your stores\./);
-  ui.label(/^Blinkit, The store page didn’t load/);
+  ui.label(/^Blinkit, Couldn’t read this store’s results/);
 });
 
 test("a sign-in check with no clear answer says it couldn't tell, and a later answer replaces that", async (t) => {
@@ -3018,6 +3049,83 @@ test("a background sync sent to the sign-in page leaves sign-in unknown", async 
   });
   assert.ok(!ui.labels().some((l) => /^Zepto, .*(Guest|Signed in)/.test(l)));
 });
+
+const noCards = JSON.stringify({
+  type: "thriftto-capture",
+  page: "ok",
+  candidates: [],
+  diagnostic: { cards: 0, reason: "notProduct" },
+});
+
+test("zero Zepto cards without an empty message explain the problem and open the store", async (t) => {
+  const ui = await launch(t, false, ["zepto"]);
+  await ui.search();
+  await ui.capture("zepto", noCards);
+  assert.match(ui.text(), /Zepto: Couldn’t read results/);
+  assert.doesNotMatch(ui.text(), /No matches|didn’t load/i);
+  await ui.press("Zepto: couldn’t read this store’s results. Opens Zepto.");
+  ui.label("Done with Zepto");
+});
+
+function notCompared(ui) {
+  const text = ui.text();
+  assert.match(text, /Not compared: Zepto, /);
+  assert.doesNotMatch(
+    text,
+    /Stores missing items|Zepto · \d of |Left out: [^.]*Zepto/,
+  );
+}
+
+for (const [problem, response] of [
+  ["an unreadable page", noCards],
+  [
+    "only an unrelated price beside an unconfirmed card",
+    JSON.stringify({
+      type: "thriftto-capture",
+      page: "ok",
+      candidates: [milk("zepto", 0, 30)],
+      diagnostic: { cards: 2, reason: "priceAmbiguous" },
+    }),
+  ],
+]) {
+  test(`the list marks Zepto as not compared after ${problem}`, async (t) => {
+    const ui = await launch(t);
+    await ui.press("Ask thriftto or paste a list");
+    await ui.change("Shopping list", "Amul milk, Nandini milk");
+    await ui.press("Preview list");
+    for (const [index, brand] of ["Amul", "Nandini"].entries()) {
+      await ui.press(new RegExp(`^Search stores for .*${brand}`, "i"));
+      await ui.capture("blinkit", [milk("blinkit", index, 29)]);
+      await ui.capture("zepto", index ? response : [milk("zepto", 0, 30)]);
+      await ui.press(new RegExp(`^${brand} .*Blinkit · ₹`));
+    }
+    assert.match(ui.text(), /Blinkit · 2\/2 available/);
+    notCompared(ui);
+  });
+
+  test(`a cart refresh marks Zepto as not compared after ${problem}`, async (t) => {
+    const ui = await launch(t);
+    await ui.search();
+    await ui.capture("blinkit", [
+      milk("blinkit", 0, 29),
+      milk("blinkit", 1, 45),
+    ]);
+    await ui.capture("zepto", [milk("zepto", 0, 30)]);
+    for (const brand of ["Amul", "Nandini"]) {
+      await ui.press(new RegExp(`^Add ${brand}`));
+      await ui.press(new RegExp(`^Add 1 ${brand}`));
+    }
+    await ui.press(/^View cart/);
+    assert.match(ui.text(), /Left out: Zepto \(1 of 2 items\)/);
+    await ui.press("Refresh cart prices");
+    await ui.press(/^Refresh prices/);
+    for (const index of [0, 1]) {
+      await ui.capture("blinkit", [milk("blinkit", index, 29)]);
+      await ui.capture("zepto", index ? response : [milk("zepto", 0, 30)]);
+    }
+    notCompared(ui);
+  });
+}
 
 test("stores saved in the old form start as not confirmed where the area's name alone confirmed them", async (t) => {
   // The helper saves today's form: read it as it was before the place rule.

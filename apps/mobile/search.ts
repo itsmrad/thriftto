@@ -429,6 +429,7 @@ export type Attention =
   | "captcha"
   | "blocked"
   | "error"
+  | "unreadable"
   | "quickService"
   | "unverified";
 
@@ -448,6 +449,22 @@ export type StoreResult = {
   | { status: "attention"; reason: Attention; url: string; busy?: true }
   | { status: "timed_out"; url: string }
 );
+
+/** What a store's answer says about one search: products that don't fit it are no answer while other cards couldn't be confirmed. */
+export function fitting(
+  outcome: StoreResult,
+  fits: (item: ReviewItem) => unknown,
+): StoreResult {
+  if (outcome.status !== "found") return outcome;
+  const items = outcome.items.filter(fits);
+  if (items.length) return { ...outcome, items };
+  return {
+    ...(outcome.unconfirmed
+      ? { status: "attention", ...outcome.unconfirmed }
+      : { status: "no_results" }),
+    ...(outcome.diagnostic ? { diagnostic: outcome.diagnostic } : {}),
+  };
+}
 
 /** Whether a store answered a search, with products or without. */
 export const replied = (result: StoreResult | "loading" | undefined) =>
@@ -480,6 +497,7 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   captcha: "The store wants you to complete a check",
   blocked: "The store blocked this search",
   error: "The store page didn’t load",
+  unreadable: "Couldn’t read this store’s results",
   quickService: "Prices found, but quick delivery wasn’t confirmed",
   unverified: "Prices unverified",
 };
@@ -560,7 +578,7 @@ export function settleSearch(
   if ("error" in result)
     return {
       status: "attention",
-      reason: "error",
+      reason: "unreadable",
       url: job.url,
       diagnostic: describe("ok", 0, "parserError"),
     };
@@ -583,7 +601,13 @@ export function settleSearch(
         : !result.items.length && count && reason === "none"
           ? "candidate rejected"
           : reason,
-  ).concat(result.diagnostic?.unread ? " · prices unread" : "");
+  ).concat(
+    result.diagnostic?.unread ? " · prices unread" : "",
+    result.diagnostic?.empty ? " · store says none" : "",
+    typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic?.facts
+      ? ` · sign-in: ${result.diagnostic.facts}`
+      : "",
+  );
   const counts = result.items.length
     ? ` · ${result.items.length - synthetic} real / ${synthetic} synthetic`
     : "";
@@ -595,16 +619,14 @@ export function settleSearch(
       url: job.url,
       diagnostic,
     };
+  // Without products only the store's own words prove "No matches".
   if (
     !result.items.length &&
-    (count ||
-      quickMissing ||
-      reason === "parserError" ||
-      reason === "searchIncomplete")
+    (count || quickMissing || !result.diagnostic?.empty)
   )
     return {
       status: "attention",
-      reason: quickMissing ? "quickService" : "error",
+      reason: quickMissing ? "quickService" : "unreadable",
       url: job.url,
       diagnostic,
       ...session,
