@@ -95,7 +95,6 @@ feature stays off until the variables it requires are set.
 | Name                          | Read by  | Secret | Required                                              |
 | ----------------------------- | -------- | ------ | ----------------------------------------------------- |
 | `THRIFTTO_API_PORT`           | API, web | No     | No, has a default                                     |
-| `THRIFTTO_PREVIEW`            | Web      | No     | No, `1` allows `?theme=<id>`                          |
 | `THRIFTTO_CATALOG_PATH`       | API, MCP | No     | For search and ingest                                 |
 | `THRIFTTO_AUTHORIZATION_REF`  | API      | No     | For ingest                                            |
 | `THRIFTTO_INGEST_TOKEN`       | API      | Yes    | For ingest ([rules](http-api.md#submit-observations)) |
