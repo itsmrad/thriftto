@@ -31,7 +31,6 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { WebView } from "react-native-webview";
 import { amazonPlacePage, samePlacePage } from "./amazon-press";
 import {
   bridge,
@@ -133,6 +132,7 @@ import {
   StoreMark,
   scheme,
 } from "./ui";
+import { hosted, WebView } from "./WebView";
 
 type NativeEvent<T> = { nativeEvent: T };
 type WebProps = {
@@ -172,7 +172,9 @@ const Web = mock ? LocalWeb : NativeWeb;
 function LocalWeb({ ref, ...props }: WebProps) {
   const inner = useRef<WebView>(null);
   const prefix = `${mock}/store/`;
-  const uri = prefix + encodeURIComponent(props.source.uri);
+  const uri = hosted(props.source.uri)
+    ? prefix + encodeURIComponent(props.source.uri)
+    : props.source.uri;
   const original = (url: string) => {
     if (url === uri) return props.source.uri;
     // Android messages name only the sender's origin.
@@ -1222,10 +1224,15 @@ export function StorePage({
   useEffect(() => resume(), []);
   /** How often Amazon Now's page began or ended a load in this set-up, and when it last did. */
   const begun = useRef<Record<string, { count: number; at: number }>>({});
+  /** The page's last move to another place on itself, after "#": that loads nothing. */
+  const inPage = useRef<string>(undefined);
   /** Whether that page has loaded itself again more than twice. Then the set-up ends, and only the user's tap starts another. */
   function endless(kind: "start" | "load", url: string) {
     if (page.provider !== "amazon-now" || !sync) return false;
     if (url === EMPTY) return true;
+    // iOS also reports the end of a load when a page only changes its address. A real load has its start counted.
+    if (design.ios && kind === "load") return false;
+    if (url === inPage.current) return false;
     const key = `${kind} ${url.split(/[?#]/)[0]}`;
     const last = begun.current[key];
     const now = Date.now();
@@ -1252,8 +1259,10 @@ export function StorePage({
     halted.current = true;
     return true;
   }
-  /** Android can report one page's start twice: the second is taken back. */
+  /** Android can report one page's start twice, and a mere change of address as a start: that one is taken back. */
   function sameStart(url: string) {
+    // It was never counted.
+    if (url === inPage.current) return;
     const last = begun.current[`start ${url.split(/[?#]/)[0]}`];
     if (last) last.count--;
   }
@@ -1315,7 +1324,15 @@ export function StorePage({
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return sameStart(nativeEvent.url);
             freshLoad.current = true;
-            if (nativeEvent.url) shown.current = nativeEvent.url;
+            if (nativeEvent.url) {
+              const { url } = nativeEvent;
+              const step =
+                url !== shown.current &&
+                url.includes("#") &&
+                url.split("#")[0] === shown.current.split("#")[0];
+              inPage.current = step ? url : undefined;
+              shown.current = url;
+            }
             // Counted before the page says whether it is a new one: a page that loads itself again may never say.
             if (same === undefined && endless("start", nativeEvent.url)) return;
             if (sync && !design.ios && same === undefined) {
@@ -1333,6 +1350,7 @@ export function StorePage({
                 page.uri,
                 code,
                 code && decided,
+                (is) => !code && is && sameStart(nativeEvent.url),
               );
               if (code) return;
             }
@@ -1654,7 +1672,8 @@ export function StorePage({
           style: s.web,
           allowsBackForwardNavigationGestures: true,
           onShouldStartLoadWithRequest: (request) => {
-            if (uri === EMPTY && request.url === EMPTY) return true;
+            // After the halt nothing of the store loads any more.
+            if (uri === EMPTY) return request.url === EMPTY;
             if (
               sync &&
               page.provider === "amazon-now" &&
@@ -1690,7 +1709,7 @@ export function StorePage({
               page.provider,
               !signIn,
             );
-            if (decision === "load") setUri(target);
+            if (decision === "load" && hosted(target)) setUri(target);
             else if (decision === "external") confirmExternal(target);
           },
         })}
