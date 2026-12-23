@@ -1111,7 +1111,11 @@ function sync() {
       detected = true;
     }
     if (map && !detected) {
-      if (target.hasPoint && selected && target.provider === "jiomart")
+      // Our row was tapped: "Confirm location" may come after the map, with or without a point.
+      if (
+        selected &&
+        (target.provider === "jiomart" || target.provider === "bigbasket")
+      )
         return setTimeout(step, 300);
       return finish("manual");
     }

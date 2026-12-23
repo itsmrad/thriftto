@@ -1,198 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
-import { parseHTML } from "linkedom";
-import { locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, STORES } from "../capture.ts";
 import { launch } from "./journey.mjs";
-
-/** The app's place, and the one a store was set to on its own page. Both are public areas. */
-const area = {
-  pin: "122009",
-  locality: "DLF Phase 5, Gurugram",
-  point: { latitude: 28.45, longitude: 77.1 },
-};
-const OLD = "Karol Bagh, New Delhi, Delhi, India";
-const NEW = "DLF Phase 5, Gurugram, Haryana, India";
-const old = {
-  place: OLD,
-  pin: "110005",
-  area: "Karol Bagh",
-  rest: "New Delhi",
-};
-const ours = {
-  place: NEW,
-  pin: area.pin,
-  area: "DLF Phase 5",
-  rest: "Gurugram",
-};
-
-const box = (left, top, width, height) =>
-  `data-box="${left},${top},${width},${height}"`;
-const dialog = (inside, more = "") =>
-  `<section role="dialog" ${more} ${box(0, 100, 390, 700)}>${inside}</section>`;
-const field = (hint) =>
-  `<input placeholder="${hint}" ${box(10, 110, 370, 40)}>`;
-const ROW = box(10, 200, 370, 60);
-
-/** Each store's place control and picker, with only the marks the reader already knows. */
-const pages = {
-  blinkit: {
-    head: ({ place }) =>
-      `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><div data-inner ${box(0, 0, 390, 56)}><div ${box(10, 4, 170, 20)}>Delivery in 8 minutes</div><div data-line ${box(10, 28, 170, 20)}>${place}</div></div></div>`,
-    picker: dialog(
-      `${field("search delivery location")}<div data-row class="LocationSearchList__LocationListItem-sc-2" ${ROW}>${NEW}</div>`,
-    ),
-  },
-  zepto: {
-    head: ({ place }) =>
-      `<div class="x_location-eta" id="bar" ${box(0, 0, 390, 56)}><h2 data-testid="delivery-time" ${box(10, 4, 170, 20)}>8 mins</h2><button data-inner ${box(10, 28, 170, 20)}><h3 data-testid="user-address" data-line>${place}</h3></button></div>`,
-    picker: dialog(
-      `${field("Search a new address")}<div data-row data-testid="address-suggestion" ${ROW}>${NEW}</div>`,
-    ),
-  },
-  instamart: {
-    head: ({ area, rest }) =>
-      `<div id="top" ${box(0, 0, 390, 56)}><div id="bar" ${box(0, 0, 340, 56)}><div data-inner ${box(0, 0, 340, 56)}><div data-line ${box(10, 4, 170, 20)}>${area}</div><div ${box(10, 28, 170, 20)}>${rest}</div></div></div><div ${box(345, 8, 40, 40)}><button data-testid="user-account-icon"></button></div></div>`,
-    picker: dialog(
-      `<button data-row ${ROW}><div data-testid="set-gps-button">Share location</div></button>`,
-    ),
-  },
-  bigbasket: {
-    head: ({ area, rest, pin }) =>
-      `<div data-testid="addressDropdown" id="bar" ${box(0, 0, 390, 56)}><div data-inner ${box(0, 0, 390, 56)}><span data-line ${box(10, 28, 170, 20)}>${area}, ${rest} ${pin}</span></div></div>`,
-    picker: dialog(
-      `${field("Search for area or street name")}<div class="chakra-modal__body" ${box(0, 160, 390, 400)}><div data-row ${ROW}><p class="chakra-text">${area.pin}</p><p class="chakra-text">Gurugram, Haryana</p></div></div>`,
-      'class="chakra-modal__content"',
-    ),
-  },
-  jiomart: {
-    head: ({ rest, pin }) =>
-      `<div class="DeliverySection__addressCntAndDropdown" id="bar" ${box(0, 0, 390, 56)}><div data-inner ${box(0, 0, 390, 56)}><span data-line ${box(10, 28, 170, 20)}>Delivery to: ${rest} ${pin}</span></div></div>`,
-    picker: dialog(
-      `${field("Enter pincode")}<div class="AddressListModal__search-results" ${box(0, 160, 390, 400)}><button data-row class="AddressListModal__search-result-item" ${ROW}><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Gurugram, Haryana</span></button></div>`,
-    ),
-  },
-  "amazon-now": {
-    head: ({ rest, pin }) =>
-      `<div data-testid="delivery-address" id="bar" ${box(0, 0, 390, 56)}><div data-inner ${box(0, 0, 390, 56)}><span data-line ${box(10, 28, 170, 20)}>Deliver to ${rest} ${pin}</span></div></div>`,
-    picker: dialog(
-      `<div data-row data-testid="saved-address" ${ROW}>${NEW} ${area.pin}</div>`,
-    ),
-  },
-  // Its control has no name of its own: a drawing, the delivery time and the place.
-  "flipkart-minutes": {
-    head: ({ area, rest }) =>
-      `<a id="bar" ${box(0, 0, 390, 56)}><svg></svg><div data-inner ${box(0, 0, 390, 56)}><span ${box(10, 4, 170, 20)}>In 8 mins</span><div data-line ${box(10, 28, 170, 20)}>${area}, ${rest}</div></div></a>`,
-    picker: dialog(
-      `<div data-row data-testid="saved-address" ${ROW}>${NEW} ${area.pin}</div>`,
-    ),
-  },
-};
-
-const inside = (el, x, y) => {
-  const { left, top, width, height } = el.getBoundingClientRect();
-  return x >= left && x < left + width && y >= top && y < top + height;
-};
-
-/** A made-up store page that opens its picker only the way `opts` says, and logs every press. */
-function storePage(provider, opts = {}) {
-  const {
-    handler = "[data-inner]",
-    events = ["click"],
-    shown = old,
-    after = ours,
-    head = pages[provider].head,
-    picker = pages[provider].picker,
-    extra = "",
-  } = opts;
-  const { document, window: dom } = parseHTML(
-    `<html><body ${box(0, 0, 390, 844)}><div id="outer" ${box(0, 0, 390, 56)}>${head(shown)}</div><main ${box(0, 60, 390, 780)}><a href="/product" ${box(10, 80, 100, 100)}>Milk</a></main>${extra}</body></html>`,
-  );
-  Object.assign(dom.Element.prototype, {
-    getBoundingClientRect() {
-      const [left, top, width, height] = (
-        this.closest("[data-box]")?.getAttribute("data-box") ?? "0,0,0,0"
-      )
-        .split(",")
-        .map(Number);
-      return { left, top, width, height };
-    },
-  });
-  document.elementFromPoint = (x, y) =>
-    [...document.body.querySelectorAll("*")]
-      .filter((el) => inside(el, x, y))
-      .at(-1) ?? document.body;
-  const presses = [];
-  let opened = 0;
-  document.addEventListener("click", ({ target }) => {
-    presses.push(
-      target.closest("#bar")
-        ? "control"
-        : target.closest("[role=dialog]")
-          ? "picker"
-          : "elsewhere",
-    );
-  });
-  const wire = () => {
-    for (const el of document.querySelectorAll(handler))
-      for (const event of events)
-        el.addEventListener(event, () => {
-          opened++;
-          if (document.querySelector("[role=dialog],[data-sheet]")) return;
-          document.body.insertAdjacentHTML("beforeend", picker);
-          document
-            .querySelector("[data-row]")
-            ?.addEventListener("click", () => {
-              document.querySelector("[role=dialog]").remove();
-              document.querySelector("#outer").innerHTML = head(after);
-              wire();
-            });
-        });
-  };
-  wire();
-  return {
-    document,
-    presses,
-    opened: () => opened,
-    header: () => document.querySelector("#bar").textContent,
-    /** Runs what the app injects, all its waits at once, and gives back what the page said. */
-    run(script, href, extraGlobals = {}) {
-      const said = [];
-      const window = {
-        ReactNativeWebView: { postMessage: (text) => said.push(text) },
-        dispatchEvent() {},
-      };
-      runInNewContext(script, {
-        window,
-        top: window,
-        document,
-        location: { href, pathname: new URL(href).pathname },
-        Event: dom.Event,
-        HTMLInputElement: dom.HTMLInputElement,
-        setTimeout: (fn) => fn(),
-        ...extraGlobals,
-      });
-      return said;
-    },
-  };
-}
-/** One look of the app at a page, without the app around it. */
-function look(page, provider, more = {}) {
-  const target = {
-    provider,
-    pin: area.pin,
-    locality: area.locality,
-    url: STORES[provider].start,
-    token: "t",
-    check: false,
-    ...more,
-  };
-  return page
-    .run(locationScript, target.url, { target })
-    .at(-1)
-    .replace("thriftto-location:t:", "");
-}
+import {
+  area,
+  box,
+  dialog,
+  field,
+  hostOf,
+  look,
+  NEW,
+  OLD,
+  openStores,
+  ours,
+  pages,
+  putBack,
+  ROW,
+  storePage,
+  turnOf,
+  webOf,
+} from "./store-pages.mjs";
 
 for (const [name, opts] of [
   ["(a) on a child of the control", { handler: "[data-inner]" }],
@@ -234,30 +61,6 @@ for (const [name, top] of [
     assert.ok(page.presses.every((press) => press === "control"));
   });
 
-const openStores = (ui) => ui.press(/^Connect your stores\./);
-/** "Sync to stores" against one made-up page: the app, its own script and the page, until the store has answered. */
-async function putBack(t, provider, opts) {
-  const ui = await launch(t, false, [...PROVIDERS], undefined, undefined, area);
-  await openStores(ui);
-  const page = storePage(provider, opts);
-  await ui.press("Sync location to all stores");
-  const host = new URL(STORES[provider].start).hostname;
-  const web = () =>
-    ui
-      .webs()
-      .find(
-        ({ source }) => source.uri && new URL(source.uri).hostname === host,
-      );
-  // The stores before it are of no interest here.
-  for (let i = 0; i < 40 && !web(); i++) await ui.tick(30_000);
-  assert.ok(web(), `${provider} never had its turn`);
-  const { uri } = web().source;
-  const script = await ui.load(web());
-  const said = page.run(script, uri);
-  for (const text of said) if (web()) await ui.send(web(), text);
-  return { ui, page, host, said };
-}
-
 for (const provider of PROVIDERS)
   test(`${provider}: "Sync to stores" replaces another place in the store's header and confirms the new one`, async (t) => {
     const { ui, page, host, said } = await putBack(t, provider);
@@ -292,17 +95,11 @@ for (const provider of PROVIDERS)
 
 /** The page is loaded `loads` times by the store itself, each time before the last look has ended. */
 async function reloaded(t, provider, answers) {
-  const ui = await launch(t, false, [provider], undefined, undefined, area);
+  const ui = await launch(t, false, [provider], undefined, undefined, { area });
   await openStores(ui);
   await ui.press("Sync location to all stores");
-  const host = new URL(STORES[provider].start).hostname;
-  const web = () =>
-    ui
-      .webs()
-      .find(
-        ({ source }) => source.uri && new URL(source.uri).hostname === host,
-      );
-  for (let i = 0; i < 40 && !web(); i++) await ui.tick(30_000);
+  await turnOf(ui, provider);
+  const web = () => webOf(ui, provider);
   const checks = [];
   for (const said of answers) {
     const script = await ui.load(web());
@@ -314,7 +111,7 @@ async function reloaded(t, provider, answers) {
     ui,
     checks,
     web,
-    loads: ui.loads.filter((url) => url.includes(host)),
+    loads: ui.loads.filter((url) => url.includes(hostOf(provider))),
   };
 }
 
@@ -447,7 +244,9 @@ test("a place control whose middle is covered or that is switched off is never p
 });
 
 test("Blinkit's open page isn't opened again after a load, and Done is passed on as the user's word", async (t) => {
-  const ui = await launch(t, false, ["blinkit"], undefined, undefined, area);
+  const ui = await launch(t, false, ["blinkit"], undefined, undefined, {
+    area,
+  });
   await openStores(ui);
   await ui.press(/^Blinkit, Connected/);
   const web = () => ui.webs().find(({ source }) => source.uri);
