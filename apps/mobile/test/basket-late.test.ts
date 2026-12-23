@@ -262,6 +262,23 @@ test("while the page says that it still loads its basket nothing is pressed, and
     }
 });
 
+test("a price that changes on the card starts its two seconds again", async () => {
+  for (const name of ["zepto", "bigbasket", "jiomart"] as const) {
+    let pressed = 0;
+    const { answer } = await basket(pages[name], 0, 0, {
+      tick: (document, now, presses) => {
+        if (presses) pressed ||= now;
+        const price = [...document.querySelectorAll("span")].find((el) =>
+          /^₹2[67]$/.test(el.textContent ?? ""),
+        );
+        if (price) price.textContent = now < 1750 ? "₹26" : "₹27";
+      },
+    });
+    assert.equal(answer.status, "added", name);
+    assert.ok(pressed >= 3750, `${name}: ${pressed}`);
+  }
+});
+
 test("a picture that still loads, or a hidden spinner, stops no add", async () => {
   for (const name of names) {
     const { answer, now } = await basket(pages[name], 0, 0, {
