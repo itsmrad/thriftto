@@ -7998,6 +7998,25 @@ test("another Amazon page with the same query is never taken for the place page"
   }
 });
 
+test("after a refusal or a 503 nothing is pressed on a page the user opened", () => {
+  const { CHECKOUT_PAGES } = require("../cart.ts");
+  const uri = CHECKOUT_PAGES["amazon-now"].url;
+  const page = { provider: "amazon-now", uri, mode: "checkout" };
+  // Without one, the store's own basket is opened.
+  const free = nowSetup({ page, background: false });
+  free.load(uri);
+  assert.match(free.scripts.join(""), /go to cart/i);
+  act(() => free.renderer.unmount());
+  for (const status of [403, 429, 503]) {
+    const now = nowSetup({ page, background: false });
+    now.refuse(status);
+    now.load(uri);
+    now.load(uri);
+    assert.deepEqual(now.scripts, [], `${status}`);
+    act(() => now.renderer.unmount());
+  }
+});
+
 test("signed in on amazon.in goes on as before, and confirms no place", () => {
   const now = nowSetup();
   now.load(nowHomePage);

@@ -1360,7 +1360,7 @@ export function StorePage({
             if (endless("load", shown.current)) return setLoaded(true);
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
-            if (settled.current) return setLoaded(true);
+            if (settled.current || halted.current) return setLoaded(true);
             if (checkRedirect(event.nativeEvent.url)) {
               stop("captcha");
               return setLoaded(true);
