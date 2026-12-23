@@ -14,13 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [webkit, chromium]
+        engine: [webkit]
         part:
-          - { name: rule, args: test/login-rule.browser.mjs }
-          - { name: form, args: test/login-form.browser.mjs }
-          - { name: guard, args: test/login-guard.browser.mjs }
-          - { name: attack-alone, args: "--test-name-pattern=alone test/login-attack.browser.mjs" }
-          - { name: attack-rest, args: "--test-skip-pattern=alone test/login-attack.browser.mjs" }
+          - { name: every-event, args: "--test-name-pattern='every event' test/login-attack.browser.mjs" }
     name: ${{ matrix.engine }} ${{ matrix.part.name }}
     container:
       # The same image as the browser job in ci.yml.
@@ -29,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 2fc51a9828cdb3e7b2d3d595b70617ec9fd79d79
+          ref: 23ffb06442d4dd4324132040b82acfab4cc0af64
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
