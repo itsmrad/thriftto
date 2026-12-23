@@ -702,9 +702,11 @@ export type Visible = {
   mode: "connect" | "address" | "fix" | "buy" | "checkout" | "session";
   /** A sign-in the user chose: no page asked for it. */
   optional?: true;
-  /** The set-up that follows the user's own choice of a place. */
-  placed?: boolean;
+  /** The set-up that follows the user's own choice of a place: when that was. */
+  placed?: number;
 };
+/** This long after the choice a store's location question may be answered. Then the tap is the user's. */
+const PLACED_MS = 5 * 60_000;
 
 const emptyPage = (result: StoreResult | "loading" | undefined) =>
   typeof result === "object" && result.status === "attention" && !!result.busy;
@@ -749,6 +751,7 @@ export function StorePage({
   background = false,
   hurry = false,
   synced,
+  answering,
   accepted,
   located,
   checkOnly = false,
@@ -774,6 +777,8 @@ export function StorePage({
   /** Another store waits: a set-up page that stays silent gives up its place early. */
   hurry?: boolean;
   synced?: () => void;
+  /** The page's own location question is about to be answered. */
+  answering?: () => void;
   /** The store took the location; only its prices are left to check. */
   accepted?: (pinNotShown: boolean) => void;
   /** Set on a retry after that, to skip the location page. */
@@ -910,15 +915,18 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
-  /** Amazon Now's way to amazon.in: whether to ask who is there, and what it said. */
+  /** Amazon Now's way to amazon.in: it is always asked who is there first, as only a guest's PIN is set. And what it said. */
   const askAccount = useRef(false);
   const signedIn = useRef(false);
+  /** The sign-in page not loaded on that way. Android reports its load as ended all the same. */
+  const notLoaded = useRef<string>(undefined);
   /** False after a check or a refusal: only the user's own retry goes there again. */
   function goToAmazon() {
     if (halted.current) return false;
     clearTimeout(silence.current);
     opened.current = false;
     observe?.(page.provider, "recheck");
+    askAccount.current = true;
     setUri("https://www.amazon.in/");
     return true;
   }
@@ -1190,9 +1198,13 @@ export function StorePage({
           token: channel.current,
           ...(!isLocationPage(activeUrl.current) && { moved: true }),
           ...(point && { hasPoint: true }),
-          ...(page.placed && { placed: true }),
+          ...(page.placed &&
+            Date.now() - page.placed < PLACED_MS && { placed: true }),
           ...(pressed.current && { shared: pressed.current }),
-          ...(askAccount.current && { askAccount: true }),
+          // A look after a restart presses nothing, so it needn't know who is there.
+          ...(askAccount.current && !checkOnly && { askAccount: true }),
+          ...(page.provider === "amazon-now" &&
+            !background && { userOpened: true }),
           check: check || checkOnly || (confirmed.current && !map),
           ...((checkOnly || confirmed.current) && { waits: true }),
           ...(confirmed.current && { confirmed: true }),
@@ -1496,6 +1508,8 @@ export function StorePage({
             freshLoad.current = true;
             if (nativeEvent.url) {
               const { url } = nativeEvent;
+              // Opened after all, by the user: its end counts.
+              if (url === notLoaded.current) notLoaded.current = undefined;
               const step =
                 url !== shown.current &&
                 url.includes("#") &&
@@ -1641,6 +1655,7 @@ export function StorePage({
               }
               if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
                 pressed.current = state.slice(7);
+                answering?.();
                 return;
               }
               if (state === "waiting") return setBlank(true);
@@ -1668,11 +1683,8 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
-              if (state === "no-control" && goToAmazon()) {
-                askAccount.current = true;
-                return;
-              }
-              // Signed in there: go on as before, with the place unconfirmed.
+              if (state === "no-control" && goToAmazon()) return;
+              // Signed in there: the place stays unconfirmed, and on an open page the user sets it.
               if (state === "signed-in") signedIn.current = true;
               if (
                 state === "login" &&
@@ -1702,7 +1714,7 @@ export function StorePage({
               if (
                 state === "synced" ||
                 mapped ||
-                state === "signed-in" ||
+                (state === "signed-in" && (background || saidDone.current)) ||
                 (state === "unknown" &&
                   addressUrl === page.uri &&
                   // On the open page the user first gets the chance to set the place.
@@ -1791,6 +1803,10 @@ export function StorePage({
             });
           },
           onLoad: function load(event) {
+            if (event.nativeEvent.url === notLoaded.current) {
+              notLoaded.current = undefined;
+              return;
+            }
             shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
             if (endless("load", shown.current)) return setLoaded(true);
@@ -1882,8 +1898,10 @@ export function StorePage({
               addressUrl === page.uri &&
               signInRedirect(page.uri, request.url) &&
               goToAmazon()
-            )
+            ) {
+              if (!design.ios) notLoaded.current = request.url;
               return false;
+            }
             if (background) {
               if (request.isTopFrame === false) return false;
               if (isLocationPage(request.url)) return true;
