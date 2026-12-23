@@ -28,6 +28,16 @@ const bundle = (inject) =>
 const bundles = {};
 const app = (fees) =>
   (bundles[fees] ??= bundle(fees ? [require.resolve(`./${fees}.ts`)] : []));
+/** The app as if its stores had been set up since it was opened, not before: their places are read. */
+const sameRun = (code) => {
+  const changed = code.replace("setAsleep(counted", "setAsleep([]");
+  assert.notEqual(
+    changed,
+    code,
+    "the app no longer doubts its stores at the start",
+  );
+  return changed;
+};
 const noop = () => {};
 const subscribe = () => ({ remove: noop });
 const watching = new Set();
@@ -130,6 +140,8 @@ export async function launch(
     area = { pin: "560001", locality: "Test City" },
     /** What the phone kept from an earlier start. */
     kept,
+    /** The saved stores were connected before the app was opened. Otherwise they stand for stores set up since. */
+    restarted = !!kept,
     /** What the map says of the point the user picks. */
     picked = { city: "Test City", postcode: "560002" },
   } = {},
@@ -236,7 +248,12 @@ export async function launch(
     },
   };
   const module = { exports: {} };
-  new Function("module", "require", "requestAnimationFrame", app(fees))(
+  new Function(
+    "module",
+    "require",
+    "requestAnimationFrame",
+    restarted ? app(fees) : sameRun(app(fees)),
+  )(
     module,
     (id) => deps[id] ?? require(id),
     (run) => setTimeout(run),

@@ -342,14 +342,39 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   const [differs, setDiffers] = useState<Provider[]>([]);
   /** Their page showed another place: until it proves the user's own, or the user says yes to a newer one, no price of theirs counts anywhere. */
   const [elsewhere, setElsewhere] = useState<Provider[]>([]);
+  /**
+   * Stores that were connected before the app was closed. Each may have lost its place since, so none of them counts
+   * until its page was read again. Only for this run: the saved list keeps what was proven before.
+   */
+  const [asleep, setAsleep] = useState<Provider[]>([]);
+  /** Connected before the saved list was read. */
+  const early = useRef(new Set<Provider>());
+  const waking = useMemo(
+    () => asleep.filter((p) => states?.[p] === "connected"),
+    [asleep, states],
+  );
   const byYou = useMemo(
     () =>
-      unshown.filter((p) => yes[p] && !yes[p].held && !elsewhere.includes(p)),
-    [unshown, yes, elsewhere],
+      unshown.filter(
+        (p) =>
+          yes[p] &&
+          !yes[p].held &&
+          !elsewhere.includes(p) &&
+          !waking.includes(p),
+      ),
+    [unshown, yes, elsewhere, waking],
   );
   const notCounted = useMemo(
-    () => unshown.filter((p) => !byYou.includes(p)),
-    [unshown, byYou],
+    () =>
+      PROVIDERS.filter(
+        (p) =>
+          waking.includes(p) || (unshown.includes(p) && !byYou.includes(p)),
+      ),
+    [unshown, byYou, waking],
+  );
+  const awayNow = useMemo(
+    () => elsewhere.filter((p) => !waking.includes(p)),
+    [elsewhere, waking],
   );
   function markElsewhere(provider: Provider, on: boolean) {
     // Its proof is gone too, so without the mark it is still only unconfirmed.
@@ -404,6 +429,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         }
         // Left as it is until there is a store to save over it.
         if (raw && damaged(raw)) return;
+        let elsewhereThen: readonly string[] = [];
         if (raw && Object.keys(saved).length) {
           const restored = JSON.parse(raw);
           if (restored?.scope !== scope)
@@ -442,12 +468,23 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           setElsewhere((previous) =>
             PROVIDERS.filter((p) => previous.includes(p) || away.includes(p)),
           );
+          elsewhereThen = away;
           if (area?.locality && listed && restored.placeRule === 2)
             setYes((previous) => ({
               ...savedYes(restored.byYou, restored.unshown, area?.pin),
               ...previous,
             }));
         }
+        // Also a store that was in doubt: its look may have been cut off. One that showed another place keeps that mark,
+        // but for JioMart, whose place is gone in any case. Without a place name there is nothing to compare with.
+        const counted = PROVIDERS.filter(
+          (p) =>
+            !!area?.locality &&
+            saved[p] === "connected" &&
+            !early.current.has(p) &&
+            (p === "jiomart" || !elsewhereThen.includes(p)),
+        );
+        setAsleep(counted);
         setStates((previous) => ({ ...saved, ...previous }));
       })
       .catch(() => active && setList("unread"));
@@ -498,8 +535,24 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     unshown: notCounted,
     /** The stores that count on the user's word only. */
     byYou,
+    /** Those of `unshown` that are only not read yet since the app was opened. Nothing is wrong with them. */
+    waking,
+    /** Those of `waking` that didn't count before either. */
+    inDoubt: waking.filter(
+      (p) => unshown.includes(p) && (!yes[p] || yes[p].held),
+    ),
+    /** The user said yes to their header, so the store itself can't prove it. */
+    saidYes: PROVIDERS.filter((p) => yes[p]),
+    /** Its page was read after the start, or couldn't be, and didn't prove the place. */
+    unproven: (provider: Provider) => {
+      if (!waking.includes(provider)) return;
+      setAsleep((stores) => stores.filter((p) => p !== provider));
+      setUnshown((stores) =>
+        stores.includes(provider) ? stores : [...stores, provider],
+      );
+    },
     /** Those of `unshown` whose prices count nowhere at all, as their page showed another place. */
-    elsewhere,
+    elsewhere: awayNow,
     differs,
     /** The user says yes to this header. `still` is asked last, as the digest takes a moment. */
     sayYes: async (
@@ -568,6 +621,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setYes({});
       setDiffers([]);
       setElsewhere([]);
+      setAsleep([]);
       if (forget) setOff([]);
       setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
@@ -576,10 +630,12 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     /** `missing`: its page doesn't prove the place. `held`: a yes waits, too, until the header is read again. */
     connect: (provider: Provider, missing = false, held = false) => {
       setOff((stores) => stores.filter((store) => store !== provider));
+      early.current.add(provider);
+      setAsleep((stores) => stores.filter((store) => store !== provider));
       if (!missing) {
         dropYes(provider);
         markElsewhere(provider, false);
-      } else if (held)
+      } else if (held || waking.includes(provider))
         setYes((all) =>
           all[provider]
             ? { ...all, [provider]: { ...all[provider], held: true } }
@@ -2559,7 +2615,8 @@ export function ConnectStores({
   sessions = {},
   syncAll,
   pending = [],
-  unshown = [],
+  unshown: uncounted = [],
+  waking = [],
   byYou = [],
   differs = [],
   elsewhere = [],
@@ -2587,6 +2644,8 @@ export function ConnectStores({
   sessions: ReturnType<typeof useConnected>["sessions"];
   pending?: readonly Provider[];
   unshown?: readonly Provider[];
+  /** Those of `unshown` that are only not read yet since the app was opened. */
+  waking?: readonly Provider[];
   byYou?: readonly Provider[];
   differs?: readonly Provider[];
   elsewhere?: readonly Provider[];
@@ -2619,8 +2678,10 @@ export function ConnectStores({
       !connected.includes(provider) && typeof states[provider] !== "object",
   );
   const verified = connected.filter(
-    (provider) => !unshown.includes(provider) && !byYou.includes(provider),
+    (provider) => !uncounted.includes(provider) && !byYou.includes(provider),
   ).length;
+  // Not read yet since the start: no claim about the place, and no warning either.
+  const unshown = uncounted.filter((provider) => !waking.includes(provider));
   const [asking, setAsking] = useState<Provider>();
   const next =
     remaining.find(
@@ -2710,7 +2771,7 @@ export function ConnectStores({
       <Text style={s.note} accessibilityLiveRegion="polite">
         {pending.length
           ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
-          : area?.locality
+          : area?.locality && !waking.length
             ? `Location synced on ${verified} of ${connected.length} connected stores`
             : `${connected.length} of ${openStoreCount(states)} connected`}
       </Text>
@@ -2831,6 +2892,7 @@ export function ConnectStores({
                 {area?.locality &&
                   typeof access !== "object" &&
                   !pending.includes(provider) &&
+                  !waking.includes(provider) &&
                   (!confirmable || instamartRefused(provider, result)) && (
                     <Text style={s.note}>
                       {instamartRefused(provider, result)
