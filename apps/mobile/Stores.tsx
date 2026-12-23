@@ -2250,10 +2250,10 @@ function HiddenPage({
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
   const loads = useRef(0);
-  /** The switch met a refusal, a check or a 503, so the search page isn't loaded again. */
+  /** The switch met a refusal, a check, a 503 or no network, so the search page isn't loaded again. */
   const turnedBack = useRef(false);
   function turnBack(
-    why: { reason: "blocked" | "captcha" } | { statusCode: number },
+    why: { reason?: "blocked" | "captcha"; statusCode?: number } = {},
   ) {
     turnedBack.current = true;
     report(job.id, { type: "error", url: job.url, ...why });
@@ -2285,8 +2285,8 @@ function HiddenPage({
         setReturned(true);
         setSwitching(undefined);
       },
-      onError: () =>
-        report(job.id, { type: "error", url: job.url, reason: "location" }),
+      // A page that didn't load says nothing about the user's address.
+      onError: () => turnBack(),
     });
   return (
     <JobPage

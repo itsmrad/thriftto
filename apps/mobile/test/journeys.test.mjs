@@ -1613,7 +1613,11 @@ test("a store that asks for its place in the price check loses the prices from b
 });
 
 /** Minutes picks another saved address by itself while it answers a search. */
-async function moveMinutes(ui, address = "flipkart") {
+async function moveMinutes(
+  ui,
+  address = "flipkart",
+  arrive = (moving) => moving.onLoad(),
+) {
   const web = ui.webs().find((web) => web.source.uri?.includes(address));
   const search = new URL(web.source.uri);
   await ui.load(web);
@@ -1625,7 +1629,7 @@ async function moveMinutes(ui, address = "flipkart") {
   const moving = ui
     .webs()
     .find((web) => web.source.uri?.includes("autoSwitchAddress"));
-  await act(async () => moving.onLoad());
+  await act(async () => arrive(moving));
 }
 test("Minutes' prices don't count after it changed the address by itself, until its place is read", async (t) => {
   const ui = await launch(t, false, ["blinkit", "flipkart-minutes"]);
@@ -1638,6 +1642,26 @@ test("Minutes' prices don't count after it changed the address by itself, until 
   await reread(ui, "flipkart");
   ui.label(/^Amul Toned Milk, 500 ml, ₹25, lowest of .* on Flipkart Minutes/);
   assert.deepEqual(uris(ui), []);
+});
+
+test("the network is lost while Minutes switches its address: it stays connected, its place in doubt", async (t) => {
+  const ui = await launch(t, false, ["blinkit", "flipkart-minutes"]);
+  await ui.search();
+  await moveMinutes(ui, "flipkart", (moving) =>
+    moving.onError({ nativeEvent: { url: moving.source.uri } }),
+  );
+  assert.doesNotMatch(
+    ui.text() + ui.labels().join(),
+    /Set your delivery address on Flipkart Minutes/,
+  );
+  assert.equal(
+    JSON.parse(ui.saved.get("thriftto.storeAccess"))["flipkart-minutes"],
+    "connected",
+  );
+  await openStores(ui);
+  ui.label(
+    /^Flipkart Minutes, The store page didn’t load. Location not confirmed/,
+  );
 });
 
 test("Minutes that moved for a search that was then left is still in doubt", async (t) => {
