@@ -343,7 +343,11 @@ function namesOurs(address: HTMLElement) {
   const isCity = (part = "") => !!city && cityName(part) === cityName(city);
   const lines = shownPlace(address).length;
   let row = address;
-  while (row.parentElement && shownPlace(row).length === lines)
+  while (
+    row.parentElement &&
+    !row.matches(zeptoPicker) &&
+    shownPlace(row).length === lines
+  )
     row = row.parentElement;
   const [name, ...place] = shownPlace(row);
   // A label such as "Home" before it makes it an address of the user's own.
