@@ -13,10 +13,13 @@ const under = ({ area, city }: RidePlace) =>
 export function PlaceField({
   label,
   value,
+  active,
   choose,
 }: {
   label: "Pickup" | "Drop";
   value: RidePlace | undefined;
+  /** Another tab searches nothing. */
+  active: boolean;
   choose: (place: RidePlace | undefined) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -25,7 +28,7 @@ export function PlaceField({
 
   useEffect(() => {
     setFound(undefined);
-    if (value || !searchable(query)) return;
+    if (value || !active || !searchable(query)) return;
     const controller = new AbortController();
     const timer = setTimeout(
       async () => {
@@ -44,7 +47,7 @@ export function PlaceField({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, submitted, value]);
+  }, [query, submitted, value, active]);
 
   if (value)
     return (

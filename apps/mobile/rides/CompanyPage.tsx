@@ -1,13 +1,14 @@
 /**
  * A company's own page inside thriftto, covered. While covered the page takes no touch and a
- * window of ours lies over it, which also takes every key. thriftto presses nothing on the page.
+ * window of ours lies over it, which also takes every key. While another tab is shown there is no
+ * window, and the page stays but isn't shown. thriftto presses nothing on the page.
  */
 import { useEffect, useReducer, useState } from "react";
 import { AppState, Modal, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { RideTrip } from "../../../packages/capture/src/rides/answer.ts";
 import { radius, space, type } from "../tokens";
-import { Button, palette as c, Icon } from "../ui";
+import { Button, palette as c, design, Icon } from "../ui";
 import { mayUncover } from "./build.ts";
 import { ARM_MS, COVERED, cover, LIFT_MS } from "./cover.ts";
 import { httpStatus, WORDS } from "./fares.ts";
@@ -15,6 +16,7 @@ import { rests } from "./loads.ts";
 import { loads } from "./memory.ts";
 import { placeLine } from "./places.ts";
 import { Web, webProps } from "./web.ts";
+import { useWindow } from "./window.ts";
 
 function Header({ name, leave }: { name: string; leave: () => void }) {
   return (
@@ -37,23 +39,26 @@ export function CompanyPage({
   name,
   url,
   trip,
+  active,
   leave,
 }: {
   id: string;
   name: string;
   url: string;
   trip: RideTrip;
+  /** Whether Rides is the tab on the screen. */
+  active: boolean;
   leave: () => void;
 }) {
   const [state, dispatch] = useReducer(cover, COVERED);
-  /** The page is made only once our window is over it. */
-  const [ready, setReady] = useState(false);
   const [load, setLoad] = useState<"asking" | "yes" | keyof typeof WORDS>(
     "asking",
   );
   const [armed, setArmed] = useState(false);
   const allowed = mayUncover(url);
-  const open = state.step === "open";
+  const open = active && state.step === "open";
+  /** The page is made and shown only while our window is over it, or open. */
+  const { there, onShow } = useWindow(active && !open);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (next) => {
@@ -62,7 +67,10 @@ export function CompanyPage({
     return () => subscription.remove();
   }, []);
   useEffect(() => {
-    if (!ready) return;
+    if (!active) dispatch({ type: "cover" });
+  }, [active]);
+  useEffect(() => {
+    if (!there || load !== "asking") return;
     let here = true;
     loads.take(id).then((stop) => {
       if (here) setLoad(stop?.state ?? "yes");
@@ -70,7 +78,7 @@ export function CompanyPage({
     return () => {
       here = false;
     };
-  }, [ready, id]);
+  }, [there, load, id]);
   useEffect(() => {
     if (state.step === "lifting") {
       const timer = setTimeout(() => dispatch({ type: "lifted" }), LIFT_MS);
@@ -103,7 +111,7 @@ export function CompanyPage({
         </View>
       )}
       <View
-        style={s.fill}
+        style={[s.fill, !open && !there && s.unseen]}
         pointerEvents={open ? "auto" : "none"}
         accessibilityElementsHidden={!open}
         importantForAccessibility={open ? "auto" : "no-hide-descendants"}
@@ -127,13 +135,13 @@ export function CompanyPage({
           />
         )}
       </View>
-      {!open && (
+      {active && !open && (
         <Modal
           transparent
           statusBarTranslucent
           navigationBarTranslucent
           animationType="none"
-          onShow={() => setReady(true)}
+          onShow={onShow}
           onRequestClose={leave}
         >
           <SafeAreaView style={s.fill}>
@@ -203,6 +211,8 @@ export function CompanyPage({
 
 const s = StyleSheet.create({
   fill: { flex: 1 },
+  // Android gives no key to a view that isn't displayed. An iPhone would close its page.
+  unseen: design.ios ? { opacity: 0 } : { display: "none" },
   grow: { flex: 1, minWidth: 0 },
   header: {
     flexDirection: "row",

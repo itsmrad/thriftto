@@ -1,7 +1,7 @@
 /**
  * One load of one company's page, out of sight and out of reach: read it, then close it. Rides.tsx
- * keeps it in the window below ours, as Android gives every key to the window on top; the web view
- * itself can't be told to take none.
+ * makes it only while a window of ours lies over the whole app, as Android gives every key to the
+ * window on top; the web view itself can't be told to take none.
  */
 import { fetch } from "expo/fetch";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -17,9 +17,6 @@ import {
 import { loads } from "./memory.ts";
 import { findPlaces } from "./places.ts";
 import { sameOrigin, Web, webProps } from "./web.ts";
-
-/** Longer than the page script's own limit. */
-export const READ_LIMIT_MS = 25_000;
 
 export function CompanyRead({
   id,
@@ -37,7 +34,7 @@ export function CompanyRead({
   const [allowed, setAllowed] = useState(false);
   const answered = useRef(false);
   const gone = useRef<AbortController>(undefined);
-  /** The first answer counts. A trip changed meanwhile takes this whole reading with it. */
+  /** The first answer counts. "Stop", the time limit and another tab take this whole reading away. */
   const finish = useEffectEvent(async (status: Status) => {
     const signal = gone.current?.signal;
     if (answered.current || !signal) return;
@@ -60,11 +57,6 @@ export function CompanyRead({
     });
     return () => controller.abort();
   }, [id]);
-  useEffect(() => {
-    if (!allowed) return;
-    const timer = setTimeout(() => finish({ state: "slow" }), READ_LIMIT_MS);
-    return () => clearTimeout(timer);
-  }, [allowed]);
   if (!allowed) return null;
   return (
     <View
@@ -96,8 +88,7 @@ export function CompanyRead({
 const s = StyleSheet.create({
   away: {
     position: "absolute",
-    // Right behind the button that opened our window: Home's scroll view takes away what lies
-    // outside it, and a page taken away never answers.
+    // A page outside the screen can be taken away, and then it never answers.
     left: 0,
     top: 0,
     width: 360,

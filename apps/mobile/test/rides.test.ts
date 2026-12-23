@@ -24,6 +24,7 @@ import {
 import { createLoads, DAY_LOADS, HOUR_LOADS, REST_MS } from "../rides/loads.ts";
 import { everyPlace, findPlaces, ridePlaces } from "../rides/places.ts";
 import { comparePlaces, compareWords, metres } from "../rides/shown.ts";
+import { RIDES_ON } from "../rides/switch.ts";
 
 const place = (more: Partial<RidePlace> = {}): RidePlace => ({
   name: "Lime Street",
@@ -625,4 +626,8 @@ test("the cover opens only by our button, a wait and the confirmation", () => {
   assert.equal(open.step, "open");
   for (const state of [asking, lifting, open] as Cover[])
     assert.equal(cover(state, { type: "cover" }), COVERED);
+});
+
+test("Rides is switched off", () => {
+  assert.equal(RIDES_ON, false);
 });

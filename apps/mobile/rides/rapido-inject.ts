@@ -11,7 +11,7 @@ const LOOK_MS = 250;
 const STILL_MS = 1500;
 /** The page also says "no service" for a moment when its own answers come in the wrong order. */
 const NO_SERVICE_MS = 5000;
-/** Shorter than the app's own limit in CompanyRead.tsx. */
+/** Shorter than the app's own limit in Rides.tsx. */
 const LIMIT_MS = 15_000;
 
 const page = window as Window & {

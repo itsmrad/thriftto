@@ -25,7 +25,7 @@ async function bundle(dev: boolean) {
   const result = await build({
     stdin: {
       contents:
-        'export { RidesEntry } from "./Rides.tsx"; export { CompanyPage } from "./CompanyPage.tsx";',
+        'export { Rides } from "./Rides.tsx"; export { CompanyPage } from "./CompanyPage.tsx";',
       resolveDir: fileURLToPath(new URL("../rides", import.meta.url)),
       loader: "ts",
     },
@@ -77,31 +77,43 @@ const OURS = {
 
 type Props = Record<string, unknown>;
 
-function phone(t: TestContext, code = madeUpBuild) {
+function phone(t: TestContext, code = madeUpBuild, ios = false) {
   t.mock.timers.enable({
     apis: ["setTimeout", "Date"],
     now: 1_800_000_000_000,
   });
   const background: ((state: string) => void)[] = [];
+  const back: (() => boolean)[] = [];
   const searched: string[] = [];
   const kept = new Map<string, string>();
-  const net: { up: boolean; lookUp?: Promise<void> } = { up: true };
+  const net: { up: boolean; lookUp?: Promise<void>; count?: Promise<void> } = {
+    up: true,
+  };
   const module = { exports: {} as Props };
+  /** Every drawing of these, also one that is gone before a test can look. */
+  const drawn: { name: string; props: Props }[] = [];
+  const drawnAs = (name: string) => (props: Props) => {
+    drawn.push({ name, props });
+    return createElement(name, props);
+  };
   const native: Props = {
     ...Object.fromEntries(
-      [
-        "KeyboardAvoidingView",
-        "Modal",
-        "ScrollView",
-        "Text",
-        "TextInput",
-        "View",
-      ].map((name) => [name, name]),
+      ["KeyboardAvoidingView", "ScrollView", "Text", "TextInput"].map(
+        (name) => [name, name],
+      ),
     ),
+    Modal: drawnAs("Modal"),
+    View: drawnAs("View"),
     AppState: {
       addEventListener(_: string, listener: (state: string) => void) {
         background.push(listener);
         return { remove: () => background.splice(0) };
+      },
+    },
+    BackHandler: {
+      addEventListener(_: string, listener: () => boolean) {
+        back.push(listener);
+        return { remove: () => back.splice(back.indexOf(listener), 1) };
       },
     },
     Keyboard: { dismiss() {} },
@@ -112,15 +124,17 @@ function phone(t: TestContext, code = madeUpBuild) {
     "react-native-webview": { WebView: "WebView" },
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
     "@react-native-async-storage/async-storage": {
-      getItem: async (key: string) => kept.get(key) ?? null,
+      getItem: async (key: string) => {
+        await net.count;
+        return kept.get(key) ?? null;
+      },
       setItem: async (key: string, value: string) => kept.set(key, value),
     },
     "../ui": {
       Button: "Button",
       Icon: () => null,
-      design: {},
+      design: { ios },
       palette: {},
-      useReducedMotion: () => true,
     },
     "expo/fetch": {
       async fetch(url: string) {
@@ -158,7 +172,7 @@ function phone(t: TestContext, code = madeUpBuild) {
     (id: string) => modules[id] ?? require(id),
   );
   const parts = module.exports as Record<
-    "RidesEntry" | "CompanyPage",
+    "Rides" | "CompanyPage",
     ComponentType<Props>
   >;
   let tree: ReactTestRenderer | undefined;
@@ -180,6 +194,14 @@ function phone(t: TestContext, code = madeUpBuild) {
       .join("\n");
   const self = {
     all,
+    /** Android's Back when no window of ours is open. */
+    async back() {
+      let ours: boolean | undefined;
+      await act(async () => {
+        ours = back.at(-1)?.();
+      });
+      return ours;
+    },
     background: (state: string) =>
       act(async () => {
         for (const listener of background) listener(state);
@@ -195,6 +217,17 @@ function phone(t: TestContext, code = madeUpBuild) {
         tree = create(createElement(parts[name], props));
       });
       await wait();
+    },
+    /** Another tab is chosen, or this one again. The app keeps ours mounted. */
+    async tab(name: keyof typeof parts, props: Props) {
+      const before = drawn.length;
+      await act(async () => tree?.update(createElement(parts[name], props)));
+      await wait();
+      if (props.active) return;
+      for (const { name, props } of drawn.slice(before)) {
+        assert.notEqual(name, "Modal", "a window over another tab");
+        if (props.pointerEvents) assertAway(props, ios, "at once");
+      }
     },
     /** A press as a finger does it: nothing happens on a button that is off or not there. */
     async press(label: RegExp) {
@@ -213,11 +246,16 @@ function phone(t: TestContext, code = madeUpBuild) {
       assert.ok(await self.press(new RegExp(`^Choose ${name}`)), name);
     },
     async compare() {
-      await self.show("RidesEntry");
-      await self.press(/^Rides\. /);
+      await self.show("Rides", { active: true });
       await self.choose("Pickup", "Lime Street");
       await self.choose("Drop", "Fern Park");
-      assert.ok(await self.press(/^(Compare|See) fares/));
+      await self.ask();
+    },
+    /** Asks for the fares. No page is made before our window lies over the app. */
+    async ask() {
+      assert.ok(await self.press(/^(Compare|See|Refresh) fares/));
+      assert.equal(all("WebView").length, 0, "no page before our window");
+      await self.covered();
     },
     page: (company: string) =>
       all("WebView").find(({ props }) =>
@@ -294,7 +332,7 @@ test("each company answers alone; a slow or broken one holds up nobody", async (
   // Nothing loads again by itself.
   await app.wait(600_000);
   assert.equal(app.all("WebView").length, 0);
-  assert.ok(await app.press(/^Refresh fares/));
+  await app.ask();
   assert.equal(app.all("WebView").length, 3);
 });
 
@@ -311,7 +349,7 @@ test("rows of all companies go by fare; the lowest only when no range overlaps i
     "Alder, Cab, ₹180–204",
     "Birch, Van, Fare not read",
   ]);
-  await app.press(/^Refresh fares/);
+  await app.ask();
   await app.say("alder", fares([ride("Bike", 62, 71)]));
   await app.say("birch", fares([ride("Bike", 71, 80)]));
   await app.say("cedar", { state: "empty" });
@@ -319,10 +357,9 @@ test("rows of all companies go by fare; the lowest only when no range overlaps i
   assert.match(app.words(), /lowest fares overlap/);
 });
 
-test("a page being read out of sight isn't in our window, where a key could reach it", async (t) => {
+test("a page being read lies under a window of ours, never in it, where a key could reach it", async (t) => {
   const app = phone(t);
   await app.compare();
-  assert.equal(app.all("Modal").length, 1, "our window is on top");
   // An iPhone would take the pages away under a full-screen window, and none would answer.
   const { presentationStyle } = app.all("Modal")[0]?.props ?? {};
   assert.equal(presentationStyle, "overFullScreen");
@@ -345,7 +382,7 @@ test("one company's fares alone have no lowest, and nothing is said to overlap",
   await app.say("cedar", { state: "empty" });
   assert.equal(rows(app).length, 2);
   assert.doesNotMatch(app.words(), /lowest/i);
-  await app.press(/^Refresh fares/);
+  await app.ask();
   await app.say("alder", fares([ride("Bike", 62, 71), ride("Auto", 95)]));
   await app.say("birch", fares([ride("Bike", 80, 85)]));
   await app.say("cedar", { state: "empty" });
@@ -421,10 +458,11 @@ test("fares still being checked when the trip changes belong to nobody", async (
   await app.compare();
   await app.say("alder", fares([ride("Bike", 62, 71)]));
   assert.equal(!!app.page("alder"), false);
+  await app.press(/^Stop reading/);
   await app.press(/^Change drop/);
   assert.equal(app.all("WebView").length, 0);
   await app.choose("Drop", "Oak Gate");
-  await app.press(/^Compare fares/);
+  await app.ask();
   found();
   await app.wait();
   assert.doesNotMatch(app.words(), /₹/);
@@ -443,7 +481,7 @@ test("a message from another address, or not as agreed, gives no fare", async (t
 
 test("each failure says its own sentence", async (t) => {
   const app = phone(t);
-  await app.show("RidesEntry");
+  await app.show("Rides", { active: true });
   const says: [state: keyof typeof WORDS, answer: object | number][] = [
     ["no-service", { state: "changed", code: "noService" }],
     ["changed", { state: "changed", code: "noFares" }],
@@ -455,17 +493,16 @@ test("each failure says its own sentence", async (t) => {
     ["slow", { state: "changed", code: "notDrawn" }],
     ["empty", { state: "empty" }],
   ];
-  await app.press(/^Rides\. /);
   await app.choose("Pickup", "Lime Street");
   await app.choose("Drop", "Fern Park");
-  await app.press(/^Compare fares/);
+  await app.ask();
   const names = ["birch", "cedar", "alder"];
   for (const [i, [state, answer]] of says.entries()) {
     const company = names[i % 3] as string;
     if (i && i % 3 === 0) {
       // Past any rest after a refusal, also a second one's.
       await app.wait(24 * 3_600_000);
-      await app.press(/^Refresh fares/);
+      await app.ask();
     }
     if (typeof answer === "number") {
       const page = app.page(company);
@@ -484,7 +521,7 @@ test("after a refusal a refresh loads that page no more, and its row opens nothi
   await app.say("alder", { state: "blocked" });
   await app.say("birch", { state: "empty" });
   await app.say("cedar", { state: "empty" });
-  await app.press(/^Refresh fares/);
+  await app.ask();
   assert.equal(!!app.page("alder"), false);
   assert.ok(!!app.page("birch"));
   assert.ok(app.words().includes(WORDS.refused));
@@ -498,7 +535,7 @@ test("the 26th load in an hour isn't made, and the screen says so", async (t) =>
     assert.ok(!!app.page("alder"), `${load}`);
     for (const company of ["alder", "birch", "cedar"])
       await app.say(company, { state: "empty" });
-    await app.press(/^Refresh fares/);
+    await app.ask();
   }
   assert.equal(app.all("WebView").length, 0);
   assert.equal(app.words().split(WORDS.limit).length - 1, 3);
@@ -507,8 +544,7 @@ test("the 26th load in an hour isn't made, and the screen says so", async (t) =>
 test("no network: the search says so, and so does the row", async (t) => {
   const app = phone(t);
   app.net.up = false;
-  await app.show("RidesEntry");
-  await app.press(/^Rides\. /);
+  await app.show("Rides", { active: true });
   const input = app.all("TextInput")[0];
   await act(async () => input?.props.onChangeText("Lime Street"));
   await app.wait(400);
@@ -614,6 +650,7 @@ async function companyPage(t: TestContext, url = `${ORIGIN}/c/alder`) {
     name: "Alder",
     url,
     trip: TRIP,
+    active: true,
     leave() {},
   });
   // The page isn't even made before our window is there.
@@ -699,8 +736,9 @@ test("leaving the page or changing the trip covers it again", async (t) => {
   await app.press(/^Back to fares/);
   await app.press(/^Change drop/);
   await app.choose("Drop", "Oak Gate");
-  await app.press(/^Compare fares/);
+  await app.ask();
   await app.say("alder", { state: "empty" });
+  await app.press(/^Stop reading/);
   await app.press(/^Alder/);
   await app.covered();
   assertCovered(app, "another trip");
@@ -733,7 +771,7 @@ test("a refusal on the covered page is remembered: no load from its row or by a 
     await app.covered();
     assert.equal(app.all("WebView").length, 0, "from its row");
     await app.press(/^Back to fares/);
-    await app.press(/^Refresh fares/);
+    await app.ask();
     assert.equal(!!app.page("alder"), false, "by a refresh");
     assert.ok(!!app.page("birch"));
     t.mock.timers.reset();
@@ -747,18 +785,18 @@ test("a slow look after a rest isn't followed by another, and asking again adds 
     await app.say(company, { state: "empty" });
   await app.say("alder", { state: "blocked" });
   await app.wait(REST_MS);
-  await app.press(/^Refresh fares/);
+  await app.ask();
   assert.ok(!!app.page("alder"), "one look");
   await app.wait(25_000);
   assert.ok(app.words().includes(WORDS.slow));
   for (let i = 0; i < 3; i++) {
-    await app.press(/^Refresh fares/);
+    await app.ask();
     assert.equal(!!app.page("alder"), false);
     await app.wait(25_000);
   }
   // Those taps were no second refusal: two hours after the look comes the next.
   await app.wait(REST_MS);
-  await app.press(/^Refresh fares/);
+  await app.ask();
   assert.ok(!!app.page("alder"), "the next look");
 });
 
@@ -770,12 +808,12 @@ test("a sign-in, or no fares twice, ends the asking on the screen too", async (t
   await app.say("birch", none);
   await app.say("cedar", none);
   assert.ok(app.words().includes(WORDS["no-service"]));
-  await app.press(/^Refresh fares/);
+  await app.ask();
   assert.equal(!!app.page("alder"), false);
   assert.ok(app.words().includes(WORDS["sign-in"]));
   await app.say("birch", none);
   await app.say("cedar", fares([ride("Bike", 62, 71)]));
-  await app.press(/^Refresh fares/);
+  await app.ask();
   assert.equal(!!app.page("birch"), false);
   assert.ok(app.words().includes(WORDS["no-fares"]));
   assert.ok(!!app.page("cedar"));
@@ -810,11 +848,235 @@ test("at the limit a company's page isn't opened either", async (t) => {
   for (let load = 1; load <= 25; load++) {
     for (const company of ["alder", "birch", "cedar"])
       await app.say(company, fares([ride("Bike", 62, 71)]));
-    if (load < 25) await app.press(/^Refresh fares/);
+    if (load < 25) await app.ask();
   }
   await app.press(/^Alder, Bike/);
   await app.covered();
   assert.equal(app.all("WebView").length, 0);
   assert.equal(!!app.button(/^Book on/), false);
   assert.ok(app.words().includes(WORDS.limit));
+});
+
+/** Neither a page nor a window of ours. */
+function nothingOpen(app: ReturnType<typeof phone>, what = "") {
+  const count = (type: string) => app.all(type).length;
+  assert.deepEqual([count("WebView"), count("Modal")], [0, 0], what);
+}
+const idle = { active: false };
+const shown = { active: true };
+
+test("Stop, or Android's Back, closes the page and our window at once, and a late answer is nobody's", async (t) => {
+  for (const way of ["Stop", "Back"]) {
+    const app = phone(t);
+    await app.compare();
+    assert.match(app.words(), /Reading fares from Alder, Birch, Cedar…/);
+    await app.say("birch", fares([ride("Auto", 95, 110)]));
+    const late = app.page("alder")?.props;
+    if (way === "Stop") await app.press(/^Stop reading/);
+    else await act(async () => app.all("Modal")[0]?.props.onRequestClose());
+    nothingOpen(app);
+    await act(async () =>
+      late?.onMessage({
+        nativeEvent: {
+          url: late.source.uri,
+          data: JSON.stringify({
+            type: "thriftto-page",
+            answer: fares([ride("Bike", 62, 71)]),
+          }),
+        },
+      }),
+    );
+    await app.wait(60_000);
+    assert.deepEqual(rows(app), ["Birch, Auto, ₹95–110"]);
+    assert.equal(app.words().split(WORDS.stopped).length - 1, 2);
+    t.mock.timers.reset();
+  }
+});
+
+test("our window goes after 25 seconds, whatever still hangs", async (t) => {
+  for (const hangs of ["the count", "the look-up", "our window"]) {
+    const app = phone(t, normalBuild);
+    if (hangs === "the count") app.net.count = new Promise(() => {});
+    if (hangs === "the look-up") app.net.lookUp = new Promise(() => {});
+    if (hangs === "our window") {
+      await app.show("Rides", shown);
+      await app.choose("Pickup", "Lime Street");
+      await app.choose("Drop", "Fern Park");
+      await app.press(/^See fares/);
+    } else await app.compare();
+    if (hangs === "the look-up")
+      await app.say("unup-home", fares([ride("Bike", 62, 71)]));
+    await app.wait(24_999);
+    assert.equal(app.all("Modal").length, 1, hangs);
+    await app.wait(1);
+    nothingOpen(app, hangs);
+    assert.ok(app.words().includes(WORDS.slow), hangs);
+    t.mock.timers.reset();
+  }
+});
+
+test("another tab during a reading ends it: no window over that tab, no page, nothing later", async (t) => {
+  let found = () => {};
+  for (const moment of ["asked", "reading", "looking up"]) {
+    const app = phone(t);
+    app.net.lookUp = new Promise((resolve) => {
+      found = resolve;
+    });
+    await app.show("Rides", shown);
+    await app.choose("Pickup", "Lime Street");
+    await app.choose("Drop", "Fern Park");
+    await app.press(/^Compare fares/);
+    if (moment !== "asked") await app.covered();
+    if (moment === "looking up")
+      await app.say("alder", fares([ride("Bike", 62, 71)]));
+    await app.tab("Rides", idle);
+    nothingOpen(app, moment);
+    found();
+    await app.wait(60_000);
+    await app.tab("Rides", shown);
+    await app.wait(60_000);
+    nothingOpen(app, moment);
+    assert.equal(app.words().split(WORDS.stopped).length - 1, 3, moment);
+    await app.ask();
+    assert.equal(app.all("WebView").length, 3, moment);
+    t.mock.timers.reset();
+  }
+});
+
+test("trip and fares are still there after another tab", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  for (const company of ["alder", "birch", "cedar"])
+    await app.say(company, fares([ride("Bike", 62, 71)]));
+  const before = app.words();
+  assert.equal(rows(app).length, 3);
+  await app.tab("Rides", idle);
+  await app.wait(600_000);
+  await app.tab("Rides", shown);
+  assert.equal(app.words(), before);
+});
+
+test("a place typed just before another tab is chosen is searched only when Rides is back", async (t) => {
+  const app = phone(t);
+  await app.show("Rides", shown);
+  await act(async () =>
+    app.all("TextInput")[0]?.props.onChangeText("Lime Street"),
+  );
+  await app.tab("Rides", idle);
+  await app.wait(60_000);
+  assert.deepEqual(app.searched, []);
+  await app.tab("Rides", shown);
+  await app.wait(400);
+  assert.equal(app.searched.length, 1);
+  assert.ok(app.button(/^Choose Lime Street/));
+});
+
+/** Nothing of ours lies over the page, so our view around it must keep it out of reach. */
+function assertAway(around: Props | undefined, ios: boolean, what: string) {
+  assert.equal(around?.pointerEvents, "none", what);
+  assert.equal(around?.importantForAccessibility, "no-hide-descendants", what);
+  assert.equal(around?.accessibilityElementsHidden, true, what);
+  // Android gives keys to every view on display. An iPhone throws away a page that isn't.
+  const { display, opacity } = Object.assign(
+    {},
+    ...[around?.style].flat().filter((style) => !!style),
+  );
+  assert.deepEqual(
+    [display, opacity],
+    ios ? [undefined, 0] : ["none", undefined],
+    what,
+  );
+}
+
+test("another tab at any moment: the page stays, out of reach, with no window of ours; back, it is covered", async (t) => {
+  for (const ios of [false, true])
+    for (const moment of ["covered", "asking", "lifting", "open"]) {
+      const app = phone(t, madeUpBuild, ios);
+      const props = {
+        id: "alder",
+        name: "Alder",
+        url: `${ORIGIN}/c/alder`,
+        trip: TRIP,
+        leave() {},
+      };
+      await app.show("CompanyPage", { ...props, ...shown });
+      await app.covered();
+      if (moment === "open") await lift(app);
+      else if (moment !== "covered") {
+        await app.press(/^Book on Alder's page/);
+        await app.wait(ARM_MS);
+        if (moment === "lifting") await app.press(/^Yes, let my taps/);
+      }
+      const page = app.all("WebView")[0];
+      await app.tab("CompanyPage", { ...props, ...idle });
+      assert.equal(app.all("Modal").length, 0, moment);
+      assertAway(holder(app.all("WebView")[0]), ios, moment);
+      await app.wait(60_000);
+      assert.equal(app.all("Modal").length, 0, moment);
+      await app.tab("CompanyPage", { ...props, ...shown });
+      assertAway(
+        holder(app.all("WebView")[0]),
+        ios,
+        `${moment}, before our window is back`,
+      );
+      await app.covered();
+      assertCovered(app, moment);
+      assert.equal(holder(app.all("WebView")[0])?.style.flat(9).at(-1), false);
+      assert.ok(app.button(/^Book on Alder's page/), "asks everything again");
+      assert.ok(
+        app.all("WebView")[0] === page,
+        "the same page, not loaded again",
+      );
+      t.mock.timers.reset();
+    }
+});
+
+test("a company's page not yet loaded when another tab is chosen isn't loaded there", async (t) => {
+  let counted = () => {};
+  const app = phone(t, normalBuild);
+  await app.compare();
+  await app.say("unup-home", fares([ride("Bike", 62, 71)]));
+  await app.press(/^Rapido, Bike/);
+  await app.tab("Rides", idle);
+  await app.wait(60_000);
+  nothingOpen(app);
+  await app.tab("Rides", shown);
+  await app.covered();
+  assert.ok(app.page("unup-home"));
+  t.mock.timers.reset();
+  // The count is asked, and answers only when Groceries is on the screen.
+  const slow = phone(t, normalBuild);
+  slow.net.count = new Promise((resolve) => {
+    counted = resolve;
+  });
+  const props = { id: "rapido", name: "Rapido", url: REAL, trip: TRIP };
+  await slow.show("CompanyPage", { ...props, ...shown });
+  await slow.covered();
+  await slow.tab("CompanyPage", { ...props, ...idle });
+  counted();
+  await slow.wait(60_000);
+  nothingOpen(slow);
+  await slow.tab("CompanyPage", { ...props, ...shown });
+  await slow.covered();
+  assert.ok(slow.page("unup-home"));
+});
+
+test("Android's Back leaves an open page for the fares, and is not ours on another tab", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  for (const company of ["alder", "birch", "cedar"])
+    await app.say(company, fares([ride("Bike", 62, 71)]));
+  assert.equal(await app.back(), undefined, "the app's own");
+  await app.press(/^Alder, Bike/);
+  await app.covered();
+  await lift(app);
+  await app.tab("Rides", idle);
+  assert.equal(await app.back(), undefined, "another tab");
+  assert.equal(app.all("WebView").length, 1);
+  await app.tab("Rides", shown);
+  await app.covered();
+  await lift(app);
+  await app.back();
+  assert.equal(app.all("WebView").length, 0);
+  assert.equal(rows(app).length, 3);
 });

@@ -39,6 +39,7 @@ export type Status =
         | "down"
         | "closed"
         | "slow"
+        | "stopped"
         | "offline";
     };
 
@@ -202,6 +203,7 @@ export const WORDS: Record<Exclude<Status["state"], "fares">, string> = {
   changed: "Fare not read: the page isn't as expected.",
   closed: "Closed right now.",
   slow: "Fare not read: the page took too long.",
+  stopped: "Fare not read: stopped before the page answered.",
   offline: "Fare not read: couldn't reach the page. Check your connection.",
 };
 
