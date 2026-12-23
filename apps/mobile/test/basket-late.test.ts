@@ -548,3 +548,28 @@ test("a store that was too slow to say what its basket holds leaves the line fre
   assert.deepEqual(result, { status: "failed", reason: "too_slow", added: 0 });
   assert.ok(untouched(result));
 });
+
+test("Minutes: a card with pack, price and Add beside its link waits for the store's basket, too", async () => {
+  const page = {
+    ...pages["flipkart-minutes"],
+    html: '<div><div>500 ml</div><a href="/sample/p/itm0123456789abc?pid=SAMPLE1234567890&marketplace=HYPERLOCAL"><div>Milk</div><div>5 mins</div></a><div><div>₹27 </div><div id="slot"></div></div></div>',
+  };
+  const empty = await basket(page, 0, 0);
+  assert.deepEqual([empty.presses, empty.answer.status], [1, "added"]);
+  for (const heard of [0, 500, 1000]) {
+    const { presses, store } = await basket(page, 2, heard);
+    assert.deepEqual([presses, store], [0, 2], `heard after ${heard} ms`);
+  }
+  const late = await basket(page, 2, 4000);
+  assert.deepEqual(
+    [late.presses, late.answer.status, late.answer.reason, late.answer.added],
+    [1, "failed", "not_confirmed", 0],
+  );
+  const busy = await basket(page, 2, 60_000, {
+    tick: (document) => document.body.setAttribute("aria-busy", "true"),
+  });
+  assert.deepEqual(
+    [busy.presses, busy.answer.status, busy.answer.reason],
+    [0, "failed", "too_slow"],
+  );
+});

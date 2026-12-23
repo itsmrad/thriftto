@@ -602,6 +602,46 @@ function scopedListing(id: string, readback: boolean) {
   }
 }
 
+/** A price to pay on a listing card: not struck out, and not what only Flipkart's "XtraSaver" offers it for. */
+function payable(el: Element) {
+  if (
+    !el.textContent?.includes("₹") ||
+    el.closest("del,s,strike") ||
+    getComputedStyle(el).textDecorationLine?.includes("line-through")
+  )
+    return false;
+  let box: Element | null = el;
+  while (box && box.textContent?.trim() === el.textContent.trim())
+    box = box.parentElement;
+  return !/^₹[\d,.\s]+XtraSaver$/i.test(box?.textContent?.trim() ?? "");
+}
+
+/**
+ * The card of a Minutes link, which can hold only the name while pack, price and "Add" stand beside it: the smallest box
+ * round it with a price and an "Add" or a counter. With another link in it, or as the whole page, it is no longer a card.
+ */
+function minutesCard(link: HTMLElement) {
+  for (
+    let box: HTMLElement | null = link;
+    box &&
+    box !== document.body &&
+    [...box.querySelectorAll("a[href]")].every((el) => el === link);
+    box = box.parentElement
+  ) {
+    const fields = [...box.querySelectorAll("*")].filter(
+      (el) => !el.childElementCount && visible(el),
+    );
+    if (
+      fields.some(payable) &&
+      fields.some((el) => ADD.test(label(el)) || stepperCount(el) !== undefined)
+    )
+      return box;
+  }
+}
+
+const UNWANTED =
+  /\b(ad|sponsored|advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now)\b/i;
+
 function listingTarget(id: string, readback: boolean) {
   const provider = hostProvider(url);
   if (
@@ -621,14 +661,17 @@ function listingTarget(id: string, readback: boolean) {
       productIdFromUrl(provider, href.href) === id
     );
   });
-  const card = links[0];
+  const link = links[0];
+  if (!link || links.length !== 1) return;
+  const card = provider === "zepto" ? link : minutesCard(link);
   if (
     !card ||
-    links.length !== 1 ||
     card.closest(
       "form,dialog,[role=dialog],[aria-modal=true],[inert],[hidden],[aria-disabled=true]",
     ) ||
-    card.querySelector("a[href],form,article") ||
+    [...card.querySelectorAll("a[href],form,article")].some(
+      (el) => el !== link,
+    ) ||
     (provider === "zepto" && !card.matches('[data-testid="product-card"]'))
   )
     return;
@@ -642,9 +685,15 @@ function listingTarget(id: string, readback: boolean) {
   if (
     !title ||
     normalize(text).split(title).length !== 2 ||
-    /\b(ad|sponsored|advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now)\b/i.test(
-      text,
-    ) ||
+    UNWANTED.test(text) ||
+    // "AD" and "13% Off" are two words on the page and one in its text.
+    (provider !== "zepto" &&
+      [...card.querySelectorAll("*")].some((el) =>
+        [...el.childNodes].some(
+          (node) =>
+            node.nodeType === 3 && UNWANTED.test(node.textContent ?? ""),
+        ),
+      )) ||
     card.querySelector('[aria-label="Sponsored" i],[aria-label="Ad" i]')
   )
     return;
@@ -663,12 +712,7 @@ function listingTarget(id: string, readback: boolean) {
       ),
     );
   const packs = fields.filter((el) => packText(el.textContent));
-  const prices = fields.filter(
-    (el) =>
-      el.textContent?.includes("₹") &&
-      !el.closest("del,s,strike") &&
-      !getComputedStyle(el).textDecorationLine?.includes("line-through"),
-  );
+  const prices = fields.filter(payable);
   const price = prices[0];
   const priceInr = price && parseInr(price.textContent);
   const pack = packs[0];
