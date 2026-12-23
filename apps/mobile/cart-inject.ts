@@ -106,14 +106,18 @@ const postAway = (tapped = false) =>
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-async function until<T>(check: () => T | undefined, ms: number) {
+async function until<T>(
+  check: () => T | undefined,
+  ms: number,
+  paused = () => 0,
+) {
   const started = Date.now();
   for (;;) {
     if (!active()) return;
     // Read the clock first, so the last check always sees the full wait.
-    const last = Date.now() - started >= ms;
+    const now = Date.now();
     const value = check();
-    if (value !== undefined || last) return value;
+    if (value !== undefined || now - started - paused() >= ms) return value;
     await sleep(250);
   }
 }
@@ -921,8 +925,8 @@ const baskets = () =>
   );
 
 /**
- * The page shows how many things its basket holds: "2 items", or a number with nothing but the basket's name beside it,
- * so no price, minutes or other badge. A 0 may stand there before it knows. Flipkart's and Amazon's pages also link to
+ * The page shows how many things its basket holds: "2 items", also with the basket's name and total, or a number with
+ * nothing but the basket's name beside it. So no price, minutes, offer ("Add 2 items more") or other badge. A 0 may stand there before it knows. Flipkart's and Amazon's pages also link to
  * their ordinary cart, which says nothing about ours, and we know no control of their quick basket.
  */
 const basketKnown = () =>
@@ -933,7 +937,7 @@ const basketKnown = () =>
         (part) => /\d/.test(part.textContent ?? "") && !visible(part),
       ) &&
       [label(el), el.textContent?.trim() ?? ""].some((text) =>
-        /(?<!\d)[1-9]\d?\s*items?\b|^(?:(?:view |my )?(?:cart|basket)[\s,:(]*)?[1-9]\d?\)?(?:\s*(?:cart|basket))?$/i.test(
+        /^(?:(?:view |my )?(?:cart|basket)[\s,:·•|(]*)?[1-9]\d?(?:\)?(?:\s*(?:cart|basket))?|\s*items?\)?(?:[\s,·•|]*(?:(?:in |view |my |your )*(?:cart|basket)|₹\s*[\d,.]+))*)$/i.test(
           text,
         ),
       ),
@@ -971,63 +975,79 @@ async function tap(
   let since = start;
   let drawn = false;
   let messaged = false;
-  return until(() => {
-    const page = pageState(0);
-    if (page === "blocked" || page === "captcha") return { page };
-    // What a page confirms while it shows another place may be for that place's basket.
-    const away = lookAway();
-    if (away !== undefined)
-      return away >= SURE_MS ? { away: true as const } : undefined;
-    const lines = notices(card);
-    const fresh = lines.filter((el) => old.get(el) !== el.textContent);
-    const reason = rejection(minutes ? lines : fresh, card);
-    if (reason)
-      return {
-        reason:
-          reason === "location" && minutes
-            ? reason
-            : (refusal(fresh, card) ?? ("not_confirmed" as const)),
-      };
-    // A sheet that our tap opened wants something first, however little of the page it covers.
-    if (askingSheets().length > asking)
-      return { reason: "not_confirmed" as const };
-    // A message in words we don't know may still be a rejection, so the quantity must outlast the full wait.
-    messaged ||= fresh.some((el) => !card.contains(el));
-    const next = target(id, readback);
-    const changed =
-      next && (next.count !== from || paise(next.priceInr) !== price);
-    drawn ||= !!changed;
-    // With no control left to read, only the cart bar can tell. A stepper seen earlier makes that unclear.
-    const removed =
-      !next &&
-      !drawn &&
-      !params?.label &&
-      readback &&
-      !control.isConnected &&
-      // A sold-out card has no control either, and its cart total may be out of date.
-      ![card, itemCard(id)?.element].some((el) =>
-        UNAVAILABLE.test(el?.textContent ?? ""),
-      ) &&
-      gained() === 1;
-    const evidence =
-      page !== "ok" || (next && overlaid(next.button))
-        ? undefined
-        : changed && paise(next.priceInr) === price
-          ? `${next.count}`
-          : removed
-            ? "bar"
-            : undefined;
-    if (evidence !== seen) {
-      seen = evidence;
-      since = Date.now();
-    }
-    const age = Date.now() - start;
-    if (!evidence || Date.now() - since < HOLD_MS) return;
-    if (removed) return age >= CONFIRM_MS ? { count: from + 1 } : undefined;
-    if (next && age >= (messaged || !known ? CONFIRM_MS : 2500))
-      return { ...next, gained: gained() };
-    // A quantity that was away for a moment, and is back in time, still gets its 1.5 s.
-  }, CONFIRM_MS + HOLD_MS);
+  let looked = start;
+  let paused = 0;
+  return until(
+    () => {
+      // As before the press: a pause is no time in which the page ran, and it may hear old answers only now.
+      const gap = Date.now() - looked;
+      looked += gap;
+      if (gap > STALL_MS) {
+        paused += gap - LOOK_MS;
+        seen = undefined;
+      }
+      const page = pageState(0);
+      if (page === "blocked" || page === "captcha") return { page };
+      // What a page confirms while it shows another place may be for that place's basket.
+      const away = lookAway();
+      if (away !== undefined)
+        return away >= SURE_MS ? { away: true as const } : undefined;
+      const lines = notices(card);
+      const fresh = lines.filter((el) => old.get(el) !== el.textContent);
+      const reason = rejection(minutes ? lines : fresh, card);
+      if (reason)
+        return {
+          reason:
+            reason === "location" && minutes
+              ? reason
+              : (refusal(fresh, card) ?? ("not_confirmed" as const)),
+        };
+      // A sheet that our tap opened wants something first, however little of the page it covers.
+      if (askingSheets().length > asking)
+        return { reason: "not_confirmed" as const };
+      // A message in words we don't know may still be a rejection, so the quantity must outlast the full wait.
+      messaged ||= fresh.some((el) => !card.contains(el));
+      const next = target(id, readback);
+      const changed =
+        next && (next.count !== from || paise(next.priceInr) !== price);
+      drawn ||= !!changed;
+      // With no control left to read, only the cart bar can tell. A stepper seen earlier makes that unclear.
+      const removed =
+        !next &&
+        !drawn &&
+        !params?.label &&
+        readback &&
+        !control.isConnected &&
+        // A sold-out card has no control either, and its cart total may be out of date.
+        ![card, itemCard(id)?.element].some((el) =>
+          UNAVAILABLE.test(el?.textContent ?? ""),
+        ) &&
+        gained() === 1;
+      const evidence =
+        page !== "ok" ||
+        (next && overlaid(next.button)) ||
+        // Until its basket has loaded again, the page doesn't know what the card shows.
+        basketUnknown(next?.button ?? control)
+          ? undefined
+          : changed && paise(next.priceInr) === price
+            ? `${next.count}`
+            : removed
+              ? "bar"
+              : undefined;
+      if (evidence !== seen) {
+        seen = evidence;
+        since = Date.now();
+      }
+      const age = Date.now() - start - paused;
+      if (!evidence || Date.now() - since < HOLD_MS) return;
+      if (removed) return age >= CONFIRM_MS ? { count: from + 1 } : undefined;
+      if (next && age >= (messaged || !known ? CONFIRM_MS : 2500))
+        return { ...next, gained: gained() };
+      // A quantity that was away for a moment, or came with a sign, and is there in time, still gets its 1.5 s.
+    },
+    CONFIRM_MS + 2 * HOLD_MS,
+    () => paused,
+  );
 }
 
 /** Asked right before every tap: a check or another place may have come since the last look. */
@@ -1057,7 +1077,7 @@ async function mayTap() {
 
 /**
  * The page itself says that it still loads: it is busy around our button or its basket, or a sign stands in one of them.
- * A picture that loads says nothing, and a sign with a number in it is a counter.
+ * A picture that loads says nothing, and a sign with a number in it is a counter. A 0 may only fill the sign.
  */
 const basketUnknown = (button: Element) =>
   [button, ...baskets()].some(
@@ -1067,7 +1087,7 @@ const basketUnknown = (button: Element) =>
         (part) =>
           onScreen(part) &&
           (part.matches('[aria-busy="true"]') ||
-            (part.matches(BUSY) && !/\d/.test(part.textContent ?? ""))),
+            (part.matches(BUSY) && !/[1-9]/.test(part.textContent ?? ""))),
       ),
   );
 

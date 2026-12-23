@@ -112,7 +112,7 @@ type Play = {
   tick?: (document: Document, now: number, presses: number) => void;
   params?: object;
   /** How long the page stands still at a step of the clock, on top of the step. */
-  still?: (step: number) => number;
+  still?: (step: number, presses: number) => number;
 };
 /** The store's own basket holds `held` of the product; the page hears of it `heard` ms after our script began. */
 async function basket(
@@ -159,7 +159,7 @@ async function basket(
       URLSearchParams,
       Date: { now: () => now },
       setTimeout: (fn: () => void, ms: number) => {
-        now += ms + (still?.(step++) ?? 0);
+        now += ms + (still?.(step++, presses) ?? 0);
         draw();
         queueMicrotask(fn);
       },
@@ -238,6 +238,20 @@ const signs = {
     const bar = document.getElementById("bar") as HTMLElement;
     bar.innerHTML = on ? '<i class="skeleton" aria-hidden="true"></i>' : "";
   },
+  ...Object.fromEntries(
+    ["0", "₹000", "0 items"].map((text) => [
+      `a placeholder over ${text}`,
+      (document: Document, on: boolean) => {
+        if (!document.getElementById("bar"))
+          document.body.insertAdjacentHTML(
+            "beforeend",
+            '<a id="bar" href="/cart" box="0 700 400 60"></a>',
+          );
+        const bar = document.getElementById("bar") as HTMLElement;
+        bar.innerHTML = on ? `<i class="skeleton">${text}</i>` : "Cart";
+      },
+    ]),
+  ),
   "a busy box around the basket's link": (document: Document, on: boolean) => {
     if (!document.getElementById("box"))
       document.body.insertAdjacentHTML(
@@ -312,6 +326,83 @@ test("a page that stood still is not pressed before it ran for two seconds", asy
     assert.equal(slow.answer.status, "added", name);
     assert.equal(slow.presses, 1, name);
   }
+});
+
+/** The basket's link: with a count the page is watched for less. */
+const basketLink = (document: Document, inside: string) => {
+  if (!document.getElementById("bar"))
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<a id="bar" href="/cart" box="0 700 400 60"></a>',
+    );
+  const bar = document.getElementById("bar") as HTMLElement;
+  if (bar.innerHTML !== inside) bar.innerHTML = inside;
+};
+/** Stores whose page here takes a second unit. */
+const several = ["blinkit", "instamart"];
+
+test("a page that stood still after the press is watched on, and gets no second press before it ran", async () => {
+  for (const name of names)
+    // Right after the press, and when the shorter watch was nearly over.
+    for (const inside of ["Cart", "Cart<b>3</b>"])
+      for (const age of [0, 2000])
+        for (const quantity of several.includes(name) ? [1, 2] : [1]) {
+          const play = (): Play => {
+            let looks = 0;
+            return {
+              params: { quantity },
+              tick: (document) => basketLink(document, inside),
+              still: (_, presses) =>
+                presses && looks++ === age / 250 ? 8000 : 0,
+            };
+          };
+          const at = `${name}, ${inside}, ${age}, ${quantity}`;
+          // The press comes at 2 s; the page hears of its basket 0.75 s after it goes on.
+          const full = await basket(pages[name], 2, 2000 + age + 9000, play());
+          assert.deepEqual([full.presses, full.store], [1, 3], at);
+          assert.equal(full.answer.reason, "not_confirmed", at);
+          assert.equal(full.answer.added, 0, at);
+          const empty = await basket(pages[name], 0, 0, play());
+          assert.equal(empty.answer.status, "added", at);
+          assert.equal(empty.store, quantity, at);
+        }
+});
+
+test("a loading sign that comes with the press is waited for, and what comes then decides", async () => {
+  for (const name of names)
+    for (const inside of ["Cart", "Cart<b>3</b>"])
+      for (const quantity of several.includes(name) ? [1, 2] : [1]) {
+        const play = (wait: number): Play => ({
+          params: { quantity },
+          tick: (document, now, presses) =>
+            basketLink(
+              document,
+              presses && now < 2000 + wait
+                ? `${inside}<i class="spinner"></i>`
+                : inside,
+            ),
+        });
+        for (const wait of [3000, 7000, Infinity]) {
+          const at = `${name}, ${inside}, ${quantity}, ${wait}`;
+          // The counter is drawn a moment after the sign has gone.
+          const full = await basket(
+            pages[name],
+            2,
+            2000 + wait + 500,
+            play(wait),
+          );
+          assert.deepEqual([full.presses, full.store], [1, 3], at);
+          assert.equal(full.answer.reason, "not_confirmed", at);
+          assert.equal(full.answer.added, 0, at);
+          assert.ok(full.now < 12_000, `${at}: ${full.now}`);
+        }
+        for (const wait of [1000, 7000]) {
+          const at = `${name}, ${inside}, ${quantity}, ${wait}`;
+          const empty = await basket(pages[name], 0, 0, play(wait));
+          assert.equal(empty.answer.status, "added", at);
+          assert.equal(empty.store, quantity, at);
+        }
+      }
 });
 
 test("a card drawn anew, gone for a look, covered or with a counter starts its two seconds again", async () => {
@@ -424,8 +515,14 @@ test("only a page that shows what its basket holds is watched for less after the
     ['<a href="/cart">Cart<span>12</span></a>', true],
     ['<button data-testid="cart-button">2 items</button>', true],
     ['<button aria-label="View cart, 1 item">₹90</button>', true],
+    ['<a href="/cart">View cart · 3 items · ₹1,187</a>', true],
+    ['<a href="/cart"><b>3 items</b><b>₹187</b><b>View cart</b></a>', true],
     ["", false],
     ['<a href="/cart">Cart</a>', false],
+    ['<a href="/cart">Add 2 items more for free delivery</a>', false],
+    ['<a href="/cart">2 items more for free delivery</a>', false],
+    ['<a href="/cart">Buy 3 items, get 10% off. View cart</a>', false],
+    ['<a href="/cart">Cart: 3 items at ₹99</a>', false],
     // Before a page knows, a 0 can stand there, too.
     ['<a href="/cart">Cart<span>0</span></a>', false],
     ['<a href="/cart">Cart 0 items</a>', false],
