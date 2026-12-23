@@ -860,20 +860,30 @@ const showsOtherPin = (el: HTMLElement) =>
   !!label(el)
     .match(/(?:^|\D)\d{6}(?!\d)/g)
     ?.some((pin) => pin.slice(-6) !== target.pin);
+const zeptoConfirms = () =>
+  innermost(
+    visible("body *").filter(
+      (el) =>
+        seenText(el) === "confirm action" ||
+        words(el.getAttribute("aria-label") ?? "") === "confirm action",
+    ),
+  );
+const zeptoSentence = "order will be delivered here";
 /** Zepto's "Confirm Action", or "theirs" where its window asks for more or speaks of an address, a cart or money. */
 function zeptoConfirm() {
-  const says = visible("body *").filter(
-    (el) =>
-      seenText(el) === "confirm action" ||
-      words(el.getAttribute("aria-label") ?? "") === "confirm action",
-  );
-  const buttons = says.filter(
-    (el) => !says.some((other) => other !== el && el.contains(other)),
-  );
+  const buttons = zeptoConfirms();
   const [button] = buttons;
   if (!button) return;
   const box = sheetAround(button) ?? document.body;
-  const said = boxSays(box);
+  // Its own line about the order is no order. It has to stand there alone.
+  const lines = innermost(
+    visible("*", box).filter((el) => seenText(el) === zeptoSentence),
+  );
+  const all = boxSays(box);
+  const said =
+    all.split(zeptoSentence).length === lines.length + 1
+      ? all.replaceAll(zeptoSentence, " ")
+      : all;
   return buttons.length === 1 &&
     !refuses.test(said) &&
     !cardAsks.test(said) &&
@@ -885,8 +895,28 @@ function zeptoConfirm() {
     !box.querySelector(
       `form,input:not([type=hidden]),textarea,select,[contenteditable],${boxes}`,
     )
-    ? button
+    ? { button, address: zeptoAddress(box) }
     : "theirs";
+}
+/** The parts of the one address in Zepto's window, if it holds our area and city and nothing speaks against them. */
+function zeptoAddress(box: HTMLElement) {
+  const [address, second] = innermost(
+    visible("*", box).filter((el) => {
+      const parts = partsBare(el);
+      return parts.includes(chosenPlace().area) && hasOurCity(parts);
+    }),
+  );
+  if (!address || second) return;
+  const header = { text: label(address), label: "", parts: [] };
+  if (placeOf("zepto", header, target).says === "other") return;
+  // Its header names one of them. The city, the state or "Home" would fit other places, too.
+  return partsBare(address).filter(
+    (part) =>
+      part !== "india" &&
+      !stateName(part) &&
+      !hasOurCity([part]) &&
+      !notPlace.test(part),
+  );
 }
 /**
  * The whole row an address belongs to: a list may mark only the address line. The outermost box around it
@@ -1731,6 +1761,8 @@ export function sync() {
   let asked = 0;
   /** In how many looks in a row the header has shown our place. */
   let held = 0;
+  /** Zepto: the parts of our address in the window whose button was pressed. */
+  let mapped: string[] | undefined;
   /** Instamart: what stood around the search field before thriftto typed. */
   let beforeTyping = "";
   /** Instamart: "Share location" was pressed on this page for a guest. */
@@ -2418,12 +2450,14 @@ export function sync() {
         return;
       }
     }
-    // Zepto ends the choice of our row in a window of its own. The header alone proves that it worked.
+    // Zepto ends the choice of our row in a window of its own, which has to name our place.
     if (target.provider === "zepto" && selected && !confirmed) {
-      const button = zeptoConfirm();
-      if (button === "theirs") return verdict("manual");
+      const last = zeptoConfirm();
+      if (last === "theirs") return verdict("manual");
+      const button = last?.address && last.button;
       if (button && pressable(button)) {
         confirmed = true;
+        mapped = last.address;
         if (__DEV__) trace("confirm");
         if (!press(button, "confirm")) return verdict("manual");
         return setTimeout(step, 300);
@@ -2504,6 +2538,14 @@ export function sync() {
     )
       return setTimeout(step, 300);
     if (closed && matched) return verdict("synced");
+    // Its header then shows no more than one part of the window's address.
+    if (
+      closed &&
+      chip &&
+      mapped?.includes(words(label(chip))) &&
+      !zeptoConfirms().length
+    )
+      return verdict("mapped");
     if (
       (target.provider === "bigbasket" ||
         guestPin ||

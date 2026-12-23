@@ -240,7 +240,14 @@ const shared = {
 };
 
 /** The user's own yes to what a store's page shows, by its digest. It is never the store's proof: the store stays in `unshown`. */
-type Yes = { digest: string; salt: string; pin: string; held: boolean };
+type Yes = {
+  digest: string;
+  salt: string;
+  pin: string;
+  held: boolean;
+  /** The store's map proved it, not the user. Such a header is too short to show that the user chose another place. */
+  mapped?: boolean;
+};
 const digestOf = (provider: Provider, header: Header, salt: string) =>
   digestStringAsync(
     CryptoDigestAlgorithm.SHA256,
@@ -350,7 +357,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
    * until its page was read again. Only for this run: the saved list keeps what was proven before.
    */
   const [asleep, setAsleep] = useState<Provider[]>([]);
-  /** Connected before the saved list was read. */
+  /** Connected, or its place confirmed, since the app was opened. */
   const early = useRef(new Set<Provider>());
   const waking = useMemo(
     () => asleep.filter((p) => states?.[p] === "connected"),
@@ -559,6 +566,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       provider: Provider,
       header: Header,
       still: () => boolean,
+      mapped = false,
     ) => {
       if (!area) return false;
       const salt = randomUUID();
@@ -566,14 +574,27 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       if (!still()) return false;
       dropYes(provider);
       markElsewhere(provider, false);
+      // Its header was just read, so the yes needn't wait for that.
+      early.current.add(provider);
+      setAsleep((stores) => stores.filter((store) => store !== provider));
       setYes((all) => ({
         ...all,
-        [provider]: { digest, salt, pin: area.pin, held: false },
+        [provider]: {
+          digest,
+          salt,
+          pin: area.pin,
+          held: false,
+          mapped,
+        },
       }));
       logByYou(provider, true);
       return true;
     },
     takeBack: dropYes,
+    /** The user opened the store's own page. */
+    visited: (provider: Provider) => {
+      if (yes[provider]?.mapped) dropYes(provider);
+    },
     /** A page with the store's prices or basket surely shows another place. */
     away: (provider: Provider) => {
       dropYes(provider);
@@ -630,12 +651,13 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     /** `missing`: its page doesn't prove the place. `held`: a yes waits, too, until the header is read again. */
     connect: (provider: Provider, missing = false, held = false) => {
       setOff((stores) => stores.filter((store) => store !== provider));
+      const wakes = waking.includes(provider) && !early.current.has(provider);
       early.current.add(provider);
       setAsleep((stores) => stores.filter((store) => store !== provider));
       if (!missing) {
         dropYes(provider);
         markElsewhere(provider, false);
-      } else if (held || waking.includes(provider))
+      } else if (held || wakes)
         setYes((all) =>
           all[provider]
             ? { ...all, [provider]: { ...all[provider], held: true } }
@@ -758,7 +780,7 @@ export function StorePage({
   /** The store is changing its address by itself during the price check. */
   movedAway?: () => void;
   /** What the page shows as its place, when it doesn't prove it. Null: nothing clear. */
-  read?: (header: Header | null) => void;
+  read?: (header: Header | null, mapped?: boolean) => void;
   /** A page that checks no store met a refusal or a check. */
   limited?: (reason: "blocked" | "captcha") => void;
   /** A page the user asked for at this store started to load. */
@@ -1647,9 +1669,13 @@ export function StorePage({
                 });
                 return;
               }
-              if (background && state !== "synced") read?.(header.current);
+              // Zepto's map window named our place, and the header is a part of what it said.
+              const mapped = state === "mapped";
+              if (mapped || (background && state !== "synced"))
+                read?.(header.current, mapped);
               if (
                 state === "synced" ||
+                mapped ||
                 state === "signed-in" ||
                 (state === "unknown" &&
                   addressUrl === page.uri &&

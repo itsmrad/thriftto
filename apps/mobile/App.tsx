@@ -646,6 +646,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     differs,
     sayYes,
     takeBack,
+    visited,
     away,
     heard,
     unread: storesUnread,
@@ -992,12 +993,19 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       !same && placeOf(provider, header, area ?? { pin: "" }).says !== "nothing"
     );
   }
-  /** A yes stands only for exactly the header it was given for. */
-  async function readPlace(provider: Provider, header: Header | null) {
+  /** A yes stands only for exactly the header it was given for. `mapped`: the store's map proved it, so it needs no user. */
+  async function readPlace(
+    provider: Provider,
+    header: Header | null,
+    mapped = false,
+  ) {
     const drop = asked.current.has(provider);
     keepPlace(provider, header);
     const still = () => latestPlaces.current[provider] === header;
-    const same = heard(provider, header, still);
+    const same =
+      mapped && header
+        ? sayYes(provider, header, still, true)
+        : heard(provider, header, still);
     sameAsYes.current[provider] = same;
     if (!(await same)) return;
     if (drop) dropPrices(provider);
@@ -1026,6 +1034,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   }
   const visit = useEffectEvent((provider: Provider) => {
     located.current.delete(`${syncRun.current}:${provider}`);
+    visited(provider);
     doubt(provider);
     if (provider === lateStore) closeLatePage();
   });
@@ -2272,7 +2281,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
               key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}:${recheck}:${cut.includes(provider)}:${recheck || placing.includes(provider) ? returns : ""}`}
               checkOnly={recheck}
               movedAway={() => doubt(provider)}
-              read={(header) => void readPlace(provider, header)}
+              read={(header, mapped) =>
+                void readPlace(provider, header, mapped)
+              }
               background
               // Only where giving up lets a waiting store start. Android's page says it is there only once loaded.
               hurry={
@@ -2484,7 +2495,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           openPage={setPage}
           displayArea={area}
           synced={() => markSynced(page.provider)}
-          read={(header) => void readPlace(page.provider, header)}
+          read={(header, mapped) =>
+            void readPlace(page.provider, header, mapped)
+          }
           pin={area?.pin}
           locality={area?.locality}
           reconcile={

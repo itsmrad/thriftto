@@ -250,7 +250,12 @@ function loadScreen(
       }),
     },
     "./Stores": {
-      useConnected: () => ({ connected: stores, states: {}, record: () => {} }),
+      useConnected: () => ({
+        connected: stores,
+        states: {},
+        record() {},
+        visited() {},
+      }),
       HiddenPages: "jobs",
       Results: "results",
       instamartBusy: () => false,
