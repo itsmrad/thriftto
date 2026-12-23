@@ -22,6 +22,7 @@ import {
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { quoteAge } from "./quotes";
+import type { StoreResult } from "./search";
 import {
   availableQuantity,
   NO_PRICE,
@@ -467,6 +468,8 @@ export function AddSheet({
   elsewhere = [],
   unconfirmed,
   missing,
+  results,
+  counts,
   now,
   reduced,
   close,
@@ -478,6 +481,10 @@ export function AddSheet({
   elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   missing: readonly Provider[];
+  /** What each store answered in this search. */
+  results: Partial<Record<Provider, StoreResult | "loading">>;
+  /** False for an offer from before, which the sheet may still show. */
+  counts: (item: ReviewItem) => boolean;
   now: Date;
   reduced: boolean;
   close: () => void;
@@ -486,10 +493,11 @@ export function AddSheet({
   const [size, setSize] = useState(product.packs[0]?.pack);
   const [chosen, setChoice] = useState<Choice>("auto");
   const [quantity, setQuantity] = useState(1);
-  // By name: a store that answers late can change the order.
-  const pack =
-    product.packs.find((entry) => entry.pack === size) ?? product.packs[0];
-  if (!pack) return null;
+  if (!size) return null;
+  // By name: a store that answers late can change the order. Only the user's tap changes the pack or a chosen store.
+  const listed = product.packs.find((entry) => entry.pack === size);
+  const pack = listed ?? { pack: size, items: [] };
+  const packs = listed ? product.packs : [...product.packs, pack];
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
@@ -498,18 +506,29 @@ export function AddSheet({
   const options = storeOptions(pack, connected, unconfirmed, cart, now);
   const selectable = options.filter((o) => !o.reason);
   const only = selectable.length === 1 ? selectable[0]?.provider : undefined;
-  const choice: Choice = only ?? chosen;
+  const choice: Choice = chosen === "auto" ? (only ?? chosen) : chosen;
   const photo = pack.imageUrl
     ? pack
     : product.packs.find((entry) => entry.imageUrl);
+  const option = options.find((o) => o.provider === choice);
+  const offer = choice === "auto" ? (low?.item ?? pack.items[0]) : option?.item;
+  const checking =
+    chosen === "auto"
+      ? Object.values(results).includes("loading")
+      : results[chosen] === "loading";
+  const wait =
+    offer && counts(offer)
+      ? undefined
+      : checking
+        ? "Checking price"
+        : "No price now";
   const picked =
-    choice === "auto"
-      ? low?.item
-      : options.find((o) => o.provider === choice && !o.reason)?.item;
+    wait || option?.reason ? undefined : choice === "auto" ? low?.item : offer;
   const limit = picked ? availableQuantity(cart, picked) : 0;
-  const count = Math.max(0, Math.min(quantity, limit));
-  const name = (low?.item ?? pack.items[0])?.label ?? "";
-  const total = picked ? price(paise(picked.priceInr) * count) : "—";
+  const count = wait ? quantity : Math.max(0, Math.min(quantity, limit));
+  const name =
+    (low?.item ?? pack.items[0] ?? product.packs[0]?.items[0])?.label ?? "";
+  const total = wait ?? (picked ? price(paise(picked.priceInr) * count) : "—");
   const where = choice === "auto" ? "auto-adjust" : STORES[choice].name;
   return (
     <Sheet
@@ -552,12 +571,12 @@ export function AddSheet({
               void Haptics.notificationAsync(
                 Haptics.NotificationFeedbackType.Success,
               ).catch(() => undefined);
-              add(picked, count, !only && choice !== "auto");
+              add(picked, count, chosen !== "auto");
               close();
             }}
             style={s.primary}
           >
-            <Text style={s.primaryText}>Add · {total}</Text>
+            <Text style={s.primaryText}>{wait ?? `Add · ${total}`}</Text>
           </Button>
         </View>
       }
@@ -586,7 +605,7 @@ export function AddSheet({
           )}
         </View>
       </View>
-      {product.packs.length > 1 && (
+      {packs.length > 1 && (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -594,7 +613,7 @@ export function AddSheet({
           accessibilityLabel="Pack size"
           contentContainerStyle={s.chips}
         >
-          {product.packs.map((entry) => (
+          {packs.map((entry) => (
             <Button
               key={entry.pack}
               accessibilityRole="radio"

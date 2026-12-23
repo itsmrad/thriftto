@@ -2221,6 +2221,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           product={latest(addFor)}
           unconfirmed={unsureOn(latest(addFor))}
           missing={missing}
+          results={answers}
+          counts={(item) =>
+            counted.includes(item) && answers[item.provider] !== "loading"
+          }
           cart={cart}
           connected={connected}
           elsewhere={elsewhere}
