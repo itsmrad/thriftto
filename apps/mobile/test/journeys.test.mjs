@@ -2256,6 +2256,7 @@ test("stores saved in the old form start as not confirmed where the area's name 
   });
   const ui = await launch(t, false, ["blinkit", "zepto", "flipkart-minutes"]);
   old.mock.restore();
+  await openStores(ui);
   ui.label(/^Zepto, Connected.*Location not confirmed/);
   ui.label(/^Flipkart Minutes, Connected.*Location not confirmed/);
   const blinkit = ui.label(/^Blinkit, Connected/).accessibilityLabel;
