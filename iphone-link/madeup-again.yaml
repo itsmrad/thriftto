@@ -1,0 +1,10 @@
+appId: host.exp.Exponent
+---
+- tapOn:
+    text: "Open"
+    optional: true
+- extendedWaitUntil:
+    visible: "Search groceries"
+    timeout: 60000
+- takeScreenshot: 6-opened-again
+- assertVisible: ".*Example Park.*"

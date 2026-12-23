@@ -1,0 +1,27 @@
+appId: host.exp.Exponent
+---
+- tapOn:
+    text: "Open"
+    optional: true
+- extendedWaitUntil:
+    visible: "Continue|Search for an area or city"
+    timeout: 90000
+- takeScreenshot: 0-opened
+- runFlow:
+    when:
+      visible: "Continue"
+    commands:
+      - tapOn:
+          point: "50%,20%"
+- tapOn: "Search for an area or city"
+- setClipboard: "Indiranagar"
+- pasteText
+- waitForAnimationToEnd:
+    timeout: 15000
+- takeScreenshot: 1-area-without-a-network
+- tapOn:
+    text: "Enter address manually"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: 2-by-hand

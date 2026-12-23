@@ -1,0 +1,5 @@
+appId: host.exp.Exponent
+---
+- takeScreenshot: 0-opened
+- runFlow: ../.maestro/ios.yaml
+- takeScreenshot: 5-after-the-pay-page
