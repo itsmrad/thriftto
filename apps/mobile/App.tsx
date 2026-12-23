@@ -639,6 +639,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     unshown = [],
     byYou = [],
     elsewhere = [],
+    unproved = [],
     waking = [],
     inDoubt = [],
     saidYes = [],
@@ -1316,7 +1317,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   useEffect(() => {
     if (!unanswered || !connected.length || typing || page || cartOpen) return;
     // A search would close the pages on which other places are being read or set, and load them once more.
-    if (unanswered.stores && (checking || extraJobs.length)) return;
+    if (unanswered.stores && (checking || listSearching || extraJobs.length))
+      return;
     setUnanswered(undefined);
     searchAgain(unanswered);
   }, [
@@ -1326,6 +1328,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     page,
     cartOpen,
     checking,
+    listSearching,
     extraJobs.length,
   ]);
 
@@ -1697,7 +1700,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
         : current,
     );
     dropFound(provider);
-    dropResult(provider);
+    // Its answer stays on screen, with what is wrong with its place.
+    if (!unproved.includes(provider)) dropResult(provider);
   }
   const wereElsewhere = useRef(elsewhere);
   const dropElsewhere = useEffectEvent(() => {
@@ -1967,7 +1971,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
               <Results
                 pending={queue}
                 unshown={unshown.filter((store) => !waking.includes(store))}
-                elsewhere={elsewhere}
+                elsewhere={elsewhere.filter((p) => !unproved.includes(p))}
                 states={states}
                 reduced={reduced}
                 connected={connected}
@@ -2082,6 +2086,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
               cart={cart}
               connected={counting}
               elsewhere={connected.filter((p) => elsewhere.includes(p))}
+              unproved={unproved}
               unconfirmed={unshown}
               rechecking={[...doubted, ...waking]}
               waking={waking}
@@ -2113,6 +2118,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
                 for (const { chosen, answered } of lines)
                   if (chosen) hear(chosen, answered ?? []);
                 updateCart(() => next);
+                cancelSearch();
                 setCartOpen(true);
                 return true;
               }}
@@ -2390,7 +2396,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           waking={waking}
           byYou={byYou}
           differs={differs}
-          elsewhere={elsewhere}
+          elsewhere={elsewhere.filter((p) => !unproved.includes(p))}
           looking={doubted}
           places={places}
           look={look}
@@ -2456,6 +2462,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           moved={doubt}
           connected={counting}
           elsewhere={elsewhere}
+          unproved={unproved}
           unconfirmed={unshown}
           rechecking={[...doubted, ...waking]}
           waking={waking}

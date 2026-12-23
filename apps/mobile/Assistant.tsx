@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
-import { PROVIDERS, type Provider, STORES } from "./capture";
+import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, type Drops, paise } from "./cart";
 import {
   compareList,
@@ -22,6 +22,7 @@ import {
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
 import {
+  ATTENTION_TEXT,
   fitting,
   type Job,
   onFirstPage,
@@ -56,6 +57,8 @@ type Props = {
   connected: readonly Provider[];
   /** Connected, but on another place, so nothing is searched there. */
   elsewhere?: readonly Provider[];
+  /** Those of `elsewhere` whose page only didn't prove the place. */
+  unproved?: readonly Provider[];
   unconfirmed: readonly Provider[];
   /** Unconfirmed only until their place is read again, so nothing found there is dropped yet. */
   rechecking?: readonly Provider[];
@@ -78,6 +81,7 @@ export function Assistant({
   cart,
   connected,
   elsewhere = [],
+  unproved,
   unconfirmed,
   rechecking = [],
   waking = [],
@@ -154,6 +158,8 @@ export function Assistant({
   );
   const unsure = (provider: Provider) =>
     !none && unconfirmed.includes(provider);
+  const offered = (item: ReviewItem) =>
+    item.available && !waking.includes(item.provider);
   const current = latestLines(lines);
   // compareList() lists the complete stores first.
   const partial = stores.findIndex((store) => store.missing.length);
@@ -230,11 +236,13 @@ export function Assistant({
     if (waiting && !waits) placesRead();
   }, [waiting, waits]);
   function search(index: number, line: Line, query: string) {
-    const stores = targetsOf(line).filter((p) => !waking.includes(p));
+    // Also one that stopped before its place was read. That is read next, and nothing of it is shown before.
+    const stores = targetsOf(line);
     if (!pin || !stores.length) return;
     setBusy(`Searching for ${query}…`);
     setMessage("");
     const heard: Provider[] = [];
+    const refused: string[] = [];
     const score = relevance(query);
     const starting = onFirstPage(stores, (started) => asked?.(started));
     run.current = startSearch({
@@ -251,6 +259,10 @@ export function Assistant({
       update: (provider, result) => {
         if (replied(fitting(result, score))) heard.push(provider);
         answered(provider, result);
+        if (result.status === "attention")
+          refused.push(
+            `${STORES[provider].name}: ${ATTENTION_TEXT[result.reason]}.`,
+          );
       },
       done: (items) => {
         run.current = undefined;
@@ -263,6 +275,7 @@ export function Assistant({
           items: items.filter(score).sort((a, b) => score(b) - score(a)),
         });
         setBusy("");
+        setMessage(refused.join(" "));
       },
     });
   }
@@ -355,10 +368,10 @@ export function Assistant({
               Set your delivery PIN on home to search stores.
             </Text>
           )}
-          {!connected.length && (
+          {(!connected.length || !!elsewhere.length) && (
             <Text style={s.note}>
               {elsewhere.length
-                ? `${elsewhere.map(anotherPlace).join(". ")}.`
+                ? `${elsewhere.map((p) => anotherPlace(p, unproved)).join(". ")}.`
                 : "Connect stores on home to search your list."}
             </Text>
           )}
@@ -387,7 +400,7 @@ export function Assistant({
                     {!store
                       ? "Auto-adjust"
                       : elsewhere.includes(store)
-                        ? anotherPlace(store)
+                        ? anotherPlace(store, unproved)
                         : `${targets.length ? "Pinned to" : "Connect"} ${STORES[store].name}`}
                   </Text>
                 )}
@@ -422,7 +435,7 @@ export function Assistant({
                     Needs editing. Try a name with a size or count.
                   </Text>
                 )}
-                {items && !items.some((i) => i.available) && (
+                {items && !items.some(offered) && (
                   <Text style={s.note}>
                     No available offers found. Check your stores or edit the
                     list.
@@ -430,7 +443,7 @@ export function Assistant({
                 )}
                 {items
                   ?.filter(
-                    (i) => i.available && (!store || i.provider === store),
+                    (i) => offered(i) && (!store || i.provider === store),
                   )
                   .map((item) => {
                     const label = `${item.label}${item.variant && item.variant !== item.label ? ` · ${item.variant}` : ""} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each${unsure(item.provider) ? ` · ${UNCONFIRMED}` : ""}`;

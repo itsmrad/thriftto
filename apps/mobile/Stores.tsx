@@ -347,11 +347,14 @@ export function useConnected(ready: boolean, area: Area | undefined) {
    * until its page was read again. Only for this run: the saved list keeps what was proven before.
    */
   const [asleep, setAsleep] = useState<Provider[]>([]);
+  /** Read or asked since, without proof of the place. */
+  const [looked, setLooked] = useState<Provider[]>([]);
   /** Connected before the saved list was read. */
   const early = useRef(new Set<Provider>());
   const waking = useMemo(
-    () => asleep.filter((p) => states?.[p] === "connected"),
-    [asleep, states],
+    () =>
+      asleep.filter((p) => states?.[p] === "connected" && !looked.includes(p)),
+    [asleep, looked, states],
   );
   const byYou = useMemo(
     () =>
@@ -372,10 +375,18 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       ),
     [unshown, byYou, waking],
   );
-  const awayNow = useMemo(
-    () => elsewhere.filter((p) => !waking.includes(p)),
-    [elsewhere, waking],
+  const unproved = PROVIDERS.filter(
+    (p) =>
+      asleep.includes(p) &&
+      looked.includes(p) &&
+      states?.[p] === "connected" &&
+      !yes[p] &&
+      !elsewhere.includes(p),
   );
+  const out = [...elsewhere.filter((p) => !waking.includes(p)), ...unproved];
+  const outKey = out.join();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The same stores are the same list.
+  const awayNow = useMemo(() => out, [outKey]);
   function markElsewhere(provider: Provider, on: boolean) {
     // Its proof is gone too, so without the mark it is still only unconfirmed.
     if (on)
@@ -543,13 +554,15 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     /** Its page was read after the start, or couldn't be, and didn't prove the place. */
     unproven: (provider: Provider) => {
       if (!waking.includes(provider)) return;
-      setAsleep((stores) => stores.filter((p) => p !== provider));
+      setLooked((stores) => [...stores, provider]);
       setUnshown((stores) =>
         stores.includes(provider) ? stores : [...stores, provider],
       );
     },
-    /** Those of `unshown` whose prices count nowhere at all, as their page showed another place. */
+    /** Those of `unshown` whose prices count nowhere at all, as their page showed another place or is `unproved`. */
     elsewhere: awayNow,
+    /** Those of `elsewhere` whose page only didn't prove the place since the app was opened. */
+    unproved,
     differs,
     /** The user says yes to this header. `still` is asked last, as the digest takes a moment. */
     sayYes: async (
@@ -619,6 +632,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setDiffers([]);
       setElsewhere([]);
       setAsleep([]);
+      setLooked([]);
       if (forget) setOff([]);
       setStates((previous) => (forget ? {} : toSetUp(previous)));
     },
@@ -628,7 +642,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     connect: (provider: Provider, missing = false, held = false) => {
       setOff((stores) => stores.filter((store) => store !== provider));
       early.current.add(provider);
-      setAsleep((stores) => stores.filter((store) => store !== provider));
+      if (missing) setLooked((stores) => [...stores, provider]);
+      else setAsleep((stores) => stores.filter((p) => p !== provider));
       if (!missing) {
         dropYes(provider);
         markElsewhere(provider, false);

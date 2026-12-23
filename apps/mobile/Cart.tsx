@@ -360,6 +360,7 @@ export function CartSheet({
   update,
   connected,
   elsewhere = [],
+  unproved,
   unconfirmed,
   rechecking = [],
   waking = [],
@@ -393,6 +394,8 @@ export function CartSheet({
   connected: readonly Provider[];
   /** Their page showed another place, so their lines stay but count nowhere. */
   elsewhere?: readonly Provider[];
+  /** Those of `elsewhere` whose page only didn't prove the place. */
+  unproved?: readonly Provider[];
   unconfirmed: readonly Provider[];
   /** Unconfirmed only until their place is read again, so nothing found there is dropped yet. */
   rechecking?: readonly Provider[];
@@ -662,7 +665,7 @@ export function CartSheet({
     setMessage("");
     if (!connected.includes(provider)) {
       const why = elsewhere.includes(provider)
-        ? `${anotherPlace(provider)}.`
+        ? `${anotherPlace(provider, unproved)}.`
         : `Connect ${STORES[provider].name} first.`;
       if (step) return step.reply(why, "blocked");
       setMessage(why);
@@ -1311,10 +1314,12 @@ export function CartSheet({
                 <>
                   <View
                     accessible
-                    accessibilityLabel={`${name}, not in the total. ${anotherPlace(provider)}.`}
+                    accessibilityLabel={`${name}, not in the total. ${anotherPlace(provider, unproved)}.`}
                   >
                     <Text style={[s.action, s.warnText]}>Not in the total</Text>
-                    <Text style={s.note}>{anotherPlace(provider)}</Text>
+                    <Text style={s.note}>
+                      {anotherPlace(provider, unproved)}
+                    </Text>
                   </View>
                   <Button
                     accessibilityLabel={`Change it in ${name}`}

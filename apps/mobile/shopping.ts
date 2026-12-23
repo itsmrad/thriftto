@@ -273,8 +273,13 @@ export function noneConfirmed(
 }
 
 /** For a store whose page showed another place, wherever its own text isn't shown. Past tense: only the last reading is known. */
-export const anotherPlace = (provider: Provider) =>
-  `${STORES[provider].name} showed another place, not your area`;
+export const anotherPlace = (
+  provider: Provider,
+  unproved: readonly Provider[] = [],
+) =>
+  unproved.includes(provider)
+    ? `${UNCONFIRMED} on ${STORES[provider].name}`
+    : `${STORES[provider].name} showed another place, not your area`;
 export const NO_PRICE = "No price for your area";
 
 /** Stands under a total that leaves these stores out. */
