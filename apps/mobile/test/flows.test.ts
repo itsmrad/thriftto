@@ -2698,7 +2698,8 @@ test("Zepto's open page stays when no place could be chosen, and a milk price ne
     zepto.answer(state);
     assert.ok(
       zepto.renderer.root.findByProps({
-        children: "Finish location on Zepto. Choose Sample Area and tap Done.",
+        accessibilityLabel:
+          "Finish location on Zepto. Choose Sample Area and tap Done.",
       }),
     );
     assert.equal(zepto.searches.length, 0);
@@ -8441,7 +8442,7 @@ function CountedWeb(props: object) {
   return createElement("web", props);
 }
 
-test("Try again on the sign-in check loads the account page afresh and drops the old page's code", (t) => {
+test("Retry on the sign-in check loads the account page afresh and drops the old page's code", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   webMounts = 0;
   const { renderer, find, press } = renderScreen(
@@ -8465,9 +8466,11 @@ test("Try again on the sign-in check loads the account page afresh and drops the
   );
   const url = "https://blinkit.com/account";
   const old = find("web").props;
+  // iOS and Android tell the start first; without it nothing is read.
+  act(() => old.onLoadStart({ nativeEvent: { url } }));
   act(() => old.onLoad({ nativeEvent: { url } }));
-  act(() => t.mock.timers.tick(15_000));
-  press("Try again");
+  act(() => old.onError({ nativeEvent: {} }));
+  press("Retry");
   assert.equal(webMounts, 2);
   act(() =>
     old.onMessage({
@@ -9362,4 +9365,132 @@ test("Done on a page the store moved on to runs no script that traces the page",
   assert.ok(zepto.scripts.at(-1)?.includes(JSON.stringify(url)));
   assert.doesNotMatch(zepto.scripts.at(-1) ?? "", /trace:/);
   act(() => zepto.renderer.unmount());
+});
+
+test("in every store and mode the page starts right under the bar, with one short line at most and one slim strip below", () => {
+  const { STORES } = require("../capture.ts") as typeof import("../capture.ts");
+  const { ADDRESS_PAGES } =
+    require("../search.ts") as typeof import("../search.ts");
+  const { accountPages } =
+    require("../session.ts") as typeof import("../session.ts");
+  type Shown = {
+    type: string;
+    props: Record<string, unknown>;
+    children: (Shown | string)[] | null;
+  };
+  const all = (node: Shown | string): Shown[] =>
+    typeof node === "string"
+      ? []
+      : [node, ...(node.children ?? []).flatMap(all)];
+  const words = (node: Shown) =>
+    all(node)
+      .filter((n) => n.type === "Text")
+      .map((n) => (n.children ?? []).join(""));
+  const style = (node: Shown) =>
+    iosNative.StyleSheet.flatten(node.props.style) as {
+      height?: number;
+      position?: string;
+    };
+  let strips = 0;
+  for (const provider of Object.keys(STORES) as (keyof typeof STORES)[])
+    for (const [mode, uri, extra, checked] of [
+      ["session", accountPages[provider] ?? STORES[provider].start],
+      ["session", STORES[provider].start],
+      ["address", ADDRESS_PAGES[provider] ?? STORES[provider].start],
+      ["connect", STORES[provider].start],
+      ["connect", STORES[provider].start, { optional: true }],
+      ["fix", STORES[provider].start],
+      ["buy", STORES[provider].start],
+      [
+        "checkout",
+        cart.CHECKOUT_PAGES[provider]?.url ?? STORES[provider].start,
+      ],
+      ["checkout", STORES[provider].start, {}, "cart"],
+    ] as const)
+      for (const ends of ["loaded", "refused", "broken"]) {
+        const { renderer, find } = renderScreen(
+          "Stores",
+          {
+            page: { provider, uri, mode, ...extra },
+            pin: "110001",
+            locality: "Sample Area, Sample City",
+            unverified: () => {},
+            reduced: true,
+            reconcile: checked ? () => {} : undefined,
+          },
+          {
+            fontScale: 3.571,
+            "./capture.bundle": require("../capture.bundle.ts"),
+            "./session": require("../session.ts"),
+          },
+          "StorePage",
+          false,
+          { injectJavaScript: () => {} },
+        );
+        const event = { nativeEvent: { url: uri, statusCode: 429 } };
+        const look = () => {
+          const what = `${provider} ${mode} ${ends}`;
+          const [screen] = all(renderer.toJSON() as unknown as Shown).filter(
+            (n) => n.type === "SafeArea",
+          );
+          // The price check's hidden pages lie over the screen and take no room.
+          const parts = ((screen?.children ?? []) as Shown[]).filter(
+            (n) => style(n).position !== "absolute",
+          );
+          const bar = parts.findIndex((n) => n.type === "bar");
+          const web = parts.findIndex((n) =>
+            all(n).some((x) => x.type === "web"),
+          );
+          assert.equal(web, bar + 1, `${what}: nothing between bar and page`);
+          const [, line, ...more] = words(parts[bar] as Shown).filter(
+            (text) => !/^(Done|Retry|Open externally)$/.test(text),
+          );
+          assert.deepEqual(more, [], what);
+          assert.ok((line ?? "").length <= 40, `${what}: ${line}`);
+          const [hint] = all(parts[bar] as Shown).filter(
+            (n) => n.type === "Text" && n.children?.[0] === line,
+          );
+          if (hint) {
+            assert.equal(hint.props.numberOfLines, 1);
+            assert.ok(Number(hint.props.maxFontSizeMultiplier) <= 1.3);
+            assert.ok(hint.props.accessibilityLabel);
+          }
+          const below = parts.slice(web + 1).filter((n) => n.children);
+          assert.ok(below.length <= 1, what);
+          for (const strip of below) {
+            strips++;
+            assert.equal(style(strip).height, 44, what);
+            assert.ok(all(strip).filter((n) => n.props.onPress).length <= 1);
+            for (const text of all(strip).filter((n) => n.type === "Text"))
+              assert.ok(Number(text.props.maxFontSizeMultiplier) <= 1.2);
+          }
+          return below.flatMap(words);
+        };
+        look();
+        if (ends === "refused") act(() => find("web").props.onHttpError(event));
+        if (!renderer.root.findAll((n) => String(n.type) === "web").length) {
+          // The pause after a refusal has no page: one button in the bar, one in its place.
+          assert.equal(`${provider} ${ends}`, "instamart refused");
+          renderer.root.findByProps({ accessibilityLabel: "Retry Instamart" });
+          act(() => renderer.unmount());
+          continue;
+        }
+        if (ends === "broken") act(() => find("web").props.onError(event));
+        else act(() => find("web").props.onLoad(event));
+        const said = look();
+        if (checked) {
+          assert.match(said.join(), /^I checked my cart on [^,]+$/);
+          if (ends === "broken")
+            renderer.root.findByProps({
+              children: "Couldn’t load. Close and retry.",
+            });
+        } else if (ends === "broken")
+          assert.match(said[0] ?? "", /^Couldn’t load/);
+        if (ends === "refused" && mode === "session" && accountPages[provider])
+          if (uri === accountPages[provider])
+            assert.deepEqual(said, ["The store blocked this search", "Retry"]);
+        if (ends === "loaded" && mode === "session") assert.deepEqual(said, []);
+        act(() => renderer.unmount());
+      }
+  assert.ok(strips > 0);
 });
