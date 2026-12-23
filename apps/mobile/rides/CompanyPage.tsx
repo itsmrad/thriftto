@@ -10,7 +10,8 @@ import { radius, space, type } from "../tokens";
 import { Button, palette as c, Icon } from "../ui";
 import { mayUncover } from "./build.ts";
 import { ARM_MS, COVERED, cover, LIFT_MS } from "./cover.ts";
-import { WORDS } from "./fares.ts";
+import { httpStatus, WORDS } from "./fares.ts";
+import { rests } from "./loads.ts";
 import { loads } from "./memory.ts";
 import { placeLine } from "./places.ts";
 import { Web, webProps } from "./web.ts";
@@ -112,6 +113,16 @@ export function CompanyPage({
             {...webProps(url)}
             onNavigationStateChange={(nav) => {
               if (!mayUncover(nav.url)) dispatch({ type: "cover" });
+            }}
+            // A refusal ends the asking here too. Only its status is seen: a checking page that
+            // comes as an ordinary one isn't noticed, as nothing of ours runs on this page.
+            onHttpError={({ nativeEvent }) => {
+              const status = httpStatus(nativeEvent.statusCode);
+              void loads.ended(id, status);
+              const rest = rests(status);
+              if (!rest) return;
+              dispatch({ type: "cover" });
+              setLoad(rest);
             }}
           />
         )}

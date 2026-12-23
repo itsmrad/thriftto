@@ -55,8 +55,10 @@ const find = (...known: RidePlace[]) => {
 test("an address in another city or state is elsewhere, whatever its order or spelling", () => {
   for (const [address, match] of [
     [SHOWN.pickup, "same"],
-    ["Lime Street, Bangalore, Karnataka, India", "same"],
-    ["lime  street, Bengaluru, Karnataka, 560001", "same"],
+    ["Lime Street, Old Quarter, Bangalore, Karnataka, India", "same"],
+    ["lime  street, old quarter, Bengaluru, Karnataka, 560001", "same"],
+    // Our place has an area and the page's address none: it may be another of that name.
+    ["Lime Street, Bengaluru, Karnataka 560066, India", "unsure"],
     // Right city and state, other or fewer words.
     [
       "Lime Road, Lime Road, West Side, Bengaluru, Karnataka 560001, India",
@@ -81,8 +83,33 @@ test("an address in another city or state is elsewhere, whatever its order or sp
     assert.equal(compareWords(address, place()), match, address);
 });
 
+test("a town of the state Puducherry isn't the city Puducherry", () => {
+  const ours = place({ area: "", city: "Puducherry", state: "Puducherry" });
+  for (const [address, match] of [
+    ["Lime Street, Puducherry, Puducherry 605001, India", "same"],
+    ["Lime Street, Puducherry 605001, India", "unsure"],
+    ["Lime Street, Karaikal, Puducherry 609602, India", "elsewhere"],
+    ["Karaikal, Puducherry 609602, India", "elsewhere"],
+    ["Lime Street, Karaikal, Puducherry, Puducherry 609602", "elsewhere"],
+    ["Lime Street, Mahe, Pondicherry 673310, India", "elsewhere"],
+    ["Lime Street, Yanam, Puducherry 533464, India", "elsewhere"],
+  ] as const)
+    assert.equal(compareWords(address, ours), match, address);
+  assert.equal(
+    compareWords(
+      "Lime Street, Karaikal, Puducherry 609602, India",
+      place({ area: "", city: "Karaikal", state: "Puducherry" }),
+    ),
+    "same",
+  );
+});
+
 test("a city that is also a state, two cities with one name, and a state we don't know", () => {
-  const chandigarh = place({ city: "Chandigarh", state: "Chandigarh" });
+  const chandigarh = place({
+    area: "",
+    city: "Chandigarh",
+    state: "Chandigarh",
+  });
   assert.equal(
     compareWords("Lime Street, Chandigarh, 160017, India", chandigarh),
     "unsure",
@@ -91,7 +118,7 @@ test("a city that is also a state, two cities with one name, and a state we don'
     compareWords("Lime Street, Chandigarh, Chandigarh, India", chandigarh),
     "same",
   );
-  const delhi = place({ city: "Delhi", state: "Delhi" });
+  const delhi = place({ area: "", city: "Delhi", state: "Delhi" });
   assert.equal(
     compareWords("Lime Street, New Delhi, Delhi 110001, India", delhi),
     "same",
@@ -284,6 +311,8 @@ test("every failure has a sentence of its own", () => {
   const sentences = Object.values(WORDS);
   assert.equal(new Set(sentences).size, sentences.length);
   for (const words of sentences) assert.match(words, /^[A-Z].*[.…]$/);
+  // The page says "no service" too when its own request failed.
+  assert.doesNotMatch(WORDS["no-service"] + WORDS["no-fares"], /serv/i);
   const changed = (code: string) =>
     statusOf({ state: "changed", code }, 0).state;
   assert.equal(changed("noService"), "no-service");
@@ -341,46 +370,95 @@ test("loads stop at 25 an hour and 60 a day, also after a restart", async () => 
   assert.equal(await loads.take("rapido"), undefined);
 });
 
-test("after a refusal or a check nothing loads for an hour, also after a restart", async () => {
-  for (const state of ["refused", "too-many", "check"] as const) {
+const HOUR = 3_600_000;
+
+test("after a refusal nothing loads for two hours, then once; refused again, not that day", async () => {
+  assert.equal(REST_MS, 2 * HOUR);
+  for (const state of ["refused", "too-many", "check", "sign-in"] as const) {
     let now = 1_800_000_000_000;
     const storage = store();
-    const loads = createLoads(storage, () => now);
+    const start = () => createLoads(storage, () => now);
+    let loads = start();
     await loads.take("rapido");
     await loads.ended("rapido", { state });
     assert.deepEqual(await loads.take("rapido"), { state });
-    const again = createLoads(storage, () => now);
-    assert.deepEqual(await again.take("rapido"), { state });
+    // Being told so is no new refusal.
+    now += REST_MS - 1;
+    await loads.ended("rapido", { state });
+    loads = start();
+    assert.deepEqual(await loads.take("rapido"), { state }, "after a restart");
+    now += 1;
+    assert.equal(await loads.take("rapido"), undefined, "one look");
+    await loads.ended("rapido", { state });
+    now += 24 * HOUR - 1;
+    loads = start();
+    assert.deepEqual(await loads.take("rapido"), { state }, "not that day");
+    now += 1;
+    assert.equal(await loads.take("rapido"), undefined, "the next day");
+    // Fares in between: the next refusal is a first one.
+    await loads.ended("rapido", { state });
     now += REST_MS;
-    assert.equal(await again.take("rapido"), undefined);
+    await loads.ended("rapido", { state: "fares" } as Status);
+    await loads.ended("rapido", { state });
+    now += REST_MS;
+    assert.equal(await loads.take("rapido"), undefined, "fares in between");
   }
   const loads = createLoads(store());
-  for (const state of ["slow", "offline", "no-service", "changed"] as const)
+  for (const state of ["slow", "offline", "changed", "down"] as const)
     await loads.ended("rapido", { state, code: "x" } as Status);
   assert.equal(await loads.take("rapido"), undefined);
 });
 
-test("a count that can't be read or kept still counts, and holds no trip", async () => {
-  for (const raw of [
-    "{",
-    "[1]",
-    '{"rapido":{"times":"x"}}',
-    '{"rapido":null}',
-  ]) {
-    const loads = createLoads(store(raw));
-    for (let i = 0; i < HOUR_LOADS; i++)
-      assert.equal(await loads.take("rapido"), undefined, raw);
-    assert.deepEqual(await loads.take("rapido"), { state: "limit" }, raw);
-  }
-  const broken = createLoads({
-    read: () => Promise.reject(new Error("no")),
-    write: () => Promise.reject(new Error("no")),
-  });
-  for (let i = 0; i < HOUR_LOADS; i++) await broken.take("rapido");
-  assert.deepEqual(await broken.take("rapido"), { state: "limit" });
+test("no fares twice in a row rests like a refusal; fares in between forget the first", async () => {
+  let now = 1_800_000_000_000;
   const storage = store();
-  await createLoads(storage, () => 7).take("rapido");
+  const start = () => createLoads(storage, () => now);
+  const none = { state: "no-service" } as const;
+  await start().ended("rapido", none);
+  assert.equal(await start().take("rapido"), undefined);
+  await start().ended("rapido", { state: "fares" } as Status);
+  await start().ended("rapido", none);
+  assert.equal(await start().take("rapido"), undefined);
+  await start().ended("rapido", { state: "slow" });
+  await start().ended("rapido", none);
+  assert.deepEqual(await start().take("rapido"), { state: "no-fares" });
+  assert.equal(await start().take("alder"), undefined);
+  now += REST_MS;
+  assert.equal(await start().take("rapido"), undefined);
+  await start().ended("rapido", none);
+  now += REST_MS;
+  assert.deepEqual(await start().take("rapido"), { state: "no-fares" });
+});
+
+test("a count that can't be read or written allows no load, and holds no trip", async () => {
+  const uncounted = { state: "uncounted" };
+  for (const raw of ["{", "[1]", '{"rapido":{"times":"x"}}', '{"rapido":null}'])
+    assert.deepEqual(
+      await createLoads(store(raw)).take("rapido"),
+      uncounted,
+      raw,
+    );
+  const storage = store();
+  const net = { read: false, write: false };
+  const loads = createLoads(
+    {
+      read: async () => (net.read ? storage.read() : Promise.reject()),
+      write: async (value) =>
+        net.write ? storage.write(value) : Promise.reject(),
+    },
+    () => 7,
+  );
+  assert.deepEqual(await loads.take("rapido"), uncounted);
+  net.read = true;
+  assert.deepEqual(await loads.take("rapido"), uncounted);
+  net.write = true;
+  assert.equal(await loads.take("rapido"), undefined);
   assert.equal(storage.kept.raw, '{"rapido":{"times":[7]}}');
+  // A refusal that couldn't be written is still known while the app runs.
+  net.write = false;
+  await loads.ended("rapido", { state: "refused" });
+  net.write = true;
+  assert.deepEqual(await loads.take("rapido"), { state: "refused" });
 });
 
 const ORIGIN = "http://127.0.0.1:9456";

@@ -12,7 +12,6 @@ export type WebProps = {
   javaScriptCanOpenWindowsAutomatically: boolean;
   geolocationEnabled: boolean;
   allowFileAccess: boolean;
-  focusable?: boolean;
   injectedJavaScript?: string;
   onShouldStartLoadWithRequest: (request: { url: string }) => boolean;
   onNavigationStateChange?: (nav: { url: string }) => void;

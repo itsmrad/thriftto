@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { RideAnswer } from "../dist/rides/answer.js";
 import { readRapido } from "../dist/rides/rapido.js";
@@ -284,6 +284,29 @@ test("Logout in the menu is no sign of a sign-in", () => {
 const saved = process.env.THRIFTTO_SAVED_RIDES;
 /** What the page shows, kept beside it: [vehicle, from, to]. */
 const savedFares = `${saved}/rapido-fares.expected.json`;
+/** Its own words that the reader must look for. */
+const MARKS =
+  /Select service|Continue Booking|no services are found for this route/g;
+test("the made-up page holds no other words and no fare of the saved ones", {
+  skip: !saved || !existsSync(saved),
+}, () => {
+  const names = readdirSync(saved ?? "").filter((name) => /rapido/.test(name));
+  assert.ok(names.length > 1);
+  const theirs = names
+    .filter((name) => !/bundle|json$/.test(name))
+    .map((name) => readFileSync(`${saved}/${name}`, "utf8"))
+    .join("\n");
+  const own = readFileSync(new URL("ride-page.ts", import.meta.url), "utf8");
+  const texts = [
+    ...(FULL + NO_SERVICE_PAGE).matchAll(/>([^<>]+)<|placeholder="([^"]+)"/g),
+    ...own.matchAll(/(₹ [\d,]+ - ₹ [\d,]+)/g),
+  ].map(([, text, placeholder]) =>
+    (text ?? placeholder ?? "").replace(MARKS, "").trim(),
+  );
+  assert.ok(texts.length > 20);
+  for (const text of texts)
+    if (/\S\s+\S/.test(text)) assert.ok(!theirs.includes(text), text);
+});
 const savedPages = ["rapido-fares.html", "r5-real/fares-fares.html"].map(
   (name) => `${saved}/${name}`,
 );

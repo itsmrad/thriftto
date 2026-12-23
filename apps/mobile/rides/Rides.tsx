@@ -25,6 +25,7 @@ import {
   lowest,
   type Row,
   readAt,
+  runs,
   type Status,
   sortRows,
   WORDS,
@@ -86,199 +87,220 @@ function RidesScreen({ close }: { close: () => void }) {
   const byId = (id: string) => all.find((company) => company.id === id);
 
   return (
-    <Modal
-      statusBarTranslucent
-      navigationBarTranslucent
-      animationType={reduced ? "none" : "slide"}
-      onRequestClose={() => (page ? setPage(undefined) : close())}
-    >
-      <SafeAreaView style={s.screen}>
-        {search &&
-          all.map((company) =>
-            company.url && statuses[company.id]?.state === "loading" ? (
-              <CompanyRead
-                key={`${company.id}:${search.n}`}
-                id={company.id}
-                trip={search.trip}
-                url={company.url(search.trip)}
-                script={company.script}
-                done={(status) =>
-                  setStatuses((before) => ({
-                    ...before,
-                    [company.id]: status,
-                  }))
-                }
-              />
-            ) : null,
-          )}
-        {page?.url && search ? (
-          <CompanyPage
-            key={page.url(search.trip)}
-            id={page.id}
-            name={page.name}
-            url={page.url(search.trip)}
-            trip={search.trip}
-            leave={() => setPage(undefined)}
-          />
-        ) : (
-          <KeyboardAvoidingView style={s.screen} behavior={design.keyboard}>
-            <View style={s.header}>
-              <Button
-                accessibilityLabel="Close rides"
-                onPress={close}
-                style={s.back}
-              >
-                <Icon name="back" />
-              </Button>
-              <Text accessibilityRole="header" style={s.heading}>
-                Rides
-              </Text>
-            </View>
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={s.content}
-            >
-              {madeUp && (
-                <Text style={s.test}>
-                  Test build: made-up places and companies. Nothing here is
-                  real.
-                </Text>
-              )}
-              <View style={s.card}>
-                <PlaceField
-                  label="Pickup"
-                  value={pickup}
-                  choose={(place) => change(setPickup, place)}
-                />
-                <View style={s.divider} />
-                <PlaceField
-                  label="Drop"
-                  value={drop}
-                  choose={(place) => change(setDrop, place)}
-                />
-              </View>
-              {same && (
-                <Text style={s.note}>Pickup and drop are the same place.</Text>
-              )}
-              {pickup && drop && !same && (
-                <Button
-                  accessibilityLabel={
-                    search ? "Refresh fares" : "Compare fares"
-                  }
-                  disabled={loading}
-                  onPress={compare}
-                  style={search ? s.secondary : s.primary}
-                >
-                  <Text style={search ? s.secondaryText : s.primaryText}>
-                    {search ? "Refresh fares" : "Compare fares"}
-                  </Text>
-                </Button>
-              )}
-              {search && (
-                <View>
-                  {all.map((company) => {
-                    const status = statuses[company.id];
-                    if (status?.state !== "fares") return null;
-                    return (
-                      <View key={company.id} accessible style={s.places}>
-                        <Text style={s.under}>
-                          {company.name}'s fares are for its own two addresses:
-                        </Text>
-                        <Text style={s.address}>From {status.pickup}</Text>
-                        <Text style={s.address}>To {status.drop}</Text>
-                        {status.check && (
-                          <Text style={s.check}>
-                            {CHECK}: they may not be the ones you chose.
-                          </Text>
-                        )}
-                      </View>
-                    );
-                  })}
-                  {sortRows(rows).map((row) => {
-                    const company = byId(row.company);
-                    const fare = row.fare.fare;
-                    const words = [
-                      row.fare.vehicle,
-                      row.fare.waitMin === null
-                        ? ""
-                        : `${row.fare.waitMin} min wait`,
-                      row.key === cheapest ? "Lowest shown" : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ");
-                    const amount = fare ? fareText(fare) : "Fare not read";
-                    const check = row.check && fare ? CHECK : "";
-                    return (
-                      <Button
-                        key={row.key}
-                        accessibilityLabel={`${company?.name}, ${words}, ${amount}, ${check && `${check}, `}${readAt(row.at)}. Open its page`}
-                        onPress={() => setPage(company)}
-                        style={s.row}
-                      >
-                        <View style={s.grow}>
-                          <Text style={s.name}>{company?.name}</Text>
-                          <Text style={s.under}>{words}</Text>
-                          {!!check && <Text style={s.check}>{check}</Text>}
-                        </View>
-                        <View style={s.end}>
-                          <Text style={fare ? s.fare : s.under}>{amount}</Text>
-                          <Text style={s.under}>{readAt(row.at)}</Text>
-                        </View>
-                      </Button>
-                    );
-                  })}
-                  {all.map((company) => {
-                    const status = company.reads
-                      ? statuses[company.id]
-                      : undefined;
-                    if (status?.state === "fares") return null;
-                    const words = status ? WORDS[status.state] : company.note;
-                    const opens =
-                      !!company.url &&
-                      !rests(status) &&
-                      status?.state !== "limit" &&
-                      status?.state !== "loading";
-                    const body = (
-                      <View key="body" style={s.grow}>
-                        <Text style={s.name}>{company.name}</Text>
-                        <Text style={s.under}>{words}</Text>
-                        {opens && (
-                          <Text style={s.changeText}>
-                            Open {company.name}'s page
-                          </Text>
-                        )}
-                      </View>
-                    );
-                    return opens ? (
-                      <Button
-                        key={company.id}
-                        accessibilityLabel={`${company.name}. ${words} Open its page`}
-                        onPress={() => setPage(company)}
-                        style={s.row}
-                      >
-                        {body}
-                      </Button>
-                    ) : (
-                      <View key={company.id} accessible style={s.row}>
-                        {body}
-                      </View>
-                    );
-                  })}
-                  {rows.filter((row) => row.fare.fare).length > 1 &&
-                    !loading &&
-                    !cheapest && (
-                      <Text style={s.note}>
-                        The lowest fares overlap, so thriftto doesn't say which
-                        is cheaper.
-                      </Text>
-                    )}
-                </View>
-              )}
-            </ScrollView>
-          </KeyboardAvoidingView>
+    <>
+      {/* Not in our window: a key would reach the page. */}
+      {search &&
+        all.map((company) =>
+          company.url && statuses[company.id]?.state === "loading" ? (
+            <CompanyRead
+              key={`${company.id}:${search.n}`}
+              id={company.id}
+              trip={search.trip}
+              url={company.url(search.trip)}
+              script={company.script}
+              done={(status) =>
+                setStatuses((before) => ({
+                  ...before,
+                  [company.id]: status,
+                }))
+              }
+            />
+          ) : null,
         )}
-      </SafeAreaView>
-    </Modal>
+      <Modal
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType={reduced ? "none" : "slide"}
+        onRequestClose={() => (page ? setPage(undefined) : close())}
+      >
+        <SafeAreaView style={s.screen}>
+          {page?.url && search ? (
+            <CompanyPage
+              key={page.url(search.trip)}
+              id={page.id}
+              name={page.name}
+              url={page.url(search.trip)}
+              trip={search.trip}
+              leave={() => setPage(undefined)}
+            />
+          ) : (
+            <KeyboardAvoidingView style={s.screen} behavior={design.keyboard}>
+              <View style={s.header}>
+                <Button
+                  accessibilityLabel="Close rides"
+                  onPress={close}
+                  style={s.back}
+                >
+                  <Icon name="back" />
+                </Button>
+                <Text accessibilityRole="header" style={s.heading}>
+                  Rides
+                </Text>
+              </View>
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={s.content}
+              >
+                {madeUp && (
+                  <Text style={s.test}>
+                    Test build: made-up places and companies. Nothing here is
+                    real.
+                  </Text>
+                )}
+                <View style={s.card}>
+                  <PlaceField
+                    label="Pickup"
+                    value={pickup}
+                    choose={(place) => change(setPickup, place)}
+                  />
+                  <View style={s.divider} />
+                  <PlaceField
+                    label="Drop"
+                    value={drop}
+                    choose={(place) => change(setDrop, place)}
+                  />
+                </View>
+                {same && (
+                  <Text style={s.note}>
+                    Pickup and drop are the same place.
+                  </Text>
+                )}
+                {pickup && drop && !same && (
+                  <Button
+                    accessibilityLabel={
+                      search ? "Refresh fares" : "Compare fares"
+                    }
+                    disabled={loading}
+                    onPress={compare}
+                    style={search ? s.secondary : s.primary}
+                  >
+                    <Text style={search ? s.secondaryText : s.primaryText}>
+                      {search ? "Refresh fares" : "Compare fares"}
+                    </Text>
+                  </Button>
+                )}
+                {search && (
+                  <View>
+                    {runs(sortRows(rows)).map((run) => {
+                      const company = byId(run[0].company);
+                      const status = statuses[run[0].company];
+                      return (
+                        <View key={run[0].key} style={s.run}>
+                          {run.map((row) => (
+                            <FareRow
+                              key={row.key}
+                              name={company?.name ?? ""}
+                              row={row}
+                              cheapest={row.key === cheapest}
+                              open={() => setPage(company)}
+                            />
+                          ))}
+                          {status?.state === "fares" && (
+                            <View accessible>
+                              <Text style={s.address}>
+                                {company?.name}'s pickup: {status.pickup}
+                              </Text>
+                              <Text style={s.address}>
+                                {company?.name}'s drop: {status.drop}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      );
+                    })}
+                    {all.map((company) => {
+                      const status = company.reads
+                        ? statuses[company.id]
+                        : undefined;
+                      if (status?.state === "fares") return null;
+                      const words = status ? WORDS[status.state] : company.note;
+                      const opens =
+                        !!company.url &&
+                        !rests(status) &&
+                        status?.state !== "limit" &&
+                        status?.state !== "loading";
+                      const body = (
+                        <View key="body" style={s.grow}>
+                          <Text style={s.name}>{company.name}</Text>
+                          <Text style={s.under}>{words}</Text>
+                          {opens && (
+                            <Text style={s.changeText}>
+                              Open {company.name}'s page
+                            </Text>
+                          )}
+                        </View>
+                      );
+                      return opens ? (
+                        <Button
+                          key={company.id}
+                          accessibilityLabel={`${company.name}. ${words} Open its page`}
+                          onPress={() => setPage(company)}
+                          style={s.row}
+                        >
+                          {body}
+                        </Button>
+                      ) : (
+                        <View key={company.id} accessible style={s.row}>
+                          {body}
+                        </View>
+                      );
+                    })}
+                    {rows.filter((row) => row.fare.fare).length > 1 &&
+                      !loading &&
+                      !cheapest && (
+                        <Text style={s.note}>
+                          The lowest fares overlap, so thriftto doesn't say
+                          which is cheaper.
+                        </Text>
+                      )}
+                  </View>
+                )}
+              </ScrollView>
+            </KeyboardAvoidingView>
+          )}
+        </SafeAreaView>
+      </Modal>
+    </>
+  );
+}
+
+function FareRow({
+  name,
+  row,
+  cheapest,
+  open,
+}: {
+  name: string;
+  row: Row;
+  cheapest: boolean;
+  open: () => void;
+}) {
+  const { vehicle, waitMin, fare } = row.fare;
+  const words = [
+    vehicle,
+    waitMin === null ? "" : `${waitMin} min wait`,
+    cheapest ? "Lowest shown" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const amount = fare ? fareText(fare) : "Fare not read";
+  const check = row.check && fare ? CHECK : "";
+  return (
+    <Button
+      accessibilityLabel={`${name}, ${words}, ${amount}, ${check && `${check}, `}${readAt(row.at)}. Open its page`}
+      onPress={open}
+      style={s.fareRow}
+    >
+      <View style={s.grow}>
+        <Text style={s.name}>{name}</Text>
+        <Text style={s.under}>{words}</Text>
+        {!!check && <Text style={s.check}>{check}</Text>}
+      </View>
+      <View style={s.end}>
+        <Text style={fare ? s.fare : s.under}>{amount}</Text>
+        <Text style={s.under}>{readAt(row.at)}</Text>
+      </View>
+    </Button>
   );
 }
 
@@ -286,7 +308,7 @@ function RidesScreen({ close }: { close: () => void }) {
 export function RidesEntry() {
   const [open, setOpen] = useState(false);
   return (
-    <>
+    <View>
       <Button
         accessibilityLabel="Compare ride fares"
         onPress={() => setOpen(true)}
@@ -299,7 +321,7 @@ export function RidesEntry() {
         <Icon name="next" />
       </Button>
       {open && <RidesScreen close={() => setOpen(false)} />}
-    </>
+    </View>
   );
 }
 
@@ -352,13 +374,22 @@ const s = StyleSheet.create({
   },
   name: { ...type.bodyStrong, color: c.ivory },
   under: { ...type.meta, color: c.muted },
-  places: {
-    gap: space.xs,
-    paddingVertical: space.m,
+  /** One company's rows, then the page's own two addresses for them. */
+  run: {
+    paddingBottom: space.m,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
   },
-  address: { ...type.meta, color: c.ivory },
+  fareRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.s,
+    paddingVertical: space.m,
+    borderRadius: 0,
+  },
+  address: { ...type.meta, color: c.muted },
   check: { ...type.meta, color: c.amber },
   changeText: {
     ...type.label,

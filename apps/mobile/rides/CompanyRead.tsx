@@ -1,4 +1,8 @@
-/** One load of one company's page, out of sight and out of reach: read it, then close it. */
+/**
+ * One load of one company's page, out of sight and out of reach: read it, then close it. Rides.tsx
+ * keeps it in the window below ours, as Android gives every key to the window on top; the web view
+ * itself can't be told to take none.
+ */
 import { fetch } from "expo/fetch";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -70,7 +74,6 @@ export function CompanyRead({
     >
       <Web
         {...webProps(url)}
-        focusable={false}
         {...(script ? { injectedJavaScript: script } : {})}
         onMessage={({ nativeEvent }) => {
           if (!sameOrigin(nativeEvent.url, url)) return;
@@ -92,7 +95,9 @@ export function CompanyRead({
 const s = StyleSheet.create({
   away: {
     position: "absolute",
-    left: -4000,
+    // Right behind the button that opened our window: Home's scroll view takes away what lies
+    // outside it, and a page taken away never answers.
+    left: 0,
     top: 0,
     width: 360,
     height: 640,

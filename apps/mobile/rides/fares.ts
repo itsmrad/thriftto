@@ -28,11 +28,14 @@ export type Status =
         | "empty"
         | "no-service"
         | "other-place"
+        /** A second "no-service" in a row. */
+        | "no-fares"
         | "sign-in"
         | "check"
         | "refused"
         | "too-many"
         | "limit"
+        | "uncounted"
         | "down"
         | "closed"
         | "slow"
@@ -182,15 +185,19 @@ export function httpStatus(code: number): Status {
 export const WORDS: Record<Exclude<Status["state"], "fares">, string> = {
   loading: "Reading fares…",
   empty: "No fares for this trip.",
+  // The page says the same when its own request for the fares fails.
   "no-service":
-    "No fares: the page says it has no service for this trip right now.",
+    "No fares: the page gave none for this trip, or couldn't get them.",
+  "no-fares":
+    "The page gave no fares twice in a row. thriftto won't try again now.",
   "other-place": "No fares: the page chose another pickup or drop than yours.",
-  "sign-in": "Fare not read: the page wants a sign-in.",
-  check: "Fare not read: the page is checking who is asking.",
+  "sign-in": "The page wants a sign-in. thriftto won't try again now.",
+  check: "The page is checking who is asking. thriftto won't try again now.",
   refused: "Refused to show fares. thriftto won't try again now.",
   "too-many":
     "The page says there were too many attempts. thriftto won't try again now.",
   limit: "Not asked: thriftto has opened this page often enough for now.",
+  uncounted: "Not asked: thriftto couldn't keep count of how often it asks.",
   down: "Fare not read: the page isn't working right now.",
   changed: "Fare not read: the page isn't as expected.",
   closed: "Closed right now.",
@@ -216,6 +223,17 @@ export function sortRows(rows: readonly Row[]) {
     if (!x || !y) return x ? -1 : y ? 1 : 0;
     return x.from - y.from || x.to - y.to;
   });
+}
+
+/** Rows of one company that stand together, so its addresses can follow them. */
+export function runs(rows: readonly Row[]) {
+  const found: [Row, ...Row[]][] = [];
+  for (const row of rows) {
+    const last = found.at(-1);
+    if (last?.[0].company === row.company) last.push(row);
+    else found.push([row]);
+  }
+  return found;
 }
 
 /** The row that is cheaper than every other however the ranges fall, if there is one. */

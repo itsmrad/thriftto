@@ -40,6 +40,9 @@ const STATES = new Set(
   ).split("|"),
 );
 
+/** Towns of the state Puducherry far from the city Puducherry. */
+const TOWNS = ["karaikal", "mahe", "mahé", "yanam"];
+
 const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 
 function sameCity(a: string, b: string) {
@@ -66,12 +69,18 @@ export function compareWords(address: string, ours: RidePlace): Match {
     shown = end;
     parts.pop();
   } else if (!sameCity(end, ours.city)) return "elsewhere";
+  if (
+    sameCity(ours.city, "puducherry") &&
+    parts.some((part) => TOWNS.includes(part))
+  )
+    return "elsewhere";
   if (shown && state && shown !== state) return "elsewhere";
   parts.pop();
   const [name, area, ...more] = parts;
   return name === plain(ours.name) &&
     !more.length &&
-    (area === undefined || area === plain(ours.area)) &&
+    // Without its area it may be another place of that name.
+    (area ?? "") === plain(ours.area) &&
     shown &&
     state
     ? "same"
