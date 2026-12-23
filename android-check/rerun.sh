@@ -15,5 +15,10 @@ groups=${2:-2a,2b,late}
 echo "$sha $groups ${3:-}" >android-check/target
 git commit --quiet --allow-empty -m "test(android): check ${sha:0:7} ($groups)" android-check/target
 git push --quiet origin test/android-check
-sleep 8
-gh run list --branch test/android-check --workflow android-check.yml --limit 1 --json url --jq '.[0].url'
+# The run takes a while to be listed; ask for this commit's, never just the latest.
+for _ in $(seq 1 12); do
+  sleep 5
+  url=$(gh run list --branch test/android-check --commit "$(git rev-parse HEAD)" --limit 1 --json url --jq '.[0].url // empty')
+  [[ -n $url ]] && break
+done
+echo "${url:-no run listed yet: gh run list --branch test/android-check}"
