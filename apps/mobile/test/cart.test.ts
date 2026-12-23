@@ -964,8 +964,10 @@ test("Minutes waits for a settled stepper and surfaces store rejections instead 
     assert.ok(slot && alert);
     let clicks = 0;
     let elapsed = 0;
+    let clicked = 0;
     slot.onclick = () => {
       clicks++;
+      clicked = elapsed;
       slot.innerHTML = stepper;
     };
     const result = await runCart(
@@ -976,14 +978,17 @@ test("Minutes waits for a settled stepper and surfaces store rejections instead 
       undefined,
       (ms) => {
         elapsed = ms;
-        if (ms === 250) slot.innerHTML = add;
-        if (ms === 1750 && message !== "rollback") slot.innerHTML = stepper;
-        if (ms === 2000 && message !== "rollback") alert.textContent = message;
+        if (!clicks) return;
+        const after = ms - clicked;
+        if (after === 250) slot.innerHTML = add;
+        if (after === 1750 && message !== "rollback") slot.innerHTML = stepper;
+        if (after === 2000 && message !== "rollback")
+          alert.textContent = message;
       },
     );
     assert.equal(clicks, 1);
     assert.equal(result.reason ?? result.page ?? result.status, expected);
-    if (expected === "added") assert.ok(elapsed >= 3250);
+    if (expected === "added") assert.ok(elapsed - clicked >= 3250);
     else assert.equal(result.added, 0);
   }
 });
@@ -1285,7 +1290,7 @@ test("Blinkit icon-only stepper is readback only and requires one visible exact 
   }
 });
 
-test("Blinkit selected pack confirms a nested stepper or an exact cart delta, never a different total", async () => {
+test("Blinkit selected pack confirms a nested stepper or an exact cart delta, never a different total, and takes nothing out", async () => {
   for (const mode of ["stepper", "cart", "conflict", "hidden", "overshoot"]) {
     const { document, href, add, bar, params } = blinkitPage();
     let corrections = 0;
@@ -1310,10 +1315,12 @@ test("Blinkit selected pack confirms a nested stepper or an exact cart delta, ne
     const result = await runCart(document, href, params);
     assert.equal(
       result.status,
-      mode === "conflict" || mode === "hidden" ? "failed" : "added",
+      mode === "stepper" || mode === "cart" ? "added" : "failed",
       `${mode}: ${result.reason}`,
     );
-    assert.equal(corrections, mode === "overshoot" ? 1 : 0);
+    // Two after one tap: the basket may have held one before, so it is told and left alone.
+    if (mode === "overshoot") assert.equal(result.observed, 2);
+    assert.equal(corrections, 0);
   }
 });
 
@@ -1324,13 +1331,19 @@ test("a stale cart total never confirms an item the card has rolled back", async
   assert.ok(slot);
   const stepper = document.createElement("div");
   stepper.innerHTML = "<button>−</button><span>1</span><button>+</button>";
+  let elapsed = 0;
+  let clicked: number | undefined;
   add.onclick = () => {
+    clicked = elapsed;
     add.replaceWith(stepper);
     bar.textContent = "View cart · 3 items · ₹151";
   };
   const result = await runCart(document, href, params, [], undefined, (ms) => {
-    if (ms === 500) stepper.replaceWith(fresh);
+    elapsed = ms;
+    if (clicked !== undefined && ms - clicked === 500)
+      stepper.replaceWith(fresh);
   });
+  assert.ok(clicked !== undefined && fresh.isConnected);
   assert.equal(result.reason, "not_confirmed");
   assert.equal(result.added, 0);
 });
@@ -1378,8 +1391,11 @@ test("a refusal shown after the tap beats a drawn stepper on every store", async
     alert.textContent = before;
     document.body.append(alert);
     let clicks = 0;
+    let elapsed = 0;
+    let clicked = 0;
     add.onclick = () => {
       clicks++;
+      clicked = elapsed;
       add.outerHTML =
         "<div><button>−</button><span>1</span><button>+</button></div>";
     };
@@ -1390,7 +1406,8 @@ test("a refusal shown after the tap beats a drawn stepper on every store", async
       [],
       undefined,
       (ms) => {
-        if (ms === 2000) alert.innerHTML = after;
+        elapsed = ms;
+        if (clicks && ms - clicked === 2000) alert.innerHTML = after;
       },
     );
     assert.equal(clicks, 1);
