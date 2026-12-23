@@ -1184,6 +1184,30 @@ for (const engine of [chromium, webkit]) {
           assert.equal(read.candidates.length, over ? 0 : store.count, html);
         }
     });
+    await t.test(
+      "products under a sheet with terms that speaks of an app, an offer or cookies",
+      {
+        todo: "known: such a word makes the sheet harmless, and they are read",
+      },
+      async (t) => {
+        const page = await context.newPage();
+        t.after(() => page.close());
+        page.setDefaultTimeout(6000);
+        await page.addInitScript(hurry);
+        const { body, url } = fixturePage(
+          stores.find(({ store }) => store === "instamart"),
+        );
+        for (const shop of ["Our app", "Our offers", "Our cookies"]) {
+          const over = `<header>${shop}</header><p>Accept our terms to go on</p><button>Accept</button>`;
+          await load(page, url, body + sheet("inset:0", over, plain));
+          const read = await inject(
+            page,
+            `window.__thrifttoSettle=1500;${captureScript}`,
+          );
+          assert.equal(read.candidates.length, 0, shop);
+        }
+      },
+    );
     for (const store of stores)
       await t.test(store.store, async (t) => {
         const page = await context.newPage();
