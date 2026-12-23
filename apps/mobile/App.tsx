@@ -609,10 +609,11 @@ function Compare() {
    * The stores it was busy with start again after that.
    * A place that is only read again also goes on behind the cart, where its prices count.
    */
+  const wanted = cartOpen ? rechecks : [...rechecks, ...queue];
   const activeSync =
     jobs.length || listSearching || (cartOpen && cartWorking) || page
       ? []
-      : activeSyncStores(cartOpen ? rechecks : [...rechecks, ...queue]);
+      : activeSyncStores(wanted);
   const [orders, setOrders] = useState<OrderSession>();
   const [handoff, setHandoff] = useState<Provider>();
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
@@ -1753,6 +1754,13 @@ function Compare() {
               checkOnly={recheck}
               movedAway={() => doubt(provider)}
               background
+              // Only where giving up lets a waiting store start. Android's page says it is there only once loaded.
+              hurry={
+                Platform.OS === "ios" &&
+                !retry &&
+                !recheck &&
+                wanted.length > activeSync.length
+              }
               displayArea={area}
               page={setupPage(provider, "address")}
               pin={area.pin}

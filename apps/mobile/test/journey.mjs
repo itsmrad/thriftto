@@ -33,7 +33,7 @@ const subscribe = () => ({ remove: noop });
 const watching = new Set();
 const native = {
   Platform: { OS: "ios" },
-  Easing: { out: noop },
+  Easing: { out: noop, bezier: noop },
   Appearance: { getColorScheme: () => "light" },
   AccessibilityInfo: {
     announceForAccessibility: noop,
@@ -97,6 +97,9 @@ for (const name of [
   "Switch",
 ])
   native[name] = name;
+
+/** A test may set `OS` before it launches the app. */
+export const platform = native.Platform;
 
 /** Every address a store page was mounted with or sent to, in order, since the app was launched. */
 const loads = [];
@@ -198,7 +201,7 @@ export async function launch(
       NotificationFeedbackType: { Success: "success" },
     },
     "expo-location": {},
-    "expo-system-ui": {},
+    "expo-system-ui": { setBackgroundColorAsync: async () => {} },
     "expo/fetch": {
       fetch: async (url, options) => {
         if (String(url).endsWith("/assist")) {
