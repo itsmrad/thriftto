@@ -31,6 +31,9 @@ function blinkit({
   after,
   asks = false,
   offers = false,
+  /** What else stands in the question or the offer. */
+  also = "",
+  rowOf = row,
   stuck = false,
   manual = "opens",
   slow = 0,
@@ -41,7 +44,10 @@ function blinkit({
     handler: "[data-none]",
     shown: { place: shown },
     head,
-    extra: (asks ? popup : "") + (offers ? offer : ""),
+    extra: ((asks ? popup : "") + (offers ? offer : "")).replace(
+      /(?=<div data-(?:manual|web) )/,
+      also,
+    ),
   });
   const { document } = page;
   const pressed = [];
@@ -61,7 +67,7 @@ function blinkit({
     input.addEventListener("input", () => {
       const list = document.querySelector("[data-list]");
       list.innerHTML = rows
-        .map(([name, rest], i) => row(name, rest, 200 + i * 70))
+        .map(([name, rest], i) => rowOf(name, rest, 200 + i * 70))
         .join("");
       list
         .querySelectorAll('[class*="LocationListContainer"]')
@@ -211,6 +217,75 @@ test("Blinkit: a change of place goes through the place control", () => {
   const { page, pressed } = blinkit({ shown: KAROL });
   assert.equal(look(page, "blinkit"), "synced");
   assert.deepEqual(pressed, ["bar", taken]);
+});
+for (const words of [
+  "By continuing you agree to the Terms of Service",
+  "Place your order",
+  "Log in to continue",
+  '<input type="tel" placeholder="Phone">',
+])
+  for (const [where, opts] of [
+    ["question", { asks: true }],
+    ["offer", { offers: true }],
+  ])
+    test(`Blinkit's ${where} with "${words}" in it gets no press`, () => {
+      const { page, pressed } = blinkit({
+        ...opts,
+        also: `<div ${box(10, 630, 370, 30)}>${words}</div>`,
+      });
+      assert.notEqual(look(page, "blinkit"), "synced");
+      assert.ok(!pressed.includes("web") && !pressed.includes("manually"));
+    });
+for (const [name, rowOf] of [
+  [
+    "Order now beside it",
+    (...at) => row(...at).replace(/<\/div>$/, "<div>Order now</div></div>"),
+  ],
+  [
+    "a button around it named Agree and order",
+    (...at) =>
+      `<div role="button" aria-label="Agree and order">${row(...at)}</div>`,
+  ],
+  [
+    "a name labelled Buy now",
+    (...at) =>
+      row(...at).replace(
+        'LocationLabel-sc-3"',
+        'LocationLabel-sc-3" aria-label="Buy now"',
+      ),
+  ],
+])
+  test(`Blinkit: a row with ${name} gets no press`, () => {
+    const { page, pressed } = blinkit({ shown: KAROL, rowOf });
+    assert.equal(look(page, "blinkit"), "manual");
+    assert.deepEqual(pressed, ["bar"]);
+  });
+for (const words of [
+  "Metro Station DLF Phase 5, Gurugram, Haryana, India",
+  "DLF Phase 5, Gurugram Road, Noida, Uttar Pradesh, India",
+])
+  test(`Blinkit: a row of the old list "${words}" gets no press`, () => {
+    let hit = 0;
+    const { page } = blinkit({
+      shown: KAROL,
+      rowOf: (_name, _rest, top) =>
+        `<div class="LocationSearchList__LocationListItem-sc" ${box(10, top, 370, 60)}>${words}</div>`,
+    });
+    page.document.addEventListener("click", ({ target }) => {
+      if (target.closest('[class*="LocationListItem"]')) hit++;
+    });
+    assert.equal(look(page, "blinkit"), "manual");
+    assert.equal(hit, 0);
+  });
+test("Blinkit: two place lines in its bar prove nothing", () => {
+  const { page } = blinkit({ shown: taken });
+  page.document
+    .querySelector("[data-line]")
+    .insertAdjacentHTML(
+      "afterend",
+      `<div class="LocationBar__Subtitle-sc-3" ${box(190, 28, 170, 20)}>${KAROL}</div>`,
+    );
+  assert.notEqual(look(page, "blinkit", { check: true, done: true }), "synced");
 });
 test("Blinkit: of several rows only the one with our area's name is pressed", () => {
   const { page, pressed } = blinkit({

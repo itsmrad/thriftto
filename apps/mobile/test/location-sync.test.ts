@@ -258,7 +258,9 @@ function run(provider: Provider, mode = "match", places?: string[]) {
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Sample City, Sample State</span></button>
           <button class="AddressListModal__search-result-item"><span class="AddressListModal__search-result-title">${area.pin}</span> <span class="AddressListModal__search-result-description">Other Area, Sample City</span></button>
         </div>`
-        : `<div${mode === "unmarked-rows" ? "" : ' role="option"'}>${area.locality}, ${area.pin}</div>`;
+        : provider === "blinkit"
+          ? `<div class="LocationSearchList__LocationListItem-a">${named}, Maharashtra, India</div>`
+          : `<div${mode === "unmarked-rows" ? "" : ' role="option"'}>${area.locality}, ${area.pin}</div>`;
   const accountOnly = mode.startsWith("account-");
   const url = accountOnly
     ? accountPages[provider]
@@ -435,9 +437,11 @@ function run(provider: Provider, mode = "match", places?: string[]) {
         mode === "point-map" || mode === "allow" || mode === "allow-off",
       // The switch is off in the app; the press behind it stays tested.
       ...(mode.startsWith("allow") && mode !== "allow-off" && { permit: true }),
-      ...(/^(?:jiomart|locality|mobile|zepto-header|minutes-chip)/.test(
-        mode,
-      ) && {
+      // Blinkit's rows show no PIN: only an area with its city is chosen there.
+      ...((provider === "blinkit" ||
+        /^(?:jiomart|locality|mobile|zepto-header|minutes-chip)/.test(
+          mode,
+        )) && {
         locality: named,
       }),
       ...(mode.endsWith("block") && {
@@ -1057,6 +1061,58 @@ test("a delivery time in several texts side by side is no part of the place", ()
     );
 });
 
+const byName = [
+  "blinkit",
+  "zepto",
+  "bigbasket",
+  "flipkart-minutes",
+  "instamart",
+] as const;
+test("a block, a phase or a lane without its sector is never proven by name, at any store", () => {
+  for (const [locality, header, pin] of [
+    ["Block B, Noida", "Block B, Noida, Uttar Pradesh", "201301"],
+    ["Phase 1, Gurugram", "Phase 1, Gurugram, Haryana", "122001"],
+    ["Pocket A, New Delhi", "Pocket A, New Delhi, Delhi", "110085"],
+    ["5th Block, Bengaluru", "5th Block, Bengaluru, Karnataka", "560038"],
+    ["4th Cross, Bengaluru", "4th Cross, Bengaluru, Karnataka", "560038"],
+    ["Lane 4, Pune", "Lane 4, Pune, Maharashtra", "411038"],
+    ["B, Noida", "B, Noida, Uttar Pradesh", "201301"],
+    // Rohini and Dwarka both have one.
+    ["Sector 5, New Delhi", "Sector 5, New Delhi, Delhi", "110085"],
+    ["Sector 5, Delhi", "Sector 5, Delhi", "110085"],
+  ] as const)
+    for (const provider of byName)
+      assert.doesNotMatch(
+        look(provider, locality, header, { pin }).join(),
+        /synced/,
+        `${provider}: ${locality} | ${header}`,
+      );
+  for (const provider of byName)
+    assert.equal(
+      look(provider, "Sector 5, Gurugram", "Sector 5, Gurugram, Haryana").at(
+        -1,
+      ),
+      "thriftto-location:test:synced",
+      provider,
+    );
+});
+
+test("a name that was cut off is not that name, at any store", () => {
+  for (const header of [
+    "Sector 5…, Gurugram, Haryana",
+    "Sector 5..., Gurugram",
+    "Sector 5, Gurugram…",
+    "Sector 5, Gurugram..",
+    "Sector 5, Gurugram…<i>⌄</i>",
+  ])
+    for (const provider of byName)
+      assert.doesNotMatch(
+        look(provider, "Sector 5, Gurugram", header).join(),
+        /synced/,
+        `${provider}: ${header}`,
+      );
+});
+
 test("a block needs the user's own sector in the header: each sector can have one", () => {
   for (const provider of ["blinkit", "zepto", "flipkart-minutes"] as const)
     for (const [header, state] of [
@@ -1080,6 +1136,26 @@ test("Blinkit's header may have a sector or a street between the area and its ci
     [chosen, "DLF Phase 5, Sector 43, Gurugram, Hary…", "synced"],
     ["DLF Phase 5, Sector 43, Gurugram", line, "synced"],
     [chosen, "DLF Phase 5, Sector 43, Gurug…", "unknown"],
+    // The cut part may be another city, state or PIN.
+    [chosen, "DLF Phase 5, Gurugram, Noi…", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, Utt…", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, Haryana 1100…", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, …", "unknown"],
+    [chosen, "DLF Phase 5, Gurugram, Haryana, Ind…", "synced"],
+    // Another area, or another sector or block than ours.
+    [chosen, "DLF Phase 5, DLF Phase 1, Gurugram, Haryana, India", "unknown"],
+    [chosen, "DLF Phase 5, Phase 1, Gurugram, Haryana, India", "unknown"],
+    [chosen, "DLF Phase 5, Noida Sector 62, Gurugram, Haryana", "unknown"],
+    [
+      "DLF Phase 5, Sector 43, Gurugram",
+      "DLF Phase 5, Block C Sector 54, Gurugram, Haryana, India",
+      "unknown",
+    ],
+    [
+      "Sushant Lok, Block C, Gurugram",
+      "Sushant Lok, Sector 43 Block D, Gurugram, Haryana, India",
+      "unknown",
+    ],
     [chosen, "DLF Phase 5, Sector 43, Noida, Uttar Pradesh, India", "unknown"],
     [chosen, "DLF Phase 5, Sushant Lok, Gurugram, Haryana, India", "unknown"],
     ["Sector 5, Gurugram", "Sector 5, Gurugram Road, Noida", "unknown"],
@@ -1609,7 +1685,14 @@ for (const provider of PROVIDERS) {
     assert.equal(setupPage(provider).mode, "address");
     const start = saved
       ? ["open"]
-      : ["open", provider === "jiomart" ? area.pin : area.locality];
+      : [
+          "open",
+          provider === "jiomart"
+            ? area.pin
+            : provider === "blinkit"
+              ? named
+              : area.locality,
+        ];
     assert.deepEqual(run(provider), [
       ...start,
       "pick",
@@ -2360,7 +2443,7 @@ test("only the area with its city or PIN, and nothing else, ever confirms Instam
     ],
     ["Sector 1, Bilaspur", "Sector 1, Bilaspur, Chhattisgarh", "495001"],
     ["Dadar, Mumbai", "<div>8 MINS</div><div>Dadar, Mumbai, Maharashtra</div>"],
-    ["SECTOR-5, gurugram", "Sector 5 ⌄ Gurugram..."],
+    ["SECTOR-5, gurugram", "Sector 5 ⌄ Gurugram"],
     ["Block A, Sector 5", "Block A, Sector 5, 400001"],
     ["सेक्टर 5, नोएडा", "सेक्टर 5, नोएडा, 201301", "201301"],
     ["Sector 5, Gurugram", "<div>Sector 5</div><div>Gurgaon</div>"],
@@ -3374,7 +3457,15 @@ const listed = (provider: Provider, words: string, inside = "") => {
     kind === "saved-address"
       ? ""
       : '<input type="text" placeholder="Search delivery location" box="20 260 300 30">';
-  return `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div data-testid="${kind}" id="row" box="20 300 300 60">${words}${inside}</div></div>`;
+  // Blinkit's rows have their own mark, and name the state and the country instead of a PIN.
+  const [mark, text] =
+    provider === "blinkit"
+      ? [
+          'class="LocationSearchList__LocationListItem-a"',
+          words.replace(" 400001", ", Maharashtra, India"),
+        ]
+      : [`data-testid="${kind}"`, words];
+  return `<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div ${mark} id="row" box="20 300 300 60">${text}${inside}</div></div>`;
 };
 
 test("a row that orders, pays, agrees or installs is never pressed, though it names our area and PIN", () => {

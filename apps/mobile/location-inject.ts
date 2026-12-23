@@ -19,6 +19,7 @@ import {
   region,
   sameCity,
   stateName,
+  statePrefixes,
   unsettled,
   words,
 } from "./place-words";
@@ -119,7 +120,37 @@ function plausibleCity(part: string) {
 
 /** An area that is only a number: one city can have two of "Sector 5" or "Block B". */
 const numbered =
-  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|stage)$/;
+  /^(?:sector|block|phase|pocket|ward|stage)\b|^\S+ (?:sector|block|phase|pocket|ward|stage)$|^(?:lane|gali|street|cross|main) \S+$|^\d+\S* (?:lane|gali|street|cross|main)$|^(?:\d+\w?|\w)$/;
+/**
+ * Such an area without its sector names no one place, so nothing without a PIN proves it. Only a sector stands for
+ * itself, and not in Delhi, where Rohini and Dwarka both have a Sector 5.
+ */
+function unsureArea() {
+  const { area, within, city } = chosenPlace();
+  return (
+    numbered.test(area) &&
+    !within.length &&
+    !(/^sector \S+$/.test(area) && cityName(city) !== "delhi")
+  );
+}
+/** Another sector, block or phase than the user's: beside their own one, or one like it in the area's name. */
+function anotherUnit(parts: string[]) {
+  const { area, within } = chosenPlace();
+  return parts.some(
+    (part) =>
+      part !== area &&
+      !within.includes(part) &&
+      part
+        .split(" ")
+        .some(
+          (word) =>
+            /^(?:sector|block|phase|pocket|ward|stage)$/.test(word) &&
+            (numbered.test(area) ||
+              within.length > 0 ||
+              area.split(" ").includes(word)),
+        ),
+  );
+}
 
 function chosenPlace() {
   const [area = "", ...rest] = target.locality.split(",").map(words);
@@ -136,12 +167,16 @@ function chosenPlace() {
   return { area, within, city, states };
 }
 
+/** A name that was cut off is not that name: "Sector 5…" can be Sector 56. */
+const shownPart = (text: string) =>
+  /(?:…|\.{2,})[^\p{L}\p{N}]*$/u.test(text) ? `${words(text)}…` : words(text);
+
 /** Instamart's header as whole lines and comma parts. */
 function placeParts(el: HTMLElement) {
   // biome-ignore lint/performance/useDomNodeTextContent: Hidden addresses are not location evidence.
   return `${el.innerText ?? ""}\n${el.getAttribute("aria-label") ?? ""}`
     .split(/[\n,⌄|•·]/)
-    .map(words)
+    .map(shownPart)
     .filter(Boolean);
 }
 /** The header shows the chosen PIN, or no PIN and the chosen area: usable, not yet proof. */
@@ -215,6 +250,7 @@ function provesChosen(el: HTMLElement, header = placeParts(el)) {
     : place;
   if (!area || parts.shift() !== area || sameCity(area) === sameCity(city))
     return false;
+  if (!pins.length && unsureArea()) return false;
   // The header may leave out the user's own sector, but not show another. A "Block B" needs it: each sector has one.
   for (const part of within)
     if (parts[0] === part) parts.shift();
@@ -274,7 +310,7 @@ function shownPlace(el: Element) {
   const clear = el.checkVisibility?.({ opacityProperty: true }) !== false;
   const parts = (clear ? texts(el) : [])
     .flatMap((text) => text.split(/[\n,⌄|•·]/))
-    .map(words)
+    .map(shownPart)
     .filter(Boolean);
   while (parts[0]) {
     parts[0] = parts[0].replace(/^deliver(?:y|ing)? to\b ?/, "");
@@ -422,10 +458,10 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
   if (deliveryChip ? shownPins(el).length : pins) return true;
   // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
-  if (deliveryChip && target.provider === "blinkit")
-    return blinkitHeader(
-      visible('[class*="LocationBar__Subtitle"]', el)[0] ?? el,
-    );
+  if (deliveryChip && target.provider === "blinkit") {
+    const lines = visible('[class*="LocationBar__Subtitle"]', el);
+    return lines.length < 2 && blinkitHeader(lines[0] ?? el);
+  }
   if (deliveryChip && (!saved || target.provider === "flipkart-minutes"))
     return provesChosen(el, shownPlace(el));
   return (
@@ -451,19 +487,9 @@ function namesOurs(address: HTMLElement, list: string) {
   // A label such as "Home" before it makes it an address of the user's own.
   if (name !== area || !words(label(row)).startsWith(area)) return false;
   if (place.indexOf("india") !== place.length - 1) return false;
-  // Beside our own sector, or an area that is only a number, another sector is another place.
-  const alone = numbered.test(area);
-  if (
-    (alone || within.length) &&
-    place.some(
-      (part) =>
-        /\b(?:sector|block|phase|pocket|ward|stage)\b/.test(part) &&
-        part !== area &&
-        !within.includes(part),
-    )
-  )
+  if (unsureArea() || anotherUnit(place)) return false;
+  if (numbered.test(area) && !within.every((part) => place.includes(part)))
     return false;
-  if (alone && !within.every((part) => place.includes(part))) return false;
   const last = place.at(-2) ?? "";
   const state = stateName(last);
   return (
@@ -471,7 +497,7 @@ function namesOurs(address: HTMLElement, list: string) {
   );
 }
 
-const blinkitList = '[class*="LocationSearchList__LocationListContainer"]';
+const blinkitList = '[class*="LocationSearchList__LocationList"]';
 /**
  * Blinkit puts a sector or a street between the area and the city: "DLF Phase 5, Sector 43, Gurugram". That is
  * how it writes our place, unless the area is only a number: one city can have two of "Sector 5".
@@ -485,20 +511,15 @@ function blinkitParts([name = "", ...rest]: string[]) {
   if (at < 0) return;
   const own = rest.slice(0, at).filter((part) => within.includes(part));
   const added = rest.slice(0, at).filter((part) => !within.includes(part));
-  const kind = (part: string) =>
-    /\b(?:sector|block|phase|pocket|ward|stage)\b/.exec(part)?.[0];
+  // A whole part: "Noida Sector 62" and "DLF Phase 1" are other areas.
   const street =
-    /\b(?:sector|block|phase|pocket|ward|stage|road|rd|marg|street|lane|main|cross)\b/;
+    /^(?:sector|block|phase|pocket|ward|stage|street|lane) \S+$|^\S+ (?:sector|block|phase|stage)$|\b(?:road|rd|marg|street|lane|main|cross)$/;
   if (
     added.length &&
     (numbered.test(name) ||
       !onlyStreets(added, city) ||
-      // Beside our own sector another one is another place.
-      !added.every(
-        (part) =>
-          street.test(part) &&
-          !within.some((mine) => !!kind(part) && kind(mine) === kind(part)),
-      ))
+      anotherUnit(added) ||
+      !added.every((part) => street.test(part)))
   )
     return;
   return [name, ...own, ...rest.slice(at)];
@@ -508,11 +529,15 @@ const blinkitRow = (row: HTMLElement) =>
   // More than a state and a country behind the city: it isn't clear which part is the city.
   stateSuffix([...chosenPlace().states]) !== undefined &&
   !!blinkitParts(shownPlace(row));
-/** Blinkit cuts a long header off: what stands before the dots counts as nothing. */
+/** Blinkit cuts a long header off. Its last part must still begin like our own state or "India". */
 function blinkitHeader(line: HTMLElement) {
   const parts = shownPlace(line);
   if (parts[0] === "home") parts.shift();
-  if (/(?:…|\.{3})\s*$/.test(line.textContent ?? "")) parts.pop();
+  if (parts.at(-1)?.endsWith("…")) {
+    const cut = (parts.pop() ?? "").slice(0, -1);
+    const may = ["india", ...Object.keys(statePrefixes).filter(fitsPin)];
+    if (!cut || !may.some((name) => name.startsWith(cut))) return false;
+  }
   const place = blinkitParts(parts);
   return !!place && provesChosen(line, place);
 }
@@ -734,6 +759,12 @@ const guestCue = /log ?in to (?:see|view) (?:your )?saved address/i;
 /** Nor does a suggestion or saved row say these: they lead elsewhere. */
 const leadsOff =
   /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|allow|join|continue|offers?|pass)\b/i;
+/** A box that signs in, orders or agrees to something: nothing in it is pressed, however plain it looks. */
+const binds = (box: Element) =>
+  !!box.querySelector("input,form,select,textarea") ||
+  /\b(?:agree|agreeing|accept|accepting|consent|terms|policy|order|check ?out|purchase|buy|pay|payment|log ?in|sign ?in|sign ?up|mobile number|phone number|otp)\b/i.test(
+    saying(box, target.locality),
+  );
 
 /**
  * A permission is the user's to give: the script leaves both questions to them. One switch for each store.
@@ -1135,11 +1166,19 @@ function sync() {
       const web =
         box &&
         box !== document.body &&
+        !binds(box) &&
         !box.querySelector('[class*="LocationBar__"]') &&
         offer;
       // "Use my location" stands beside it, and is never pressed.
-      const manual =
+      const answer =
         !asked && says('[class*="GetLocationModal__"] *', /^select manually$/i);
+      // The whole box, not only the button's part of it.
+      const question =
+        answer &&
+        [...document.querySelectorAll('[class*="GetLocationModal__"]')].find(
+          (box) => box.contains(answer),
+        );
+      const manual = question && !binds(question) && answer;
       if (web || manual) {
         if (web) dismissed = true;
         else asked = ticks;
@@ -1650,7 +1689,16 @@ function sync() {
             });
         }
       }
-      if (blinkitRows.length) choices = rows.filter(blinkitRow);
+      if (target.provider === "blinkit")
+        choices = rows.filter(
+          (row) =>
+            blinkitRow(row) &&
+            !binds(
+              row.closest("button,[role=button]") ??
+                row.closest(blinkitList) ??
+                row,
+            ),
+        );
       // Only an address row is pressed: nothing that agrees to something, and no saved address of another area.
       const found = choices.length;
       const area = words(target.locality.split(",")[0] ?? "");

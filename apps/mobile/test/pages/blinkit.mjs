@@ -41,7 +41,7 @@ export function page({
           country.textContent = 'Sector 7, ' + place.city + ', ' + place.state + ', India';
           detail.append(label, country); row.append(detail); results.append(row);
           row.onclick = () => {
-            bar.querySelector('.LocationBar__Subtitle').textContent = [place.area, 'Sector 7', place.city, 'Sta…'].join(', ');
+            bar.querySelector('.LocationBar__Subtitle').textContent = [place.area, 'Sector 7', place.city, place.state.slice(0, 3) + '…'].join(', ');
             sheet.remove(); document.querySelector('.overlay')?.remove();
             const banner = document.createElement('div'); banner.className = 'DownloadAppHeader__BannerContainer';
             banner.innerHTML = '<div class="DownloadAppHeader__CloseButton" role="button" aria-label="Close banner"></div><button class="DownloadAppHeader__UseAppButton"></button>';

@@ -43,7 +43,7 @@ for (const rows of [
     found[0].click();
     assert.equal(
       document.querySelector(".LocationBar__Subtitle").textContent,
-      `${rows[0].area}, Sector 7, ${rows[0].city}, Sta…`,
+      `${rows[0].area}, Sector 7, ${rows[0].city}, Mah…`,
     );
     assert.equal(document.querySelector("input"), null);
     document.querySelector(".LocationBar__Container").click();
@@ -110,7 +110,7 @@ for (const covered of [true, false]) {
     assert.ok(messages.includes("thriftto-location:test:synced"));
     assert.equal(
       document.querySelector(".LocationBar__Subtitle").textContent,
-      "Sample Park, Sector 7, Sample City, Sta…",
+      "Sample Park, Sector 7, Sample City, Mah…",
     );
   });
 }
