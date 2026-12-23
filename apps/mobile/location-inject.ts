@@ -72,6 +72,8 @@ type Target = {
   /** The user says the place is set. */
   done?: boolean;
   askAccount?: boolean;
+  /** Amazon Now: the user opened this page to set the place. */
+  userOpened?: boolean;
   /** The set-up that follows the user's own choice of a place. */
   placed?: boolean;
   /** A test's way past the permission switch. */
@@ -2465,9 +2467,18 @@ export function sync() {
     // Amazon Now lists the user's own addresses. They are never pressed: such a list only says who is signed in.
     const savedShown =
       target.provider === "amazon-now" &&
-      visible(
+      (visible(
         '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
-      ).length > 0;
+      ).length > 0 ||
+        // Without a mark we know: a house number, more after a comma, then a PIN. A guest's numbered area reads the
+        // same, so only on the page the user opened: from a hidden one amazon.in is asked who is there.
+        (nowHome &&
+          target.userOpened &&
+          dialogs.some((sheet) =>
+            visible("li,label,button,[role=button]", sheet).some((row) =>
+              /\d.*,.*\b[1-9]\d{5}\b/.test(label(row)),
+            ),
+          )));
     // A password or a one-time code has ended the step above. A phone field can stand beside an address: only a
     // page with nothing else to use asks for a sign-in with it.
     const phones = visible("input[type=tel]").length;
