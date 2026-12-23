@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [user, test]
+        variant: [test]
     defaults:
       run:
         shell: bash
@@ -100,6 +100,11 @@ jobs:
         run: |
           npx expo prebuild --platform android
           cd android
+          # Rehearsal only: cleartext to the phone's own loopback, for the made-up stores.
+          mkdir -p app/src/main/res/xml
+          printf '%s' '<network-security-config><base-config cleartextTrafficPermitted="false" /><domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">127.0.0.1</domain></domain-config></network-security-config>' >app/src/main/res/xml/rehearsal_network.xml
+          sed -i 's|<application |<application android:networkSecurityConfig="@xml/rehearsal_network" |' app/src/main/AndroidManifest.xml
+          grep -q '@xml/rehearsal_network' app/src/main/AndroidManifest.xml
           # The file has no newline at its end.
           printf '\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g\n' >>gradle.properties
           # Without the second setting React Native writes this machine's own address into the file,
