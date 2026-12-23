@@ -282,7 +282,9 @@ test("Minutes: an address line with blanks for commas is read from its end, and 
     ]) {
       const other = ["DLF Phase 1", line];
       assert.deepEqual(pressed(other), [], line);
-      assert.deepEqual(pressed(other, ours), ["row1"], line);
+      // A PIN beside our row may be its own: no suggestion ever had one.
+      const beside = /\d{6}/.test(line) ? [] : ["row1"];
+      assert.deepEqual(pressed(other, ours), beside, line);
     }
     // A row whose address ends in "India Nepal" is not read as ours, so
     // nothing is pressed, even beside our own row.
@@ -971,6 +973,278 @@ test("Minutes: the map page the user reached is left alone, also after our own s
   assert.ok(!it.seen.prices);
 });
 
+test("Minutes: a line below the header that names our place proves nothing while the header names another", () => {
+  const line = '<div box="20 108 300 20">Indiranagar, Bengaluru</div>';
+  const under = (inside) => `<div box="0 80 400 60">${inside}</div>`;
+  const hints = {
+    "with a lead": under(`<div ${at(84, 20)}>You seem to be at</div>${line}`),
+    alone: under(line),
+    "a delivery line": under(
+      `<div ${at(108, 20)}>Deliver to Indiranagar, Bengaluru</div>`,
+    ),
+    "a delivery label": under(
+      `<div aria-label="Deliver to Indiranagar, Bengaluru" ${at(108, 20)}>Indiranagar, Bengaluru</div>`,
+    ),
+    "with our PIN": under(
+      `<div ${at(108, 20)}>Deliver to Indiranagar, Bengaluru 560038</div>`,
+    ),
+  };
+  // The header of a saved address can be a building without a comma, and it can still be empty.
+  for (const header of [store, plain])
+    for (const place of [
+      "Sample Tower Koramangala",
+      "Koramangala",
+      "Koramangala, Bengaluru",
+      "",
+    ])
+      for (const [hint, below] of Object.entries(hints))
+        for (const [when, target] of [
+          ["after Confirm", { confirmed: true, check: true, waits: true }],
+          ["after a restart", { check: true }],
+          ["in the set-up", {}],
+        ]) {
+          const page = look(header(place) + below, STORE, { target });
+          const name = `"${place}", ${hint}, ${when}`;
+          assert.notEqual(page.state, "synced", name);
+        }
+});
+
+test("Minutes: words of the page beside the header, or a menu beside the screen, take no proof away", () => {
+  for (const beside of [
+    `<div box="340 10 50 20">Login</div>`,
+    `<div box="340 10 50 20">Cart</div>`,
+    `<div box="-300 0 280 800"><div box="-300 10 280 20">Orders</div></div>`,
+    `<div box="0 10 100 20" style="visibility:hidden">Koramangala</div>`,
+    `<div box="0 80 400 60">Offers in Koramangala</div>`,
+  ])
+    for (const header of [store, plain]) {
+      const body = beside + header("Indiranagar, Bengaluru");
+      const { state } = look(body, STORE, { target: { check: true } });
+      assert.equal(state, "synced", beside);
+    }
+});
+
+const MOMENTS = {
+  "after Confirm": { confirmed: true, check: true, waits: true },
+  "after a restart": { check: true },
+  "in the set-up": {},
+};
+/** The header as plain divs, 24 px for the time and 20 for the place, and a hint below it that names our place. */
+const top = (place, time = "10 mins", style = "") =>
+  `<div id="bar" box="0 0 400 56" ${style}><div box="10 4 200 20" ${style}>${time}</div><div box="10 28 200 20" ${style}>${place}</div></div>`;
+const hint = (y = 66) =>
+  `<div id="hint" box="0 ${y} 400 30"><div box="20 ${y + 5} 300 20">Indiranagar, Bengaluru</div></div>`;
+const goods = '<main id="page" box="0 160 400 600">Milk</main>';
+const oneBox = (inside) => `<div box="0 0 400 110">${inside}</div>${goods}`;
+const TOWER = "Sample Tower Koramangala";
+
+test("Minutes: a header that can't be read, or isn't there yet, is never proof", async (t) => {
+  const icon = `<div aria-label="${TOWER}" box="10 28 200 20"><svg></svg></div>`;
+  const fixed = `<div id="bar" box="0 0 400 56" style="position:fixed">${TOWER}</div>`;
+  for (const [name, body, later] of [
+    ["only Home", oneBox(top("Home") + hint())],
+    [
+      "beside the time, and our line right below",
+      top("Indiranagar, Bengaluru") +
+        `<div box="220 4 170 20">${TOWER}</div>${goods}`,
+    ],
+    ["only Work", oneBox(top("Work") + hint())],
+    ["a time and no place yet", oneBox(top("") + hint())],
+    ["nothing in it yet", top("", "") + hint() + goods],
+    // An empty element has no height, so our line stands right below the time.
+    ...Object.entries({
+      "an empty place": "",
+      "its place only a label": ` aria-label="${TOWER}"`,
+      "its place not drawn": ' style="display:none"',
+      "its place still hidden": ' style="visibility:hidden"',
+    }).flatMap(([what, mark]) => {
+      const box = what.endsWith("drawn") ? "0 0 0 0" : "10 24 200 0";
+      const place = `<div box="${box}"${mark}>${what.endsWith("hidden") ? TOWER : ""}</div>`;
+      const time = '<div box="10 4 200 20">In 8 mins</div>';
+      const line = '<div box="10 30 200 20">Indiranagar, Bengaluru</div>';
+      return [
+        [
+          `${what}, our line in the next box`,
+          `<div box="0 0 400 24">${time}${place}</div><div box="0 30 400 20">${line}</div>${goods}`,
+        ],
+        [
+          `${what}, our line in the same box`,
+          `<div box="0 0 400 56">${time}${place}${line}</div>${goods}`,
+        ],
+        [
+          `${what}, in the page's own header`,
+          `<header box="0 0 400 56">${time}${place}${line}</header>${goods}`,
+        ],
+      ];
+    }),
+    [
+      "nothing in it yet, and the hint is a link",
+      `${top("", "")}<a id="hint" ${at(66)}><svg></svg><div ${at(71, 20)}>Indiranagar, Bengaluru</div></a>${goods}`,
+    ],
+    ["transparent", top(TOWER, "10 mins", 'style="opacity:0"') + hint()],
+    ["only on an icon", oneBox(top(icon) + hint())],
+    [
+      "only on an icon beside the time",
+      `<div box="0 0 400 56"><div box="10 4 80 20">10 mins</div><div box="95 4 20 20"><svg aria-label="${TOWER}" box="95 8 10 10"></svg></div><div box="10 28 200 20">Indiranagar, Bengaluru</div></div>${goods}`,
+    ],
+    [
+      "a box for it that is still empty and touches the time",
+      `<div box="0 0 400 56"><div box="10 4 200 20">10 mins</div><div box="10 23 200 6"></div><div box="10 30 200 20">Indiranagar, Bengaluru</div></div>${goods}`,
+    ],
+    [
+      "below our line",
+      `${hint(2)}<div id="bar" box="0 40 400 56"><div box="10 44 200 20">10 mins</div><div box="10 68 200 20">${TOWER}</div></div>`,
+    ],
+    [
+      "fixed, inside a box below",
+      `${hint()}<div box="0 160 400 600">${fixed}Milk</div>`,
+    ],
+    [
+      "in a hidden box",
+      `<div box="0 0 400 56" style="visibility:hidden">${top(TOWER)}</div>${hint()}`,
+    ],
+    [
+      "late, the time first",
+      oneBox(top("") + hint()),
+      oneBox(top(TOWER) + hint()),
+    ],
+    ["late", hint() + goods, top(TOWER) + hint() + goods],
+  ])
+    await t.test(name, () => {
+      for (const [when, target] of Object.entries(MOMENTS)) {
+        const wait = (n, { document }) => {
+          if (later && n === 3) document.body.innerHTML = later;
+        };
+        const page = look(body, STORE, { target, wait });
+        assert.notEqual(page.state, "synced", when);
+      }
+    });
+});
+
+test("Minutes: a bare number beside the header, or another form of the time, takes no proof away", async (t) => {
+  const beside = (text) => `<div box="350 10 40 20">${text}</div>`;
+  const right = "Indiranagar, Bengaluru";
+  for (const [name, body] of [
+    ...["2", "0"].flatMap((text) => [
+      [text, beside(text) + top(right) + goods],
+      [`${text}, a link`, beside(text) + store(right)],
+    ]),
+    ...["8-10 mins", "Delivering in 8 mins", "Get it in 8 mins", "In 1 hr"].map(
+      (time) => [time, top(right, time) + goods],
+    ),
+    [
+      "an arrow beside the time",
+      `<div box="0 0 400 56"><div box="10 4 200 20"><span box="10 4 80 20">10 mins</span><svg box="95 8 10 10"></svg></div><div box="10 28 200 20">${right}</div></div>${goods}`,
+    ],
+    ...Object.entries({
+      "an arrow in a box of its own":
+        '<div box="95 4 20 20"><svg box="95 8 10 10"></svg></div>',
+      "an empty box": '<div box="95 4 20 20"></div>',
+    }).map(([what, arrow]) => [
+      `${what} beside the time`,
+      `<div box="0 0 400 56"><div box="10 4 200 20"><span box="10 4 80 20">10 mins</span>${arrow}</div><div box="10 28 200 20">${right}</div></div>${goods}`,
+    ]),
+    [
+      "the time in three elements",
+      top(right, "<span>In </span><b>8</b><span> mins</span>") + goods,
+    ],
+  ])
+    await t.test(name, () => {
+      for (const [when, target] of Object.entries(MOMENTS)) {
+        const page = look(body, STORE, { target });
+        assert.equal(page.state, "synced", when);
+        assert.deepEqual(page.pressed, [], when);
+      }
+    });
+});
+
+test("Minutes: an empty box beside the time is an arrow only if it is narrow, else it may be the place", () => {
+  for (const [width, state] of [
+    [200, "unknown"],
+    [40, "synced"],
+  ]) {
+    const body = `<div box="0 0 400 56"><div box="10 4 80 20">10 mins</div><div box="95 4 ${width} 20"></div><div box="10 28 200 20">Indiranagar, Bengaluru</div></div>${goods}`;
+    const page = look(body, STORE, { target: { check: true } });
+    assert.equal(page.state, state, `${width} wide`);
+    assert.deepEqual(page.pressed, []);
+  }
+});
+
+test("Minutes: any other words beside the header refuse it, as they may be the place", () => {
+  for (const text of [
+    "My Account",
+    "Flipkart Minutes",
+    "Sample Name",
+    "Free delivery today",
+    "560001",
+  ])
+    for (const header of [store, plain]) {
+      const body = `<div box="350 10 40 20">${text}</div>${header("Indiranagar, Bengaluru")}`;
+      for (const [when, target] of Object.entries(MOMENTS)) {
+        const page = look(body, STORE, { target });
+        assert.notEqual(page.state, "synced", `${text}, ${when}`);
+        assert.deepEqual(page.pressed, [], `${text}, ${when}`);
+      }
+    }
+});
+
+test("Minutes: a saved address, a tile or a hint that names our area is never pressed", async (t) => {
+  const row = (tag, text) =>
+    `<${tag} id="saved0" ${at(130, 50)}><svg></svg><div ${at(130, 20)}>${text}</div></${tag}>`;
+  const list = (inside) =>
+    `<div box="0 0 400 800"><div ${at(20, 20)}>Select delivery address</div><div ${at(100, 20)}>Saved addresses</div>${inside}</div>`;
+  const tile = `<a id="tile" box="0 100 400 60"><svg></svg><div box="0 100 400 60">Fresh fruit in Indiranagar in 10 mins</div></a>`;
+  const free = `<div id="tile" ${at(100, 20)}>Delivery to Indiranagar and Domlur is free</div>`;
+  const address = "12 Sample Street, Indiranagar, Bengaluru";
+  for (const [name, body, href = STORE] of [
+    ["a saved link", list(row("a", `${address} in 8 mins`)), WINDOW],
+    ["a saved link over the store", list(row("a", `${address} in 8 mins`))],
+    ["a saved line", list(row("div", `Deliver to ${address}`)), WINDOW],
+    ["a saved line over the store", list(row("div", `Deliver to ${address}`))],
+    [
+      "a saved line elsewhere",
+      list(row("div", "Deliver to 7 Other Road, Koramangala 560034")),
+      WINDOW,
+    ],
+    ["a tile", top(TOWER) + tile],
+    ["a tile below the right header", top("Indiranagar, Bengaluru") + tile],
+    ["a tile before the header", tile],
+    ["a line about delivery", top(TOWER) + free],
+    ["a line about delivery before the header", free],
+    ["a hint", top(TOWER) + hint()],
+  ])
+    await t.test(name, () => {
+      assert.deepEqual(look(body, href).pressed, []);
+    });
+  await t.test("a hint with a short name", () => {
+    const body = top(TOWER) + hint().replace("Indiranagar", "HAL");
+    const page = look(body, STORE, { locality: "HAL, Bengaluru" });
+    assert.deepEqual(page.pressed, []);
+    assert.equal(page.state, "unknown");
+  });
+  // Once a hint named our place, the bar that comes later is the user's to press.
+  await t.test("a hint, and the header comes later", () => {
+    const wait = (n, { document }) => {
+      if (n === 3)
+        document.body.innerHTML = top("Koramangala, Bengaluru") + hint();
+    };
+    assert.deepEqual(look(hint(), STORE, { wait }).pressed, []);
+  });
+});
+
+test("Minutes: a line that may not be the header isn't shown to the user as the header", () => {
+  const places = (body) =>
+    look(body, STORE).notes.filter((note) => note.startsWith("place:"));
+  assert.deepEqual(places(top(TOWER) + hint()), []);
+  // One that surely names another place still warns, and so does the header itself.
+  const other = `<div ${at(100, 20)}>Deliver to Sector 62, Noida, Uttar Pradesh</div>`;
+  assert.match(places(top(TOWER) + other).join(), /Noida/);
+  const offer = `<div ${at(100, 20)}>Free delivery today</div>`;
+  const mysuru = `<div ${at(124, 20)}>Deliver to Indiranagar, Mysuru, Karnataka</div>`;
+  assert.match(places(offer + mysuru).join(), /Mysuru/);
+  assert.match(places(store("Indiranagar")).join(), /Indiranagar/);
+});
+
 test("Minutes: a saved address that comes only after we typed is not pressed", async (t) => {
   const own = (i, text, mark = "") =>
     `<div id="saved${i}" ${at(190 + i * 50, 46)}>${mark}<div ${at(195 + i * 50, 20)}>${text}</div></div>`;
@@ -1054,4 +1328,135 @@ test("Minutes: a saved address below any such heading is not the store's header"
       assert.deepEqual(page.pressed, [], heading);
     }
   }
+});
+
+test("Minutes: a late saved address with another PIN beside its name box is not pressed", async (t) => {
+  const named = `<div ${at(150, 46)}><div ${at(150, 20)}>DLF Phase 1</div><div ${at(174, 20)}>Sector 26 Gurgaon Haryana India</div></div>`;
+  const other = row(2, "Sample Road", "Sector 62 Noida Uttar Pradesh India");
+  const list = (beside) =>
+    `<div id="saved0" ${at(150, 90)}>${named}${beside}</div>${other}`;
+  for (const [name, beside] of [
+    ["below", `<div ${at(200, 20)}>122009</div>`],
+    [
+      "with a label",
+      `<div ${at(200, 20)}>122009</div><svg aria-label="Home"></svg>`,
+    ],
+    ["with a name", `<div ${at(200, 20)}>Mum 9876543210, 122009</div>`],
+    ["with our area's name", `<div ${at(200, 20)}>DLF Phase 1 122009</div>`],
+    ["deeper", `<div ${at(200, 20)}><span>PIN</span><b>122009</b></div>`],
+    ["as bare text", "122009"],
+    ["with a marked digit", `<div ${at(200, 20)}><b>1</b>22009</div>`],
+    ["as bare text with a marked digit", "<b>1</b>22009"],
+    ["with a blank in it", `<div ${at(200, 20)}>122 009</div>`],
+    [
+      "in a box with a name and a state",
+      `<div ${at(200, 40)}><div ${at(200, 20)}>Mum</div><div ${at(222, 20)}>Gurugram, Haryana 122009</div></div>`,
+    ],
+    ...["Mum", "12 Sample Street"].map((name) => [
+      `in an element of its own, in a box with "${name}" and a state`,
+      `<div ${at(200, 60)}><div ${at(200, 20)}>${name}</div><div ${at(222, 20)}>Gurugram, Haryana</div><div ${at(244, 20)}>122009</div></div>`,
+    ]),
+    ["hidden", `<div ${at(200, 20)}><span hidden>122009</span></div>`],
+    ["drawn", `<svg ${at(200, 20)}><text>122009</text></svg>`],
+  ])
+    await t.test(name, () => {
+      const inBox = `<div ${at(150, 46)}>${named}</div>`;
+      const alone = list(beside).replace(other, "");
+      for (const all of [
+        list(beside),
+        alone,
+        list(beside).replace(named, inBox),
+      ])
+        assert.deepEqual(inWindow(all, { ...PHASE, own: "" }).pressed, [], all);
+    });
+  // Beside it only how far away it is, or a drawing with a colour of six digits: a suggestion.
+  for (const beside of [
+    `<div ${at(200, 20)}>1200 m</div>`,
+    `<svg><style>.a{fill:#878787}</style></svg>`,
+    `<svg><path fill="#878787"></path></svg>`,
+  ])
+    assert.deepEqual(
+      inWindow(list(beside), { ...PHASE, own: "" }).pressed,
+      ["saved0"],
+      beside,
+    );
+});
+
+test("Minutes: below a heading with its number in an element of its own nothing is the store's header", () => {
+  const list = `<div box="0 0 400 800"><div ${at(20, 20)}>Saved addresses <span ${at(20, 20)}>(5)</span></div><div ${at(60, 46)}><div ${at(60, 20)}>In 8 mins</div><div ${at(84, 20)}>${SAVED[1]}</div></div></div>`;
+  for (const [when, target] of Object.entries(MOMENTS)) {
+    const page = look(list, STORE, { target });
+    assert.notEqual(page.state, "synced", when);
+    assert.deepEqual(page.pressed, [], when);
+  }
+});
+
+test('Minutes: "Add address" and a saved row in the window are never pressed to open the place', () => {
+  const add = `<button id="add" ${at(60, 30)}>Add address</button>`;
+  const home = "Deliver to Home, 12 Fifth Main, Other Area, Other City 400002";
+  for (const heading of [
+    "Saved addresses",
+    "Your saved addresses",
+    "Saved addresses <span>(5)</span>",
+  ])
+    for (const inside of [
+      add,
+      `<div id="own" role="button" aria-label="${home}" ${at(100, 60)}>Home</div>`,
+      `<div id="own" ${at(100, 60)}>${home}</div>`,
+    ])
+      for (const href of [WINDOW, STORE]) {
+        const list = `<div box="0 0 400 800"><div ${at(20, 20)}>${heading}</div>${inside}</div>`;
+        assert.deepEqual(look(list, href).pressed, [], `${heading} ${inside}`);
+      }
+});
+
+test('Minutes: nothing under "Select delivery address" is pressed to open the place, whatever its heading', () => {
+  const add = `<button id="add" ${at(90, 30)}>Add address</button>`;
+  for (const heading of [
+    "",
+    "Your addresses",
+    "Saved locations",
+    "Saved addresses <span>See all</span>",
+  ])
+    for (const inside of [
+      add,
+      `<div id="own" ${at(130, 50)}>Koramangala, Bengaluru</div>`,
+      `<div id="own" ${at(130, 50)}>Deliver to Home, 12 Fifth Main, Other Area, Other City 400002</div>`,
+    ])
+      for (const title of [
+        `<div ${at(20, 20)}>Select delivery address</div>`,
+        "",
+      ]) {
+        // Without the title only a heading of the saved ones tells the window.
+        if (!title && !heading.includes("See all")) continue;
+        const list = `<div box="0 0 400 800">${title}<div ${at(60, 20)}>${heading}</div>${inside}</div>`;
+        assert.deepEqual(
+          look(list, STORE).pressed,
+          [],
+          `${title} ${heading} ${inside}`,
+        );
+      }
+  // The same words on the store's own button are what opens the window.
+  const button = `<button id="open" ${at(10, 30)}>Select delivery address</button>${goods}`;
+  assert.ok(look(button, STORE).pressed.includes("open"));
+});
+
+test('Minutes: after our own "Confirm" a right header without a time ends "Done" unconfirmed, not in a loop', () => {
+  const closed = `<div id="bar" box="0 0 400 30"><div box="10 4 200 20">Indiranagar, Bengaluru</div></div>${goods}`;
+  const read = (body, done) =>
+    look(body, STORE, {
+      target: {
+        confirmed: true,
+        check: true,
+        waits: true,
+        byHand: true,
+        ...(done && { done }),
+      },
+    });
+  assert.equal(read(closed, true).state, "unknown");
+  assert.equal(read(closed, false).state, "manual");
+  assert.deepEqual(read(closed, true).pressed, []);
+  // The window still open is no place yet, and the header with its time is proof as before.
+  assert.equal(read(searchWindow(saved()), true).state, "manual");
+  assert.equal(read(store("Indiranagar, Bengaluru"), true).state, "synced");
 });

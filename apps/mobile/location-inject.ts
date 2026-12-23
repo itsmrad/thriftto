@@ -91,6 +91,9 @@ type Target = {
 };
 declare const target: Target;
 
+/** Minutes' own marks for its header. */
+const minutesMark =
+  '[data-testid="delivery-pincode"],[data-testid="address-selector"],[data-testid="pincode"]';
 const headers: Record<Provider, string> = {
   blinkit: '[class*="LocationBar__Container"]',
   zepto:
@@ -101,8 +104,7 @@ const headers: Record<Provider, string> = {
     '[class*="AddressDropdown"],[data-testid="addressDropdown"],[data-testid="location-dropdown"],[aria-label="Select Location" i]',
   jiomart: ".DeliverySection__addressCntAndDropdown",
   "amazon-now": AMAZON_PLACE,
-  "flipkart-minutes":
-    '[data-testid="delivery-pincode"],[data-testid="address-selector"],[data-testid="pincode"],[aria-label^="Deliver to" i]',
+  "flipkart-minutes": `${minutesMark},[aria-label^="Deliver to" i]`,
 };
 
 function visible(selector: string, root: Element | Document = document) {
@@ -648,18 +650,29 @@ const seenHeading = (el: HTMLElement) =>
 /** The heading over the user's own addresses in Minutes' window, in any such words. A guest has none. */
 const savedHeading = () =>
   visible("body *").find(
+    // The number, or a link to all of them, can stand in an element of its own.
     (el) =>
-      !el.childElementCount &&
-      /^(?:(?:your|my) )?saved addresses(?: \d+)?$/.test(words(label(el))),
+      /^(?:(?:your|my) )?saved addresses(?: \d+)?(?: (?:see|view) all)?$/.test(
+        words(label(el)),
+      ),
+  );
+/** In Minutes' window every address is a saved one or a suggestion, never the bar. It is told by its title, too. */
+const minutesWindow = () =>
+  location.pathname === "/hyperlocal-preview-page" ||
+  !!savedHeading() ||
+  visible("body *").some(
+    (el) =>
+      words(label(el)) === "select delivery address" &&
+      // The store's own button with these words opens the window.
+      !el.closest("button,[role=button]") &&
+      !el.querySelector("button,[role=button]"),
   );
 /**
  * Minutes' bar while it names another place: the topmost "Area, City" at the header's place, whatever it names. It
  * is only opened, and the window then proves itself by its own words. That the place is ours is read elsewhere.
  */
 function otherBar() {
-  // In the window every address is a saved one or a suggestion, never the bar.
-  if (location.pathname === "/hyperlocal-preview-page" || savedHeading())
-    return;
+  if (minutesWindow()) return;
   const bars = visible("body *").filter((el) => {
     const box = el.getBoundingClientRect();
     const parts = shownPlace(el);
@@ -683,6 +696,104 @@ function otherBar() {
   return innermost(bars).sort(
     (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
   )[0];
+}
+/** The delivery time, as Minutes writes it over the place. */
+const minutesTime =
+  /^(?:(?:deliver(?:y|ing) |get it )?in )?\d+(?: \d+)? ?(?:min(?:s|utes?)?|hrs?|hours?)$/;
+/** Words of Minutes' page that name no place, and the count on the basket. */
+const pageWord =
+  /^(?:log ?in|sign ?in|cart|account|profile|search|flipkart|minutes|\d{1,2})$/;
+/**
+ * The place under the time is still missing, or can't be read: then a line further down is no header. An arrow beside
+ * the time says nothing.
+ */
+function placeless(time: Element, bar: Element) {
+  const { bottom } = time.getBoundingClientRect();
+  for (
+    let el: Element | null = time;
+    el && !el.contains(bar);
+    el = el.parentElement
+  )
+    for (
+      let next = el.nextElementSibling;
+      next && !next.contains(bar);
+      next = next.nextElementSibling
+    ) {
+      const text = words(next.textContent ?? "");
+      const { top, height, width } = next.getBoundingClientRect();
+      // It is drawn, and its middle stands beside the time: an empty place has no height, or stands below.
+      const arrow =
+        height > 0 &&
+        width <= 40 &&
+        top + height / 2 < bottom &&
+        !texts(next).join("").trim() &&
+        ![next, ...next.querySelectorAll("*")].some((el) =>
+          el.getAttribute("aria-label"),
+        );
+      if (!(text ? minutesTime.test(text) || pageWord.test(text) : arrow))
+        return true;
+    }
+  return false;
+}
+/**
+ * At Minutes, whether this is its header. It was only ever seen with the delivery time directly over the place: without the
+ * time there the header is still empty, or elsewhere. And no other text stands above or beside it, as that may be the
+ * header: a building there has no comma.
+ */
+function leads(bar: HTMLElement) {
+  if (target.provider !== "flipkart-minutes" || bar.matches(minutesMark))
+    return true;
+  const { top, bottom } = bar.getBoundingClientRect();
+  // The page's own header element is one without the time, too.
+  let timed = !!bar.closest("header,[role=banner]");
+  const around = (el: Element) => el !== bar && el.contains(bar);
+  for (const el of [document.body, ...document.body.querySelectorAll("*")]) {
+    if (
+      ![...el.childNodes].some(
+        (node) => node.nodeType === 3 && words(node.textContent ?? ""),
+      ) ||
+      el.closest("svg,script,style,noscript")
+    )
+      continue;
+    const box = el.getBoundingClientRect();
+    const drawn = box.width || box.height;
+    if (
+      drawn &&
+      (box.top >= bottom || box.right <= 0 || box.left >= globalThis.innerWidth)
+    )
+      continue;
+    // Something transparent may be a header that is still coming.
+    const style =
+      typeof getComputedStyle === "function" ? getComputedStyle(el) : undefined;
+    if (
+      (!drawn && style?.display !== "contents") ||
+      (style &&
+        (style.visibility !== "visible" ||
+          (style.overflow !== "visible" &&
+            (box.width <= 1 || box.height <= 1))))
+    )
+      continue;
+    // "In ", "8" and " mins" can be three elements.
+    let part: Element | null = el;
+    let text = "";
+    while (part && !around(part)) {
+      text = words(part.textContent ?? "");
+      if (minutesTime.test(text) || pageWord.test(text)) break;
+      part = part.parentElement;
+    }
+    if (!part || around(part)) {
+      if (bar.contains(el)) continue;
+      return false;
+    }
+    if (!minutesTime.test(text)) continue;
+    if (
+      !bar.contains(part) &&
+      (top - part.getBoundingClientRect().bottom >= 12 || placeless(part, bar))
+    )
+      return false;
+    timed = true;
+  }
+  return timed;
 }
 /** Every text on the page, each as the words of its element. It stays in the page. */
 const pageTexts = () =>
@@ -871,12 +982,59 @@ function zeptoOwnHeading(row: HTMLElement) {
         ),
     );
 }
+/** Six digits in a row anywhere in it: hidden, drawn, in a label, or with some of them marked. A style's colours aren't. */
+function hasPin(node: Node) {
+  const shown = (at: Node): string =>
+    at.nodeType === 3
+      ? (at.textContent ?? "")
+      : (at as Element).matches?.("style,script")
+        ? ""
+        : [...at.childNodes].map(shown).join("");
+  return [shown(node), ...texts(node)].some((text) =>
+    /\d{6}/.test(text.replace(/\s/g, "")),
+  );
+}
+/**
+ * A PIN in the row's own entry of the list, or beside it. Every box around the row is looked at, up to the one with
+ * the search field. Another suggestion's PIN is its own, but only where one without a PIN shows that this is the list.
+ */
+function pinAround(whole: HTMLElement, rows: HTMLElement[]) {
+  if (hasPin(whole)) return true;
+  const heading = savedHeading();
+  const others = rows.filter((row) => !whole.contains(row));
+  for (
+    let el = whole, up = el.parentElement;
+    up;
+    el = up, up = up.parentElement
+  ) {
+    const box = up;
+    if (el !== whole && (box === document.body || box.querySelector("input")))
+      return false;
+    // The whole part, as a PIN can stand beside the line with the state.
+    const list = [...box.childNodes].some(
+      (part) =>
+        part !== el &&
+        others.some((row) => part.contains(row)) &&
+        !hasPin(part),
+    );
+    if (
+      [...box.childNodes].some(
+        (part) =>
+          part !== el &&
+          !(list && others.some((row) => part.contains(row))) &&
+          !(heading && heading.compareDocumentPosition(part) & 12) &&
+          hasPin(part),
+      )
+    )
+      return true;
+  }
+  return false;
+}
 /** What only an address of the user's own has: a PIN, or its label on an icon or in a line beside the row. */
-function ownMark(whole: HTMLElement) {
+function ownMark(whole: HTMLElement, rows: HTMLElement[]) {
   const own = /^(?:home|work|office|others?)$/;
   return (
-    // Any six digits: "Phase 1" and a "122002" in the next line have no blank between them here.
-    /\d{6}/.test(whole.textContent ?? "") ||
+    pinAround(whole, rows) ||
     [whole.previousElementSibling, whole.nextElementSibling].some((el) =>
       own.test(words(el?.textContent ?? "")),
     ) ||
@@ -915,7 +1073,7 @@ function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
     // Every suggestion ends so. One without it is an address of the user's own.
     place.at(-1) === "india" &&
     provesChosen(row, place) &&
-    !ownMark(whole) &&
+    !ownMark(whole, rows) &&
     !binds(whole) &&
     // A name, a label or a phone number beside it, but how far away it is says nothing.
     /^(?:\d+(?: \d+)? k?m)?$/.test(
@@ -936,7 +1094,7 @@ function onlyChip(chips: HTMLElement[]) {
 
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
 const costs =
-  /\b(?:pay|payment|agree|agreeing|accept|accepting|consent|consenting|terms|policy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
+  /\b(?:pay|payment|agree|agreeing|accept|accepting|acceptance|consent|consenting|acknowledge|terms|conditions|t cs|t c apply|policy|policies|privacy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
 /** On the card that is confirmed these are the user's, too. "Your order will be delivered here" is no order. */
 const cardAsks =
   /\b(?:log ?in|sign ?in|sign ?up|otp|subscri\w+|charges?|fees?|order(?! (?:comes|will be delivered)))\b/i;
@@ -945,7 +1103,7 @@ const mapBox = ".gm-style,.mapboxgl-map";
 const boxSays = (box: Element) => saying(box, target.locality, mapBox);
 // biome-ignore lint/performance/useDomNodeTextContent: only what the button shows.
 const seenText = (el: HTMLElement) => words(el.innerText ?? "");
-/** Our PIN in the page's header or in a row of the list isn't on the card. */
+/** Our PIN in the page's header or in a row of the list isn't on the card. Nor, at JioMart, is one that is faded out. */
 function pinOnCard(panel: HTMLElement, button: HTMLElement) {
   const away = `header,nav,footer,${headers[target.provider]},[role=listbox],[role=option],[data-testid="location-suggestion"],[data-testid="address-suggestion"],.pac-item,.AddressListModal__search-results`;
   return [panel, ...panel.querySelectorAll<HTMLElement>("*")].some((el) => {
@@ -953,12 +1111,21 @@ function pinOnCard(panel: HTMLElement, button: HTMLElement) {
       .map((node) => (node.nodeType === 3 ? node.textContent : " "))
       .join("");
     const box = el.closest(away);
-    return own.includes(target.pin) && (!box || box.contains(button));
+    return (
+      own.includes(target.pin) &&
+      (!box || box.contains(button)) &&
+      !(target.provider === "jiomart" && faded(el))
+    );
   });
 }
 /** A label of the user's own over an address, as "Home, Flat 3". "Near Post Office" is a place's name. */
-const ownLabel = (box: Element) =>
-  texts(box, [...box.querySelectorAll(mapBox)]).some((text) =>
+const ownLabel = (box: Element) => {
+  // JioMart's old list, faded out and no longer to be touched, labels nothing. The PIN has to be seen.
+  const shown = visible(jiomartList, box);
+  const gone = [...box.querySelectorAll<HTMLElement>(jiomartList)].filter(
+    (el) => faded(el) && !shown.includes(el),
+  );
+  return texts(box, [...box.querySelectorAll(mapBox), ...gone]).some((text) =>
     text
       .split(/[\n,⌄|•·:()]/)
       .map(apart)
@@ -971,6 +1138,7 @@ const ownLabel = (box: Element) =>
           ).test(part),
       ),
   );
+};
 /**
  * Whether the card a button belongs to shows our place: the nearest box around it that says more than the
  * button does. Our area elsewhere in the sheet isn't it.
@@ -1499,6 +1667,40 @@ const binds = (box: Element) =>
   /\b(?:agree|agreeing|accept|accepting|consent|terms|policy|order|check ?out|purchase|buy|pay|payment|log ?in|sign ?in|sign ?up|mobile number|phone number|otp)\b/i.test(
     saying(box, target.locality),
   );
+/**
+ * A window that puts terms to the user, or may: in doubt it does. In an address row "T C" can be a street, so
+ * only a window is asked for these words.
+ */
+const asksTerms = (box: Element) =>
+  binds(box) ||
+  /\b(?:agreed|agreements?|acceptance|acknowledg\w*|policies|privacy|signing up|conditions?|t ?(?:and |n ?)?c ?s?|by (?:proceeding|continuing|clicking|tapping|using))\b/.test(
+    saying(box, target.locality),
+  );
+/**
+ * The window around a control: the outermost box that is marked as one or fixed over the page. Without such a box
+ * it is all around the control that holds no part of the page itself.
+ */
+function windowAround(control: HTMLElement) {
+  let sheet: HTMLElement | undefined;
+  let box = control;
+  let page = false;
+  for (
+    let up = control.parentElement;
+    up && !up.matches("body") && !up.querySelector(headers[target.provider]);
+    up = up.parentElement
+  ) {
+    if (
+      up.matches(sheets) ||
+      (typeof getComputedStyle === "function" &&
+        getComputedStyle(up).position === "fixed")
+    )
+      sheet = up;
+    const parts = "header,footer,nav,main";
+    page ||= up.matches(parts) || !!up.querySelector(parts);
+    if (!page) box = up;
+  }
+  return sheet ?? box;
+}
 
 /**
  * The user's yes: thriftto may answer these two location questions itself. One switch for each store.
@@ -1711,6 +1913,81 @@ function sharedStep(button: HTMLElement) {
 /** The texts of an element, each whole: an area is not the longer address that ends with it. */
 const wholeTexts = (el: Element) =>
   `|${texts(el).map(words).filter(Boolean).join("|")}|`;
+/** Other words for the user's own list. For JioMart only: a heading of Zepto's stands over results, too. */
+const jiomartOwnHeading =
+  /^(?:your|my|saved|recent|recently used|delivery) (?:saved )?(?:address(?:es)?|places?)$|^recently used$/;
+/** The same with the parts between commas, without PINs, distances and what a list says of a row, as "Selected". */
+const placeTexts = (el: Element, skip: Node[] = []) =>
+  `|${texts(el, skip)
+    .map((text) =>
+      text
+        .replace(
+          /\b(?:\d{6}|\d+(?:\.\d+)?\s*(?:k?ms?|(?:kilo)?met(?:er|re)s?|mins?|minutes?)(?:\s+away)?|selected|default|last used|deliver to)\b/gi,
+          "",
+        )
+        .split(/[\n,⌄|•·]/)
+        .map((part) => cityName(words(part)))
+        // A number and its unit may stand in two elements.
+        .filter(
+          (part) =>
+            part &&
+            !/^(?:[\d ]+|k?ms?|(?:kilo)?met(?:er|re)s?|away)$/.test(part),
+        )
+        .join(),
+    )
+    .filter(Boolean)
+    .join("|")}|`;
+/** More than our area, its sector and its city: a street or a flat before the city. */
+function namesStreet(parts: string[]) {
+  const { area, within, city } = chosenPlace();
+  return (
+    parts
+      .filter((part) => part && part !== area && !within.includes(part))
+      .indexOf(cityName(city)) > 0
+  );
+}
+/**
+ * The row's place, from the text with our area up to our city, stood there `before`, whatever stands around it now.
+ * Words that weren't there before are no part of it, and an address with a street is known without the name over it.
+ * Behind a comma our area is no row's name: "Flat 3, Sector 5, ..." is another address than the result.
+ */
+function stoodThere(row: HTMLElement, before: string) {
+  const { area, city } = chosenPlace();
+  const parts = placeTexts(row).split(/(?=\|)/);
+  const named = parts.findIndex((text) =>
+    text.slice(1).split(",").includes(area),
+  );
+  const line = parts.slice(Math.max(named, 0)).join("");
+  const place =
+    (city &&
+      new RegExp(
+        `^(?:.*?[|,]${area}(?=[|,]))?.*?[|,]${cityName(city)}(?=[|,])`,
+        "u",
+      ).exec(line)?.[0]) ||
+    line.slice(0, -1);
+  const all = place.slice(1).split(/[|,]/);
+  const known = before
+    .split(/[|,]/)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  // Of each part only what stood there: "nearest 12 fifth main" is "12 fifth main", and "nearest" alone is nothing.
+  // Our own area, sector and city are never such a word: "DLF Phase 1, Sector 26" is not the "DLF Phase 1" that stood there.
+  const ours = [area, ...chosenPlace().within, cityName(city)];
+  const kept = all.flatMap((part) =>
+    ours.includes(part)
+      ? part
+      : (known.find((old) => ` ${part} `.includes(` ${old} `)) ?? []),
+  );
+  const address = kept[0] === area ? kept.slice(1) : kept;
+  return [
+    all,
+    ...(kept[0] === all[0] ? [kept] : []),
+    ...(namesStreet(address) ? [address] : []),
+  ].some((list) =>
+    // One line may be drawn as two, and two as one.
+    new RegExp(`\\|${list.join("[|,]")}[|,]`, "u").test(before),
+  );
+}
 /**
  * A row of the user's own, not a search result: it has an address label, comes after a "Saved addresses" heading
  * or stood there before anything was typed (`before`). A result that looks like one is the user's to tap.
@@ -1726,7 +2003,10 @@ function ownRow(
       !el.matches("script,style") &&
       [...el.childNodes].some((node) => {
         const text = node.nodeType === 3 ? words(node.textContent ?? "") : "";
-        return /\bsaved address/.test(text) && text !== guestLine;
+        return (
+          (/\bsaved address/.test(text) && text !== guestLine) ||
+          (target.provider === "jiomart" && jiomartOwnHeading.test(text))
+        );
       }),
   );
   // JioMart's own list of results is none of the user's, wherever the heading stands around it.
@@ -1746,6 +2026,35 @@ function ownRow(
           ).test(apart(part)),
         ),
     )
+  );
+}
+/**
+ * A marked row at Instamart or Zepto that can be our result: it begins with our area's name, how far away it is aside,
+ * and not with a name the user gave it. No heading over places of their own stands before it.
+ */
+function resultRow(row: HTMLElement, rows: readonly HTMLElement[]) {
+  const whole = wholeRow(row, rows);
+  const box = placeWindow(row) ?? row.closest(zeptoPicker) ?? document.body;
+  const all = [...box.querySelectorAll("*")];
+  return (
+    // As its elements hold it or as it is drawn: the typed letters may be marked in the name.
+    [shownPlace(whole), drawnPlace(whole)].some(
+      (parts) =>
+        partsBare(whole, parts).find(
+          (part) => !/^\d+(?: \d+)? k?m$/.test(part),
+        ) === chosenPlace().area,
+    ) &&
+    !all
+      .slice(0, all.indexOf(row))
+      .some((el) =>
+        [el, ...el.childNodes].some(
+          (node) =>
+            (node === el || node.nodeType === 3) &&
+            /^(?:saved|recently used|address book|(?:all )?(?:(?:your|my|saved|recent|recently used|delivery) )*addresses|(?:your|my|saved|recent|recently used) (?:saved )?(?:address|places?))(?: \d+)?$/.test(
+              words(node.textContent ?? ""),
+            ),
+        ),
+      )
   );
 }
 /**
@@ -1998,6 +2307,7 @@ export function watch() {
         !interruption() &&
         !covered() &&
         matches(chip, needsPin(), true) &&
+        leads(chip) &&
         !namesElsewhere(chip)
       )
         now = label(chip);
@@ -2055,6 +2365,10 @@ export function sync() {
   let shownAtPress = "";
   let lineAtPress: HTMLElement | undefined;
   let changed = false;
+  /** Zepto: what its header showed in the look before, in how many looks since it hasn't changed, and how many the first press has waited. */
+  let shownBefore = "";
+  let still = 0;
+  let heldBack = 0;
   /** The look in which Blinkit's own question was answered with "Select manually". */
   let asked = 0;
   /** In how many looks in a row the header has shown our place. */
@@ -2063,6 +2377,7 @@ export function sync() {
   let mapped: string[] | undefined;
   /** Instamart: what stood around the search field before thriftto typed. Zepto and Blinkit: what stood on the page. */
   let beforeTyping = "";
+  let placesBefore = "";
   /** Blinkit: its list held places before thriftto typed: a signed-in user's own have loaded. */
   let ownListed = false;
   /** A placeholder of a list that still loads has no words. */
@@ -2083,6 +2398,8 @@ export function sync() {
   /** Minutes: how many looks in a row have found the same "Confirm" again. */
   let agreed = 0;
   let shown: HTMLElement | undefined;
+  /** Minutes: a line named our place that may not be the header. */
+  let doubted = false;
   let interrupted = false;
   // amazon.in after Now's home had no place control: nothing is touched before it says guest.
   let unread = !!target.askAccount;
@@ -2451,7 +2768,7 @@ export function sync() {
               /^select manually$/i.test(label(el)) && !el.closest("form,a"),
           )
           .at(-1);
-      if (manual && pressable(manual)) {
+      if (manual && !asksTerms(windowAround(manual)) && pressable(manual)) {
         opened = answered = true;
         if (!press(manual, "step")) return verdict("manual");
         return setTimeout(step, 300);
@@ -2478,7 +2795,7 @@ export function sync() {
       const web =
         box &&
         box !== document.body &&
-        !binds(box) &&
+        !asksTerms(box) &&
         !box.querySelector('[class*="LocationBar__"]') &&
         offer;
       // "Use my location" stands beside it, and is never pressed.
@@ -2490,7 +2807,7 @@ export function sync() {
         [...document.querySelectorAll('[class*="GetLocationModal__"]')].find(
           (box) => box.contains(answer),
         );
-      const manual = question && !binds(question) && answer;
+      const manual = question && !asksTerms(question) && answer;
       if (web || manual) {
         if (web) dismissed = true;
         else asked = ticks;
@@ -2547,7 +2864,8 @@ export function sync() {
       const buttons = visible(".chakra-modal__content button").filter(
         (el) =>
           /^continue with web$/i.test(el.textContent?.trim() ?? "") &&
-          !el.closest("a,form"),
+          !el.closest("a,form") &&
+          !asksTerms(windowAround(el)),
       );
       if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         dismissed = true;
@@ -2657,13 +2975,15 @@ export function sync() {
     signIns = 0;
     const closed = !dialogs.length && !field && !savedShown;
     // Beside a phone field the page isn't clear, so its header isn't handed to the user to judge.
-    if (closed && !phones) shown = chip;
+    // A yes to a line that may be a hint would confirm it. One that surely names another place still warns.
+    if (closed && !phones)
+      shown = chip && !leads(chip) && !headerPlace() ? undefined : chip;
     // Now's home couldn't set the place and offers no saved one: a guest would never
     // get a PIN there, so the app goes on to amazon.in. A connected store that is only
     // read again stays where it is.
     const give = (state: string) => {
-      // Without the area and city in the store's own header "Confirm" proved nothing.
-      if (target.confirmed) return verdict("manual");
+      // Without the area and city in the store's own header "Confirm" proved nothing. The user's "Done" ends it, unconfirmed.
+      if (target.confirmed && !target.done) return verdict("manual");
       if (
         !nowHome ||
         target.waits ||
@@ -2689,11 +3009,15 @@ export function sync() {
           : "manual",
       );
     const pinRequired = needsPin();
-    const matched =
+    const ours =
       !!chip &&
       matches(chip, pinRequired, true) &&
       (!target.confirmed || namesBoth(chip)) &&
       !(target.moved && namesElsewhere(chip));
+    const matched = ours && leads(chip);
+    // A hint may name our place while the header doesn't: nothing is touched, and the user sets the place.
+    doubted ||= closed && ours && !matched && !target.check;
+    if (doubted && !matched) return setTimeout(step, 300);
     held = matched ? held + 1 : 0;
     const suggested = minutes && typed ? minutesRows(stood) : undefined;
     const rows = saved
@@ -2933,7 +3257,7 @@ export function sync() {
       !typed &&
       !(target.provider === "instamart" && detected) &&
       // The right name without its city: Minutes would only ask a guest to sign in there.
-      !(target.provider === "flipkart-minutes" && chip && mentionsArea(chip))
+      !(minutes && (minutesWindow() || (chip && mentionsArea(chip))))
     ) {
       const bar = minutes && !chip ? otherBar() : undefined;
       const controls = bar
@@ -2973,6 +3297,22 @@ export function sync() {
         !!control &&
         retried &&
         (shows !== shownAtPress || placeLine(control) !== lineAtPress);
+      // Zepto draws its header before its code hears a press, and fills it in later. So the first press waits for the
+      // loaded page and 1.5 s of the same words there (a PIN counts, grey boxes don't). That takes no looks from the
+      // window and the search, and 7 s at most: the app gives Zepto 20 s in all.
+      if (target.provider === "zepto" && !retried) {
+        const loaded = !/^(?:loading|interactive)$/.test(document.readyState);
+        still =
+          control && label(control) && loaded && shows === shownBefore
+            ? still + 1
+            : 0;
+        shownBefore = (loaded && shows) || "";
+        if (control && still < 5) {
+          if (++heldBack > 24) return verdict("manual");
+          ticks--;
+          return setTimeout(step, 300);
+        }
+      }
       const spot =
         control &&
         !changed &&
@@ -3025,8 +3365,16 @@ export function sync() {
       if (target.provider === "blinkit")
         beforeTyping = pageLine([...document.querySelectorAll(header)]);
       ownListed = rows.some(namesPlace);
-      if (target.provider === "instamart")
-        beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
+      if (target.provider === "instamart" || target.provider === "zepto") {
+        const box =
+          placeWindow(field) ?? field.closest(zeptoPicker) ?? document.body;
+        if (target.provider === "instamart") beforeTyping = wholeTexts(box);
+        // The header's area and city are no address of a list. With a street or a flat it is the user's own.
+        const shown = chip ? placeTexts(chip) : "";
+        placesBefore =
+          placeTexts(box, chip && !chip.contains(field) ? [chip] : []) +
+          (namesStreet(shown.split(/[|,]/)) ? shown : "");
+      }
       query =
         guestPin ||
         // JioMart's search finds an area by its name with the city. For a PIN it lists others.
@@ -3151,8 +3499,13 @@ export function sync() {
           ))
       )
         return finish("manual");
-      if (target.provider === "instamart")
-        choices = choices.filter((row) => !ownRow(row, rows, beforeTyping));
+      // At JioMart this is the search for a PIN: by name it was asked above.
+      if (target.provider === "instamart" || target.provider === "jiomart")
+        choices = choices.filter(
+          (row) =>
+            !ownRow(row, rows, beforeTyping) &&
+            !stoodBefore(row, wholeRow(row, rows), stood),
+        );
       // A mark on Zepto's row makes it no search result.
       if (target.provider === "zepto" && !unmarked)
         choices = choices.filter(
@@ -3185,8 +3538,8 @@ export function sync() {
         field &&
         query === target.pin &&
         !applied &&
-        // BigBasket answers what is typed. While it is slow, a button there may stand on a saved address.
-        target.provider !== "bigbasket"
+        // No other store was seen with a button for the PIN: one that stands there may take a saved address.
+        target.provider === "instamart"
       ) {
         const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
         if (root && !root.matches("body,html,main")) {
@@ -3197,12 +3550,8 @@ export function sync() {
               ) && !el.closest("a"),
           );
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
-            // Such a button may stand on a saved address: at Instamart it is the user's, at JioMart beside one.
+            // Such a button may stand on a saved address: it is the user's.
             if (
-              (target.provider === "instamart" ||
-                (target.provider === "jiomart" &&
-                  (label(root).includes(target.pin) ||
-                    words(label(root)).includes(chosenPlace().area)))) &&
               /\bconfirm\b|\b(?:submit|apply|go) (?:location|address)\b/.test(
                 words(label(buttons[0])),
               )
@@ -3221,7 +3570,11 @@ export function sync() {
           choice.closest("a,form") ||
           choice.matches('[type="submit"],[type="reset"]') ||
           choice.querySelector("button,a,[role=button]") ||
-          /\b(edit|delete|remove|add new)\b/i.test(choice.textContent ?? "")
+          /\b(edit|delete|remove|add new)\b/i.test(choice.textContent ?? "") ||
+          // Asked of the one row that is left, not of each: beside a row of the user's own it may be theirs, too.
+          ((target.provider === "instamart" ||
+            (target.provider === "zepto" && !unmarked)) &&
+            (!resultRow(choice, rows) || stoodThere(choice, placesBefore)))
         )
           return finish("manual");
         selected = true;
@@ -3242,11 +3595,10 @@ export function sync() {
       !confirmed &&
       // Minutes and JioMart confirm on their map only. Blinkit takes a row at once: a button there is on a saved address.
       !minutes &&
-      !["blinkit", "jiomart"].includes(target.provider) &&
+      // Zepto asks for its own "Confirm Action" only: another button may take one of the user's own addresses.
+      !["blinkit", "jiomart", "zepto"].includes(target.provider) &&
       dialogs.length === 1 &&
-      dialogs[0] &&
-      // Its button there may take one of the user's own addresses.
-      !dialogs[0].matches(zeptoPicker)
+      dialogs[0]
     ) {
       const buttons = visible(
         "button[type=button],[role=button]",

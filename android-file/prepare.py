@@ -45,9 +45,9 @@ elif sys.argv[1] == "test":
     )
     path = Path("apps/mobile/app.json")
     config = json.loads(path.read_text())
-    config["expo"]["name"] = "thriftto rehearsal"
+    config["expo"]["name"] = "thriftto test"
     config["expo"]["scheme"] = "thrifttotest"
-    config["expo"]["android"]["package"] += ".testbuild.rehearsal"
+    config["expo"]["android"]["package"] += ".testbuild"
     path.write_text(json.dumps(config, indent=2) + "\n")
 else:
     sys.exit("unknown step")

@@ -9,13 +9,10 @@ git apply --exclude=apps/mobile/test/flows.test.ts android-file/only-stores.patc
 extra=android-file/extra.patch
 if [[ -f $extra ]]; then
   git apply "$extra"
-  # The patch changes the page scripts, so its tests need them made again.
-  corepack pnpm --filter @thriftto/mobile bundle:capture
   for t in $(git apply --numstat "$extra" | cut -f3 | grep '/test/.*\.test\.'); do
     (cd apps/mobile && node --test "${t#apps/mobile/}")
   done
   git apply -R "$extra"
-  corepack pnpm --filter @thriftto/mobile bundle:capture
 fi
 python3 android-file/prepare.py test "$1"
 tests=apps/mobile/test/only-stores.test.mjs
