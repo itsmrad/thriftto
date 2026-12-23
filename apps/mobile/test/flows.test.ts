@@ -5607,6 +5607,69 @@ test("stopping refresh keeps completed quotes, shows the remaining count and res
   act(() => renderer.unmount());
 });
 
+test("a refresh keeps nothing of a store that showed another place, and goes on with the others", () => {
+  const template = lines[0];
+  assert.ok(template);
+  const line = (provider: "blinkit" | "zepto", i: number) => ({
+    ...template,
+    provider,
+    key: `${provider}:${i}`,
+    productId: String(i),
+    label: `Item ${i}`,
+  });
+  const cart = Array.from({ length: 16 }, (_, i) =>
+    line(i ? "blinkit" : "zepto", i),
+  );
+  let current: typeof lines = cart;
+  let run!: Parameters<typeof import("../basket/index.ts").startRecheck>[0];
+  const { renderer, find, press } = renderScreen(
+    "Cart",
+    {
+      cart,
+      offers: [],
+      connected: ["blinkit", "zepto"],
+      update: (change: (items: typeof lines) => typeof lines) => {
+        current = change(current);
+      },
+      setOffers: () => {},
+    },
+    {
+      "./basket": {
+        ...basket,
+        startRecheck: (options: typeof run) => {
+          run = options;
+          return { cancel() {} };
+        },
+      },
+    },
+  );
+  press("Refresh cart prices");
+  act(() => find("approval").props.onConfirm());
+  const marked = run.jobs?.find((job) => job.provider === "blinkit");
+  assert.ok(marked);
+  const fresh = (provider: "blinkit" | "zepto", i: number) => ({
+    ...offer,
+    provider,
+    label: `Item ${i}`,
+    productId: String(i),
+    priceInr: "27",
+  });
+  act(() => {
+    run.away?.(marked);
+    run.done([fresh("zepto", 0), fresh("blinkit", 1)]);
+  });
+  assert.deepEqual(
+    current.map((item) => item.priceInr),
+    ["27", ...cart.slice(1).map((item) => item.priceInr)],
+  );
+  assert.notEqual(cart[1]?.priceInr, "27");
+  press("Continue refreshing cart prices");
+  act(() => find("approval").props.onConfirm());
+  assert.ok(run.jobs?.length);
+  assert.ok(run.jobs?.every((job) => job.provider === "zepto"));
+  act(() => renderer.unmount());
+});
+
 test("the cart shows what auto-adjust saves against one store, applies the split and pins items", () => {
   const url: Record<string, (id: string) => string> = {
     blinkit: (id) => `https://blinkit.com/prn/item/prid/${id}`,
