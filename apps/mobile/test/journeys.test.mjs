@@ -6302,3 +6302,37 @@ test("only quick delivery is forgiven: what isn't read, refused or another store
       assert.doesNotMatch(ui.text(), /hours here|Couldn’t confirm quick/);
     });
 });
+
+test("a store that answered the user's own search is asked by a sync right after its refusal", async (t) => {
+  const ui = await stoppedBlinkit(t);
+  await ui.press("Close store list");
+  await ui.press("Compare prices");
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [milk("zepto", 0, 30)]);
+  await openStores(ui);
+  const { blinkit } = loadsByStore(ui);
+  await ui.press("Sync location to all stores");
+  await runSetup(ui, placed);
+  assert.ok(loadsByStore(ui).blinkit > blinkit);
+});
+
+test("a sign-in asked for on a page opened from the cart leaves the waiting set-up", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Blinkit, ₹29/);
+  await ui.press(/^Add 1 Amul/);
+  if (has(ui, "Close cart")) await ui.press("Close cart");
+  await ui.press(/^Delivery PIN/);
+  await choosePlace(ui, "Other Town", "122009");
+  if (has(ui, "Switch to 122009")) await ui.press("Switch to 122009");
+  if (has(ui, "Close store list")) await ui.press("Close store list");
+  await ui.press(/^View cart/);
+  await ui.press(/^Connect Blinkit to refresh/);
+  await placedOnOpenPage(ui);
+  await ui.capture("blinkit", [], "login");
+  const { blinkit } = loadsByStore(ui);
+  await ui.press("Close Blinkit");
+  if (has(ui, "Close cart")) await ui.press("Close cart");
+  await runSetup(ui, placed);
+  assert.equal(loadsByStore(ui).blinkit, blinkit);
+});

@@ -1124,6 +1124,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
    * they asked for clears it when it starts to load, not before: it may never start.
    */
   function clearStops(providers: readonly Provider[]) {
+    // Asked by the user since: the store rests no longer. A new refusal rests it again.
+    for (const provider of providers) delete resting.current[provider];
     setStops((all) => {
       const rest = { ...all };
       for (const provider of providers) delete rest[provider];
@@ -2263,6 +2265,11 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           }
           unverified={(state, outcome) => {
             noteStop(page.provider, outcome);
+            // A sign-in too takes it out of a waiting set-up, also from a page the cart opened.
+            if (state === "login")
+              setQueue((stores) =>
+                stores.filter((store) => store !== page.provider),
+              );
             if (instamartRefused(page.provider, outcome))
               return setRefusal(outcome);
             if (page.provider === "instamart") setRefusal(undefined);
