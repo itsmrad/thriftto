@@ -1685,6 +1685,23 @@ function ownRow(
     )
   );
 }
+/**
+ * BigBasket's results begin with the typed PIN and end in "India", as all that were seen. Anything else in its window,
+ * and what `stood` there before we typed, may be an address of the user's own.
+ */
+function basketResult(
+  row: HTMLElement,
+  rows: readonly HTMLElement[],
+  stood: Set<string>,
+) {
+  const parts = shownPlace(row);
+  return (
+    parts[0]?.split(" ")[0] === target.pin &&
+    parts.at(-1) === "india" &&
+    !stood.has(words(row.textContent ?? "")) &&
+    !ownRow(row, rows, "")
+  );
+}
 /** The heading of the address list stands there, and nothing under it yet. */
 function listLoading(control: Element) {
   const box = placeWindow(control);
@@ -2068,6 +2085,12 @@ export function sync() {
     checkAccount();
     return;
   }
+  /** At these stores a card may be a saved address without a label: it is the user's, unless the page shows a guest, who has none. */
+  const cardIsOurs = (button: HTMLElement) =>
+    !["bigbasket", "instamart"].includes(target.provider) ||
+    (observeSession(document, target.provider, false, true) === "guest" &&
+      seenText(button) !== "deliver here" &&
+      !ownRow(button, [button], ""));
   /** The app is told first: after a reload it doesn't choose again. */
   const choosing = () => post("choosing");
   function noteShare() {
@@ -2727,11 +2750,12 @@ export function sync() {
         confirm.length === 1 &&
         button &&
         // A signed-in user's card, or one after a reload, may be a saved address without a label: the user's.
-        (target.provider !== "instamart" ||
-          (guestShare &&
+        (target.provider === "instamart"
+          ? guestShare &&
             seenText(button) !== "deliver here" &&
             // The outermost box of the button comes first.
-            sharedStep(found.find((box) => box.contains(button)) ?? button))) &&
+            sharedStep(found.find((box) => box.contains(button)) ?? button)
+          : cardIsOurs(button)) &&
         onOurCard(button, true) &&
         pressable(button)
       ) {
@@ -2901,7 +2925,10 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
-      if (minutes || ["zepto", "jiomart"].includes(target.provider))
+      if (
+        minutes ||
+        ["zepto", "jiomart", "bigbasket"].includes(target.provider)
+      )
         stood = pageTexts();
       if (target.provider === "zepto") beforeTyping = pageLine();
       if (target.provider === "instamart")
@@ -2938,10 +2965,14 @@ export function sync() {
       }
     } else if (!selected && typed && field?.value === query) {
       if (__DEV__ && !stable) trace("suggestions");
-      const matchingPin = rows.filter((row) => matches(row, true));
+      const offered =
+        target.provider === "bigbasket"
+          ? rows.filter((row) => basketResult(row, rows, stood))
+          : rows;
+      const matchingPin = offered.filter((row) => matches(row, true));
       let choices = matchingPin.length
         ? matchingPin
-        : rows.filter((row) => matches(row, query === target.pin));
+        : offered.filter((row) => matches(row, query === target.pin));
       const byName = target.provider === "jiomart" && query !== target.pin;
       if (unmarked || byName) {
         choices = rows.filter(
@@ -3038,7 +3069,14 @@ export function sync() {
       const choice = unmarked
         ? visible(`${zeptoPicker} *`).find((el) => el === choices[0])
         : choices[0];
-      if (!rows.length && field && query === target.pin && !applied) {
+      if (
+        !rows.length &&
+        field &&
+        query === target.pin &&
+        !applied &&
+        // BigBasket answers what is typed. While it is slow, a button there may stand on a saved address.
+        target.provider !== "bigbasket"
+      ) {
         const root = dialogs[0] ?? field.closest("form") ?? field.parentElement;
         if (root && !root.matches("body,html,main")) {
           const buttons = visible("button,[role=button]", root).filter(
@@ -3104,7 +3142,13 @@ export function sync() {
             el.textContent?.trim() ?? "",
           ) && !el.closest("form,a"),
       );
-      if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
+      if (
+        buttons.length === 1 &&
+        buttons[0] &&
+        // The store may still take our result by itself.
+        cardIsOurs(buttons[0]) &&
+        pressable(buttons[0])
+      ) {
         // BigBasket and JioMart show the place they are about to take on the button's card.
         if (
           costs.test(saying(dialogs[0], target.locality)) ||
