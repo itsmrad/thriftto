@@ -370,6 +370,8 @@ test("an offer to sign in for the cart, a checkout or items added before is no w
       "Sign in to continue shopping",
       "Log in to continue with your order",
     ]) {
+      // There it is the wall itself.
+      if (provider === "instamart" && /shopping$/.test(words)) continue;
       assert.equal(read(`<p>${words}</p>`), "no_results", provider + words);
       // Two offers stay unproven, as on any empty page.
       assert.equal(read(`${header} <p>${words}</p>`), "error", words);
@@ -383,6 +385,55 @@ test("an offer to sign in for the cart, a checkout or items added before is no w
     ])
       assert.equal(read(`<p>${words}</p>`), "login", provider + words);
   }
+});
+
+test("Instamart's own wall for a guest is a sign-in: its words, and no product by the last look", (t) => {
+  const words = "Log in to continue shopping";
+  const header = "<header><button>Log in</button></header>";
+  const wall = `${header}<main><p>${words}</p></main>`;
+  const run = (page: (ms: number) => string, more: Partial<Play> = {}) =>
+    play(t, { provider: "instamart", ends: [1_000], page, ...more });
+  for (const html of [
+    wall,
+    `<div><p>${words}</p></div>`,
+    "<main><button>Log in</button> <span>to continue shopping</span></main>",
+    `<main><p>Re-check your address to see if we deliver</p><p>${words}</p></main>`,
+  ])
+    assert.equal(run(() => html).outcome, "login", html);
+  // It comes late: any time before the last look, and also where the app's limit cuts the wait short.
+  for (const [at, ends] of [
+    [13_000, 1_000],
+    [18_000, 12_000],
+  ] as const)
+    assert.equal(
+      run((ms) => (ms < at ? header : wall), { ends: [ends] }).outcome,
+      "login",
+      `${at}`,
+    );
+  // Products win, beside it or after it.
+  for (const page of [
+    () => wall + listing("instamart", 2),
+    (ms: number) => (ms < 9_000 ? wall : listing("instamart", 2)),
+    // Still changing at the last look.
+    (ms: number) => wall + listing("instamart", 1 + (Math.floor(ms / 500) % 2)),
+  ])
+    assert.equal(run(page).outcome, "found");
+  for (const html of [
+    `<p>Milk</p><p hidden>${words}</p>`,
+    `<header>${words}</header>`,
+    `<div><footer>${words}</footer></div>`,
+    `<aside>Your cart is empty. ${words}</aside>`,
+    `<div data-testid="cart-panel">${words}</div>`,
+    `<main><p>No results for milk</p><p>${words}</p></main>`,
+  ])
+    assert.notEqual(run(() => html).outcome, "login", html);
+  for (const provider of everyStore)
+    if (provider !== "instamart")
+      assert.notEqual(
+        play(t, { provider, ends: [1_000], page: () => wall }).outcome,
+        "login",
+        provider,
+      );
 });
 
 test("a sign-in wall is reported as one at every store: by its field, its sheet or its words", (t) => {

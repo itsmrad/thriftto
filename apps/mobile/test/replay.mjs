@@ -835,6 +835,36 @@ async function overlayReplay(page, mine) {
     assert.ok((await touched(url, html, script)) > 0, `${html}: free`);
     assert.equal(await touched(url, html + through, script), 0, html);
   }
+  // Instamart's own wall for a guest: in place of the products, not in a bar and really to be seen.
+  const words = "Log in to continue shopping";
+  for (const [html, expected] of [
+    [`<main><h2>${words}</h2></main>`, "login"],
+    [
+      `<div style="position:fixed;inset:0;overflow:auto"><button>Log in</button> <span>to continue shopping</span></div>`,
+      "login",
+    ],
+    [`<p>Milk</p><p style="visibility:hidden">${words}</p>`, "ok"],
+    [`<p>Milk</p><p style="opacity:0">${words}</p>`, "ok"],
+    [
+      `<p>Milk</p><div style="position:fixed;bottom:0;left:0;right:0">${words}</div>`,
+      "ok",
+    ],
+    [
+      `<p>Milk</p><div style="position:fixed;inset:0;transform:translateX(100%)">${words}</div>`,
+      "ok",
+    ],
+  ]) {
+    await load(
+      page,
+      "https://www.swiggy.com/instamart/search?query=milk",
+      html,
+    );
+    const { page: state } = await inject(
+      page,
+      `window.__thrifttoSettle=1500;${captureScript}`,
+    );
+    assert.equal(state, expected, html);
+  }
   const bar = overlays.find(([name]) => name === "a bar with a phone field")[1];
   assert.deepEqual(
     await tap(results + bar, 2),
