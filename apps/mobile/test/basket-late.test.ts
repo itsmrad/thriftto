@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
 import { nowListing } from "../bridge.ts";
 import { cartScript } from "../capture.bundle.ts";
+import { settleAdd, untouched } from "../cart.ts";
 import { layout } from "./layout.ts";
 
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad01";
@@ -104,9 +105,21 @@ const pages = {
 };
 type Page = (typeof pages)[keyof typeof pages];
 
+type Play = {
+  /** The products stand there only after so many ms. */
+  comes?: number;
+  /** Changes the page at every step of the clock. */
+  tick?: (document: Document, now: number, presses: number) => void;
+  params?: object;
+};
 /** The store's own basket holds `held` of the product; the page hears of it `heard` ms after our script began. */
-async function basket(page: Page, held: number, heard: number) {
-  const screen = layout(page.html);
+async function basket(
+  page: Page,
+  held: number,
+  heard: number,
+  { comes = 0, tick, params }: Play = {},
+) {
+  const screen = layout(comes ? "" : page.html);
   const document = screen.document as unknown as Document;
   Object.defineProperty(document.body, "innerText", {
     get: () => document.body.textContent,
@@ -116,6 +129,9 @@ async function basket(page: Page, held: number, heard: number) {
   let presses = 0;
   let shown = "";
   const draw = () => {
+    if (comes && now >= comes && !document.getElementById("slot"))
+      document.body.innerHTML = page.html;
+    tick?.(document, now, presses);
     const slot = document.getElementById("slot");
     const count = now >= heard ? store : store - held;
     const next = count ? page.stepper(count) : page.add;
@@ -145,17 +161,18 @@ async function basket(page: Page, held: number, heard: number) {
       location: { href: page.href, pathname: new URL(page.href).pathname },
       addEventListener: (_: string, fn: () => void) => queueMicrotask(fn),
       window: {
-        __thrifttoCart: page.params,
+        __thrifttoCart: { ...page.params, ...params },
+        __thrifttoUntapped: "untapped:",
         ReactNativeWebView: {
           postMessage: (raw: string) => {
-            const message = JSON.parse(raw);
+            const message = JSON.parse(raw.replace(/^untapped:/, ""));
             if (message.status !== "progress") resolve(message);
           },
         },
       },
     });
   });
-  return { presses, store, answer };
+  return { presses, store, answer, now };
 }
 
 for (const [name, page] of Object.entries(pages)) {
@@ -175,3 +192,198 @@ for (const [name, page] of Object.entries(pages)) {
     }
   });
 }
+
+const names = Object.keys(pages) as (keyof typeof pages)[];
+
+test("a page that hears of its basket only after the press is never answered with one added, and never pressed twice", async () => {
+  for (const name of names)
+    for (const heard of [2250, 3000, 4000, 6000, 7500]) {
+      const { presses, answer } = await basket(pages[name], 2, heard);
+      const at = `${name}, heard after ${heard} ms: ${JSON.stringify(answer)}`;
+      assert.equal(presses, 1, at);
+      assert.deepEqual(
+        [answer.status, answer.reason, answer.added],
+        ["failed", "not_confirmed", 0],
+        at,
+      );
+    }
+});
+
+/** Signs of a page that still waits for its basket. */
+const signs = {
+  "a busy page": (document: Document, on: boolean) =>
+    document.body.setAttribute("aria-busy", `${on}`),
+  "a spinner in the button": (document: Document, on: boolean) => {
+    const add = document.querySelector("#slot > *");
+    if (!on) add?.querySelector("i")?.remove();
+    else if (add && !add.querySelector("i"))
+      add.append(
+        Object.assign(document.createElement("i"), { className: "Spinner_x1" }),
+      );
+  },
+  "a placeholder in the basket's link": (document: Document, on: boolean) => {
+    if (!document.getElementById("bar"))
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<a id="bar" href="/cart" box="0 700 400 60"></a>',
+      );
+    const bar = document.getElementById("bar") as HTMLElement;
+    bar.innerHTML = on ? '<i class="skeleton"></i>' : "";
+  },
+};
+
+test("while the page says that it still loads its basket nothing is pressed, and what comes then decides", async () => {
+  for (const name of names)
+    for (const [sign, show] of Object.entries(signs)) {
+      const heard = 5000;
+      const tick = (document: Document, now: number) =>
+        show(document, now < heard);
+      const full = await basket(pages[name], 2, heard, { tick });
+      const at = `${name}, ${sign}`;
+      assert.deepEqual([full.presses, full.store], [0, 2], at);
+      const empty = await basket(pages[name], 0, heard, { tick });
+      assert.equal(empty.answer.status, "added", at);
+      assert.deepEqual([empty.presses, empty.store], [1, 1], at);
+      // It never knows: told as too slow, and the line stays free.
+      const never = await basket(pages[name], 2, Infinity, {
+        tick: (document) => show(document, true),
+      });
+      assert.deepEqual([never.presses, never.store], [0, 2], at);
+      // There an Add with something in it is no Add at all.
+      const none =
+        sign === "a spinner in the button" &&
+        ["zepto", "flipkart-minutes"].includes(name);
+      assert.equal(
+        never.answer.reason,
+        none ? "price_unreadable" : "too_slow",
+        at,
+      );
+      assert.ok(never.now < (name === "instamart" ? 91_000 : 31_000), at);
+    }
+});
+
+test("a picture that still loads, or a hidden spinner, stops no add", async () => {
+  for (const name of names) {
+    const { answer, now } = await basket(pages[name], 0, 0, {
+      tick: (document) => {
+        if (document.querySelector(".shimmer")) return;
+        document
+          .getElementById("slot")
+          ?.insertAdjacentHTML(
+            "beforebegin",
+            '<div class="shimmer" box="0 0 40 40"></div>',
+          );
+        document.body.insertAdjacentHTML(
+          "beforeend",
+          '<a href="/cart" box="0 700 400 60"><i class="spinner" hidden></i></a>',
+        );
+      },
+    });
+    assert.equal(answer.status, "added", name);
+    assert.ok(now < 9000, `${name}: ${now}`);
+  }
+});
+
+test("only a page that shows what its basket holds is watched for less after the press", async () => {
+  for (const [bar, short] of [
+    ['<a href="/cart"><b>2</b></a>', true],
+    ['<a href="/cart">Cart<span>12</span></a>', true],
+    ['<button data-testid="cart-button">2 items</button>', true],
+    ['<button aria-label="View cart, 1 item">₹90</button>', true],
+    ["", false],
+    ['<a href="/cart">Cart</a>', false],
+    // Before a page knows, a 0 can stand there, too.
+    ['<a href="/cart">Cart<span>0</span></a>', false],
+    ['<a href="/cart">Cart 0 items</a>', false],
+    ['<a href="/cart">₹2</a>', false],
+    ['<a href="/cart" hidden><b>2</b></a>', false],
+    ['<a href="/offers"><b>2</b></a>', false],
+  ] as const)
+    for (const name of names) {
+      const { answer, now } = await basket(pages[name], 0, 0, {
+        tick: (document) => {
+          if (!document.getElementById("top"))
+            document.body.insertAdjacentHTML(
+              "beforeend",
+              `<div id="top" box="0 700 400 60">${bar}</div>`,
+            );
+        },
+      });
+      assert.equal(answer.status, "added", `${name} ${bar}`);
+      assert.equal(now < 5000, short, `${name} ${bar}: ${now}`);
+      assert.ok(now < 9000, `${name} ${bar}: ${now}`);
+    }
+});
+
+test("a card that comes just before the script's limit is still added, inside the app's own", async () => {
+  for (const [name, comes, limit] of [
+    ["zepto", 8000, 30_000],
+    ["blinkit", 8000, 30_000],
+    ["amazon-now", 8000, 30_000],
+    ["flipkart-minutes", 8000, 30_000],
+    ["bigbasket", 30_000, 120_000],
+    ["jiomart", 30_000, 120_000],
+    ["instamart", 87_500, 120_000],
+  ] as const) {
+    const { presses, answer, now } = await basket(pages[name], 0, 0, { comes });
+    assert.equal(answer.status, "added", `${name}: ${JSON.stringify(answer)}`);
+    assert.equal(presses, 1, name);
+    assert.ok(now < limit, `${name}: ${now}`);
+  }
+  // The longest of all: ten at Instamart.
+  const ten = await basket(pages.instamart, 0, 0, {
+    comes: 87_500,
+    params: { quantity: 10 },
+  });
+  assert.deepEqual([ten.answer.added, ten.store], [10, 10]);
+  assert.ok(ten.now < 120_000, `${ten.now}`);
+});
+
+test("one on the card is not added when the basket's own bar gained three of it", async () => {
+  for (const [gained, status] of [
+    [1, "added"],
+    [3, "failed"],
+  ] as const) {
+    const { answer } = await basket(pages.blinkit, 0, 0, {
+      tick: (document, _, presses) => {
+        if (!document.getElementById("bar"))
+          document.body.insertAdjacentHTML(
+            "beforeend",
+            '<a id="bar" href="/cart" box="0 700 400 60"></a>',
+          );
+        const count = 1 + (presses ? gained : 0);
+        const bar = document.getElementById("bar") as HTMLElement;
+        bar.textContent = `View cart · ${count} items · ₹${count * 61}`;
+      },
+    });
+    assert.equal(answer.status, status, `${gained}`);
+  }
+});
+
+test("a store that was too slow to say what its basket holds leaves the line free", () => {
+  const url = "https://www.zepto.com/search?query=milk";
+  const result = settleAdd(
+    {
+      id: "line",
+      kind: "cart",
+      provider: "zepto",
+      url,
+      productId: pvid,
+      pack: "500 ml",
+      priceInr: "27",
+      quantity: 1,
+    },
+    {
+      type: "message",
+      url,
+      data: JSON.stringify({
+        type: "thriftto-cart",
+        status: "failed",
+        reason: "too_slow",
+        added: 0,
+      }),
+    },
+  );
+  assert.deepEqual(result, { status: "failed", reason: "too_slow", added: 0 });
+  assert.ok(untouched(result));
+});

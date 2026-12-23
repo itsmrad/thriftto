@@ -894,6 +894,23 @@ function rejection(lines: readonly Element[], card: Element) {
     return "not_confirmed";
 }
 
+/** The page shows how many things its basket holds. A 0 may stand there before it knows. */
+const basketKnown = () =>
+  [cartControl(), ...document.querySelectorAll(BASKET)].some(
+    (el) =>
+      el &&
+      visible(el) &&
+      ([label(el), el.textContent ?? ""].some((text) =>
+        /(?<!\d)[1-9]\d?\s*items?\b/i.test(text),
+      ) ||
+        [el, ...el.querySelectorAll("*")].some(
+          (leaf) =>
+            !leaf.childElementCount &&
+            visible(leaf) &&
+            /^[1-9]\d?$/.test(leaf.textContent?.trim() ?? ""),
+        )),
+  );
+
 /**
  * Taps once and decides whether the store took it. Every confirmed quantity comes from here.
  * Stores draw a new quantity before their server accepts it and may take it back, so it must hold.
@@ -916,6 +933,8 @@ async function tap(
       ? now.count - bar.count
       : undefined;
   };
+  // Without that sign a page may still hear of its basket: its first unit is watched for as long as we can.
+  const known = from > 0 || basketKnown();
   const old = new Map(notices(card).map((el) => [el, el.textContent]));
   const asking = askingSheets().length;
   control.click();
@@ -977,8 +996,7 @@ async function tap(
     const age = Date.now() - start;
     if (!evidence || Date.now() - since < 1500) return;
     if (removed) return age >= CONFIRM_MS ? { count: from + 1 } : undefined;
-    // The first unit too: a page that hears of its basket only now shows more than this one.
-    if (next && age >= (messaged || from === 0 ? CONFIRM_MS : 2500))
+    if (next && age >= (messaged || !known ? CONFIRM_MS : 2500))
       return { ...next, gained: gained() };
   }, CONFIRM_MS);
 }
@@ -1173,9 +1191,6 @@ async function run(id: string, quantity: number, expected: string) {
           ? { status: "attention", page: "location", added }
           : { status: "failed", reason: result.reason, added },
       );
-    // The basket's own bar may have gained more of it than the card shows.
-    if (result && "gained" in result && (result.gained ?? 0) > 1)
-      return post({ status: "failed", reason: "not_confirmed", added });
     if (result?.count !== before + 1)
       return post({
         status: "failed",
@@ -1183,6 +1198,9 @@ async function run(id: string, quantity: number, expected: string) {
         added,
         observed: result?.count,
       });
+    // The basket's own bar gained more of it than the card shows.
+    if ("gained" in result && (result.gained ?? 0) > 1)
+      return post({ status: "failed", reason: "not_confirmed", added });
     before = result.count;
     added += 1;
     if (added < quantity) post({ status: "progress", added, priceInr: seen });
