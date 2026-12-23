@@ -1844,7 +1844,6 @@ function instamart(options: {
   const url = setupPage("instamart", "address").uri;
   const window = {
     ReactNativeWebView: { postMessage: answers(actions) },
-    dispatchEvent: () => actions.push("point off"),
   };
   const inject = (check: boolean) =>
     runInNewContext(locationScript, {
@@ -1891,25 +1890,20 @@ function instamart(options: {
 test("Instamart's Share location sheet is answered with the chosen delivery point", () => {
   const set = `${area.locality} ⌄ Sample City`;
   // On Android each message goes out under the code of the moment.
-  assert.deepEqual(instamart({ after: set, say: true }).slice(-2), [
-    "point off",
+  assert.deepEqual(instamart({ after: set, say: true }).slice(-1), [
     "said synced",
   ]);
-  assert.deepEqual(instamart({ after: set }), ["share", "point off", "synced"]);
+  assert.deepEqual(instamart({ after: set }), ["share", "synced"]);
   // A header button opens the sheet when it isn't already there, or shows another area.
   for (const before of [undefined, "Other Area ⌄ Sample City"])
     assert.deepEqual(
       instamart({ sheet: false, after: set, ...(before && { before }) }),
-      ["open", "share", "point off", "synced"],
+      ["open", "share", "synced"],
     );
-  assert.deepEqual(instamart({ sheet: false, before: set }), [
-    "point off",
-    "synced",
-  ]);
+  assert.deepEqual(instamart({ sheet: false, before: set }), ["synced"]);
   // The store resolved the point to a differently named place: usable, but not confirmed.
   assert.deepEqual(instamart({ after: "Tower Road ⌄ Sample City" }), [
     "share",
-    "point off",
     "unknown",
   ]);
 });
@@ -1948,7 +1942,7 @@ test("Instamart's location is never assumed when the sheet stays or the header p
 test("a person's own tap on Share location counts like ours, but only if the header changes", () => {
   const other = "Other Area ⌄ Sample City";
   for (const [tap, expected] of [
-    ["Tower Road ⌄ Sample City", ["point off", "unknown"]],
+    ["Tower Road ⌄ Sample City", ["unknown"]],
     [other, ["manual"]],
   ] as const)
     assert.deepEqual(
@@ -1965,7 +1959,7 @@ test("with the switches off both permission buttons are the user's, and their ta
   assert.deepEqual(instamart({ permit: false }), ["tap-share"]);
   assert.deepEqual(
     instamart({ permit: false, tap: `${area.locality} ⌄ Sample City` }),
-    ["tap-share", "share", "point off", "synced"],
+    ["tap-share", "share", "synced"],
   );
 });
 
@@ -1973,7 +1967,7 @@ test("a reload after Share location never presses or reopens the sheet again", (
   assert.deepEqual(instamart({ reloaded: "1" }), ["tap-share"]);
   assert.deepEqual(
     instamart({ reloaded: "1", sheet: false, before: "Tower Road" }),
-    ["point off", "unknown"],
+    ["unknown"],
   );
 });
 
@@ -2001,7 +1995,7 @@ test("only a whole part of Instamart's header can name the chosen area", () => {
     // Renamed to it after Share: usable, never confirmed.
     assert.deepEqual(
       instamart({ locality, before: old, after: header, done: true }),
-      ["share", "point off", "unknown", "point off", "unknown"],
+      ["share", "unknown", "unknown"],
       header,
     );
   }
@@ -2639,7 +2633,7 @@ test("Instamart leaves state spellings and address labels unconfirmed", () => {
   ] as const)
     assert.deepEqual(
       instamart({ locality, pin, before: locality, sheet: false, check: true }),
-      ["point off", "unknown"],
+      ["unknown"],
       locality,
     );
 });
@@ -2660,7 +2654,7 @@ test("Instamart accepts the chosen city repeated as its territory", () => {
   ] as const)
     assert.deepEqual(
       instamart({ locality, pin, before, sheet: false, check: true }),
-      ["point off", "synced"],
+      ["synced"],
       before,
     );
 });
@@ -2675,7 +2669,7 @@ test("Instamart leaves an all-zero PIN unconfirmed", () => {
       sheet: false,
       check: true,
     }),
-    ["point off", "unknown"],
+    ["unknown"],
   );
 });
 
@@ -2706,7 +2700,7 @@ test("Instamart rejects a state that conflicts with the PIN or typed state", () 
   ] as const)
     assert.deepEqual(
       instamart({ locality, before, pin, sheet: false, check: true }),
-      ["point off", "unknown"],
+      ["unknown"],
       before,
     );
 });
@@ -2781,15 +2775,11 @@ test("a header that names the chosen area without proving it ends as unconfirmed
   ] as const) {
     const options = { locality, sheet: false, before: header };
     // Share left the header as it was.
-    assert.deepEqual(
-      instamart(options),
-      ["open", "share", "point off", "unknown"],
-      header,
-    );
+    assert.deepEqual(instamart(options), ["open", "share", "unknown"], header);
     // Done never presses.
     assert.deepEqual(
       instamart({ ...options, check: true }),
-      ["point off", "unknown"],
+      ["unknown"],
       header,
     );
   }
@@ -2838,7 +2828,7 @@ test("status texts after Share are not a new area, and the city's own line is no
       before: old,
       after: "<div>Tower Road</div><div>Sample City</div>",
     }),
-    ["share", "point off", "unknown"],
+    ["share", "unknown"],
   );
 });
 
@@ -2846,12 +2836,8 @@ test("Instamart's place waits up to a minute for a page that shows nothing of it
   const chosen = `${area.locality} ⌄ Sample City`;
   const slow = { sheet: false, before: chosen } as const;
   // 300 ms a step: after 3 s the app is told to wait along.
-  assert.deepEqual(instamart({ ...slow, late: 5 }), ["point off", "synced"]);
-  assert.deepEqual(instamart({ ...slow, late: 190 }), [
-    "waiting",
-    "point off",
-    "synced",
-  ]);
+  assert.deepEqual(instamart({ ...slow, late: 5 }), ["synced"]);
+  assert.deepEqual(instamart({ ...slow, late: 190 }), ["waiting", "synced"]);
   // The header that came late is judged as any other.
   assert.deepEqual(
     instamart({ ...slow, before: "Tower Road ⌄ Sample City", late: 100 }),
@@ -2860,7 +2846,6 @@ test("Instamart's place waits up to a minute for a page that shows nothing of it
   // It never came: that is the page's fault, not something for the user to finish.
   assert.deepEqual(instamart({ ...slow, late: 1_000 }), [
     "waiting",
-    "point off",
     "no-header",
   ]);
   // What is there is judged as before, without the long wait.
@@ -2876,7 +2861,6 @@ test("Instamart's place waits up to a minute for a page that shows nothing of it
     ["<p>Verify you are human</p>", "captcha"],
   ])
     assert.deepEqual(instamart({ ...slow, late: 1_000, extra: extra ?? "" }), [
-      "point off",
       answer,
     ]);
 });
@@ -2886,16 +2870,11 @@ test("a header that renders late is never taken for a new area", () => {
   const chosen = `${area.locality} ⌄ Sample City`;
   // In time for the press: the old area is read, and it has not changed.
   assert.deepEqual(instamart({ before: old, late: 3 }), ["share", "manual"]);
-  assert.deepEqual(instamart({ before: chosen, late: 3 }), [
-    "share",
-    "point off",
-    "synced",
-  ]);
+  assert.deepEqual(instamart({ before: chosen, late: 3 }), ["share", "synced"]);
   // Too late for the press: only the chosen area's name is accepted.
   assert.deepEqual(instamart({ before: "", after: old }), ["share", "manual"]);
   assert.deepEqual(instamart({ before: "", after: chosen }), [
     "share",
-    "point off",
     "synced",
   ]);
   // Done after an unread press, and after a person's own tap on an unread header.
@@ -2905,7 +2884,7 @@ test("a header that renders late is never taken for a new area", () => {
   );
   assert.deepEqual(
     instamart({ check: true, sheet: false, before: chosen, reloaded: "0" }),
-    ["point off", "synced"],
+    ["synced"],
   );
   assert.deepEqual(instamart({ check: true, before: "", tap: old }), [
     "tap-share",
@@ -2970,7 +2949,7 @@ test("a button beside Instamart's account icon is never taken for the address", 
       before: `${area.locality} ⌄ Sample City`,
       extra: cart,
     }),
-    ["point off", "synced"],
+    ["synced"],
   );
 });
 
@@ -3347,7 +3326,8 @@ function setUp(
       check: false,
     },
     setTimeout: (fn: () => void) => {
-      assert.ok(++looks < 300);
+      // Instamart waits up to 200 looks for a page that shows nothing yet.
+      assert.ok(++looks <= 200);
       fn();
     },
   });

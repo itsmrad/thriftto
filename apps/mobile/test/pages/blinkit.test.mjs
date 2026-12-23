@@ -54,9 +54,7 @@ for (const rows of [
 async function runInjector(covered) {
   const { build } = await import("esbuild");
   const result = await build({
-    entryPoints: [
-      new URL("../../location-inject.ts", import.meta.url).pathname,
-    ],
+    entryPoints: [new URL("../../location-start.ts", import.meta.url).pathname],
     bundle: true,
     format: "iife",
     platform: "browser",

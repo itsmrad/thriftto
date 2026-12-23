@@ -7,6 +7,23 @@ import {
 } from "./capture.ts";
 import { capturePath } from "./paths.ts";
 export const canInspect = capturePath;
+/** Stands before a page's answer when its header surely shows another place. No word of the header goes with it. */
+export const ELSEWHERE = "elsewhere:";
+/** The same answer as an unfinished search: a check or a refusal in it stays, its prices don't. */
+export function unpriced(message: string) {
+  try {
+    const report = JSON.parse(message);
+    if (!report.candidates?.length) return message;
+    return JSON.stringify({
+      ...report,
+      candidates: [],
+      diagnostic: { cards: 0, reason: "searchIncomplete" },
+    });
+  } catch {
+    // Whoever reads the answer refuses it.
+    return message;
+  }
+}
 /** Before a reader's answer: that is all so far, and it goes on looking. */
 export const STILL_LOADING = "loading:";
 export const NOW_HOME = "https://www.amazon.in/tez/browse/home";
@@ -87,13 +104,19 @@ const PAYMENT_HOSTS = [
   "securegw.paytm.in",
   "pgi.billdesk.com",
 ];
-/** Whether a page at checkout may stand under "Pay on (store)": the store's own, or a known payment page. */
-export function payHost(provider: Provider, host: string) {
+/** A store's own hosts, and every host below them. */
+export function ownHosts(provider: Provider) {
   const own = [STORES[provider].host.replace(/^www\./, "")];
   if (provider === "instamart") own.push("swiggy.in", "instamart.in");
+  return own;
+}
+/** Whether a page at checkout may stand under "Pay on (store)": the store's own, or a known payment page. */
+export function payHost(provider: Provider, host: string) {
   return (
     PAYMENT_HOSTS.includes(host) ||
-    own.some((store) => host === store || host.endsWith(`.${store}`))
+    ownHosts(provider).some(
+      (store) => host === store || host.endsWith(`.${store}`),
+    )
   );
 }
 
