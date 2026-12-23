@@ -1315,12 +1315,15 @@ export function sync() {
   let trace = (step: string, _chosen?: number) => {
     if (__DEV__) post(`trace:${traceLine(placeShape, { step })}`);
   };
+  /** Only the store's account page has "Log out" as a plain word of its own. */
+  const accountPage =
+    target.accountOnly && target.url === accountPages[target.provider];
   let reported: ReturnType<typeof observeSession> | null = null;
   function reportSession() {
     const session = observeSession(
       document,
       target.provider,
-      target.accountOnly,
+      accountPage,
       unread,
     );
     // The account page is read many times: the app hears only what is new.
@@ -1332,9 +1335,8 @@ export function sync() {
   }
   if (target.accountOnly) {
     function checkAccount() {
-      if (window !== top || location.href !== accountPages[target.provider])
-        return;
-      const stop = stopSign();
+      if (window !== top || location.href !== target.url) return;
+      const stop = accountPage && stopSign();
       if (stop) return post(stop);
       if (
         document.querySelector(
