@@ -311,17 +311,6 @@ export function Icon({
   );
 }
 
-export function Mark() {
-  return (
-    <Svg width={31} height={31} viewBox="0 0 40 40">
-      <Path
-        fill={palette.mint}
-        d="M1 18 17 4h20L21 18H1Zm2 18 16-14h20L23 36H3Z"
-      />
-    </Svg>
-  );
-}
-
 export function Button({
   style,
   onPress,

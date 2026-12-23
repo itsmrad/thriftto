@@ -208,7 +208,6 @@ function loadScreen(
       Button: realButton ?? "button",
       Bar: "bar",
       Icon: "icon",
-      Mark: "mark",
       Material: "material",
       Sheet: "sheet",
       Skeleton: "skeleton",
