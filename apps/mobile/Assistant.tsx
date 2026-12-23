@@ -249,7 +249,9 @@ export function Assistant({
             placeholderTextColor={c.placeholder}
             style={s.input}
             keyboardAppearance={scheme}
-            selectionColor={c.mint}
+            selectionColor={c.selection}
+            cursorColor={c.ivory}
+            selectionHandleColor={c.ivory}
           />
           {!lines.length &&
             (ask

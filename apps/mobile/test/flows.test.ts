@@ -5690,6 +5690,56 @@ test("large text moves a Home heading's action below instead of squeezing the ti
   act(() => renderer.unmount());
 });
 
+test("a store's state on Home isn't said by colour alone", () => {
+  const { renderer } = renderScreen(
+    "Home",
+    {
+      width: 343,
+      states: { blinkit: "connected", zepto: "address" },
+      connected: ["blinkit"],
+      recent: [],
+    },
+    {},
+    "Home",
+  );
+  const store = (name: string) =>
+    renderer.root.findByProps({ accessibilityLabel: name });
+  const checks = (name: string) =>
+    store(name).findAll((node) => node.props.name === "check").length;
+  const alerts = (name: string) =>
+    store(name).findAll(
+      (node) => String(node.type) === "Text" && node.props.children === "!",
+    ).length;
+  const [on, attention, off] = [
+    "Blinkit, connected",
+    "Zepto, needs attention",
+    "BigBasket, not connected",
+  ] as const;
+  assert.deepEqual([checks(on), alerts(on)], [1, 0]);
+  assert.deepEqual([checks(attention), alerts(attention)], [0, 1]);
+  assert.deepEqual([checks(off), alerts(off)], [0, 0]);
+  act(() => renderer.unmount());
+});
+
+test("a loaded picture stands on white, a missing one doesn't, in dark", () => {
+  const { dark } = require("../tokens.ts").themes;
+  const { renderer, find } = renderScreen(
+    "ProductImage",
+    { provider: "blinkit", uri: "https://cdn.grofers.com/milk.jpg" },
+    { "./ui": { palette: dark, Icon: "icon" } },
+    "ProductImage",
+  );
+  const ground = () =>
+    iosNative.StyleSheet.flatten(find("View").props.style).backgroundColor;
+  assert.equal(ground(), dark.tile);
+  assert.equal(find("icon").props.color, dark.blank);
+  act(() => find("Image").props.onLoad());
+  assert.equal(ground(), "#FFFFFF");
+  act(() => find("Image").props.onError());
+  assert.equal(ground(), dark.tile);
+  act(() => renderer.unmount());
+});
+
 test("round button ends don't cut the guest sign-in line or a wrapped filled button", () => {
   const radius = (
     node: ReturnType<ReactTestRenderer["root"]["find"]>,

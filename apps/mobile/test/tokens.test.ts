@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { contrast, space, themes, type } from "../tokens.ts";
+import { themes as shared } from "@thriftto/core/themes";
+import * as core from "@thriftto/core/tokens";
+import { contrast, radius, space, themes, type } from "../tokens.ts";
 
 test("both themes meet WCAG AA for text and controls on every ground", () => {
   for (const [name, p] of Object.entries(themes)) {
@@ -31,4 +34,80 @@ test("spacing sits on the 4-pt grid and every line height is a whole step", () =
     [...new Set(Object.values(type).map((r) => r.fontWeight))].sort(),
     ["400", "600", "700"],
   );
+});
+
+test("every colour except error and warning is a pure grey", () => {
+  for (const mode of ["light", "dark"] as const)
+    for (const [name, value] of Object.entries(themes[mode])) {
+      if (name === "warning" || name === "amber") continue;
+      assert.match(value, /^#([0-9A-F]{2})\1\1(40)?$/, `${mode} ${name}`);
+    }
+});
+
+test("the palette is plain's", () => {
+  const source = {
+    ink: "bg",
+    surface: "card",
+    raised: "tile",
+    border: "line",
+    tileBorder: "line",
+    ivory: "ink",
+    muted: "ink2",
+    placeholder: "ink2",
+    outline: "ctl",
+    glass: "card",
+    warning: "bad",
+    amber: "warn",
+    tinted: "soft",
+    band: "soft",
+    hint: "soft",
+    tile: "tile",
+    mint: "brand",
+    green: "brand",
+    onGreen: "onbrand",
+    greenSoft: "bg",
+    pack: "pack",
+    onpack: "onpack",
+    blank: "blank",
+    edge: "edge",
+    press: "press",
+  } as const;
+  for (const mode of ["light", "dark"] as const) {
+    const plain = shared.plain[mode];
+    const { selection, ...colours } = themes[mode];
+    assert.deepEqual(
+      colours,
+      Object.fromEntries(
+        Object.entries(source).map(([name, from]) => [name, plain[from]]),
+      ),
+    );
+    assert.equal(selection, `${plain.ink}40`);
+    assert.ok(contrast(colours.onGreen, colours.amber) >= 4.5, `${mode} sign`);
+  }
+  assert.equal(themes.light.selection, "#00000040");
+  assert.equal(themes.dark.selection, "#FFFFFF40");
+});
+
+test("spacing and radii come from core", () => {
+  assert.deepEqual(Object.values(space), Object.values(core.space));
+  const { s, ...rest } = radius;
+  assert.equal(s, 8);
+  assert.deepEqual(Object.values(rest), Object.values(core.radius));
+});
+
+test("selected text stays readable and the cursor stays strong", () => {
+  const all = ["App", "Assistant", "Shop"].map((name) => {
+    const source = readFileSync(
+      new URL(`../${name}.tsx`, import.meta.url),
+      "utf8",
+    );
+    const count = (text: string) => source.split(text).length - 1;
+    const inputs = count("selectionColor=");
+    assert.equal(count("selectionColor={c.selection}"), inputs, name);
+    // Android would take both from the see-through selection.
+    assert.equal(count("cursorColor={c.ivory}"), inputs, name);
+    assert.equal(count("selectionHandleColor={c.ivory}"), inputs, name);
+    return inputs;
+  });
+  assert.deepEqual(all, [2, 1, 3]);
 });

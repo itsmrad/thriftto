@@ -17,7 +17,6 @@ import {
   Linking,
   Modal,
   Platform,
-  PlatformColor,
   Pressable,
   type PressableProps,
   ScrollView,
@@ -33,7 +32,6 @@ import type { Provider } from "./products";
 import { radius, space, themes, type } from "./tokens";
 
 const ios = Platform.OS === "ios";
-const android = Platform.OS === "android";
 export const design = {
   target: ios ? 44 : 48,
   card: ios ? 22 : 28,
@@ -61,16 +59,15 @@ export const design = {
 // shortcut: resolved once at launch from the system setting; a theme change mid-session applies on the next launch.
 export const scheme =
   Appearance.getColorScheme() === "light" ? "light" : "dark";
+const colours = themes[scheme];
 export const palette = {
-  ...themes[scheme],
-  focus:
-    android && Number(Platform.Version) >= 31
-      ? PlatformColor("@android:color/system_accent1_200")
-      : themes[scheme].mint,
+  ...colours,
+  focus: colours.ivory,
+  // iOS thins this colour itself and paints the cursor with it; Android paints it as it is.
+  selection: ios ? colours.ivory : colours.selection,
 };
 
-if (android)
-  void SystemUI.setBackgroundColorAsync(palette.ink).catch(() => undefined);
+void SystemUI.setBackgroundColorAsync(palette.ink).catch(() => undefined);
 
 export const serif = ios ? "Georgia" : "serif";
 
@@ -346,7 +343,7 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
-      android_ripple={{ color: "#8BADA54D", foreground: true }}
+      android_ripple={{ color: palette.selection, foreground: true }}
       {...props}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -450,6 +447,9 @@ const styles = StyleSheet.create({
     boxShadow: "0px 12px 28px #00000066",
     backgroundColor: ios ? palette.glass : palette.raised,
     elevation: 8,
+    // An outline, not a border: no shadow shows on black, and a border would push the content in.
+    outlineWidth: StyleSheet.hairlineWidth,
+    outlineColor: palette.edge,
   },
   heading: {
     flexDirection: "row",
@@ -486,7 +486,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.raised,
     borderWidth: ios ? 1 : 0,
     borderColor: palette.border,
-    borderTopColor: scheme === "light" ? palette.border : "#53665D",
+    borderTopColor: scheme === "light" ? palette.border : palette.edge,
   },
   skeleton: { gap: 6, marginTop: 8 },
   bone: {

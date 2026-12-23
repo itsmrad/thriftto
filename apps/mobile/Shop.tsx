@@ -121,7 +121,9 @@ function Field({
       autoCapitalize="none"
       keyboardAppearance={scheme}
       placeholderTextColor={c.muted}
-      selectionColor={c.mint}
+      selectionColor={c.selection}
+      cursorColor={c.ivory}
+      selectionHandleColor={c.ivory}
       style={s.field}
     />
   );
@@ -509,7 +511,9 @@ export default function Shop({
                   autoCorrect={false}
                   placeholder="Indian PIN"
                   placeholderTextColor={c.muted}
-                  selectionColor={c.mint}
+                  selectionColor={c.selection}
+                  cursorColor={c.ivory}
+                  selectionHandleColor={c.ivory}
                   style={s.field}
                 />
                 <Button
@@ -593,7 +597,9 @@ export default function Shop({
                 placeholder="Token for this send only"
                 placeholderTextColor={c.muted}
                 keyboardAppearance={scheme}
-                selectionColor={c.mint}
+                selectionColor={c.selection}
+                cursorColor={c.ivory}
+                selectionHandleColor={c.ivory}
                 style={s.field}
               />
               {message ? (
