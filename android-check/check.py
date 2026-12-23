@@ -1,4 +1,4 @@
-"""Typing and Back on the emulator. Usage: check.py <out-dir> type|screens|setup <build> light|dark
+"""Typing and Back on the emulator. Usage: check.py <out-dir> type|screens|setup|paybar <build> light|dark
 
 Every case is one line, OK or WRONG. Wrong lines of the repaired build fail the run; the other
 builds are there to show the fault, so theirs do not.
@@ -362,6 +362,52 @@ def setups():
     case("set-up, Leave, then Android ends the app", leave, True)
 
 
+def bar_text():
+    """The bar's title: what stands beside the close button."""
+    now = nodes()
+    close = next((n for n in now if n[0] == "Close Zepto"), None)
+    return next((n[0] for n in now if close and n[1] > close[1] and abs(n[2] - close[2]) < 200), None)
+
+
+def paybar():
+    def opened():
+        shell(f"am force-stop {APP}; setprop metro.host localhost; {OPEN}")
+        wait("^Close Zepto$", 300)
+
+    def frame(name):
+        opened()
+        titles = []
+        # The frame loads, changes its address and goes to a third host in the first seconds.
+        for _ in range(8):
+            titles.append(bar_text())
+            time.sleep(1)
+        server = Path(out, "..", "frames.txt").read_text()
+        check(name, titles[-1] == "shop.localhost" and set(titles) <= {"shop.localhost", "Pay on Zepto"}
+              and "third.localhost:9090 /frame-two?again" in server, f"titles {titles}; pages asked for: {server.split()}")
+
+    def form(name, button, host, scale):
+        shell(f"settings put system font_scale {scale}")
+        opened()
+        wait("shop.localhost")
+        time.sleep(6)
+        # The insides of web pages are left out of nodes(), so the button is found in the raw dump.
+        shell("uiautomator dump /sdcard/ui.xml")
+        xml = adb("exec-out", "cat /sdcard/ui.xml").decode(errors="replace")
+        x1, y1, x2, y2 = map(int, re.search(rf'"{button}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml).groups())
+        shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+        time.sleep(4)
+        title = bar_text()
+        screencap(f"bar-{host.split('.')[0]}-{scale}.png")
+        check(name, title == host, f"title {title!r}; {seen()}")
+
+    long = "sign-in.a-long-name-for-a-shop.pay-here.localhost"
+    case("a frame from another host never names the bar", frame)
+    case("a page reached by a sent form names its host", form, "Send form", "other.localhost", 1)
+    case("a long host, normal text", form, "Send long form", long, 1)
+    case("a long host, text at 2.0", form, "Send long form", long, 2)
+    shell("settings put system font_scale 1")
+
+
 def onboard():
     shell(f"am force-stop {APP}; pm clear {APP}; setprop metro.host localhost; {OPEN}")
     tap("^Search for an area or city$", 300)
@@ -375,7 +421,8 @@ def onboard():
 
 
 shell(f"cmd uimode night {'yes' if theme == 'dark' else 'no'}")
-onboard()
-{"type": typing, "screens": screens, "setup": setups}[job]()
+if job != "paybar":
+    onboard()
+{"type": typing, "screens": screens, "setup": setups, "paybar": paybar}[job]()
 note(f"{job} {build} {theme}: {wrong} wrong")
 sys.exit(1 if wrong and build == "fix" else 0)

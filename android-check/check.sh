@@ -1,7 +1,7 @@
 #!/bin/bash
 # GitHub runner only, on a booted emulator with outside addresses blocked: one part of the
 # check of typing in the search box and of the Back button, against made-up stores.
-# Usage: android-check/check.sh <results-dir> type|screens|setup fix|base light|dark
+# Usage: android-check/check.sh <results-dir> type|screens|setup|paybar fix|base light|dark
 set -uo pipefail
 export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
 out=${1:?results directory}
@@ -11,7 +11,15 @@ mkdir -p "$out/work"
 
 # That build's app code, with the test entry and the field log.
 [[ $build == base ]] && git checkout -q "$base" -- apps/mobile packages
+origin=http://127.0.0.1:9089
 cp android-check/index.view.ts apps/mobile/index.ts
+if [[ $2 == paybar ]]; then
+  # The page as it is on a phone, without the made-up stores in between.
+  origin=""
+  cp android-check/index.paybar.ts apps/mobile/index.ts
+  node android-check/frames.mjs >"$out/frames.txt" 2>&1 &
+  adb reverse tcp:9090 tcp:9090
+fi
 python3 android-check/variant.py "$build" || exit 1
 corepack pnpm --filter @thriftto/capture... build >/dev/null &&
   corepack pnpm --filter @thriftto/mobile bundle:capture >/dev/null || exit 1
@@ -22,7 +30,7 @@ node android-check/stores.mjs >"$out/work/stores.log" 2>&1 &
 (
   cd apps/mobile || exit 1
   export CI=1 EXPO_OFFLINE=1 EXPO_NO_DOTENV=1
-  export EXPO_PUBLIC_STORE_MOCK_ORIGIN=http://127.0.0.1:9089
+  export EXPO_PUBLIC_STORE_MOCK_ORIGIN=$origin
   exec node node_modules/expo/bin/cli start --localhost --port 8081 --clear --max-workers 4
 ) >"$out/work/metro.log" 2>&1 &
 for _ in $(seq 1 90); do

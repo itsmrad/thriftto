@@ -41,7 +41,7 @@ jobs:
       - name: Prove the app code is the repair
         timeout-minutes: 2
         run: |
-          repair=533d8c95166f762aa5c374e828e147feca34b1d5
+          repair=ac549621f46a740320e5c16f132e03cc3a5217f0
           echo "apps/ and packages/ against b40837f, the app before the repair:"
           git diff --stat b40837f91a9e212edcc75b2ee36902002b7d1711 HEAD -- apps packages
           git diff --exit-code --stat "$repair" HEAD -- apps packages
@@ -93,9 +93,9 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - type fix light
-          - type fix dark
-          - type base light
+          - screens fix light
+          - screens base light
+          - paybar fix light
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
@@ -117,7 +117,7 @@ jobs:
       - name: Prove the app code is the repair
         timeout-minutes: 2
         run: |
-          repair=533d8c95166f762aa5c374e828e147feca34b1d5
+          repair=ac549621f46a740320e5c16f132e03cc3a5217f0
           echo "apps/ and packages/ against b40837f, the app before the repair:"
           git diff --stat b40837f91a9e212edcc75b2ee36902002b7d1711 HEAD -- apps packages
           git diff --exit-code --stat "$repair" HEAD -- apps packages
