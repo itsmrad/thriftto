@@ -66,6 +66,12 @@ function jiomartAsks() {
   });
 }
 
+/** For how long JioMart's header may ask for a place, or show JioMart's default one, before the user's is drawn. */
+export const PLACE_MS = 5_000;
+/** Whether its place may still come: its own question for one waits for an answer. */
+export const placeComes = () =>
+  /(^|\.)jiomart\.com$/.test(location.hostname) && !jiomartAsks();
+
 /** `ended`: this is the last look. */
 export function pageState(found: number, ended = false): Page {
   if (

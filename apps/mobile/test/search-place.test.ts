@@ -457,3 +457,34 @@ test("an answer without its prices keeps a check, a refusal and the sign-in", ()
   );
   assert.equal(unpriced("REDACTED"), "REDACTED");
 });
+
+test("JioMart's default place over a page still without products doesn't mark the store as elsewhere for the basket", async (t) => {
+  for (const until of [1_000, 2_500, 4_000]) {
+    const options = () => ({
+      provider: "jiomart" as const,
+      header: (ms: number) => (ms < until ? "Mumbai 400001" : ours),
+      cards: until,
+    });
+    // The search waits on the very same page.
+    assert.equal((await read(t, options())).away, false, `search, ${until} ms`);
+    const { away, report } = await read(t, {
+      ...options(),
+      add: { ...add, productId: "123" },
+    });
+    assert.equal(away, false, `basket, ${until} ms`);
+    assert.notEqual(report.reason, "another_place", `basket, ${until} ms`);
+  }
+  // A place that stays is another one, with products or without, and nothing is added under it.
+  for (const cards of [undefined, 1_000, Infinity]) {
+    const { away, report, taps, ms } = await read(t, {
+      provider: "jiomart",
+      header: () => "Mumbai 400001",
+      cards,
+      add: { ...add, productId: "123" },
+    });
+    assert.equal(away, true, `${cards}`);
+    assert.equal(report.reason, "another_place", `${cards}`);
+    assert.equal(taps, 0, `${cards}`);
+    assert.ok(ms <= (cards === Infinity ? 5_500 : 2_500), `${cards}: ${ms}`);
+  }
+});

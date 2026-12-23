@@ -16,7 +16,7 @@ import { safeNodes } from "./cart-diagnostic";
 import { pressable } from "./cover";
 import type { ListingMap } from "./listing";
 import { lookAway, SURE_MS } from "./location-inject";
-import { pageState } from "./page-state";
+import { PLACE_MS, pageState, placeComes } from "./page-state";
 import { sensitivePath } from "./paths";
 import { refuses, saying } from "./press";
 import { parserFor } from "./store-parser";
@@ -1017,13 +1017,23 @@ async function run(id: string, quantity: number, expected: string) {
     !!params?.label &&
     ["bigbasket", "jiomart"].includes(hostProvider(url) ?? "");
   let drawn: number | undefined;
+  let asks: number | undefined;
   const ready = await until(
     () => {
       const page = pageState(0);
+      if (page === "location" && placeComes()) {
+        asks ??= Date.now();
+        if (Date.now() - asks < PLACE_MS) return;
+      }
       if (page !== "ok" && page !== "covered") return "blocked";
       // No price is read, and so none is told, while the header shows another place.
       const away = page === "ok" ? lookAway() : undefined;
-      if (away !== undefined && away >= SURE_MS) return "away";
+      // JioMart's default place may stand over a page without products: nothing is pressed under it.
+      if (
+        away !== undefined &&
+        away >= (late && placeComes() && !listed() ? PLACE_MS : SURE_MS)
+      )
+        return "away";
       const found = away === undefined ? target(id) : undefined;
       // A sheet over the page may still close.
       if (page === "ok" && found && pressable(found.button)) return found;

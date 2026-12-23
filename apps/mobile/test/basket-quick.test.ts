@@ -136,7 +136,7 @@ async function add(
         queueMicrotask(fn);
       },
       document,
-      location: { href, pathname: new URL(href).pathname },
+      location: new URL(href),
       getComputedStyle: () => ({ visibility: "visible", display: "block" }),
       addEventListener: (_: string, fn: () => void) => queueMicrotask(fn),
       __thrifttoListing: options.listing,
@@ -498,5 +498,16 @@ test("an Add button that shows an order or a payment is never pressed", async ()
     });
     assert.deepEqual(pressed, [], words);
     assert.equal(result.status, "failed", words);
+  }
+});
+
+test("a JioMart header that asks for a place until its products are drawn doesn't end the add", async () => {
+  for (const words of ["", "Select your location", "Select location"]) {
+    const { result, pressed } = await add("jiomart", {
+      before: `<div class="DeliverySection__addressCntAndDropdown">${words}</div>`,
+      comes: 2_000,
+    });
+    assert.equal(result.status, "added", `${words}: ${JSON.stringify(result)}`);
+    assert.deepEqual(pressed, [first.jiomart], words);
   }
 });

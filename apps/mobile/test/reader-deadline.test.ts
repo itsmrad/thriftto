@@ -1390,3 +1390,46 @@ test("JioMart's own question for a place counts with products behind it", () => 
     "ok",
   );
 });
+
+test("a JioMart header that asks for a place until its own place is drawn doesn't end the search", (t) => {
+  const cards = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const page = (header: string, rest = "") =>
+    `<header><div class="DeliverySection__addressCntAndDropdown">${header}</div></header>${rest}`;
+  const ready = page("Delivery to: Gurugram, Haryana 122002", cards);
+  const read = (first: string) =>
+    play(t, {
+      provider: "jiomart",
+      ends: [1_000],
+      begins: 500,
+      late: true,
+      page: (ms) => (ms < 3_000 ? first : ready),
+    });
+  const usual = read(page(""));
+  assert.ok(usual.count > 0);
+  for (const words of ["Select your location", "Select location"]) {
+    const { outcome, count } = read(page(words));
+    assert.deepEqual([outcome, count], [usual.outcome, usual.count], words);
+  }
+  // Its own question waits for an answer, and a header that goes on asking has no place.
+  const asked = (rest: string) => {
+    const { ms, result } = play(t, {
+      provider: "jiomart",
+      ends: [1_000],
+      page: () => page("Select your location", rest),
+    });
+    assert.equal(result.status, "attention");
+    assert.equal("reason" in result && result.reason, "location");
+    return ms;
+  };
+  assert.ok(asked("<button>Select manually</button>") < 2_000);
+  const alone = asked("");
+  assert.ok(alone >= 6_000 && alone < 7_500, `${alone}`);
+});
