@@ -650,13 +650,23 @@ const seenHeading = (el: HTMLElement) =>
 /** The heading over the user's own addresses in Minutes' window, in any such words. A guest has none. */
 const savedHeading = () =>
   visible("body *").find(
-    // The number can stand in an element of its own.
+    // The number, or a link to all of them, can stand in an element of its own.
     (el) =>
-      /^(?:(?:your|my) )?saved addresses(?: \d+)?$/.test(words(label(el))),
+      /^(?:(?:your|my) )?saved addresses(?: \d+)?(?: (?:see|view) all)?$/.test(
+        words(label(el)),
+      ),
   );
-/** In Minutes' window every address is a saved one or a suggestion, never the bar. */
+/** In Minutes' window every address is a saved one or a suggestion, never the bar. It is told by its title, too. */
 const minutesWindow = () =>
-  location.pathname === "/hyperlocal-preview-page" || !!savedHeading();
+  location.pathname === "/hyperlocal-preview-page" ||
+  !!savedHeading() ||
+  visible("body *").some(
+    (el) =>
+      words(label(el)) === "select delivery address" &&
+      // The store's own button with these words opens the window.
+      !el.closest("button,[role=button]") &&
+      !el.querySelector("button,[role=button]"),
+  );
 /**
  * Minutes' bar while it names another place: the topmost "Area, City" at the header's place, whatever it names. It
  * is only opened, and the window then proves itself by its own words. That the place is ours is read elsewhere.
@@ -693,6 +703,33 @@ const minutesTime =
 /** Words of Minutes' page that name no place, and the count on the basket. */
 const pageWord =
   /^(?:log ?in|sign ?in|cart|account|profile|search|flipkart|minutes|\d{1,2})$/;
+/**
+ * The place under the time is still missing, or can't be read: then a line further down is no header. An arrow beside
+ * the time says nothing.
+ */
+function placeless(time: Element, bar: Element) {
+  const { bottom } = time.getBoundingClientRect();
+  for (
+    let el: Element | null = time;
+    el && !el.contains(bar);
+    el = el.parentElement
+  )
+    for (
+      let next = el.nextElementSibling;
+      next && !next.contains(bar);
+      next = next.nextElementSibling
+    ) {
+      const text = words(next.textContent ?? "");
+      const arrow =
+        next.matches("svg,img") &&
+        !texts(next).join("") &&
+        !next.getAttribute("aria-label") &&
+        next.getBoundingClientRect().top < bottom;
+      if (!(text ? minutesTime.test(text) || pageWord.test(text) : arrow))
+        return true;
+    }
+  return false;
+}
 /**
  * At Minutes, whether this is its header. It was only ever seen with the delivery time directly over the place: without the
  * time there the header is still empty, or elsewhere. And no other text stands above or beside it, as that may be the
@@ -744,7 +781,10 @@ function leads(bar: HTMLElement) {
       return false;
     }
     if (!minutesTime.test(text)) continue;
-    if (!bar.contains(part) && top - part.getBoundingClientRect().bottom >= 12)
+    if (
+      !bar.contains(part) &&
+      (top - part.getBoundingClientRect().bottom >= 12 || placeless(part, bar))
+    )
       return false;
     timed = true;
   }
@@ -937,18 +977,53 @@ function zeptoOwnHeading(row: HTMLElement) {
         ),
     );
 }
+/** Six digits in a row anywhere in it: hidden, drawn, in a label, or with some of them marked. A style's colours aren't. */
+function hasPin(node: Node) {
+  const shown = (at: Node): string =>
+    at.nodeType === 3
+      ? (at.textContent ?? "")
+      : (at as Element).matches?.("style,script")
+        ? ""
+        : [...at.childNodes].map(shown).join("");
+  return [shown(node), ...texts(node)].some((text) =>
+    /\d{6}/.test(text.replace(/\s/g, "")),
+  );
+}
+/**
+ * A PIN in the row's own entry of the list, or beside it. Every box around the row is looked at, up to the one with
+ * the search field. Another suggestion's PIN is its own, but only where one without a PIN shows that this is the list.
+ */
+function pinAround(whole: HTMLElement, rows: HTMLElement[]) {
+  if (hasPin(whole)) return true;
+  const heading = savedHeading();
+  const others = rows.filter((row) => !whole.contains(row));
+  for (
+    let el = whole, up = el.parentElement;
+    up;
+    el = up, up = up.parentElement
+  ) {
+    const box = up;
+    if (el !== whole && (box === document.body || box.querySelector("input")))
+      return false;
+    const list = others.some((row) => box.contains(row) && !hasPin(row));
+    if (
+      [...box.childNodes].some(
+        (part) =>
+          part !== el &&
+          !(list && others.some((row) => part.contains(row))) &&
+          !(heading && heading.compareDocumentPosition(part) & 12) &&
+          hasPin(part),
+      )
+    )
+      return true;
+  }
+  return false;
+}
 /** What only an address of the user's own has: a PIN, or its label on an icon or in a line beside the row. */
 function ownMark(whole: HTMLElement, rows: HTMLElement[]) {
   const own = /^(?:home|work|office|others?)$/;
-  const heading = savedHeading();
-  // Another PIN than ours ends the whole row before it: it stands beside what we take for the row.
-  const beside = [...(whole.parentElement?.children ?? [])].filter(
-    (el) =>
-      !rows.some((row) => el.contains(row)) &&
-      !(heading && heading.compareDocumentPosition(el) & 12),
-  );
   return (
-    [whole, ...beside].some((el) => /\d{6}/.test(texts(el).join(" "))) ||
+    pinAround(whole, rows) ||
     [whole.previousElementSibling, whole.nextElementSibling].some((el) =>
       own.test(words(el?.textContent ?? "")),
     ) ||
@@ -2739,8 +2814,8 @@ export function sync() {
     // get a PIN there, so the app goes on to amazon.in. A connected store that is only
     // read again stays where it is.
     const give = (state: string) => {
-      // Without the area and city in the store's own header "Confirm" proved nothing.
-      if (target.confirmed) return verdict("manual");
+      // Without the area and city in the store's own header "Confirm" proved nothing. The user's "Done" ends it, unconfirmed.
+      if (target.confirmed && !target.done) return verdict("manual");
       if (
         !nowHome ||
         target.waits ||
