@@ -1876,8 +1876,9 @@ test("a store's shown place can be read in large text, and a tap keeps the scree
     provider: "zepto",
     area: { locality: "Sample Area", pin: "400001" },
     header: { text: "Sample Heights", label: "", parts: ["Sample Heights"] },
-    asking: true,
+    asking: false,
     byYou: false,
+    ask() {},
     confirm() {},
     takeBack() {},
     editLocation() {},
@@ -1890,6 +1891,29 @@ test("a store's shown place can be read in large text, and a tap keeps the scree
     false,
     line,
   );
+  const change = (props: object) =>
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { ...renderer.root.props, ...props },
+        ),
+      ),
+    );
+  const focused = () => sendAccessibilityEvent.mock.callCount();
+  // Another store's question closes this one: no tap in this row, so the reader stays away.
+  change({ asking: true });
+  change({ asking: false });
+  assert.equal(focused(), 0);
+  // Check: the reader hears that the store is looked at, and then the question.
+  press("Check Zepto’s place");
+  change({ asking: true, looking: true });
+  assert.equal(focused(), 1);
+  change({ looking: false });
+  assert.equal(focused(), 2);
+  change({ looking: true });
+  change({ looking: false });
+  assert.equal(focused(), 2);
   const [, actions] = renderer.root
     .findAll((node) => String(node.type) === "View")
     .slice(1);
@@ -1901,22 +1925,16 @@ test("a store's shown place can be read in large text, and a tap keeps the scree
   // The place is never cut short.
   for (const text of renderer.root.findAll((n) => String(n.type) === "Text"))
     assert.equal(text.props.numberOfLines, undefined);
-  const change = (props: object) =>
-    act(() =>
-      renderer.update(
-        createElement(
-          renderer.root.type as ComponentType<Record<string, unknown>>,
-          { ...renderer.root.props, ...props },
-        ),
-      ),
-    );
   press("Yes, Sample Heights is my area for Zepto");
+  // The question closes first, and the tap is still good for the answer.
+  change({ asking: false });
+  assert.equal(focused(), 2);
   change({ byYou: true });
-  assert.equal(sendAccessibilityEvent.mock.callCount(), 1);
+  assert.equal(focused(), 3);
   assert.equal(sendAccessibilityEvent.mock.calls[0]?.arguments[0], line);
   // What changes by itself must not pull the reader away.
   change({ byYou: false });
-  assert.equal(sendAccessibilityEvent.mock.callCount(), 1);
+  assert.equal(focused(), 3);
   change({ area: { pin: "400001" } });
   press("Set your delivery place");
   act(() => renderer.unmount());

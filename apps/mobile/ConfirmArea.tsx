@@ -58,15 +58,25 @@ export function ConfirmArea({
   const name = STORES[provider].name;
   const said = useRef<HostInstance>(null);
   // Only the user's own tap moves a screen reader to the new line, and it says it once.
-  const tapped = useRef(false);
+  const tapped = useRef<"question" | "answer">(undefined);
+  function focus() {
+    if (said.current)
+      AccessibilityInfo.sendAccessibilityEvent(said.current, "focus");
+  }
   // biome-ignore lint/correctness/useExhaustiveDependencies: It runs when the answer to the tap shows.
   useEffect(() => {
-    if (tapped.current && said.current)
-      AccessibilityInfo.sendAccessibilityEvent(said.current, "focus");
-    tapped.current = false;
+    if (tapped.current === "answer") focus();
+    tapped.current = undefined;
   }, [byYou]);
+  // The question closes before the yes counts, so this leaves that tap alone.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: It runs when the question shows, or what stands in for it.
+  useEffect(() => {
+    if (tapped.current !== "question" || !asking) return;
+    focus();
+    if (!looking) tapped.current = undefined;
+  }, [asking, looking]);
   const answer = (act: () => void) => () => {
-    tapped.current = true;
+    tapped.current = "answer";
     act();
   };
   const place = placeOf(provider, header, area ?? { pin: "" });
@@ -101,7 +111,16 @@ export function ConfirmArea({
             ? `${name} shows a different place now. Please check again.`
             : UNCONFIRMED,
         ],
-        actions: [["Check", `Check ${name}’s place`, ask]],
+        actions: [
+          [
+            "Check",
+            `Check ${name}’s place`,
+            () => {
+              tapped.current = "question";
+              ask();
+            },
+          ],
+        ],
       };
     if (place.says === "other")
       return {

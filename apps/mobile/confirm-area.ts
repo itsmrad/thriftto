@@ -68,7 +68,8 @@ const cities =
 
 /** The known cities in a text, longest name first, each found only once. */
 function citiesIn(text: string) {
-  let left = ` ${words(text)} `;
+  // The state's name holds a city.
+  let left = ` ${words(text)} `.replace(/ jammu (?:and )?kashmir /g, " | ");
   return cities.filter(({ name }) => {
     const found = ` ${words(name)} `;
     if (!left.includes(found)) return false;
@@ -77,17 +78,19 @@ function citiesIn(text: string) {
   });
 }
 
-// Words of labels, buttons and prompts. Text that holds nothing else names no place.
+// Words of labels, buttons and prompts, a few of them in Hindi. Text that holds nothing else names no place.
 const plain = new Set(
-  "home house work office hotel other others friend friends family default saved address addresses location locations area pin code pincode map delivery deliver delivering express fast current precise exact new my your the and to at in on for from of here now where change edit add select choose set up setup provide enter update detect allow enable share use please".split(
+  "home house work office hotel other others friend friends family default saved address addresses location locations area pin code pincode map delivery deliver delivering express fast current precise exact new my your the and to at in on for from of here now where change edit add select choose set up setup provide enter update detect allow enable share use please a me you we should locate getting outside tap pick spot flat no street name search पता घर लोकेशन डिलीवरी".split(
     " ",
   ),
 );
 const prompt =
-  /\b(?:select|choose|set|setup|provide|add|change|enter|update|detect|allow|enable|share|use|selected)\b.*\b(?:location|address|pin ?code|area)\b/;
+  /\b(?:select|choose|search|getting|set|setup|provide|add|change|enter|update|detect|allow|enable|share|use|selected)\b.*\b(?:location|address|pin ?code|area)\b/;
 /** The store says that it isn't there for the user now. */
 const status =
-  /\b(?:unavailable|closed|denied|offline|no internet|open(?:s|ing) soon|(?:not|don t|can t|cannot|no) (?:\p{L}+ )?(?:deliver\p{L}*|available))\b/u;
+  /\b(?:unavailable|closed|paused|denied|offline|unknown|no internet|open(?:s|ing) soon|outside (?:\p{L}+ )*area|(?:not|don t|can t|cannot|no) (?:\p{L}+ )?(?:deliver\p{L}*|available|possible|accepting|found))\b/u;
+/** Choose, add, available, not. */
+const hindi = /(?<!\S)(?:चुनें|जोड़ें|उपलब्ध|नहीं)(?!\S)/;
 const signIn = /\b(?:log ?in|sign ?in|sign ?up)\b/;
 const time =
   /\d.*\b(?:min(?:s|utes?)?|h(?:ou)?rs?|am|pm)\b|\b(?:today|tomorrow|tonight|slots?)\b/;
@@ -142,6 +145,7 @@ export function placeOf(
     /(?!\d)\p{Nd}/u.test(all) ||
     unsettled.test(all) ||
     status.test(words(all)) ||
+    hindi.test(words(all.normalize("NFC"))) ||
     signIn.test(words(all))
   )
     return { says: "nothing" };

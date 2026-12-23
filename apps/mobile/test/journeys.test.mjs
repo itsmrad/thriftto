@@ -2181,6 +2181,43 @@ test("a yes ends when only an earlier look on the open page read the place", asy
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
 });
 
+test("a yes that ended without a place in the text doesn't speak of another one", async (t) => {
+  const ui = await unsureZepto(t);
+  await sayYes(ui);
+  await visitZepto(ui);
+  await shows(ui, "zepto", ["Select Location"]);
+  await ui.tick(0);
+  ui.label("We can’t read Zepto’s place");
+  await visitZepto(ui);
+  ui.label("Check Zepto’s place");
+  assert.doesNotMatch(ui.text(), /shows a different place/);
+});
+
+test("only one store's question is open at a time, and none while the store is set up", async (t) => {
+  const ui = await unsureZepto(t);
+  await ui.press("Check sign-in on Blinkit");
+  await ui.press("Close Blinkit");
+  await shows(ui, "blinkit", ["Sample Colony"]);
+  await ui.press("Check Zepto’s place");
+  ui.label(yes);
+  await ui.press("Check Blinkit’s place");
+  ui.label("Yes, Sample Colony is my area for Blinkit");
+  assert.ok(!has(ui, yes));
+  await ui.press("Check Zepto’s place");
+  await ui.press("Sync location to all stores");
+  ui.label(/^Zepto, Syncing/);
+  assert.ok(!has(ui, yes));
+  assert.ok(!has(ui, "Check Zepto’s place"));
+});
+
+test("Change it opens the store's page for the address", async (t) => {
+  const ui = await unsureZepto(t);
+  await ui.press("Check Zepto’s place");
+  await ui.press("Change it in Zepto");
+  ui.label("Close Zepto");
+  assert.deepEqual(uris(ui), [setupPage("zepto", "address").uri]);
+});
+
 test("Not my area takes a yes back at once", async (t) => {
   const ui = await unsureZepto(t);
   await sayYes(ui);

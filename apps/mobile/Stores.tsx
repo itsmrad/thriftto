@@ -452,16 +452,16 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     ) => {
       const old = yes[provider];
       if (!old) return false;
+      const { says } = placeOf(provider, header, area ?? { pin: "" });
       const same =
         !!header &&
-        !!area &&
-        placeOf(provider, header, area).says === "place" &&
+        says === "place" &&
         (await digestOf(provider, header, old.salt)) === old.digest;
       if (!still()) return false;
       if (!same) {
         dropYes(provider);
-        // Nothing read is no other place.
-        if (header) setDiffers((stores) => [...stores, provider]);
+        // Nothing read, or no place in it, is no other place.
+        if (says !== "nothing") setDiffers((stores) => [...stores, provider]);
         logByYou(provider, false);
       } else
         setYes((all) =>
