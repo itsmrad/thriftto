@@ -1677,6 +1677,7 @@ test("any sheet over the product stops the add untouched; only its name differs"
       "<p>Choose your delivery address</p><button>Login to see saved addresses</button>",
       "location",
     ],
+    ["<p>Verify you are human</p><input>", "captcha"],
   ] as const) {
     const clicks = { count: 0 };
     const { document } = productPage(clicks);
@@ -1684,6 +1685,9 @@ test("any sheet over the product stops the add untouched; only its name differs"
       "beforeend",
       `<div role="dialog">${sheet}</div>`,
     );
+    Object.defineProperty(document.body, "innerText", {
+      get: () => document.body.textContent,
+    });
     let pressed = 0;
     document.addEventListener("click", () => pressed++);
     assert.deepEqual(
@@ -1764,6 +1768,30 @@ test("a sheet the tap itself opens is never an add, and no second unit is tapped
     assert.equal(result.added, added);
     assert.equal(clicks.count, opens);
   }
+});
+
+test("a check the tap itself opens in a sheet is a check, not an add that failed", async () => {
+  const clicks = { count: 0 };
+  const { document } = productPage(clicks);
+  Object.defineProperty(document.body, "innerText", {
+    get: () => document.body.textContent,
+  });
+  document.addEventListener("click", () =>
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div role="dialog">Verify you are human<input></div>',
+    ),
+  );
+  assert.deepEqual(
+    await runCart(document, url(pvid), { ...target, quantity: 2 }),
+    {
+      type: "thriftto-cart",
+      status: "attention",
+      page: "captcha",
+      added: 0,
+    },
+  );
+  assert.equal(clicks.count, 1);
 });
 
 test("the bundled cart script stops on a sign-in page and stays off on checkout", async () => {

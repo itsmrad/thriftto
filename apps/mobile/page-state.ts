@@ -1,5 +1,6 @@
 import { interruption } from "./address-search";
 import { capturePath } from "./paths";
+import { stopWords } from "./stop-words";
 
 /** "covered" stays inside the page: the app hears that the store couldn't be checked. */
 export type Page =
@@ -19,7 +20,7 @@ export function pageState(found: number, ended = false): Page {
       location.pathname,
     )
   )
-    return "login";
+    return stopWords() ?? "login";
   if (!capturePath(location.href)) return "blocked";
   const gate = interruption();
   if (gate) return gate;
@@ -38,19 +39,8 @@ export function pageState(found: number, ended = false): Page {
     /we['’]ll be back shortly/.test(text)
   )
     return "blocked";
-  if (
-    !found &&
-    /access denied|request blocked|403 forbidden|you have been blocked/.test(
-      text,
-    )
-  )
-    return "blocked";
-  if (
-    /verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|unusual traffic/.test(
-      text,
-    )
-  )
-    return "captcha";
+  const stop = stopWords(!!found);
+  if (stop) return stop;
   // Instamart wants its address looked at again before it shows products.
   if (
     !found &&

@@ -354,6 +354,30 @@ test("a sign-in wall is reported as one at every store: by its field, its sheet 
       );
 });
 
+test("a check or a refusal is read before a sign-in or a place prompt", (t) => {
+  const secret = '<input type="password">';
+  const sheet = '<div role="dialog">Log in to continue</div>';
+  const robot = "<p>Verify you are human</p>";
+  const denied = "<p>Access denied</p>";
+  for (const provider of ["instamart", "blinkit", "flipkart-minutes"] as const)
+    for (const [html, outcome] of [
+      [robot + secret, "captcha"],
+      [denied + sheet, "blocked"],
+      [robot + sheet, "captcha"],
+      [denied, "blocked"],
+      [robot, "captcha"],
+      // Also inside a sheet that wants something typed: never "couldn't check", which would be tried again.
+      [`<div role="dialog">${robot}<input></div>`, "captcha"],
+      [`<div role="dialog">${robot}<iframe></iframe></div>`, "captcha"],
+      [`<div role="dialog">${denied}<input type="tel"></div>`, "blocked"],
+    ] as const)
+      assert.equal(
+        play(t, { provider, ends: [9_000], page: () => html }).outcome,
+        outcome,
+        `${provider}: ${html}`,
+      );
+});
+
 test("an address sheet that also offers a sign-in asks for the address, with or without prices", (t) => {
   for (const provider of everyStore)
     for (const sheet of [
@@ -464,6 +488,17 @@ test("a sheet that covers nothing leaves the prices, one over the middle or with
     const run = read(on, html);
     assert.equal(run.outcome, "error", name);
     assert.match(run.result.diagnostic ?? "", / · searchIncomplete$/, name);
+  }
+});
+
+test("a listing that only mentions a refusal keeps its prices", (t) => {
+  for (const provider of ["blinkit", "zepto"] as const) {
+    const run = play(t, {
+      provider,
+      ends: [9_000],
+      page: () => `<p>Access denied</p>${listing(provider, 2)}`,
+    });
+    assert.equal(run.outcome, "found", provider);
   }
 });
 

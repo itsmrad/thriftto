@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { buildSync } from "esbuild";
-import { createElement as h } from "react";
+import { createElement as h, useEffect } from "react";
 import { act, create } from "react-test-renderer";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -98,6 +98,15 @@ for (const name of [
 ])
   native[name] = name;
 
+/** Every address a store page was mounted with or sent to, in order, since the app was launched. */
+const loads = [];
+function Web(props) {
+  useEffect(() => {
+    if (props.source.uri) loads.push(props.source.uri);
+  }, [props.source.uri]);
+  return h("Web", props);
+}
+
 /** A real Response reads its body some turns later, sometimes after the step that asked for it. */
 const reply = (body, status = 200) => ({
   ok: status < 400,
@@ -148,6 +157,7 @@ export async function launch(
   };
   const alerts = [],
     requests = [];
+  loads.length = 0;
   const deps = {
     "react-native": {
       ...native,
@@ -163,7 +173,7 @@ export async function launch(
       SafeAreaProvider: "Provider",
       SafeAreaView: "Safe",
     },
-    "react-native-webview": { WebView: replay?.WebView ?? "Web" },
+    "react-native-webview": { WebView: replay?.WebView ?? Web },
     "react-native-svg": Object.assign(() => null, {
       Path: "Path",
       Defs: "Defs",
@@ -310,6 +320,8 @@ export async function launch(
   }
   return {
     alerts,
+    loads,
+    script: (url) => scripts.get(url),
     storage,
     requests,
     search,
