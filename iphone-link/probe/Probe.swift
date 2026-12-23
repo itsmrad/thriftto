@@ -46,7 +46,7 @@ final class Probe: UIResponder, UIApplicationDelegate, WKNavigationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.next(targets.dropFirst()) }
       }
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 10) { finish("UNCLEAR timeout") }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6) { finish("UNCLEAR timeout") }
     let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
     if kind == "page" {
       done = finish

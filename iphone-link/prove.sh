@@ -14,9 +14,7 @@ if [[ $when == before ]]; then
 fi
 grep -q REACHED <<<"$got" && { echo "::error::the block is open; no store was tried"; exit 1; }
 [[ $when == after ]] || exit 0
-targets=$(git grep -hoE '\b([a-z0-9-]+\.)+(com|in|io|org|net|co|app|dev)\b' -- \
-  'apps/mobile/*.ts' 'apps/mobile/*.tsx' packages/capture/src packages/core/src ':!apps/mobile/test' |
-  sort -u | grep -vxE 'schema\.org|github\.com|sign\.in' | sed 's#^#page=https://#; s#$#/#' | paste -sd' ' -)
+targets=$(sed 's#^#page=https://#; s#$#/#' iphone-link/hosts.txt | paste -sd' ' -)
 got=$(probe "$targets"); sed "s/^/after: /" <<<"$got" | tee -a "$out"
 grep -qx "PROBE end" <<<"$got"
 grep -q REACHED <<<"$got" && { echo "::error::STOP: an outside address answered"; exit 1; }
