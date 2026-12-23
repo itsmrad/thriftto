@@ -21,6 +21,10 @@ const bar = (place) =>
   `<a id="bar" box="0 0 400 56"><svg></svg><div box="0 0 400 56"><span box="10 4 200 20">In 8 mins</span><div box="10 28 200 20">${place}</div></div></a>`;
 const store = (place) => `${bar(place)}<main box="0 60 400 700">Milk</main>`;
 
+/** The same without any link: nothing but divs. */
+const plain = (place) =>
+  `<div id="bar" box="0 0 400 56"><div box="10 4 200 20">10 mins</div><div box="10 28 200 20">${place}</div></div><main id="page" box="0 60 400 700">Milk</main>`;
+
 /** One of them is in the user's own area, so a match by area or PIN finds it. */
 const SAVED = [
   "12 Sample Street, Indiranagar, Bengaluru 560038",
@@ -443,20 +447,47 @@ test("Minutes: only the store's own header with area and city proves the place a
       target: { confirmed: true, check: true, waits: true, byHand: true },
       wait,
     });
-  assert.equal(after(store("Indiranagar, Bengaluru")).state, "synced");
-  assert.equal(after(store("Indiranagar, Bangalore")).state, "synced");
-  for (const [name, body] of [
-    ["another area", store("Koramangala, Bengaluru")],
-    ["a longer name", store("Indiranagar 2nd Stage, Bengaluru")],
-    ["no city", store("Indiranagar")],
-    ["our PIN without the city", store("Indiranagar 560038")],
-    ["another city", store("Indiranagar, Mysuru")],
-    ["no header", "<main>Milk</main>"],
-  ]) {
-    const page = after(body);
-    assert.equal(page.state, "manual", name);
-    assert.deepEqual(page.pressed, [], name);
+  for (const header of [store, plain]) {
+    for (const place of [
+      "Indiranagar, Bengaluru",
+      "Indiranagar, Bangalore",
+      "Indiranagar, Bengaluru 560038",
+    ]) {
+      assert.equal(after(header(place)).state, "synced", place);
+      // Read again later, as after a restart.
+      const again = look(header(place), STORE, { target: { check: true } });
+      assert.equal(again.state, "synced", place);
+    }
+    for (const [name, place] of [
+      ["another area", "Koramangala, Bengaluru"],
+      ["a longer name", "Indiranagar 2nd Stage, Bengaluru"],
+      ["no city", "Indiranagar"],
+      ["our PIN without the city", "Indiranagar 560038"],
+      ["another PIN", "Indiranagar, Bengaluru 560001"],
+      ["another city", "Indiranagar, Mysuru"],
+    ]) {
+      const page = after(header(place));
+      assert.equal(page.state, "manual", name);
+      assert.deepEqual(page.pressed, [], name);
+    }
   }
+  assert.equal(after("<main>Milk</main>").state, "manual");
+  // An area that ends in a number, typed as the app knows it.
+  const phase = { locality: "DLF Phase 1, Gurugram", pin: "122002" };
+  for (const header of [store, plain])
+    for (const [place, state] of [
+      ["DLF Phase 1, Gurugram", "synced"],
+      ["DLF Phase 2, Gurugram", "manual"],
+      ["DLF Phase 10, Gurugram", "manual"],
+    ])
+      assert.equal(
+        look(header(place), STORE, {
+          ...phase,
+          target: { confirmed: true, check: true, waits: true, byHand: true },
+        }).state,
+        state,
+        place,
+      );
   // The header may still show the place before.
   const late = after(store("Koramangala, Bengaluru 560034"), (n, page) => {
     if (n === 5) page.document.body.innerHTML = store("Indiranagar, Bengaluru");
@@ -481,12 +512,11 @@ test("Minutes: no word of the page stands in a trace", () => {
 test("Minutes: the bar is opened by where it stands, whatever place it names", () => {
   const tapped = (body) =>
     look(body, STORE).pressed.filter((id, i, all) => all.indexOf(id) === i);
-  const plain = (place) =>
-    `<div id="bar" box="0 0 400 56"><div box="10 10 200 30">${place}</div></div><main id="page" box="0 60 400 700">Milk</main>`;
   for (const place of [
     "Koramangala, Bengaluru",
     "Karol Bagh, New Delhi",
     "Sample Tower, Sector 62, Noida",
+    "DLF Phase 1, Gurugram",
   ]) {
     assert.deepEqual(tapped(store(place)), ["bar"], place);
     assert.deepEqual(tapped(plain(place)), ["bar"], `${place}, plain`);

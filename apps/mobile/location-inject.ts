@@ -653,7 +653,7 @@ function otherBar() {
       label(el).length < 150 &&
       parts.length > 1 &&
       parts.length < 7 &&
-      /\p{L},\s*\p{L}/u.test(label(el)) &&
+      /[\p{L}\p{N}],\s*\p{L}/u.test(label(el)) &&
       !/₹|%|\b(?:off|add|\d+ ?min(?:s|utes?)?$)\b/i.test(label(el)) &&
       !leadsOff.test(label(el)) &&
       ![el, el.parentElement].some((at) =>
@@ -724,7 +724,14 @@ function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
 }
 /** After "Confirm" the header has to name both. Our PIN beside the area alone isn't enough. */
 const namesBoth = (el: HTMLElement) =>
-  provesChosen(el, shownPlace(el)) && hasOurCity(partsBare(el));
+  provesChosen(el, partsBare(el)) && hasOurCity(partsBare(el));
+/** The store's place control. Minutes' bar can be plain divs: such a one counts only while it names both. */
+function onlyChip(chips: HTMLElement[]) {
+  if (chips.length || target.provider !== "flipkart-minutes")
+    return chips.length === 1 ? chips[0] : undefined;
+  const bar = otherBar();
+  return bar && namesBoth(bar) ? bar : undefined;
+}
 
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
 const costs =
@@ -1609,7 +1616,7 @@ export function watch() {
       const chips = signInRoute.test(location.pathname)
         ? []
         : deliveryChips(headerOf(target.provider));
-      const chip = chips.length === 1 ? chips[0] : undefined;
+      const chip = onlyChip(chips);
       // With a list or a sheet still open the place isn't chosen yet.
       if (
         chip &&
@@ -2091,7 +2098,7 @@ export function sync() {
     }
     const chips = deliveryChips(header);
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
-    const chip = chips.length === 1 ? chips[0] : undefined;
+    const chip = onlyChip(chips);
     // Without the header nothing there says where the store delivers.
     if (target.moved && !chips.length && !visible("input[type=tel]").length)
       return ++headerWaits < 4 ? setTimeout(step, 300) : verdict("away");

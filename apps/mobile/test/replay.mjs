@@ -218,11 +218,11 @@ async function locationReplay(page, provider, chip, url) {
     page,
     `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
   );
-  // Minutes' saved addresses are never pressed.
+  // Minutes' saved addresses are never pressed, so nothing is proven.
   const own = provider === "flipkart-minutes";
   assert.equal(
     message,
-    `thriftto-location:replay:${own ? "manual" : "synced"}`,
+    `thriftto-location:replay:${own ? "unknown" : "synced"}`,
   );
   assert.deepEqual(await page.evaluate(() => window.steps), [
     "open",
