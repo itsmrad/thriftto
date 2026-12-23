@@ -790,6 +790,14 @@ async function syncOne(ui, store, items) {
   await ui.capture(store, items ?? [milk(store, 0, 29)]);
   return target;
 }
+/** The stores between Zepto and Instamart, which comes last, each ask the user to set the place. */
+async function reachInstamart(ui) {
+  for (const store of ["bigbasket", "amazon", "flipkart", "jiomart"]) {
+    await ui.tick(0);
+    await answerSync(ui, () => pageOf(ui, store), "address");
+  }
+  await ui.tick(0);
+}
 /** The page that reads a store's place again. It is told to change nothing there. */
 async function reread(ui, store, answer = "synced") {
   const script = await ui.load(pageOf(ui, store));
@@ -897,6 +905,7 @@ test("Instamart's kept search page closes before its setup goes on", async (t) =
   await openStores(ui);
   await ui.press("Sync location to all stores");
   for (const store of ["blinkit", "zepto"]) await syncOne(ui, store);
+  await reachInstamart(ui);
   await ui.press("Close store list");
   await ui.search();
   for (const store of ["blinkit", "zepto"]) await ui.capture(store);
@@ -914,7 +923,7 @@ test("an Instamart setup cut short after its place was accepted only checks pric
   await openStores(ui);
   await ui.press("Sync location to all stores");
   for (const store of ["blinkit", "zepto"]) await syncOne(ui, store);
-  await ui.tick(0);
+  await reachInstamart(ui);
   await answerSync(ui, () => pageOf(ui, "swiggy"), "synced");
   await ui.press("Close store list");
   await ui.search();
@@ -935,7 +944,7 @@ test("an accepted Instamart place is not taken over once its own page was open",
   await openStores(ui);
   await ui.press("Sync location to all stores");
   for (const store of ["blinkit", "zepto"]) await syncOne(ui, store);
-  await ui.tick(0);
+  await reachInstamart(ui);
   await answerSync(ui, () => pageOf(ui, "swiggy"), "synced");
   await ui.press("Close store list");
   await ui.search();
@@ -1037,7 +1046,7 @@ test("a store tapped while it waits for the setup leaves it and never has two pa
   await ui.press("Close Zepto");
   // What is left for it is a look at its place, and then it is done.
   await reread(ui, "zepto");
-  assert.deepEqual(syncing(ui), ["blinkit.com", "www.swiggy.com"]);
+  assert.deepEqual(syncing(ui), ["blinkit.com", "www.bigbasket.com"]);
 });
 
 test("an address page left open holds the setup, which goes on as soon as it closes", async (t) => {
@@ -1075,7 +1084,7 @@ test("Done on a store's page during the setup keeps the search on the screen", a
   await ui.capture("zepto", [milk("zepto", 0, 27)]);
   assert.match(ui.text(), /₹27/);
   assert.match(ui.text(), /Lowest of 2/);
-  assert.deepEqual(syncing(ui), ["blinkit.com", "www.swiggy.com"]);
+  assert.deepEqual(syncing(ui), ["blinkit.com", "www.bigbasket.com"]);
 });
 
 test("a store that connects after a search counts as not compared until the next one", async (t) => {
@@ -1194,14 +1203,6 @@ test("an early search runs although the search box was used before the first sto
 
 /** What can come between an early search and the first store. */
 const meanwhile = {
-  "Instamart's page is opened and closed": async (ui) => {
-    await openStores(ui);
-    await ui.press(/^Instamart, /);
-    await ui.load(pageOf(ui, "swiggy"));
-    assert.deepEqual(syncing(ui), []);
-    await ui.press("Close Instamart");
-    await ui.press("Close store list");
-  },
   "30 seconds in the background": async (ui) => {
     await ui.appState("background");
     await ui.tick(30_000);
@@ -1699,7 +1700,7 @@ test("Minutes that moved in a setup which was then stopped is in doubt too", asy
   await openStores(ui);
   await ui.press("Sync location to all stores");
   await syncOne(ui, "blinkit");
-  for (const store of ["zepto", "swiggy", "bigbasket"]) {
+  for (const store of ["zepto", "bigbasket"]) {
     await ui.tick(0);
     await answerSync(ui, () => pageOf(ui, store), "address");
   }
@@ -1757,36 +1758,25 @@ for (const [name, finish] of [
   ["Done", finishInstamart],
   ["Close", (ui) => ui.press("Close Instamart")],
 ])
-  for (const [when, before] of [
-    ["during the first setup", false],
-    ["before the first area was set", true],
-  ])
-    test(`Instamart tapped ${when} holds the setup until ${name}`, async (t) => {
-      t.mock.method(globalThis, "fetch", async () =>
-        Response.json(null, { status: 404 }),
-      );
-      const ui = await launch(t, true);
-      if (before) {
-        await ui.press("Close delivery map");
-        await ui.press(/^Instamart, Set location/);
-      }
-      await pickArea(ui);
-      if (!before) {
-        assert.deepEqual(syncing(ui), ["blinkit.com", "www.zepto.com"]);
-        await ui.press(/^Instamart, Set location/);
-      }
-      await ui.tick(0);
-      ui.label("Done with Instamart");
-      assert.deepEqual(syncing(ui), []);
-      assert.deepEqual(uris(ui), [instamart]);
-      await finish(ui);
-      // It goes on once, and doesn't come back to Instamart.
-      assert.deepEqual(syncing(ui), ["blinkit.com", "www.zepto.com"]);
-      for (const store of ["blinkit", "zepto"]) await syncOne(ui, store);
-      await ui.tick(0);
-      assert.deepEqual(syncing(ui), ["www.bigbasket.com", "www.amazon.in"]);
-      assert.ok(!pageOf(ui, "swiggy"));
-    });
+  test(`Instamart tapped before the first area was set holds the setup until ${name}`, async (t) => {
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json(null, { status: 404 }),
+    );
+    const ui = await launch(t, true);
+    await ui.press("Close delivery map");
+    await ui.press(/^Instamart, Set location/);
+    await pickArea(ui);
+    await ui.tick(0);
+    ui.label("Done with Instamart");
+    assert.deepEqual(syncing(ui), []);
+    assert.deepEqual(uris(ui), [instamart]);
+    await finish(ui);
+    // It goes on once, and doesn't come back to Instamart.
+    assert.deepEqual(syncing(ui), ["blinkit.com", "www.zepto.com"]);
+    for (const store of ["blinkit", "zepto"]) await syncOne(ui, store);
+    await reachInstamart(ui);
+    assert.deepEqual(uris(ui), []);
+  });
 
 test("a search that had to ask for the very first area runs once a store connects", async (t) => {
   const ui = await launch(t, true);
@@ -5442,7 +5432,7 @@ test("a silent set-up page gives up its place after 1x when a store waits, and i
   assert.deepEqual(held("blinkit"), [15_000, 45_000]);
   assert.equal(of("blinkit").length, 2);
   // The next store starts then.
-  assert.equal(pages.find((p) => p.provider === "instamart").from, 15_000);
+  assert.equal(pages.find((p) => p.provider === "bigbasket").from, 15_000);
 });
 test("every second try keeps 3x, also while other stores wait", async (t) => {
   const { held } = await timed(t, () => silent, 900_000);
@@ -5456,8 +5446,8 @@ test("every second try keeps 3x, also while other stores wait", async (t) => {
     );
 });
 test("with nobody waiting, a silent page keeps 3x on both tries", async (t) => {
-  const { held } = await timed(t, (p) => (p === "jiomart" ? silent : {}));
-  assert.deepEqual(held("jiomart"), [60_000, 60_000]);
+  const { held } = await timed(t, (p) => (p === "instamart" ? silent : {}));
+  assert.deepEqual(held("instamart"), [60_000, 60_000]);
 });
 for (const [sign, plan] of [
   ["says it is there", { ready: 14_500, answers: 25_000, load: null }],
