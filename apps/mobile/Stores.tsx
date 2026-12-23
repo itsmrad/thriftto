@@ -226,7 +226,6 @@ export function instamartBusy() {
 }
 const shared = {
   originWhitelist: ["*"],
-  sharedCookiesEnabled: true,
   setSupportMultipleWindows: false,
   javaScriptCanOpenWindowsAutomatically: false,
   webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
@@ -1608,7 +1607,8 @@ export function StorePage({
             const decision = visibleDecision(
               request.url,
               request.isTopFrame,
-              signIn,
+              page.provider,
+              !signIn,
             );
             if (decision === "load") return true;
             if (decision === "external") confirmExternal(request.url);
@@ -1617,7 +1617,12 @@ export function StorePage({
           onOpenWindow: (event) => {
             if (background) return;
             const target = event.nativeEvent.targetUrl;
-            const decision = visibleDecision(target, true, signIn);
+            const decision = visibleDecision(
+              target,
+              true,
+              page.provider,
+              !signIn,
+            );
             if (decision === "load") setUri(target);
             else if (decision === "external") confirmExternal(target);
           },

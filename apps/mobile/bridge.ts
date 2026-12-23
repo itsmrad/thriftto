@@ -120,31 +120,24 @@ export function openSignIn(
     (part&&control.contains(part)?part:control).click();
   })();true;`;
 }
+/** Instamart's sign-in, account and basket are Swiggy's: these hosts by name, none below them. */
+const SWIGGY = /^https:\/\/(?:www\.)?swiggy\.(?:com|in)$/;
 export function visibleDecision(
   href: string,
   top?: boolean,
-  signIn?: Provider,
+  store?: Provider,
+  /** Buying or paying, where other pages keep their rule. */
+  paying = false,
 ) {
   const decision = navigationDecision(href, true);
-  if (signIn === "instamart") {
-    if (top === false || decision === "block") return "block";
-    const url = new URL(href);
-    if (
-      url.protocol !== "https:" ||
-      url.port ||
-      !/^(?:www\.)?swiggy\.(?:com|in)$/.test(url.hostname)
-    )
-      return "external";
-    if (
-      /^\/(?:login|sign-?in|auth|account|my-account|profile)(?:\/|$)/i.test(
-        url.pathname,
-      )
-    )
-      return "load";
-  }
+  const instamart = store === "instamart" && !paying;
+  if (decision === "block") return "block";
   // Visible store pages need third-party frames such as reCAPTCHA; hidden capture pages keep their own stricter rule.
-  if (top === false) return decision === "block" ? "block" : "load";
-  return decision;
+  if (top === false)
+    return instamart && !/^(?:https|about):/i.test(href) ? "block" : "load";
+  // Only loaded: no script of ours runs on Swiggy's pages outside Instamart.
+  if (store === "instamart" && SWIGGY.test(new URL(href).origin)) return "load";
+  return instamart ? "external" : decision;
 }
 
 // Exact hosts, as anybody can have a page of their own on another host of the same company.

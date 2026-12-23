@@ -1,5 +1,5 @@
 diff --git a/apps/mobile/App.tsx b/apps/mobile/App.tsx
-index 80fb710b..b95846e3 100644
+index ad706117..d8f9446c 100644
 --- a/apps/mobile/App.tsx
 +++ b/apps/mobile/App.tsx
 @@ -57,6 +57,7 @@ import {
@@ -27,7 +27,7 @@ index 80fb710b..b95846e3 100644
    /** Stores that just refused or showed a check, and what they said. */
    const resting = useRef<
      Partial<Record<Provider, { until: number; outcome: StoreResult }>>
-@@ -611,7 +615,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -613,7 +617,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      startNewCart,
    } = useCart();
    const {
@@ -36,7 +36,7 @@ index 80fb710b..b95846e3 100644
      states = {},
      sessions,
      observe,
-@@ -632,6 +636,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -634,6 +638,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
      unread: storesUnread,
      readAgain,
    } = useConnected(ready && !unread, savedArea);
@@ -47,7 +47,7 @@ index 80fb710b..b95846e3 100644
    function readAll() {
      if (unread) void readSaved();
      readAgain();
-@@ -1597,6 +1605,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+@@ -1601,6 +1609,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
        <StatusBar
          barStyle={scheme === "light" ? "dark-content" : "light-content"}
        />
@@ -56,7 +56,7 @@ index 80fb710b..b95846e3 100644
          <View style={s.header}>
            <Button
 diff --git a/apps/mobile/Shop.tsx b/apps/mobile/Shop.tsx
-index b562fe57..282ca64a 100644
+index 7068cd15..1450a42b 100644
 --- a/apps/mobile/Shop.tsx
 +++ b/apps/mobile/Shop.tsx
 @@ -47,6 +47,7 @@ import {
@@ -75,12 +75,12 @@ index b562fe57..282ca64a 100644
 +            source: { uri: allowedStore(store) ? uri : "about:blank" },
              style: s.web,
              originWhitelist: ["*"],
-             sharedCookiesEnabled: true,
+             setSupportMultipleWindows: false,
 diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
-index f457cb8e..87f78b54 100644
+index 69e73b6a..0a82bb26 100644
 --- a/apps/mobile/Stores.tsx
 +++ b/apps/mobile/Stores.tsx
-@@ -73,6 +73,7 @@ import type { Area, Coordinates } from "./location";
+@@ -74,6 +74,7 @@ import type { Area, Coordinates } from "./location";
  import { logByYou, logLeftSync, logLocationTrace } from "./location-trace";
  import { closedMinutes } from "./minutes-hours";
  import { mock } from "./mock-origin";
@@ -88,7 +88,7 @@ index f457cb8e..87f78b54 100644
  import { type PlaceWatch, PlaceWatchContext } from "./place-watch";
  import {
    ADDRESS_PAGES,
-@@ -1205,7 +1206,7 @@ export function StorePage({
+@@ -1239,7 +1240,7 @@ export function StorePage({
        />
      </PlaceWatchContext>
    );
@@ -97,7 +97,7 @@ index f457cb8e..87f78b54 100644
      <>
        {verificationPages}
        <View style={s.grow}>
-@@ -1853,7 +1854,7 @@ function HiddenPage({
+@@ -1913,7 +1914,7 @@ function HiddenPage({
      turnedBack.current = true;
      report(job.id, { type: "error", url: job.url, reason });
    }
@@ -145,7 +145,7 @@ index 00000000..97576039
 +  only &&
 +  `Test build: ${only.length ? `only ${only.map((provider) => STORES[provider].name).join(", ")}` : "no store, check EXPO_PUBLIC_ONLY_STORES"}`;
 diff --git a/apps/mobile/test/flows.test.ts b/apps/mobile/test/flows.test.ts
-index c4f7a0b6..49c66ce7 100644
+index fc52045d..898c8f4f 100644
 --- a/apps/mobile/test/flows.test.ts
 +++ b/apps/mobile/test/flows.test.ts
 @@ -266,6 +266,7 @@ function loadScreen(
