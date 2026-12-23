@@ -102,8 +102,12 @@ function poll() {
       submit = nowSearch(view.__thrifttoQuery);
     }
     const elapsed = Date.now() - started;
-    const gate = interruption() ?? (needsNowLocation() ? "location" : "ok");
     const results = url.searchParams.has("searchKeyword");
+    // A check is read before anything is typed or pressed.
+    const gate =
+      interruption() ??
+      (results ? undefined : stopWords(true)) ??
+      (needsNowLocation() ? "location" : "ok");
     if (gate !== "ok" || !submit || (!results && !steady && elapsed >= wait)) {
       post(
         JSON.stringify({
@@ -237,7 +241,8 @@ function poll() {
         }
       : {}),
   });
-  if (!rows.length || !wait) return post(message);
+  // A check seen once is the answer: cards read after it don't take it back.
+  if (page === "captcha" || !rows.length || !wait) return post(message);
   const cards = `${rows.length}/${report?.cardsSeen ?? 0}`;
   if (steady?.cards === cards) steady.message = message;
   else steady = { cards, since: Date.now(), message };

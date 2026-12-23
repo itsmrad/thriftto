@@ -6,7 +6,7 @@ export function stopWords(priced = false): "captcha" | "blocked" | undefined {
     .slice(0, 50_000)
     // A store says these of the phone or of the roads, not of us.
     .replace(
-      /\b(?:location|permission)(?:[^\S\n]|[:-])+access denied|unusual traffic (?:near you|in your area)/gi,
+      /\blocation access denied\b|unusual traffic (?:near you|in your area)/gi,
       "",
     );
   if (

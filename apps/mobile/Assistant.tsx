@@ -14,7 +14,13 @@ import {
 } from "./list";
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
-import { type Job, PRODUCTION_PARALLEL, replied, startSearch } from "./search";
+import {
+  type Job,
+  onFirstPage,
+  PRODUCTION_PARALLEL,
+  replied,
+  startSearch,
+} from "./search";
 import {
   leftOut,
   NONE_CONFIRMED,
@@ -172,13 +178,14 @@ export function Assistant({
     const stores = line.store
       ? connected.filter((p) => p === line.store)
       : connected;
-    asked?.(stores);
+    const starting = onFirstPage(stores, (started) => asked?.(started));
     run.current = startSearch({
       parallel: PRODUCTION_PARALLEL,
       pin: searchPin,
       query,
       connected: stores,
       mount: (active) => {
+        starting(active);
         setJobs(active);
         working(active.length > 0);
       },

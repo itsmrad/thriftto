@@ -452,7 +452,7 @@ export function StorePage({
   movedAway?: () => void;
   /** A page that checks no store met a refusal or a check. */
   limited?: (reason: "blocked" | "captcha") => void;
-  /** The user's tap is about to load or read this store again. */
+  /** A page the user asked for at this store started to load. */
   tried?: () => void;
   pin?: string | undefined;
   locality?: string | undefined;
@@ -741,7 +741,11 @@ export function StorePage({
       ...(background && { timeoutMs: 2 * storeTimeout(page.provider) }),
       ...(pin && { pin }),
       connected: [page.provider],
-      mount: setJobs,
+      mount: (active) => {
+        // Nothing to clear for a set-up: the user's new one already did.
+        if (!background && active.length) tried?.();
+        setJobs(active);
+      },
       moved: () => {
         moved = true;
         movedAway?.();
@@ -1094,9 +1098,16 @@ export function StorePage({
       </View>
     </>
   );
+  const locating = lookup && point === undefined;
+  // The page the user asked for starts to load, which a pause or a lookup holds back.
+  const starts = !background && !busy && !locating;
+  const started = useEffectEvent(() => tried?.());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt is a new load.
+  useEffect(() => {
+    if (starts) started();
+  }, [starts, attempt]);
   if (background && busy) return null;
   if (background && located !== undefined) return verificationPages;
-  const locating = lookup && point === undefined;
   if (background && locating) return null;
   if (background && jobs.length) return verificationPages;
   if (background)
@@ -1156,7 +1167,6 @@ export function StorePage({
               disabled={!loaded || !!jobs.length || syncing}
               // A price alone never confirms the area.
               onPress={() => {
-                tried?.();
                 // Reading a refused page again would only repeat the refusal.
                 if (halted.current) return reload();
                 settled.current = false;
@@ -1190,13 +1200,7 @@ export function StorePage({
               <Text accessibilityLiveRegion="polite" style={s.note}>
                 Couldn’t tell if you’re signed in to {name}.
               </Text>
-              <Button
-                accessibilityLabel="Try again"
-                onPress={() => {
-                  tried?.();
-                  reload();
-                }}
-              >
+              <Button accessibilityLabel="Try again" onPress={reload}>
                 <Text style={s.action}>Try again</Text>
               </Button>
               <Button accessibilityLabel="Close" onPress={close}>
@@ -1237,7 +1241,6 @@ export function StorePage({
               accessibilityLabel="Retry Instamart"
               style={s.done}
               onPress={() => {
-                tried?.();
                 halted.current = settled.current = false;
                 setBusy(instamartBusy());
               }}
