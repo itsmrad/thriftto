@@ -1823,13 +1823,16 @@ export function ConnectStores({
   function setup(provider: Provider) {
     const access = accessFor(provider);
     const result = results[provider];
-    if (
-      provider === "flipkart-minutes" &&
-      access === "login" &&
-      typeof result === "object" &&
-      "url" in result
-    )
-      return open({ provider, uri: result.url, mode: "fix" });
+    // Minutes asked for this sign-in: open the page that asked, never Flipkart's front page.
+    if (provider === "flipkart-minutes" && access === "login")
+      return open({
+        provider,
+        uri:
+          typeof result === "object" && "url" in result
+            ? result.url
+            : setupPage(provider, "address").uri,
+        mode: "connect",
+      });
     if (instamartRefused(provider, result))
       return open(setupPage(provider, "address"));
     if (access === "retry" && typeof result === "object" && "url" in result)
@@ -2103,7 +2106,7 @@ export function Results({
     fix(
       provider,
       issue?.url ??
-        (address ? ADDRESS_PAGES[provider] : undefined) ??
+        (address || access === "login" ? ADDRESS_PAGES[provider] : undefined) ??
         STORES[provider].start,
       address ? "address" : "fix",
     );

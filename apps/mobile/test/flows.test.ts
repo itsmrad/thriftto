@@ -1939,6 +1939,70 @@ const minutesLogin = {
   optional: true,
 };
 
+test("after Minutes asked for a sign-in, a tap opens the page that asked", () => {
+  const { setupPage } = require("../search.ts");
+  const minutesPage = setupPage("flipkart-minutes", "address").uri;
+  const search =
+    "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  // Asked in the set-up, no answer is kept; asked by a search, its page is known.
+  for (const [results, uri] of [
+    [{}, minutesPage],
+    [
+      {
+        "flipkart-minutes": {
+          status: "attention",
+          reason: "login",
+          url: search,
+        },
+      },
+      search,
+    ],
+  ] as const) {
+    const open = test.mock.fn();
+    const { renderer, press } = renderScreen(
+      "Stores",
+      {
+        open,
+        states: { "flipkart-minutes": "login" },
+        results,
+        connected: [],
+        reduced: true,
+      },
+      {},
+      "ConnectStores",
+    );
+    press("Flipkart Minutes, Sign in");
+    assert.deepEqual(
+      { ...open.mock.calls[0]?.arguments[0] },
+      { provider: "flipkart-minutes", uri, mode: "connect" },
+    );
+    act(() => renderer.unmount());
+  }
+
+  const fix = test.mock.fn();
+  const chips = renderScreen(
+    "Stores",
+    {
+      connected: [],
+      states: { "flipkart-minutes": "login" },
+      results: {},
+      hasProducts: false,
+      reduced: true,
+      pending: [],
+      unshown: [],
+      fix,
+    },
+    {},
+    "Results",
+  );
+  chips.press("Sign in to Flipkart Minutes");
+  assert.deepEqual(
+    [...(fix.mock.calls[0]?.arguments ?? [])],
+    ["flipkart-minutes", minutesPage, "fix"],
+  );
+  act(() => chips.renderer.unmount());
+});
+
 test("Minutes offers saved-address sign-in only on its open location page", () => {
   const page = require("../search.ts").setupPage("flipkart-minutes", "address");
   const label = "Sign in to Flipkart for your saved addresses, optional";
