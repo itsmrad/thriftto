@@ -91,17 +91,17 @@ export function useSavedSetup(
   }, [read, record]);
 
   const since = useRef<number>(undefined);
-  const away = () =>
+  const gone = () =>
     since.current !== undefined && Date.now() - since.current >= AWAY_MS;
   const change = useEffectEvent((state: string) => {
     if (state === "background") since.current ??= Date.now();
     if (state !== "active") return;
-    if (away() && open.length) take(next, false);
+    if (gone() && open.length) take(next, false);
     since.current = undefined;
   });
   useEffect(() => {
     const listener = AppState.addEventListener("change", change);
     return () => listener.remove();
   }, []);
-  return { cut, setCut, away };
+  return { cut, setCut, gone };
 }
