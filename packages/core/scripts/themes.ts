@@ -21,7 +21,8 @@ import {
 } from "../src/tokens.ts";
 
 export const NAMES = [
-  ..."bg card tile press line ctl ink ink2 brand onbrand soft".split(" "),
+  ..."bg card tile press line ctl edge ink ink2 brand onbrand soft".split(" "),
+  ..."pack onpack blank".split(" "),
   ..."warn warnbg bad badbg tint1 tint2 tint3 tint4 scrim shade shade2".split(
     " ",
   ),
