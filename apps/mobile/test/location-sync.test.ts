@@ -3220,10 +3220,11 @@ test("after a PIN is typed at Instamart, no button that takes an address is pres
     assert.deepEqual(pressed(button).pressed, [], button);
     assert.equal(pressed(button).state, "manual", button);
   }
-  // What only looks the PIN up is pressed as before, and so is the button at another store.
+  // What only looks the PIN up is pressed as before. JioMart's button beside such a card is the user's, too.
   for (const button of ["Apply", "Check pincode", "Search"])
     assert.deepEqual(pressed(button).pressed, ["button"], button);
-  assert.deepEqual(pressed("Confirm location", "jiomart").pressed, ["button"]);
+  assert.deepEqual(pressed("Confirm location", "jiomart").pressed, []);
+  assert.deepEqual(pressed("Apply", "jiomart").pressed, ["button"]);
 });
 
 test("a saved address at Instamart is never pressed, sent or logged, whatever becomes of the window", () => {
@@ -6174,6 +6175,232 @@ test("Zepto's last window is the user's when it says or asks anything more, or o
       assert.ok(!zeptoMap({ provider }).pressed.includes("last"), provider);
 });
 
+test("JioMart's slow answers after our row and after Confirm don't end the look, and a stuck page still does", () => {
+  const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
+  const card = `<div role="dialog" id="window" box="0 0 400 800" style="${over}"><div class="gm-style" box="0 50 400 500"></div><div box="0 560 400 240"><p box="20 570 300 30">Sample Area, Sample City 400001</p><button type="button" id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
+  const row = `<button type="button" data-later class="AddressListModal__search-result-item" id="row" box="20 200 360 50">Sample Area, Sample City, Maharashtra, India</button>`;
+  /** After how many looks the map comes after our row, the header after Confirm, and our row itself (0: once typed). */
+  const slow = (map: number, header: number, window = card, list = 0) => {
+    let pressed = "";
+    let waited = 0;
+    return setUp(
+      `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400099</div></header><div role="dialog" id="picker" box="0 60 400 740" style="${over}"><input type="text" placeholder="Search for area" box="20 110 360 40"><div class="AddressListModal__search-results" id="list" box="0 190 400 600">${list ? "" : row}</div></div>`,
+      "jiomart",
+      undefined,
+      undefined,
+      {
+        after: (id, document) => {
+          pressed = id;
+          waited = 0;
+          document
+            .querySelector(id === "row" ? "#picker" : "#window")
+            ?.remove();
+        },
+        look: (document) => {
+          waited++;
+          if (!pressed && waited === list)
+            document
+              .querySelector("#list")
+              ?.insertAdjacentHTML("beforeend", row);
+          if (pressed === "row" && waited === map)
+            document.body.insertAdjacentHTML("beforeend", window);
+          const place = document.querySelector("#open");
+          if (pressed === "confirm" && waited === header && place)
+            place.textContent = "Delivery to: Sample City 400001";
+        },
+      },
+    );
+  };
+  for (const [map, header] of [
+    [1, 1],
+    [20, 20],
+    [30, 30],
+  ] as const) {
+    const { pressed, state } = slow(map, header);
+    assert.deepEqual(pressed, ["row", "confirm"], `${map}, ${header}`);
+    assert.equal(state, "synced", `${map}, ${header}`);
+  }
+  // Our row came late already, so the wait after it can't be what is left of the first.
+  assert.equal(slow(20, 1, card, 25).state, "synced");
+  // Nothing is pressed twice, and neither wait goes on for ever.
+  for (const [map, header, presses] of [
+    [999, 1, ["row"]],
+    [1, 999, ["row", "confirm"]],
+  ] as const) {
+    const { pressed, state, looks } = slow(map, header);
+    assert.deepEqual(pressed, presses);
+    assert.equal(state, "manual");
+    assert.ok(looks < 60, `${looks}`);
+  }
+  // A window with an address of the user's own is theirs, early or late, with a map and without.
+  for (const name of ["Home", "Work", "Office"])
+    for (const map of [2, 29])
+      for (const window of [
+        card,
+        card
+          .replace(/<div class="gm-style".*?<\/div>/, "")
+          .replace("Confirm Location", "Deliver here"),
+      ]) {
+        const { pressed, state } = slow(
+          map,
+          1,
+          window.replace(">Sample Area", `>${name}, Flat 3, Sample Area`),
+        );
+        assert.deepEqual(pressed, ["row"], `${name}, ${map}`);
+        assert.equal(state, "manual", `${name}, ${map}`);
+      }
+  // The label may also stand above the card or behind the address. As a part of a place's name it says nothing.
+  const ours = "Sample Area, Sample City 400001";
+  for (const [words, presses] of [
+    [`Other, Flat 3, ${ours}`, ["row"]],
+    [`Home Flat 3, ${ours}`, ["row"]],
+    [`Flat 3, ${ours} (Office)`, ["row"]],
+    [`Near Post Office, ${ours}`, ["row", "confirm"]],
+    [`12, Post Office Road, ${ours}`, ["row", "confirm"]],
+    [`12, Home Science Road, ${ours}`, ["row", "confirm"]],
+  ] as const)
+    assert.deepEqual(
+      slow(2, 1, card.replace(ours, words)).pressed,
+      presses,
+      words,
+    );
+  const titled = card.replace(
+    '<div box="0 560',
+    '<h2 box="0 552 400 6">Home</h2><div box="0 560',
+  );
+  assert.notEqual(titled, card);
+  assert.deepEqual(slow(2, 1, titled).pressed, ["row"]);
+});
+
+test("JioMart confirms only on its map step, never on an address of the user's own that its window still shows", () => {
+  const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
+  const address = "Flat 3, Sample Area, Sample City 400001";
+  const bubble =
+    '<p box="80 250 240 40">Please place pin in <b>exact location</b></p>';
+  const google = '<div class="gm-style" box="0 50 400 480"></div>';
+  const step = (map: string, says = "Confirm Location", more = "") =>
+    `<div role="dialog" id="window" box="0 0 400 800" style="${over}">${map}${more}<div box="0 560 400 240"><p box="20 570 300 30">Sample Area, Sample City 400001</p><button type="button" id="confirm" box="20 720 360 50">${says}</button></div></div>`;
+  const button = (words: string) =>
+    `<button type="button" id="own" box="20 485 340 30">${words}</button>`;
+  const go = ({
+    own = "",
+    late = "",
+    add = "",
+    map = "",
+    next = "",
+    stays = false,
+  }) => {
+    let tapped = 0;
+    let done = false;
+    const row = `<button type="button" data-later class="AddressListModal__search-result-item" id="row" box="20 200 360 50">Sample Area, Sample City, Maharashtra, India</button>`;
+    return setUp(
+      `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400099</div></header><div role="dialog" id="picker" box="0 60 400 740" style="${over}"><input type="text" placeholder="Search for area" box="20 110 360 40"><div class="AddressListModal__search-results" box="0 190 400 100">${row}</div><div id="cards" box="0 400 400 200">${own}</div></div>`,
+      "jiomart",
+      undefined,
+      undefined,
+      {
+        after: (id, document) => {
+          if (id === "row") {
+            tapped = 1;
+            document
+              .querySelector("#picker")
+              ?.insertAdjacentHTML("beforeend", map);
+          }
+          if (id !== "confirm") return;
+          document.querySelector("#window")?.remove();
+          const place = document.querySelector("#open");
+          if (place) place.textContent = "Delivery to: Sample City 400001";
+        },
+        look: (document) => {
+          const cards = document.querySelector("#cards");
+          if (late && cards && !cards.childElementCount) cards.innerHTML = late;
+          if (!tapped || done) return;
+          if (add && tapped === 1)
+            document
+              .querySelector("#card")
+              ?.insertAdjacentHTML("beforeend", add);
+          if (++tapped < 7 || stays) return;
+          done = true;
+          document.querySelector("#picker")?.remove();
+          document.body.insertAdjacentHTML("beforeend", next);
+        },
+      },
+    );
+  };
+  // The step as the tester saw it, for a guest and for a user whose addresses stood in the window before.
+  const card = (called: string, marks = "", inside = "") =>
+    `<div id="card" ${marks} box="20 430 340 90"><b box="20 430 340 20">${called}</b> <span box="20 455 340 20">${address}</span>${inside}</div>`;
+  for (const map of [google, bubble, google + bubble])
+    for (const own of ["", card("Mum", "", button("Deliver here"))]) {
+      const { pressed, state } = go({ own, next: step(map) });
+      assert.deepEqual(pressed, ["row", "confirm"], map + own);
+      assert.equal(state, "synced", map + own);
+    }
+  // A button on the user's own card, drawn with it or only after our tap, as a result or as a plain box.
+  for (const words of ["Confirm location", "Use this location", "Deliver here"])
+    for (const called of ["Sample Area", "Mum"])
+      for (const marks of [
+        "",
+        'role="button" class="AddressListModal__search-result-item"',
+      ])
+        for (const cards of [
+          { late: card(called, marks, button(words)) },
+          { own: card(called, marks), add: button(words) },
+        ])
+          for (const map of [
+            "",
+            '<div class="gm-style" box="0 620 400 100"></div>',
+          ]) {
+            const name = `${words}, ${called}, ${marks}, ${Object.keys(cards)}, ${map}`;
+            assert.deepEqual(
+              go({ ...cards, map, stays: true }).pressed,
+              ["row"],
+              name,
+            );
+            // And the store's own step is still confirmed afterwards.
+            const { pressed, state } = go({ ...cards, next: step(google) });
+            assert.deepEqual(pressed, ["row", "confirm"], name);
+            assert.equal(state, "synced", name);
+          }
+  // What is only left over in the map's window, faded out, empty or under the map, holds nothing back.
+  const typed = (at: string, style = "") =>
+    `<input type="text" value="Sample Area, Sample City" box="${at}" style="${style}">`;
+  const result = (at: string, style = "") =>
+    `<div class="AddressListModal__search-result-item" box="${at}" style="${style}">Mum, ${address}</div>`;
+  const faded = "opacity:0;pointer-events:none";
+  const under = "20 200 340 40";
+  const beside = "20 535 340 20";
+  for (const next of [
+    step(google, undefined, typed(beside, faded) + result(beside, faded)),
+    step(`<div role="listbox" box="${under}"></div>${google}`),
+    step(typed(under) + google),
+  ]) {
+    const { pressed, state } = go({ next });
+    assert.deepEqual(pressed, ["row", "confirm"], next);
+    assert.equal(state, "synced", next);
+  }
+  // No map, other words, a list with rows, our search or a heading over saved addresses: not its map step. Nor is its
+  // question again.
+  for (const next of [
+    step(result(under) + google),
+    step(google, undefined, typed(beside)),
+    `<div role="dialog" box="0 300 400 500" style="${over}"><h2 box="20 310 300 30">Select your location</h2><button type="button" id="manual" box="20 460 300 40">Select manually</button></div>`,
+    step(""),
+    step(google, "Deliver here"),
+    step(google, "Use this location"),
+    step(google, undefined, '<h3 box="0 535 400 20">Saved addresses</h3>'),
+    step(
+      google,
+      undefined,
+      `<div class="AddressListModal__search-result-item" box="20 535 340 20">Mum, ${address}</div>`,
+    ),
+  ]) {
+    const { pressed, state } = go({ next });
+    assert.deepEqual(pressed, ["row"], next);
+    assert.equal(state, "manual", next);
+  }
+});
+
 test("JioMart's place is searched by area and city, and its first row of that name is taken and confirmed", () => {
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
   const rest = "Gurugram, Haryana, India";
@@ -6427,6 +6654,16 @@ test("a tick box, a switch, a form's send, an offer or a way out of the store is
       );
 });
 
+/** JioMart confirms on its map only: after our row its list and its search give way to one. */
+const listGoes = (provider: Provider) => ({
+  after: (id: string, document: Document) => {
+    const row = document.querySelector("#row");
+    if (provider !== "jiomart" || id !== "row" || !row) return;
+    document.querySelector("input")?.remove();
+    row.outerHTML = '<div class="gm-style" box="20 300 300 60"></div>';
+  },
+});
+
 test("BigBasket and JioMart confirm only a card that shows our place", () => {
   const sheet = (inside: string) =>
     `<div role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)"><input type="text" placeholder="Search delivery location" box="20 260 300 30">${inside}</div>`;
@@ -6435,21 +6672,20 @@ test("BigBasket and JioMart confirm only a card that shows our place", () => {
   const card = (words: string) =>
     `<div box="20 400 300 100"><p data-later box="20 400 300 30">${words}</p><button type="button" id="confirm" box="20 450 200 40">Confirm Location</button></div>`;
   for (const provider of ["bigbasket", "jiomart"] as const) {
-    assert.deepEqual(
+    const pressed = (words: string) =>
       setUp(
-        guestAt(provider) +
-          sheet(row(provider) + card("Sample Area, Sample City 400001")),
+        guestAt(provider) + sheet(row(provider) + card(words)),
         provider,
-      ).pressed,
+        undefined,
+        undefined,
+        listGoes(provider),
+      ).pressed;
+    assert.deepEqual(
+      pressed("Sample Area, Sample City 400001"),
       ["row", "confirm"],
       provider,
     );
-    assert.deepEqual(
-      setUp(sheet(row(provider) + card("Other Area, Sample City")), provider)
-        .pressed,
-      ["row"],
-      provider,
-    );
+    assert.deepEqual(pressed("Other Area, Sample City"), ["row"], provider);
   }
 });
 
@@ -6548,7 +6784,11 @@ test("a page held still under the map is no sheet: its footer's terms don't stop
   const ours = "Sample Area, Sample City 400001";
   const held = "position:fixed";
   for (const provider of ["bigbasket", "jiomart"] as const) {
-    const page = `<header box="0 0 400 60">${guestAt(provider)}<div ${headers[provider]} box="20 10 300 40">Deliver to 400002</div></header><footer box="0 780 400 20">Terms and policy <input type="checkbox"></footer><div box="0 0 400 800" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><div box="0 560 400 230"><p box="20 600 360 80">${ours}</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
+    const map =
+      provider === "jiomart"
+        ? '<div class="gm-style" box="0 60 400 480"></div>'
+        : "";
+    const page = `<header box="0 0 400 60">${guestAt(provider)}<div ${headers[provider]} box="20 10 300 40">Deliver to 400002</div></header><footer box="0 780 400 20">Terms and policy <input type="checkbox"></footer><div box="0 0 400 800" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)">${map}<div box="0 560 400 230"><p box="20 600 360 80">${ours}</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`;
     for (const root of [false, true])
       assert.deepEqual(
         setUp(listed(provider, ours), provider, undefined, undefined, {
@@ -6578,7 +6818,7 @@ test("a header that shows our PIN ends nothing while the store still asks to con
         after: (id, document) => {
           if (id === "row") {
             looks = 1;
-            document.body.innerHTML = `<header box="0 0 400 60">${guestAt(provider)}<div ${headers[provider]} box="20 10 300 40">Deliver to 400001</div></header><div id="map" box="0 60 400 740" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)"><p id="card" box="20 600 360 80">Loading</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div>`;
+            document.body.innerHTML = `<header box="0 0 400 60">${guestAt(provider)}<div ${headers[provider]} box="20 10 300 40">Deliver to 400001</div></header><div id="map" box="0 60 400 740" style="position:fixed;z-index:20;background-color:rgb(255, 255, 255)">${provider === "jiomart" ? '<p box="80 250 240 40">Please place pin in exact location</p>' : ""}<p id="card" box="20 600 360 80">Loading</p><button id="confirm" box="20 720 360 50">Confirm Location</button></div>`;
           } else document.getElementById("map")?.remove();
         },
         look: (document) => {
@@ -6603,7 +6843,13 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
   for (const provider of PROVIDERS_HERE) {
     for (const words of [ours, `Your order comes here: ${ours}`])
       assert.deepEqual(
-        setUp(card(provider, words), provider).pressed,
+        setUp(
+          card(provider, words),
+          provider,
+          undefined,
+          undefined,
+          listGoes(provider),
+        ).pressed,
         // Blinkit takes a row at once: a button that is left there is on a saved address.
         provider === "blinkit" ? rowAt(provider) : rowAt(provider, "confirm"),
         `${provider} ${words}`,
@@ -6620,7 +6866,13 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
       "Other Area, Other City 400002",
       `${ours}, not 400002`,
     ]) {
-      const result = setUp(card(provider, words), provider);
+      const result = setUp(
+        card(provider, words),
+        provider,
+        undefined,
+        undefined,
+        listGoes(provider),
+      );
       assert.deepEqual(result.pressed, rowAt(provider), `${provider} ${words}`);
       assert.equal(result.state, "manual", `${provider} ${words}`);
     }
@@ -7140,3 +7392,30 @@ for (const provider of ["instamart", "zepto"] as const)
         name,
       );
   });
+
+test("JioMart's question that opens as a dialog from the header is answered with 'Select manually'", () => {
+  const white = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
+  const ask = (mark: string) =>
+    `<div ${mark} id="ask" box="0 300 400 500" style="${white}"><h2 box="20 310 300 30">Select your location</h2><p box="20 350 300 30">Please enable location permission</p><button id="mine" box="20 400 300 40">Use my location</button><button id="manual" box="20 460 300 40">Select manually</button></div>`;
+  const picker = `<div role="dialog" id="picker" box="0 60 400 740" style="${white}"><p box="20 70 300 30">Select delivery location</p><input type="text" placeholder="Search for area, landmark or pincode" box="20 110 360 40"></div>`;
+  // Without the mark the question is answered, so this is about the mark alone.
+  for (const mark of ["", 'role="dialog"']) {
+    const { pressed } = setUp(
+      `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400001</div></header><main box="0 60 400 740"><p box="20 700 300 30">Milk ₹30</p></main>`,
+      "jiomart",
+      "DLF Phase 1, Gurugram",
+      undefined,
+      {
+        target: { pin: "122002" },
+        after: (id, document) => {
+          if (id === "open")
+            document.body.insertAdjacentHTML("beforeend", ask(mark));
+          if (id !== "manual") return;
+          document.querySelector("#ask")?.remove();
+          document.body.insertAdjacentHTML("beforeend", picker);
+        },
+      },
+    );
+    assert.deepEqual(pressed.slice(0, 2), ["open", "manual"], mark);
+  }
+});

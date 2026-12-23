@@ -153,6 +153,8 @@ async function inject(page, script) {
  * After our entry is tapped, BigBasket takes the place by itself (seen at the store on 23 Dec 2026). At Instamart that
  * moment was never seen; no confirm card was recorded at either. `card` is that made-up card, under a header that doesn't
  * say "Login": it may be a saved address, so its button stays the user's and the step has to end.
+ * JioMart shows its map with the pin's words and "Confirm Location" (seen at the store on 23 Dec 2026). There `card` is a
+ * button that comes in the window of the list instead.
  */
 const takesItself = (provider) =>
   provider === "bigbasket" || provider === "instamart";
@@ -187,7 +189,7 @@ async function locationReplay(page, provider, chip, url, card = false) {
     </div>${provider === "instamart" ? '<button data-testid="user-account-icon">Account</button>' : ""}`,
   );
   await page.evaluate(
-    ({ saved, header, later, direct }) => {
+    ({ saved, header, later, direct, mapStep }) => {
       const [open, choice, confirm] = document.querySelectorAll("button");
       const dialog = document.querySelector("[role=dialog]");
       window.steps = [];
@@ -208,8 +210,13 @@ async function locationReplay(page, provider, chip, url, card = false) {
       };
       choice.onclick = () => {
         window.steps.push("choose");
-        if (direct) take();
-        else confirm.hidden = false;
+        if (direct) return take();
+        // JioMart's list and search make way for its map, and only there "Confirm location" is pressed.
+        if (mapStep) {
+          document.querySelector("input").remove();
+          choice.outerHTML = `<p>Please place pin in exact location</p><p>${result}</p>`;
+        }
+        confirm.hidden = false;
       };
       confirm.onclick = () => {
         window.steps.push("confirm");
@@ -222,6 +229,7 @@ async function locationReplay(page, provider, chip, url, card = false) {
       direct,
       // What stood there before the typing is no result at these stores.
       later: ["instamart", "zepto", "blinkit", "bigbasket"].includes(provider),
+      mapStep: provider === "jiomart" && !card,
       header: named
         ? `${locality}, India`
         : provider === "instamart"
@@ -1423,8 +1431,8 @@ for (const engine of [chromium, webkit]) {
         page.setDefaultTimeout(12000);
         await replay(page, store);
       });
-    for (const { store, chip, href } of stores.filter((s) =>
-      takesItself(s.store),
+    for (const { store, chip, href } of stores.filter(
+      (s) => takesItself(s.store) || s.store === "jiomart",
     ))
       await t.test(
         `${store}: a card after our entry is the user's`,
