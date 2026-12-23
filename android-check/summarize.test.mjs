@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { judge, parse } from "./summarize.mjs";
+import { crash, hidden, judge, parse } from "./summarize.mjs";
 
 const runs = (location, search, ms = 1200) =>
   [1, 2, 3]
@@ -19,14 +19,36 @@ test("location results are judged by what each build should do", () => {
   assert.equal(verdict("", "confirmed"), "NOT RUN");
 });
 
-test("an address change passes only if it happened and nothing was lost", () => {
+test("a fixture check passes only if it acted and nothing was lost", () => {
   const pushed = "PUSHED same-location https://blinkit.com/\n".repeat(3);
   const ok = `${runs("confirmed", "found")}\n${pushed}`;
   assert.equal(verdict(ok, "push"), "PASS");
   assert.equal(verdict(runs("confirmed", "found"), "push"), "NOT RUN");
-  assert.equal(verdict(`${runs("timed_out", "not_run")}\n${pushed}`, "push"), "FAIL");
+  assert.equal(
+    verdict(`${runs("timed_out", "not_run")}\n${pushed}`, "push"),
+    "FAIL",
+  );
   assert.equal(
     verdict(`${ok}\n${"LOAD https://blinkit.com/\n".repeat(4)}`, "push"),
     "FAIL",
+  );
+  assert.equal(
+    verdict(`${ok}\nAPP later store=blinkit run=1 retry`, "push"),
+    "FAIL",
+  );
+});
+
+test("a crash with no line afterwards means the app closed", () => {
+  assert.equal(crash("APP crash run=1 crashing")[0], "3a FAIL");
+  const three = [1, 2, 3]
+    .map(
+      (run) =>
+        `APP crash run=${run} crashing\nAPP crash run=${run} reported=3 back=3 backMs=900`,
+    )
+    .join("\n");
+  assert.equal(crash(three)[0], "3a PASS");
+  assert.equal(
+    hidden("APP hidden run=1 before=8 covered=10 ms=10000")[0],
+    "4 FAIL",
   );
 });

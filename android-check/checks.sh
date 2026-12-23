@@ -1,14 +1,17 @@
 #!/bin/bash
-# The checks, in order, on the booted emulator. Verdicts go to <results>/summary.txt.
-# Usage: android-check/checks.sh <results-dir>   (after prepare.sh made .builds/fix and .builds/old)
+# The chosen checks on the booted emulator. Verdicts go to <results>/summary.txt.
+# Usage: android-check/checks.sh <results-dir> <groups: 1b,events,2a,2b,after,1c,3,4>
+#        (after prepare.sh made .builds/fix, and .builds/old for 1b)
 set -uo pipefail
 out=${1:?results directory}
+groups=,${2:?groups},
 mkdir -p "$out"
 export MOCK_ROOT=$PWD/.builds/fix
 all=blinkit,zepto,instamart,bigbasket,amazon-now,flipkart-minutes,jiomart
 three=blinkit,zepto,instamart
 metro=""
 
+wanted() { [[ "$groups" == *",$1,"* ]]; }
 stop_metro() {
   [[ -n "$metro" ]] && kill "$metro" 2>/dev/null
   pkill -f "expo/bin/cli start" 2>/dev/null
@@ -35,41 +38,59 @@ start_metro() {
   tail -n 30 "$out/../metro-$1.log"
 }
 say() { tee -a "$out/summary.txt"; }
-check() {
-  local name=$1 kind=$2 stores=$3 log=$4
-  node android-check/summarize.mjs "$name" "$kind" "$stores" "$log" | say
-}
-probe_report() {
-  # 1a: the exact address a message names, and the order of the library's events.
-  local log=$1 origin=http://127.0.0.1:9089 urls
-  urls=$(grep -E "^APP probe run=[0-9]+ message " "$log" | sed -E 's/.* url=([^ ]*) data=.*/\1/' | sort | uniq -c | tr -s ' ' | tr '\n' ';')
-  if [[ -z "$urls" ]]; then
-    echo "1a NOT RUN no message arrived" | say
-  elif [[ $(grep -cE "^APP probe run=[0-9]+ message url=$origin data=hello$" "$log") == 3 ]]; then
-    echo "1a PASS message urls (count url):$urls" | say
-  else
-    echo "1a FAIL message urls (count url):$urls" | say
-  fi
-  echo "library events, run 1:" | say
-  grep -E "^APP probe run=1 " "$log" | sed -e 's/^APP probe run=1 /  /' -e "s#$origin##g" | say
+report() { node android-check/summarize.mjs "$@" | say; }
+# fixture <group> <mode> <what must happen> [stores] [actions per run] [loads per run] [linger ms]
+fixture() {
+  local stores=${4:-$three} log="$out/$1-$2.log"
+  CHECK_STORES=$stores CHECK_PUSH=$2 CHECK_LINGER=${7:-0} bash android-check/run.sh "$log"
+  report "$1 $2 ($3)" push "$stores" "$log" "${5:-1}" "${6:-1}"
 }
 
 echo "emulator result, not a phone" | say
-echo "with-fix $(git -C .builds/fix rev-parse HEAD)  without-fix $(git -C .builds/old rev-parse HEAD)" | say
+echo "checked build $(git -C .builds/fix rev-parse HEAD)" | say
+[[ -d .builds/old ]] && echo "without-fix build $(git -C .builds/old rev-parse HEAD)" | say
+
+if wanted 1b; then
+  start_metro fix
+  CHECK_STORES=$all bash android-check/run.sh "$out/1b-with-fix.log"
+  report "1b with-fix (location confirmed within 20 s)" confirmed "$all" "$out/1b-with-fix.log"
+  start_metro old
+  CHECK_STORES=$all bash android-check/run.sh "$out/1b-without-fix.log"
+  report "1b without-fix (location times out)" timed_out "$all" "$out/1b-without-fix.log"
+fi
 
 start_metro fix
-CHECK_STORES=$all CHECK_PROBE=1 bash android-check/run.sh "$out/1b-with-fix.log"
-check "1b with-fix (location confirmed within 20 s)" confirmed "$all" "$out/1b-with-fix.log"
-
-start_metro old
-CHECK_STORES=$all bash android-check/run.sh "$out/1b-without-fix.log"
-check "1b without-fix (location times out)" timed_out "$all" "$out/1b-without-fix.log"
-
-start_metro fix
-for mode in same-location moved-location same-search; do
-  CHECK_STORES=$three CHECK_PUSH=$mode bash android-check/run.sh "$out/2a-$mode.log"
-  check "2a $mode (confirmed and found, one load each)" push "$three" "$out/2a-$mode.log"
-done
+if wanted events; then
+  CHECK_JOB=events bash android-check/run.sh "$out/events.log"
+  report "library events (react-native-webview $(node -p "require('./.builds/fix/apps/mobile/package.json').dependencies['react-native-webview']"))" events - "$out/events.log"
+fi
+if wanted 2a; then
+  fixture 2a same-location "pushState to the same address before the reply"
+  fixture 2a hash-location "hash change before the reply"
+  fixture 2a same-search "pushState to the same address before the reply"
+  fixture 2a query-search "pushState to a new query before the reply"
+  # Last, because each lost reply takes three store timeouts to show.
+  fixture 2a query-location "pushState to a new query before the reply"
+fi
+if wanted 2b; then
+  fixture 2b reload-location "reload: old reply refused, new one counts" "" 1 2
+  fixture 2b reload-search "reload: old reply refused, new one counts" "" 1 2
+fi
+if wanted after; then
+  fixture after after-location "new address right after the reply" "" 1 1 4000
+  fixture after after-search "new address right after the reply" "" 1 1 4000
+fi
+if wanted 1c; then
+  fixture 1c code-location+search "another job's code is refused" "" 2
+  fixture 1c origin-location "right code from another origin's frame is refused"
+  fixture 1c origin-search "right code from another origin's frame is refused"
+fi
+if wanted 3; then
+  CHECK_JOB=crash bash android-check/run.sh "$out/3.log"
+  report "crash of one of three pages" crash - "$out/3.log"
+fi
+if wanted 4; then
+  CHECK_JOB=hidden bash android-check/run.sh "$out/4.log"
+  report "page behind a full-screen Modal" hidden - "$out/4.log"
+fi
 stop_metro
-
-probe_report "$out/1b-with-fix.log"

@@ -59,7 +59,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 110
     env:
-      FIX: 715f62f5196d38ffce00975d96f40503097da1c0
       OLD: 04a1af2d8b3c3bf8aba439cfd1d59542870d0cfe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,11 +82,15 @@ jobs:
         timeout-minutes: 2
         run: node --test android-check/summarize.test.mjs
 
-      - name: Prepare both builds
+      # android-check/target names the commit and the checks; rerun.sh writes it.
+      - name: Prepare the builds
         timeout-minutes: 15
         run: |
-          bash android-check/prepare.sh fix "$FIX"
-          bash android-check/prepare.sh old "$OLD"
+          read -r sha groups <android-check/target
+          sha=$(git rev-parse --verify "$sha^{commit}")
+          { echo "FIX=$sha"; echo "CHECK_GROUPS=$groups"; } >>"$GITHUB_ENV"
+          bash android-check/prepare.sh fix "$sha"
+          if [[ ",$groups," == *,1b,* ]]; then bash android-check/prepare.sh old "$OLD"; fi
 
       - name: APK cache key
         id: key
@@ -138,7 +141,7 @@ jobs:
 
       - name: Checks
         timeout-minutes: 75
-        run: bash android-check/checks.sh "$RUNNER_TEMP/results"
+        run: bash android-check/checks.sh "$RUNNER_TEMP/results" "$CHECK_GROUPS"
 
       - name: Upload results
         if: always()

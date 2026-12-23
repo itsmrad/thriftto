@@ -1,11 +1,12 @@
 #!/bin/bash
 # One app launch against the mock stores, on a booted emulator with outside addresses blocked.
 # Needs Metro on 8081 and MOCK_ROOT (the checkout whose mock pages are served).
-# Usage: CHECK_STORES=a,b [CHECK_PROBE=1] [CHECK_PUSH=mode] android-check/run.sh <results-file>
+# Usage: [CHECK_JOB=stores|events|crash|hidden] [CHECK_STORES=a,b] [CHECK_PUSH=mode]
+#        [CHECK_LINGER=ms] android-check/run.sh <results-file>
 set -uo pipefail
 export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
 export CHECK_LOG=${1:?results file}
-: "${MOCK_ROOT:?}" "${CHECK_STORES:?}"
+: "${MOCK_ROOT:?}"
 : >"$CHECK_LOG"
 
 node android-check/server.mjs >"${CHECK_LOG%.log}.server-error.txt" 2>&1 &
@@ -17,7 +18,7 @@ diagnose() {
   timeout 30 adb logcat -d -t 400 ReactNativeJS:V ReactNative:V AndroidRuntime:E '*:S' |
     tail -n 60 | cut -c1-300 | sed -E -f android-check/public-log.sed
   echo "--- results so far"
-  tail -n 20 "$CHECK_LOG"
+  tail -n 20 "$CHECK_LOG" | cut -c1-300
   cat "${CHECK_LOG%.log}.server-error.txt"
   timeout 30 adb exec-out screencap -p >"${CHECK_LOG%.log}.png"
 }
