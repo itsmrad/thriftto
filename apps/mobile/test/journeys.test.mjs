@@ -311,7 +311,7 @@ const unproven = JSON.stringify({
   diagnostic: { cards: 0, reason: "searchIncomplete", facts: "offers" },
 });
 
-test("a page that may be a sign-in wall didn't load: never no matches, and its store can be opened from there", async (t) => {
+test("a possible sign-in wall is unreadable and the store can be opened from there", async (t) => {
   const ui = await launch(t);
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
@@ -321,13 +321,13 @@ test("a page that may be a sign-in wall didn't load: never no matches, and its s
   assert.match(ui.text(), /Not compared: 6 stores/);
   assert.deepEqual(claims(ui), []);
   // From the results.
-  await ui.press(/^Zepto: The store page didn’t load/);
+  await ui.press(/^Zepto: couldn’t read this store’s results/);
   assert.ok(uris(ui).some((uri) => uri.startsWith("https://www.zepto.com/")));
   ui.label("Done with Zepto");
   await ui.press("Close Zepto");
   // From the store list, for the check again and as the store's own page.
   await openStores(ui);
-  await ui.press(/^Zepto, The store page didn’t load/);
+  await ui.press(/^Zepto, Couldn’t read this store’s results/);
   ui.label("Done with Zepto");
   await ui.press("Close Zepto");
   if (!has(ui, "Close store list")) await openStores(ui);
@@ -1239,9 +1239,9 @@ test("a connected store that answered with an error says why, never Connected", 
       diagnostic: { cards: 0, reason: "parserError" },
     }),
   );
-  ui.label("Blinkit: The store page didn’t load");
+  ui.label("Blinkit: couldn’t read this store’s results. Opens Blinkit.");
   await ui.press(/^Connect your stores\./);
-  ui.label(/^Blinkit, The store page didn’t load/);
+  ui.label(/^Blinkit, Couldn’t read this store’s results/);
 });
 
 test("a sign-in check with no clear answer says it couldn't tell, and a later answer replaces that", async (t) => {
