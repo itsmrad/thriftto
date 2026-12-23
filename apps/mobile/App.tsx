@@ -1956,15 +1956,13 @@ function Compare() {
               }
               unverified={(state, outcome, answer) => {
                 if (syncRun.current !== runId) return;
-                if (
-                  !retry &&
-                  (outcome?.status === "timed_out" ||
-                    outcome?.status === "no_results" ||
-                    (outcome?.status === "attention" &&
-                      ((outcome.reason === "error" && !outcome.busy) ||
-                        outcome.reason === "unreadable")))
-                )
-                  return complete(true);
+                // Only a store that never answered gets a second round: the same answer isn't loaded twice.
+                const silent =
+                  outcome?.status === "timed_out" ||
+                  (outcome?.status === "attention" &&
+                    outcome.reason === "error" &&
+                    !outcome.busy);
+                if (silent && !retry) return complete(true);
                 if (recheck) {
                   noteStop(provider, outcome);
                   if (!answer && typeof state !== "object")

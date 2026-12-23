@@ -1232,9 +1232,12 @@ export function StorePage({
                 (state === "unknown" &&
                   addressUrl === page.uri &&
                   // On the open page the user first gets the chance to set the place.
-                  (background ||
-                    saidDone.current ||
-                    page.provider === "instamart"))
+                  (saidDone.current ||
+                    page.provider === "instamart" ||
+                    // Prices prove no place. Without one to read there is nothing the user could say yes to, or see is wrong.
+                    (background &&
+                      placeOf(page.provider, header.current, { pin, locality })
+                        .says !== "nothing")))
               ) {
                 dropRefusal?.();
                 finish(state === "unknown");
