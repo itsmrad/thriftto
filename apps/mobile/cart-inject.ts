@@ -64,6 +64,8 @@ function post(message: Record<string, unknown>, before = "") {
     before + JSON.stringify({ type: "thriftto-cart", ...message }),
   );
 }
+const postAway = () =>
+  post({ status: "failed", reason: "another_place", added }, ELSEWHERE);
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -895,11 +897,15 @@ async function tap(
 async function run(id: string, quantity: number, expected: string) {
   const ready = await until(() => {
     if (pageState(0) !== "ok") return "blocked";
+    // No price is read, and so none is told, while the header shows another place.
+    const away = lookAway();
+    if (away !== undefined) return away >= SURE_MS ? "away" : undefined;
     return target(id);
   }, SETTLE_MS);
   if (!active()) return;
   const page = pageState(0);
   if (page !== "ok") return post({ status: "attention", page, added: 0 });
+  if (ready === "away") return postAway();
   if (!ready || ready === "blocked") {
     if (__DEV__) traceTarget(id, "before");
     return post({ status: "failed", reason: "price_unreadable", added: 0 });
@@ -919,11 +925,7 @@ async function run(id: string, quantity: number, expected: string) {
   while (added < quantity) {
     // Nothing goes into a basket for another place.
     for (let away = lookAway(); away !== undefined; away = lookAway()) {
-      if (away >= SURE_MS)
-        return post(
-          { status: "failed", reason: "another_place", added },
-          ELSEWHERE,
-        );
+      if (away >= SURE_MS) return postAway();
       await sleep(250);
       if (!active()) return;
     }

@@ -201,6 +201,30 @@ test("a header that turns to another place after the first price still takes the
   assert.ok(turns.ms <= 8_500, "and the search doesn't wait for ever");
 });
 
+test("at the deadline no price goes out under another place, and a short look still marks nothing", async (t) => {
+  // The header turns less than two seconds before the search must answer.
+  for (const provider of readable)
+    for (const from of [500, 800, 950]) {
+      const { away, report, ms } = await read(t, {
+        provider,
+        settle: 1_000,
+        header: (now) => (now < from ? ours : other),
+      });
+      assert.ok(ms <= 1_100, `answers at the deadline: ${ms}`);
+      assert.deepEqual(report.candidates, [], `${provider}, from ${from} ms`);
+      assert.equal(report.diagnostic.reason, "searchIncomplete");
+      assert.equal(away, false);
+    }
+  for (const header of [() => ours, () => undefined]) {
+    const { report } = await read(t, {
+      provider: "zepto",
+      settle: 1_000,
+      header,
+    });
+    assert.equal(report.candidates.length, 1);
+  }
+});
+
 test("a header that can't be seen is no other place", async (t) => {
   for (const header of [
     `<span class="clear">${other}</span>`,
@@ -232,6 +256,25 @@ test("nothing is pressed for a basket whose page shows another place", async (t)
     reason: "another_place",
     added: 0,
   });
+  // Nor is the price there told as a new one that the user could take over.
+  const dearer = await read(t, {
+    provider,
+    header: () => other,
+    add: { ...add, priceInr: "26" },
+  });
+  assert.equal(dearer.away, true);
+  assert.deepEqual(dearer.report, away.report);
+  // At the user's own place it still is.
+  const here = await read(t, {
+    provider,
+    header: (ms) => (ms < 600 ? other : ours),
+    add: { ...add, priceInr: "26" },
+  });
+  assert.deepEqual(
+    [here.report.status, here.report.priceInr, here.away],
+    ["price_changed", "27", false],
+  );
+  assert.ok(here.ms >= 600, "but only once the header is right");
   for (const header of [
     () => ours,
     () => undefined,

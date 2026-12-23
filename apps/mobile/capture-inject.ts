@@ -63,11 +63,27 @@ function current() {
   return destinations.includes(location.href) && document === initialDocument;
 }
 
+/** The time is up while the header shows another place, but not for long enough to be sure: then the search is unfinished. */
+function unpriced(message: string) {
+  const report = JSON.parse(message);
+  return report.candidates?.length
+    ? JSON.stringify({
+        ...report,
+        candidates: [],
+        diagnostic: { cards: 0, reason: "searchIncomplete" },
+      })
+    : message;
+}
+
 function post(message: string) {
   observer?.disconnect();
-  const away = lookAway() ?? 0;
+  const away = lookAway();
   view.ReactNativeWebView?.postMessage(
-    away >= SURE_MS ? ELSEWHERE + message : message,
+    away === undefined
+      ? message
+      : away >= SURE_MS
+        ? ELSEWHERE + message
+        : unpriced(message),
   );
 }
 
