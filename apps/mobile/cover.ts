@@ -131,20 +131,39 @@ function layers(holds: (element: Element) => boolean) {
   return found;
 }
 
+/** What a store promises: "Free delivery above ₹199", "₹5 off", "₹199 free". The digits can stand in a part of their own. */
+const promise =
+  /\b(?:above|over|save|minimum)\s*₹\s*[\d,.]*|₹\s*[\d,.]*\s*(?:off|cashback|free(?! delivery))\b/gi;
+const priced = (text = "") => text.replace(promise, "").includes("₹");
+/**
+ * What stands for a product: a price in its own text, as "₹27", "₹27 (₹5 off)" or a "₹" before the number's own
+ * part. Instamart writes its prices without a "₹", so there the words of a card count.
+ */
+function product(el: Element) {
+  if (el.closest('[data-testid^="item-collection-card"]'))
+    return !el.childElementCount && !!el.textContent?.trim();
+  const own = [...el.childNodes]
+    .filter(({ nodeType }) => nodeType === 3)
+    .map(({ textContent }) => textContent)
+    .join(" ");
+  // The words of a promise can stand around the amount.
+  return priced(own) && priced(el.parentElement?.textContent ?? own);
+}
+const products = () => shown("body *").filter(product);
+
 /** The layers that lie over the page's prices or, where there are none, over its words. */
 export function pageLayers() {
   if (!measurable() || !layers(() => false).length) return [];
-  const leaves = [...document.body.querySelectorAll("*")].filter(
-    (el) => !el.childElementCount && el.textContent?.trim(),
-  );
-  const prices = leaves.filter(
-    (el) => el.textContent?.includes("₹") && visible(el),
-  );
-  const parts = prices.length ? prices : leaves.filter(visible);
+  const priced = products();
+  const parts = priced.length
+    ? priced
+    : shown("body *").filter(
+        (el) => !el.childElementCount && el.textContent?.trim(),
+      );
   /** The page itself: it holds most of the prices or, without any, the search. */
   const page = (el: Element) =>
-    prices.length
-      ? prices.filter((price) => el.contains(price)).length * 2 > prices.length
+    priced.length
+      ? priced.filter((price) => el.contains(price)).length * 2 > priced.length
       : !!el.querySelector(
           'input[type="search"],[role="searchbox"],[role="search"]',
         );
@@ -156,16 +175,39 @@ export function pageLayers() {
   return [...new Set(roots)];
 }
 
-/** Whether a layer lies on words of the page. */
-function hides(layer: Element) {
-  const painted = layers(() => false)
+const landmarks =
+  'header,nav,main,footer,[role="banner"],[role="navigation"],[role="main"]';
+/**
+ * A store can place its list below the header, or its whole app over a few words of the document. A layer that
+ * starts further down is a sheet, and so is one that lies on as many products as it holds or on
+ * anything else of the page without being the whole app. An amount beside the
+ * layer or on top of it, as the cart's, says nothing.
+ */
+export function ownPage(layer: Element) {
+  const surfaces = layers(() => false)
     .map(({ paint }) => paint)
     .filter((paint) => layer.contains(paint));
-  return shown("body *").some((el) => {
-    if (el.childElementCount || !el.textContent?.trim() || layer.contains(el))
-      return false;
+  const words = shown("body *").filter(
+    (el) => !el.childElementCount && el.textContent?.trim(),
+  );
+  // A field or an icon counts only on a page without a word.
+  const parts = words.length
+    ? words
+    : shown("body *").filter((el) => el.matches("input,textarea,button"));
+  const top = Math.min(
+    ...[...surfaces, ...parts.filter((el) => layer.contains(el))]
+      .map((el) => el.getBoundingClientRect())
+      // Words for a screen reader alone take one pixel.
+      .filter(
+        ({ width, height, bottom }) => width > 1 && height > 1 && bottom > 0,
+      )
+      .map((box) => box.top),
+  );
+  if (top > innerHeight / 5) return false;
+  const behind = (el: Element) => {
+    if (layer.contains(el)) return false;
     const [x, y] = middle(el);
-    return painted.some((paint) => {
+    return surfaces.some((paint) => {
       const box = paint.getBoundingClientRect();
       return (
         x >= box.left &&
@@ -175,28 +217,17 @@ function hides(layer: Element) {
         over(paint, el)
       );
     });
-  });
+  };
+  if (!parts.some(behind)) return true;
+  const sold = products();
+  const hidden = sold.filter(behind).length;
+  const marks = shown(landmarks);
+  return (
+    (!hidden || sold.filter((el) => layer.contains(el)).length > hidden) &&
+    marks.length > 0 &&
+    marks.every((el) => layer.contains(el))
+  );
 }
-
-const landmarks =
-  'header,nav,main,footer,[role="banner"],[role="navigation"],[role="main"]';
-/** Words such as "Free delivery above ₹199": no product's price. */
-const promise = /\b(?:free|above|over|off|save|minimum)\b/i;
-/**
- * A store can place its list below the header, or its whole app over a few words of the document. Once a product
- * stands beside it, a layer is a sheet.
- */
-export const ownPage = (layer: Element) =>
-  !shown("body *").some(
-    (el) =>
-      !el.childElementCount &&
-      el.textContent?.includes("₹") &&
-      !promise.test(el.textContent) &&
-      !layer.contains(el),
-  ) &&
-  (!hides(layer) ||
-    (shown(landmarks).length > 0 &&
-      shown(landmarks).every((el) => layer.contains(el))));
 
 /** The outermost placed boxes with words that lie on a layer: a sheet beside what dims the page for it. */
 export function sheetsOn(layer: Element) {
@@ -250,7 +281,8 @@ export function covers(dialog: Element) {
 /**
  * Whether a control may be pressed or typed in. It must be on top at its own middle, and nothing that covers
  * the page may lie over it: no sheet, whatever it is, and nothing that dims the page and lets taps through.
- * A control on the sheet itself is free. Without a layout there is nothing to measure.
+ * A control on the sheet itself is free, and one beside the store's own list. Without a layout there is nothing to
+ * measure.
  */
 export function pressable(control: Element) {
   if (!measurable()) return true;
@@ -261,8 +293,8 @@ export function pressable(control: Element) {
     onScreen(at) &&
     control.contains(document.elementFromPoint(...at)) &&
     !shown(dialogs).some((dialog) => over(dialog, control) && covers(dialog)) &&
-    !layers((el) => el.contains(control)).some(({ paint }) =>
-      over(paint, control),
+    !layers((el) => el.contains(control)).some(
+      ({ root, paint }) => over(paint, control) && !ownPage(root),
     )
   );
 }
