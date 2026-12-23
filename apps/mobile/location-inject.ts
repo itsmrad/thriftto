@@ -11,6 +11,8 @@ type Target = {
   locality: string;
   url: string;
   token: string;
+  /** Android: sends under the code of the moment. */
+  say?: (state: string) => void;
   check: boolean;
   hasPoint?: boolean;
   shared?: string;
@@ -569,6 +571,7 @@ function sync() {
   let ticks = 0;
   let previous = "";
   function post(state: string) {
+    if (target.say) return target.say(state);
     (
       window as Window & {
         ReactNativeWebView?: { postMessage: (value: string) => void };

@@ -33,6 +33,8 @@ import {
   minutesLocationGate,
   nowListing,
   openStoreControl,
+  pageDocument,
+  renewable,
   searchDestinations,
   signInRedirect,
   visibleDecision,
@@ -467,6 +469,7 @@ export function StorePage({
     pin &&
     page.uri === (ADDRESS_PAGES[page.provider] ?? STORES[page.provider].start);
   const channel = useRef("");
+  const [identity] = useState(() => pageDocument(randomUUID));
   const activeUrl = useRef(page.uri);
   const ownAddress = useRef(page.uri);
   // The sign-in check has two answers. Without one in time, the page says it couldn't tell.
@@ -600,7 +603,7 @@ export function StorePage({
       setNotice(`Checking ${locality} on ${name}…`);
     }
     storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
+      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
   useEffect(() => {
@@ -729,7 +732,17 @@ export function StorePage({
               injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
               geolocationEnabled: false,
             }),
-          onLoadStart: () => {
+          onLoadStart: function begin({ nativeEvent }, same?: boolean) {
+            if (same) return;
+            if (sync && !design.ios && same === undefined) {
+              const from =
+                nativeEvent.url === activeUrl.current && channel.current;
+              if (from) channel.current = randomUUID();
+              const code = from ? { from, to: channel.current } : undefined;
+              const decided = (is: boolean) => begin({ nativeEvent }, is);
+              identity.ask(storefront.current, page.uri, code, code && decided);
+              if (code) return;
+            }
             dropSignIn();
             setLoaded(false);
             if (page.provider === "instamart" && channel.current)
@@ -754,6 +767,7 @@ export function StorePage({
             onMessage: ({
               nativeEvent,
             }: NativeEvent<{ data: string; url: string }>) => {
+              if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
               if (
                 background &&
                 nativeEvent.data === "thriftto-location-ready"
@@ -868,7 +882,8 @@ export function StorePage({
             setSyncing(false);
             pause();
           },
-          onLoad: (event) => {
+          onLoad: function load(event) {
+            if (identity.wait(() => load(event))) return;
             noteSignIn(event.nativeEvent.url);
             if (settled.current) return;
             if (
@@ -1264,6 +1279,8 @@ function JobPage({
   }, [job]);
   const started = useRef<string | undefined>(undefined);
   const injectedCart = useRef(false);
+  const [identity] = useState(() => pageDocument(randomUUID));
+  const injected = useRef<typeof channel>(undefined);
   const reloaded = useRef(false);
   const canReload = (url: string) =>
     (!!atDocumentEnd ||
@@ -1311,13 +1328,17 @@ function JobPage({
   }
   useEffect(() => () => channel.invalidate(), [channel]);
   function inject(url: string) {
+    if (identity.wait(() => inject(url))) return;
     if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
+    // Android: this document already has the script.
+    if (!design.ios && injected.current === channel) return;
     if (!started.current || !channel.commit(url)) return reject(url);
     const code =
       job.kind === "cart"
         ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
         : searchScript(job);
     injectedCart.current = job.kind === "cart";
+    injected.current = channel;
     // Said before the script goes in: until then nothing on the page can have been tapped.
     if (job.kind === "cart")
       report(job.id, { type: "loading", url: job.url, switched: true });
@@ -1356,7 +1377,18 @@ function JobPage({
         ? s.lazyListing
         : StyleSheet.absoluteFill,
     style: StyleSheet.absoluteFill,
-    onLoadStart: ({ nativeEvent }) => {
+    onLoadStart: function begin({ nativeEvent }, same?: boolean) {
+      if (same) started.current = nativeEvent.url;
+      if (same) return;
+      if (same === false) injected.current = undefined;
+      else if (!design.ios && channel.allows(nativeEvent.url)) {
+        const decided = started.current
+          ? (is: boolean) => begin({ nativeEvent }, is)
+          : undefined;
+        const code = channel.renew(randomUUID());
+        identity.ask(web.current, job.url, code, decided);
+        if (decided) return;
+      }
       if (canReload(nativeEvent.url) && channel.allows(nativeEvent.url)) {
         reloaded.current = true;
         if (job.kind === "search")
@@ -1401,6 +1433,7 @@ function JobPage({
     onOpenWindow: () => reject(),
     onLoad: ({ nativeEvent }) => inject(nativeEvent.url),
     onMessage: ({ nativeEvent }) => {
+      if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
       if (!started.current) return;
       const data = channel.accept(
         nativeEvent.url,
