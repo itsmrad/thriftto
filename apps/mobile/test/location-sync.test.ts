@@ -2562,3 +2562,47 @@ test("under a sheet over the page a place is never taken and never left unproven
     );
   }
 });
+
+test("a Login link in a list placed below the header leaves a place that matches proven, at every store", () => {
+  const look = (provider: Provider, header: string, check: boolean) => {
+    const page = layout(
+      `<header box="0 0 400 60">${header}</header><div box="0 60 400 740" style="position:fixed;background-color:rgb(255, 255, 255)"><a href="/login" box="20 80 100 30">Login</a><a href="/cart" box="140 80 100 30">Cart</a></div>`,
+    );
+    const posted: string[] = [];
+    const window = {
+      ReactNativeWebView: { postMessage: (text: string) => posted.push(text) },
+    };
+    runInNewContext(locationScript, {
+      ...page,
+      window,
+      top: window,
+      location: { href: "https://example.com/", pathname: "/" },
+      target: {
+        provider,
+        pin: "122009",
+        locality: "Sector 5, Gurugram",
+        url: "https://example.com/",
+        token: "test",
+        check,
+      },
+      setTimeout: (fn: () => void) => fn(),
+    });
+    return posted.at(-1)?.replace("thriftto-location:test:", "");
+  };
+  const place = 'box="20 10 300 40">Sector 5, Gurugram, Haryana 122009</div>';
+  for (const [provider, chip] of Object.entries({
+    blinkit: 'class="LocationBar__Container"',
+    zepto: 'data-testid="user-address"',
+    instamart: 'data-testid="address-bar"',
+    bigbasket: 'data-testid="addressDropdown"',
+    jiomart: 'class="DeliverySection__addressCntAndDropdown"',
+    "amazon-now": 'data-testid="delivery-address"',
+    "flipkart-minutes": 'data-testid="delivery-pincode"',
+  }))
+    for (const check of [true, false])
+      assert.equal(
+        look(provider as Provider, `<div ${chip} ${place}`, check),
+        "synced",
+        `${provider} ${check}`,
+      );
+});
