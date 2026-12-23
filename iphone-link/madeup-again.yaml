@@ -1,8 +1,6 @@
 appId: host.exp.Exponent
 ---
-- tapOn:
-    text: "Open"
-    optional: true
+- runFlow: open.yaml
 - extendedWaitUntil:
     visible: "Search groceries"
     timeout: 60000
