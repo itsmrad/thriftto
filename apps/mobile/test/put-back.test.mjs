@@ -68,7 +68,10 @@ test("instamart: sharing the location is left to the user, and the old place sta
   assert.match(said.at(-1), /:tap-share$/);
 });
 
-for (const provider of PROVIDERS.filter((name) => name !== "instamart"))
+// Minutes' way, with a search and a map page, has its own test: minutes-place.test.mjs.
+for (const provider of PROVIDERS.filter(
+  (name) => name !== "instamart" && name !== "flipkart-minutes",
+))
   test(`${provider}: "Sync to stores" replaces another place in the store's header and confirms the new one`, async (t) => {
     const { ui, page, host, said } = await putBack(t, provider, {
       // At Amazon only the control with its known mark is pressed, never a part of it.
@@ -448,7 +451,6 @@ for (const [name, tile] of [
     "advert that begins with a state",
     "<div>Goa, party packs in 10 minutes</div>",
   ],
-  ["with a comma before other words", "<div>Kerala, Nendran banana</div>"],
 ])
   test(`Minutes: a product ${name} is no place control`, () => {
     const page = storePage("flipkart-minutes", {

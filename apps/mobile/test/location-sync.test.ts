@@ -28,7 +28,7 @@ const named = `${area.locality}, Sample City`;
 
 /** Instamart's search results stand there only once something is typed. The answer puts them back. */
 function resultsLater(provider: Provider, root: ParentNode, rows: string) {
-  if (!["instamart", "jiomart"].includes(provider)) return () => {};
+  if (!["instamart", "zepto", "jiomart"].includes(provider)) return () => {};
   const waiting = [...root.querySelectorAll(rows)].map((el) => {
     const nodes = [...el.childNodes];
     el.replaceChildren();
@@ -539,7 +539,7 @@ test("Minutes hours take precedence over a location picker", () => {
   ]);
 });
 
-test("Minutes preview leaves a guest to set the place and selects an exact saved address", () => {
+test("Minutes preview leaves a guest to set the place and never presses a saved address", () => {
   assert.deepEqual(run("flipkart-minutes", "preview-ambiguous"), [
     "thriftto-location:test:manual",
   ]);
@@ -547,8 +547,7 @@ test("Minutes preview leaves a guest to set the place and selects an exact saved
     "thriftto-location:test:manual",
   ]);
   assert.deepEqual(run("flipkart-minutes", "preview-saved"), [
-    "select",
-    "thriftto-location:test:synced",
+    "thriftto-location:test:manual",
   ]);
 });
 
@@ -1026,12 +1025,74 @@ test("a row of Zepto's is read whole: marked words, cut names, stop words and wh
     assert.deepEqual(zeptoList([ours], { then }), ["open", "row 0", "manual"]);
 });
 
-test("Zepto's list is left to the user, with its page open, unless exactly one row is ours", () => {
+test("of several rows of Zepto's with our area's exact name in our city the first one is pressed", () => {
+  const place = {
+    locality: "DLF Phase 1, Gurugram",
+    pin: "122002",
+    after: "DLF Phase 1, Gurugram",
+  };
+  const same = [
+    zeptoRow("DLF PHASE 1", "Sector 26, Gurugram, Haryana"),
+    zeptoRow("DLF Phase 1", "Block B, Gurugram, Haryana"),
+    zeptoRow("DLF phase 1", "Gurugram, Haryana"),
+  ];
+  const wrong = [
+    zeptoRow("DLF Phase 1 Market", "Gurugram, Haryana"),
+    zeptoRow("DLF Phase 1", "Noida, Uttar Pradesh"),
+    zeptoRow("DLF Phase 1", "Manesar, Gurugram, Haryana"),
+  ];
+  assert.deepEqual(zeptoList(same, place), ["open", "row 0", "synced"]);
+  assert.deepEqual(zeptoList([...wrong, ...same], place), [
+    "open",
+    "row 3",
+    "synced",
+  ]);
+  assert.deepEqual(zeptoList(wrong, place), ["open", "manual"]);
+  // One that stood there before we typed is an address of the user's own.
+  const [own = "", other = ""] = same;
+  assert.deepEqual(zeptoList([own], { ...place, first: [own] }), [
+    "open",
+    "manual",
+  ]);
+  assert.deepEqual(zeptoList([own, other], { ...place, first: [own] }), [
+    "open",
+    "row 1",
+    "synced",
+  ]);
+});
+
+test("a row that stood in Zepto's list before we typed stays the user's, also when the list around it changed", () => {
+  const place = {
+    locality: "DLF Phase 1, Gurugram",
+    pin: "122002",
+    after: "DLF Phase 1, Gurugram",
+  };
+  const own = zeptoRow("DLF Phase 1", "Sector 26, Gurugram, Haryana");
+  const other = zeptoRow("Other Town", "Gurugram, Haryana");
+  const found = zeptoRow("DLF Phase 1", "Block B, Gurugram, Haryana");
+  const group = (...rows: string[]) =>
+    `<p>Your addresses</p>${rows.map((row) => `<div>${row}</div>`).join("")}`;
+  for (const [before, now] of [
+    [group(own, other), group(own)],
+    [own, `${own}<span>2 km</span>`],
+    [own, own.replace("</div>", "<span>2 km</span></div>")],
+    [`${own}<span>1.5 km</span>`, `${own}<span>2 km</span>`],
+    [
+      own.replace("</div>", "<span>900 m</span></div>"),
+      own.replace("</div>", "<span>2 km</span></div>"),
+    ],
+  ] as const)
+    assert.deepEqual(zeptoList([now, found], { ...place, first: [before] }), [
+      "open",
+      "row 1",
+      "synced",
+    ]);
+});
+
+test("Zepto's list is left to the user, with its page open, unless a row is ours", () => {
   const ours = zeptoRow("Sector 5", "Gurugram, Haryana");
   for (const rows of [
     [],
-    [ours, ours],
-    [ours, zeptoRow("Sector 5", "Old Town, Gurugram, Haryana")],
     [zeptoRow("Sector 5 Market", "Sector 5, Gurugram, Haryana")],
     [zeptoRow("Sector 5", "Noida, Uttar Pradesh")],
     // Our city's name must stand where the city does.
@@ -1076,7 +1137,7 @@ test("Zepto and Minutes accept an area with its city, and changed products prove
     ["listing-order", "unknown"],
     ["listing-conflict", "manual"],
   ] as const)
-    assert.deepEqual(run("flipkart-minutes", mode), [
+    assert.deepEqual(run("amazon-now", mode), [
       "open",
       "pick",
       `thriftto-location:test:${state}`,
@@ -2080,6 +2141,15 @@ for (const provider of PROVIDERS) {
   test(`${provider}: sync uses a unique visible choice and checks the header`, () => {
     const saved = provider === "amazon-now" || provider === "flipkart-minutes";
     assert.equal(setupPage(provider).mode, "address");
+    // Minutes' saved addresses are the user's own: thriftto types the place (minutes-place.test.mjs).
+    if (provider === "flipkart-minutes") {
+      for (const mode of ["match", "ambiguous", "mismatch", "map"])
+        assert.deepEqual(run(provider, mode), [
+          "open",
+          "thriftto-location:test:manual",
+        ]);
+      return;
+    }
     const start = saved
       ? ["open"]
       : [
@@ -5047,8 +5117,9 @@ test("nothing is chosen for a guest, and only a row of our own area is pressed",
     assert.deepEqual(result.pressed, [], name);
     assert.equal(result.state, "manual", name);
   }
-  // Signed in, the user's own row is still pressed.
-  assert.deepEqual(setUp(sheet(saved(ours))).pressed, ["row"]);
+  // Signed in, the user's own row is still pressed at Amazon Now, and never at Minutes.
+  assert.deepEqual(setUp(sheet(saved(ours)), "amazon-now").pressed, ["row"]);
+  assert.deepEqual(setUp(sheet(saved(ours)), "flipkart-minutes").pressed, []);
 });
 
 test("a control that agrees to something is never pressed, at any store", () => {
@@ -5070,7 +5141,7 @@ test("a control that agrees to something is never pressed, at any store", () => 
     assert.deepEqual(
       setUp(listed(provider, "Sample Area, Sample City 400001"), provider)
         .pressed,
-      ["row"],
+      rowAt(provider),
       provider,
     );
   }
@@ -5142,6 +5213,9 @@ test("a page the store moved on to proves the place only by its delivery header"
 });
 
 const PROVIDERS_HERE = Object.keys(headers) as Provider[];
+/** Pressed where a sheet lists our place: a row, but never one of Minutes' saved addresses. */
+const rowAt = (provider: Provider, ...then: string[]) =>
+  provider === "flipkart-minutes" ? [] : ["row", ...then];
 /** A sheet with one row of the store's own kind of list. */
 const listed = (provider: Provider, words: string, inside = "") => {
   const kind =
@@ -5169,7 +5243,7 @@ test("a row that orders, pays, agrees or installs is never pressed, though it na
   for (const provider of PROVIDERS_HERE) {
     assert.deepEqual(
       setUp(listed(provider, ours), provider).pressed,
-      ["row"],
+      rowAt(provider),
       provider,
     );
     for (const words of [
@@ -5202,7 +5276,7 @@ test("a street with such a word in its name is still chosen", () => {
         provider,
         "Mehrauli By Pass Road, Sample City",
       ).pressed,
-      ["row"],
+      rowAt(provider),
       provider,
     );
 });
@@ -5440,7 +5514,7 @@ test("no kind of press lands on a bad page, at any store", () => {
 test("Zepto's row is pressed in its own list over the page, and not under a sheet that asks for more", () => {
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:";
   const row = (id: string, name: string, top: number) =>
-    `<div box="20 ${top} 360 60"><p box="20 ${top} 300 20">${name}</p><p id="${id}" box="20 ${top + 25} 300 20">Sample City, Maharashtra, India</p></div>`;
+    `<div data-later box="20 ${top} 360 60"><p box="20 ${top} 300 20">${name}</p><p id="${id}" box="20 ${top + 25} 300 20">Sample City, Maharashtra, India</p></div>`;
   for (const [marks, box] of [
     ["", "0 0 400 800"],
     ['role="dialog"', "0 200 400 600"],
@@ -5808,7 +5882,7 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
     for (const words of [ours, `Your order comes here: ${ours}`])
       assert.deepEqual(
         setUp(card(provider, words), provider).pressed,
-        ["row", "confirm"],
+        rowAt(provider, "confirm"),
         `${provider} ${words}`,
       );
     for (const words of [
@@ -5824,7 +5898,7 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
       `${ours}, not 400002`,
     ]) {
       const result = setUp(card(provider, words), provider);
-      assert.deepEqual(result.pressed, ["row"], `${provider} ${words}`);
+      assert.deepEqual(result.pressed, rowAt(provider), `${provider} ${words}`);
       assert.equal(result.state, "manual", `${provider} ${words}`);
     }
   }
@@ -5842,7 +5916,7 @@ test("a button that sends a form it stands outside of is never pressed", () => {
   for (const provider of PROVIDERS_HERE) {
     assert.deepEqual(
       setUp(button(provider, 'type="button" form="f"'), provider).pressed,
-      ["row"],
+      rowAt(provider),
       provider,
     );
     assert.deepEqual(
@@ -5937,7 +6011,7 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
   for (const provider of PROVIDERS_HERE)
     for (const [cases, pressed] of [
       [around, []],
-      [free, ["row"]],
+      [free, rowAt(provider)],
     ] as const)
       for (const [name, wrap] of cases)
         assert.deepEqual(
@@ -5952,11 +6026,8 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
           provider === "instamart" && name.startsWith("a name") ? [] : pressed,
           `${provider} ${name}`,
         );
-  // Minutes' own list marks nothing: there the address line itself is the row.
-  for (const [cases, pressed] of [
-    [around, []],
-    [free, ["row"]],
-  ] as const)
+  // Minutes' own list marks nothing, and what stands there before we type is the user's own.
+  for (const cases of [around, free])
     for (const [name, wrap] of cases)
       assert.deepEqual(
         setUp(
@@ -5965,7 +6036,7 @@ test("a word anywhere in the row leaves it unpressed, though the store marks onl
           undefined,
           "/hyperlocal-preview-page",
         ).pressed,
-        pressed,
+        [],
         `Minutes' own list ${name}`,
       );
 });
