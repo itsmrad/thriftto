@@ -1,4 +1,4 @@
-import { words } from "./place-words";
+import { words } from "./place-words.ts";
 
 /** Ordering, paying, consenting and installing: no control that says one of these is pressed. */
 export const refuses =

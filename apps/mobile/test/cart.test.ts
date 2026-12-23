@@ -249,9 +249,9 @@ test("Amazon Now's basket opens beside a small dialog, and nothing is pressed un
   const dialog = (box: string) =>
     `<div role="dialog" box="${box}" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Welcome<button aria-label="Close">x</button></div>`;
   /** `gone`: the look at the page before which the dialog closes. */
-  const presses = (over: string, gone?: number) => {
+  const presses = (over: string, gone?: number, words = "Cart") => {
     const { document, ...screen } = layout(
-      `<main box="0 0 400 800"><p box="20 100 100 30">Milk ₹27</p><button aria-label="Go to cart" box="300 10 80 40">Cart</button></main>${over}`,
+      `<main box="0 0 400 800"><p box="20 100 100 30">Milk ₹27</p><button aria-label="Go to cart" box="300 10 80 40">${words}</button></main>${over}`,
     );
     const pressed: (string | null)[] = [];
     document.addEventListener("click", (event) =>
@@ -274,6 +274,8 @@ test("Amazon Now's basket opens beside a small dialog, and nothing is pressed un
     return pressed;
   };
   assert.deepEqual(presses(""), ["Go to cart"]);
+  for (const words of ["Place order", "I agree", "Subscribe", "Get the app"])
+    assert.deepEqual(presses("", undefined, words), [], words);
   assert.deepEqual(presses(dialog("20 700 360 80")), ["Go to cart"]);
   for (const box of ["0 0 400 800", "0 320 400 480", "280 0 120 80"])
     assert.deepEqual(presses(dialog(box)), [], box);
@@ -2051,4 +2053,29 @@ test("the bundled cart script stops on a sign-in page and stays off on checkout"
     },
   });
   assert.equal(posted, false);
+});
+
+test("Amazon Now's Add button is left alone when it also orders, agrees or subscribes", async () => {
+  const [name, html, href, params] = storePages().find(
+    ([provider]) => provider === "amazon-now",
+  ) as ReturnType<typeof storePages>[number];
+  const add = async (inside: string, label = "Milk") => {
+    const page = html
+      .replace('alt="Milk"', `alt="${label}"`)
+      .replace(
+        ">Add</button>",
+        ` aria-label="Add ${label} to cart">${inside}</button>`,
+      );
+    return drawnAdd(
+      [name, page, href, { ...params, label }] as never,
+      100,
+      Infinity,
+    );
+  };
+  assert.equal((await add("Add")).status, "added");
+  // The words of the product itself don't count.
+  assert.equal((await add("Add", "Order Of Nature Milk")).status, "added");
+  // The helper counts the presses: here there is none.
+  for (const words of ["Subscribe", "Buy now", "I agree to the terms"])
+    await assert.rejects(add(words), /0 !== 1/, words);
 });

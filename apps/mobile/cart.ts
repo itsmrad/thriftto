@@ -11,6 +11,7 @@ import {
   type ReviewItem,
 } from "./capture.ts";
 import { sensitivePath } from "./paths.ts";
+import { refuses } from "./press.ts";
 import {
   type Attention,
   type Job,
@@ -81,7 +82,7 @@ export function openCartDrawer(
       const buttons=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(el=>{
         if(el.closest('a,form,[hidden],[disabled],[inert],[aria-hidden="true"],[aria-disabled="true"]'))return false;
         const label=(el.getAttribute("aria-label")||el.textContent||"").trim().replace(/\\s+/g," ");
-        if(/\\b(?:pay|payment|checkout|order|buy|add|remove|accept|agree|terms|app)\\b/i.test(label+" "+el.textContent))return false;
+        if(/\\b(?:pay|payment|checkout|order|buy|add|remove|accept|agree|terms|app)\\b/i.test(label+" "+el.textContent)||${refuses}.test(label+" "+el.textContent))return false;
         if(el.matches('[class*="CartButton"]') && el.children.length && !el.matches('[class*="CartButton__Button-"]'))return false;
         if(${provider === "amazon-now"}){
           if(!/^(?:go to cart|click to open bottomsheet to view shopping cart with [1-9]\\d? items? and total payable ₹\\d[\\d,]*(?:\\.\\d{1,2})?)$/i.test(label))return false;
