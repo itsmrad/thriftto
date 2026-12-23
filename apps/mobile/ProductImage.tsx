@@ -19,16 +19,19 @@ export function ProductImage({
   const [loaded, setLoaded] = useState<string>();
   const uri = mediaUrl(provider, source);
   const ready = !!uri && loaded === uri;
+  const ground = bare
+    ? [styles.large, styles.bare]
+    : large
+      ? styles.large
+      : styles.tile;
   return (
     <View
-      style={
-        bare ? [styles.large, styles.bare] : large ? styles.large : styles.tile
-      }
+      style={ready ? [ground, styles.ready] : ground}
       accessible={false}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      {!ready && <Icon name="bag" size={large ? 40 : 30} color="#949C9B" />}
+      {!ready && <Icon name="bag" size={large ? 40 : 30} color={c.blank} />}
       {uri && (
         <Image
           key={uri}
@@ -54,7 +57,7 @@ const styles = StyleSheet.create({
     height: 68,
     borderRadius: 14,
     overflow: "hidden",
-    backgroundColor: "#fff",
+    backgroundColor: c.tile,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -77,5 +80,7 @@ const styles = StyleSheet.create({
     bottom: space.m,
     left: space.s,
   },
+  // Store photos come on white, in dark too.
+  ready: { backgroundColor: c.pack },
   loading: { opacity: 0 },
 });

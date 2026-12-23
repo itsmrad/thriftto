@@ -207,7 +207,7 @@ export async function launch(
       NotificationFeedbackType: { Success: "success" },
     },
     "expo-location": {},
-    "expo-system-ui": {},
+    "expo-system-ui": { setBackgroundColorAsync: async () => {} },
     "expo/fetch": {
       fetch: async (url, options) => {
         if (String(url).endsWith("/assist")) {
