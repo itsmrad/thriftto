@@ -650,8 +650,8 @@ const seenHeading = (el: HTMLElement) =>
 /** The heading over the user's own addresses in Minutes' window, in any such words. A guest has none. */
 const savedHeading = () =>
   visible("body *").find(
+    // The number can stand in an element of its own.
     (el) =>
-      !el.childElementCount &&
       /^(?:(?:your|my) )?saved addresses(?: \d+)?$/.test(words(label(el))),
   );
 /** In Minutes' window every address is a saved one or a suggestion, never the bar. */
@@ -938,11 +938,17 @@ function zeptoOwnHeading(row: HTMLElement) {
     );
 }
 /** What only an address of the user's own has: a PIN, or its label on an icon or in a line beside the row. */
-function ownMark(whole: HTMLElement) {
+function ownMark(whole: HTMLElement, rows: HTMLElement[]) {
   const own = /^(?:home|work|office|others?)$/;
+  const heading = savedHeading();
+  // Another PIN than ours ends the whole row before it: it stands beside what we take for the row.
+  const beside = [...(whole.parentElement?.children ?? [])].filter(
+    (el) =>
+      !rows.some((row) => el.contains(row)) &&
+      !(heading && heading.compareDocumentPosition(el) & 12),
+  );
   return (
-    // Any six digits: "Phase 1" and a "122002" in the next line have no blank between them here.
-    /\d{6}/.test(whole.textContent ?? "") ||
+    [whole, ...beside].some((el) => /\d{6}/.test(texts(el).join(" "))) ||
     [whole.previousElementSibling, whole.nextElementSibling].some((el) =>
       own.test(words(el?.textContent ?? "")),
     ) ||
@@ -981,7 +987,7 @@ function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
     // Every suggestion ends so. One without it is an address of the user's own.
     place.at(-1) === "india" &&
     provesChosen(row, place) &&
-    !ownMark(whole) &&
+    !ownMark(whole, rows) &&
     !binds(whole) &&
     // A name, a label or a phone number beside it, but how far away it is says nothing.
     /^(?:\d+(?: \d+)? k?m)?$/.test(

@@ -1259,3 +1259,62 @@ test("Minutes: a saved address below any such heading is not the store's header"
     }
   }
 });
+
+test("Minutes: a late saved address with another PIN beside its name box is not pressed", async (t) => {
+  const named = `<div ${at(150, 46)}><div ${at(150, 20)}>DLF Phase 1</div><div ${at(174, 20)}>Sector 26 Gurgaon Haryana India</div></div>`;
+  const other = row(2, "Sample Road", "Sector 62 Noida Uttar Pradesh India");
+  const list = (beside) =>
+    `<div id="saved0" ${at(150, 90)}>${named}${beside}</div>${other}`;
+  for (const [name, beside] of [
+    ["below", `<div ${at(200, 20)}>122009</div>`],
+    [
+      "with a label",
+      `<div ${at(200, 20)}>122009</div><svg aria-label="Home"></svg>`,
+    ],
+    ["with a name", `<div ${at(200, 20)}>Mum 9876543210, 122009</div>`],
+    ["with our area's name", `<div ${at(200, 20)}>DLF Phase 1 122009</div>`],
+    ["deeper", `<div ${at(200, 20)}><span>PIN</span><b>122009</b></div>`],
+  ])
+    await t.test(name, () => {
+      const page = inWindow(list(beside), { ...PHASE, own: "" });
+      assert.deepEqual(page.pressed, []);
+    });
+  // Beside it only how far away it is, or a drawing with a colour of six digits: a suggestion.
+  for (const beside of [
+    `<div ${at(200, 20)}>1200 m</div>`,
+    `<svg><style>.a{fill:#878787}</style></svg>`,
+  ])
+    assert.deepEqual(
+      inWindow(list(beside), { ...PHASE, own: "" }).pressed,
+      ["saved0"],
+      beside,
+    );
+});
+
+test("Minutes: below a heading with its number in an element of its own nothing is the store's header", () => {
+  const list = `<div box="0 0 400 800"><div ${at(20, 20)}>Saved addresses <span ${at(20, 20)}>(5)</span></div><div ${at(60, 46)}><div ${at(60, 20)}>In 8 mins</div><div ${at(84, 20)}>${SAVED[1]}</div></div></div>`;
+  for (const [when, target] of Object.entries(MOMENTS)) {
+    const page = look(list, STORE, { target });
+    assert.notEqual(page.state, "synced", when);
+    assert.deepEqual(page.pressed, [], when);
+  }
+});
+
+test('Minutes: "Add address" and a saved row in the window are never pressed to open the place', () => {
+  const add = `<button id="add" ${at(60, 30)}>Add address</button>`;
+  const home = "Deliver to Home, 12 Fifth Main, Other Area, Other City 400002";
+  for (const heading of [
+    "Saved addresses",
+    "Your saved addresses",
+    "Saved addresses <span>(5)</span>",
+  ])
+    for (const inside of [
+      add,
+      `<div id="own" role="button" aria-label="${home}" ${at(100, 60)}>Home</div>`,
+      `<div id="own" ${at(100, 60)}>${home}</div>`,
+    ])
+      for (const href of [WINDOW, STORE]) {
+        const list = `<div box="0 0 400 800"><div ${at(20, 20)}>${heading}</div>${inside}</div>`;
+        assert.deepEqual(look(list, href).pressed, [], `${heading} ${inside}`);
+      }
+});
