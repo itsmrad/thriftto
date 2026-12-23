@@ -132,6 +132,8 @@ export async function launch(
     kept,
     /** What the map says of the point the user picks. */
     picked = { city: "Test City", postcode: "560002" },
+    /** A made-up site: hears every script that is put into a store's page. */
+    injected = noop,
   } = {},
 ) {
   if (!replay && !kept)
@@ -247,7 +249,12 @@ export async function launch(
     root = create(h(module.exports.default), {
       createNodeMock: ({ type, props }) =>
         type === "Web"
-          ? { injectJavaScript: (s) => scripts.set(props.source.uri, s) }
+          ? {
+              injectJavaScript: (s) => {
+                scripts.set(props.source.uri, s);
+                injected(s, props.source.uri);
+              },
+            }
           : { scrollToOffset: noop, focus: noop },
     });
   });

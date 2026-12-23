@@ -78,6 +78,7 @@ import {
   logLocationTrace,
 } from "./location-trace";
 import { closedMinutes } from "./minutes-hours";
+import { minutesMapPage } from "./minutes-press";
 import { mock } from "./mock-origin";
 import { type PlaceWatch, PlaceWatchContext } from "./place-watch";
 import {
@@ -787,6 +788,13 @@ export function StorePage({
   /** The place step has begun to set a place on this page. */
   const chose = useRef(false);
   const activeUrl = useRef(page.uri);
+  /** Flipkart Minutes: how far thriftto's own steps came. "over": from here on the user picks. */
+  const leg = useRef<"start" | "row" | "map" | "over">("start");
+  /** Minutes' "Confirm" was pressed. There is no second time on this page, whatever comes after it. */
+  const confirmed = useRef(false);
+  /** The script for a page that was only about to come: that page gets it again when it is there. */
+  const early = useRef<(() => void) | undefined>(undefined);
+  const [moves, setMoves] = useState(0);
   const ownAddress = useRef(page.uri);
   const [attempt, setAttempt] = useState(0);
   /** An account page that gave no answer is followed by one look at the next page. */
@@ -822,9 +830,28 @@ export function StorePage({
   }
   /** The address the page shows now: a store moves on by itself. */
   const shown = useRef(page.uri);
+  /** The pages Minutes moves on to while its place is set. The map page is one only after our own press. */
+  const minutesStep = (url: string) => {
+    if (page.provider !== "flipkart-minutes") return false;
+    if (minutesMapPage(url))
+      return leg.current === "row" || leg.current === "map";
+    const { origin, pathname, hash } = URL.parse(url) ?? {};
+    const home = URL.parse(addressUrl);
+    return (
+      minutesLocationGate(url) ||
+      // What stands behind the store's address after "Confirm" is the store's to say.
+      (confirmed.current &&
+        !hash &&
+        origin === home?.origin &&
+        pathname === home?.pathname)
+    );
+  };
+  /** One of Minutes' own place pages. Who speaks there is told by the one-time code. */
+  const minutesPage = (url: string) =>
+    page.provider === "flipkart-minutes" &&
+    (minutesMapPage(url) || samePlacePage(url, addressUrl) || minutesStep(url));
   const isLocationPage = (url: string) =>
-    samePlacePage(url, addressUrl) ||
-    (page.provider === "flipkart-minutes" && minutesLocationGate(url));
+    samePlacePage(url, addressUrl) || minutesStep(url);
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
     sync &&
@@ -865,6 +892,12 @@ export function StorePage({
     // A store's own page is only for looking: nothing that fails there is a store check.
     if (settled.current || verification.current || page.mode === "session")
       return;
+    // After "Confirm" and before the header names the place, silence must not start a second round of presses.
+    if (confirmed.current && leg.current === "map") {
+      state = "address";
+      timeout = false;
+    }
+    leg.current = "over";
     // Thriftto's own read is over: what comes now is the user's pick.
     watchPick();
     if (background) {
@@ -952,6 +985,7 @@ export function StorePage({
     settled.current = false;
     opened.current = false;
     restarted.current = false;
+    leg.current = "start";
     // The old page's one-time codes go with it.
     channel.current = watching.current = "";
     ownAddress.current = activeUrl.current = page.uri;
@@ -1037,12 +1071,15 @@ export function StorePage({
     activeUrl.current = url;
     syncLocation(true);
   }
-  function syncLocation(check: boolean, done = false) {
+  /** `moved`: the store is on its way to this page by itself, and it may not be there yet. */
+  function syncLocation(check: boolean, done = false, moved = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
     header.current = null;
     saidDone.current = done;
     watching.current = "";
     channel.current = randomUUID();
+    const map =
+      page.provider === "flipkart-minutes" && minutesMapPage(activeUrl.current);
     const target = accountOnly
       ? {
           provider: page.provider,
@@ -1061,8 +1098,13 @@ export function StorePage({
           ...(page.placed && { placed: true }),
           ...(pressed.current && { shared: pressed.current }),
           ...(askAccount.current && { askAccount: true }),
-          check: check || checkOnly,
-          ...(checkOnly && { waits: true }),
+          check: check || checkOnly || (confirmed.current && !map),
+          ...((checkOnly || confirmed.current) && { waits: true }),
+          ...(confirmed.current && { confirmed: true }),
+          ...(map &&
+            leg.current !== "over" &&
+            !confirmed.current && { picked: true }),
+          ...(leg.current !== "start" && { byHand: true }),
           ...(done && { done: true }),
         };
     if (!accountOnly) {
@@ -1073,9 +1115,22 @@ export function StorePage({
         short: "Checking your area…",
       });
     }
-    storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||${amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
-    );
+    if (map && leg.current !== "over") leg.current = "map";
+    // One document runs it once, however often it is sent there.
+    const run = randomUUID();
+    const once =
+      page.provider === "flipkart-minutes"
+        ? `if(window.__thrifttoRun===${JSON.stringify(run)})return;window.__thrifttoRun=${JSON.stringify(run)};`
+        : "";
+    const inject = () => {
+      // Android gives a page a new code when it reports its start once more.
+      target.token = channel.current;
+      storefront.current?.injectJavaScript(
+        `(()=>{if(window!==top||${amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;${once}const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
+      );
+    };
+    early.current = moved ? inject : undefined;
+    inject();
   }
   /** The page stayed empty. That is no work for the user, and the set-up doesn't load it again by itself. */
   function noHeader() {
@@ -1091,6 +1146,7 @@ export function StorePage({
     });
   }
   const onBlank = useEffectEvent(noHeader);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each page Minutes moves on to gets its own time.
   useEffect(() => {
     if (!syncing) return;
     const timer = setTimeout(
@@ -1108,7 +1164,7 @@ export function StorePage({
           : storeTimeout(page.provider),
     );
     return () => clearTimeout(timer);
-  }, [syncing, blank, name, page.provider]);
+  }, [syncing, blank, name, page.provider, moves]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the host of a page that is neither the store's nor a known payment page. */
@@ -1120,7 +1176,12 @@ export function StorePage({
   /** The page that asked Minutes' price check for a sign-in. */
   const [askedAt, setAskedAt] = useState<string>();
   function finish(pinNotShown = false) {
-    if (verification.current || (!loaded && !background) || settled.current)
+    if (
+      verification.current ||
+      // Android reports no end for a move without a load. The page that answered is there.
+      (!loaded && !background && !confirmed.current) ||
+      settled.current
+    )
       return;
     if (chooseAddress) return done();
     if (checkOnly) {
@@ -1253,7 +1314,7 @@ export function StorePage({
     const last = begun.current[`start ${url.split(/[?#]/)[0]}`];
     if (last) last.count--;
   }
-  function beginLocation(url: string) {
+  function beginLocation(url: string, moved = false) {
     clearTimeout(silence.current);
     // After a check, a refusal or a 503 nothing is read or pressed.
     if (halted.current) return;
@@ -1264,9 +1325,24 @@ export function StorePage({
       settled.current
     )
       return;
-    if (channel.current && samePlacePage(activeUrl.current, url)) return;
+    if (channel.current && samePlacePage(activeUrl.current, url)) {
+      if (!moved) early.current?.();
+      return;
+    }
+    // A press on a row leads to the map page once. There the store may still change the rest of the address.
+    if (
+      minutesMapPage(url) &&
+      leg.current !== "row" &&
+      !(leg.current === "map" && minutesMapPage(activeUrl.current))
+    )
+      return;
     activeUrl.current = url;
-    syncLocation(opened.current && samePlacePage(url, addressUrl));
+    if (moved) setMoves((count) => count + 1);
+    syncLocation(
+      opened.current && samePlacePage(url, addressUrl),
+      false,
+      moved,
+    );
     opened.current = true;
   }
   const verificationPages = (
@@ -1351,14 +1427,19 @@ export function StorePage({
               ...(addressUrl === page.uri && {
                 injectedJavaScript: `if(window===top)window.ReactNativeWebView.postMessage("thriftto-location-ready");true;`,
               }),
-              onNavigationStateChange: ({ url }: { url: string }) => {
-                if (
-                  page.provider === "flipkart-minutes" &&
-                  minutesLocationGate(url)
-                )
-                  beginLocation(url);
-              },
             }),
+            // A move without a load ends no load, so the next step can't wait for one.
+            ...(sync &&
+              page.provider === "flipkart-minutes" && {
+                onNavigationStateChange: ({ url }: { url: string }) => {
+                  // On the open page only thriftto's own steps go on by themselves.
+                  if (
+                    minutesStep(url) &&
+                    (background || leg.current !== "over")
+                  )
+                    beginLocation(url, true);
+                },
+              }),
             onMessage: ({
               nativeEvent,
             }: NativeEvent<{ data: string; url: string }>) => {
@@ -1376,6 +1457,7 @@ export function StorePage({
                 if (
                   design.ios
                     ? !isLocationPage(from) &&
+                      !minutesPage(from) &&
                       !doneReads(page.provider, from, addressUrl)
                     : URL.parse(from)?.origin !== URL.parse(addressUrl)?.origin
                 )
@@ -1393,6 +1475,8 @@ export function StorePage({
               if (
                 !channel.current ||
                 (!samePlacePage(nativeEvent.url, activeUrl.current) &&
+                  // After such a move iOS still names Minutes' page before it.
+                  !(design.ios && minutesPage(nativeEvent.url)) &&
                   (design.ios
                     ? // After a move without a load, iOS may still name the page as it was loaded.
                       !(
@@ -1445,6 +1529,15 @@ export function StorePage({
               }
               if (state === "choosing") {
                 chose.current = true;
+                if (leg.current === "start") leg.current = "row";
+                return;
+              }
+              if (state === "confirming") {
+                confirmed.current = true;
+                return;
+              }
+              if (state === "yours") {
+                leg.current = "over";
                 return;
               }
               if (state.startsWith("trace:")) {
@@ -1494,6 +1587,7 @@ export function StorePage({
                         .says !== "nothing")))
               ) {
                 dropRefusal?.();
+                leg.current = "over";
                 finish(state !== "synced");
                 return;
               }
@@ -1598,7 +1692,7 @@ export function StorePage({
             if (
               sync &&
               isLocationPage(event.nativeEvent.url) &&
-              !channel.current &&
+              (!channel.current || early.current) &&
               !verification.current
             ) {
               beginLocation(event.nativeEvent.url);
