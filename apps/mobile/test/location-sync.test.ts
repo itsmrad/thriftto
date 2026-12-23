@@ -5645,6 +5645,25 @@ const zeptoSigned = (
   return { ...result, typed };
 };
 
+test("Zepto's window without its mark and with a field that says nothing is used all the same, wherever it stands", () => {
+  const more =
+    '<div box="20 300 360 60"><p box="20 300 300 20">Home</p><p id="own" box="20 325 300 20">Flat 3, Other Area, Sample City, Maharashtra, India</p></div>';
+  for (const box of [
+    "0 0 400 800",
+    "0 60 400 740",
+    "0 90 400 710",
+    "0 100 400 280",
+  ])
+    for (const late of [0, 5, 20]) {
+      const { pressed, typed } = zeptoSigned(
+        '<input id="field" box="20 160 360 40">',
+        { marks: "", box, late, more },
+      );
+      assert.deepEqual(typed, ["Sample Area, Sample City"], `${box} ${late}`);
+      assert.deepEqual(pressed, ["open", "row"], `${box} ${late}`);
+    }
+});
+
 /** Zepto after our row was pressed, as seen on a phone: a line about the order, an address and one button. Its header then shows one part of the address. How the window is built isn't known. */
 const zeptoMap = ({
   marks = "",
