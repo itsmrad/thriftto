@@ -6802,6 +6802,8 @@ function nowSetup(props = {}) {
           isTopFrame: true,
         });
       }),
+    event: (name: "onLoadStart" | "onLoad", url: string) =>
+      act(() => web()[name]({ nativeEvent: { url } })),
     /** The user's own tap on the page's button. */
     tap: (name: RegExp) => {
       const button = screen.renderer.root.findAll(
@@ -7047,6 +7049,54 @@ test("a refusal in the price check keeps the open Amazon Now page off amazon.in"
     assert.equal(now.scripts.length, scripts, outcome.reason);
     act(() => now.renderer.unmount());
   }
+});
+
+test("an Amazon Now page that keeps loading itself ends the setup after two reloads", () => {
+  for (const background of [true, false])
+    for (const at of [nowHomePage, amazonIn, "price"])
+      for (const only of ["onLoadStart", "onLoad"] as const) {
+        const now = nowSetup({ background });
+        const name = `${background} ${at} ${only}`;
+        now.load(nowHomePage);
+        if (at === amazonIn) {
+          now.say("no-control");
+          now.load(amazonIn);
+        }
+        if (at === "price") now.say("synced");
+        const uri = now.web().source.uri;
+        // The first load is the app's own.
+        if (only === "onLoadStart") now.event(only, uri);
+        const again = () => {
+          now.event(only, uri);
+          // The store's question for a sign-in may not start it again either.
+          now.bounce();
+        };
+        const limit = () =>
+          background
+            ? now.unverified.mock.callCount() > 0
+            : now.web().source.uri === "about:blank";
+        now.event(only, uri);
+        now.event(only, uri);
+        assert.equal(limit(), false, name);
+        again();
+        assert.equal(limit(), true, name);
+        const scripts = now.scripts.length;
+        for (let i = 0; i < 20; i++) again();
+        assert.equal(now.scripts.length, scripts, name);
+        if (background) {
+          // "address" is a state the app doesn't try again by itself.
+          assert.equal(now.unverified.mock.callCount(), 1, name);
+          const [state, result] = now.unverified.mock.calls[0]?.arguments ?? [];
+          assert.deepEqual([state, result.reason], ["address", "location"]);
+        } else {
+          now.load("about:blank");
+          now.tap(/^Retry/);
+          assert.equal(now.web().source.uri, nowHomePage, name);
+          now.load(nowHomePage);
+          assert.equal(now.scripts.length, scripts + 1, name);
+        }
+        act(() => now.renderer.unmount());
+      }
 });
 
 test("a sign-in at an Amazon Now search never leads to a third page load", () => {
