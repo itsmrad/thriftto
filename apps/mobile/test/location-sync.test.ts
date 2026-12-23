@@ -2378,13 +2378,24 @@ function onAmazon(
   html: string,
   {
     url = "https://www.amazon.in/",
+    /** Where the page really is, if Amazon changed its address. */
+    at = url,
     script = locationScript,
     later = "",
     check = false,
     readAgain = false,
-    provider = "amazon-now" as Provider,
+    provider = "amazon-now",
     link = '<a id="GLUXMobilePostalCodeLink">Choose</a>',
-  } = {},
+  }: Partial<{
+    url: string;
+    at: string;
+    script: string;
+    later: string;
+    check: boolean;
+    readAgain: boolean;
+    provider: Provider;
+    link: string;
+  }> = {},
 ) {
   const { document, window: dom } = parseHTML(
     `<html><body>${html}${link}</body></html>`,
@@ -2421,7 +2432,7 @@ function onAmazon(
     window,
     top: window,
     document,
-    location: { href: url, pathname: new URL(url).pathname },
+    location: { href: at, pathname: new URL(at).pathname },
     target: {
       provider,
       ...area,
@@ -2429,7 +2440,7 @@ function onAmazon(
       token: "test",
       check,
       waits: readAgain,
-      ...(url === "https://www.amazon.in/" && { askAccount: true }),
+      ...(new URL(url).pathname === "/" && { askAccount: true }),
     },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
@@ -2559,6 +2570,46 @@ test("on Now's home nothing that agrees to something is pressed, for a guest nei
         name,
       );
     }
+});
+
+test("what Amazon adds behind its place pages' address changes nothing, and another page is none", () => {
+  const front = "https://www.amazon.in/";
+  const row =
+    '<div role="dialog"><div data-testid="saved-address" id="row">Sample Area, Sample City 400001</div></div>';
+  for (const [page, html, tapped, last] of [
+    [front, signIn, "GLUXMobilePostalCodeLink", undefined],
+    [nowHome, row, "row", undefined],
+    [nowHome, "", undefined, "no-control"],
+  ] as const) {
+    const plain = onAmazon(html, { url: page });
+    if (tapped) assert.ok(plain.tapped.includes(tapped), page);
+    if (last) assert.equal(plain.last, last);
+    // The app knew the new address, or the page changed it after that.
+    for (const more of ["?ref_=x", "#x", "?ref_=x#y"])
+      for (const url of [page, page + more])
+        assert.deepEqual(
+          onAmazon(html, { url, at: page + more }),
+          plain,
+          `${url} ${more}`,
+        );
+    for (const other of [
+      `${front}gp/cart/view.html?ref_=x`,
+      `${front}tez/browse/search?ref_=x`,
+      `${nowHome}/more?ref_=x`,
+      `${page}#/login`,
+      `${page}?ref_=x#!/login`,
+      "https://amazon.in/?ref_=x",
+      "https://www.amazon.in.example.com/?ref_=x",
+      page === front ? `${nowHome}?ref_=x` : `${front}?ref_=x`,
+    ]) {
+      const moved = onAmazon(html, { url: page, at: other });
+      assert.deepEqual([moved.tapped, moved.said], [[], []], other);
+    }
+    assert.deepEqual(
+      onAmazon(html, { url: `${front}gp/cart/view.html?ref_=x` }).tapped,
+      [],
+    );
+  }
 });
 
 test("at Amazon only a control with known marks is pressed", () => {

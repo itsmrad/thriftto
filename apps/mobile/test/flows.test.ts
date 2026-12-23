@@ -201,6 +201,7 @@ function loadScreen(
     "./MapPicker": { MapPicker: "map-picker" },
     "./map-geo": require("../map-geo.ts"),
     "./map-page": require("../map-page.ts"),
+    "./amazon-press": require("../amazon-press.ts"),
     "./bridge": require("../bridge.ts"),
     "expo-crypto": { randomUUID: () => "job" },
     "react-native-webview": { WebView: "web" },
@@ -2885,7 +2886,11 @@ function doneAfterMove(provider: Provider, moved: string, loads = false) {
     source: () => web().source.uri as string,
     disabled: () =>
       renderer.root.findByProps({ accessibilityLabel: label }).props.disabled,
-    read: sent.includes(`location.href!==${JSON.stringify(moved)}`),
+    read:
+      sent.includes(`location.href!==${JSON.stringify(moved)}`) ||
+      sent.includes(
+        `location.href.split(/[?#]/)[0]!==${JSON.stringify(moved.split("?")[0])}`,
+      ),
     moved: sent.includes('"moved":true'),
     readsOnly: sent.includes('"check":true') && !sent.includes('"waits"'),
     sent: scripts.length - before,
@@ -2914,7 +2919,12 @@ for (const provider of PROVIDERS)
       for (const loads of [false, true]) {
         const page = doneAfterMove(provider, moved, loads);
         assert.equal(page.read, true, `${moved} ${loads}`);
-        assert.equal(page.moved, true, moved);
+        // Amazon Now's address page stays the same one with a query.
+        assert.equal(
+          page.moved,
+          provider !== "amazon-now" || moved !== picked.href,
+          moved,
+        );
         assert.equal(page.readsOnly, true, moved);
         assert.doesNotMatch(page.notice, /return to the store home page/);
         // iOS may still name the page as it was loaded.
@@ -7880,6 +7890,75 @@ test("Now's home without a place control sets the PIN on amazon.in and connects"
   now.price();
   assert.equal(now.done.mock.calls[0]?.arguments[0], false);
   act(() => now.renderer.unmount());
+});
+
+test("Amazon Now's place is set though Amazon adds a query, also after the PIN reloads the page", () => {
+  for (const background of [true, false]) {
+    const now = nowSetup({ background });
+    const home = `${nowHomePage}?ref_=x`;
+    const front = `${amazonIn}?ref_=x`;
+    const say = (url: string, state: string) =>
+      act(() =>
+        now.web().onMessage({
+          nativeEvent: { url, data: `thriftto-location:job:${state}` },
+        }),
+      );
+    now.load(home);
+    assert.equal(now.scripts.length, 1);
+    say(home, "no-control");
+    assert.equal(now.web().source.uri, amazonIn);
+    now.load(front);
+    assert.equal(now.scripts.length, 2);
+    assert.match(now.scripts.at(-1) ?? "", /"check":false/);
+    // Pressing Apply loads the page again: now it is only read, never set a second time.
+    now.event("onLoadStart", front);
+    act(() =>
+      now.web().onMessage({
+        nativeEvent: { url: front, data: "thriftto-document:job:new" },
+      }),
+    );
+    now.load(front);
+    assert.match(now.scripts.at(-1) ?? "", /"check":true/);
+    assert.equal(
+      now.scripts.filter((script) => script.includes('"check":false')).length,
+      2,
+    );
+    say(front, "synced");
+    now.price();
+    assert.equal(now.unverified.mock.callCount(), 0);
+    assert.equal(now.done.mock.callCount(), 1);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("on Android an Amazon Now page that only adds a query to its address goes on being read", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  const url = `${nowHomePage}?ref_=x`;
+  now.event("onLoadStart", url);
+  // The page's answer: still the same document.
+  act(() =>
+    now.web().onMessage({
+      nativeEvent: { url, data: "thriftto-document:job:job" },
+    }),
+  );
+  now.say("no-control");
+  assert.equal(now.web().source.uri, amazonIn);
+  act(() => now.renderer.unmount());
+});
+
+test("another Amazon page with the same query is never taken for the place page", () => {
+  for (const url of [
+    `${amazonIn}gp/cart/view.html?ref_=x`,
+    `${amazonIn}?ref_=x`,
+    `${nowHomePage}/more?ref_=x`,
+  ]) {
+    const now = nowSetup();
+    now.load(url);
+    assert.equal(now.scripts.length, 0, url);
+    assert.equal(now.unverified.mock.calls[0]?.arguments[0], "address", url);
+    act(() => now.renderer.unmount());
+  }
 });
 
 test("signed in on amazon.in goes on as before, and confirms no place", () => {

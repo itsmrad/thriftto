@@ -1,5 +1,10 @@
 import { interruption } from "./address-search";
-import { AMAZON_PLACE, amazonKnows } from "./amazon-press";
+import {
+  AMAZON_PLACE,
+  amazonKnows,
+  amazonPlacePage,
+  samePlacePage,
+} from "./amazon-press";
 import type { Provider } from "./capture";
 import {
   covers,
@@ -628,7 +633,7 @@ function stopSign() {
 
 function sync() {
   const guestPin =
-    target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
+    target.provider === "amazon-now" && amazonPlacePage(target.url) === "front";
   const saved =
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
   const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
@@ -654,7 +659,7 @@ function sync() {
   let interrupted = false;
   // amazon.in after Now's home had no place control: nothing is touched before it says guest.
   let unread = !!target.askAccount;
-  const nowHome = target.url === "https://www.amazon.in/tez/browse/home";
+  const nowHome = amazonPlacePage(target.url) === "home";
   document.addEventListener(
     "pointerdown",
     () => {
@@ -758,7 +763,7 @@ function sync() {
     return finish(covered() ? "manual" : state);
   }
   function step() {
-    if (window !== top || location.href !== target.url) return;
+    if (window !== top || !samePlacePage(location.href, target.url)) return;
     shown = undefined;
     const stop = stopSign();
     if (stop) return finish(stop);

@@ -31,6 +31,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
+import { amazonPlacePage, samePlacePage } from "./amazon-press";
 import {
   bridge,
   canInspect,
@@ -751,7 +752,7 @@ export function StorePage({
   /** The address the page shows now: a store moves on by itself. */
   const shown = useRef(page.uri);
   const isLocationPage = (url: string) =>
-    url === addressUrl ||
+    samePlacePage(url, addressUrl) ||
     (page.provider === "flipkart-minutes" && minutesLocationGate(url));
   const [point, setPoint] = useState<Coordinates | null | undefined>(undefined);
   const lookup =
@@ -939,7 +940,7 @@ export function StorePage({
       setNotice(`Checking ${locality} on ${name}…`);
     }
     storefront.current.injectJavaScript(
-      `(()=>{if(window!==top||location.href!==${JSON.stringify(target.url)})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
+      `(()=>{if(window!==top||${amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
     );
   }
   useEffect(() => {
@@ -1098,9 +1099,9 @@ export function StorePage({
       settled.current
     )
       return;
-    if (channel.current && activeUrl.current === url) return;
+    if (channel.current && samePlacePage(activeUrl.current, url)) return;
     activeUrl.current = url;
-    syncLocation(opened.current && url === addressUrl);
+    syncLocation(opened.current && samePlacePage(url, addressUrl));
     opened.current = true;
   }
   const verificationPages = (
@@ -1162,7 +1163,7 @@ export function StorePage({
               const over = page.provider === "amazon-now" && halted.current;
               const from =
                 !over &&
-                nativeEvent.url === activeUrl.current &&
+                samePlacePage(nativeEvent.url, activeUrl.current) &&
                 channel.current;
               if (from) channel.current = randomUUID();
               const code = from ? { from, to: channel.current } : undefined;
@@ -1214,7 +1215,7 @@ export function StorePage({
               // Android names only the sender's origin; the one-time code below ties the reply to this page.
               if (
                 !channel.current ||
-                (nativeEvent.url !== activeUrl.current &&
+                (!samePlacePage(nativeEvent.url, activeUrl.current) &&
                   (design.ios
                     ? // After a move without a load, iOS may still name the page as it was loaded.
                       !(
