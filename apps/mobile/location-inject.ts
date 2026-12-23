@@ -578,6 +578,15 @@ function stopSign() {
   return stopWords(!!document.body?.innerText?.includes("₹"));
 }
 
+/** For the development log: dialogs, and anything else that lies fixed over the page. */
+const layers = () =>
+  visible("body *").filter(
+    (el) =>
+      el.matches("dialog,[role=dialog],[aria-modal=true]") ||
+      (typeof getComputedStyle === "function" &&
+        getComputedStyle(el).position === "fixed"),
+  );
+
 function sync() {
   const guestPin =
     target.provider === "amazon-now" && target.url === "https://www.amazon.in/";
@@ -585,6 +594,7 @@ function sync() {
     target.provider === "amazon-now" || target.provider === "flipkart-minutes";
   const header = `${headers[target.provider]},[data-testid="location-selector"],header [aria-label="Delivery location"]`;
   let opened = false;
+  let before: HTMLElement[] | undefined;
   let dismissed = false;
   let retried = false;
   let typed = false;
@@ -966,6 +976,10 @@ function sync() {
           chosen,
           headerMatch: matched,
           ...(chip && headerFacts(chip)),
+          layerOpened: !!before && layers().some((el) => !before?.includes(el)),
+          textFields: visible(
+            "input:not([type=button],[type=submit],[type=checkbox],[type=radio]),textarea,[contenteditable=true]",
+          ).length,
           header: summary(
             chip ??
               visible(
@@ -1128,8 +1142,10 @@ function sync() {
           control.closest<HTMLElement>(
             "#glow-ingress-block,#nav-global-location-popover-link,[role=button],button",
           ) ?? control;
-        if (!trigger.closest("form,[disabled],[aria-disabled=true]"))
+        if (!trigger.closest("form,[disabled],[aria-disabled=true]")) {
+          if (__DEV__) before = layers();
           trigger.click();
+        }
       }
     } else if (
       (!saved || guestPin) &&

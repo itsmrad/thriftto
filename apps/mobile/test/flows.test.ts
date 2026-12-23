@@ -13,7 +13,7 @@ import {
 } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import * as basket from "../basket/index.ts";
-import type { ReviewItem } from "../capture.ts";
+import type { Provider, ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
 import { lowest } from "../grid.ts";
 import type { Area } from "../location.ts";
@@ -1752,14 +1752,43 @@ test("a store that leaves the setup says why in one development line, without it
   console.log = (text: string) => lines.push(text);
   try {
     const moved = "https://www.zepto.com/private-area/400001";
-    for (const [leave, reason] of [
-      [(z) => z.load(moved), "page address differs"],
+    const foreign = "https://private-area.example/400001";
+    const go = (z: ReturnType<typeof zeptoPage>, url: string) =>
+      act(() => {
+        z.web().onShouldStartLoadWithRequest({ url });
+      });
+    for (const [leave, reason, facts = "moved: no · host allowed: yes"] of [
       [
-        (z) =>
-          act(() => {
-            z.web().onShouldStartLoadWithRequest({ url: moved });
-          }),
+        (z) => z.load(foreign),
         "page address differs",
+        "moved: yes · host allowed: no",
+      ],
+      [
+        (z) => go(z, foreign),
+        "page address differs",
+        "moved: yes · host allowed: no",
+      ],
+      // Its own host, but the basket is no place to set an address.
+      [
+        (z) => go(z, "https://www.zepto.com/cart"),
+        "page address differs",
+        "moved: yes · host allowed: yes",
+      ],
+      [
+        (z) => {
+          go(z, moved);
+          go(z, `${moved}/2`);
+        },
+        "moved twice",
+        "moved: yes · host allowed: yes",
+      ],
+      [
+        (z) => {
+          go(z, moved);
+          go(z, "https://www.zepto.com/challenge");
+        },
+        "wanted a check",
+        "moved: yes · host allowed: yes",
       ],
       [(z) => act(() => z.web().onError()), "page didn't load"],
       [
@@ -1807,12 +1836,12 @@ test("a store that leaves the setup says why in one development line, without it
           }),
         "refused",
       ],
-    ] as [(zepto: ReturnType<typeof zeptoPage>) => void, string][]) {
+    ] as [(zepto: ReturnType<typeof zeptoPage>) => void, string, string?][]) {
       const zepto = zeptoPage({ background: true });
       leave(zepto);
       act(() => zepto.renderer.unmount());
       assert.deepEqual(lines.splice(0), [
-        `[thriftto-location] zepto left the sync: ${reason}`,
+        `[thriftto-location] zepto left the sync: ${reason} · ${facts}`,
       ]);
     }
     // A page the user opened hasn't left anything.
@@ -1825,6 +1854,236 @@ test("a store that leaves the setup says why in one development line, without it
     console.log = log;
     Reflect.deleteProperty(globalThis, "__DEV__");
   }
+});
+
+/** A store's page in the setup, with the target of every look at it and how it ended. */
+function setupStep(provider: Provider, extra: Record<string, unknown> = {}) {
+  const page = require("../search.ts").setupPage(provider, "address");
+  const looks: { url: string; token: string; check: boolean }[] = [];
+  const unverified = test.mock.fn();
+  const searches: unknown[] = [];
+  let codes = 0;
+  const screen = renderScreen(
+    "Stores",
+    {
+      background: true,
+      page,
+      done() {},
+      unverified,
+      pin: offer.pin,
+      locality: "Sample Area",
+      ...extra,
+    },
+    {
+      "expo-crypto": { randomUUID: () => `code-${++codes}` },
+      "./store-point": {
+        ...require("../store-point.ts"),
+        storePoint: async (area: Area) => area.point,
+      },
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: unknown) => {
+          searches.push(options);
+          return { cancel() {} };
+        },
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+    },
+    "StorePage",
+    false,
+    {
+      injectJavaScript: (script: string) => {
+        const target = /const target=(.*?);/.exec(script)?.[1];
+        if (target) looks.push(JSON.parse(target));
+      },
+    },
+  );
+  const web = () => screen.find("web").props;
+  return {
+    ...screen,
+    uri: page.uri,
+    looks,
+    searches,
+    web,
+    // Through JSON: the screen's own objects come from another realm.
+    ends: () =>
+      JSON.parse(
+        JSON.stringify(
+          unverified.mock.calls.map((call) => call.arguments.slice(0, 2)),
+        ),
+      ),
+    go: (url: string) => {
+      let allowed: unknown;
+      act(() => {
+        allowed = web().onShouldStartLoadWithRequest({ url });
+      });
+      return allowed;
+    },
+    load: (url: string) => act(() => web().onLoad({ nativeEvent: { url } })),
+    slide: (url: string) =>
+      act(() => web().onNavigationStateChange({ url, loading: false })),
+    say: (url: string, token: string | undefined, state: string) =>
+      act(() =>
+        web().onMessage({
+          nativeEvent: { url, data: `thriftto-location:${token}:${state}` },
+        }),
+      ),
+  };
+}
+const ending = (uri: string, reason: string, state = "address") => [
+  [state, { status: "attention", reason, url: uri }],
+];
+
+test("the setup reads the place in full where a store moved its page, once and only on its own hosts", () => {
+  for (const [provider, moved] of [
+    ["blinkit", "https://blinkit.com/in"],
+    ["blinkit", "https://www.blinkit.com/"],
+    ["zepto", "https://www.zepto.com/home/1"],
+    ["instamart", "https://www.swiggy.com/instamart/home"],
+    ["bigbasket", "https://www.bigbasket.com/?a=1"],
+    ["jiomart", "https://www.jiomart.com/home"],
+  ] as const)
+    for (const how of ["go", "load", "slide"] as const) {
+      const accepted = test.mock.fn();
+      const step = setupStep(provider, { accepted });
+      step.load(step.uri);
+      if (how === "go") {
+        assert.equal(step.go(moved), true);
+        // The first page may still say that it is done.
+        step.load(step.uri);
+        assert.equal(step.looks.length, 1);
+      }
+      if (how === "slide") step.slide(moved);
+      else step.load(moved);
+      assert.deepEqual(
+        step.looks.map(({ url, check }) => [url, check]),
+        [
+          [step.uri, false],
+          [moved, false],
+        ],
+        `${provider} ${how}`,
+      );
+      const [first, second] = step.looks;
+      assert.notEqual(first?.token, second?.token);
+      // Whatever the first page still says is too late, under either address.
+      step.say(step.uri, first?.token, "synced");
+      step.say(moved, first?.token, "synced");
+      assert.equal(step.searches.length, 0);
+      step.say(moved, second?.token, "synced");
+      assert.equal(step.searches.length, 1);
+      assert.deepEqual(step.ends(), []);
+      // Proven only on the host that the prices come from.
+      assert.equal(
+        accepted.mock.calls[0]?.arguments[0],
+        moved === "https://www.blinkit.com/",
+      );
+      act(() => step.renderer.unmount());
+    }
+});
+
+test("on the moved page a place that isn't proven doesn't count, and another load only reads it", () => {
+  const step = setupStep("blinkit");
+  const moved = "https://www.blinkit.com/";
+  step.load(step.uri);
+  step.load(moved);
+  act(() => step.web().onLoadStart());
+  step.load(moved);
+  assert.deepEqual(
+    step.looks.map((look) => look.check),
+    [false, false, true],
+  );
+  step.say(moved, step.looks[2]?.token, "manual");
+  assert.equal(step.searches.length, 0);
+  assert.deepEqual(step.ends(), ending(step.uri, "location"));
+  act(() => step.renderer.unmount());
+});
+
+test("a store's page that moves twice, away, to a sign-in or to a check ends its setup", () => {
+  const moved = "https://www.blinkit.com/";
+  const twice = ending("https://blinkit.com/", "unverified");
+  for (const [urls, end] of [
+    [[moved, "https://blinkit.com/in"], twice],
+    [[moved, "https://blinkit.com/"], twice],
+    [
+      ["https://blinkit.com.example.org/"],
+      ending("https://blinkit.com/", "location"),
+    ],
+    [["https://m.blinkit.com/"], ending("https://blinkit.com/", "location")],
+    [["http://blinkit.com/in"], ending("https://blinkit.com/", "location")],
+    [
+      [moved, "https://example.org/"],
+      ending("https://blinkit.com/", "location"),
+    ],
+    ...["https://blinkit.com/login", "https://www.blinkit.com/login"].flatMap(
+      (url) =>
+        [[url], [moved, url]].map((urls) => [
+          urls,
+          ending("https://blinkit.com/", "login", "login"),
+        ]),
+    ),
+    ...[
+      "https://blinkit.com/challenge",
+      "https://www.blinkit.com/captcha",
+    ].flatMap((url) =>
+      [[url], [moved, url]].map((urls) => [
+        urls,
+        ending("https://blinkit.com/", "captcha"),
+      ]),
+    ),
+  ] as [string[], unknown][])
+    for (const how of ["go", "load"] as const) {
+      const step = setupStep("blinkit");
+      step.load(step.uri);
+      for (const url of urls.slice(0, -1)) step.load(url);
+      const last = urls.at(-1) ?? "";
+      if (how === "go") assert.equal(step.go(last), false);
+      else step.load(last);
+      const looks = step.looks.length;
+      assert.deepEqual(step.ends(), end, `${how} ${urls}`);
+      // Nothing after that is looked at.
+      step.load(moved);
+      assert.equal(step.looks.length, looks);
+      assert.equal(step.ends().length, 1);
+      act(() => step.renderer.unmount());
+    }
+  const refused = setupStep("blinkit");
+  refused.load(refused.uri);
+  refused.go(moved);
+  act(() =>
+    refused.web().onHttpError({ nativeEvent: { url: moved, statusCode: 429 } }),
+  );
+  assert.deepEqual(refused.ends(), ending(refused.uri, "blocked"));
+  act(() => refused.renderer.unmount());
+});
+
+test("a store that shares its host with another shop is not followed there", () => {
+  for (const [provider, url] of [
+    ["amazon-now", "https://www.amazon.in/gp/browse"],
+    ["flipkart-minutes", "https://www.flipkart.com/"],
+  ] as const) {
+    const step = setupStep(provider);
+    step.load(step.uri);
+    step.slide(url);
+    assert.deepEqual(step.ends(), []);
+    assert.equal(step.go(url), false);
+    assert.equal(step.looks.length, 1);
+    assert.deepEqual(step.ends(), ending(step.uri, "location"));
+    act(() => step.renderer.unmount());
+  }
+});
+
+test("the chosen point is only promised to the page that gets it", async () => {
+  const step = setupStep("bigbasket", {
+    displayArea: { pin: offer.pin, point: { latitude: 19, longitude: 73 } },
+  });
+  await act(async () => {});
+  step.load(step.uri);
+  step.load("https://www.bigbasket.com/home");
+  assert.deepEqual(
+    step.looks.map((look) => "hasPoint" in look),
+    [true, false],
+  );
+  act(() => step.renderer.unmount());
 });
 
 test("connected stores with unconfirmed location keep prices but do not inflate the synced count", () => {

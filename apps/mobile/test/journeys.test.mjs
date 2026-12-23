@@ -2347,7 +2347,7 @@ const placed = async (ui, web, state = "synced") => {
 };
 /** A price page's own answer. Its script is the page's, not the one the place step sent to the same address. */
 const priced =
-  (page = "ok") =>
+  (page = "ok", items = () => []) =>
   async (ui, web) => {
     await ui.load(web);
     const context = JSON.parse(
@@ -2360,7 +2360,7 @@ const priced =
         data: JSON.stringify({
           type: "thriftto-capture",
           page,
-          candidates: [],
+          candidates: items(web),
         }),
       }),
     );
@@ -2461,6 +2461,63 @@ for (const [step, place, price] of [
     assert.equal(ui.loads.length, before + 1);
     assert.match(ui.loads.at(-1), /zepto/);
   });
+/** Only Blinkit's place step behaves this way; every other store is set as usual. */
+const blinkitOnly = (step) => (ui, web) =>
+  hostOf(web) === "blinkit.com" ? step(ui, web) : placed(ui, web);
+/** Zepto's price page shows milk, the others nothing: enough to see that each got its turn. */
+const pricedMilk = priced("ok", (web) =>
+  hostOf(web).endsWith(domains.zepto) ? [milk("zepto", 0, 29)] : [],
+);
+for (const [name, step, loads, text] of [
+  [
+    "whose page moves twice",
+    async (ui, web) => {
+      await ui.load(web);
+      await act(async () => {
+        web.onShouldStartLoadWithRequest(top("https://www.blinkit.com/"));
+        web.onShouldStartLoadWithRequest(top("https://blinkit.com/in"));
+      });
+    },
+    1,
+    "Couldn’t check. Open the store",
+  ],
+  [
+    "whose place step runs out of time twice",
+    async (ui, web) => {
+      await ui.load(web);
+      await ui.tick(15_000);
+    },
+    2,
+    "Didn’t load. Open to check",
+  ],
+  [
+    "whose page moves to another shop",
+    async (_, web) => {
+      await act(async () => {
+        web.onShouldStartLoadWithRequest(top("https://example.org/"));
+      });
+    },
+    1,
+    "Set location",
+  ],
+])
+  test(`a store ${name} says so, and the others are set up`, async (t) => {
+    const ui = await syncEvery(t, blinkitOnly(step), pricedMilk);
+    assert.equal(loadsByStore(ui).blinkit, loads);
+    ui.label(new RegExp(`^Blinkit, ${text}`));
+    ui.label(/^Zepto, Connected/);
+    for (const [provider, count] of Object.entries(loadsByStore(ui)))
+      assert.ok(provider === "blinkit" || count > 1, provider);
+    // The tap still leads to setting the place, and the search doesn't say "Set location" for a store that didn't load.
+    await ui.press("Close store list");
+    await ui.search();
+    assert.ok(ui.text().includes(`Blinkit · ${text}`), ui.text());
+    await openStores(ui);
+    await ui.press(/^Blinkit, /);
+    ui.label("Close Blinkit");
+    assert.match(ui.text(), /Set your delivery location on Blinkit/);
+  });
+
 test("a check met by a search takes that store out of the setup that is waiting", async (t) => {
   const ui = await launch(t, true);
   await pickArea(ui);

@@ -45,9 +45,17 @@ export function redact(
 }
 
 /** Why a store left the setup, without its address or a word of its page. */
-export function logLeftSync(provider: Provider, reason: string) {
+export function logLeftSync(
+  provider: Provider,
+  reason: string,
+  moved: boolean,
+  hostAllowed: boolean,
+) {
+  const say = (yes: boolean) => (yes ? "yes" : "no");
   if (typeof __DEV__ !== "undefined" && __DEV__)
-    console.log(`[thriftto-location] ${provider} left the sync: ${reason}`);
+    console.log(
+      `[thriftto-location] ${provider} left the sync: ${reason} · moved: ${say(moved)} · host allowed: ${say(hostAllowed)}`,
+    );
 }
 
 export function logLocationTrace(
@@ -110,6 +118,8 @@ export function logLocationTrace(
         cityShown: data.cityShown === true,
         cityOurs: data.cityOurs === true,
         areaPart: data.areaPart === true,
+        layerOpened: data.layerOpened === true,
+        textFields: count(data.textFields),
         header: region(data.header),
         pickerNodes: region(data.pickerNodes),
       })}`,

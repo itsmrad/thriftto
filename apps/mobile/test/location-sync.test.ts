@@ -877,6 +877,36 @@ function pickByHand(
   return posted.at(-1)?.replace("thriftto-location:test:", "");
 }
 
+test("the development log says whether the press opened something, and how many text fields show", () => {
+  const seen = run("blinkit", "debug")
+    .filter((line) => line.includes("trace:"))
+    .map((line) => JSON.parse(line.split("trace:")[1] ?? ""));
+  const facts = (step: string) => {
+    const row = seen.find((data) => data.step === step);
+    return [row?.layerOpened, row?.textFields];
+  };
+  assert.deepEqual(facts("inspect"), [false, 0]);
+  assert.deepEqual(facts("type"), [true, 1]);
+  const lines: string[] = [];
+  const log = console.log;
+  Object.assign(globalThis, { __DEV__: true });
+  console.log = (text: string) => lines.push(text);
+  for (const facts of [
+    { layerOpened: true, textFields: 2 },
+    { layerOpened: "Sector 5", textFields: "Sector 5" },
+  ])
+    logLocationTrace(
+      "blinkit",
+      JSON.stringify({ step: "unknown", ...facts }),
+      "122001",
+      "",
+    );
+  console.log = log;
+  Reflect.deleteProperty(globalThis, "__DEV__");
+  assert.match(lines[0] ?? "", /"layerOpened":true,"textFields":2/);
+  assert.match(lines[1] ?? "", /"layerOpened":false,"textFields":null/);
+});
+
 test("a row tapped in Zepto's list proves nothing, only the header does", () => {
   for (const form of zeptoHeaders) {
     for (const [before, after, late] of [

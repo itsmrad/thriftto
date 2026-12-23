@@ -7,6 +7,7 @@ import {
   pageProvider,
   type ReviewItem,
   STORES,
+  storeHost,
   toJsonl,
   type UploadResult,
   unsentObservations,
@@ -286,6 +287,16 @@ export type JobEvent =
       reason?: "blocked" | "captcha" | "navigation" | "location" | "login";
     };
 
+/** One of the hosts the app loads for this store, whatever the page. */
+export function ownHost(provider: Provider, href: string) {
+  const url = URL.parse(href);
+  return (
+    !!url &&
+    (storeHost(url.hostname) === provider ||
+      searchNavigation(provider, url.origin))
+  );
+}
+
 export function searchNavigation(provider: Provider, href: string) {
   if (sensitivePath(href)) return false;
   if (pageProvider(href) === provider) return true;
@@ -481,6 +492,14 @@ export function stopped(result: StoreResult | "loading" | undefined) {
     result.status === "attention" &&
     (result.reason === "captcha" || result.reason === "blocked")
   );
+}
+
+/** A setup that got no answer proves nothing about the store's place, so it doesn't say "Set location". */
+export function unheard(result: StoreResult | "loading" | undefined) {
+  if (typeof result !== "object") return;
+  if (result.status === "timed_out") return "Didn’t load. Open to check";
+  if (result.status === "attention" && result.reason === "unverified")
+    return "Couldn’t check. Open the store";
 }
 
 export function instamartRefused(

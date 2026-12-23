@@ -100,6 +100,7 @@ import {
   setupPage,
   startSearch,
   stopped,
+  unheard,
 } from "./search";
 import {
   addError,
@@ -893,10 +894,11 @@ function Compare() {
 
   /**
    * A check or a refusal takes the store out of the setup that is waiting: only the
-   * user's tap asks it again. Any other answer clears it.
+   * user's tap asks it again. Any other answer clears it, and `setup` keeps why its place wasn't read.
    */
-  function noteStop(provider: Provider, outcome?: StoreResult) {
-    const stop = stopped(outcome) ? outcome : undefined;
+  function noteStop(provider: Provider, outcome?: StoreResult, setup = false) {
+    const stop =
+      stopped(outcome) || (setup && unheard(outcome)) ? outcome : undefined;
     setStops(({ [provider]: _, ...rest }) =>
       stop ? { ...rest, [provider]: stop } : rest,
     );
@@ -1439,6 +1441,7 @@ function Compare() {
                 reduced={reduced}
                 connected={connected}
                 results={storeResults}
+                stops={stops}
                 hasProducts={products.length > 0}
                 fix={(provider, uri, mode) => {
                   visitStore(provider);
@@ -1766,8 +1769,10 @@ function Compare() {
                   unshown.includes(provider) &&
                   !turnedAway.current;
                 answered(provider, keep ? undefined : outcome);
-                if (!keep && !instamartRefused(provider, outcome))
+                if (!keep && !instamartRefused(provider, outcome)) {
                   failStore(provider, state, outcome);
+                  if (state === "address") noteStop(provider, outcome, true);
+                }
                 complete();
               }}
             />
