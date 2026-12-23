@@ -11,6 +11,8 @@ if [[ $1 == madeup ]]; then
     fs.writeFileSync(file, changed);'
   node scripts/mock-stores.mjs &
 fi
+# Outside addresses are blocked, so Expo's server cannot fetch its signing certificate and would answer 500.
+export EXPO_OFFLINE=1
 export CI=1 EXPO_NO_TELEMETRY=1 EXPO_NO_DOTENV=1 EXPO_UNSTABLE_BONJOUR=0 EXPO_NO_DEPENDENCY_VALIDATION=1
 export EXPO_PUBLIC_BUILD_PROFILE=production EXPO_PACKAGER_PROXY_URL=http://127.0.0.1:8090
 cd apps/mobile
