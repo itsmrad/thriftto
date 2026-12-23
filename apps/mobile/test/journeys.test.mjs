@@ -698,10 +698,10 @@ function syncing(ui) {
 }
 const pageOf = (ui, store) =>
   ui.webs().find((web) => hostOf(web)?.includes(store));
-async function pickArea(ui) {
+async function pickArea(ui, lat = 12) {
   await ui.send(
     ui.webs().find((web) => web.source.html),
-    JSON.stringify({ lat: 12, lng: 77 }),
+    JSON.stringify({ lat, lng: 77 }),
   );
   await ui.tick(401);
   await ui.press("Confirm location");
@@ -1023,6 +1023,64 @@ test("declining another area leaves the setup running", async (t) => {
   await ui.press("Keep 560001");
   assert.match(ui.text(), /Syncing locations/);
   assert.equal((await syncOne(ui, "blinkit")).pin, "560001");
+});
+
+/** A first setup with no store ready yet, and a search for milk. */
+async function searchTooEarly(t) {
+  const ui = await launch(t, true);
+  await pickArea(ui);
+  await ui.press("Close store list");
+  await ui.search();
+  assert.deepEqual(syncing(ui), ["blinkit.com", "www.zepto.com"]);
+  return ui;
+}
+const searching = (ui) =>
+  uris(ui).filter((uri) => uri && /[?]q(uery)?=/.test(uri)).length;
+test("a search before any store is ready runs once the first one connects", async (t) => {
+  const ui = await searchTooEarly(t);
+  await syncOne(ui, "blinkit");
+  assert.deepEqual(syncing(ui), []);
+  assert.equal(searching(ui), 1);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
+  // Once: the next store only joins the setup.
+  await syncOne(ui, "zepto");
+  assert.equal(searching(ui), 0);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
+});
+
+for (const [name, leave] of [
+  ["changed", (ui) => ui.change("Search groceries", "mil")],
+  ["cleared", (ui) => ui.press("Clear search")],
+  [
+    "left for another area",
+    async (ui) => {
+      await openStores(ui);
+      await ui.press(/^Edit default delivery location/);
+      await pickArea(ui, 13);
+      await ui.press("Close store list");
+    },
+  ],
+])
+  test(`an early search that was ${name} doesn't run later`, async (t) => {
+    const ui = await searchTooEarly(t);
+    await leave(ui);
+    await syncOne(ui, "blinkit");
+    assert.equal(searching(ui), 0);
+    assert.ok(syncing(ui).includes("www.zepto.com"));
+  });
+
+test("a search whose only answer goes when its store connects runs again", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", unreadable);
+  await syncOne(ui, "blinkit");
+  assert.equal(searching(ui), 1);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit/);
 });
 
 /** Every store's search answers, in the order the pages open; `found` holds what some of them have. */

@@ -441,6 +441,8 @@ function Compare() {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
+  /** A search that no store has answered yet. It runs once, when a store connects. */
+  const [unanswered, setUnanswered] = useState<string>();
   const devSession = useRef<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -748,6 +750,7 @@ function Compare() {
 
     setDraft(next);
     setQuery(next);
+    setUnanswered(providers.length ? undefined : next);
     cancelSearch();
     setFound([]);
     setStoreResults({});
@@ -791,6 +794,15 @@ function Compare() {
     );
   }
 
+  const searchAgain = useEffectEvent((text: string) => {
+    if (showing && text === query && !searched) submit(text);
+  });
+  useEffect(() => {
+    if (!unanswered || !connected.length) return;
+    setUnanswered(undefined);
+    searchAgain(unanswered);
+  }, [unanswered, connected.length]);
+
   /** An Instamart answer from outside the main search replaces an old refusal. */
   function answered(provider: Provider, outcome?: StoreResult) {
     if (provider !== "instamart") return;
@@ -807,6 +819,7 @@ function Compare() {
   /** Cart lines stay, but no price read for the old area counts any more. */
   function resetArea(pin?: string) {
     cancel();
+    if (area) setUnanswered(undefined);
     if (cart.length)
       void updateCart((current) =>
         unconfirmPrices(current, pin ? { pin } : {}),
@@ -1067,6 +1080,7 @@ function Compare() {
       setFound((items) => items.filter((item) => item.provider !== provider));
       dropOffers(provider);
     }
+    if (storeResults[provider]) setUnanswered(query);
     // Without those prices, or after a failure, it counts as not compared until the next search.
     setStoreResults((all) => {
       const { [provider]: old, ...rest } = all;
