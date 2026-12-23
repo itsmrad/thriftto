@@ -1075,3 +1075,15 @@ a:active {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
+/* A picture tile is white in dark too, so an ink ring outside these would be white on white. */
+.photo:focus-visible {
+  outline-color: var(--onpack);
+  outline-offset: -4px;
+}
+.tile .add-button:focus-visible {
+  outline-offset: -5px;
+}
+.stepper .step:focus-visible {
+  outline-color: var(--onbrand);
+  outline-offset: -4px;
+}
