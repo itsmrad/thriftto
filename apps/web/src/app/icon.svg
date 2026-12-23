@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-  <title>thriftto</title>
-  <path fill="#b7f2d1" d="M1 18 17 4h20L21 18H1Zm2 18 16-14h20L23 36H3Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><title>thriftto</title><rect width="1024" height="1024" rx="230" fill="#000000"/><path fill="#FFFFFF" d="M256 128H448V256H768V448H448V640A64 64 0 0 0 512 704H832V896H512A256 256 0 0 1 256 640V448H128V256H256Z"/><path fill="#FF3B00" d="M512 512H640V640H512Z"/></svg>
