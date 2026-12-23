@@ -1625,7 +1625,9 @@ async function moveMinutes(ui, address = "flipkart") {
   const moving = ui
     .webs()
     .find((web) => web.source.uri?.includes("autoSwitchAddress"));
-  await act(async () => moving.onLoad());
+  await act(async () =>
+    moving.onLoad({ nativeEvent: { url: moving.source.uri } }),
+  );
 }
 test("Minutes' prices don't count after it changed the address by itself, until its place is read", async (t) => {
   const ui = await launch(t, false, ["blinkit", "flipkart-minutes"]);

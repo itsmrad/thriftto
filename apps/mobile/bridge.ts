@@ -288,7 +288,7 @@ export const renewable = `const renewable=(code,send)=>{let said=[];
  * after every "load started": the page before never gets it, so nothing it still says is taken.
  *
  * Android also reports a load's end only once every picture and frame is there, so each document says once when it
- * is drawn.
+ * is drawn, and never before the app is done with its start: that would cut the first look off.
  */
 export function pageDocument(newId: () => string) {
   type Decided = ((same: boolean) => void) | undefined;
@@ -324,7 +324,7 @@ export function pageDocument(newId: () => string) {
         if(code&&doc===${JSON.stringify(doc)})window.dispatchEvent(new CustomEvent("thriftto-document",{detail:code}));
         if(!first)return;
         const drawn=()=>window.ReactNativeWebView.postMessage("thriftto-drawn:${ask}");
-        if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",drawn,{once:true});else drawn();
+        if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",drawn,{once:true});else setTimeout(drawn);
       })();true;`);
     },
     /** True while we wait for the answer: `then` runs after it. */
