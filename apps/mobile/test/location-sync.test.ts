@@ -5773,6 +5773,13 @@ test("Zepto's field is known by its window when it says nothing itself, and a li
     const { pressed, typed } = zeptoSigned(field, { more });
     assert.deepEqual([pressed, typed], [["open"], []], field + more);
   }
+  // A read-only field that shows an address of the user's is no line to tap.
+  assert.deepEqual(
+    zeptoSigned(
+      '<input id="line" readonly placeholder="Search a new address" value="Flat 3, Other Area" box="20 160 360 40">',
+    ).pressed,
+    ["open"],
+  );
 });
 
 test("a header of Zepto's that was the same before counts only once its last window has closed", () => {
