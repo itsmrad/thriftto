@@ -15,6 +15,7 @@ out, mode = sys.argv[1], sys.argv[2]
 record = mode == "record"
 APP = "com.itsmrad.thriftto"
 notes = open(f"{out}/screens-{mode}.txt", "w")
+began = time.time()
 
 
 def adb(*args, check=True):
@@ -26,6 +27,7 @@ def shell(command, check=True):
 
 
 def note(line):
+    line = f"[{time.time() - began:4.0f}s] {line}"
     print(line, flush=True)
     notes.write(line + "\n")
     notes.flush()
@@ -95,6 +97,18 @@ def tap(pattern, seconds=60, scroll=0):
     shell(f"input tap {x} {y}")
 
 
+def type_text(text):
+    """Once the keyboard is up, as a person would."""
+    for _ in range(30):
+        if "mInputShown=true" in shell("dumpsys input_method", check=False):
+            break
+        time.sleep(0.5)
+    else:
+        fail("the keyboard")
+    time.sleep(2)
+    shell(f"input text {text}")
+
+
 def shot(name, settle=2):
     """A picture in the two picture walks; a pause for the viewer in the recording."""
     time.sleep(settle)
@@ -120,8 +134,7 @@ if record:
     started = time.time()
 shot("01-choose-area", 6)
 tap("^Search for an area or city$")
-time.sleep(1)
-shell("input text Example")
+type_text("Example")
 wait("Example Park · 500001")
 shot("02-area-search")
 tap("Example Park · 500001")
@@ -140,8 +153,8 @@ if not record:
     shot("07-home-lower")
     swipe(up=False)
 tap("^Search groceries$")
-time.sleep(1.5)
-shell("input text milk")
+type_text("milk")
+wait("^Search for milk$")
 shot("08-search-typing")
 shell("input keyevent 66")
 tile = r"Milk.*, .*₹"
@@ -151,19 +164,16 @@ note("results: " + " | ".join(n[0] for n in nodes()))
 swipe()
 shot("10-search-more")
 if not record:
-    swipe()
-    shot("11-search-end")
-    swipe(up=False)
 swipe(up=False)
 tap(tile)
 wait("^Close product$")
 shot("12-product", 4)
 swipe()
 shot("13-product-lower")
-tap(r"^Add .+ from ", scroll=4)
-time.sleep(2)
-shot("14-product-added")
-tap("^Close product$") if any(n[0] == "Close product" for n in nodes()) else None
+# Two taps on the product page: "Add to cart" opens the amount, "Add" puts it in the cart.
+tap(r"^Add .+ from ")
+shot("14-product-amount")
+tap(r"Add to cart from ")
 wait("^View cart, ")
 shot("15-results-with-cart")
 tap("^View cart, ")
