@@ -727,6 +727,37 @@ function stoodBefore(row: HTMLElement, whole: HTMLElement, stood: Set<string>) {
   }
   return false;
 }
+/** A row that begins with exactly our area, then our city, with nothing but a sector or a street between them. */
+function namedRow(row: HTMLElement) {
+  const place = blinkitParts(partsBare(row));
+  return (
+    place?.[0] === chosenPlace().area &&
+    // A row named "Home" shows our area only further on.
+    words(label(row)).startsWith(place[0]) &&
+    provesChosen(row, place)
+  );
+}
+/** Zepto's row is only its address line: the box around it that begins with our area's name. */
+function zeptoBox(row: HTMLElement) {
+  const { area } = chosenPlace();
+  let box = row;
+  while (box.parentElement && !words(box.textContent ?? "").startsWith(area))
+    box = box.parentElement;
+  return box;
+}
+/** The row's place, up to its city, stood there before we typed, whatever label, distance or PIN was beside it. */
+function placeStood(row: HTMLElement, stood: Set<string>) {
+  const parts = partsBare(row);
+  const place = parts
+    .slice(0, parts.map(cityName).indexOf(cityName(chosenPlace().city)) + 1)
+    .join("")
+    .replaceAll(" ", "");
+  const before = new RegExp(
+    `^(?:home|work|office|others?|\\d+k?m)*${place}`,
+    "u",
+  );
+  return [...stood].some((text) => before.test(text.replaceAll(" ", "")));
+}
 /** Our area and city with nothing but a sector or a street between them, and no other word around it. */
 function minutesRowClear(row: HTMLElement, rows: HTMLElement[]) {
   const place = blinkitParts(partsBare(row));
@@ -900,17 +931,25 @@ function zeptoConfirm() {
 }
 /** The parts of the one address in Zepto's window, if it holds our area and city and nothing speaks against them. */
 function zeptoAddress(box: HTMLElement) {
+  const { area, city } = chosenPlace();
   const [address, second] = innermost(
     visible("*", box).filter((el) => {
       const parts = partsBare(el);
-      return parts.includes(chosenPlace().area) && hasOurCity(parts);
+      return parts.includes(area) && hasOurCity(parts);
     }),
   );
   if (!address || second) return;
-  const header = { text: label(address), label: "", parts: [] };
-  if (placeOf("zepto", header, target).says === "other") return;
+  const parts = partsBare(address);
+  const at = parts.indexOf(area);
+  const place = blinkitParts(parts.slice(at));
+  if (
+    !place ||
+    !provesChosen(address, place) ||
+    !onlyStreets(parts.slice(0, at), city)
+  )
+    return;
   // Its header names one of them. The city, the state or "Home" would fit other places, too.
-  return partsBare(address).filter(
+  return parts.filter(
     (part) =>
       part !== "india" &&
       !stateName(part) &&
@@ -1454,8 +1493,12 @@ function ownRow(
         return /\bsaved address/.test(text) && text !== guestLine;
       }),
   );
+  // JioMart's own list of results is none of the user's, wherever the heading stands around it.
+  const results = row.closest(".AddressListModal__search-results");
   return (
-    (heading >= 0 && all.indexOf(row) >= heading) ||
+    (heading >= 0 &&
+      all.indexOf(row) >= heading &&
+      (!results || results.contains(all[heading] ?? null))) ||
     before.includes(wholeTexts(row)) ||
     texts(wholeRow(row, rows)).some((text) =>
       text
@@ -2673,14 +2716,16 @@ export function sync() {
       pressable(field)
     ) {
       typed = true;
-      if (minutes || target.provider === "zepto") stood = pageTexts();
+      if (minutes || ["zepto", "jiomart"].includes(target.provider))
+        stood = pageTexts();
       if (target.provider === "instamart")
         beforeTyping = wholeTexts(placeWindow(field) ?? document.body);
       query =
         guestPin ||
-        target.provider === "jiomart" ||
-        basketPicker ||
-        (!minutes && pinHint.test(hint(field)))
+        // JioMart's search finds an area by its name with the city. For a PIN it lists others.
+        (target.provider === "jiomart"
+          ? /^(?:tel|number)$/.test(field.type) || !chosenPlace().city
+          : basketPicker || (!minutes && pinHint.test(hint(field))))
           ? target.pin
           : target.locality;
       if (__DEV__) trace("type");
@@ -2714,13 +2759,18 @@ export function sync() {
       let choices = matchingPin.length
         ? matchingPin
         : rows.filter((row) => matches(row, saved || query === target.pin));
-      if (unmarked) {
+      const byName = target.provider === "jiomart" && query !== target.pin;
+      if (unmarked || byName) {
         choices = rows.filter(
           (row) =>
-            namesOurs(row, zeptoPicker) &&
-            rowClear(row) &&
+            (byName
+              ? namedRow(row)
+              : namesOurs(row, zeptoPicker) && rowClear(row)) &&
             // What stood there before we typed is the user's own.
-            !stoodBefore(row, wholeRow(row, rows), stood),
+            !stoodBefore(row, wholeRow(row, rows), stood) &&
+            // One that comes late has a label beside it or stands under "Saved addresses".
+            !placeStood(byName ? row : zeptoBox(row), stood) &&
+            !ownRow(row, rows, ""),
         );
       }
       if (suggested)
@@ -2792,7 +2842,7 @@ export function sync() {
         );
       });
       // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
-      if (unmarked || suggested) choices = choices.slice(0, 1);
+      if (unmarked || byName || suggested) choices = choices.slice(0, 1);
       if (choices.length > 1 || (found && !choices.length))
         return finish("manual");
       const choice = unmarked
