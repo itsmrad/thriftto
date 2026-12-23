@@ -331,3 +331,113 @@ test("a delivery time that changes doesn't stop the second press", () => {
   });
   assert.equal(look(page, "blinkit"), "synced");
 });
+
+for (const [name, words] of [
+  ["a comma", "Accept, continue"],
+  ["a comma and a price", "Rs 1,299"],
+  ["a promise", "Get free delivery"],
+  ["an invitation", "Join for free delivery"],
+  ["the word location", "Allow location"],
+  ["a place and an offer", "Offers, Delhi"],
+])
+  test(`a button with ${name} inside the place control is never pressed`, () => {
+    const page = storePage("blinkit", {
+      events: [],
+      head: ({ place }) =>
+        `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><div ${box(10, 4, 170, 20)}>${place}</div><button data-other ${box(180, 0, 200, 56)}>${words}</button></div>`,
+    });
+    let pressed = 0;
+    page.document
+      .querySelector("[data-other]")
+      .addEventListener("click", () => pressed++);
+    look(page, "blinkit");
+    assert.equal(pressed, 0);
+    assert.ok(page.presses.length, "the control itself is still tried");
+  });
+
+for (const [name, part] of [
+  ["a text that agrees to something", "<span data-other AT>I agree</span>"],
+  ["a picture of a basket", '<img data-other AT alt="Cart">'],
+  ["a picture of an account", '<img data-other AT alt="Profile">'],
+])
+  test(`${name} at the middle of the place control is never pressed`, () => {
+    const page = storePage("blinkit", {
+      head: barWith(part.replace("AT", box(180, 0, 30, 56))),
+    });
+    let pressed = 0;
+    page.document
+      .querySelector("[data-other]")
+      .addEventListener("click", () => pressed++);
+    assert.equal(look(page, "blinkit"), "synced");
+    assert.equal(pressed, 0);
+  });
+
+for (const place of [
+  OLD,
+  "Sector 43, Gurugram, Haryana, India",
+  "Karol Bagh 110005",
+  "DLF Phase 5",
+  "Change location",
+  "Deliver to Home",
+])
+  test(`a button inside the place control that says "${place}" is pressed`, () => {
+    const page = storePage("blinkit", {
+      events: [],
+      head: () =>
+        `<div class="LocationBar__Container-sc-1" id="bar" ${box(0, 0, 390, 56)}><button data-other ${box(10, 0, 370, 56)}>${place}</button></div>`,
+    });
+    let pressed = 0;
+    page.document
+      .querySelector("[data-other]")
+      .addEventListener("click", () => pressed++);
+    look(page, "blinkit");
+    assert.ok(pressed);
+  });
+
+for (const at of ["at its middle", "as its last line"])
+  test(`of a place control known only by its words, a neighbour ${at} is never pressed`, () => {
+    const spot =
+      at === "at its middle" ? box(150, 0, 90, 56) : box(300, 28, 80, 20);
+    const page = storePage("zepto", {
+      handler: "#bar",
+      head: ({ place }) =>
+        `<div id="bar" ${box(0, 0, 390, 56)}><span ${box(10, 4, 100, 20)}>Delivery in 8 mins</span><span ${box(10, 28, 100, 20)}>${place}</span><div data-other ${spot}>Cafe</div></div>`,
+    });
+    let pressed = 0;
+    page.document
+      .querySelector("[data-other]")
+      .addEventListener("click", () => pressed++);
+    look(page, "zepto");
+    assert.equal(pressed, 0);
+    // What listens around the words still hears of it.
+    assert.ok(page.opened());
+  });
+
+for (const [name, tile] of [
+  ["that names a state", "<b>Kerala</b><b>Nendran banana</b>"],
+  ["whose last words are a state", "<b>Nendran banana</b><b>Kerala</b>"],
+  ["with a picture", "<img><b>Nendran banana, Kerala</b>"],
+  ["with a price", "<b>Nendran banana, Kerala</b><b>₹40</b>"],
+  ["with an Add button", "<b>Nendran banana, Kerala</b><button>+</button>"],
+  ["advert that begins with a state", "<b>Goa, party packs in 10 minutes</b>"],
+  ["with a comma before other words", "<b>Kerala, Nendran banana</b>"],
+])
+  test(`Minutes: a product ${name} is no place control`, () => {
+    const page = storePage("flipkart-minutes", {
+      events: [],
+      head: () =>
+        `<a id="bar" ${box(0, 0, 390, 56)}><svg></svg><div data-inner ${box(0, 0, 390, 56)}><span ${box(10, 4, 170, 20)}>12 mins</span>${tile}</div></a>`,
+    });
+    look(page, "flipkart-minutes");
+    assert.deepEqual(page.presses, []);
+  });
+
+test("a link without an address is a place control only at Minutes", () => {
+  const page = storePage("zepto", {
+    events: [],
+    head: () =>
+      `<a id="bar" ${box(0, 0, 390, 56)}><span ${box(10, 4, 170, 20)}>Delivery in 8 mins</span><span ${box(10, 28, 170, 20)}>Banana chips</span></a>`,
+  });
+  look(page, "zepto");
+  assert.deepEqual(page.presses, []);
+});

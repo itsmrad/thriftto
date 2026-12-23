@@ -325,6 +325,20 @@ function otherPlace(el: HTMLElement) {
   );
 }
 
+/** "Area, City" or "Area, City, State" and nothing of a product. */
+function addressLine(el: HTMLElement) {
+  const parts = shownPlace(el)
+    .map(cityName)
+    .filter((part) => !/\d|^(?:india|bharat)$/.test(part));
+  return (
+    !el.querySelector("img,picture,button,[role=button]") &&
+    !/₹|%|\b(?:off|add)\b/i.test(label(el)) &&
+    /\p{L},\s*\p{L}/u.test(label(el)) &&
+    parts.length > 1 &&
+    !!stateName(parts.at(-1) ?? "")
+  );
+}
+
 /** For the development log: what the header shows, without a word of it. */
 function headerFacts(el: HTMLElement) {
   const pins: string[] = label(el).match(/\b\d{6}\b/g) ?? [];
@@ -488,6 +502,9 @@ function movedAfterShare() {
   );
 }
 
+/** Controls known only by their words, each with the element that has them. Around it may be anything. */
+const guessed = new WeakMap<HTMLElement, HTMLElement>();
+
 function deliveryChips(selector: string) {
   let chips = visible(selector);
   if (target.provider === "zepto") {
@@ -508,7 +525,8 @@ function deliveryChips(selector: string) {
     )
   )
     return chips;
-  if (!chips.length) {
+  const guess = !chips.length;
+  if (guess) {
     const candidates = Array.from(
       document.querySelectorAll<HTMLElement>(
         "header,[role=banner],button,[role=button],[aria-label],span,p,div,a:not([href])",
@@ -542,7 +560,7 @@ function deliveryChips(selector: string) {
               (el.matches("a:not([href])") &&
                 el.querySelector("svg") &&
                 (/\b\d{1,3}\s*min(?:s|utes)?\b/i.test(text)
-                  ? mentionsArea(el) || otherPlace(el)
+                  ? mentionsArea(el) || (otherPlace(el) && addressLine(el))
                   : el.onclick && mentionsArea(el)))))
         )
       )
@@ -571,8 +589,12 @@ function deliveryChips(selector: string) {
           /^(delivery in|deliver(?:y|ing)? to)/i.test(label(el)) &&
           label(parent).length < 150 &&
           parent.getBoundingClientRect().height < 150
-        )
+        ) {
+          if (guess) guessed.set(parent, el);
           return parent;
+        }
+        // Minutes' bar is one link with all of it inside.
+        if (guess && !el.matches("a")) guessed.set(el, el);
         return el;
       }),
     ),
@@ -588,13 +610,15 @@ function isPlacePart(control: HTMLElement, el: HTMLElement) {
   const button = part("button,[role=button]");
   return (
     !part("a[href],[role=link],input,select,textarea,form") &&
-    !/\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app)\b/i.test(
-      label(button ?? el),
+    !/\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app|accept|agree|allow|join|continue|offers?|pass|subscribe|buy|pay)\b/i.test(
+      `${label(button ?? el)} ${el.getAttribute("alt") ?? ""}`,
     ) &&
     (!button ||
-      /\b(?:location|address|deliver\w*|pin ?code|\d{6})\b|,/i.test(
+      /\b\d{6}\b|^(?:deliver(?:y|ing)? (?:to|in)|(?:select|choose|set|change|enter|add|update|switch|edit) (?:your )?(?:delivery )?(?:location|address|pin ?code))\b/i.test(
         label(button),
-      ))
+      ) ||
+      mentionsArea(button) ||
+      shownPlace(button).some((part) => !!stateName(cityName(part))))
   );
 }
 /** The last line of the place control's text. */
@@ -617,6 +641,9 @@ function underFinger(control: HTMLElement, line?: HTMLElement) {
     box.top + box.height / 2,
   );
   if (!middle || !control.contains(middle)) return;
+  // The reader takes only words that nothing covers.
+  const named = guessed.get(control);
+  if (named) return named;
   // A drawing can't be clicked by a script, only what holds it.
   const el = (line ??
     middle.closest("svg")?.parentElement ??
@@ -1193,8 +1220,9 @@ function sync() {
     ) {
       const controls =
         chip &&
+        // Only Minutes' own bar is a link without an address.
         !chip.closest(
-          "form,article,a[href]:not(#nav-global-location-popover-link)",
+          `form,article,${target.provider === "flipkart-minutes" ? "a[href]" : "a"}:not(#nav-global-location-popover-link)`,
         ) &&
         !chip.matches("header,nav,[role=banner]")
           ? [chip]
