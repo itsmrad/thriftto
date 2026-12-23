@@ -188,7 +188,7 @@ export function interruption(): Page | undefined {
 function prompted(): Page | undefined {
   if (
     document.querySelector(
-      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],[class*="captcha" i]',
+      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],[class*="captcha" i],form[action*="/errors/validateCaptcha" i]',
     )
   )
     return "captcha";

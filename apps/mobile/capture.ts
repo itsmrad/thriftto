@@ -546,6 +546,7 @@ export function acceptCapture(raw: unknown, expected: Provider, now: Date) {
         key !== "candidates" &&
         key !== "page" &&
         !(key === "session" && session) &&
+        !(key === "sheet" && message.sheet === true) &&
         !(key === "diagnostic" && diagnostic),
     ) ||
     ("page" in message &&

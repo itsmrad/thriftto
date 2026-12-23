@@ -81,6 +81,18 @@ function post(message: string) {
   view.ReactNativeWebView?.postMessage(message);
 }
 
+/** Amazon Now has a public listing to go to instead of a sign-in sheet. A password or
+ * code page, a check and a refusal get no such second page, nor does that listing itself. */
+function sheet(page: string) {
+  return nowStore &&
+    page === "login" &&
+    !new URL(location.href).searchParams.has("searchKeyword") &&
+    !signInFacts().secret &&
+    !stopWords()
+    ? { sheet: true }
+    : undefined;
+}
+
 function later(ms: number) {
   const rest = started + wait - Date.now();
   setTimeout(run, cut ? Math.max(1, Math.min(ms, rest)) : ms);
@@ -154,6 +166,7 @@ function poll() {
           type: "thriftto-capture",
           // A check page has no search to type into: say that, not "didn't load".
           page: covered ? "ok" : gate === "ok" ? (stopWords() ?? gate) : gate,
+          ...sheet(gate),
           candidates: [],
           diagnostic: {
             cards: 0,

@@ -730,6 +730,17 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
+  /** Amazon Now's way to amazon.in: whether to ask who is there, and what it said. */
+  const askAccount = useRef(false);
+  const signedIn = useRef(false);
+  /** False after a check or a refusal: only the user's own retry goes there again. */
+  function goToAmazon() {
+    if (halted.current) return false;
+    opened.current = false;
+    observe?.(page.provider, "recheck");
+    setUri("https://www.amazon.in/");
+    return true;
+  }
   /** The address the page shows now: a store moves on by itself. */
   const shown = useRef(page.uri);
   const isLocationPage = (url: string) =>
@@ -829,6 +840,7 @@ export function StorePage({
   /** Loads the store's page once more, from the start. */
   function reload() {
     halted.current = false;
+    askAccount.current = signedIn.current = false;
     settled.current = false;
     opened.current = false;
     restarted.current = false;
@@ -889,6 +901,7 @@ export function StorePage({
           ...(!isLocationPage(activeUrl.current) && { moved: true }),
           ...(point && { hasPoint: true }),
           ...(pressed.current && { shared: pressed.current }),
+          ...(askAccount.current && { askAccount: true }),
           check: check || checkOnly,
           ...(checkOnly && { waits: true }),
         };
@@ -1011,7 +1024,7 @@ export function StorePage({
     <HiddenPages
       jobs={jobs}
       report={verification.current?.event}
-      guestNow={addressUrl !== page.uri}
+      guestNow={addressUrl !== page.uri && !signedIn.current}
     />
   );
   const mapPoint =
@@ -1149,16 +1162,17 @@ export function StorePage({
               }
               if (state.startsWith("trace:")) {
                 if (typeof __DEV__ !== "undefined" && __DEV__)
-                  logLocationTrace(
-                    page.provider,
-                    state.slice(6),
-                    pin,
-                    [locality, displayArea?.label, displayArea?.unit].join(" "),
-                  );
+                  logLocationTrace(page.provider, state.slice(6));
                 return;
               }
               channel.current = "";
               setSyncing(false);
+              if (state === "no-control" && goToAmazon()) {
+                askAccount.current = true;
+                return;
+              }
+              // Signed in there: go on as before, with the place unconfirmed.
+              if (state === "signed-in") signedIn.current = true;
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
@@ -1178,6 +1192,7 @@ export function StorePage({
               if (background && state !== "synced") read?.(header.current);
               if (
                 state === "synced" ||
+                state === "signed-in" ||
                 (state === "unknown" &&
                   addressUrl === page.uri &&
                   // On the open page the user first gets the chance to set the place.
@@ -1186,7 +1201,7 @@ export function StorePage({
                     page.provider === "instamart"))
               ) {
                 dropRefusal?.();
-                finish(state === "unknown");
+                finish(state !== "synced");
                 return;
               }
               fallback(state === "login" ? "login" : "address", false, true);
@@ -1194,11 +1209,13 @@ export function StorePage({
                 setNotice(
                   state === "login"
                     ? "Sign in to set location"
-                    : state === "tap-share"
-                      ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
-                      : page.provider === "instamart"
-                        ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
-                        : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                    : state === "unclear"
+                      ? connectionLabel(page.provider, "address")
+                      : state === "tap-share"
+                        ? `Tap “Share location” on ${name} to use ${locality}, then tap Done.`
+                        : page.provider === "instamart"
+                          ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                          : `Finish location on ${name}. Choose ${locality} and tap Done.`,
                 );
             },
           }),
@@ -1219,7 +1236,9 @@ export function StorePage({
             if (settled.current) return;
             if (refusedStatus(nativeEvent.statusCode)) return stop("blocked");
             // A store too busy to answer isn't asked again by the set-up itself.
-            if (!background || nativeEvent.statusCode !== 503) return;
+            if (nativeEvent.statusCode !== 503) return;
+            if (page.provider === "amazon-now") halted.current = true;
+            if (!background) return;
             settled.current = true;
             channel.current = "";
             unverified("retry", {
@@ -1308,13 +1327,10 @@ export function StorePage({
               page.provider === "amazon-now" &&
               request.isTopFrame !== false &&
               addressUrl === page.uri &&
-              signInRedirect(page.uri, request.url)
-            ) {
-              opened.current = false;
-              observe?.(page.provider, "recheck");
-              setUri("https://www.amazon.in/");
+              signInRedirect(page.uri, request.url) &&
+              goToAmazon()
+            )
               return false;
-            }
             if (background) {
               if (request.isTopFrame === false) return false;
               if (isLocationPage(request.url)) return true;
@@ -1594,6 +1610,7 @@ function HiddenPage({
       : undefined;
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
+  const loads = useRef(0);
   /** The switch met a refusal or a check, so the search page isn't loaded again. */
   const turnedBack = useRef(false);
   function turnBack(reason: "blocked" | "captcha") {
@@ -1633,13 +1650,18 @@ function HiddenPage({
       guestSearch={guestSearch}
       job={job}
       report={(id, event) => {
+        if (event.type === "loading") loads.current++;
         if (
           !guestSearch &&
-          event.type === "error" &&
-          event.reason === "login" &&
+          // From the results page it would be a third load, and the same page again.
+          loads.current < 2 &&
           job.kind === "search" &&
           job.provider === "amazon-now" &&
-          job.storefrontQuery
+          job.storefrontQuery &&
+          // Sent to sign-in, or asked by a sheet over the page.
+          (event.type === "error"
+            ? event.reason === "login"
+            : event.type === "message" && event.data.includes('"sheet":true'))
         ) {
           report(id, { type: "loading", url: job.url, switched: true });
           setGuest(true);

@@ -2,7 +2,6 @@ import { interruption } from "./address-search";
 import type { Provider } from "./capture";
 import { pressable } from "./cover";
 import { indianPin } from "./location";
-import { redact } from "./location-trace";
 import { minutesBanner } from "./minutes-hours";
 import {
   alsoCity,
@@ -35,6 +34,7 @@ type Target = {
   hasPoint?: boolean;
   shared?: string;
   accountOnly?: boolean;
+  askAccount?: boolean;
 };
 declare const target: Target;
 
@@ -530,7 +530,8 @@ function deliveryChips(selector: string) {
 function stopSign() {
   if (
     document.querySelector(
-      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i]',
+      // The last is Amazon's "Continue shopping" page, at whatever address it is served.
+      'iframe[src*="captcha"],iframe[src*="challenge"],[id*="captcha" i],form[action*="/errors/validateCaptcha" i]',
     )
   )
     return "captcha";
@@ -565,6 +566,9 @@ function sync() {
   let stable: HTMLElement | undefined;
   let shown: HTMLElement | undefined;
   let interrupted = false;
+  // amazon.in after Now's home had no place control: nothing is touched before it says guest.
+  let unread = !!target.askAccount;
+  const nowHome = target.url === "https://www.amazon.in/tez/browse/home";
   document.addEventListener(
     "pointerdown",
     () => {
@@ -593,6 +597,7 @@ function sync() {
       document,
       target.provider,
       target.accountOnly,
+      unread,
     );
     if (session) post(`session:${session}`);
     return session;
@@ -676,6 +681,14 @@ function sync() {
       visible("input[type=password],input[autocomplete=one-time-code]").length
     )
       return finish("login");
+    if (unread) {
+      const who = observeSession(document, target.provider, false, true);
+      if (who === "signed-in") return finish("signed-in");
+      // A control may come late. The PIN step then gets only what is left of the time.
+      if (who !== "guest")
+        return ticks > 32 ? finish("unclear") : setTimeout(step, 300);
+      unread = false;
+    }
     if (
       guestPin &&
       !selected &&
@@ -849,14 +862,37 @@ function sync() {
     // A password or a one-time code has ended the step above. A phone field can stand beside an address: only a
     // page with nothing else to use asks for a sign-in with it.
     const phones = visible("input[type=tel]").length;
-    if (!chips.length && !field && !savedRows.length && phones)
+    // Amazon asks for one on a page of its own, so here it says nothing about a guest.
+    if (
+      target.provider !== "amazon-now" &&
+      !chips.length &&
+      !field &&
+      !savedRows.length &&
+      phones
+    )
       return ++signIns < 3 ? setTimeout(step, 300) : finish("login");
     signIns = 0;
     const closed = !dialogs.length && !field && !savedRows.length;
     // Beside a phone field the page isn't clear, so its header isn't handed to the user to judge.
     if (closed && !phones) shown = chip;
+    // Now's home couldn't set the place and offers no saved one: a guest would never
+    // get a PIN there, so the app goes on to amazon.in. A connected store that is only
+    // read again stays where it is.
+    const give = (state: string) => {
+      if (
+        !nowHome ||
+        target.waits ||
+        selected ||
+        savedRows.length ||
+        observeSession(document, target.provider, false, true) === "signed-in"
+      )
+        return verdict(state);
+      // The header of a page the app leaves is not the user's to judge.
+      shown = undefined;
+      finish("no-control");
+    };
     if (ticks > 36)
-      return verdict(
+      return give(
         !pinShown &&
           location.pathname !== "/hyperlocal-preview-page" &&
           (target.provider === "zepto" ||
@@ -896,55 +932,7 @@ function sync() {
         ].join(":");
         if (previous === key) return;
         previous = key;
-        const clean = (value: unknown, structural = false) =>
-          redact(value, target.pin, target.locality, structural);
-        const uiText = (el: HTMLElement, text: string | null) => {
-          if (!text || rows.some((row) => row.contains(el) || el.contains(row)))
-            return "";
-          if (
-            chip?.contains(el) ||
-            el.closest('[data-testid="user-address"],[class*="_location-eta"]')
-          ) {
-            if (/^location\b/i.test(text))
-              return clean(
-                text.replace(
-                  /^(location)\b(.*)/i,
-                  (_, key, tail) => key + tail.replace(/[\p{L}\p{M}]+/gu, "…"),
-                ),
-              );
-            const prefix = text
-              .trim()
-              .match(
-                /^(?:(?:select|set|choose|change|enter|update|detect) (?:my |your )?(?:delivery )?(?:address|location|pin ?code)|deliver(?:y|ing)? to|delivery in \d+ min(?:ute)?s?|location selector|delivery location)\b/i,
-              );
-            return clean(
-              `${prefix?.[0] ?? "…"}${text.includes(target.pin) ? ` ${target.pin}` : ""}`,
-            );
-          }
-          return clean(text);
-        };
-        const summary = (root?: HTMLElement) =>
-          root
-            ? [
-                root,
-                ...visible(
-                  "button,input,[role],[aria-label],[data-testid],[class]",
-                  root,
-                ),
-              ]
-                .slice(0, 20)
-                .map((el) => ({
-                  tag: clean(el.tagName, true),
-                  role: clean(el.getAttribute("role"), true),
-                  aria: uiText(el, el.getAttribute("aria-label")),
-                  className: clean(el.getAttribute("class"), true),
-                  testId: clean(el.getAttribute("data-testid"), true),
-                  placeholder: clean(el.getAttribute("placeholder")),
-                  button: el.matches("button,[role=button]")
-                    ? uiText(el, el.textContent)
-                    : "",
-                }))
-            : [];
+        // Nothing of the page: our own step name, yes or no, and counts.
         const data = {
           step,
           picker: !closed,
@@ -953,20 +941,6 @@ function sync() {
           chosen,
           headerMatch: matched,
           ...(chip && headerFacts(chip)),
-          header: summary(
-            chip ??
-              visible(
-                'header,[role=banner],nav,[data-testid*="header" i],[class*="header" i],[class*="location" i]',
-              )[0] ??
-              visible("button,[role=button],[aria-label]")[0]?.parentElement ??
-              undefined,
-          ),
-          pickerNodes: summary(
-            dialogs[0] ??
-              field?.parentElement ??
-              savedRows[0]?.parentElement ??
-              undefined,
-          ),
         };
         post(`trace:${JSON.stringify(data)}`);
       };
@@ -1056,6 +1030,7 @@ function sync() {
     if (
       (target.provider === "bigbasket" ||
         guestPin ||
+        nowHome ||
         (target.provider === "zepto" && !chip && ticks < 12)) &&
       target.check &&
       closed &&
@@ -1074,7 +1049,7 @@ function sync() {
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
           : closed && !pinShown;
-      return verdict(usable ? "unknown" : "manual");
+      return give(usable ? "unknown" : "manual");
     }
     if (opened && !retried && !typed && !selected && closed && ticks >= 16) {
       opened = false;
