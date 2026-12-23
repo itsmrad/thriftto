@@ -251,12 +251,16 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         if (raw && Object.keys(saved).length) {
           const restored = JSON.parse(raw);
           if (restored?.scope !== scope) return setStates({});
-          if (Array.isArray(restored?.unshown))
-            setUnshown(
-              PROVIDERS.filter(
-                (p) => saved[p] === "connected" && restored.unshown.includes(p),
-              ),
-            );
+          // Saved without `placeRule`, the area's name alone confirmed these two: once more.
+          const doubted = [
+            ...(Array.isArray(restored.unshown) ? restored.unshown : []),
+            ...(restored.placeRule ? [] : ["zepto", "flipkart-minutes"]),
+          ];
+          setUnshown(
+            PROVIDERS.filter(
+              (p) => saved[p] === "connected" && doubted.includes(p),
+            ),
+          );
         }
         setStates((previous) => ({ ...saved, ...previous }));
       })
@@ -269,7 +273,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     if (states)
       void AsyncStorage.setItem(
         CONNECTED_KEY,
-        JSON.stringify({ ...states, scope, unshown }),
+        JSON.stringify({ ...states, scope, unshown, placeRule: 1 }),
       ).catch(() => undefined);
   }, [states, scope, unshown]);
   const connected = useMemo(
