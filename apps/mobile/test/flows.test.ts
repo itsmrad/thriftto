@@ -212,7 +212,7 @@ function loadScreen(
     "./ui": {
       palette: {},
       scheme: "light",
-      design: { target: 44 },
+      design: { target: 44, ios: overrides.ios },
       Button: realButton ?? "button",
       Bar: "bar",
       Icon: "icon",
@@ -2481,6 +2481,25 @@ test("first-run sync leaves Instamart for a visible visit", () => {
   assert.equal(find("chooser").props.pending.length, 6);
   assert.ok(!find("chooser").props.pending.includes("instamart"));
   act(() => renderer.unmount());
+});
+
+test("on Android, focusing the search box selects its word, and typing never selects again", () => {
+  const app = renderScreen("App", {});
+  const box = () => app.find("TextInput").props;
+  assert.equal(box().selectTextOnFocus, true);
+  act(() => box().onFocus());
+  assert.equal(box().selectTextOnFocus, false);
+  act(() => box().onChangeText("m"));
+  assert.equal(box().selectTextOnFocus, false);
+  act(() => box().onBlur());
+  assert.equal(box().value, "m");
+  assert.equal(box().selectTextOnFocus, true);
+  act(() => app.renderer.unmount());
+
+  const phone = renderScreen("App", {}, { ios: true });
+  act(() => phone.find("TextInput").props.onFocus());
+  assert.equal(phone.find("TextInput").props.selectTextOnFocus, true);
+  act(() => phone.renderer.unmount());
 });
 
 test("locality or PIN changes queue all stores; display-only edits do not", () => {
