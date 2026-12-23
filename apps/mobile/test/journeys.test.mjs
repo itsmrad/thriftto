@@ -2469,3 +2469,75 @@ test("a visible store page that meets a check waits for the user's tap", async (
   assert.ok(ui.script(url) !== before);
   assert.equal(ui.loads.length, loads);
 });
+
+/** Blinkit's own pages that check no store. Each leaves its place in doubt. */
+const ownPages = {
+  "its account page": async (ui) => {
+    await openStores(ui);
+    await ui.press("Check sign-in on Blinkit");
+  },
+  "a product's page": async (ui) => {
+    await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+    await ui.press(/^Buy Amul/);
+  },
+  "its checkout page": async (ui) => {
+    await ui.press(/^Add Amul/);
+    await ui.press(/^Add 1 Amul/);
+    await ui.press(/^View cart/);
+    await toCheckout(ui);
+  },
+};
+const stops = {
+  "a 429": [
+    (web) =>
+      web.onHttpError({
+        nativeEvent: { url: web.source.uri, statusCode: 429 },
+      }),
+    refusal,
+  ],
+  "a check redirect": [
+    (web) => web.onLoad({ nativeEvent: { url: at(web, "/challenge") } }),
+    check,
+  ],
+};
+/** The store list, from wherever a store's page was closed to. */
+async function storeList(ui) {
+  if (has(ui, "Close cart")) await ui.press("Close cart");
+  if (!has(ui, "Close store list")) await openStores(ui);
+}
+for (const [name, open] of Object.entries(ownPages))
+  for (const [what, [stop, words]] of Object.entries(stops))
+    test(`after ${what} on ${name} the app doesn't load the store again`, async (t) => {
+      const ui = await results(t);
+      await open(ui);
+      await act(async () => stop(ui.webs()[0]));
+      await ui.press("Close Blinkit");
+      const loads = ui.loads.length;
+      await ui.tick(600_000);
+      assert.deepEqual(uris(ui), []);
+      assert.equal(ui.loads.length, loads);
+      await storeList(ui);
+      ui.label(new RegExp(`^Blinkit, ${words}`));
+    });
+for (const [what, [stop, words]] of Object.entries(stops))
+  test(`a look at a place that meets ${what} is not tried again`, async (t) => {
+    const ui = await results(t);
+    await visits["its sign-in page"](ui);
+    const web = pageOf(ui, "blinkit");
+    await act(async () => stop(web));
+    await ui.tick(600_000);
+    assert.deepEqual(uris(ui), []);
+    await storeList(ui);
+    ui.label(new RegExp(`^Blinkit, ${words}`));
+  });
+test("a check in the words of an account page is not read as a sign-in", async (t) => {
+  const ui = await results(t);
+  await ownPages["its account page"](ui);
+  const web = ui.webs()[0];
+  const script = await ui.load(web);
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(web, `thriftto-location:${token}:captcha`);
+  await ui.press("Close Blinkit");
+  await ui.tick(600_000);
+  assert.deepEqual(uris(ui), []);
+});

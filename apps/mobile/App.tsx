@@ -586,8 +586,12 @@ function Compare() {
   const [cartOpen, setCartOpen] = useState(false);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
+  // Never a look on its own at a store that refused or wanted a check.
   const rechecks = doubted.filter(
-    (provider) => connected.includes(provider) && !queue.includes(provider),
+    (provider) =>
+      connected.includes(provider) &&
+      !queue.includes(provider) &&
+      !stops[provider],
   );
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
@@ -1746,6 +1750,7 @@ function Compare() {
                 )
                   return complete(true);
                 if (recheck) {
+                  noteStop(provider, outcome);
                   // Whatever the reason, the store stays, as "Location not confirmed".
                   if (typeof state === "object") record(provider, state);
                   else if (instamartRefused(provider, outcome))
@@ -1895,6 +1900,13 @@ function Compare() {
             page.provider === "instamart" && refused
               ? () => answered(page.provider)
               : undefined
+          }
+          limited={(reason) =>
+            noteStop(page.provider, {
+              status: "attention",
+              reason,
+              url: page.uri,
+            })
           }
           unverified={(state, outcome) => {
             noteStop(page.provider, outcome);

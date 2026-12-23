@@ -1936,3 +1936,22 @@ test("the place step reads a check or a refusal before sign-in and place", () =>
         `${provider} ${mode}`,
       );
 });
+
+test("an account page reads a check before it reads who is signed in", () => {
+  const posts: string[] = [];
+  const { document } = parseHTML(
+    "<html><body><p>Verify you are human</p><header><button>Login</button></header></body></html>",
+  );
+  Object.defineProperty(document.body, "innerText", {
+    get: () => document.body.textContent,
+  });
+  const window = {
+    ReactNativeWebView: { postMessage: (data: string) => posts.push(data) },
+  };
+  const href = "https://blinkit.com/account";
+  runInNewContext(
+    `const target=${JSON.stringify({ provider: "blinkit", url: href, token: "test", accountOnly: true })};${locationScript}`,
+    { document, window, top: window, location: new URL(href), setTimeout },
+  );
+  assert.deepEqual(posts, ["thriftto-location:test:captcha"]);
+});

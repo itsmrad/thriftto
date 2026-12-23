@@ -403,6 +403,7 @@ export function StorePage({
   located,
   checkOnly = false,
   movedAway,
+  limited,
   pin,
   locality,
   reconcile,
@@ -425,6 +426,8 @@ export function StorePage({
   checkOnly?: boolean;
   /** The store is changing its address by itself during the price check. */
   movedAway?: () => void;
+  /** A page that checks no store met a refusal or a check. */
+  limited?: (reason: "blocked" | "captcha") => void;
   pin?: string | undefined;
   locality?: string | undefined;
   page: Visible;
@@ -585,6 +588,16 @@ export function StorePage({
   function stop(reason: "blocked" | "captcha") {
     const busy = noteRefusal(page.provider, reason === "blocked");
     channel.current = "";
+    // Buying, paying and an account page check no store: the app only has to stay away after this.
+    if (
+      page.mode === "buy" ||
+      page.mode === "checkout" ||
+      (page.mode === "session" && page.provider !== "instamart")
+    ) {
+      settled.current = true;
+      if (busy) setNotice(INSTAMART_BUSY);
+      return limited?.(reason);
+    }
     refused(reason);
     if (background) return;
     verification.current?.cancel();
@@ -818,6 +831,11 @@ export function StorePage({
                 );
                 return;
               }
+              if (state === "captcha" || state === "blocked") {
+                channel.current = "";
+                setSyncing(false);
+                return stop(state);
+              }
               if (accountOnly || !sync) return;
               if (/^shared:-?\d{1,10}(\.-?\d{1,10}){0,11}$/.test(state)) {
                 pressed.current = state.slice(7);
@@ -835,8 +853,6 @@ export function StorePage({
               }
               channel.current = "";
               setSyncing(false);
-              if (state === "captcha" || state === "blocked")
-                return stop(state);
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
@@ -886,25 +902,15 @@ export function StorePage({
             fallback("retry");
           },
           onHttpError: ({ nativeEvent }) => {
-            if (
-              settled.current ||
-              (nativeEvent.url !== uri && !isLocationPage(nativeEvent.url)) ||
-              !refusedStatus(nativeEvent.statusCode)
-            )
-              return;
-            // Paying and a store's own page start nothing by themselves.
-            if (page.mode === "buy" || page.mode === "checkout") {
-              if (noteRefusal(page.provider, true)) setNotice(INSTAMART_BUSY);
-              return;
-            }
-            if (page.mode !== "session" || page.provider === "instamart")
+            // Only the main page reports here, wherever on the store it is.
+            if (!settled.current && refusedStatus(nativeEvent.statusCode))
               stop("blocked");
           },
           onLoad: (event) => {
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
             if (settled.current) return setLoaded(true);
-            if ((background || sync) && checkRedirect(event.nativeEvent.url)) {
+            if (checkRedirect(event.nativeEvent.url)) {
               stop("captcha");
               return setLoaded(true);
             }
@@ -1095,6 +1101,7 @@ export function StorePage({
                   setNotice("");
                   // The old page's one-time code goes with it.
                   channel.current = "";
+                  settled.current = false;
                   setUntold(false);
                   setAttempt(attempt + 1);
                 }}
@@ -1219,18 +1226,32 @@ function HiddenPage({
       : undefined;
   const [switching, setSwitching] = useState<string>();
   const [returned, setReturned] = useState(false);
+  /** The switch met a refusal or a check, so the search page isn't loaded again. */
+  const turnedBack = useRef(false);
+  function turnBack(reason: "blocked" | "captcha") {
+    turnedBack.current = true;
+    report(job.id, { type: "error", url: job.url, reason });
+  }
   if (busy) return null;
   if (switching)
     return createElement(Web, {
       ...shared,
       source: { uri: switching },
       style: StyleSheet.absoluteFill,
-      onShouldStartLoadWithRequest: (request) =>
-        request.isTopFrame !== false &&
-        (request.url === switching ||
+      onShouldStartLoadWithRequest: (request) => {
+        if (request.isTopFrame === false) return false;
+        if (checkRedirect(request.url)) turnBack("captcha");
+        return (
+          request.url === switching ||
           request.url === job.url ||
-          request.url === ADDRESS_PAGES["flipkart-minutes"]),
+          request.url === ADDRESS_PAGES["flipkart-minutes"]
+        );
+      },
+      onHttpError: ({ nativeEvent }) => {
+        if (refusedStatus(nativeEvent.statusCode)) turnBack("blocked");
+      },
       onLoad: () => {
+        if (turnedBack.current) return;
         report(job.id, { type: "loading", url: job.url, switched: true });
         setReturned(true);
         setSwitching(undefined);
