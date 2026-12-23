@@ -23,7 +23,9 @@ import {
   addressPrompt,
   instamartWall,
   type Page,
+  PLACE_MS,
   pageState,
+  placeComes,
 } from "./page-state";
 import { capturePath } from "./paths";
 import { observeSession } from "./session";
@@ -305,7 +307,8 @@ function poll() {
   const pending =
     covered ||
     page === "ok" ||
-    (!gate && blinkit && page === "location" && elapsed < 1500);
+    (!gate && blinkit && page === "location" && elapsed < 1500) ||
+    (!gate && page === "location" && elapsed < PLACE_MS && placeComes());
   const waitingForCards =
     !rows.length ||
     // Its long wait is for a page without products: goods that only come later are told as soon as before.
