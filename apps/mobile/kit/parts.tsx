@@ -71,13 +71,16 @@ export function Action({
 
 export function Chip({
   label,
-  chosen,
+  spoken = label,
+  chosen = false,
   onPress,
   icon,
   role = "button",
 }: {
   label: string;
-  chosen: boolean;
+  /** What a screen reader says, if the words alone don't tell what a press does. */
+  spoken?: string;
+  chosen?: boolean;
   onPress: () => void;
   icon?: IconName;
   role?: "radio" | "button";
@@ -88,7 +91,7 @@ export function Chip({
     <Button
       {...touch}
       ownPress
-      accessibilityLabel={label}
+      accessibilityLabel={spoken}
       accessibilityRole={role}
       accessibilityState={
         role === "radio" ? { checked: chosen } : { selected: chosen }
@@ -99,6 +102,19 @@ export function Chip({
       {icon && <Icon name={icon} color={ink} />}
       <Text style={[s.chipText, { color: ink }]}>{label}</Text>
     </Button>
+  );
+}
+
+/** The amber sign, always beside words. */
+export function Warning({ size }: { size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        fill={c.amber}
+        fillRule="evenodd"
+        d="M12 2.6c.7 0 1.3.35 1.65.95l8.7 15.2c.7 1.25-.2 2.75-1.65 2.75H3.3c-1.45 0-2.35-1.5-1.65-2.75l8.7-15.2c.35-.6.95-.95 1.65-.95ZM11 9v5.2h2V9h-2Zm1 6.7a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5Z"
+      />
+    </Svg>
   );
 }
 
@@ -113,15 +129,7 @@ export function Tag({
   const sign = t.caption.lineHeight * useWindowDimensions().fontScale;
   return (
     <View style={[s.tag, kind === "low" && s.low]}>
-      {kind === "warn" && (
-        <Svg width={sign} height={sign} viewBox="0 0 24 24">
-          <Path
-            fill={c.amber}
-            fillRule="evenodd"
-            d="M12 2.6c.7 0 1.3.35 1.65.95l8.7 15.2c.7 1.25-.2 2.75-1.65 2.75H3.3c-1.45 0-2.35-1.5-1.65-2.75l8.7-15.2c.35-.6.95-.95 1.65-.95ZM11 9v5.2h2V9h-2Zm1 6.7a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5Z"
-          />
-        </Svg>
-      )}
+      {kind === "warn" && <Warning size={sign} />}
       <Text style={[s.tagText, kind === "low" && s.lowText]}>{label}</Text>
     </View>
   );
@@ -168,6 +176,7 @@ export function Tile({
 export function Row({
   title,
   detail,
+  spoken,
   end,
   lead,
   onPress,
@@ -175,6 +184,8 @@ export function Row({
 }: {
   title: string;
   detail?: string;
+  /** Without it the phone reads every word in the row, a tag in `end` too. */
+  spoken?: string;
   end?: ReactNode;
   lead?: ReactNode;
   onPress?: () => void;
@@ -199,8 +210,7 @@ export function Row({
     <Button
       {...touch}
       ownPress
-      // No label of its own: the phone then reads every word in the row, a tag in `end` too.
-      accessibilityLabel={undefined as unknown as string}
+      accessibilityLabel={spoken as string}
       onPress={onPress}
       style={style}
     >

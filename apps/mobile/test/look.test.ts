@@ -18,7 +18,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
 
 /** Files that take every size and colour from tokens.ts. Each new screen of the look joins the list. */
-const LOOK = ["kit/parts.tsx"];
+const LOOK = ["Home.tsx", "kit/parts.tsx"];
 
 const sized =
   /^(padding|margin|gap$|rowGap$|columnGap$|fontSize$|lineHeight$|radius$)|Radius$/;
