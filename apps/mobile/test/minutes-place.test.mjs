@@ -1158,6 +1158,18 @@ test("Minutes: a bare number beside the header, or another form of the time, tak
     });
 });
 
+test("Minutes: an empty box beside the time is an arrow only if it is narrow, else it may be the place", () => {
+  for (const [width, state] of [
+    [200, "unknown"],
+    [40, "synced"],
+  ]) {
+    const body = `<div box="0 0 400 56"><div box="10 4 80 20">10 mins</div><div box="95 4 ${width} 20"></div><div box="10 28 200 20">Indiranagar, Bengaluru</div></div>${goods}`;
+    const page = look(body, STORE, { target: { check: true } });
+    assert.equal(page.state, state, `${width} wide`);
+    assert.deepEqual(page.pressed, []);
+  }
+});
+
 test("Minutes: any other words beside the header refuse it, as they may be the place", () => {
   for (const text of [
     "My Account",

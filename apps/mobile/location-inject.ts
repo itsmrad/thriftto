@@ -720,10 +720,11 @@ function placeless(time: Element, bar: Element) {
       next = next.nextElementSibling
     ) {
       const text = words(next.textContent ?? "");
-      const { top, height } = next.getBoundingClientRect();
+      const { top, height, width } = next.getBoundingClientRect();
       // It is drawn, and its middle stands beside the time: an empty place has no height, or stands below.
       const arrow =
         height > 0 &&
+        width <= 40 &&
         top + height / 2 < bottom &&
         !texts(next).join("").trim() &&
         ![next, ...next.querySelectorAll("*")].some((el) =>
