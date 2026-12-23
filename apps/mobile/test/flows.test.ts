@@ -5119,6 +5119,40 @@ test("priced results keep store notices without a Minutes sign-in offer", () => 
   act(() => renderer.unmount());
 });
 
+test("after a restart, a signed-in user with no place set yet is not told to sign in to Minutes", () => {
+  const { restoreConnections } = require("../search.ts");
+  // What an older build saved: it took an unset place for a missing sign-in.
+  const states = restoreConnections(
+    JSON.stringify({ blinkit: "connected", "flipkart-minutes": "login" }),
+    null,
+    null,
+  );
+  assert.equal(states["flipkart-minutes"], "address");
+  const props = {
+    states,
+    connected: ["blinkit"],
+    results: {
+      blinkit: { status: "found", items: [offer] },
+      "flipkart-minutes": {
+        status: "attention",
+        reason: "location",
+        url: "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
+      },
+    },
+    hasProducts: true,
+    reduced: true,
+  };
+  for (const screen of ["Results", "ConnectStores"]) {
+    const view = renderScreen("Stores", props, {}, screen);
+    assert.doesNotMatch(
+      JSON.stringify(view.renderer.toJSON()),
+      /Sign in to/,
+      screen,
+    );
+    act(() => view.renderer.unmount());
+  }
+});
+
 test("once Minutes asks for a sign-in, the chip says so in few words and reads out whole", () => {
   const url = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
   const results = {
