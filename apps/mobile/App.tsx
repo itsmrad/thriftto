@@ -115,6 +115,7 @@ import {
   type ProductPacks,
   relevance,
 } from "./shopping";
+import { pointStores, storePoint } from "./store-point";
 import { numerals, radius, space, type } from "./tokens";
 import {
   Button,
@@ -1090,7 +1091,11 @@ function Compare() {
       previous.includes(provider) ? previous : [...previous, provider],
     );
   }
-  function syncStores(first?: Visible) {
+  /** A typed area's map point is looked up before the page of a store that needs it asks. */
+  function lookUp(ask: "setup" | "retry", next = area) {
+    if (next) void storePoint(next, Location, ask);
+  }
+  function syncStores(first?: Visible, next = area) {
     cancel();
     setSynced([]);
     setRefusal(undefined);
@@ -1109,6 +1114,7 @@ function Compare() {
       setPage(setupPage(first.provider, "address"));
     else if (first) providers.unshift(first.provider);
     setQueue(providers);
+    lookUp("setup", next);
   }
   function selectArea(next: Area) {
     setManual(false);
@@ -1124,7 +1130,7 @@ function Compare() {
   function applyArea(next: Area) {
     if (next.locality || next.pin !== area?.pin) changeArea(next);
     if (next.locality && !sameDeliveryArea(area, next)) {
-      syncStores(pendingStore);
+      syncStores(pendingStore, next);
       setPendingStore(undefined);
       return;
     }
@@ -1590,7 +1596,11 @@ function Compare() {
                     mode === "address"
                       ? setupPage(provider, "address")
                       : { provider, uri, mode };
-                  if (!askPlace(next)) setPage(next);
+                  if (!askPlace(next)) {
+                    if (mode === "address" && pointStores.includes(provider))
+                      lookUp("retry");
+                    setPage(next);
+                  }
                 }}
               />
             )}
@@ -1840,6 +1850,11 @@ function Compare() {
               );
             }
             if (recheck) return;
+            const passed =
+              provider === "instamart" &&
+              located.current.has(`${runId}:${provider}`);
+            if (again && !passed && pointStores.includes(provider))
+              lookUp("retry");
             setQueue((current) => {
               const rest = current.filter((store) => store !== provider);
               return again ? [...rest, provider] : rest;
@@ -1956,6 +1971,8 @@ function Compare() {
             // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
             if (next.mode !== "session" && askPlace(next)) return;
             setLastStore(next.provider);
+            if (next.mode === "address" && pointStores.includes(next.provider))
+              lookUp("retry");
             setPage(next);
           }}
           disconnect={(provider) => {
@@ -2111,7 +2128,7 @@ function Compare() {
           confirm={() => {
             whenSaved(switchTo, () => {
               changeArea(switchTo);
-              if (switchTo.locality) syncStores(pendingStore);
+              if (switchTo.locality) syncStores(pendingStore, switchTo);
             });
             setPendingStore(undefined);
             setSwitchTo(undefined);
