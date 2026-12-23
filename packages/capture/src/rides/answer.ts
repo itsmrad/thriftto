@@ -24,7 +24,8 @@ export type RideFare = {
   id: string;
   /** The vehicle as the page names it. */
   vehicle: string;
-  fare: Fare;
+  /** `null`: the page shows this vehicle, but its fare couldn't be read safely. */
+  fare: Fare | null;
   /** Minutes, only when the page itself shows a wait. */
   waitMin: number | null;
 };
@@ -33,7 +34,8 @@ export type RidePage = { fares: RideFare[] };
 
 /**
  * Fares, or the reason there are none, in the answer shape of source.ts:
- * - `ok`: at least one fare, and the page showed our pickup and our drop.
+ * - `ok`: the page showed our pickup and our drop, and at least one vehicle's `fare` is not null.
+ *   With none readable the answer is `changed`.
  * - `empty`: the page itself says there is nothing.
  * - `needs-user`: `sign-in`, or `check` for a checking page.
  * - `blocked`: refused, or too many attempts.
